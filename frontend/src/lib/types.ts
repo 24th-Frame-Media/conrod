@@ -553,7 +553,7 @@ export type IdentifyItem = {
   colour?: string | null;
   /** The identify worker reading this car, 0-based. */
   worker?: number;
-  /** Visible action effects: airborne, dust, tyre_smoke, spray, flames, sparks, contact, wheel_lift. */
+  /** Visible action effects: airborne, dust, tyre_smoke, spray, flames, sparks, contact, wheel_lift; a motorcycle also knee_down, elbow_down, foot_down. */
   action?: string[];
   failures?: string[];
   /** How long this car took, in milliseconds. */

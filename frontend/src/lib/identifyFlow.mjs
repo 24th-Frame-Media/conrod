@@ -200,6 +200,7 @@ export function workerGridMode(count, { soloDecider = false, density = 'auto' } 
 const ACTION_LABELS = {
   airborne: 'Airborne', dust: 'Dust', tyre_smoke: 'Tyre smoke', spray: 'Spray',
   flames: 'Flames', sparks: 'Sparks', contact: 'Contact', wheel_lift: 'Wheel lift',
+  knee_down: 'Knee down', elbow_down: 'Elbow down', foot_down: 'Foot down',
 };
 export function actionLabel(id) {
   return ACTION_LABELS[id] ?? String(id ?? '');

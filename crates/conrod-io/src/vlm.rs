@@ -2545,6 +2545,16 @@ pub fn vehicle_prompt(settings: &Settings, is_bike: bool, hints: &VlmHints) -> S
     vehicle_prompt_fit(settings, is_bike, hints).prompt
 }
 
+/// Whether [`vehicle_prompt_fit`] asks with the motorcycle prompt (a bicycle
+/// borrows it), so the reply takes the bike's number panels and effects.
+pub fn uses_bike_prompt(is_bike: bool, hints: &VlmHints) -> bool {
+    match hints.subject {
+        SubjectKind::Bicycle => true,
+        SubjectKind::Road => is_bike,
+        SubjectKind::Aircraft | SubjectKind::Player => false,
+    }
+}
+
 /// [`vehicle_prompt`], with the entry-list candidates and the shoot guidance cut
 /// to fit a local server's context window next to the image and the reply, and
 /// a note of what was cut.
@@ -2612,11 +2622,57 @@ pub fn vehicle_prompt_fit(settings: &Settings, is_bike: bool, hints: &VlmHints) 
 /// The reply's shape. `with_plate` is false for a race car, or when the
 /// plate reader is off, so the model is never asked for one.
 pub fn schema(with_plate: bool) -> Value {
+    schema_for(with_plate, false)
+}
+
+/// Action effects a car reply may name.
+pub const CAR_ACTION_TAGS: [&str; 8] = [
+    "airborne",
+    "dust",
+    "tyre_smoke",
+    "spray",
+    "flames",
+    "sparks",
+    "contact",
+    "wheel_lift",
+];
+
+/// A motorcycle reply may also name the rider's own contact with the ground.
+pub const BIKE_ACTION_TAGS: [&str; 11] = [
+    "airborne",
+    "dust",
+    "tyre_smoke",
+    "spray",
+    "flames",
+    "sparks",
+    "contact",
+    "wheel_lift",
+    "knee_down",
+    "elbow_down",
+    "foot_down",
+];
+
+/// Where a car carries a number.
+const CAR_NUMBER_LOCATIONS: [&str; 6] = ["door", "bonnet", "roof", "windscreen", "nose", "other"];
+
+/// Where a motorcycle or its rider carries a number.
+const BIKE_NUMBER_LOCATIONS: [&str; 6] = ["front", "side", "tail", "rider", "helmet", "other"];
+
+/// [`schema`] for a motorcycle (`is_bike`) or a car: a bike has its own
+/// number panels and the rider's knee, elbow and foot effects.
+pub fn schema_for(with_plate: bool, is_bike: bool) -> Value {
+    let (locations, actions): (&[&str], &[&str]) = if is_bike {
+        (&BIKE_NUMBER_LOCATIONS, &BIKE_ACTION_TAGS)
+    } else {
+        (&CAR_NUMBER_LOCATIONS, &CAR_ACTION_TAGS)
+    };
+    let mut with_none = locations.to_vec();
+    with_none.push("none");
     let mut properties = json!({
         "number": {"type": ["string", "null"]},
         "number_location": {
             "type": "string",
-            "enum": ["door", "bonnet", "roof", "windscreen", "nose", "other", "none"],
+            "enum": with_none,
         },
         "numbers": {
             "type": "array",
@@ -2626,7 +2682,7 @@ pub fn schema(with_plate: bool) -> Value {
                     "number": {"type": "string"},
                     "location": {
                         "type": "string",
-                        "enum": ["door", "bonnet", "roof", "windscreen", "nose", "other"],
+                        "enum": locations,
                     },
                 },
                 "required": ["number", "location"],
@@ -2637,7 +2693,7 @@ pub fn schema(with_plate: bool) -> Value {
             "type": "array",
             "items": {
                 "type": "string",
-                "enum": ["airborne", "dust", "tyre_smoke", "spray", "flames", "sparks", "contact", "wheel_lift"],
+                "enum": actions,
             },
         },
         "make": {"type": ["string", "null"]},
@@ -2688,7 +2744,8 @@ pub struct VehicleDescription {
     pub sponsors: Vec<String>,
     pub livery_text: Vec<String>,
     /// Visible action effects around the car: `airborne`, `dust`, `tyre_smoke`,
-    /// `spray`, `flames`, `sparks`, `contact`, `wheel_lift`.
+    /// `spray`, `flames`, `sparks`, `contact`, `wheel_lift`; a motorcycle also
+    /// `knee_down`, `elbow_down`, `foot_down`.
     pub action: Vec<String>,
     /// What the model based the make/model on: "badge", "script" or "design".
     pub model_evidence: Option<String>,
@@ -2828,12 +2885,41 @@ fn is_competition(value: Option<&Value>) -> bool {
     value.is_some_and(conrod_core::text::is_truthy)
 }
 
-/// Map a provider's parsed reply onto a [`VehicleDescription`], for [`describe`].
+/// [`map_vehicle_as`] for a car reply.
+#[cfg(test)]
 fn map_vehicle(
     parsed: &Value,
     settings: &Settings,
     with_number: bool,
     with_plate: bool,
+) -> VehicleDescription {
+    map_vehicle_as(parsed, settings, with_number, with_plate, false)
+}
+
+/// A motorcycle number panel from a reply. An older reply, or a model trained
+/// before the bike panels, names the car panel the old bike prompt mapped it
+/// to ("bonnet" was the front, "door" the side, "roof" the helmet).
+fn bike_location(location: &str) -> String {
+    let location = location.trim().to_lowercase();
+    let mapped = match location.as_str() {
+        "fairing" | "nose" | "bonnet" | "windscreen" => "front",
+        "door" | "tank" => "side",
+        "roof" => "helmet",
+        other if BIKE_NUMBER_LOCATIONS.contains(&other) || other == "none" => other,
+        "" => "",
+        _ => "other",
+    };
+    mapped.to_string()
+}
+
+/// Map a provider's parsed reply onto a [`VehicleDescription`], for [`describe`].
+/// `is_bike` reads the number panels as a motorcycle's.
+fn map_vehicle_as(
+    parsed: &Value,
+    settings: &Settings,
+    with_number: bool,
+    with_plate: bool,
+    is_bike: bool,
 ) -> VehicleDescription {
     let evidence = parsed
         .get("evidence")
@@ -2856,7 +2942,12 @@ fn map_vehicle(
     let number_location = text(parsed.get("number_location"))
         .map(|l| l.trim().to_lowercase())
         .unwrap_or_default();
-    let weak_spot = number_location == "nose";
+    let number_location = if is_bike {
+        bike_location(&number_location)
+    } else {
+        number_location
+    };
+    let weak_spot = !is_bike && number_location == "nose";
     let model_evidence = match evidence.as_str() {
         "badge" | "script" | "design" => Some(evidence.clone()),
         _ => None,
@@ -2877,6 +2968,11 @@ fn map_vehicle(
     } else {
         Vec::new()
     };
+    if is_bike {
+        for candidate in &mut numbers {
+            candidate.location = bike_location(&candidate.location);
+        }
+    }
     // The answer's own number belongs in the candidate list, so the tiebreak
     // always has something to choose from even on an older reply shape.
     if let Some(number) = &race_number {
@@ -2946,16 +3042,8 @@ fn number_candidates(
 /// The action effects the model reported, restricted to the schema's set so a
 /// free-form answer cannot put prose where the UI expects a tag.
 fn action_list(value: Option<&Value>) -> Vec<String> {
-    const KNOWN: [&str; 8] = [
-        "airborne",
-        "dust",
-        "tyre_smoke",
-        "spray",
-        "flames",
-        "sparks",
-        "contact",
-        "wheel_lift",
-    ];
+    // Every car tag is a bike tag too, so the bike list is the whole set.
+    const KNOWN: [&str; 11] = BIKE_ACTION_TAGS;
     let mut out: Vec<String> = Vec::new();
     for item in value.and_then(Value::as_array).into_iter().flatten() {
         let Some(word) = item.as_str() else {
@@ -3042,7 +3130,8 @@ pub fn describe_with_reply(
         note_prompt_trimmed(&trimmed);
     }
     let with_plate = wants_plate(settings, hints);
-    let reply_schema = schema(with_plate);
+    let bike = uses_bike_prompt(is_bike, hints);
+    let reply_schema = schema_for(with_plate, bike);
     let ask = |sys: &str, penalty: Option<f64>| {
         client.call_with_system(
             settings,
@@ -3068,7 +3157,7 @@ pub fn describe_with_reply(
             return Err(err);
         }
     };
-    let vehicle = map_vehicle(&parsed, settings, settings.read_numbers, with_plate);
+    let vehicle = map_vehicle_as(&parsed, settings, settings.read_numbers, with_plate, bike);
     Ok((vehicle, parsed, attempts))
 }
 
@@ -3425,6 +3514,103 @@ mod tests {
         let old = map_vehicle(&json!({"number": "5"}), &settings, true, false);
         assert_eq!(old.numbers.len(), 1);
         assert_eq!(old.numbers[0].number, "5");
+    }
+
+    #[test]
+    fn a_bike_reply_reads_bike_panels_and_rider_effects() {
+        use conrod_core::analysis::NumberCandidate;
+        let settings = Settings::default();
+        // An older bike model still answers with the car panels the old bike
+        // prompt mapped: bonnet/fairing the front, door the side, roof the helmet.
+        let reply = json!({
+            "number": "27",
+            "number_location": "fairing",
+            "numbers": [
+                {"number": "27", "location": "fairing"},
+                {"number": "27", "location": "door"},
+                {"number": "93", "location": "roof"},
+                {"number": "5", "location": "tail"},
+            ],
+            "action": ["knee down", "elbow-down", "foot_down", "wheel_lift"],
+            "confidence": 0.9,
+        });
+        let d = map_vehicle_as(&reply, &settings, true, false, true);
+        assert_eq!(
+            d.numbers,
+            vec![
+                NumberCandidate {
+                    number: "27".into(),
+                    location: "front".into()
+                },
+                NumberCandidate {
+                    number: "93".into(),
+                    location: "helmet".into()
+                },
+                NumberCandidate {
+                    number: "5".into(),
+                    location: "tail".into()
+                },
+            ]
+        );
+        assert_eq!(
+            d.action,
+            vec!["knee_down", "elbow_down", "foot_down", "wheel_lift"]
+        );
+        // A bike's front number is its official one: no nose penalty.
+        let front = json!({"number": "27", "number_location": "nose", "confidence": 0.9});
+        assert_eq!(
+            map_vehicle_as(&front, &settings, true, false, true).number_confidence,
+            0.9
+        );
+    }
+
+    #[test]
+    fn a_bike_is_asked_with_bike_panels_and_effects_and_a_car_is_not() {
+        let enums = |s: &Value, path: &[&str]| -> Vec<String> {
+            let mut v = s;
+            for key in path {
+                v = &v[*key];
+            }
+            v.as_array()
+                .unwrap()
+                .iter()
+                .map(|x| x.as_str().unwrap().to_string())
+                .collect()
+        };
+        let car = schema_for(true, false);
+        let bike = schema_for(true, true);
+        assert_eq!(schema(true), car);
+        assert_eq!(
+            enums(&car, &["properties", "action", "items", "enum"]),
+            CAR_ACTION_TAGS
+        );
+        assert_eq!(
+            enums(&bike, &["properties", "action", "items", "enum"]),
+            BIKE_ACTION_TAGS
+        );
+        assert_eq!(
+            enums(&car, &["properties", "number_location", "enum"]),
+            ["door", "bonnet", "roof", "windscreen", "nose", "other", "none"]
+        );
+        assert_eq!(
+            enums(&bike, &["properties", "number_location", "enum"]),
+            ["front", "side", "tail", "rider", "helmet", "other", "none"]
+        );
+        assert_eq!(
+            enums(
+                &bike,
+                &["properties", "numbers", "items", "properties", "location", "enum"]
+            ),
+            ["front", "side", "tail", "rider", "helmet", "other"]
+        );
+        let hints = VlmHints::default();
+        assert!(uses_bike_prompt(true, &hints));
+        assert!(!uses_bike_prompt(false, &hints));
+        let settings = Settings::default();
+        let prompt = vehicle_prompt(&settings, true, &hints);
+        assert!(prompt.contains("\"knee_down\""), "{prompt}");
+        assert!(prompt.contains("\"helmet\""), "{prompt}");
+        assert!(!vehicle_prompt(&settings, false, &hints).contains("knee_down"));
     }
 
     #[test]
