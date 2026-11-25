@@ -198,6 +198,48 @@ impl Detector {
         self.run(letterbox(frame), options)
     }
 
+    /// Diagnostics: every anchor of the class filter above `conf`, before any
+    /// NMS, in frame pixels, at network size `imgsz`. Same decode as `run`.
+    pub fn candidates(
+        &mut self,
+        frame: &Rgb,
+        classes: &[usize],
+        conf: f32,
+        imgsz: usize,
+    ) -> Result<Vec<(usize, f32, [f64; 4])>, String> {
+        let mut input = letterbox_at(frame, imgsz);
+        let dims = [1usize, 3, input.height, input.width];
+        let tensor = Tensor::from_array((dims, std::mem::take(&mut input.tensor)))
+            .map_err(|e| e.to_string())?;
+        let outputs = self.session.run(ort::inputs![tensor]).map_err(|e| e.to_string())?;
+        let (shape, raw) = outputs[0].try_extract_tensor::<f32>().map_err(|e| e.to_string())?;
+        let anchors = shape[2] as usize;
+        let (fw, fh) = (input.frame.0 as f64, input.frame.1 as f64);
+        let mut out = Vec::new();
+        for a in 0..anchors {
+            let (mut best, mut cls) = (f32::MIN, 0);
+            for c in 0..80 {
+                let s = raw[(4 + c) * anchors + a];
+                if s > best {
+                    best = s;
+                    cls = c;
+                }
+            }
+            if best <= conf || !classes.contains(&cls) {
+                continue;
+            }
+            let (cx, cy, w, h) = (raw[a], raw[anchors + a], raw[2 * anchors + a], raw[3 * anchors + a]);
+            let mut b = [cx - w / 2.0, cy - h / 2.0, cx + w / 2.0, cy + h / 2.0].map(f64::from);
+            b[0] = ((b[0] - input.pad.0) / input.gain).clamp(0.0, fw);
+            b[2] = ((b[2] - input.pad.0) / input.gain).clamp(0.0, fw);
+            b[1] = ((b[1] - input.pad.1) / input.gain).clamp(0.0, fh);
+            b[3] = ((b[3] - input.pad.1) / input.gain).clamp(0.0, fh);
+            out.push((cls, best, b));
+        }
+        out.sort_by(|a, b| b.1.total_cmp(&a.1));
+        Ok(out)
+    }
+
     fn run(
         &mut self,
         mut input: Letterboxed,
@@ -229,8 +271,13 @@ pub struct Letterboxed {
 /// ultralytics' LetterBox(auto=True): long edge to IMGSZ, each side padded
 /// only up to the next multiple of 32, centred with its -0.1/+0.1 rounding.
 pub fn letterbox(frame: &Rgb) -> Letterboxed {
+    letterbox_at(frame, IMGSZ)
+}
+
+/// `letterbox` at another network size (diagnostics only).
+pub fn letterbox_at(frame: &Rgb, imgsz: usize) -> Letterboxed {
     let (fw, fh) = (frame.width, frame.height);
-    let r = (IMGSZ as f64 / fh as f64).min(IMGSZ as f64 / fw as f64);
+    let r = (imgsz as f64 / fh as f64).min(imgsz as f64 / fw as f64);
     let (new_w, new_h) = (
         (fw as f64 * r).round() as usize,
         (fh as f64 * r).round() as usize,
@@ -240,8 +287,8 @@ pub fn letterbox(frame: &Rgb) -> Letterboxed {
     } else {
         frame.resize_cv2_linear(new_w, new_h)
     };
-    let dw = ((IMGSZ - new_w) % STRIDE) as f64 / 2.0;
-    let dh = ((IMGSZ - new_h) % STRIDE) as f64 / 2.0;
+    let dw = ((imgsz - new_w) % STRIDE) as f64 / 2.0;
+    let dh = ((imgsz - new_h) % STRIDE) as f64 / 2.0;
     let (top, bottom) = ((dh - 0.1).round() as usize, (dh + 0.1).round() as usize);
     let (left, right) = ((dw - 0.1).round() as usize, (dw + 0.1).round() as usize);
     let (width, height) = (new_w + left + right, new_h + top + bottom);
