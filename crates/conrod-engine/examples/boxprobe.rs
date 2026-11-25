@@ -7,6 +7,7 @@
 //!
 //!   boxprobe <db> <job> frames <CR3 path>...            detail per frame
 //!   boxprobe <db> <job> sample <n> <outdir> [imgsz2]    prevalence + overlays
+//!   boxprobe <db> <job> compare <outdir> <name>...      old vs new (big-box) box, timing
 //!
 //! The DB is opened read-only.
 
@@ -70,7 +71,11 @@ fn main() -> Result<(), String> {
                 .map_err(|e| format!("{e}"))?;
             sample(&db, &mut detector, &options, job, n, out, big)?;
         }
-        _ => return Err("mode: frames|sample".into()),
+        "compare" => {
+            let out = args.get(3).ok_or("outdir")?;
+            compare(&db, &mut detector, &options, job, out, &args[4..])?;
+        }
+        _ => return Err("mode: frames|sample|compare".into()),
     }
     Ok(())
 }
@@ -230,7 +235,7 @@ fn sample(
         .map_err(|e| e.to_string())?;
     let total = rows.len();
     println!("main-subject vehicle detections in job {job}: {total}");
-    println!("csv: file,det,w,h,conf,sx1,sx2,r960_x1,r960_x2,iou960,big_x1,big_x2,iou_big,envL,envR,extL_big,extR_big,extL_env,extR_env,sw");
+    println!("csv: file,det,w,h,conf,sx1,sx2,r960_x1,r960_x2,iou960,big_x1,big_x2,iou_big,envL,envR,extL_big,extR_big,extL_env,extR_env,sw,n_x1,n_x2,newL,newR");
     let mut results: Vec<Sampled> = Vec::new();
     for k in 0..n.min(total) {
         let idx = (((k as f64 + 0.5) * total as f64 / n as f64) as usize).min(total - 1);
@@ -253,6 +258,12 @@ fn sample(
         let b960 = best_of(&d960);
         let dbig = detector.detect_letterboxed(detect::letterbox_at(&img, big), options)?;
         let bbig = best_of(&dbig);
+        let dnew = detector.detect_refined(detect::letterbox(&img), &img, options)?;
+        let bnew = best_of(&dnew);
+        let (nl, nr) = match (bnew, bbig) {
+            (Some(n), Some(p)) => ((n[0] - p[0]) / (n[2] - n[0]), (p[2] - n[2]) / (n[2] - n[0])),
+            _ => (f64::NAN, f64::NAN),
+        };
         // Envelope: pre-NMS candidates (conf>=0.4) overlapping the stored box (IoU>0.5).
         let cands = detector.candidates(&img, &options.classes, 0.4, detect::IMGSZ)?;
         let env = cands
@@ -270,7 +281,7 @@ fn sample(
         let (el, er) = ext(&bbig);
         let (xl, xr) = env.map_or((f64::NAN, f64::NAN), |e| ((sb[0] - e[0]) / sw, (e[1] - sb[2]) / sw));
         println!(
-            "{},{id},{},{},{:.3},{:.0},{:.0},{},{},{:.2},{},{},{:.2},{},{},{:.3},{:.3},{:.3},{:.3},{:.0}",
+            "{},{id},{},{},{:.3},{:.0},{:.0},{},{},{:.2},{},{},{:.2},{},{},{:.3},{:.3},{:.3},{:.3},{:.0},{},{},{:.3},{:.3}",
             Path::new(path).file_name().unwrap().to_string_lossy(),
             img.width,
             img.height,
@@ -289,7 +300,11 @@ fn sample(
             er,
             xl,
             xr,
-            sw
+            sw,
+            bnew.map_or("".into(), |b| format!("{:.0}", b[0])),
+            bnew.map_or("".into(), |b| format!("{:.0}", b[2])),
+            nl,
+            nr
         );
         let worst = [el, er, xl, xr].into_iter().filter(|v| v.is_finite()).fold(0.0, f64::max);
         results.push((
@@ -297,8 +312,8 @@ fn sample(
             Path::new(path).file_stem().unwrap().to_string_lossy().into_owned(),
             img,
             *sb,
+            bnew,
             bbig,
-            env.map(|e| [e[0], sb[1], e[1], sb[3]]),
         ));
     }
     results.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -353,4 +368,78 @@ fn overlay(
         image::codecs::jpeg::JpegEncoder::new_with_quality(std::io::BufWriter::new(file), 82);
     enc.encode(&small.data, w as u32, h as u32, image::ExtendedColorType::Rgb8)
         .map_err(|e| e.to_string())
+}
+/// Old (960 only, as stored) against new (big-box second look) for named
+/// frames: every kept box of both, the main stored box, per-pass timing, and
+/// an overlay (red = old box, green = new) in `out`.
+fn compare(
+    db: &Connection,
+    detector: &mut Detector,
+    options: &DetectOptions,
+    job: i64,
+    out: &str,
+    names: &[String],
+) -> Result<(), String> {
+    std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
+    println!("name,old_x1,old_x2,new_x1,new_x2,old_w,new_w,gain_px,gain_pct_of_old,old_ms,new_ms,refined");
+    for name in names {
+        let path: String = db
+            .query_row(
+                "SELECT path FROM images WHERE job_id=?1 AND path LIKE ?2",
+                rusqlite::params![job, format!("%{name}%")],
+                |r| r.get(0),
+            )
+            .map_err(|e| format!("{name}: {e}"))?;
+        let img = load(&path)?;
+        let (_, _, _, stored) = stored_for(db, &path)?;
+        // Time each twice (first run warms the session) and keep the second.
+        let mut time = |detector: &mut Detector, refine: bool| -> Result<(Vec<detect::Detection>, f64), String> {
+            detector.refine_big_boxes = refine;
+            let mut last = (Vec::new(), 0.0);
+            for _ in 0..2 {
+                let t = std::time::Instant::now();
+                let d = detector.detect_refined(detect::letterbox(&img), &img, options)?;
+                last = (d, t.elapsed().as_secs_f64() * 1000.0);
+            }
+            Ok(last)
+        };
+        let (old, old_ms) = time(detector, false)?;
+        let (new, new_ms) = time(detector, true)?;
+        detector.refine_big_boxes = true;
+        let vehicles = |d: &[detect::Detection]| -> Vec<detect::Detection> {
+            d.iter().filter(|x| detect::VEHICLES.contains(&x.class_id)).cloned().collect()
+        };
+        let (old_v, new_v) = (vehicles(&old), vehicles(&new));
+        println!("# {name} {}x{} stored: {}", img.width, img.height,
+            stored.iter().map(|s| format!("det{} bys{:?} {}", s.id, s.bystander, fmt(&s.bbox))).collect::<Vec<_>>().join(" | "));
+        for (k, o) in old_v.iter().enumerate() {
+            // the new box that stands where this old one stood
+            let n = new_v
+                .iter()
+                .max_by(|a, b| iou(&a.bbox, &o.bbox).total_cmp(&iou(&b.bbox, &o.bbox)))
+                .filter(|n| iou(&n.bbox, &o.bbox) > 0.3);
+            let ow = o.bbox[2] - o.bbox[0];
+            match n {
+                Some(n) => {
+                    let nw = n.bbox[2] - n.bbox[0];
+                    println!(
+                        "{name}#{k},{:.0},{:.0},{:.0},{:.0},{:.0},{:.0},{:.0},{:.1},{:.0},{:.0},{}",
+                        o.bbox[0], o.bbox[2], n.bbox[0], n.bbox[2], ow, nw, nw - ow, 100.0 * (nw - ow) / ow,
+                        old_ms, new_ms, (nw - ow).abs() > 1.0 || (n.bbox[1] - o.bbox[1]).abs() > 1.0
+                    );
+                    if k == 0 || stored.iter().any(|s| iou(&s.bbox, &o.bbox) > 0.9 && s.bystander.unwrap_or(0) == 0) {
+                        let stem = Path::new(&path).file_stem().unwrap().to_string_lossy().into_owned();
+                        overlay(&img, &o.bbox, Some(&n.bbox), None, &format!("{out}/{stem}_k{k}.jpg"))?;
+                    }
+                }
+                None => println!("{name}#{k},{:.0},{:.0},LOST,,{:.0},,,,{:.0},{:.0},", o.bbox[0], o.bbox[2], ow, old_ms, new_ms),
+            }
+        }
+        for n in &new_v {
+            if !old_v.iter().any(|o| iou(&n.bbox, &o.bbox) > 0.3) {
+                println!("{name}#NEW,,,{:.0},{:.0}", n.bbox[0], n.bbox[2]);
+            }
+        }
+    }
+    Ok(())
 }

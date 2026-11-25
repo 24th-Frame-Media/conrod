@@ -38,7 +38,11 @@ fn main() -> Result<(), String> {
     let strict = sharpness::BlurStrictness::parse(&strictness);
     let model = conrod_engine::detector_model();
     // CPU: a training run usually holds the GPU while this is used.
-    let detector = Mutex::new(Detector::load(&model, detect::Device::Cpu).map_err(err)?);
+    let mut loaded = Detector::load(&model, detect::Device::Cpu).map_err(err)?;
+    // STARCHECK_REFINE=0 scores on the plain 960 pass, for old-vs-new runs.
+    loaded.refine_big_boxes = std::env::var("STARCHECK_REFINE").map_or(true, |v| v != "0");
+    println!("refine_big_boxes {}", loaded.refine_big_boxes);
+    let detector = Mutex::new(loaded);
     let models: HashMap<String, conrod_core::ridge::SharpModel> = HashMap::new();
     let profile = conrod_core::profile::ScanProfile::parse(&settings.scan_profile);
     println!("starcheck: job {job} · strictness {strictness}");

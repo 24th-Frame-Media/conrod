@@ -29,6 +29,26 @@ const DOMINANT_BOX_SHARE: f32 = 0.25;
 /// quarter of the frame at this confidence.
 const DOMINANT_CONF: f32 = 0.20;
 
+/// A vehicle box this long (its longer side, in pixels of the 960 network
+/// input) is looked at a second time at [`REFINE_IMGSZ`]. YOLO26m at 960 cuts
+/// the ends off cars that big: measured on the 200 sampled main subjects of
+/// Challenge Bathurst Friday, none under 500 net px was over 10% short, 42%
+/// of those of 500-600 and 53% of those over 600 missed more than 10% of their
+/// width
+/// (CHB_4925: the nose starts at x=2074 at 960, x=1275 at 640 and in the
+/// frame; CHB_7494: the bumper is 200 px short). The cut-off follows the
+/// car's size in network pixels, not the frame's, so it holds at any imgsz.
+/// 480 sits just under the first truncated frames.
+pub const BIG_BOX_NET_PX: f64 = 480.0;
+/// The network size of that second look: at 640 (the size the model was
+/// trained at) the same cars come out whole, and the two passes agree to a
+/// median 0.2% of the box width on the cars that were not cut.
+pub const REFINE_IMGSZ: usize = 640;
+/// A 640 box only stands in for a big 960 box when they overlap this much, so a
+/// car beside it can never be paired. A box cut short of half its true width
+/// is not recovered; the 960 box stays.
+const REFINE_MIN_IOU: f64 = 0.5;
+
 /// COCO ids. The person id is `conrod-core`'s too, so the sport rules and the
 /// detector cannot disagree about which class is a person.
 pub use conrod_core::sport::PERSON;
@@ -122,6 +142,9 @@ pub enum Device {
 
 pub struct Detector {
     session: Session,
+    /// Look again at [`REFINE_IMGSZ`] at vehicle boxes over [`BIG_BOX_NET_PX`].
+    /// On by default; off reproduces the plain 960 pass (for comparisons).
+    pub refine_big_boxes: bool,
     /// What is actually running, for the status area to say.
     pub device: &'static str,
 }
@@ -162,7 +185,11 @@ pub(crate) fn open_session(
 impl Detector {
     pub fn load(model: &Path, device: Device) -> Result<Detector, String> {
         let (session, device) = open_session(model, device)?;
-        Ok(Detector { session, device })
+        Ok(Detector {
+            session,
+            refine_big_boxes: true,
+            device,
+        })
     }
 
     /// Find subjects in one upright frame, with detect.py's rules applied.
@@ -171,7 +198,32 @@ impl Detector {
         frame: &Rgb,
         options: &DetectOptions,
     ) -> Result<Vec<Detection>, String> {
-        self.detect_letterboxed(letterbox(frame), options)
+        self.detect_refined(letterbox(frame), frame, options)
+    }
+
+    /// `detect` for a frame already run through `letterbox` (see
+    /// `detect_letterboxed`), with the big-box second look. `frame` is the
+    /// image `input` was made from.
+    ///
+    /// The second look changes the boxes before `filter`, so the rules that
+    /// read a box's size (the dominant share, inside-a-bigger-one, the keep
+    /// order, the crop padding) all see the corrected extent.
+    pub fn detect_refined(
+        &mut self,
+        input: Letterboxed,
+        frame: &Rgb,
+        options: &DetectOptions,
+    ) -> Result<Vec<Detection>, String> {
+        let (width, height) = input.frame;
+        let min_side = BIG_BOX_NET_PX / input.gain;
+        let mut boxes = self.run(input, options)?;
+        if self.refine_big_boxes && boxes.iter().any(|b| is_big_vehicle(b, min_side)) {
+            // A failed second look leaves the 960 boxes, never fails the frame.
+            if let Ok(second) = self.run(letterbox_at(frame, REFINE_IMGSZ), options) {
+                merge_big_boxes(&mut boxes, &second, min_side);
+            }
+        }
+        Ok(filter(boxes, width, height, options))
     }
 
     /// `detect` for a frame already run through `letterbox`. That resize is
@@ -329,6 +381,57 @@ fn iou(a: &[f64; 4], b: &[f64; 4]) -> f64 {
     }
 }
 
+/// A vehicle box whose longer side is at least `min_side` frame pixels.
+fn is_big_vehicle(b: &(usize, f32, [f64; 4]), min_side: f64) -> bool {
+    VEHICLES.contains(&b.0) && (b.2[2] - b.2[0]).max(b.2[3] - b.2[1]) >= min_side
+}
+
+/// Stretch each big vehicle box of `first` (the 960 pass) to the union of
+/// itself and the box of `second` (the 640 pass) that overlaps it most, when
+/// the two overlap by at least [`REFINE_MIN_IOU`]. Class and confidence stay
+/// the 960 box's. Each `second` box serves one `first` box, the best pair
+/// first, so two cars side by side cannot both take the same box. Small boxes,
+/// non-vehicles and boxes with no partner are left as they are.
+///
+/// The union, not the 640 box alone: the 960 box is only ever too short, but
+/// the 640 box is not always the wider one (6404: the 960 box ends 23 px
+/// further right), and the union can never lose ground the 960 pass found.
+pub fn merge_big_boxes(
+    first: &mut [(usize, f32, [f64; 4])],
+    second: &[(usize, f32, [f64; 4])],
+    min_side: f64,
+) {
+    let mut pairs: Vec<(f64, usize, usize)> = Vec::new();
+    for (i, a) in first.iter().enumerate() {
+        if !is_big_vehicle(a, min_side) {
+            continue;
+        }
+        for (j, b) in second.iter().enumerate() {
+            if !VEHICLES.contains(&b.0) {
+                continue;
+            }
+            let overlap = iou(&a.2, &b.2);
+            if overlap >= REFINE_MIN_IOU {
+                pairs.push((overlap, i, j));
+            }
+        }
+    }
+    pairs.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let (mut done_first, mut done_second) = (vec![false; first.len()], vec![false; second.len()]);
+    for (_, i, j) in pairs {
+        if done_first[i] || done_second[j] {
+            continue;
+        }
+        done_first[i] = true;
+        done_second[j] = true;
+        let (a, b) = (&mut first[i].2, &second[j].2);
+        a[0] = a[0].min(b[0]);
+        a[1] = a[1].min(b[1]);
+        a[2] = a[2].max(b[2]);
+        a[3] = a[3].max(b[3]);
+    }
+}
+
 /// `[1, 84, N]` -> boxes in frame pixels.
 fn decode(
     raw: &[f32],
@@ -455,7 +558,81 @@ pub fn expand_box(b: [f64; 4], width: usize, height: usize, options: &DetectOpti
 
 #[cfg(test)]
 mod tests {
-    use super::{class_name, decode, DetectOptions, Letterboxed, ANIMALS};
+    use super::{class_name, decode, merge_big_boxes, DetectOptions, Letterboxed, ANIMALS};
+
+    type B = (usize, f32, [f64; 4]);
+
+    #[test]
+    fn a_big_cut_box_is_stretched_to_the_640_one() {
+        // CHB_4925: nose cut at 960, whole at 640.
+        let mut first: Vec<B> = vec![(2, 0.93, [2074.0, 1552.0, 6161.0, 3292.0])];
+        let second: Vec<B> = vec![(2, 0.96, [1275.0, 1544.0, 6182.0, 3281.0])];
+        merge_big_boxes(&mut first, &second, 3300.0);
+        assert_eq!(first[0].2, [1275.0, 1544.0, 6182.0, 3292.0]);
+        assert_eq!((first[0].0, first[0].1), (2, 0.93), "class and conf stay");
+    }
+
+    #[test]
+    fn the_union_keeps_what_the_960_pass_found() {
+        // 6404: the 960 box reaches 23 px past the 640 one on the right.
+        let mut first: Vec<B> = vec![(2, 0.59, [2692.0, 1881.0, 5671.0, 3186.0])];
+        let second: Vec<B> = vec![(2, 0.87, [2422.0, 1858.0, 5648.0, 3181.0])];
+        merge_big_boxes(&mut first, &second, 2900.0);
+        assert_eq!(first[0].2, [2422.0, 1858.0, 5671.0, 3186.0]);
+    }
+
+    #[test]
+    fn a_small_box_is_untouched() {
+        let mut first: Vec<B> = vec![(2, 0.9, [100.0, 100.0, 1100.0, 700.0])];
+        let second: Vec<B> = vec![(2, 0.9, [60.0, 90.0, 1200.0, 710.0])];
+        merge_big_boxes(&mut first, &second, 3300.0);
+        assert_eq!(first[0].2, [100.0, 100.0, 1100.0, 700.0]);
+    }
+
+    #[test]
+    fn a_neighbouring_car_is_never_paired() {
+        // Big box and a 640 box of the car beside it: IoU far under the bar.
+        let mut first: Vec<B> = vec![(2, 0.9, [0.0, 0.0, 4000.0, 1700.0])];
+        let second: Vec<B> = vec![(2, 0.9, [3000.0, 0.0, 7000.0, 1700.0])];
+        merge_big_boxes(&mut first, &second, 3300.0);
+        assert_eq!(first[0].2, [0.0, 0.0, 4000.0, 1700.0]);
+    }
+
+    #[test]
+    fn no_partner_keeps_the_960_box() {
+        let mut first: Vec<B> = vec![(2, 0.9, [0.0, 0.0, 4000.0, 1700.0])];
+        merge_big_boxes(&mut first, &[], 3300.0);
+        assert_eq!(first[0].2, [0.0, 0.0, 4000.0, 1700.0]);
+    }
+
+    #[test]
+    fn people_are_never_stretched_or_used() {
+        let mut first: Vec<B> = vec![
+            (0, 0.9, [0.0, 0.0, 4000.0, 1700.0]),
+            (2, 0.9, [0.0, 2000.0, 4000.0, 3700.0]),
+        ];
+        let second: Vec<B> = vec![
+            (0, 0.9, [0.0, 0.0, 4800.0, 1700.0]),
+            (0, 0.9, [0.0, 2000.0, 4800.0, 3700.0]),
+        ];
+        merge_big_boxes(&mut first, &second, 3300.0);
+        assert_eq!(first[0].2, [0.0, 0.0, 4000.0, 1700.0], "person untouched");
+        assert_eq!(first[1].2, [0.0, 2000.0, 4000.0, 3700.0], "no vehicle partner");
+    }
+
+    #[test]
+    fn one_second_box_serves_one_first_box() {
+        // Two overlapping big boxes both resemble the one 640 box; the closer
+        // takes it, the other stays as it was.
+        let mut first: Vec<B> = vec![
+            (2, 0.93, [2000.0, 0.0, 6000.0, 1700.0]),
+            (2, 0.83, [1300.0, 0.0, 5300.0, 1700.0]),
+        ];
+        let second: Vec<B> = vec![(2, 0.96, [1275.0, 0.0, 6180.0, 1700.0])];
+        merge_big_boxes(&mut first, &second, 3300.0);
+        let wide = first.iter().filter(|b| b.2[2] - b.2[0] > 4800.0).count();
+        assert_eq!(wide, 1, "{first:?}");
+    }
 
     /// Raw YOLO output `[1, 84, anchors]`, as `decode` reads it.
     fn raw_output(anchors: usize, boxes: &[(usize, f32, [f32; 4])]) -> Vec<f32> {

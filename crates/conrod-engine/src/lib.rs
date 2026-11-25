@@ -1310,7 +1310,7 @@ pub fn cull_frame_live(
     let found = {
         let mut detector = lock(detector);
         step("detect");
-        detector.detect_letterboxed(input, &options(settings, profile))?
+        detector.detect_refined(input, &image, &options(settings, profile))?
     };
     let kept: Vec<conrod_core::progress::LiveBox> = found
         .iter()
