@@ -585,6 +585,19 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
       },
     },
     {
+      id: 'rescore',
+      label: 'Re-rate sharpness',
+      hint: 'Re-measure every subject at the album\u2019s blur strictness; keeps boxes, readings and your edits',
+      disabled: rerunBusy,
+      onClick: () => {
+        void run(async () => {
+          await call('rescore', { jobId });
+          await rv.refresh();
+          toast('Re-rating sharpness. Progress in Activity.');
+        });
+      },
+    },
+    {
       id: 'rescan',
       label: 'Rescan from pixels…',
       hint: 'Re-read every photo and re-measure sharpness; keeps your edits',
@@ -893,13 +906,18 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
           }
           // A grouping choice only shows once the album is regrouped; a preset or detection change is safe to regroup too.
           steps.push({ label: 'Regroup stacks', run: () => call('regroup', { jobId }) });
+          // Stars are stored at the strictness they were measured with: a new one only shows once the album is re-scored.
+          const rerate = typeof rest.blur_strictness === 'string';
+          if (rerate) steps.push({ label: 'Re-rate sharpness', run: () => call('rescore', { jobId }) });
           const outcome = await runSaveSteps(steps);
           // Whatever did save is real: refresh so the screen shows it, then tell the modal why it stays open.
           await Promise.resolve(onJobsChanged()).catch(() => undefined);
           await rv.refresh().catch(() => undefined);
           if (outcome.failed) throw new Error(saveFailureMessage(outcome));
           if (rescan) toast('Rescan this album to look for the newly switched-on subjects.');
-          toast('Shoot settings updated for this album and its stacks regrouped.');
+          toast(rerate
+            ? 'Shoot settings updated. Re-rating sharpness at the new strictness: progress in Activity.'
+            : 'Shoot settings updated for this album and its stacks regrouped.');
         }}
       />
       <ShootStatsModal

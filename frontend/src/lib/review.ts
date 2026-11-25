@@ -18,6 +18,8 @@ export type FrameFacts = {
   plate: string | null; number: string | null; vehicle: string | null;
   colour: string | null; colourCss: string | null; team: string | null;
   panned: boolean; pick: boolean; cull: string | null; cullDetail: string | null;
+  /** A pan whose main subject is sharp at one end only (the side of the frame), the other end soft: a look, not a fault. */
+  sharpEnd: 'left' | 'right' | null;
   /** A frame the detector found no vehicle in that the camera's sharp focus area keeps. */
   keepNote: string | null;
   /** One plain sentence: the main car and why this frame was kept or set aside. */
@@ -132,6 +134,17 @@ function needsLook(x: FrameFacts | undefined): boolean {
 
 const NOT_SUBJECT = new Set(['person', 'face', 'eye', 'plate']);
 
+/**
+ * Which end of a panned subject is the sharp one, when only one is: the rear of a car rotating through a corner
+ * smears while the front stays crisp. Only on a pan, and never on a frame set aside, so it marks a look worth
+ * keeping rather than every subject whose bands differ a little.
+ */
+function sharpEndOf(frame: Frame, dets: Detection[]): 'left' | 'right' | null {
+  const main = mainDetection(dets);
+  if (!main?.panning || frameExcluded(frame, dets)) return null;
+  return main.sharp_end === 'left' || main.sharp_end === 'right' ? main.sharp_end : null;
+}
+
 function factsFor(frame: Frame, dets: Detection[], burstSize: number): FrameFacts {
   const attrs = dets.map(parseAttributes);
   const pick = (key: AttributeKey) => first(attrs.map((a) => a[key]));
@@ -153,6 +166,7 @@ function factsFor(frame: Frame, dets: Detection[], burstSize: number): FrameFact
     reviewed: active.length > 0 && active.every((d) => Boolean(d.reviewed)),
     cull: frameExcluded(frame, dets) ? (frame.rejected ? 'Rejected · excluded from ML' : 'Culled · excluded from ML') : null,
     cullDetail: cullDetail(frame, dets),
+    sharpEnd: sharpEndOf(frame, dets),
     keepNote: keptByFocus ? 'No car found — kept because focus is sharp' : null,
     why: whyNote(frame, dets, burstSize),
     text: [frame.path, ...plates, ...numbers, vehicle, colour, team, ...attrs.map((a) => a.driver), ...attrs.map((a) => a.country), ...attrs.map((a) => a.person_name)].join(' ').toLowerCase(),

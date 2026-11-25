@@ -38,6 +38,7 @@ const Card = memo(function Card({ frame, facts, rank, selected, keeper, single, 
         <DecisionPill frame={frame} onDecide={(values) => onDecide?.(frame.id, values)} />
         <StarPill frame={frame} />
         {facts?.panned && <span className="focus panning" title="Subject sharp against a blurred background. Kept, never auto-culled">panned</span>}
+        {facts?.sharpEnd && <span className="focus panning" title={`Sharp at the ${facts.sharpEnd} end, softer at the other: the subject turning through the pan. A look, not a fault`}>{facts.sharpEnd} end sharp</span>}
         {suggested ? (
           <button type="button" className="suggest"
             aria-label="Keep this frame, the suggested keeper of its burst"

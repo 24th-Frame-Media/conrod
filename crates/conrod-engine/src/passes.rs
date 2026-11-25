@@ -875,6 +875,12 @@ pub fn pick_of_pass(
         tx.execute("UPDATE images SET burst_pick=1 WHERE id=?", [id])
             .map_err(err)?;
     }
+    let mut carried = 0usize;
+    for ((burst, group), candidate) in &best {
+        if let (Some(group), false) = (group, candidate.on_frame || candidate.af_subject) {
+            carried += carry_reading(&tx, job, *burst, *group, candidate.row)?;
+        }
+    }
     tx.commit().map_err(err)?;
     Ok(json!({
         "passes": passes,
@@ -882,8 +888,55 @@ pub fn pick_of_pass(
         // Bursts where nothing cleared the keeper bar: the UI says "no keeper"
         // instead of showing a green suggestion on the least-bad frame.
         "unpicked": passes.saturating_sub(picks.len() + frame_picks.len()),
-        "considered": found.len()
+        "considered": found.len(),
+        "carried": carried
     }))
+}
+
+/// When a burst's keeper moves to another frame of a car Identify has already
+/// read, the reading moves with it, so a re-rate or a regroup never turns an
+/// identified burst back into "new cars" (Challenge Bathurst Friday: 438 of
+/// them). Only where the burst holds exactly one read car: with two or more,
+/// the join that put the keeper in this group is a nearest-centre guess, and a
+/// guessed number is worse than an honest unread one. The best reading wins: a
+/// hand-settled one, then the most confident number. Returns 1 when it copied.
+fn carry_reading(
+    tx: &rusqlite::Transaction<'_>,
+    job: i64,
+    burst: i64,
+    group: i64,
+    keeper: i64,
+) -> Result<usize> {
+    const READ_IN_BURST: &str = "FROM detections r JOIN images ri ON ri.id=r.image_id \
+         WHERE ri.job_id=?1 AND ri.burst_key=?2 AND r.read_at IS NOT NULL \
+         AND COALESCE(r.region_type,'vehicle')='vehicle' AND COALESCE(ri.copy_of,0)=0";
+    let groups: i64 = tx
+        .query_row(
+            &format!("SELECT count(DISTINCT r.group_key) {READ_IN_BURST}"),
+            params![job, burst],
+            |r| r.get(0),
+        )
+        .map_err(err)?;
+    if groups != 1 {
+        return Ok(0);
+    }
+    let changed = tx
+        .execute(
+            &format!(
+                "UPDATE detections SET (number, number_source, number_conf, plate, plate_state, \
+                 plate_conf, attributes, reviewed, read_at, group_key, group_size, group_agreement, \
+                 group_colour_hex) = (SELECT r.number, r.number_source, r.number_conf, r.plate, \
+                 r.plate_state, r.plate_conf, r.attributes, r.reviewed, r.read_at, r.group_key, \
+                 r.group_size, r.group_agreement, r.group_colour_hex {READ_IN_BURST} \
+                 AND r.group_key=?3 ORDER BY COALESCE(r.reviewed,0) DESC, \
+                 COALESCE(r.number_conf,0) DESC, r.id LIMIT 1) \
+                 WHERE id=?4 AND read_at IS NULL AND COALESCE(reviewed,0)=0 \
+                 AND EXISTS (SELECT 1 {READ_IN_BURST} AND r.group_key=?3)"
+            ),
+            params![job, burst, group, keeper],
+        )
+        .map_err(err)?;
+    Ok(changed)
 }
 
 /// The frame's own fault as the pick reads it (`images.flaw`). A keep-together
@@ -4048,6 +4101,55 @@ mod tests {
         );
         assert_ne!(left, late);
         assert_one_keeper_per_unit(&lib, "two cars");
+    }
+
+    #[test]
+    fn a_keeper_that_moves_to_another_frame_of_a_read_car_takes_its_reading() {
+        let lib = Lib::new("pick-carry");
+        let (_, read) = shot(&lib, "1.jpg", 0.0, 0.90, Some(7));
+        lib.sql(
+            "UPDATE detections SET number='27', number_conf=0.95, read_at=100, \
+             attributes='{\"make\":\"Porsche\"}' WHERE id=?",
+            [read],
+        );
+        // A sharper frame of the same car: re-rated or added after Identify ran.
+        let (_, late) = shot(&lib, "2.jpg", 0.2, 0.97, None);
+        lib.sql("UPDATE images SET burst_key=1", params![]);
+        lib.run("pick_keepers", json!({"jobId": lib.job})).unwrap();
+        assert_eq!(picks(&lib), vec![late]);
+        let (number, read_at, group): (Option<String>, Option<f64>, Option<i64>) = lock(&lib.d().reader)
+            .query_row(
+                "SELECT number, read_at, group_key FROM detections WHERE id=?",
+                [late],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(number.as_deref(), Some("27"), "the car's number follows the keeper");
+        assert!(read_at.is_some(), "and the burst is not a new car to Identify");
+        assert_eq!(group, Some(7));
+    }
+
+    #[test]
+    fn a_two_car_burst_never_guesses_a_reading_onto_a_moved_keeper() {
+        let lib = Lib::new("pick-carry-two");
+        let (_, left) = shot(&lib, "1.jpg", 0.0, 0.94, Some(1));
+        let (_, right) = shot(&lib, "2.jpg", 0.1, 0.80, Some(2));
+        lib.sql("UPDATE detections SET x1=4000,x2=5000 WHERE id=?", [right]);
+        lib.sql(
+            "UPDATE detections SET number=CASE id WHEN ?1 THEN '1' ELSE '2' END, read_at=100 \
+             WHERE id IN (?1, ?2)",
+            params![left, right],
+        );
+        let (_, late) = shot(&lib, "3.jpg", 0.2, 0.97, None);
+        lib.sql("UPDATE images SET burst_key=1", params![]);
+        lib.run("pick_keepers", json!({"jobId": lib.job})).unwrap();
+        assert!(picks(&lib).contains(&late));
+        let read_at: Option<f64> = lock(&lib.d().reader)
+            .query_row("SELECT read_at FROM detections WHERE id=?", [late], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert!(read_at.is_none(), "two read cars: the moved keeper stays unread");
     }
 
     #[test]

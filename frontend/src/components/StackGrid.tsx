@@ -67,6 +67,7 @@ const StackCard = memo(function StackCard({ stack, selected, open, suggestion, s
             <DecisionPill frame={lead} onDecide={(values) => onDecide?.(lead.id, values)} />
             <StarPill frame={lead} />
             {fact?.panned && <span className="focus panning" title="Subject sharp against a blurred background. Kept, never auto-culled">panned</span>}
+            {fact?.sharpEnd && <span className="focus panning" title={`Sharp at the ${fact.sharpEnd} end, softer at the other: the subject turning through the pan. A look, not a fault`}>{fact.sharpEnd} end sharp</span>}
             {Boolean(lead.picked) && <span className="focus picked" title="Picked (P)">picked</span>}
             <button className="icon-btn" aria-label={fact?.cull ? 'Restore for ML' : 'Reject'} title={fact?.cull ? 'Restore for ML (U)' : 'Reject (X)'}
               onClick={(e) => { e.stopPropagation(); onReject?.(lead.id, !fact?.cull); }}><Icon name={fact?.cull ? 'undo' : 'x'} size={14} /></button>

@@ -10,6 +10,21 @@ import { subjectWords } from '../lib/subjects.mjs';
 import { GroupingFields, groupingOf, type GroupingValues } from './GroupingFields';
 import { IDENTIFY_SCOPE_OPTIONS, identifyScopeOf } from '../lib/identify.mjs';
 import { albumVisionHint, nextAlbumVision } from '../lib/vision.mjs';
+import { FIELDS } from '../lib/settings.mjs';
+
+const BLUR_OPTIONS: readonly { id: string; name: string }[] = FIELDS.blur_strictness.options ?? [];
+
+/** The album's own blur strictness when it chose one, otherwise null: it follows its shoot type. */
+function albumBlur(settings: Settings): string | null {
+  const s = settings as Record<string, unknown>;
+  return s.blur_explicit === true && typeof s.blur_strictness === 'string' ? s.blur_strictness : null;
+}
+
+/** The shoot type's own blur default, as the engine's preset table has it. */
+function presetBlur(profile: string): string {
+  const blur = (defaultSummary(profile) as { blur?: unknown }).blur;
+  return typeof blur === 'string' ? blur : 'moderate';
+}
 
 function seedOverrides(profile: string, rawOverrides: Overrides | undefined, settings: Settings): Overrides {
   const base = overridesOf(rawOverrides ?? settings.overrides);
@@ -52,6 +67,8 @@ type Props = {
     /** Per-album identify-step switches; `identify_decision` follows `moments_detect`. */
     identify_ocr: boolean;
     identify_decision: boolean;
+    /** Present only when the photographer changed it: saving it makes it the album's own choice. */
+    blur_strictness?: string;
   } & GroupingValues) => Promise<void>;
 };
 
@@ -77,6 +94,8 @@ export function ShootSettingsModal({
   const [identifyScope, setIdentifyScope] = useState<Scope>(() => identifyScopeOf(initialSettings.identify_scope));
   const [momentsThreshold, setMomentsThreshold] = useState(() => String(thresholdOf(initialSettings.moments_threshold)));
   const [grouping, setGrouping] = useState<GroupingValues>(() => groupingOf(initialSettings));
+  /** null: follow the shoot type's default. */
+  const [blur, setBlur] = useState<string | null>(() => albumBlur(initialSettings));
   const [saving, setSaving] = useState(false);
   /** Why the last save did not finish; the photographer's edits stay in the form beneath it. */
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -93,6 +112,7 @@ export function ShootSettingsModal({
     setIdentifyScope(identifyScopeOf(initialSettings.identify_scope));
     setMomentsThreshold(String(thresholdOf(initialSettings.moments_threshold)));
     setGrouping(groupingOf(initialSettings));
+    setBlur(albumBlur(initialSettings));
     setSaving(false);
     setSaveError(null);
   }, [visible]); // eslint-disable-line react-hooks/exhaustive-deps -- seed from saved album settings when opened
@@ -122,6 +142,7 @@ export function ShootSettingsModal({
         moments_threshold: thresholdOf(momentsThreshold),
         identify_ocr: identifyOcr,
         identify_decision: identifyDecision,
+        ...(blur !== null && blur !== albumBlur(initialSettings) ? { blur_strictness: blur } : {}),
         ...grouping,
       });
       onClose();
@@ -153,6 +174,23 @@ export function ShootSettingsModal({
               disabled={saving}
               user={profile === initialProfile ? userDefaults : undefined}
             />
+          </div>
+
+          <div className="field-group">
+            <label className="field-label" htmlFor="shoot-blur-strictness">Blur strictness</label>
+            <select
+              id="shoot-blur-strictness"
+              value={blur ?? presetBlur(profile)}
+              disabled={saving}
+              onChange={(e) => setBlur(e.target.value)}
+            >
+              {BLUR_OPTIONS.map((option) => (
+                <option key={option.id} value={option.id}>
+                  {option.name}{blur === null && option.id === presetBlur(profile) ? ' (shoot type default)' : ''}
+                </option>
+              ))}
+            </select>
+            <small className="muted">How much softness to accept before a photo loses stars. Changing it re-rates this album.</small>
           </div>
 
           <div className="field-group">

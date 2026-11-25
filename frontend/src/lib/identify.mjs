@@ -81,8 +81,11 @@ export function hasReadings(frames, facts) {
   return false;
 }
 
-/** The primary action once the album has a reading: it only reads what is new. */
+/**
+ * The primary action once the album has a reading: it only reads what nobody has read. "Unread", not "new":
+ * a keeper that moved to a frame Identify never saw counts here too, though no car was added.
+ */
 export function identifyNewLabel(n) {
   const count = Number.isFinite(n) ? Number(n) : 0;
-  return `Identify ${count.toLocaleString()} new ${count === 1 ? 'car' : 'cars'}`;
+  return `Identify ${count.toLocaleString()} unread ${count === 1 ? 'car' : 'cars'}`;
 }

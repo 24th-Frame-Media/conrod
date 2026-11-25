@@ -169,7 +169,7 @@ test('an identified album with new subjects stays identified and reads only the 
 
   assert.equal(hasReadings(frames, facts), true, 'accepting the album does not unidentify it');
   assert.equal(keeperCount(frames, facts, keepers), 2, 'only the new subjects are pending');
-  assert.equal(identifyNewLabel(keeperCount(frames, facts, keepers)), 'Identify 2 new cars');
+  assert.equal(identifyNewLabel(keeperCount(frames, facts, keepers)), 'Identify 2 unread cars');
 });
 
 test('an empty album counts zero in either scope', () => {
@@ -204,7 +204,7 @@ test('new cars on an identified album are the only prompt, and Skip leaves the o
   const eligible = keeperCount(frames, facts, keepers);
 
   assert.equal(eligible, 2);
-  assert.equal(identifyNewLabel(eligible), 'Identify 2 new cars');
+  assert.equal(identifyNewLabel(eligible), 'Identify 2 unread cars');
   assert.equal(hasReadings(frames, facts), true, 'the album stays identified');
   // Skip accepts the new cars as they stand without re-reading the old one: the
   // old reading is untouched and the new ones simply count as read.

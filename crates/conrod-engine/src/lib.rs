@@ -755,7 +755,18 @@ pub struct SubjectBlur {
     pub centre: f64,
     /// The worse of the two, which is what a subject's score is derived from.
     pub worst: f64,
+    /// How strong the whole box's strongest edges are
+    /// (`EdgeBlur::contrast`, 0..255 luma units); NaN when unmeasured.
+    pub contrast: f64,
 }
+
+/// Edge contrast (`EdgeBlur::contrast`) of a subject's box under which the
+/// subject is smeared, whatever its sigma says. The sigma is relative to the
+/// box's own strongest edges, so on a car shaken all over the faint streaks
+/// left behind read as crisp edges (CHB_7122: sigma 0.84 px, rated four stars,
+/// contrast 8.1). Every in-focus subject of the rated Challenge Bathurst set
+/// read 14 or more (main subjects 33-72).
+pub const SMEARED_CONTRAST: f64 = 12.0;
 
 /// What a subject is scored on: its edge blur, in native pixels at
 /// [`conrod_vision::edgeblur::REFERENCE_EDGE`], taken as the worse of the whole
@@ -786,6 +797,7 @@ pub fn subject_blur(grey: &Gray, bbox: [f64; 4], long_edge: usize) -> SubjectBlu
     // featureless subject) must read as *unmeasured*, not as perfectly sharp:
     // its relative edge floor otherwise pins sigma to the minimum.
     let edges = conrod_vision::edgeblur::measure(grey, Some([x0, y0, x1, y1]));
+    let contrast = edges.contrast;
     let whole = if edges.flat() {
         f64::NAN
     } else {
@@ -816,7 +828,15 @@ pub fn subject_blur(grey: &Gray, bbox: [f64; 4], long_edge: usize) -> SubjectBlu
         whole,
         centre,
         worst,
+        contrast,
     }
+}
+
+/// Whether a measured subject is smeared: its strongest edges are too faint to
+/// be in focus (see [`SMEARED_CONTRAST`]). A flat box (no edges at all) is
+/// unmeasured, not smeared, and an unmeasured contrast is never smeared.
+pub(crate) fn smeared(blur: &SubjectBlur) -> bool {
+    blur.contrast >= conrod_vision::edgeblur::MIN_CONTRAST && blur.contrast < SMEARED_CONTRAST
 }
 
 /// The edge-blur rating of a pixel box of the native luma, at the album's
@@ -894,6 +914,9 @@ pub(crate) fn rate_detected(
         // census. It only decides whether the centre was consulted.
         focus.score = score;
         measured = true;
+    }
+    if measured && smeared(&blur) {
+        focus.score = focus.score.min(flaw::BLURRED_CAP);
     }
     measured
 }
@@ -2536,6 +2559,63 @@ mod tests {
             "a sharp car on the same background stays above four stars: sigma {:.3} -> {score:.3}",
             sharp.worst
         );
+    }
+
+    /// A frame shaken all over (CHB_7122): everything heavily blurred, with
+    /// faint one-pixel diagonal streaks left on top, which is what the edge
+    /// census finds and calls crisp.
+    fn shaken_frame() -> Gray {
+        let (w, h) = SUBJECT_FRAME;
+        // The shake moves the whole picture: the car's outline smears with it.
+        let sharp = subject_frame(0, 0);
+        // Overcast and flat, as the real frame was: a third of the tonal range.
+        let mut data: Vec<f32> = sharp
+            .data
+            .iter()
+            .map(|&v| 128.0 + (v as f32 - 128.0) * 0.3)
+            .collect();
+        // Heavy enough that the smeared edges are fainter than the streaks,
+        // as on the real frame (car contrast 8.1, sigma read 0.84 px).
+        for _ in 0..16 {
+            data = box_blur(&data, w, h, 4);
+        }
+        for y in 0..h {
+            for x in 0..w {
+                if (x + y) % 23 == 0 {
+                    data[y * w + x] += 6.0;
+                }
+            }
+        }
+        Gray::new(
+            w,
+            h,
+            data.iter()
+                .map(|v| v.round().clamp(0.0, 255.0) as u8)
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn a_subject_shaken_all_over_is_smeared_however_crisp_its_streaks_read() {
+        let long = SUBJECT_FRAME.0.max(SUBJECT_FRAME.1);
+        let shaken = subject_blur(&shaken_frame(), CAR_BOX, long);
+        assert!(
+            smeared(&shaken),
+            "faint streaks over a smeared car are not focus: contrast {:.1}, sigma {:.2}",
+            shaken.contrast,
+            shaken.worst
+        );
+        for (name, frame) in [
+            ("sharp car", subject_frame(0, 0)),
+            ("sharp car, blurred background", subject_frame(2, 0)),
+        ] {
+            let blur = subject_blur(&frame, CAR_BOX, long);
+            assert!(
+                !smeared(&blur),
+                "{name} must not be smeared: contrast {:.1}",
+                blur.contrast
+            );
+        }
     }
 
     #[test]
