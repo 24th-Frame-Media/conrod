@@ -439,8 +439,7 @@ impl Runner<'_> {
         };
         let (iw, ih) = (rgb.width, rgb.height);
         let _grey = rgb.to_gray();
-        let input = detect::letterbox(&rgb);
-        let found = match self.detector.detect_letterboxed(input, self.options) {
+        let found = match self.detector.detect(&rgb, self.options) {
             Ok(f) => f,
             Err(e) => {
                 self.failures.push(json!({

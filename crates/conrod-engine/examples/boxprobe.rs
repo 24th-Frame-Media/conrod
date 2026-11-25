@@ -207,7 +207,9 @@ fn frame_detail(
     Ok(())
 }
 
-type Sampled = (f64, String, Rgb, [f64; 4], Option<[f64; 4]>, Option<[f64; 4]>);
+/// (worst extension, path, stored box, new box, 640 proxy box). Frames are
+/// reloaded for the overlays: holding 200 full-size frames needs ~19 GB.
+type Sampled = (f64, String, [f64; 4], Option<[f64; 4]>, Option<[f64; 4]>);
 
 fn sample(
     db: &Connection,
@@ -258,7 +260,7 @@ fn sample(
         let b960 = best_of(&d960);
         let dbig = detector.detect_letterboxed(detect::letterbox_at(&img, big), options)?;
         let bbig = best_of(&dbig);
-        let dnew = detector.detect_refined(detect::letterbox(&img), &img, options)?;
+        let dnew = detector.detect(&img, options)?;
         let bnew = best_of(&dnew);
         let (nl, nr) = match (bnew, bbig) {
             (Some(n), Some(p)) => ((n[0] - p[0]) / (n[2] - n[0]), (p[2] - n[2]) / (n[2] - n[0])),
@@ -309,15 +311,16 @@ fn sample(
         let worst = [el, er, xl, xr].into_iter().filter(|v| v.is_finite()).fold(0.0, f64::max);
         results.push((
             worst,
-            Path::new(path).file_stem().unwrap().to_string_lossy().into_owned(),
-            img,
+            path.clone(),
             *sb,
             bnew,
             bbig,
         ));
     }
     results.sort_by(|a, b| b.0.total_cmp(&a.0));
-    for (worst, name, img, sb, bbig, env) in results.into_iter().take(12) {
+    for (worst, path, sb, bbig, env) in results.into_iter().take(12) {
+        let name = Path::new(&path).file_stem().unwrap().to_string_lossy().into_owned();
+        let img = load(&path)?;
         let file = format!("{out}/{name}_ext{:.0}.jpg", worst * 100.0);
         overlay(&img, &sb, bbig.as_ref(), env.as_ref(), &file)?;
         println!("overlay {file}");
@@ -393,12 +396,12 @@ fn compare(
         let img = load(&path)?;
         let (_, _, _, stored) = stored_for(db, &path)?;
         // Time each twice (first run warms the session) and keep the second.
-        let mut time = |detector: &mut Detector, refine: bool| -> Result<(Vec<detect::Detection>, f64), String> {
+        let time = |detector: &mut Detector, refine: bool| -> Result<(Vec<detect::Detection>, f64), String> {
             detector.refine_big_boxes = refine;
             let mut last = (Vec::new(), 0.0);
             for _ in 0..2 {
                 let t = std::time::Instant::now();
-                let d = detector.detect_refined(detect::letterbox(&img), &img, options)?;
+                let d = detector.detect(&img, options)?;
                 last = (d, t.elapsed().as_secs_f64() * 1000.0);
             }
             Ok(last)

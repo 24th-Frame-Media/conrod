@@ -29,26 +29,25 @@ const DOMINANT_BOX_SHARE: f32 = 0.25;
 /// quarter of the frame at this confidence.
 const DOMINANT_CONF: f32 = 0.20;
 
-/// A vehicle box this long (its longer side, in pixels of the 960 network
-/// input) is looked at a second time at [`REFINE_IMGSZ`]. YOLO26m at 960 cuts
-/// the ends off cars that big: measured on the 200 sampled main subjects of
-/// Challenge Bathurst Friday, none under 500 net px was over 10% short, 42%
-/// of those of 500-600 and 53% of those over 600 missed more than 10% of their
-/// width
-/// (CHB_4925: the nose starts at x=2074 at 960, x=1275 at 640 and in the
-/// frame; CHB_7494: the bumper is 200 px short). The cut-off follows the
-/// car's size in network pixels, not the frame's, so it holds at any imgsz.
-/// 480 sits just under the first truncated frames.
-pub const BIG_BOX_NET_PX: f64 = 480.0;
-/// The network size of that second look: at 640 (the size the model was
-/// trained at) the same cars come out whole, and the two passes agree to a
-/// median 0.2% of the box width on the cars that were not cut.
-pub const REFINE_IMGSZ: usize = 640;
-/// A 640 box only stands in for a big 960 box when they overlap this much, so a
-/// car beside it can never be paired. A box cut short of half its true width
-/// is not recovered; the 960 box stays.
-const REFINE_MIN_IOU: f64 = 0.5;
-
+/// The network size of the second look at a big vehicle box. YOLO26m's box
+/// regression runs out of range near ~600 px of span at `IMGSZ` (its P5 ceiling),
+/// which clips the front or rear off tight vehicles; at 640, the size the model
+/// was trained at, the same car comes out whole and agrees with the 960 box to a
+/// median 0.2% of its width on cars the 960 pass did not cut.
+pub const FALLBACK_IMGSZ: usize = 640;
+/// A vehicle box this long (longer side, in `IMGSZ` network pixels) is looked at
+/// a second time at [`FALLBACK_IMGSZ`]. Measured on the 200 sampled main
+/// subjects of Challenge Bathurst Friday (6960x4640): none under 450 px was more
+/// than 10% short, 42% of those of 500-600 and 53% of those over 600 missed more
+/// than 10% of their width (CHB_4925: the nose starts at x=2074 at 960, x=1275 at
+/// 640 and in the frame; CHB_7494, 484 px, is 250 px short at the bumper). The
+/// cut follows the car's size in network pixels, not the frame's, so it holds at
+/// any frame size; 480 sits just under the first truncated frames.
+const SATURATION_SPAN: f64 = 480.0;
+/// A fallback box only stands in for a saturated one when they overlap this
+/// much, so a car beside it can never be paired. A box cut short of half its true
+/// width is not recovered: the 960 box stays.
+const FALLBACK_MIN_IOU: f64 = 0.5;
 /// COCO ids. The person id is `conrod-core`'s too, so the sport rules and the
 /// detector cannot disagree about which class is a person.
 pub use conrod_core::sport::PERSON;
@@ -142,8 +141,10 @@ pub enum Device {
 
 pub struct Detector {
     session: Session,
-    /// Look again at [`REFINE_IMGSZ`] at vehicle boxes over [`BIG_BOX_NET_PX`].
-    /// On by default; off reproduces the plain 960 pass (for comparisons).
+    /// Look again at [`FALLBACK_IMGSZ`] at saturated vehicle boxes (see
+    /// [`SATURATION_SPAN`]). On by default; off reproduces the plain 960 pass
+    /// (for comparisons). A caller sharing the detector behind a lock reads it
+    /// with the first pass.
     pub refine_big_boxes: bool,
     /// What is actually running, for the status area to say.
     pub device: &'static str,
@@ -192,44 +193,20 @@ impl Detector {
         })
     }
 
-    /// Find subjects in one upright frame, with detect.py's rules applied.
+    /// Find subjects in one upright frame, with detect.py's rules applied and
+    /// big vehicle boxes re-checked at [`FALLBACK_IMGSZ`] (see [`Detector::raw`]).
     pub fn detect(
         &mut self,
         frame: &Rgb,
         options: &DetectOptions,
     ) -> Result<Vec<Detection>, String> {
-        self.detect_refined(letterbox(frame), frame, options)
+        let boxes = self.raw(frame, options)?;
+        Ok(filter_boxes(boxes, frame.width, frame.height, options))
     }
 
-    /// `detect` for a frame already run through `letterbox` (see
-    /// `detect_letterboxed`), with the big-box second look. `frame` is the
-    /// image `input` was made from.
-    ///
-    /// The second look changes the boxes before `filter`, so the rules that
-    /// read a box's size (the dominant share, inside-a-bigger-one, the keep
-    /// order, the crop padding) all see the corrected extent.
-    pub fn detect_refined(
-        &mut self,
-        input: Letterboxed,
-        frame: &Rgb,
-        options: &DetectOptions,
-    ) -> Result<Vec<Detection>, String> {
-        let (width, height) = input.frame;
-        let min_side = BIG_BOX_NET_PX / input.gain;
-        let mut boxes = self.run(input, options)?;
-        if self.refine_big_boxes && boxes.iter().any(|b| is_big_vehicle(b, min_side)) {
-            // A failed second look leaves the 960 boxes, never fails the frame.
-            if let Ok(second) = self.run(letterbox_at(frame, REFINE_IMGSZ), options) {
-                merge_big_boxes(&mut boxes, &second, min_side);
-            }
-        }
-        Ok(filter(boxes, width, height, options))
-    }
-
-    /// `detect` for a frame already run through `letterbox`. That resize is
-    /// the costly, parallelisable half, so a caller sharing this detector
-    /// behind a lock does it before taking the lock and holds it only for
-    /// the network.
+    /// The plain `IMGSZ` pass with detect.py's rules applied, for a frame
+    /// already run through `letterbox`, and no second look: probes that compare
+    /// sizes use it. The scan does not (see `raw_letterboxed`).
     pub fn detect_letterboxed(
         &mut self,
         input: Letterboxed,
@@ -240,16 +217,36 @@ impl Detector {
         Ok(filter(boxes, width, height, options))
     }
 
-    /// What the network itself found, as ultralytics would report it:
-    /// (class, confidence, box in frame pixels).
+    /// The plain `IMGSZ` network pass for a frame already run through
+    /// `letterbox`: that resize is the costly, parallelisable half, so a caller
+    /// sharing this detector behind a lock does it before taking the lock and
+    /// holds it only for the network. That caller then runs
+    /// [`refine_with_fallback`] (which resizes again outside the lock and takes
+    /// the lock only for the second network pass) and [`filter_boxes`].
+    pub fn raw_letterboxed(
+        &mut self,
+        input: Letterboxed,
+        options: &DetectOptions,
+    ) -> Result<Vec<(usize, f32, [f64; 4])>, String> {
+        self.run(input, options)
+    }
+
+    /// What the network found, as ultralytics would report it (class,
+    /// confidence, box in frame pixels), with saturated vehicle boxes re-checked
+    /// at [`FALLBACK_IMGSZ`] ([`refine_with_fallback`]). The evaluation harnesses
+    /// read boxes through this, so they see what a scan sees. For the plain
+    /// pass use [`Detector::raw_letterboxed`].
     pub fn raw(
         &mut self,
         frame: &Rgb,
         options: &DetectOptions,
     ) -> Result<Vec<(usize, f32, [f64; 4])>, String> {
-        self.run(letterbox(frame), options)
+        let boxes = self.run(letterbox(frame), options)?;
+        let enabled = self.refine_big_boxes;
+        Ok(refine_with_fallback(boxes, frame, enabled, |input| {
+            self.run(input, options)
+        }))
     }
-
     /// Diagnostics: every anchor of the class filter above `conf`, before any
     /// NMS, in frame pixels, at network size `imgsz`. Same decode as `run`.
     pub fn candidates(
@@ -381,57 +378,104 @@ fn iou(a: &[f64; 4], b: &[f64; 4]) -> f64 {
     }
 }
 
-/// A vehicle box whose longer side is at least `min_side` frame pixels.
-fn is_big_vehicle(b: &(usize, f32, [f64; 4]), min_side: f64) -> bool {
-    VEHICLES.contains(&b.0) && (b.2[2] - b.2[0]).max(b.2[3] - b.2[1]) >= min_side
+/// True when a box's longer side, at `IMGSZ`, reaches [`SATURATION_SPAN`].
+pub fn box_saturated(bbox: &[f64; 4], width: usize, height: usize) -> bool {
+    let scale = IMGSZ as f64 / width.max(height).max(1) as f64;
+    (bbox[2] - bbox[0]).max(bbox[3] - bbox[1]) * scale >= SATURATION_SPAN
 }
 
-/// Stretch each big vehicle box of `first` (the 960 pass) to the union of
-/// itself and the box of `second` (the 640 pass) that overlaps it most, when
-/// the two overlap by at least [`REFINE_MIN_IOU`]. Class and confidence stay
-/// the 960 box's. Each `second` box serves one `first` box, the best pair
-/// first, so two cars side by side cannot both take the same box. Small boxes,
-/// non-vehicles and boxes with no partner are left as they are.
+/// True when any vehicle box is saturated. People and animals never are: the
+/// ceiling is measured on cars, and their boxes are not stretched.
+pub fn any_box_saturated(boxes: &[(usize, f32, [f64; 4])], width: usize, height: usize) -> bool {
+    boxes
+        .iter()
+        .any(|(class, _, b)| VEHICLES.contains(class) && box_saturated(b, width, height))
+}
+
+/// Stretch each saturated vehicle box of `primary` (the 960 pass) to the union of
+/// itself and the vehicle box of `fallback` (the 640 pass) that overlaps it most,
+/// when the two overlap by at least [`FALLBACK_MIN_IOU`]. Class and confidence stay
+/// the 960 box's (a race car the 640 pass calls a truck is still the same car).
+/// Each fallback box serves one primary box, best pair first, so two cars side by
+/// side cannot both take the same box. Small boxes, non-vehicles and boxes with
+/// no partner are left as they are.
 ///
-/// The union, not the 640 box alone: the 960 box is only ever too short, but
-/// the 640 box is not always the wider one (6404: the 960 box ends 23 px
-/// further right), and the union can never lose ground the 960 pass found.
-pub fn merge_big_boxes(
-    first: &mut [(usize, f32, [f64; 4])],
-    second: &[(usize, f32, [f64; 4])],
-    min_side: f64,
-) {
+/// The union, not the 640 box alone: the 960 box is only ever too short, but the
+/// 640 box is not always the wider one (6404: the 960 box ends 23 px further
+/// right), and the union can never lose ground the 960 pass found.
+pub fn merge_fallback_boxes(
+    mut primary: Vec<(usize, f32, [f64; 4])>,
+    fallback: Vec<(usize, f32, [f64; 4])>,
+    width: usize,
+    height: usize,
+) -> Vec<(usize, f32, [f64; 4])> {
     let mut pairs: Vec<(f64, usize, usize)> = Vec::new();
-    for (i, a) in first.iter().enumerate() {
-        if !is_big_vehicle(a, min_side) {
+    for (i, a) in primary.iter().enumerate() {
+        if !VEHICLES.contains(&a.0) || !box_saturated(&a.2, width, height) {
             continue;
         }
-        for (j, b) in second.iter().enumerate() {
+        for (j, b) in fallback.iter().enumerate() {
             if !VEHICLES.contains(&b.0) {
                 continue;
             }
             let overlap = iou(&a.2, &b.2);
-            if overlap >= REFINE_MIN_IOU {
+            if overlap >= FALLBACK_MIN_IOU {
                 pairs.push((overlap, i, j));
             }
         }
     }
     pairs.sort_by(|a, b| b.0.total_cmp(&a.0));
-    let (mut done_first, mut done_second) = (vec![false; first.len()], vec![false; second.len()]);
+    let (mut done_primary, mut done_fallback) =
+        (vec![false; primary.len()], vec![false; fallback.len()]);
     for (_, i, j) in pairs {
-        if done_first[i] || done_second[j] {
+        if done_primary[i] || done_fallback[j] {
             continue;
         }
-        done_first[i] = true;
-        done_second[j] = true;
-        let (a, b) = (&mut first[i].2, &second[j].2);
+        done_primary[i] = true;
+        done_fallback[j] = true;
+        let (a, b) = (&mut primary[i].2, &fallback[j].2);
         a[0] = a[0].min(b[0]);
         a[1] = a[1].min(b[1]);
         a[2] = a[2].max(b[2]);
         a[3] = a[3].max(b[3]);
     }
+    primary
 }
 
+/// The one place the second look is decided and merged. When `enabled` and any
+/// vehicle box in `boxes` (the `IMGSZ` pass) is saturated, `frame` is resized to
+/// [`FALLBACK_IMGSZ`] here, in the caller's thread, and handed to `second`, which
+/// runs the network (a caller behind a lock takes the lock only inside it). A
+/// failed second look leaves the 960 boxes: it never fails the frame.
+///
+/// The merge runs before [`filter_boxes`], so the dominant share,
+/// inside-a-bigger-one, keep-largest and crop-padding rules all see the corrected
+/// extent.
+pub fn refine_with_fallback(
+    boxes: Vec<(usize, f32, [f64; 4])>,
+    frame: &Rgb,
+    enabled: bool,
+    second: impl FnOnce(Letterboxed) -> Result<Vec<(usize, f32, [f64; 4])>, String>,
+) -> Vec<(usize, f32, [f64; 4])> {
+    if !enabled || !any_box_saturated(&boxes, frame.width, frame.height) {
+        return boxes;
+    }
+    match second(letterbox_at(frame, FALLBACK_IMGSZ)) {
+        Ok(fallback) => merge_fallback_boxes(boxes, fallback, frame.width, frame.height),
+        Err(_) => boxes,
+    }
+}
+
+/// Apply Conrod's post-detection rules to raw boxes (after
+/// [`refine_with_fallback`]).
+pub fn filter_boxes(
+    boxes: Vec<(usize, f32, [f64; 4])>,
+    width: usize,
+    height: usize,
+    options: &DetectOptions,
+) -> Vec<Detection> {
+    filter(boxes, width, height, options)
+}
 /// `[1, 84, N]` -> boxes in frame pixels.
 fn decode(
     raw: &[f32],
@@ -558,56 +602,89 @@ pub fn expand_box(b: [f64; 4], width: usize, height: usize, options: &DetectOpti
 
 #[cfg(test)]
 mod tests {
-    use super::{class_name, decode, merge_big_boxes, DetectOptions, Letterboxed, ANIMALS};
+    use super::{
+        any_box_saturated, box_saturated, class_name, decode, merge_fallback_boxes,
+        refine_with_fallback, DetectOptions, Letterboxed, ANIMALS,
+    };
+    use crate::imageops::Rgb;
 
     type B = (usize, f32, [f64; 4]);
+
+    /// A 6960x4640 frame's boxes: 480 net px is 3480 frame px.
+    const W: usize = 6960;
+    const H: usize = 4640;
 
     #[test]
     fn a_big_cut_box_is_stretched_to_the_640_one() {
         // CHB_4925: nose cut at 960, whole at 640.
-        let mut first: Vec<B> = vec![(2, 0.93, [2074.0, 1552.0, 6161.0, 3292.0])];
+        let first: Vec<B> = vec![(2, 0.93, [2074.0, 1552.0, 6161.0, 3292.0])];
         let second: Vec<B> = vec![(2, 0.96, [1275.0, 1544.0, 6182.0, 3281.0])];
-        merge_big_boxes(&mut first, &second, 3300.0);
-        assert_eq!(first[0].2, [1275.0, 1544.0, 6182.0, 3292.0]);
-        assert_eq!((first[0].0, first[0].1), (2, 0.93), "class and conf stay");
+        let merged = merge_fallback_boxes(first, second, W, H);
+        assert_eq!(merged[0].2, [1275.0, 1544.0, 6182.0, 3292.0]);
+        assert_eq!((merged[0].0, merged[0].1), (2, 0.93), "class and conf stay");
+    }
+
+    #[test]
+    fn a_full_frame_box_recovers_its_clipped_front() {
+        // A 4096x2720 frame: the 960 pass caps near 600 px (1321..3874), the 640
+        // pass returns the whole car (400..3891).
+        let clipped: B = (2, 0.88, [1321.0, 534.0, 3874.0, 2289.0]);
+        let distant: B = (2, 0.91, [100.0, 100.0, 600.0, 400.0]);
+        let full: B = (2, 0.89, [400.0, 534.0, 3891.0, 2289.0]);
+        assert!(box_saturated(&clipped.2, 4096, 2720));
+        assert!(!box_saturated(&distant.2, 4096, 2720));
+        assert!(any_box_saturated(&[clipped, distant], 4096, 2720));
+        let merged = merge_fallback_boxes(vec![clipped, distant], vec![full], 4096, 2720);
+        assert_eq!(merged[0].2, full.2, "the saturated box adopts the whole car");
+        assert_eq!(merged[1].2, distant.2, "the distant box is untouched");
     }
 
     #[test]
     fn the_union_keeps_what_the_960_pass_found() {
-        // 6404: the 960 box reaches 23 px past the 640 one on the right.
-        let mut first: Vec<B> = vec![(2, 0.59, [2692.0, 1881.0, 5671.0, 3186.0])];
-        let second: Vec<B> = vec![(2, 0.87, [2422.0, 1858.0, 5648.0, 3181.0])];
-        merge_big_boxes(&mut first, &second, 2900.0);
-        assert_eq!(first[0].2, [2422.0, 1858.0, 5671.0, 3186.0]);
+        // As 6404: the 960 box reaches 23 px past the 640 one on the right.
+        let first: Vec<B> = vec![(2, 0.59, [2000.0, 1881.0, 5671.0, 3186.0])];
+        let second: Vec<B> = vec![(2, 0.87, [1730.0, 1858.0, 5648.0, 3181.0])];
+        let merged = merge_fallback_boxes(first, second, W, H);
+        assert_eq!(merged[0].2, [1730.0, 1858.0, 5671.0, 3186.0]);
     }
 
     #[test]
     fn a_small_box_is_untouched() {
-        let mut first: Vec<B> = vec![(2, 0.9, [100.0, 100.0, 1100.0, 700.0])];
+        let first: Vec<B> = vec![(2, 0.9, [100.0, 100.0, 1100.0, 700.0])];
         let second: Vec<B> = vec![(2, 0.9, [60.0, 90.0, 1200.0, 710.0])];
-        merge_big_boxes(&mut first, &second, 3300.0);
-        assert_eq!(first[0].2, [100.0, 100.0, 1100.0, 700.0]);
+        let merged = merge_fallback_boxes(first, second, W, H);
+        assert_eq!(merged[0].2, [100.0, 100.0, 1100.0, 700.0]);
     }
 
     #[test]
     fn a_neighbouring_car_is_never_paired() {
-        // Big box and a 640 box of the car beside it: IoU far under the bar.
-        let mut first: Vec<B> = vec![(2, 0.9, [0.0, 0.0, 4000.0, 1700.0])];
+        // A big box and the 640 box of the car beside it: IoU far under the bar.
+        let first: Vec<B> = vec![(2, 0.9, [0.0, 0.0, 4000.0, 1700.0])];
         let second: Vec<B> = vec![(2, 0.9, [3000.0, 0.0, 7000.0, 1700.0])];
-        merge_big_boxes(&mut first, &second, 3300.0);
-        assert_eq!(first[0].2, [0.0, 0.0, 4000.0, 1700.0]);
+        let merged = merge_fallback_boxes(first, second, W, H);
+        assert_eq!(merged[0].2, [0.0, 0.0, 4000.0, 1700.0]);
     }
 
     #[test]
     fn no_partner_keeps_the_960_box() {
-        let mut first: Vec<B> = vec![(2, 0.9, [0.0, 0.0, 4000.0, 1700.0])];
-        merge_big_boxes(&mut first, &[], 3300.0);
-        assert_eq!(first[0].2, [0.0, 0.0, 4000.0, 1700.0]);
+        let first: Vec<B> = vec![(2, 0.9, [0.0, 0.0, 4000.0, 1700.0])];
+        let merged = merge_fallback_boxes(first, Vec::new(), W, H);
+        assert_eq!(merged[0].2, [0.0, 0.0, 4000.0, 1700.0]);
+    }
+
+    #[test]
+    fn the_label_does_not_have_to_agree() {
+        // The 640 pass calls the same race car a truck: still one vehicle.
+        let first: Vec<B> = vec![(2, 0.9, [2000.0, 0.0, 6000.0, 1700.0])];
+        let second: Vec<B> = vec![(7, 0.8, [1300.0, 0.0, 6100.0, 1700.0])];
+        let merged = merge_fallback_boxes(first, second, W, H);
+        assert_eq!(merged[0].2, [1300.0, 0.0, 6100.0, 1700.0]);
+        assert_eq!(merged[0].0, 2, "the 960 label stays");
     }
 
     #[test]
     fn people_are_never_stretched_or_used() {
-        let mut first: Vec<B> = vec![
+        let first: Vec<B> = vec![
             (0, 0.9, [0.0, 0.0, 4000.0, 1700.0]),
             (2, 0.9, [0.0, 2000.0, 4000.0, 3700.0]),
         ];
@@ -615,25 +692,41 @@ mod tests {
             (0, 0.9, [0.0, 0.0, 4800.0, 1700.0]),
             (0, 0.9, [0.0, 2000.0, 4800.0, 3700.0]),
         ];
-        merge_big_boxes(&mut first, &second, 3300.0);
-        assert_eq!(first[0].2, [0.0, 0.0, 4000.0, 1700.0], "person untouched");
-        assert_eq!(first[1].2, [0.0, 2000.0, 4000.0, 3700.0], "no vehicle partner");
+        assert!(any_box_saturated(&first, W, H), "the car is saturated");
+        assert!(!any_box_saturated(&first[..1], W, H), "a person never is");
+        let merged = merge_fallback_boxes(first, second, W, H);
+        assert_eq!(merged[0].2, [0.0, 0.0, 4000.0, 1700.0], "person untouched");
+        assert_eq!(merged[1].2, [0.0, 2000.0, 4000.0, 3700.0], "no vehicle partner");
     }
 
     #[test]
     fn one_second_box_serves_one_first_box() {
         // Two overlapping big boxes both resemble the one 640 box; the closer
         // takes it, the other stays as it was.
-        let mut first: Vec<B> = vec![
+        let first: Vec<B> = vec![
             (2, 0.93, [2000.0, 0.0, 6000.0, 1700.0]),
             (2, 0.83, [1300.0, 0.0, 5300.0, 1700.0]),
         ];
         let second: Vec<B> = vec![(2, 0.96, [1275.0, 0.0, 6180.0, 1700.0])];
-        merge_big_boxes(&mut first, &second, 3300.0);
-        let wide = first.iter().filter(|b| b.2[2] - b.2[0] > 4800.0).count();
-        assert_eq!(wide, 1, "{first:?}");
+        let merged = merge_fallback_boxes(first, second, W, H);
+        let wide = merged.iter().filter(|b| b.2[2] - b.2[0] > 4800.0).count();
+        assert_eq!(wide, 1, "{merged:?}");
     }
 
+    #[test]
+    fn the_second_look_runs_only_when_wanted_and_never_fails_the_frame() {
+        let frame = Rgb::new(64, 64, vec![0; 64 * 64 * 3]);
+        let big: Vec<B> = vec![(2, 0.9, [0.0, 0.0, 40.0, 40.0])];
+        let small: Vec<B> = vec![(2, 0.9, [0.0, 0.0, 2.0, 2.0])];
+        let panics = |_| -> Result<Vec<B>, String> { panic!("no second look wanted") };
+        assert_eq!(refine_with_fallback(big.clone(), &frame, false, panics), big);
+        assert_eq!(refine_with_fallback(small.clone(), &frame, true, panics), small);
+        let fails = |_| Err("session".to_string());
+        assert_eq!(refine_with_fallback(big.clone(), &frame, true, fails), big);
+        let wider = |_| Ok(vec![(2usize, 0.9f32, [0.0, 0.0, 60.0, 40.0])]);
+        let merged = refine_with_fallback(big, &frame, true, wider);
+        assert_eq!(merged[0].2, [0.0, 0.0, 60.0, 40.0]);
+    }
     /// Raw YOLO output `[1, 84, anchors]`, as `decode` reads it.
     fn raw_output(anchors: usize, boxes: &[(usize, f32, [f32; 4])]) -> Vec<f32> {
         let mut raw = vec![0.0; 84 * anchors];

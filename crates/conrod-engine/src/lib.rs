@@ -1306,12 +1306,22 @@ pub fn cull_frame_live(
     live(Live::Stage("read"));
     // Resize outside the lock: only the network itself is serial.
     let input = detect::letterbox(&image);
+    let detect_options = options(settings, profile);
     step("detect:wait");
-    let found = {
+    let (boxes, refine) = {
         let mut detector = lock(detector);
         step("detect");
-        detector.detect_refined(input, &image, &options(settings, profile))?
+        (
+            detector.raw_letterboxed(input, &detect_options)?,
+            detector.refine_big_boxes,
+        )
     };
+    // A saturated vehicle box gets a second look at 640: its resize runs here,
+    // outside the lock, and the lock is taken only for the network pass.
+    let boxes = detect::refine_with_fallback(boxes, &image, refine, |input| {
+        lock(detector).raw_letterboxed(input, &detect_options)
+    });
+    let found = detect::filter_boxes(boxes, fw, fh, &detect_options);
     let kept: Vec<conrod_core::progress::LiveBox> = found
         .iter()
         .map(|det| {

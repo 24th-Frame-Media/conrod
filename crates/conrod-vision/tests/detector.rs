@@ -40,7 +40,10 @@ fn boxes_match_ultralytics_when_available() {
     for frame in fixture["frames"].as_array().unwrap() {
         let bytes = std::fs::read(frame["frame"].as_str().unwrap()).unwrap();
         let image = Rgb::decode_jpeg(&bytes, 1).unwrap();
-        let mut got = detector.raw(&image, &options).unwrap();
+        // The plain network pass: ultralytics' reference has no second look.
+        let mut got = detector
+            .raw_letterboxed(conrod_vision::detect::letterbox(&image), &options)
+            .unwrap();
         for r in frame["boxes"].as_array().unwrap() {
             want += 1;
             let b: Vec<f64> = r["box"]
