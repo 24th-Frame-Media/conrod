@@ -184,6 +184,7 @@ test('action tags read as words, and an unknown tag passes through', () => {
   assert.equal(actionLabel('airborne'), 'Airborne');
   assert.equal(actionLabel('tyre_smoke'), 'Tyre smoke');
   assert.equal(actionLabel('wheel_lift'), 'Wheel lift');
+  assert.equal(actionLabel('knee_down'), 'Knee down');
   assert.equal(actionLabel('mystery'), 'mystery');
   assert.equal(actionLabel(null), '');
 });

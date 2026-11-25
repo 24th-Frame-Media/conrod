@@ -678,6 +678,16 @@ export default {
           "weight": 0.6
         },
         {
+          "key": "knee_down",
+          "label": "Knee down",
+          "weight": 0.6
+        },
+        {
+          "key": "elbow_down",
+          "label": "Elbow down",
+          "weight": 0.5
+        },
+        {
           "key": "close_racing",
           "label": "Close racing",
           "weight": 0.7
@@ -984,6 +994,21 @@ export default {
           "weight": 0.6
         },
         {
+          "key": "knee_down",
+          "label": "Knee down",
+          "weight": 0.6
+        },
+        {
+          "key": "elbow_down",
+          "label": "Elbow down",
+          "weight": 0.5
+        },
+        {
+          "key": "foot_down",
+          "label": "Foot down",
+          "weight": 0.5
+        },
+        {
           "key": "close_racing",
           "label": "Close racing",
           "weight": 0.7
@@ -1145,6 +1170,11 @@ export default {
           "key": "wheel_lift",
           "label": "Wheel lift",
           "weight": 0.6
+        },
+        {
+          "key": "foot_down",
+          "label": "Foot down",
+          "weight": 0.5
         },
         {
           "key": "crash",

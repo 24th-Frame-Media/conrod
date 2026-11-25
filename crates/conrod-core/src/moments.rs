@@ -56,6 +56,24 @@ const WHEEL_LIFT: Moment = m(
     "Is a wheel clearly off the ground?",
     0.6,
 );
+const KNEE_DOWN: Moment = m(
+    "knee_down",
+    "Knee down",
+    "Is a motorcycle rider's knee touching the track?",
+    0.6,
+);
+const ELBOW_DOWN: Moment = m(
+    "elbow_down",
+    "Elbow down",
+    "Is a motorcycle rider's elbow touching the track?",
+    0.5,
+);
+const FOOT_DOWN: Moment = m(
+    "foot_down",
+    "Foot down",
+    "Is a motorcycle rider's foot out on the ground in a slide?",
+    0.5,
+);
 const KERB: Moment = m(
     "kerb_strike",
     "Kerb strike",
@@ -143,13 +161,17 @@ const BALL: Moment = m(
 );
 
 const MOTORSPORT: &[Moment] = &[
-    SMOKE, FLAMES, SPARKS, KERB, WHEEL_LIFT, CLOSE, CONTACT, CRASH, CHEQUERED, PODIUM,
+    SMOKE, FLAMES, SPARKS, KERB, WHEEL_LIFT, KNEE_DOWN, ELBOW_DOWN, CLOSE, CONTACT, CRASH,
+    CHEQUERED, PODIUM,
 ];
 const TRACK: &[Moment] = &[
     SMOKE,
     SPARKS,
     KERB,
     WHEEL_LIFT,
+    KNEE_DOWN,
+    ELBOW_DOWN,
+    FOOT_DOWN,
     CLOSE,
     CONTACT,
     CRASH,
@@ -198,6 +220,7 @@ const RALLY: &[Moment] = &[
         0.7,
     ),
     WHEEL_LIFT,
+    FOOT_DOWN,
     CRASH,
     CROWD,
 ];
@@ -665,7 +688,8 @@ pub fn vocabulary(preset: ShootPreset) -> &'static [Moment] {
 
 /// Words the vision model used to tag vehicles before the vocabulary, kept
 /// readable: `VehicleAnalysis.action` still holds them.
-pub const LEGACY_ACTION_TAGS: [&str; 8] = [
+/// A motorcycle adds the rider's knee, elbow and foot.
+pub const LEGACY_ACTION_TAGS: [&str; 11] = [
     "airborne",
     "dust",
     "tyre_smoke",
@@ -674,6 +698,9 @@ pub const LEGACY_ACTION_TAGS: [&str; 8] = [
     "sparks",
     "contact",
     "wheel_lift",
+    "knee_down",
+    "elbow_down",
+    "foot_down",
 ];
 
 /// One tag a judge reported, with its probability.
@@ -871,6 +898,7 @@ mod tests {
             .map(|m| m.key)
             .collect();
         assert!(track.contains(&"tyre_smoke") && track.contains(&"wheel_lift"));
+        assert!(track.contains(&"knee_down"), "a track day has bikes on it");
         let wedding: Vec<_> = vocabulary(ShootPreset::Wedding)
             .iter()
             .map(|m| m.key)
@@ -953,7 +981,8 @@ mod tests {
 
     #[test]
     fn legacy_action_tags_are_still_a_known_set() {
-        assert_eq!(LEGACY_ACTION_TAGS.len(), 8);
+        assert_eq!(LEGACY_ACTION_TAGS.len(), 11);
         assert!(LEGACY_ACTION_TAGS.contains(&"tyre_smoke"));
+        assert!(LEGACY_ACTION_TAGS.contains(&"knee_down"));
     }
 }

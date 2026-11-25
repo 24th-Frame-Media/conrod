@@ -36,7 +36,8 @@ pub struct VehicleAnalysis {
     pub sponsors: Vec<String>,
     pub text: Vec<String>,
     /// Visible action effects: `airborne`, `dust`, `tyre_smoke`, `spray`,
-    /// `flames`, `sparks`, `contact`, `wheel_lift`.
+    /// `flames`, `sparks`, `contact`, `wheel_lift`; a motorcycle also
+    /// `knee_down`, `elbow_down`, `foot_down`.
     pub action: Vec<String>,
     pub is_competition: bool,
     pub vlm_conf: f64,
@@ -217,18 +218,21 @@ impl Default for OcrReading {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NumberCandidate {
     pub number: String,
-    /// "door", "bonnet", "roof", "windscreen", "nose" or "other".
+    /// A car's "door", "bonnet", "roof", "windscreen" or "nose"; a
+    /// motorcycle's "front", "side", "tail", "rider" or "helmet"; or "other".
     pub location: String,
 }
 
 /// How prominent a number's panel is. A door or bonnet panel is the largest
 /// the car carries; a nose board is regularly a different, decorative number.
+/// A motorcycle's front and side plates are its official numbers; a helmet
+/// often carries the rider's personal one.
 fn location_rank(location: &str) -> i32 {
     match location.trim().to_lowercase().as_str() {
-        "door" | "bonnet" => 4,
-        "roof" => 3,
-        "windscreen" => 2,
-        "nose" => 1,
+        "door" | "bonnet" | "front" | "side" => 4,
+        "roof" | "tail" => 3,
+        "windscreen" | "rider" => 2,
+        "nose" | "helmet" => 1,
         _ => 0,
     }
 }
@@ -492,6 +496,24 @@ mod choose_race_number_tests {
         assert_eq!(
             choose_race_number(&candidates, none, &HashMap::new()).as_deref(),
             Some("5")
+        );
+    }
+
+    #[test]
+    fn a_bike_front_or_side_plate_beats_its_helmet_and_tail() {
+        let candidates = [
+            candidate("46", "helmet"),
+            candidate("8", "tail"),
+            candidate("27", "side"),
+        ];
+        assert_eq!(
+            choose_race_number(&candidates, none, &HashMap::new()).as_deref(),
+            Some("27")
+        );
+        let front = [candidate("46", "helmet"), candidate("93", "front")];
+        assert_eq!(
+            choose_race_number(&front, none, &HashMap::new()).as_deref(),
+            Some("93")
         );
     }
 
