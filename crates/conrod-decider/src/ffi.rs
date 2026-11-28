@@ -184,7 +184,10 @@ bind_all! {
 }
 
 /// The DLLs every install needs, in dependency order.
+#[cfg(windows)]
 pub const RUNTIME_DLLS: [&str; 4] = ["ggml-base.dll", "ggml.dll", "llama.dll", "mtmd.dll"];
+#[cfg(not(windows))]
+pub const RUNTIME_DLLS: [&str; 4] = ["libggml-base.so", "libggml.so", "libllama.so", "libmtmd.so"];
 
 impl Api {
     /// Load the runtime from `dir` and register its compute backends (Vulkan, CPU).
@@ -206,10 +209,10 @@ impl Api {
                 return Err(format!("{} is missing from {}", dll, dir.display()));
             }
         }
-        let base = open("ggml-base.dll")?;
-        let ggml = open("ggml.dll")?;
-        let llama = open("llama.dll")?;
-        let mtmd = open("mtmd.dll")?;
+        let base = open(RUNTIME_DLLS[0])?;
+        let ggml = open(RUNTIME_DLLS[1])?;
+        let llama = open(RUNTIME_DLLS[2])?;
+        let mtmd = open(RUNTIME_DLLS[3])?;
         let api = Api::bind(llama, mtmd, ggml, base)?;
         let c = CString::new(dir.to_string_lossy().as_bytes()).map_err(|e| e.to_string())?;
         unsafe {
