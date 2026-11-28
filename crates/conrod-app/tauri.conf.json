@@ -47,7 +47,8 @@
       "nsis"
     ],
     "icon": [
-      "icons/conrod.ico"
+      "icons/conrod.ico",
+      "icons/conrod.png"
     ],
     "shortDescription": "Cull, review and keyword your photographs",
     "category": "Photography",
