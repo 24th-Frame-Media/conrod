@@ -149,7 +149,7 @@ impl TasteModel {
             let builder = Session::builder().map_err(|e| e.to_string())?;
             let builder = if gpu {
                 builder
-                    .with_execution_providers([ep::DirectML::default().build().error_on_failure()])
+                    .with_execution_providers([crate::detect::gpu_ep()?])
             } else {
                 builder
                     .with_intra_threads(threads)
@@ -170,13 +170,13 @@ impl TasteModel {
             Device::DirectMl => Ok(TasteModel {
                 session: open(true)?,
                 head,
-                device: "DirectML",
+                device: crate::detect::GPU_EP_NAME,
             }),
             Device::Auto => match open(true) {
                 Ok(session) => Ok(TasteModel {
                     session,
                     head,
-                    device: "DirectML",
+                    device: crate::detect::GPU_EP_NAME,
                 }),
                 Err(_) => Ok(TasteModel {
                     session: open(false)?,

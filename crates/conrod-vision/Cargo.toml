@@ -12,13 +12,17 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg"]
 # Decodes with DCT scaling (1/2, 1/4, 1/8), which the detector path relies on.
 jpeg-decoder = "0.3"
 oar-ocr = { version = "0.9.2", default-features = false }
-# ONNX Runtime; DirectML runs on any DirectX 12 GPU with nothing to install.
-ort = { version = "=2.0.0-rc.13", features = ["directml"] }
+# ONNX Runtime. On Windows DirectML runs on any DirectX 12 GPU with nothing to
+# install; elsewhere only the CPU provider is used.
+ort = { version = "=2.0.0-rc.13" }
 # Already in Cargo.lock (a transitive dep); used directly for the sharpness
 # feature's high-frequency energy ratio.
 rustfft = "6.4"
 # The taste head is a JSON file; read at runtime, not just in tests.
 serde_json = { version = "1", features = ["float_roundtrip"] }
+
+[target.'cfg(windows)'.dependencies]
+ort = { version = "=2.0.0-rc.13", features = ["directml"] }
 
 [dev-dependencies]
 # The real-data check reads RAW previews; a dev-dependency cycle is fine and

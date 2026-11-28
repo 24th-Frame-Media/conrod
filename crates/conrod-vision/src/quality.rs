@@ -29,7 +29,7 @@ impl QualityModel {
             let builder = Session::builder().map_err(|e| e.to_string())?;
             let builder = if gpu {
                 builder
-                    .with_execution_providers([ep::DirectML::default().build().error_on_failure()])
+                    .with_execution_providers([crate::detect::gpu_ep()?])
             } else {
                 builder
                     .with_intra_threads(1)
@@ -44,7 +44,7 @@ impl QualityModel {
         match open(gpu) {
             Ok(session) => Ok(QualityModel {
                 session,
-                device: if gpu { "DirectML" } else { "CPU" },
+                device: if gpu { crate::detect::GPU_EP_NAME } else { "CPU" },
             }),
             Err(_) if gpu => Ok(QualityModel {
                 session: open(false)?,

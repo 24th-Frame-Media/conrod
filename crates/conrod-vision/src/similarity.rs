@@ -30,7 +30,7 @@ impl Embedder {
             let builder = Session::builder().map_err(|e| e.to_string())?;
             let builder = if gpu {
                 builder
-                    .with_execution_providers([ep::DirectML::default().build().error_on_failure()])
+                    .with_execution_providers([crate::detect::gpu_ep()?])
             } else {
                 // One thread per session: the analysis pool already runs
                 // several workers, and letting each fan out again
@@ -52,12 +52,12 @@ impl Embedder {
             }),
             Device::DirectMl => Ok(Embedder {
                 session: open(true)?,
-                device: "DirectML",
+                device: crate::detect::GPU_EP_NAME,
             }),
             Device::Auto => match open(true) {
                 Ok(session) => Ok(Embedder {
                     session,
-                    device: "DirectML",
+                    device: crate::detect::GPU_EP_NAME,
                 }),
                 Err(_) => Ok(Embedder {
                     session: open(false)?,

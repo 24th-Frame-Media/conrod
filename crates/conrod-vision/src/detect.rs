@@ -133,7 +133,7 @@ impl Detection {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Device {
-    /// DirectML if a DirectX 12 GPU will take it, else the CPU.
+    /// The GPU provider (DirectML on Windows) if it will take the model, else the CPU.
     Auto,
     Cpu,
     DirectMl,
@@ -150,6 +150,25 @@ pub struct Detector {
     pub device: &'static str,
 }
 
+/// Name of the GPU execution provider on this platform, for the status area.
+#[cfg(windows)]
+pub(crate) const GPU_EP_NAME: &str = "DirectML";
+#[cfg(not(windows))]
+pub(crate) const GPU_EP_NAME: &str = "GPU";
+
+/// The GPU execution provider: DirectML on Windows (any DirectX 12 GPU, nothing
+/// to install). Other platforms ship no GPU provider with the bundled ONNX
+/// Runtime, so this is an error and `Device::Auto` falls back to the CPU.
+#[cfg(windows)]
+pub(crate) fn gpu_ep() -> Result<ort::ep::ExecutionProviderDispatch, String> {
+    Ok(ep::DirectML::default().build().error_on_failure())
+}
+
+#[cfg(not(windows))]
+pub(crate) fn gpu_ep() -> Result<ort::ep::ExecutionProviderDispatch, String> {
+    Err("no GPU execution provider on this platform".to_string())
+}
+
 /// Open an ONNX session with the requested provider. Shared by detector,
 /// plate detector/reader, and the similarity embedder.
 pub(crate) fn open_session(
@@ -161,7 +180,7 @@ pub(crate) fn open_session(
         let mut builder = Session::builder().map_err(|e| e.to_string())?;
         if gpu {
             builder = builder
-                .with_execution_providers([ep::DirectML::default().build().error_on_failure()])
+                .with_execution_providers([crate::detect::gpu_ep()?])
                 .map_err(fail)?;
         } else {
             // A share of the cores, so several CPU sessions can run side by side.
@@ -175,9 +194,9 @@ pub(crate) fn open_session(
     };
     match device {
         Device::Cpu => Ok((open(false)?, "CPU")),
-        Device::DirectMl => Ok((open(true)?, "DirectML")),
+        Device::DirectMl => Ok((open(true)?, GPU_EP_NAME)),
         Device::Auto => match open(true) {
-            Ok(session) => Ok((session, "DirectML")),
+            Ok(session) => Ok((session, GPU_EP_NAME)),
             Err(_) => Ok((open(false)?, "CPU")),
         },
     }

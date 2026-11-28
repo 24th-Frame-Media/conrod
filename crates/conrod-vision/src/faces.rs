@@ -39,7 +39,7 @@ pub(crate) fn session_with(model: &Path, gpu: bool) -> Result<Session, String> {
     let build = |gpu: bool| -> Result<Session, String> {
         let b = Session::builder().map_err(|e| e.to_string())?;
         let b = if gpu {
-            b.with_execution_providers([ep::DirectML::default().build().error_on_failure()])
+            b.with_execution_providers([crate::detect::gpu_ep()?])
         } else {
             b.with_execution_providers([ep::CPU::default().build()])
         };
