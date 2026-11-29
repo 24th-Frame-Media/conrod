@@ -211,23 +211,43 @@ npm --prefix frontend test
 
 `cargo build -p conrod-app` runs the frontend build itself (`beforeBuildCommand`) so it needs `npm ci` first. For a headless smoke test: `WEBKIT_DISABLE_DMABUF_RENDERER=1 GDK_BACKEND=x11 xvfb-run -a Conrod`.
 
-**Execution providers.** `ort`'s DirectML feature is Windows-only (`cfg(windows)` in `conrod-vision`). On Linux the detector, plate, OCR, faces, similarity and taste models run on ONNX Runtime's **CPU** provider (`Device::Auto` falls back to it; the status area says `CPU`). The CPU detector (YOLO11s at 960 px) plus sharpness handled 10 JPEGs of 12-30 MP in about 5 s on a Ryzen 7 2700X, 2 frames/s with six workers. ROCm/MIGraphX is not wired up. `ort` downloads its prebuilt static ONNX Runtime at build time, which links fine under the Nix shell.
+**Execution providers.** `ort`'s DirectML feature is Windows-only (`cfg(windows)` in `conrod-vision`). On Linux the detector, plate, OCR, faces, similarity and taste models run on ONNX Runtime's **WebGPU** provider (Dawn over Vulkan, so any Vulkan GPU, no ROCm or CUDA), falling back to the CPU provider when WebGPU will not take a model or no Vulkan device exists; the status area says `WebGPU` or `CPU`. On an RX 6700 XT the YOLO26m detector runs 3000x2000 frames at about 17 fps against 1.2 fps on the Ryzen 7 2700X's CPU provider (`cargo run --release -p conrod-vision --example epbench -- <model.onnx> cpu|gpu [runs]`). The prebuilt ONNX Runtime comes with `libwebgpu_dawn.so`, a dynamic dependency: the binaries carry an `$ORIGIN` / `$ORIGIN/../lib/conrod` rpath, and a bare `cargo run` of an example needs `LD_LIBRARY_PATH=$CARGO_TARGET_DIR/release`.
 
 **Where things live** (`CONROD_HOME`, default `~/.conrod`, same as Windows):
 
 | What | Where |
 | --- | --- |
-| ONNX models (`yolo26m-960.onnx`, plates, OCR, DINOv2, YuNet) | `~/.conrod/models/` (symlinks to `crates/conrod-app/resources/models/` in a checkout that has them are fine; a missing `yolo26m-960.onnx` can be pointed at `yolo11s-960.onnx`, which has the same output shape) |
+| ONNX models (`yolo26m-960.onnx`, plates, OCR, DINOv2, YuNet) | `~/.conrod/models/`; `conrod-cli install-models` (or Settings) downloads them, including `yolo26m-960.onnx` from the `assets-v1` release |
 | Decision model: `decider-flash-v1.2-q8_0.gguf` + `mmproj-decider-flash-v1.2-f16.gguf` (teacher) | `~/.conrod/models/` |
 | `conrod-decider:2b`: `conrod-decider-2b-q8_0.gguf` + `mmproj-conrod-decider-2b-f16.gguf` | `~/.conrod/models/`; select with Settings -> Precision -> 2B (`decider_quant = "2b"`), or it is the last automatic choice when the teacher's 4-bit does not fit |
 | Spotter VLM: `conrod-spotter-2b-v3-q8_0.gguf` + `mmproj-conrod-spotter-2b-v3-f16.gguf` | `~/.conrod/models/`; the built-in vision server runs it instead of Qwen3-VL-8B whenever both files exist |
 | llama.cpp runtime (`libllama.so`, `libmtmd.so`, `libggml*.so`, `libggml-vulkan.so`, `llama-server`) | `~/.conrod/tools/decider-runtime/` |
 
-The runtime is not downloaded on Linux (the manifest's `llama-*-win-vulkan-x64.zip` is Windows-only): build llama.cpp b12359 with `-DGGML_VULKAN=ON -DLLAMA_BUILD_SERVER=ON -DLLAMA_USE_PREBUILT_UI=OFF` inside `nix-shell nix/shell.nix` and copy or symlink the `.so` files and `llama-server` there. The `.so` files must find `libvulkan.so.1` (the shell's `LD_LIBRARY_PATH` does) and `VK_DRIVER_FILES` should name the RADV ICD (`/run/opengl-driver/share/vulkan/icd.d/radeon_icd.x86_64.json`) so lavapipe is never chosen.
+The Linux manifest entry downloads the official llama.cpp b12359 Ubuntu Vulkan build (`llama-b12359-bin-ubuntu-vulkan-x64.tar.gz`) into that folder, and ExifTool's Perl tarball when neither a bundled copy nor `exiftool` on `PATH` exists. Those are generic glibc binaries: they do not run on NixOS, where the Nix package (below) bundles a patched runtime and the download is skipped. To use your own build, point `CONROD_RUNTIME_DIR` at a folder with `libllama.so`, `libmtmd.so`, `libggml*.so`, `libggml-vulkan.so` and `llama-server`. The `.so` files must find `libvulkan.so.1` and `VK_DRIVER_FILES` should name the RADV ICD (`/run/opengl-driver/share/vulkan/icd.d/radeon_icd.x86_64.json`) so lavapipe is never chosen.
+
+**Runtime discovery.** The llama.cpp runtime, ExifTool and the archive tool are looked for in this order, first hit wins:
+
+1. the environment: `CONROD_RUNTIME_DIR` (a folder), `CONROD_EXIFTOOL` (the executable), `CONROD_BSDTAR` (the executable);
+2. a bundled copy: `../lib/conrod` relative to the executable (`lib/conrod/exiftool/` for ExifTool), `/app/lib/conrod` (Flatpak), `resources/` beside the executable;
+3. `~/.conrod/tools` (what the app downloaded: `decider-runtime/`, `exiftool/`);
+4. `PATH`: `exiftool`; `bsdtar`, then `tar` (GNU `tar` reads the Linux `.tar.gz` assets, not zips).
+
+Models are looked for in `CONROD_MODELS_DIR`, `~/.conrod/models` (what you downloaded or placed there wins), then the bundled `models/` folders (`../lib/conrod/models`, `/app/lib/conrod/models`, `resources/models`).
+
+**Hugging Face token.** `conrod-decider-2b` and `conrod-spotter-2b-v3` are in private Hugging Face repositories (`kapsikkum/conrod-decider-2b`, `kapsikkum/conrod-spotter-2b`). The downloader sends `Authorization: Bearer <token>` to `huggingface.co` (and nowhere else) when `HF_TOKEN` is set or `~/.cache/huggingface/token` exists (`huggingface-cli login` writes it; `HF_HOME` is honoured). Without a token a 401/403/404 from Hugging Face is reported as "this file is in a private repository: set HF_TOKEN". Place the files by hand in `~/.conrod/models/` if you prefer.
 
 **VRAM** is read from amdgpu sysfs (`/sys/class/drm/card*/device/mem_info_vram_{total,used}`), falling back to `nvidia-smi`. Measured on an RX 6700 XT (12 GB), whole process, 1.6 MP requests: teacher int8 5.86 GiB, `conrod-decider:2b` 3.96 GiB, spotter 3.36 GiB; the spotter and the 2B decider resident together peak at 9.0 GiB including the ~1.7 GiB the desktop already holds.
 
-**Known gaps.** The Windows-only parts are `windows`-crate job objects (the child-process kill-on-close guarantee does not exist on Linux: a pid file sweep covers a crashed run only), the NSIS bundle (`tauri build` targets `nsis`; build the binary with `cargo build`), and the asset manifest (ExifTool and the llama.cpp runtime entries are Windows zips; use the Nix ExifTool and a local llama.cpp build). `install-models` and the Settings downloads fetch everything else normally. GPU execution for the ONNX models is not available on Linux.
+**Known gaps.** The child-process kill-on-close guarantee is a job object on Windows; on Linux `llama-server` gets `PR_SET_PDEATHSIG(SIGTERM)` (set from one long-lived thread, since the kernel ties the signal to the spawning thread) plus the pid-file sweep. There is no NSIS installer on Linux; see "Linux packages" for the tarball, Arch, Flatpak and Nix.
+
+### Linux packages
+
+`scripts/package-linux.sh` (run it as `nix-shell nix/shell.nix --run scripts/package-linux.sh`) builds the release binaries and assembles `dist/conrod-<version>-x86_64-linux.tar.zst`: `bin/{Conrod,conrod-cli}` with `$ORIGIN`-relative rpaths and the standard glibc loader, `lib/conrod/` (llama.cpp Vulkan runtime and `llama-server`, `libwebgpu_dawn.so`, the pinned ONNX models), `share/applications/conrod.desktop`, `share/icons`, licences. glibc, WebKitGTK, GTK and the Vulkan loader come from the distro; the build host's glibc sets the minimum (binaries built on this NixOS host need glibc 2.43).
+
+- **Tarball:** unpack anywhere and run `bin/Conrod`. Install ExifTool (`perl-image-exiftool`, `libimage-exiftool-perl`) or let the app fetch it.
+- **Arch:** `packaging/arch/conrod-bin/PKGBUILD` (+ `.SRCINFO`) installs the tarball to `/opt/conrod` with `/usr/bin/conrod` and `/usr/bin/conrod-cli` symlinks, the desktop file and icons. Put the tarball next to the PKGBUILD and run `makepkg -si`.
+- **Flatpak:** `packaging/flatpak/com.kapsikkum.Conrod.yml` (app id `com.kapsikkum.Conrod`, GNOME 51 runtime) repackages the same tarball and builds Perl and ExifTool as modules. Access: network, Wayland/X11, `/dev/dri`, the home folder, Pictures and `/mnt` (a NAS; read-write because Conrod writes ratings and keywords, `flatpak override --user --filesystem=/mnt:ro com.kapsikkum.Conrod` restricts it). `CONROD_RUNTIME_DIR=/app/lib/conrod`.
+- **Nix:** `flake.nix` exposes `packages.x86_64-linux.{conrod,default}` and `nixosModules.default` (`programs.conrod.enable`). `nix/package.nix` builds from source with fixed-output fetches for the npm tree and ONNX Runtime and bundles the pinned llama.cpp runtime. See `packaging/nixos/README.md` for the snippet to add to a NixOS flake and a `modules/programs/conrod/default.nix` draft.
 
 ### Dev mode
 
