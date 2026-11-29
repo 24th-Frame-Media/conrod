@@ -10,7 +10,7 @@
 # The llama.cpp runtime (the decision model and the built-in vision model run in
 # it) is the pinned official Ubuntu Vulkan build, patched with autoPatchelfHook:
 # the ABI Conrod's FFI was written against, by construction. Pass
-# `llama-cpp = pkgs.llama-cpp.override { vulkanSupport = true; }` to use nixpkgs'
+# `llamaCpp = pkgs.llama-cpp.override { vulkanSupport = true; }` to use nixpkgs'
 # instead (its version must stay ABI-compatible with the pinned build).
 #
 # Installed layout: bin/{Conrod,conrod-cli} (wrapped), lib/conrod/ (runtime,
@@ -48,7 +48,7 @@
   exiftool,
   libarchive,
   patchelf,
-  llama-cpp ? null,
+  llamaCpp ? null,
   src ? ../.,
 }:
 let
@@ -107,11 +107,11 @@ let
   # libggml*.so, libmtmd.so and llama-server in one folder.
   llamaFromNixpkgs = runCommand "llama-cpp-runtime" { } ''
     mkdir -p $out/lib/conrod
-    for f in ${lib.getLib llama-cpp}/lib/*.so*; do ln -s $f $out/lib/conrod/; done
-    ln -s ${llama-cpp}/bin/llama-server $out/lib/conrod/llama-server
+    for f in ${lib.getLib llamaCpp}/lib/*.so*; do ln -s $f $out/lib/conrod/; done
+    ln -s ${llamaCpp}/bin/llama-server $out/lib/conrod/llama-server
   '';
 
-  runtime = if llama-cpp == null then llamaPrebuilt else llamaFromNixpkgs;
+  runtime = if llamaCpp == null then llamaPrebuilt else llamaFromNixpkgs;
 in
 rustPlatform.buildRustPackage {
   pname = "conrod";
