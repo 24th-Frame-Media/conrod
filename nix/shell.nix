@@ -14,7 +14,7 @@ pkgs.mkShell {
   packages = with pkgs; [
     cargo rustc clippy rustfmt pkg-config gcc gnumake cmake ninja git python3
     nodejs wrapGAppsHook3 vulkan-headers shaderc spirv-tools glslang
-    vulkan-tools xvfb-run exiftool libarchive
+    vulkan-tools xvfb-run exiftool libarchive patchelf zstd imagemagick
   ];
   buildInputs = libs ++ [ pkgs.glib-networking ];
   LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath libs;

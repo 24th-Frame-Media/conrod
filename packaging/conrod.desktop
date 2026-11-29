@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Conrod
+GenericName=Photo culling
+Comment=Cull, review and keyword your photographs
+Exec=conrod
+Icon=conrod
+Terminal=false
+Categories=Graphics;Photography;
+StartupWMClass=Conrod
