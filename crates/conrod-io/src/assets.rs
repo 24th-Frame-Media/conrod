@@ -692,6 +692,30 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "needs HF_TOKEN or ~/.cache/huggingface/token and network"]
+    fn a_private_hugging_face_file_answers_a_head_request_with_the_token() {
+        let asset = manifest()
+            .into_iter()
+            .find(|a| a.name == "conrod-spotter-2b-v3-q8_0.gguf")
+            .unwrap();
+        let url = &asset.sources[0];
+        let agent = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(30)))
+            .build()
+            .new_agent();
+        let response = authorised(agent.head(url), url)
+            .call()
+            .unwrap_or_else(|e| panic!("{}", describe(url, e)));
+        assert_eq!(response.status().as_u16(), 200);
+        let length = response
+            .headers()
+            .get("content-length")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.parse::<u64>().ok());
+        assert_eq!(length, Some(asset.size));
+    }
+
+    #[test]
     fn the_default_detector_is_pinned_and_installed_by_default() {
         let assets = manifest();
         let detector = assets
