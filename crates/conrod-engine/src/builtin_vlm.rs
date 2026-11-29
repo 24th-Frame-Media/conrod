@@ -81,16 +81,15 @@ pub struct BuiltinPaths {
 impl BuiltinPaths {
     /// Discover the bundled runtime and Qwen3-VL GGUF pair on disk.
     pub fn probe() -> Result<Self, String> {
-        let model = models::find(models::VISION).ok_or_else(|| {
+        let (model_name, mmproj_name) = models::builtin_vision();
+        let model = models::find(model_name).ok_or_else(|| {
             format!(
-                "Built-in vision weights ({}) are not downloaded. Install them in Settings → AI models.",
-                models::VISION
+                "Built-in vision weights ({model_name}) are not downloaded. Install them in Settings → AI models."
             )
         })?;
-        let mmproj = models::find(models::VISION_MMPROJ).ok_or_else(|| {
+        let mmproj = models::find(mmproj_name).ok_or_else(|| {
             format!(
-                "Built-in vision projector ({}) is not downloaded. Install it in Settings → AI models.",
-                models::VISION_MMPROJ
+                "Built-in vision projector ({mmproj_name}) is not downloaded. Install it in Settings → AI models."
             )
         })?;
         let server = models::vision_server().ok_or_else(|| {

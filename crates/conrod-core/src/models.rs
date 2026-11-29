@@ -37,6 +37,12 @@ pub const TASTE_HEAD: &str = "taste-head.json";
 /// projector. Opt-in (optional in scripts/assets.json), fetched resumably.
 pub const VISION: &str = "Qwen3VL-8B-Instruct-Q4_K_M.gguf";
 pub const VISION_MMPROJ: &str = "mmproj-Qwen3VL-8B-Instruct-F16.gguf";
+/// conrod-spotter-2b-v3: the Qwen3-VL-2B fine-tune for vehicles, plates, race
+/// numbers and action tags. When both files are installed the built-in vision
+/// server runs it instead of the stock 8B (see [`builtin_vision`]). Opt-in,
+/// placed by hand until it is hosted.
+pub const SPOTTER: &str = "conrod-spotter-2b-v3-q8_0.gguf";
+pub const SPOTTER_MMPROJ: &str = "mmproj-conrod-spotter-2b-v3-f16.gguf";
 /// The decision model (Perplexity pplx-decider-flash-v1.2, official GGUF): int8 weights,
 /// the vision projector, and the int4 file derived from the int8 on the machine.
 /// All opt-in (optional in scripts/assets.json).
@@ -125,6 +131,16 @@ pub fn exiftool() -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
+/// The (weights, projector) pair the built-in vision server loads: the
+/// spotter when both its files are installed, else the stock Qwen3-VL-8B.
+pub fn builtin_vision() -> (&'static str, &'static str) {
+    if find(SPOTTER).is_some() && find(SPOTTER_MMPROJ).is_some() {
+        (SPOTTER, SPOTTER_MMPROJ)
+    } else {
+        (VISION, VISION_MMPROJ)
+    }
+}
+
 /// The unpacked llama.cpp runtime for the decision model, if installed.
 pub fn decider_runtime() -> Option<PathBuf> {
     let dir = data_root().join("tools").join(DECIDER_RUNTIME);
@@ -159,6 +175,12 @@ mod tests {
         assert_eq!(find(DETECTOR), Some(dir.join("models").join(DETECTOR)));
         assert_eq!(find("nope.onnx"), None);
         assert_eq!(expected("nope.onnx"), dir.join("models").join("nope.onnx"));
+        // The built-in vision pair is the stock one until both spotter files exist.
+        assert_eq!(builtin_vision(), (VISION, VISION_MMPROJ));
+        std::fs::write(dir.join("models").join(SPOTTER), b"x").unwrap();
+        assert_eq!(builtin_vision(), (VISION, VISION_MMPROJ));
+        std::fs::write(dir.join("models").join(SPOTTER_MMPROJ), b"x").unwrap();
+        assert_eq!(builtin_vision(), (SPOTTER, SPOTTER_MMPROJ));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

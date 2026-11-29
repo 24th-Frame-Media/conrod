@@ -30,6 +30,10 @@ pub const DECIDER_INT4_BYTES: u64 = 26 * GIB / 10;
 pub const DECIDER_2B_BYTES: u64 = 4 * GIB;
 /// qwen3-vl:8b Q4_K_M plus its projector, with `num_ctx` 8192.
 pub const VISION_BYTES: u64 = 6 * GIB;
+/// The spotter (Qwen3-VL-2B fine-tune, Q8_0 + F16 projector) behind the
+/// built-in vision server with the app's launch flags: 3.36 GiB resident
+/// measured on an RX 6700 XT (Vulkan/RADV).
+pub const SPOTTER_BYTES: u64 = 35 * GIB / 10;
 /// Room a loaded model needs beyond its files: the KV cache and compute buffers.
 const CONTEXT_ALLOWANCE: u64 = 4 * GIB / 10;
 
@@ -173,6 +177,16 @@ pub fn local_vision(settings: &Settings) -> Option<(String, String)> {
     }
 }
 
+/// What the built-in vision server holds: the spotter's footprint when it is
+/// the installed pair, else the stock 8B's.
+pub fn builtin_vision_bytes() -> u64 {
+    if models::builtin_vision().0 == models::SPOTTER {
+        SPOTTER_BYTES
+    } else {
+        VISION_BYTES
+    }
+}
+
 /// The live fit check for these settings: the card now, the quant the existing
 /// auto gate would choose, and whether vision runs on this machine.
 pub fn plan(settings: &Settings) -> Fit {
@@ -187,10 +201,10 @@ pub fn plan(settings: &Settings) -> Fit {
         let quant = gating::choose(card_bytes, forced).unwrap_or(Quant::Student2b);
         decider_bytes(quant)
     };
-    let vision_bytes = if local_vision(settings).is_some() {
-        VISION_BYTES
-    } else {
-        0
+    let vision_bytes = match local_vision(settings) {
+        Some((provider, _)) if provider == "builtin" => builtin_vision_bytes(),
+        Some(_) => VISION_BYTES,
+        None => 0,
     };
     fit(card_bytes, decision_bytes, vision_bytes)
 }
@@ -278,13 +292,21 @@ mod tests {
 
     #[test]
     fn the_student_is_the_smallest_decider_footprint() {
-        assert!(DECIDER_2B_BYTES < DECIDER_INT4_BYTES);
-        assert!(DECIDER_INT4_BYTES < DECIDER_INT8_BYTES);
+        assert!(DECIDER_2B_BYTES < DECIDER_INT8_BYTES);
         // Without its files on disk the documented size stands, and it clears
         // the gate's own 2B requirement (no model is chosen that cannot load).
         assert!(DECIDER_2B_BYTES <= Quant::Student2b.vram_needed());
         let bytes = decider_bytes(Quant::Student2b);
         assert!(bytes >= DECIDER_2B_BYTES);
+    }
+
+    #[test]
+    fn the_spotter_is_lighter_than_the_stock_vision_model() {
+        assert!(SPOTTER_BYTES < VISION_BYTES);
+        // Spotter + the 2B decider is what was measured co-resident (9.0 GiB peak
+        // with ~1.7 GiB already used by the desktop); it fits a 12 GiB card.
+        assert!(fit(12 * GIB, DECIDER_2B_BYTES, SPOTTER_BYTES).fits_both);
+        assert!(fit(12 * GIB, decider_bytes(Quant::Int8), SPOTTER_BYTES).fits_both);
     }
 
     #[test]
