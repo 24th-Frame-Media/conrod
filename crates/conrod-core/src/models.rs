@@ -1,13 +1,21 @@
-//! Where the model files and ExifTool live.
+//! Where the model files, ExifTool and the llama.cpp runtime live.
 //!
 //! One lookup for every reader, so a developer checkout, the owner's existing
-//! `~/.conrod` and an installed release all resolve the same way. In order:
-//! the data directory's `models/` (what a user can override), the
-//! `resources/` folder shipped beside the executable, then the on-disk
-//! caches an earlier install may have left behind for the two plate models.
+//! `~/.conrod` and an installed release all resolve the same way.
+//!
+//! The llama.cpp runtime, ExifTool and the archive tool are looked for in this
+//! order: the environment (`CONROD_RUNTIME_DIR`, `CONROD_EXIFTOOL`,
+//! `CONROD_BSDTAR`); a bundled copy (`../lib/conrod` relative to the executable,
+//! `/app/lib/conrod` in a Flatpak, `resources/` beside the executable); what the
+//! app downloaded into `<data>/tools`; then `PATH` (ExifTool, `bsdtar`, `tar`).
+//!
+//! Models: `CONROD_MODELS_DIR`, the data directory's `models/` (what a user can
+//! override or download), the bundled `models/` folders, then the on-disk caches
+//! an earlier install may have left behind for the two plate models.
 
 use crate::settings::data_root;
-use std::path::PathBuf;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 
 /// The car/person detector: YOLO26m at 960 px (dynamic input, `[1, 84, N]`
 /// output). `yolo11s-960.onnx` stays pinned in the manifest as the fallback.
@@ -83,10 +91,33 @@ fn user_home() -> PathBuf {
     )
 }
 
+/// Folders a package bundles its runtime pieces in: `lib/conrod` of the
+/// install prefix the executable is in, and the Flatpak's `/app/lib/conrod`.
+fn bundled_dirs(exe_dir: Option<&Path>) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(dir) = exe_dir {
+        dirs.push(dir.join("..").join("lib").join("conrod"));
+    }
+    dirs.push(PathBuf::from("/app/lib/conrod"));
+    dirs
+}
+
+fn exe_dir() -> Option<PathBuf> {
+    std::env::current_exe().ok()?.parent().map(Path::to_path_buf)
+}
+
+fn env_path(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+}
+
 /// Folders that may hold `name`, best first.
 fn candidates(name: &str) -> Vec<PathBuf> {
-    let mut dirs = vec![data_root().join("models")];
+    let mut dirs: Vec<PathBuf> = env_path("CONROD_MODELS_DIR").into_iter().collect();
+    dirs.push(data_root().join("models"));
     dirs.extend(resources().map(|r| r.join("models")));
+    dirs.extend(bundled_dirs(exe_dir().as_deref()).into_iter().map(|d| d.join("models")));
     if let Some((_, cache)) = LIBRARY_CACHES.iter().find(|(n, _)| *n == name) {
         dirs.push(user_home().join(".cache").join(cache));
     }
@@ -120,15 +151,67 @@ const EXIFTOOL_NAMES: [&str; 2] = ["exiftool.exe", "exiftool(-k).exe"];
 #[cfg(not(windows))]
 const EXIFTOOL_NAMES: [&str; 2] = ["exiftool", "exiftool(-k)"];
 
-/// ExifTool this install carries or has fetched: `resources/exiftool` beside the
-/// executable, else `<data>/tools/exiftool` (else it is found on PATH).
+/// ExifTool this install carries or has fetched: `CONROD_EXIFTOOL` (a file),
+/// a bundled copy, else `<data>/tools/exiftool` (else it is found on PATH).
 pub fn exiftool() -> Option<PathBuf> {
-    resources()
-        .map(|r| r.join("exiftool"))
-        .into_iter()
-        .chain([data_root().join("tools").join("exiftool")])
+    exiftool_in(
+        env_path("CONROD_EXIFTOOL"),
+        exe_dir().as_deref(),
+        &data_root(),
+    )
+}
+
+fn exiftool_in(env: Option<PathBuf>, exe_dir: Option<&Path>, data: &Path) -> Option<PathBuf> {
+    if let Some(file) = env.filter(|f| f.is_file()) {
+        return Some(file);
+    }
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    for bundled in bundled_dirs(exe_dir) {
+        dirs.push(bundled.join("exiftool"));
+        dirs.push(bundled);
+    }
+    dirs.extend(exe_dir.map(|d| d.join("resources").join("exiftool")));
+    dirs.push(data.join("tools").join("exiftool"));
+    dirs.into_iter()
         .flat_map(|dir| EXIFTOOL_NAMES.map(|n| dir.join(n)))
         .find(|p| p.is_file())
+}
+
+/// The tool that unpacks downloaded archives: `CONROD_BSDTAR`, a bundled or
+/// downloaded `bsdtar`, `bsdtar` on PATH, then GNU `tar` on PATH (which reads
+/// the Linux `.tar.gz` assets, not zips).
+pub fn archive_tool() -> Option<PathBuf> {
+    archive_tool_in(
+        env_path("CONROD_BSDTAR"),
+        exe_dir().as_deref(),
+        &data_root(),
+        std::env::var_os("PATH"),
+    )
+}
+
+fn archive_tool_in(
+    env: Option<PathBuf>,
+    exe_dir: Option<&Path>,
+    data: &Path,
+    path: Option<OsString>,
+) -> Option<PathBuf> {
+    if let Some(file) = env.filter(|f| f.is_file()) {
+        return Some(file);
+    }
+    let mut dirs = bundled_dirs(exe_dir);
+    dirs.push(data.join("tools"));
+    let on_path: Vec<PathBuf> = path
+        .map(|p| std::env::split_paths(&p).collect())
+        .unwrap_or_default();
+    ["bsdtar", "tar"].into_iter().find_map(|name| {
+        // A bundled or downloaded copy only counts for bsdtar; `tar` is the system's.
+        let own = (name == "bsdtar").then_some(&dirs);
+        own.into_iter()
+            .flatten()
+            .chain(on_path.iter())
+            .map(|d| d.join(name))
+            .find(|p| p.is_file())
+    })
 }
 
 /// The (weights, projector) pair the built-in vision server loads: the
@@ -141,14 +224,32 @@ pub fn builtin_vision() -> (&'static str, &'static str) {
     }
 }
 
-/// The unpacked llama.cpp runtime for the decision model, if installed.
-pub fn decider_runtime() -> Option<PathBuf> {
-    let dir = data_root().join("tools").join(DECIDER_RUNTIME);
+/// Where the llama.cpp runtime may be, best first: `CONROD_RUNTIME_DIR`, a
+/// bundled folder, then `<data>/tools/decider-runtime`.
+fn runtime_candidates(env: Option<PathBuf>, exe_dir: Option<&Path>, data: &Path) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = env.into_iter().collect();
+    dirs.extend(bundled_dirs(exe_dir));
+    dirs.push(data.join("tools").join(DECIDER_RUNTIME));
+    dirs
+}
+
+fn runtime_in(env: Option<PathBuf>, exe_dir: Option<&Path>, data: &Path) -> Option<PathBuf> {
     #[cfg(windows)]
     let marker = "llama.dll";
     #[cfg(not(windows))]
     let marker = "libllama.so";
-    dir.join(marker).is_file().then_some(dir)
+    runtime_candidates(env, exe_dir, data)
+        .into_iter()
+        .find(|dir| dir.join(marker).is_file())
+}
+
+/// The unpacked llama.cpp runtime for the decision model, if installed.
+pub fn decider_runtime() -> Option<PathBuf> {
+    runtime_in(
+        env_path("CONROD_RUNTIME_DIR"),
+        exe_dir().as_deref(),
+        &data_root(),
+    )
 }
 
 /// The bundled `llama-server` executable inside [`decider_runtime`] used to
@@ -182,5 +283,89 @@ mod tests {
         std::fs::write(dir.join("models").join(SPOTTER_MMPROJ), b"x").unwrap();
         assert_eq!(builtin_vision(), (SPOTTER, SPOTTER_MMPROJ));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn scratch(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("conrod-find-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn touch(path: &Path) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, b"x").unwrap();
+    }
+
+    #[test]
+    fn the_runtime_is_found_env_then_bundled_then_downloaded() {
+        let root = scratch("runtime");
+        let (bin, data) = (root.join("opt/bin"), root.join("data"));
+        std::fs::create_dir_all(&bin).unwrap();
+        let env = root.join("env-rt");
+        let bundled = root.join("opt/lib/conrod");
+        let downloaded = data.join("tools").join(DECIDER_RUNTIME);
+        let pick = |use_env: bool| {
+            runtime_in(use_env.then(|| env.clone()), Some(&bin), &data)
+                .map(|p| p.canonicalize().unwrap())
+        };
+        assert_eq!(pick(true), None);
+        touch(&downloaded.join("libllama.so"));
+        assert_eq!(pick(false), Some(downloaded.canonicalize().unwrap()));
+        touch(&bundled.join("libllama.so"));
+        assert_eq!(pick(false), Some(bundled.canonicalize().unwrap()));
+        touch(&env.join("libllama.so"));
+        assert_eq!(pick(true), Some(env.canonicalize().unwrap()));
+        // An env folder without the library does not shadow the rest.
+        std::fs::remove_file(env.join("libllama.so")).unwrap();
+        assert_eq!(pick(true), Some(bundled.canonicalize().unwrap()));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn exiftool_is_found_env_then_bundled_then_downloaded() {
+        let root = scratch("exiftool");
+        let (bin, data) = (root.join("opt/bin"), root.join("data"));
+        std::fs::create_dir_all(&bin).unwrap();
+        let env = root.join("custom/exiftool");
+        let bundled = root.join("opt/lib/conrod/exiftool/exiftool");
+        let downloaded = data.join("tools/exiftool/exiftool");
+        let pick = |env: Option<&PathBuf>| exiftool_in(env.cloned(), Some(&bin), &data);
+        assert_eq!(pick(None), None);
+        touch(&downloaded);
+        assert_eq!(pick(None), Some(downloaded.clone()));
+        touch(&bundled);
+        assert_eq!(
+            pick(None).map(|p| p.canonicalize().unwrap()),
+            Some(bundled.canonicalize().unwrap())
+        );
+        touch(&env);
+        assert_eq!(pick(Some(&env)), Some(env.clone()));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_archive_tool_is_env_then_bundled_then_path_with_bsdtar_first() {
+        let root = scratch("tar");
+        let (bin, data) = (root.join("opt/bin"), root.join("data"));
+        std::fs::create_dir_all(&bin).unwrap();
+        let (sys, other) = (root.join("sys"), root.join("other"));
+        let path = std::env::join_paths([&sys, &other]).unwrap();
+        let pick = |env: Option<&PathBuf>| {
+            archive_tool_in(env.cloned(), Some(&bin), &data, Some(path.clone()))
+                .map(|p| p.canonicalize().unwrap())
+        };
+        assert_eq!(pick(None), None);
+        touch(&sys.join("tar"));
+        assert_eq!(pick(None), Some(sys.join("tar").canonicalize().unwrap()));
+        touch(&other.join("bsdtar"));
+        assert_eq!(pick(None), Some(other.join("bsdtar").canonicalize().unwrap()));
+        let bundled = root.join("opt/lib/conrod/bsdtar");
+        touch(&bundled);
+        assert_eq!(pick(None), Some(bundled.canonicalize().unwrap()));
+        let env = root.join("mine/tar");
+        touch(&env);
+        assert_eq!(pick(Some(&env)), Some(env.canonicalize().unwrap()));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }
