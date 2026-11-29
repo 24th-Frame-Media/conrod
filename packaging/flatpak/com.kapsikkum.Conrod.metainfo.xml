@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.kapsikkum.Conrod</id>
+  <name>Conrod</name>
+  <summary>Cull, review and keyword your photographs</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>AGPL-3.0-only</project_license>
+  <description>
+    <p>Conrod culls a shoot for you: it finds the subjects, judges sharpness and framing, groups bursts and picks the keepers, then keywords the rest. Models run locally on your GPU.</p>
+  </description>
+  <launchable type="desktop-id">com.kapsikkum.Conrod.desktop</launchable>
+  <url type="homepage">https://github.com/24th-Frame-Media/conrod</url>
+  <content_rating type="oars-1.1" />
+  <releases>
+    <release version="1.0.0-beta.8" date="2026-11-29" />
+  </releases>
+</component>

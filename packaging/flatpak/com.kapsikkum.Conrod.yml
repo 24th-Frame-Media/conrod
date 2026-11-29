@@ -1,0 +1,93 @@
+# Flatpak for Conrod. App id: com.kapsikkum.Conrod (the Tauri identifier is
+# com.kapsikkum.conrod; Flatpak wants a capitalised last segment).
+#
+# It repackages the prebuilt tarball from scripts/package-linux.sh, like the
+# Arch conrod-bin package does, so the Flatpak and the tarball are the same
+# binaries. Build and install for the current user:
+#
+#   scripts/package-linux.sh        # makes dist/conrod-<version>-x86_64-linux.tar.zst
+#   flatpak-builder --user --install --install-deps-from=flathub --force-clean \
+#       build-dir packaging/flatpak/com.kapsikkum.Conrod.yml
+#   flatpak run com.kapsikkum.Conrod
+#
+# Update the tarball's sha256 below from dist/*.sha256 (or build with the path
+# source and `sha256` removed while testing).
+app-id: com.kapsikkum.Conrod
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+command: conrod
+
+finish-args:
+  - --share=network
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  # Vulkan (the llama.cpp runtime and ONNX Runtime's WebGPU provider run on it).
+  - --device=dri
+  # Photos: the home folder (also ~/.conrod, Conrod's data and models) and the
+  # Pictures folder. /mnt is for a NAS or a second disk; it is read-write because
+  # Conrod writes ratings and keywords. Restrict it with
+  #   flatpak override --user --filesystem=/mnt:ro com.kapsikkum.Conrod
+  - --filesystem=home
+  - --filesystem=xdg-pictures
+  - --filesystem=/mnt
+  # Tray icon.
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --env=CONROD_RUNTIME_DIR=/app/lib/conrod
+  - --env=CONROD_EXIFTOOL=/app/bin/exiftool
+
+modules:
+  # ExifTool is Perl and the GNOME runtime has no perl, so build a private one.
+  - name: perl
+    buildsystem: simple
+    build-commands:
+      - ./Configure -des -Dprefix=/app/lib/conrod/perl -Dman1dir=none -Dman3dir=none
+      - make -j$FLATPAK_BUILDER_N_JOBS
+      - make install
+    cleanup:
+      - /lib/conrod/perl/lib/*/pod
+      - /lib/conrod/perl/lib/*/*/pod
+    sources:
+      - type: archive
+        url: https://www.cpan.org/src/5.0/perl-5.44.0.tar.gz
+        sha256: 3b855066b92491cb40e86affb1ca57d1a388aa43e51b91c7806a32c2f65f96c3
+
+  - name: exiftool
+    buildsystem: simple
+    build-commands:
+      - install -d /app/lib/conrod/exiftool
+      - cp -a exiftool lib /app/lib/conrod/exiftool/
+      - |
+        cat > /app/bin/exiftool <<'EOF'
+        #!/bin/sh
+        exec /app/lib/conrod/perl/bin/perl /app/lib/conrod/exiftool/exiftool "$@"
+        EOF
+      - chmod +x /app/bin/exiftool
+    sources:
+      - type: archive
+        url: https://sourceforge.net/projects/exiftool/files/Image-ExifTool-13.64.tar.gz/download
+        dest-filename: Image-ExifTool-13.64.tar.gz
+        sha256: dcb9f6be1f6705ee826a92d1522e3fec1d0b3749cdc061b03c46873d5fe204fc
+
+  - name: conrod
+    buildsystem: simple
+    build-commands:
+      - cp -a bin lib /app/
+      - ln -s Conrod /app/bin/conrod
+      - install -Dm644 share/applications/conrod.desktop /app/share/applications/com.kapsikkum.Conrod.desktop
+      - desktop-file-edit --set-key=Icon --set-value=com.kapsikkum.Conrod /app/share/applications/com.kapsikkum.Conrod.desktop
+      - |
+        for icon in share/icons/hicolor/*/apps/conrod.png; do
+          size=$(basename $(dirname $(dirname $icon)))
+          install -Dm644 $icon /app/share/icons/hicolor/$size/apps/com.kapsikkum.Conrod.png
+        done
+      - install -Dm644 com.kapsikkum.Conrod.metainfo.xml /app/share/metainfo/com.kapsikkum.Conrod.metainfo.xml
+      - install -Dm644 share/licenses/conrod/LICENSE /app/share/licenses/com.kapsikkum.Conrod/LICENSE
+    sources:
+      - type: archive
+        path: ../../dist/conrod-1.0.0-beta.8-x86_64-linux.tar.zst
+        strip-components: 1
+        sha256: SHA256_OF_THE_TARBALL
+      - type: file
+        path: com.kapsikkum.Conrod.metainfo.xml
