@@ -43,6 +43,10 @@ pub const VISION_MMPROJ: &str = "mmproj-Qwen3VL-8B-Instruct-F16.gguf";
 pub const DECIDER_INT8: &str = "decider-flash-v1.2-q8_0.gguf";
 pub const DECIDER_INT4: &str = "decider-flash-v1.2-q4_k_m.gguf";
 pub const DECIDER_MMPROJ: &str = "mmproj-decider-flash-v1.2-f16.gguf";
+/// The distilled student of the decision model (conrod-decider:2b, a Qwen3-VL-2B
+/// fine-tune): Q8_0 weights and its own vision projector. Opt-in like the rest.
+pub const DECIDER_2B: &str = "conrod-decider-2b-q8_0.gguf";
+pub const DECIDER_2B_MMPROJ: &str = "mmproj-conrod-decider-2b-f16.gguf";
 /// The llama.cpp runtime asset (a folder id, unpacked under <data>/tools).
 pub const DECIDER_RUNTIME: &str = "decider-runtime";
 const OCR_DETECTOR_V3: &str = "ch_PP-OCRv3_det_infer.onnx";
@@ -105,6 +109,11 @@ pub fn expected(name: &str) -> PathBuf {
     find(name).unwrap_or_else(|| data_root().join("models").join(name))
 }
 
+#[cfg(windows)]
+const EXIFTOOL_NAMES: [&str; 2] = ["exiftool.exe", "exiftool(-k).exe"];
+#[cfg(not(windows))]
+const EXIFTOOL_NAMES: [&str; 2] = ["exiftool", "exiftool(-k)"];
+
 /// ExifTool this install carries or has fetched: `resources/exiftool` beside the
 /// executable, else `<data>/tools/exiftool` (else it is found on PATH).
 pub fn exiftool() -> Option<PathBuf> {
@@ -112,14 +121,18 @@ pub fn exiftool() -> Option<PathBuf> {
         .map(|r| r.join("exiftool"))
         .into_iter()
         .chain([data_root().join("tools").join("exiftool")])
-        .flat_map(|dir| ["exiftool.exe", "exiftool(-k).exe"].map(|n| dir.join(n)))
+        .flat_map(|dir| EXIFTOOL_NAMES.map(|n| dir.join(n)))
         .find(|p| p.is_file())
 }
 
 /// The unpacked llama.cpp runtime for the decision model, if installed.
 pub fn decider_runtime() -> Option<PathBuf> {
     let dir = data_root().join("tools").join(DECIDER_RUNTIME);
-    dir.join("llama.dll").is_file().then_some(dir)
+    #[cfg(windows)]
+    let marker = "llama.dll";
+    #[cfg(not(windows))]
+    let marker = "libllama.so";
+    dir.join(marker).is_file().then_some(dir)
 }
 
 /// The bundled `llama-server` executable inside [`decider_runtime`] used to

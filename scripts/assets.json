@@ -189,6 +189,28 @@
       ]
     },
     {
+      "name": "conrod-decider-2b-q8_0.gguf",
+      "dest": "models",
+      "extract": false,
+      "optional": true,
+      "licence": "Apache-2.0 (conrod-decider:2b, a Qwen3-VL-2B student distilled from pplx-decider-flash-v1.2; opt-in decision model, 2.2 GB)",
+      "note": "Not hosted yet. TODO(owner): stage to assets-v1 via scripts/stage-assets.ps1; until then place the file in <data>/models by hand (sha256 below).",
+      "sha256": "10c68d3932da8a4efe2735dcedc0418203e345581d74bc3bf773a0c91b1d7514",
+      "size": 2165040512,
+      "sources": []
+    },
+    {
+      "name": "mmproj-conrod-decider-2b-f16.gguf",
+      "dest": "models",
+      "extract": false,
+      "optional": true,
+      "licence": "Apache-2.0 (conrod-decider:2b vision projector)",
+      "note": "Not hosted yet. TODO(owner): stage to assets-v1 via scripts/stage-assets.ps1.",
+      "sha256": "f32e2f82291c393286e91cade63bd7fe66458d3545030ac0fe0daf6657aa1e8c",
+      "size": 819394816,
+      "sources": []
+    },
+    {
       "name": "llama-b12359-bin-win-vulkan-x64.zip",
       "dest": "decider-runtime",
       "extract": true,

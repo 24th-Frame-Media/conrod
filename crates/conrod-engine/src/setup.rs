@@ -65,6 +65,8 @@ pub fn row_id_for(asset_id: &str) -> String {
         models::DECIDER_INT8,
         models::DECIDER_INT4,
         models::DECIDER_MMPROJ,
+        models::DECIDER_2B,
+        models::DECIDER_2B_MMPROJ,
         models::DECIDER_RUNTIME,
     ]
     .contains(&asset_id)
@@ -503,6 +505,20 @@ mod tests {
         assert!(decider
             .iter()
             .any(|a| a.id() == models::DECIDER_RUNTIME && a.extract));
+        // The distilled 2B student: pinned, opt-in, with its own projector. It has no
+        // public host yet, so no upstream source to resume from.
+        let student: Vec<_> = manifest
+            .iter()
+            .filter(|a| [models::DECIDER_2B, models::DECIDER_2B_MMPROJ].contains(&a.id()))
+            .collect();
+        assert_eq!(student.len(), 2, "{student:?}");
+        assert!(student.iter().all(|a| a.optional && a.sha256.len() == 64));
+        assert!(student
+            .iter()
+            .any(|a| a.id() == models::DECIDER_2B && a.size == 2_165_040_512));
+        assert!(student
+            .iter()
+            .any(|a| a.id() == models::DECIDER_2B_MMPROJ && a.size == 819_394_816));
         // The built-in vision pair is opt-in too, and never fetched by default.
         let vision: Vec<_> = manifest
             .iter()
@@ -510,7 +526,7 @@ mod tests {
             .collect();
         assert_eq!(vision.len(), 2, "{vision:?}");
         let everything = everything();
-        for a in decider.iter().chain(vision.iter()) {
+        for a in decider.iter().chain(vision.iter()).chain(student.iter()) {
             assert!(
                 !everything.iter().any(|id| id == a.id()),
                 "{} would be fetched by default",

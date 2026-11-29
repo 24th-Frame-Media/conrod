@@ -194,7 +194,7 @@ test('the settings page has the decision toggle and precision override in the AI
   assert.ok(section.keys.includes('moments_opencode_model'), 'and the JEV model');
   assert.ok(section.keys.includes('moments_opencode_key'), 'and its key');
   assert.equal(FIELDS.use_decider.kind, 'toggle');
-  assert.deepEqual(FIELDS.decider_quant.options.map((o) => o.id), ['auto', 'int8', 'int4']);
+  assert.deepEqual(FIELDS.decider_quant.options.map((o) => o.id), ['auto', 'int8', 'int4', '2b']);
   assert.deepEqual(FIELDS.moments_transport.options.map((o) => o.id), ['auto', 'in_process', 'opencode', 'openrouter']);
   assert.deepEqual(
     FIELDS.moments_opencode_model.options.map((o) => o.id),

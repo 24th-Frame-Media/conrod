@@ -69,6 +69,9 @@ pub struct Installed {
     pub mmproj: bool,
     pub int8: bool,
     pub int4: bool,
+    /// The distilled 2B student and its own projector.
+    pub student2b: bool,
+    pub mmproj_2b: bool,
 }
 
 impl Installed {
@@ -78,15 +81,23 @@ impl Installed {
             mmproj: models::find(models::DECIDER_MMPROJ).is_some(),
             int8: models::find(models::DECIDER_INT8).is_some(),
             int4: models::find(models::DECIDER_INT4).is_some(),
+            student2b: models::find(models::DECIDER_2B).is_some(),
+            mmproj_2b: models::find(models::DECIDER_2B_MMPROJ).is_some(),
         }
     }
     fn has(&self, q: Quant) -> bool {
         self.runtime
-            && self.mmproj
             && match q {
-                Quant::Int8 => self.int8,
-                Quant::Int4 => self.int4,
+                Quant::Int8 => self.mmproj && self.int8,
+                Quant::Int4 => self.mmproj && self.int4,
+                Quant::Student2b => self.mmproj_2b && self.student2b,
             }
+    }
+    /// Any decision model is ready to load.
+    fn any(&self) -> bool {
+        [Quant::Int8, Quant::Int4, Quant::Student2b]
+            .into_iter()
+            .any(|q| self.has(q))
     }
 }
 
@@ -123,7 +134,7 @@ pub fn plan(
     };
     let quant = gating::choose(gpu.free, forced);
     let Some(quant) = quant else {
-        let needs = forced.unwrap_or(Quant::Int4).vram_needed();
+        let needs = forced.unwrap_or(Quant::Student2b).vram_needed();
         return Plan {
             state: State::NoVram,
             quant: None,
@@ -275,6 +286,7 @@ pub(crate) fn forced_quant(word: &str) -> Option<Quant> {
     match word {
         "int8" => Some(Quant::Int8),
         "int4" => Some(Quant::Int4),
+        "2b" => Some(Quant::Student2b),
         _ => None,
     }
 }
@@ -407,14 +419,7 @@ impl Service {
         let manifest = assets::manifest();
         let missing_bytes: u64 = manifest
             .iter()
-            .filter(|a| {
-                [
-                    models::DECIDER_RUNTIME,
-                    models::DECIDER_INT8,
-                    models::DECIDER_MMPROJ,
-                ]
-                .contains(&a.id())
-            })
+            .filter(|a| Self::install_ids(plan.quant).contains(&a.id()))
             .filter(|a| !crate::setup::present(a))
             .map(|a| a.size)
             .sum();
@@ -426,11 +431,15 @@ impl Service {
             "message": self.message(state, &plan),
             "quant": plan.quant.map(Quant::label),
             "forced": lock(&self.cfg).forced.map(Quant::label),
-            "installed": installed.has(Quant::Int8) || installed.has(Quant::Int4),
+            "installed": installed.any(),
             "needs_install": plan.quant.is_some_and(|q| !installed.has(q)),
             "download_bytes": missing_bytes,
             "gpu": gpu.as_ref().map(|g| json!({"name": g.name, "total": g.total, "free": g.free})),
-            "needs": {"int8": Quant::Int8.vram_needed(), "int4": Quant::Int4.vram_needed()},
+            "needs": {
+                "int8": Quant::Int8.vram_needed(),
+                "int4": Quant::Int4.vram_needed(),
+                "2b": Quant::Student2b.vram_needed(),
+            },
             "install": download.map(|(done, total)| json!({"done": done, "total": total})),
         })
     }
@@ -442,7 +451,7 @@ impl Service {
         let plan = self.plan_now();
         let state = self.display_state(&plan);
         let installed = Installed::probe();
-        let downloaded = installed.has(Quant::Int8) || installed.has(Quant::Int4);
+        let downloaded = installed.any();
         let ready = matches!(state, State::Ready | State::Loading | State::Running);
         let detail = if ready || downloaded {
             format!(
@@ -496,14 +505,40 @@ impl Service {
         }
     }
 
+    /// The (weights, projector) file names a quantization loads.
+    pub(crate) fn model_files(quant: Quant) -> (&'static str, &'static str) {
+        match quant {
+            Quant::Int8 => (models::DECIDER_INT8, models::DECIDER_MMPROJ),
+            Quant::Int4 => (models::DECIDER_INT4, models::DECIDER_MMPROJ),
+            Quant::Student2b => (models::DECIDER_2B, models::DECIDER_2B_MMPROJ),
+        }
+    }
+
+    /// The manifest assets an install of `quant` fetches (the 4-bit file is
+    /// derived on the machine from the 8-bit one, so it downloads the same).
+    fn install_ids(quant: Option<Quant>) -> [&'static str; 3] {
+        match quant {
+            Some(Quant::Student2b) => [
+                models::DECIDER_RUNTIME,
+                models::DECIDER_2B,
+                models::DECIDER_2B_MMPROJ,
+            ],
+            _ => [
+                models::DECIDER_RUNTIME,
+                models::DECIDER_INT8,
+                models::DECIDER_MMPROJ,
+            ],
+        }
+    }
+
     fn files(quant: Quant) -> Option<DeciderPaths> {
         let runtime = models::decider_runtime()?;
-        let mmproj = models::find(models::DECIDER_MMPROJ)?;
-        let model = models::find(match quant {
-            Quant::Int8 => models::DECIDER_INT8,
-            Quant::Int4 => models::DECIDER_INT4,
-        })?;
-        Some(DeciderPaths::new(runtime, model, mmproj))
+        let (model, mmproj) = Self::model_files(quant);
+        Some(DeciderPaths::new(
+            runtime,
+            models::find(model)?,
+            models::find(mmproj)?,
+        ))
     }
 
     fn load(&self) -> Result<Arc<Decider>, String> {
@@ -775,11 +810,7 @@ impl Service {
 
     fn install_steps(&self, hub: &TaskHub, stop: &AtomicBool, quant: Quant) -> Result<(), String> {
         let manifest = assets::manifest();
-        let wanted = [
-            models::DECIDER_MMPROJ,
-            models::DECIDER_RUNTIME,
-            models::DECIDER_INT8,
-        ];
+        let wanted = Self::install_ids(Some(quant));
         let todo: Vec<&assets::Asset> = wanted
             .iter()
             .filter_map(|id| manifest.iter().find(|a| a.id() == *id))
@@ -902,6 +933,8 @@ mod tests {
             mmproj: true,
             int8: true,
             int4: true,
+            student2b: true,
+            mmproj_2b: true,
         }
     }
 
@@ -910,7 +943,10 @@ mod tests {
         let p = plan(true, None, all(), Some(&gpu(3.0)), false);
         assert_eq!(p.state, State::NoVram);
         assert!(p.message.contains("3.0 GB free"), "{}", p.message);
-        assert!(p.message.contains("needs 4.5 GB"), "{}", p.message);
+        // The smallest model (the 2B student) is what it falls short of.
+        assert!(p.message.contains("needs 4.2 GB"), "{}", p.message);
+        let forced = plan(true, Some(Quant::Int4), all(), Some(&gpu(3.0)), false);
+        assert!(forced.message.contains("needs 4.5 GB"), "{}", forced.message);
         // Even when turned off, a machine that cannot run it says so.
         assert_eq!(
             plan(false, None, all(), Some(&gpu(3.0)), false).state,
@@ -929,7 +965,16 @@ mod tests {
             plan(true, None, all(), Some(&gpu(5.0)), false).quant,
             Some(Quant::Int4)
         );
+        // Below the teacher's smallest, the distilled 2B student is the automatic pick.
+        assert_eq!(
+            plan(true, None, all(), Some(&gpu(4.3)), false).quant,
+            Some(Quant::Student2b)
+        );
         // A forced quantization wins when it fits, and is refused when it does not.
+        assert_eq!(
+            plan(true, Some(Quant::Student2b), all(), Some(&gpu(12.0)), false).quant,
+            Some(Quant::Student2b)
+        );
         assert_eq!(
             plan(true, Some(Quant::Int4), all(), Some(&gpu(12.0)), false).quant,
             Some(Quant::Int4)
@@ -937,6 +982,37 @@ mod tests {
         assert_eq!(
             plan(true, Some(Quant::Int8), all(), Some(&gpu(5.0)), false).state,
             State::NoVram
+        );
+    }
+
+    #[test]
+    fn the_student_needs_its_own_projector_not_the_teachers() {
+        let teacher_only = Installed {
+            student2b: false,
+            mmproj_2b: false,
+            ..all()
+        };
+        assert_eq!(
+            plan(true, Some(Quant::Student2b), teacher_only, Some(&gpu(8.0)), false).state,
+            State::NotInstalled
+        );
+        let weights_only = Installed {
+            mmproj_2b: false,
+            ..all()
+        };
+        assert_eq!(
+            plan(true, Some(Quant::Student2b), weights_only, Some(&gpu(8.0)), false).state,
+            State::NotInstalled
+        );
+        assert_eq!(
+            plan(true, Some(Quant::Student2b), all(), Some(&gpu(8.0)), false).state,
+            State::Ready
+        );
+        assert_eq!(forced_quant("2b"), Some(Quant::Student2b));
+        assert_eq!(Quant::Student2b.label(), "2b");
+        assert_eq!(
+            Service::model_files(Quant::Student2b),
+            (models::DECIDER_2B, models::DECIDER_2B_MMPROJ)
         );
     }
 
@@ -988,7 +1064,10 @@ mod tests {
         std::fs::create_dir_all(&runtime).unwrap();
         std::fs::write(dir.join("models").join(models::DECIDER_INT8), b"x").unwrap();
         std::fs::write(dir.join("models").join(models::DECIDER_MMPROJ), b"x").unwrap();
+        #[cfg(windows)]
         std::fs::write(runtime.join("llama.dll"), b"x").unwrap();
+        #[cfg(not(windows))]
+        std::fs::write(runtime.join("libllama.so"), b"x").unwrap();
         let old = std::env::var_os("CONROD_HOME");
         std::env::set_var("CONROD_HOME", &dir);
         service().configure(&Settings::default()); // use_decider off

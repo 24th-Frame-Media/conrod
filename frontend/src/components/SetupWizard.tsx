@@ -246,7 +246,7 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
                     <p><b>{status.gpu ? status.gpu.name : 'No graphics card found'}</b>
                       {status.gpu && <span className="muted"> {gb(status.gpu.total)} video memory, {gb(status.gpu.free)} free</span>}</p>
                     {(status.state === 'no_gpu' || status.state === 'no_vram') && (
-                      <p className="muted">The decision model cannot run here ({status.state === 'no_gpu' ? 'no graphics card it can use' : `it needs about ${gb(status.needs.int4)} free and this has less`}). Conrod works fine without it: moments are judged by the vision model instead.</p>
+                      <p className="muted">The decision model cannot run here ({status.state === 'no_gpu' ? 'no graphics card it can use' : `it needs about ${gb(status.needs['2b'] ?? status.needs.int4)} free and this has less`}). Conrod works fine without it: moments are judged by the vision model instead.</p>
                     )}
                     {modelReady && (
                       <label className="wizard-radio">

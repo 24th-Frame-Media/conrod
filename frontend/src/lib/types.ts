@@ -240,7 +240,7 @@ export type DeciderLive = {
   message: string;
   model: string | null;
   device: string | null;
-  quant: 'int8' | 'int4' | null;
+  quant: 'int8' | 'int4' | '2b' | null;
   /** Requests the GPU takes at once. */
   capacity: number;
   busy: number;
@@ -258,14 +258,14 @@ export type DeciderStatus = {
   state: DeciderState;
   enabled: boolean;
   message: string;
-  quant: 'int8' | 'int4' | null;
-  forced: 'int8' | 'int4' | null;
+  quant: 'int8' | 'int4' | '2b' | null;
+  forced: 'int8' | 'int4' | '2b' | null;
   installed: boolean;
   /** Something the chosen precision needs is missing: the Install button applies. */
   needs_install: boolean;
   download_bytes: number;
   gpu: { name: string; total: number; free: number } | null;
-  needs: { int8: number; int4: number };
+  needs: { int8: number; int4: number; '2b'?: number };
   install: { done: number; total: number } | null;
 };
 export type Bootstrap = {

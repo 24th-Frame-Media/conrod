@@ -403,6 +403,26 @@ pub fn fetch(
     }
 }
 
+/// A tar that reads zips: Windows' bundled one.
+#[cfg(windows)]
+fn bsdtar() -> Result<PathBuf, String> {
+    std::env::var_os("SystemRoot")
+        .map(|root| PathBuf::from(root).join("System32").join("tar.exe"))
+        .filter(|p| p.is_file())
+        .ok_or_else(|| "System32\\tar.exe not found; cannot unpack downloaded asset".to_string())
+}
+
+/// Elsewhere `bsdtar` (libarchive) on PATH; GNU `tar` does not read zips.
+#[cfg(not(windows))]
+fn bsdtar() -> Result<PathBuf, String> {
+    std::env::var_os("PATH")
+        .into_iter()
+        .flat_map(|paths| std::env::split_paths(&paths).collect::<Vec<_>>())
+        .map(|dir| dir.join("bsdtar"))
+        .find(|p| p.is_file())
+        .ok_or_else(|| "bsdtar not found on PATH; cannot unpack downloaded asset".to_string())
+}
+
 /// The verified download becomes the model file, or is unpacked (a tool).
 fn finish(asset: &Asset, part: &Path, into: &Path) -> Result<PathBuf, String> {
     if !asset.extract {
@@ -422,10 +442,7 @@ fn finish(asset: &Asset, part: &Path, into: &Path) -> Result<PathBuf, String> {
     // name the system one specifically rather than falling back to whatever
     // "tar" resolves to on PATH (fail closed instead of unpacking with an
     // unknown, possibly wrong, tool).
-    let tar = std::env::var_os("SystemRoot")
-        .map(|root| PathBuf::from(root).join("System32").join("tar.exe"))
-        .filter(|p| p.is_file())
-        .ok_or_else(|| "System32\\tar.exe not found; cannot unpack downloaded asset".to_string())?;
+    let tar = bsdtar()?;
     let status = std::process::Command::new(tar)
         .arg("-xf")
         .arg(part)

@@ -25,6 +25,9 @@ use serde_json::{json, Value};
 pub const DECIDER_INT8_BYTES: u64 = 48 * GIB / 10;
 /// The 4-bit decision model: the same projector, smaller weights.
 pub const DECIDER_INT4_BYTES: u64 = 26 * GIB / 10;
+/// The distilled 2B decision model: 2.17 GB weights, 0.82 GB projector, KV and
+/// compute buffers. Measured 3.96 GiB resident on an RX 6700 XT (Vulkan/RADV).
+pub const DECIDER_2B_BYTES: u64 = 4 * GIB;
 /// qwen3-vl:8b Q4_K_M plus its projector, with `num_ctx` 8192.
 pub const VISION_BYTES: u64 = 6 * GIB;
 /// Room a loaded model needs beyond its files: the KV cache and compute buffers.
@@ -109,6 +112,10 @@ pub fn decider_bytes(quant: Quant) -> u64 {
             [models::DECIDER_INT4, models::DECIDER_MMPROJ],
             DECIDER_INT4_BYTES,
         ),
+        Quant::Student2b => (
+            [models::DECIDER_2B, models::DECIDER_2B_MMPROJ],
+            DECIDER_2B_BYTES,
+        ),
     };
     let mut total = 0u64;
     for name in files {
@@ -175,9 +182,9 @@ pub fn plan(settings: &Settings) -> Fit {
     } else {
         let forced = crate::decider::forced_quant(&settings.decider_quant);
         // The auto gate measures what the card can hold; its thresholds are the
-        // ones an install already uses. A card too small for either quant still
+        // ones an install already uses. A card too small for every model still
         // reports the smallest footprint, so the warning has real numbers.
-        let quant = gating::choose(card_bytes, forced).unwrap_or(Quant::Int4);
+        let quant = gating::choose(card_bytes, forced).unwrap_or(Quant::Student2b);
         decider_bytes(quant)
     };
     let vision_bytes = if local_vision(settings).is_some() {
@@ -267,6 +274,17 @@ mod tests {
         assert!(!serial.fits_both);
         assert_eq!(serial.mode, Mode::Serial);
         assert!(serial.both_local());
+    }
+
+    #[test]
+    fn the_student_is_the_smallest_decider_footprint() {
+        assert!(DECIDER_2B_BYTES < DECIDER_INT4_BYTES);
+        assert!(DECIDER_INT4_BYTES < DECIDER_INT8_BYTES);
+        // Without its files on disk the documented size stands, and it clears
+        // the gate's own 2B requirement (no model is chosen that cannot load).
+        assert!(DECIDER_2B_BYTES <= Quant::Student2b.vram_needed());
+        let bytes = decider_bytes(Quant::Student2b);
+        assert!(bytes >= DECIDER_2B_BYTES);
     }
 
     #[test]

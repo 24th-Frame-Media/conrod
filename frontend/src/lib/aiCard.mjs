@@ -138,6 +138,7 @@ export const DECIDER_QUANTS = [
   { id: 'auto', name: 'Auto' },
   { id: 'int8', name: '8-bit' },
   { id: 'int4', name: '4-bit' },
+  { id: '2b', name: 'Fast (2B)' },
 ];
 
 /** The engine row id each built-in card row reads (never a fuzzy name match:

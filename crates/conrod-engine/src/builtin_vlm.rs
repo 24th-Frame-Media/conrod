@@ -899,7 +899,10 @@ mod tests {
 
         let rt = dir.join("tools").join(models::DECIDER_RUNTIME);
         std::fs::create_dir_all(&rt).unwrap();
+        #[cfg(windows)]
         std::fs::write(rt.join("llama.dll"), b"x").unwrap();
+        #[cfg(not(windows))]
+        std::fs::write(rt.join("libllama.so"), b"x").unwrap();
         #[cfg(windows)]
         std::fs::write(rt.join("llama-server.exe"), b"x").unwrap();
         #[cfg(not(windows))]

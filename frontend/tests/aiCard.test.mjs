@@ -30,7 +30,7 @@ test('service definitions: six addable services, built-in rows, vision-only Olla
   assert.ok(THINK_HINT.length > 0);
   assert.equal(providerToType('opencode-go'), 'opencode');
   assert.equal(providerToType('in_process'), null); // built-in, not a service card
-  assert.deepEqual(DECIDER_QUANTS.map((q) => q.id), ['auto', 'int8', 'int4']);
+  assert.deepEqual(DECIDER_QUANTS.map((q) => q.id), ['auto', 'int8', 'int4', '2b']);
   assert.ok(decisionModels('opencode').length > 0);
   assert.ok(decisionModels('openrouter').length > 0);
   assert.deepEqual(decisionModels('ollama'), []);

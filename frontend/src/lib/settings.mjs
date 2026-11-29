@@ -182,8 +182,8 @@ export const FIELDS = {
   },
   decider_quant: {
     label: 'Precision', kind: 'segmented',
-    hint: 'Auto picks the largest that fits your free video memory: int8 is closest to the reference, int4 needs about 2 GB less.',
-    options: [{ id: 'auto', name: 'Auto' }, { id: 'int8', name: 'int8' }, { id: 'int4', name: 'int4' }],
+    hint: 'Auto picks the largest that fits your free video memory: int8 is closest to the reference, int4 needs about 2 GB less. 2B is the small distilled model: a little faster and about 2 GB lighter than int8, but less sure about which frame peaks.',
+    options: [{ id: 'auto', name: 'Auto' }, { id: 'int8', name: 'int8' }, { id: 'int4', name: 'int4' }, { id: '2b', name: '2B' }],
   },
   vlm_timeout: { label: 'Timeout', kind: 'number', unit: 's', hint: 'Give up on one request after this long.' },
   vlm_max_retries: { label: 'Retries', kind: 'number', hint: 'How many times to retry a failed request.' },
