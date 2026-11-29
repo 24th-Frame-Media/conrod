@@ -136,7 +136,8 @@
       "licence": "Artistic-1.0-Perl OR GPL-1.0-or-later (ExifTool by Phil Harvey; Perl runtime licences in exiftool_files)",
       "sha256": "170f5c0b791daf6ae089670e12f266cd13d120eec66d6e34cfa72b7e0e6ab5a0",
       "size": 12740327,
-      "sources": []
+      "sources": [],
+      "os": "windows"
     },
     {
       "name": "Qwen3VL-8B-Instruct-Q4_K_M.gguf",
@@ -194,10 +195,12 @@
       "extract": false,
       "optional": true,
       "licence": "Apache-2.0 (conrod-decider:2b, a Qwen3-VL-2B student distilled from pplx-decider-flash-v1.2; opt-in decision model, 2.2 GB)",
-      "note": "Not hosted yet. TODO(owner): stage to assets-v1 via scripts/stage-assets.ps1; until then place the file in <data>/models by hand (sha256 below).",
+      "note": "Private Hugging Face repo: needs HF_TOKEN or ~/.cache/huggingface/token (a read token for kapsikkum).",
       "sha256": "10c68d3932da8a4efe2735dcedc0418203e345581d74bc3bf773a0c91b1d7514",
       "size": 2165040512,
-      "sources": []
+      "sources": [
+        "https://huggingface.co/kapsikkum/conrod-decider-2b/resolve/main/conrod-decider-2b-q8_0.gguf"
+      ]
     },
     {
       "name": "mmproj-conrod-decider-2b-f16.gguf",
@@ -205,10 +208,38 @@
       "extract": false,
       "optional": true,
       "licence": "Apache-2.0 (conrod-decider:2b vision projector)",
-      "note": "Not hosted yet. TODO(owner): stage to assets-v1 via scripts/stage-assets.ps1.",
+      "note": "Private Hugging Face repo: needs HF_TOKEN or ~/.cache/huggingface/token (a read token for kapsikkum).",
       "sha256": "f32e2f82291c393286e91cade63bd7fe66458d3545030ac0fe0daf6657aa1e8c",
       "size": 819394816,
-      "sources": []
+      "sources": [
+        "https://huggingface.co/kapsikkum/conrod-decider-2b/resolve/main/mmproj-conrod-decider-2b-f16.gguf"
+      ]
+    },
+    {
+      "name": "conrod-spotter-2b-v3-q8_0.gguf",
+      "dest": "models",
+      "extract": false,
+      "optional": true,
+      "licence": "Apache-2.0 (conrod-spotter-2b-v3, a Qwen3-VL-2B fine-tune for vehicles, plates, race numbers and action tags; opt-in built-in vision model, 1.8 GB)",
+      "note": "Private Hugging Face repo: needs HF_TOKEN or ~/.cache/huggingface/token (a read token for kapsikkum).",
+      "sha256": "84cc9f6fdb5b777c15209327cd01ef6e2769cb68781638d41fceb7c1c4c888c1",
+      "size": 1834427520,
+      "sources": [
+        "https://huggingface.co/kapsikkum/conrod-spotter-2b/resolve/main/conrod-spotter-2b-v3-q8_0.gguf"
+      ]
+    },
+    {
+      "name": "mmproj-conrod-spotter-2b-v3-f16.gguf",
+      "dest": "models",
+      "extract": false,
+      "optional": true,
+      "licence": "Apache-2.0 (conrod-spotter-2b-v3 vision projector)",
+      "note": "Private Hugging Face repo: needs HF_TOKEN or ~/.cache/huggingface/token (a read token for kapsikkum).",
+      "sha256": "07eb6cc812fa7c41ae1581ff78b65588302e88dd02f08a51ba4a86cb869bdffd",
+      "size": 819394784,
+      "sources": [
+        "https://huggingface.co/kapsikkum/conrod-spotter-2b/resolve/main/mmproj-conrod-spotter-2b-v3-f16.gguf"
+      ]
     },
     {
       "name": "llama-b12359-bin-win-vulkan-x64.zip",
@@ -220,6 +251,36 @@
       "size": 38090643,
       "sources": [
         "https://github.com/ggml-org/llama.cpp/releases/download/b12359/llama-b12359-bin-win-vulkan-x64.zip"
+      ],
+      "os": "windows"
+    },
+    {
+      "name": "Image-ExifTool-13.64.tar.gz",
+      "dest": "exiftool",
+      "extract": true,
+      "strip": 1,
+      "os": "linux",
+      "licence": "Artistic-1.0-Perl OR GPL-1.0-or-later (ExifTool by Phil Harvey, Perl distribution; needs perl on PATH)",
+      "note": "Linux: used only when no exiftool is bundled or on PATH. Unpacks to <data>/tools/exiftool/exiftool plus lib/.",
+      "sha256": "dcb9f6be1f6705ee826a92d1522e3fec1d0b3749cdc061b03c46873d5fe204fc",
+      "size": 7967796,
+      "sources": [
+        "https://sourceforge.net/projects/exiftool/files/Image-ExifTool-13.64.tar.gz/download"
+      ]
+    },
+    {
+      "name": "llama-b12359-bin-ubuntu-vulkan-x64.tar.gz",
+      "dest": "decider-runtime",
+      "extract": true,
+      "strip": 1,
+      "optional": true,
+      "os": "linux",
+      "licence": "MIT (llama.cpp b12359, Linux Vulkan build; runs the decision model)",
+      "note": "Generic glibc binaries: they do not run on NixOS, where the packaged build bundles its own runtime (CONROD_RUNTIME_DIR).",
+      "sha256": "19b60f00395a3f4954e46a5037695bc1d843404fc9d3124f82a612ecd8fbe9f0",
+      "size": 36153377,
+      "sources": [
+        "https://github.com/ggml-org/llama.cpp/releases/download/b12359/llama-b12359-bin-ubuntu-vulkan-x64.tar.gz"
       ]
     }
   ]

@@ -29,6 +29,12 @@ pub struct Asset {
     /// Opt-in: not part of the release bundle or install everything (GB-sized,
     /// and only for a feature the user turns on). Fetched resumably.
     pub optional: bool,
+    /// Archive members to drop from the front of every path when unpacking
+    /// (tarballs that wrap everything in one folder).
+    pub strip: usize,
+    /// The only operating system (`std::env::consts::OS`) the entry is for;
+    /// `None` is every one.
+    pub os: Option<String>,
 }
 
 impl Asset {
@@ -61,9 +67,16 @@ impl Asset {
     }
 }
 
-/// The committed manifest.
+/// The committed manifest's entries for this operating system.
 pub fn manifest() -> Vec<Asset> {
-    parse(MANIFEST).0
+    for_os(parse(MANIFEST).0, std::env::consts::OS)
+}
+
+fn for_os(assets: Vec<Asset>, os: &str) -> Vec<Asset> {
+    assets
+        .into_iter()
+        .filter(|a| a.os.as_deref().is_none_or(|only| only == os))
+        .collect()
 }
 
 /// (assets, release base URL).
@@ -80,6 +93,8 @@ fn parse(text: &str) -> (Vec<Asset>, String) {
                         dest: a["dest"].as_str()?.to_string(),
                         extract: a["extract"].as_bool().unwrap_or(false),
                         optional: a["optional"].as_bool().unwrap_or(false),
+                        strip: a["strip"].as_u64().unwrap_or(0) as usize,
+                        os: a["os"].as_str().map(str::to_string),
                         sha256: a["sha256"].as_str()?.to_lowercase(),
                         size: a["size"].as_u64().unwrap_or(0),
                         sources: a["sources"]
@@ -308,11 +323,11 @@ pub fn fetch_resumable(
         .timeout_global(Some(Duration::from_secs(6 * 60 * 60)))
         .build()
         .new_agent();
-    let mut request = agent.get(url);
+    let mut request = authorised(agent.get(url), url);
     if resume {
         request = request.header("Range", format!("bytes={have}-"));
     }
-    let mut response = request.call().map_err(|e| e.to_string())?;
+    let mut response = request.call().map_err(|e| describe(url, e))?;
     let partial = resume && response.status().as_u16() == 206;
     let mut hasher = Sha256::new();
     let mut done = 0u64;
@@ -370,6 +385,56 @@ pub fn fetch_resumable(
     }
 }
 
+/// The Hugging Face access token: `HF_TOKEN`, else the file `huggingface-cli
+/// login` writes (`$HF_HOME/token`, `~/.cache/huggingface/token`).
+fn hf_token() -> Option<String> {
+    let clean = |t: String| Some(t.trim().to_string()).filter(|t| !t.is_empty());
+    if let Some(t) = std::env::var("HF_TOKEN").ok().and_then(clean) {
+        return Some(t);
+    }
+    let home = std::env::var_os("HF_HOME")
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .or_else(|| std::env::var_os("USERPROFILE"))
+                .map(|h| PathBuf::from(h).join(".cache").join("huggingface"))
+        })?;
+    std::fs::read_to_string(home.join("token")).ok().and_then(clean)
+}
+
+fn is_huggingface(url: &str) -> bool {
+    let rest = url.strip_prefix("https://").unwrap_or(url);
+    let host = rest.split('/').next().unwrap_or_default();
+    host == "huggingface.co" || host.ends_with(".huggingface.co")
+}
+
+/// The request, with the Hugging Face token attached when the URL is there and
+/// a token exists. Never for another host.
+fn authorised<B>(request: ureq::RequestBuilder<B>, url: &str) -> ureq::RequestBuilder<B> {
+    match hf_token().filter(|_| is_huggingface(url)) {
+        Some(token) => request.header("Authorization", format!("Bearer {token}")),
+        None => request,
+    }
+}
+
+/// A failed request in words: a private Hugging Face file answers 401 or 404
+/// without a token, and the status alone does not say so.
+fn describe(url: &str, error: ureq::Error) -> String {
+    if let ureq::Error::StatusCode(code @ (401 | 403 | 404)) = &error {
+        if is_huggingface(url) && hf_token().is_none() {
+            return format!(
+                "HTTP {code} from Hugging Face: this file is in a private repository. \
+                 Set HF_TOKEN (or run `huggingface-cli login`, which writes ~/.cache/huggingface/token) \
+                 with a token that can read it"
+            );
+        }
+        if is_huggingface(url) {
+            return format!("HTTP {code} from Hugging Face: the token is not allowed to read this file, or the file is gone");
+        }
+    }
+    error.to_string()
+}
+
 /// Stream `url` into `part`, hashing as it goes, and succeed only if the SHA-256
 /// equals `sha256` (lower-case hex). `size_hint` is used for progress when the
 /// server does not say how long the body is. The caller removes `part` on failure.
@@ -386,7 +451,9 @@ pub fn fetch(
         .timeout_global(Some(Duration::from_secs(30 * 60)))
         .build()
         .new_agent();
-    let mut response = agent.get(url).call().map_err(|e| e.to_string())?;
+    let mut response = authorised(agent.get(url), url)
+        .call()
+        .map_err(|e| describe(url, e))?;
     let total = response.body().content_length().unwrap_or(size_hint).max(1);
     let mut reader = response.body_mut().as_reader();
     let mut file = std::fs::File::create(part).map_err(|e| e.to_string())?;
@@ -416,24 +483,24 @@ pub fn fetch(
     }
 }
 
-/// A tar that reads zips: Windows' bundled one.
-#[cfg(windows)]
-fn bsdtar() -> Result<PathBuf, String> {
-    std::env::var_os("SystemRoot")
-        .map(|root| PathBuf::from(root).join("System32").join("tar.exe"))
-        .filter(|p| p.is_file())
-        .ok_or_else(|| "System32\\tar.exe not found; cannot unpack downloaded asset".to_string())
-}
-
-/// Elsewhere `bsdtar` (libarchive) on PATH; GNU `tar` does not read zips.
-#[cfg(not(windows))]
-fn bsdtar() -> Result<PathBuf, String> {
-    std::env::var_os("PATH")
-        .into_iter()
-        .flat_map(|paths| std::env::split_paths(&paths).collect::<Vec<_>>())
-        .map(|dir| dir.join("bsdtar"))
-        .find(|p| p.is_file())
-        .ok_or_else(|| "bsdtar not found on PATH; cannot unpack downloaded asset".to_string())
+/// The unpacker for an archive: Windows' bundled `tar.exe` (reads zips); else
+/// the first of `CONROD_BSDTAR`, a bundled one, `bsdtar` and `tar` that exists
+/// (GNU `tar` reads the `.tar.gz` assets but not zips).
+fn archive_tool() -> Result<PathBuf, String> {
+    #[cfg(windows)]
+    {
+        std::env::var_os("SystemRoot")
+            .map(|root| PathBuf::from(root).join("System32").join("tar.exe"))
+            .filter(|p| p.is_file())
+            .ok_or_else(|| {
+                "System32\\tar.exe not found; cannot unpack downloaded asset".to_string()
+            })
+    }
+    #[cfg(not(windows))]
+    {
+        conrod_core::models::archive_tool()
+            .ok_or_else(|| "neither bsdtar nor tar found; cannot unpack downloaded asset".to_string())
+    }
 }
 
 /// The verified download becomes the model file, or is unpacked (a tool).
@@ -455,12 +522,13 @@ fn finish(asset: &Asset, part: &Path, into: &Path) -> Result<PathBuf, String> {
     // name the system one specifically rather than falling back to whatever
     // "tar" resolves to on PATH (fail closed instead of unpacking with an
     // unknown, possibly wrong, tool).
-    let tar = bsdtar()?;
-    let status = std::process::Command::new(tar)
-        .arg("-xf")
-        .arg(part)
-        .arg("-C")
-        .arg(into)
+    let tar = archive_tool()?;
+    let mut command = std::process::Command::new(tar);
+    command.arg("-xf").arg(part).arg("-C").arg(into);
+    if asset.strip > 0 {
+        command.arg(format!("--strip-components={}", asset.strip));
+    }
+    let status = command
         .output()
         .map_err(|e| format!("unpacking {}: {e}", asset.name))?;
     let _ = std::fs::remove_file(part);
@@ -524,6 +592,8 @@ mod tests {
             sha256: format!("{:x}", Sha256::digest(body)),
             size: body.len() as u64,
             sources: vec![],
+            strip: 0,
+            os: None,
             optional: false,
         }
     }
@@ -549,6 +619,76 @@ mod tests {
         }
         assert!(assets.iter().any(|a| a.extract && a.dest == "exiftool"));
         assert!(assets.iter().any(|a| a.name == "yolo11s-960.onnx"));
+    }
+
+    #[test]
+    fn each_platform_gets_its_own_tools_and_the_private_models_name_their_source() {
+        let all = parse(MANIFEST).0;
+        let linux = for_os(all.clone(), "linux");
+        let windows = for_os(all.clone(), "windows");
+        let runtime = |l: &[Asset]| {
+            l.iter()
+                .filter(|a| a.dest == "decider-runtime")
+                .map(|a| a.name.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(runtime(&linux), ["llama-b12359-bin-ubuntu-vulkan-x64.tar.gz"]);
+        assert_eq!(runtime(&windows), ["llama-b12359-bin-win-vulkan-x64.zip"]);
+        for list in [&linux, &windows] {
+            let tools: Vec<_> = list.iter().filter(|a| a.dest == "exiftool").collect();
+            assert_eq!(tools.len(), 1);
+        }
+        assert!(linux.iter().any(|a| a.name.ends_with(".tar.gz") && a.strip == 1));
+        for name in [
+            "conrod-decider-2b-q8_0.gguf",
+            "mmproj-conrod-decider-2b-f16.gguf",
+            "conrod-spotter-2b-v3-q8_0.gguf",
+            "mmproj-conrod-spotter-2b-v3-f16.gguf",
+        ] {
+            let a = all.iter().find(|a| a.name == name).expect(name);
+            assert!(a.pinned() && a.optional, "{name}");
+            assert!(
+                a.sources
+                    .iter()
+                    .all(|u| u.starts_with("https://huggingface.co/kapsikkum/conrod-")),
+                "{name}"
+            );
+            assert_eq!(a.sources.len(), 1, "{name}");
+        }
+    }
+
+    #[test]
+    fn the_hugging_face_token_goes_only_to_hugging_face_and_a_refusal_says_why() {
+        assert!(is_huggingface("https://huggingface.co/a/b/resolve/main/f"));
+        assert!(is_huggingface("https://cdn-lfs.huggingface.co/x"));
+        assert!(!is_huggingface("https://evilhuggingface.co/x"));
+        assert!(!is_huggingface("https://github.com/huggingface.co/x"));
+        let saved = (std::env::var_os("HF_TOKEN"), std::env::var_os("HF_HOME"));
+        let dir = scratch("hf");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::env::remove_var("HF_TOKEN");
+        std::env::set_var("HF_HOME", &dir);
+        assert_eq!(hf_token(), None);
+        let url = "https://huggingface.co/kapsikkum/conrod-spotter-2b/resolve/main/f";
+        let said = describe(url, ureq::Error::StatusCode(404));
+        assert!(said.contains("HF_TOKEN") && said.contains("private"), "{said}");
+        std::fs::write(dir.join("token"), "hf_file\n").unwrap();
+        assert_eq!(hf_token().as_deref(), Some("hf_file"));
+        std::env::set_var("HF_TOKEN", "hf_env");
+        assert_eq!(hf_token().as_deref(), Some("hf_env"));
+        let said = describe(url, ureq::Error::StatusCode(401));
+        assert!(!said.contains("hf_"), "{said}");
+        assert_eq!(
+            describe("https://example.com/f", ureq::Error::StatusCode(404)),
+            ureq::Error::StatusCode(404).to_string()
+        );
+        for (key, old) in [("HF_TOKEN", saved.0), ("HF_HOME", saved.1)] {
+            match old {
+                Some(v) => std::env::set_var(key, v),
+                None => std::env::remove_var(key),
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -794,7 +934,7 @@ mod resume_tests {
     fn the_decision_runtime_installs_from_its_upstream_source() {
         let asset = manifest()
             .into_iter()
-            .find(|a| a.name.starts_with("llama-b12359-bin-win-vulkan"))
+            .find(|a| a.name.starts_with("llama-b12359-bin-") && a.dest == "decider-runtime")
             .unwrap();
         let into = scratch("runtime");
         install_from(
@@ -805,13 +945,12 @@ mod resume_tests {
             &mut |_, _| {},
         )
         .unwrap();
-        for dll in [
-            "llama.dll",
-            "mtmd.dll",
-            "ggml.dll",
-            "ggml-base.dll",
-            "ggml-vulkan.dll",
-        ] {
+        let libs: &[&str] = if cfg!(windows) {
+            &["llama.dll", "mtmd.dll", "ggml.dll", "ggml-base.dll", "ggml-vulkan.dll"]
+        } else {
+            &["libllama.so", "libmtmd.so", "libggml.so", "libggml-base.so", "libggml-vulkan.so", "llama-server"]
+        };
+        for dll in libs {
             assert!(into.join(dll).is_file(), "{dll}");
         }
         std::fs::remove_dir_all(&into).unwrap();

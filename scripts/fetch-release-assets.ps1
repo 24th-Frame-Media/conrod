@@ -13,7 +13,7 @@ $manifest = Get-Content (Join-Path $PSScriptRoot 'assets.json') -Raw | ConvertFr
 $tmp = Join-Path ([IO.Path]::GetTempPath()) "conrod-assets-$PID"
 New-Item -ItemType Directory -Force $tmp | Out-Null
 try {
-foreach ($a in $manifest.assets | Where-Object { $_.dest -ne 'models' -and -not $_.optional }) {
+foreach ($a in $manifest.assets | Where-Object { $_.dest -ne 'models' -and -not $_.optional -and (-not $_.os -or $_.os -eq 'windows') }) {
   if (-not $a.sha256) { throw "$($a.name): no pinned sha256 in assets.json" }
   $dest = Join-Path $res $a.dest
   New-Item -ItemType Directory -Force $dest | Out-Null

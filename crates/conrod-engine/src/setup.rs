@@ -479,6 +479,8 @@ mod tests {
             sha256: format!("{:x}", Sha256::digest(body)),
             size: body.len() as u64,
             sources: vec![],
+            strip: 0,
+            os: None,
             optional: false,
         }
     }
