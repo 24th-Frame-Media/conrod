@@ -865,6 +865,7 @@ dependencies = [
  "conrod-vision",
  "dunce",
  "image",
+ "libc",
  "rayon",
  "rusqlite",
  "serde",

@@ -567,6 +567,54 @@ impl Service {
 
 // ── starting the real server ─────────────────────────────────────────────
 
+/// Linux's counterpart of the Windows job: the kernel sends the server SIGTERM
+/// when the thread that spawned it ends, so a crash or kill of the app does not
+/// leave it holding VRAM. (The pid file sweep stays as the backstop.) The
+/// "parent" is a thread, and callers run on pool threads that come and go, so
+/// every server is spawned from one thread that lives as long as the process.
+#[cfg(target_os = "linux")]
+fn spawn_server(mut cmd: Command) -> std::io::Result<std::process::Child> {
+    use std::os::unix::process::CommandExt;
+    use std::sync::mpsc;
+    type Job = (Command, mpsc::Sender<std::io::Result<std::process::Child>>);
+    static KEEPER: OnceLock<Mutex<mpsc::Sender<Job>>> = OnceLock::new();
+    let keeper = KEEPER.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<Job>();
+        std::thread::Builder::new()
+            .name("llama-server-parent".into())
+            .spawn(move || {
+                for (mut cmd, reply) in rx {
+                    let _ = reply.send(cmd.spawn());
+                }
+            })
+            .expect("spawn the server-parent thread");
+        Mutex::new(tx)
+    });
+    // SAFETY: only async-signal-safe calls (prctl, _exit) run between fork and exec.
+    unsafe {
+        cmd.pre_exec(|| {
+            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM as libc::c_ulong) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let (reply, answer) = mpsc::channel();
+    keeper
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .send((cmd, reply))
+        .map_err(|_| std::io::Error::other("the server-parent thread is gone"))?;
+    answer
+        .recv()
+        .unwrap_or_else(|_| Err(std::io::Error::other("the server-parent thread is gone")))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn spawn_server(mut cmd: Command) -> std::io::Result<std::process::Child> {
+    cmd.spawn()
+}
+
 /// Spawn `llama-server`, put it under the app's job, and wait for `/health`.
 fn start_process(cancel: &StartCancel) -> Result<Started, String> {
     let paths = BuiltinPaths::probe()?;
@@ -583,7 +631,7 @@ fn start_process(cancel: &StartCancel) -> Result<Started, String> {
     #[cfg(windows)]
     cmd.creation_flags(CREATE_NO_WINDOW);
 
-    let mut child = cmd.spawn().map_err(|e| {
+    let mut child = spawn_server(cmd).map_err(|e| {
         format!(
             "Could not start built-in vision server ({}): {e}.",
             paths.server.display()
