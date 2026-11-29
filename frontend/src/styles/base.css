@@ -57,6 +57,11 @@ body {
   font: 14px/1.5 "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
   -webkit-font-smoothing: antialiased; accent-color: var(--primary);
 }
+/* The window is undecorated, so draw a faint edge to separate it from whatever sits behind it.
+   body is border-box at 100% height, so the edge sits inside the window. Modal dialogs render in
+   the top layer over everything, so their backdrop repeats the edge. */
+body { border: 1px solid var(--line-hover); }
+dialog::backdrop { border: 1px solid var(--line-hover); }
 ::selection { background: var(--selection); }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 h2 { font-size: 20px; font-weight: 500; margin: 0 0 8px; }
