@@ -194,8 +194,8 @@ fn install_with_free(
 /// where a renamed file and its directory entry both exist.
 const SPACE_HEADROOM: u64 = 64 << 20;
 
-/// Free bytes on the volume holding `path`, when the OS can say. Windows is
-/// the app's platform; elsewhere the check is skipped rather than guessed.
+/// Free bytes on the volume holding `path`, when the OS can say: the Windows
+/// API there, `df` elsewhere (skipped when it is not there).
 pub fn free_bytes(path: &Path) -> Option<u64> {
     #[cfg(windows)]
     {
@@ -229,8 +229,21 @@ pub fn free_bytes(path: &Path) -> Option<u64> {
     }
     #[cfg(not(windows))]
     {
-        let _ = path;
-        None
+        // POSIX `df -Pk`: the fourth column of the second line is available KiB.
+        let out = std::process::Command::new("df")
+            .args(["-Pk"])
+            .arg(path)
+            .output()
+            .ok()?;
+        out.status.success().then_some(())?;
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .nth(1)?
+            .split_whitespace()
+            .nth(3)?
+            .parse::<u64>()
+            .ok()
+            .map(|kib| kib.saturating_mul(1024))
     }
 }
 

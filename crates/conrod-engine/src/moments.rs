@@ -105,9 +105,11 @@ fn seat(service: &'static crate::decider::Service) -> InProcess {
 
 /// The frame's file name, for the DECIDER node.
 fn frame_label(path: &str) -> String {
-    Path::new(path)
-        .file_name()
-        .map_or_else(|| path.to_string(), |n| n.to_string_lossy().into_owned())
+    // Albums carry the path as the scanning machine wrote it, so either separator.
+    path.rsplit(['/', '\\'])
+        .next()
+        .filter(|n| !n.is_empty())
+        .map_or_else(|| path.to_string(), str::to_string)
 }
 
 /// The cached preview or thumbnail of a frame, when one exists on disk.
