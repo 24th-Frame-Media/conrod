@@ -45,6 +45,7 @@ modules:
       - ./Configure -des -Dprefix=/app/lib/conrod/perl -Dman1dir=none -Dman3dir=none
       - make -j$FLATPAK_BUILDER_N_JOBS
       - make install
+      - chmod -R u+w /app/lib/conrod/perl
     cleanup:
       - /lib/conrod/perl/lib/*/pod
       - /lib/conrod/perl/lib/*/*/pod
@@ -56,7 +57,7 @@ modules:
   - name: exiftool
     buildsystem: simple
     build-commands:
-      - install -d /app/lib/conrod/exiftool
+      - install -d /app/bin /app/lib/conrod/exiftool
       - cp -a exiftool lib /app/lib/conrod/exiftool/
       - |
         cat > /app/bin/exiftool <<'EOF'
@@ -88,6 +89,6 @@ modules:
       - type: archive
         path: ../../dist/conrod-1.0.0-beta.8-x86_64-linux.tar.zst
         strip-components: 1
-        sha256: SHA256_OF_THE_TARBALL
+        sha256: d6c547c8df179aa788a8f7b68af37ed273c4ed9b3444ce1f12b539f34d05c520
       - type: file
         path: com.kapsikkum.Conrod.metainfo.xml

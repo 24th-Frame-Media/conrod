@@ -176,6 +176,7 @@ rustPlatform.buildRustPackage {
   postInstall = ''
     mkdir -p $out/lib/conrod
     cp -a ${runtime}/lib/conrod/. $out/lib/conrod/
+    chmod -R u+w $out/lib/conrod
     cp -L ${ort}/dfbin/x86_64-unknown-linux-gnu/${ortHash}/libwebgpu_dawn.so $out/lib/conrod/
     chmod u+w $out/lib/conrod/libwebgpu_dawn.so
     patchelf --set-rpath ${lib.makeLibraryPath [ stdenv.cc.cc.lib ]} $out/lib/conrod/libwebgpu_dawn.so

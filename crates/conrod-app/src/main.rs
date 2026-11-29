@@ -137,6 +137,9 @@ fn taskbar(desktop: &Desktop) -> ProgressBarState {
 }
 
 /// The notification-area tooltip stays useful while the window is hidden.
+/// Whether the tray icon exists; without one a hidden window could not be reopened.
+static TRAY_PRESENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn tray_tooltip(desktop: &Desktop) -> String {
     use conrod_core::tasks::State;
     // The dev instance stays unmistakable even while its window is hidden.
@@ -363,7 +366,16 @@ fn main() {
             } else if let Some(icon) = app.default_window_icon() {
                 tray = tray.icon(icon.clone());
             }
-            tray.build(app)?;
+            // Linux builds load libayatana-appindicator at run time and panic when
+            // it is missing (a Flatpak without it, a minimal desktop): run
+            // without a tray then, and close the window for real.
+            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| tray.build(app))) {
+                Ok(built) => {
+                    built?;
+                    TRAY_PRESENT.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                Err(_) => eprintln!("Conrod: no tray icon (the appindicator library is missing)"),
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -376,7 +388,8 @@ fn main() {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 save_placement(window);
                 let desktop = window.state::<Arc<Desktop>>();
-                let close_to_tray = desktop.close_to_tray();
+                let close_to_tray = desktop.close_to_tray()
+                    && TRAY_PRESENT.load(std::sync::atomic::Ordering::Relaxed);
                 if close_to_tray {
                     api.prevent_close();
                     let _ = window.hide();

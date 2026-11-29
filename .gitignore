@@ -44,3 +44,4 @@ dist/
 .worktrees/
 .bench/
 brag-output/
+.flatpak-builder/
