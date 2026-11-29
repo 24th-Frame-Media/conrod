@@ -195,6 +195,40 @@ npm --prefix frontend run tauri -- build --ci
 
 Output installer: `target/release/bundle/nsis/`.
 
+### Building on Linux (NixOS)
+
+Linux builds from the same tree. Everything is project-local: `nix/shell.nix` supplies the Rust toolchain, Tauri's WebKitGTK/libsoup stack, Node, ExifTool, bsdtar and the Vulkan loader; nothing is installed system-wide.
+
+```sh
+nix-shell nix/shell.nix                      # sets VK_DRIVER_FILES (RADV) and LD_LIBRARY_PATH
+export CARGO_TARGET_DIR=$HOME/build/conrod-target CARGO_BUILD_JOBS=6   # keep it out of the checkout
+npm --prefix frontend ci
+cargo build --release -p conrod-cli          # CLI: selftest | cull <folder> | install-models
+cargo build --release -p conrod-app          # Tauri app, binary: $CARGO_TARGET_DIR/release/Conrod
+cargo test --release --workspace --exclude conrod-app
+npm --prefix frontend test
+```
+
+`cargo build -p conrod-app` runs the frontend build itself (`beforeBuildCommand`) so it needs `npm ci` first. For a headless smoke test: `WEBKIT_DISABLE_DMABUF_RENDERER=1 GDK_BACKEND=x11 xvfb-run -a Conrod`.
+
+**Execution providers.** `ort`'s DirectML feature is Windows-only (`cfg(windows)` in `conrod-vision`). On Linux the detector, plate, OCR, faces, similarity and taste models run on ONNX Runtime's **CPU** provider (`Device::Auto` falls back to it; the status area says `CPU`). The CPU detector (YOLO11s at 960 px) plus sharpness handled 10 JPEGs of 12-30 MP in about 5 s on a Ryzen 7 2700X, 2 frames/s with six workers. ROCm/MIGraphX is not wired up. `ort` downloads its prebuilt static ONNX Runtime at build time, which links fine under the Nix shell.
+
+**Where things live** (`CONROD_HOME`, default `~/.conrod`, same as Windows):
+
+| What | Where |
+| --- | --- |
+| ONNX models (`yolo26m-960.onnx`, plates, OCR, DINOv2, YuNet) | `~/.conrod/models/` (symlinks to `crates/conrod-app/resources/models/` in a checkout that has them are fine; a missing `yolo26m-960.onnx` can be pointed at `yolo11s-960.onnx`, which has the same output shape) |
+| Decision model: `decider-flash-v1.2-q8_0.gguf` + `mmproj-decider-flash-v1.2-f16.gguf` (teacher) | `~/.conrod/models/` |
+| `conrod-decider:2b`: `conrod-decider-2b-q8_0.gguf` + `mmproj-conrod-decider-2b-f16.gguf` | `~/.conrod/models/`; select with Settings -> Precision -> 2B (`decider_quant = "2b"`), or it is the last automatic choice when the teacher's 4-bit does not fit |
+| Spotter VLM: `conrod-spotter-2b-v3-q8_0.gguf` + `mmproj-conrod-spotter-2b-v3-f16.gguf` | `~/.conrod/models/`; the built-in vision server runs it instead of Qwen3-VL-8B whenever both files exist |
+| llama.cpp runtime (`libllama.so`, `libmtmd.so`, `libggml*.so`, `libggml-vulkan.so`, `llama-server`) | `~/.conrod/tools/decider-runtime/` |
+
+The runtime is not downloaded on Linux (the manifest's `llama-*-win-vulkan-x64.zip` is Windows-only): build llama.cpp b12359 with `-DGGML_VULKAN=ON -DLLAMA_BUILD_SERVER=ON -DLLAMA_USE_PREBUILT_UI=OFF` inside `nix-shell nix/shell.nix` and copy or symlink the `.so` files and `llama-server` there. The `.so` files must find `libvulkan.so.1` (the shell's `LD_LIBRARY_PATH` does) and `VK_DRIVER_FILES` should name the RADV ICD (`/run/opengl-driver/share/vulkan/icd.d/radeon_icd.x86_64.json`) so lavapipe is never chosen.
+
+**VRAM** is read from amdgpu sysfs (`/sys/class/drm/card*/device/mem_info_vram_{total,used}`), falling back to `nvidia-smi`. Measured on an RX 6700 XT (12 GB), whole process, 1.6 MP requests: teacher int8 5.86 GiB, `conrod-decider:2b` 3.96 GiB, spotter 3.36 GiB; the spotter and the 2B decider resident together peak at 9.0 GiB including the ~1.7 GiB the desktop already holds.
+
+**Known gaps.** The Windows-only parts are `windows`-crate job objects (the child-process kill-on-close guarantee does not exist on Linux: a pid file sweep covers a crashed run only), the NSIS bundle (`tauri build` targets `nsis`; build the binary with `cargo build`), and the asset manifest (ExifTool and the llama.cpp runtime entries are Windows zips; use the Nix ExifTool and a local llama.cpp build). `install-models` and the Settings downloads fetch everything else normally. GPU execution for the ONNX models is not available on Linux.
+
 ### Dev mode
 
 `Conrod.exe --dev` (or `CONROD_DEV=1`) starts an isolated development instance: it uses `~/.conrod-dev` instead of `~/.conrod` (settings, database, models, cache and the Lightroom bridge — an explicit `CONROD_HOME` still wins, so a release session never shares a database with it). Dev mode is unmistakable: the window and taskbar read **Conrod [DEV]**, the app/tray icon is badged, a 2 px amber hairline and a solid DEV chip plus a live-reload light sit in the title bar, and the splash and Settings name the isolated data home. Normal mode stays pixel-identical. The live chip reports whether Vite is connected, reconnecting, or the app fell back to the bundled UI.
