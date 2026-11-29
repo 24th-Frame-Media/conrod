@@ -1,0 +1,39 @@
+# Maintainer: kapsikkum <kapsikkum@kapsikkum.com>
+#
+# Installs the prebuilt tarball from scripts/package-linux.sh to /opt/conrod.
+# Put conrod-<version>-x86_64-linux.tar.zst next to this file (makepkg reuses a
+# file of the same name instead of downloading it), then: makepkg -si
+_ver=1.0.0-beta.8
+pkgname=conrod-bin
+pkgver=${_ver//-/_}
+pkgrel=1
+pkgdesc="Cull, review and keyword your photographs (prebuilt, with the llama.cpp Vulkan runtime)"
+arch=('x86_64')
+url="https://github.com/24th-Frame-Media/conrod"
+license=('AGPL-3.0-only')
+depends=('webkit2gtk-4.1' 'gtk3' 'vulkan-icd-loader' 'perl-image-exiftool'
+         'libarchive' 'libayatana-appindicator' 'glibc' 'gcc-libs' 'libsoup3'
+         'dbus' 'glib2' 'cairo' 'gdk-pixbuf2' 'wayland')
+optdepends=('vulkan-radeon: AMD GPU for the models'
+            'nvidia-utils: NVIDIA GPU for the models'
+            'vulkan-intel: Intel GPU for the models')
+provides=('conrod')
+conflicts=('conrod')
+options=('!strip' '!debug')
+source=("$url/releases/download/v$_ver/conrod-$_ver-x86_64-linux.tar.zst")
+sha256sums=('SKIP')
+
+package() {
+  local src="$srcdir/conrod-$_ver-x86_64-linux"
+  install -d "$pkgdir/opt/conrod" "$pkgdir/usr/bin"
+  cp -a "$src/bin" "$src/lib" "$pkgdir/opt/conrod/"
+  ln -s /opt/conrod/bin/Conrod "$pkgdir/usr/bin/conrod"
+  ln -s /opt/conrod/bin/conrod-cli "$pkgdir/usr/bin/conrod-cli"
+  install -Dm644 "$src/share/applications/conrod.desktop" \
+    "$pkgdir/usr/share/applications/conrod.desktop"
+  cp -a "$src/share/icons" "$pkgdir/usr/share/icons"
+  install -Dm644 "$src/share/licenses/conrod/LICENSE" \
+    "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 "$src/share/licenses/conrod/LICENSE.llama.cpp" \
+    "$pkgdir/usr/share/licenses/$pkgname/LICENSE.llama.cpp"
+}

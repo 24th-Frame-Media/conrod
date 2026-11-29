@@ -525,6 +525,9 @@ fn finish(asset: &Asset, part: &Path, into: &Path) -> Result<PathBuf, String> {
     let tar = archive_tool()?;
     let mut command = std::process::Command::new(tar);
     command.arg("-xf").arg(part).arg("-C").arg(into);
+    // As root (a container) the archive's recorded owner would otherwise be restored.
+    #[cfg(not(windows))]
+    command.arg("--no-same-owner");
     if asset.strip > 0 {
         command.arg(format!("--strip-components={}", asset.strip));
     }

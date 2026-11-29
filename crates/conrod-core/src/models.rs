@@ -159,6 +159,10 @@ pub fn exiftool() -> Option<PathBuf> {
         exe_dir().as_deref(),
         &data_root(),
     )
+    .or_else(|| {
+        // Arch's perl-image-exiftool installs here, which only login shells have on PATH.
+        Some(PathBuf::from("/usr/bin/vendor_perl/exiftool")).filter(|p| p.is_file())
+    })
 }
 
 fn exiftool_in(env: Option<PathBuf>, exe_dir: Option<&Path>, data: &Path) -> Option<PathBuf> {
