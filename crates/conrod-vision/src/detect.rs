@@ -153,18 +153,26 @@ pub struct Detector {
 /// Name of the GPU execution provider on this platform, for the status area.
 #[cfg(windows)]
 pub(crate) const GPU_EP_NAME: &str = "DirectML";
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+pub(crate) const GPU_EP_NAME: &str = "WebGPU";
+#[cfg(not(any(windows, target_os = "linux")))]
 pub(crate) const GPU_EP_NAME: &str = "GPU";
 
 /// The GPU execution provider: DirectML on Windows (any DirectX 12 GPU, nothing
-/// to install). Other platforms ship no GPU provider with the bundled ONNX
-/// Runtime, so this is an error and `Device::Auto` falls back to the CPU.
+/// to install), WebGPU on Linux (Dawn over Vulkan, so any Vulkan GPU, no ROCm or
+/// CUDA; needs `libwebgpu_dawn.so` beside the binary). Other platforms ship no
+/// GPU provider, so this is an error and `Device::Auto` falls back to the CPU.
 #[cfg(windows)]
 pub(crate) fn gpu_ep() -> Result<ort::ep::ExecutionProviderDispatch, String> {
     Ok(ep::DirectML::default().build().error_on_failure())
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+pub(crate) fn gpu_ep() -> Result<ort::ep::ExecutionProviderDispatch, String> {
+    Ok(ep::WebGPU::default().build().error_on_failure())
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 pub(crate) fn gpu_ep() -> Result<ort::ep::ExecutionProviderDispatch, String> {
     Err("no GPU execution provider on this platform".to_string())
 }
