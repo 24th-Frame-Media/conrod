@@ -68,11 +68,11 @@ let
 
   # ort-sys 2.0.0-rc.13's pinned build for x86_64-linux with WebGPU (the hash is
   # of this archive: build/download/dist.tsv in the crate). Unpacked where ort
-  # looks before it downloads: $XDG_CACHE_HOME/ort.pyke.io/dfbin/<triple>/<hash>.
+  # looks before it downloads: $ORT_CACHE_DIR/dfbin/<triple>/<hash>.
   ortHash = "68406bc32de516ee8baeaa4c5f2de2bb0031269f19ce8b76d64988c0498b93be";
   # The archive is a raw LZMA2 stream (64 MiB dictionary) of a tar.
   ort = runCommand "ort-prebuilt-webgpu" { nativeBuildInputs = [ xz ]; } ''
-    dir=$out/ort.pyke.io/dfbin/x86_64-unknown-linux-gnu/${ortHash}
+    dir=$out/dfbin/x86_64-unknown-linux-gnu/${ortHash}
     mkdir -p $dir
     xz -dc --format=raw --lzma2=dict=64MiB ${
       fetchurl {
@@ -170,16 +170,13 @@ rustPlatform.buildRustPackage {
   preBuild = ''
     mkdir -p frontend
     cp -r ${frontend} frontend/dist
-    export XDG_CACHE_HOME=$TMPDIR/cache
-    mkdir -p $XDG_CACHE_HOME
-    cp -r ${ort}/ort.pyke.io $XDG_CACHE_HOME/
-    chmod -R u+w $XDG_CACHE_HOME
+    export ORT_CACHE_DIR=${ort}
   '';
 
   postInstall = ''
     mkdir -p $out/lib/conrod
     cp -a ${runtime}/lib/conrod/. $out/lib/conrod/
-    cp -L ${ort}/ort.pyke.io/dfbin/x86_64-unknown-linux-gnu/${ortHash}/libwebgpu_dawn.so $out/lib/conrod/
+    cp -L ${ort}/dfbin/x86_64-unknown-linux-gnu/${ortHash}/libwebgpu_dawn.so $out/lib/conrod/
     chmod u+w $out/lib/conrod/libwebgpu_dawn.so
     patchelf --set-rpath ${lib.makeLibraryPath [ stdenv.cc.cc.lib ]} $out/lib/conrod/libwebgpu_dawn.so
 
