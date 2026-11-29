@@ -94,6 +94,7 @@ let
     buildInputs = [
       stdenv.cc.cc.lib
       vulkan-loader
+      openssl
     ];
     installPhase = ''
       mkdir -p $out/lib/conrod

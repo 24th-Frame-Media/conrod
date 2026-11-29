@@ -10,6 +10,7 @@ pkgbase = conrod-bin
 	depends = vulkan-icd-loader
 	depends = perl-image-exiftool
 	depends = libarchive
+	depends = openssl
 	depends = libayatana-appindicator
 	depends = glibc
 	depends = gcc-libs

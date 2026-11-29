@@ -12,7 +12,7 @@ arch=('x86_64')
 url="https://github.com/24th-Frame-Media/conrod"
 license=('AGPL-3.0-only')
 depends=('webkit2gtk-4.1' 'gtk3' 'vulkan-icd-loader' 'perl-image-exiftool'
-         'libarchive' 'libayatana-appindicator' 'glibc' 'gcc-libs' 'libsoup3'
+         'libarchive' 'openssl' 'libayatana-appindicator' 'glibc' 'gcc-libs' 'libsoup3'
          'dbus' 'glib2' 'cairo' 'gdk-pixbuf2' 'wayland')
 optdepends=('vulkan-radeon: AMD GPU for the models'
             'nvidia-utils: NVIDIA GPU for the models'
