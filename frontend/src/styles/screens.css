@@ -1684,6 +1684,16 @@ dialog.viewer {
 }
 .settings-advanced > summary .tab-dirty-dot { position: absolute; right: 2px; top: 18px; }
 
+/* Developer model overrides: a deliberate toggle, then plain text paths. */
+.settings-developer { border-style: dashed; }
+.settings-developer-slot { padding: 0; border: 0; }
+.setting-warning {
+  margin: 8px 0;
+  color: var(--warn2);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
 /* Search results read like sections, with the tab name as a caption. */
 .settings-search-head {
   display: flex;

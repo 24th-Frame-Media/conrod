@@ -12,6 +12,7 @@ import {
 } from '../lib/settings.mjs';
 import { SettingsSection, SettingRow } from '../components/SettingsFields';
 import { Maintenance } from '../components/Maintenance';
+import { DeveloperModels } from '../components/DeveloperModels';
 import { LightroomBridge } from '../components/LightroomBridge';
 import { WorkflowSettings } from '../components/WorkflowSettings';
 import { AiSettingsCard } from './AiSettingsCard';
@@ -444,13 +445,16 @@ export function Settings({ settings, identifyVram = null, onSaved, run, toast, j
               ))}
 
               {activeTab === 'system' && (
-                <section className="settings-section settings-system" aria-labelledby="settings-system-head">
-                  <header className="settings-section-head">
-                    <h3 id="settings-system-head">Maintenance</h3>
-                    <p className="section-hint">Check the models this machine uses, clear cached previews, or reset the library. These actions never touch your original photographs.</p>
-                  </header>
-                  <Maintenance />
-                </section>
+                <>
+                  <section className="settings-section settings-system" aria-labelledby="settings-system-head">
+                    <header className="settings-section-head">
+                      <h3 id="settings-system-head">Maintenance</h3>
+                      <p className="section-hint">Check the models this machine uses, clear cached previews, or reset the library. These actions never touch your original photographs.</p>
+                    </header>
+                    <Maintenance />
+                  </section>
+                  <DeveloperModels draft={draft} saved={settings} onChange={setValue} />
+                </>
               )}
             </div>
           )}

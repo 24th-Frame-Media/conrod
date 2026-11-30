@@ -87,6 +87,8 @@ export const engine = {
   installDecider: () => call('install_decider'),
   /** Live local-model rows + the install in flight (real bytes), re-read from disk. */
   modelsStatus: () => call<import('./types').ModelsStatus>('models_status'),
+  /** Developer model overrides: effective file per slot, source and warnings. */
+  modelOverrides: () => call<import('./types').ModelOverrides>('model_overrides'),
   /** The model installer. No ids = everything missing (Setup card); named ids
    *  install exactly those assets (a built-in row's Download button). */
   installModels: (ids?: string[]) => call('install_models', ids && ids.length ? { ids } : {}),

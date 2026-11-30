@@ -226,6 +226,22 @@ export type ModelsStatus = {
   identifyVram?: IdentifyVram | null;
 };
 
+/** One developer model override slot, as resolved from the saved settings. */
+export type ModelOverrideSlot = {
+  model: string | null;
+  mmproj?: string | null;
+  name?: string | null;
+  overridden: boolean;
+  prompt_overridden?: boolean;
+  warnings: string[];
+};
+
+/** `model_overrides`: the effective model per slot and any fallback warnings. */
+export type ModelOverrides = {
+  vlm: ModelOverrideSlot;
+  decider: ModelOverrideSlot;
+};
+
 /** The decision model's states: what the DECIDER node and the Settings card say. */
 export type DeciderState = 'off' | 'not_installed' | 'installing' | 'no_gpu' | 'no_vram' | 'ready' | 'loading' | 'running' | 'error';
 export type DeciderKind = 'choice' | 'noul' | 'score';

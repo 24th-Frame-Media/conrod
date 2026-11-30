@@ -191,6 +191,35 @@ export const FIELDS = {
     label: 'Longest image edge', kind: 'number', unit: 'px',
     hint: 'Images are resized so their longest edge fits this before upload.',
   },
+  // Developer overrides. Shown only under System → Developer options.
+  vlm_override_model: {
+    label: 'Spotter model', kind: 'text',
+    hint: 'Local GGUF path or a file name already in the model folder. Empty uses the built-in model.',
+  },
+  vlm_override_mmproj: {
+    label: 'Spotter mmproj', kind: 'text',
+    hint: 'The vision projector that matches the spotter override.',
+  },
+  vlm_override_prompt: {
+    label: 'Spotter prompt file', kind: 'text',
+    hint: 'A text prompt file for the spotter. The file replaces the built-in prompt.',
+  },
+  vlm_override_name: {
+    label: 'Spotter display name', kind: 'text',
+    hint: 'Optional name shown in the status line.',
+  },
+  decider_override_model: {
+    label: 'Decider model', kind: 'text',
+    hint: 'Local GGUF path for the in-process decision model. Empty uses the default quant.',
+  },
+  decider_override_mmproj: {
+    label: 'Decider mmproj', kind: 'text',
+    hint: 'The vision projector that matches the decider override.',
+  },
+  decider_override_name: {
+    label: 'Decider display name', kind: 'text',
+    hint: 'Optional name shown in the status line.',
+  },
 
   // ── workflow ──
   identify_parallel: {
