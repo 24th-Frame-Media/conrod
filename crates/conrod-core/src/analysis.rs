@@ -45,6 +45,9 @@ pub struct VehicleAnalysis {
     pub model_evidence: Option<String>,
     /// Make/model came from the car's design alone: a suggestion, not a read.
     pub model_suggested: bool,
+    /// A v4 spotter pack's plain caption when it gave one. Used as the frame
+    /// caption ahead of the generated title, and ignored when empty.
+    pub description: Option<String>,
 }
 
 impl Default for VehicleAnalysis {
@@ -74,6 +77,7 @@ impl Default for VehicleAnalysis {
             vlm_conf: 0.0,
             model_evidence: None,
             model_suggested: false,
+            description: None,
         }
     }
 }
@@ -113,6 +117,7 @@ impl VehicleAnalysis {
         text("driver", &mut a.driver);
         text("country", &mut a.country);
         text("model_evidence", &mut a.model_evidence);
+        text("description", &mut a.description);
         if let Some(Value::String(kind)) = data.get("kind") {
             a.kind = kind.clone();
         }

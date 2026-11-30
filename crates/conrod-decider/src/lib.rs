@@ -122,6 +122,10 @@ pub struct LoadOptions {
     /// Image pixel cap, [`MIN_PIXELS`]..=[`MAX_PIXELS`]. Fewer pixels is faster.
     pub max_pixels: u64,
     pub threads: i32,
+    /// Temperature used when the GGUF carries no calibration key. The official
+    /// decider's calibrated value by default; an overridden model gets a neutral
+    /// 1.0 from the engine.
+    pub default_temperature: f64,
 }
 
 impl Default for LoadOptions {
@@ -131,6 +135,7 @@ impl Default for LoadOptions {
             max_tokens: 4096,
             max_pixels: DEFAULT_PIXELS,
             threads: 4,
+            default_temperature: DEFAULT_TEMPERATURE,
         }
     }
 }
@@ -274,7 +279,7 @@ impl Decider {
                 marker: -1,
                 codes: Vec::new(),
                 code_tokens: Vec::new(),
-                temperature: DEFAULT_TEMPERATURE,
+                temperature: options.default_temperature,
                 max_tokens: n as usize,
                 max_pixels: options.max_pixels.clamp(MIN_PIXELS, MAX_PIXELS),
                 _devices: dev_list,

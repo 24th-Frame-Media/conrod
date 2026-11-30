@@ -217,6 +217,8 @@ struct Loaded {
 struct Config {
     enabled: bool,
     forced: Option<Quant>,
+    /// A developer override: model and mmproj paths, already validated.
+    over: Option<(PathBuf, PathBuf)>,
 }
 
 /// A counting semaphore for the slot.
@@ -258,6 +260,7 @@ impl Default for Service {
             cfg: Mutex::new(Config {
                 enabled: false,
                 forced: None,
+                over: None,
             }),
             model: Mutex::new(None),
             loading: AtomicBool::new(false),
@@ -356,10 +359,21 @@ impl Service {
     /// Apply the settings (at start-up and after every save). Turning it off frees the GPU now.
     pub fn configure(&self, settings: &Settings) {
         let wanted = wants_decider(settings);
+        let (over, warnings) = models::resolve_decider_override(settings);
+        for warning in &warnings {
+            eprintln!("conrod: {warning}");
+        }
+        let over = over.map(|o| (o.model, o.mmproj));
         {
             let mut cfg = lock(&self.cfg);
+            let changed = cfg.over != over;
             cfg.enabled = wanted;
             cfg.forced = forced_quant(&settings.decider_quant);
+            cfg.over = over;
+            drop(cfg);
+            if changed {
+                self.unload();
+            }
         }
         if !wanted {
             self.unload();
@@ -389,9 +403,9 @@ impl Service {
     }
 
     fn plan_now(&self) -> Plan {
-        let (enabled, forced) = {
+        let (enabled, forced, over) = {
             let cfg = lock(&self.cfg);
-            (cfg.enabled, cfg.forced)
+            (cfg.enabled, cfg.forced, cfg.over.is_some())
         };
         let installing = lock(&self.installing).is_some();
         if let Some(loaded) = lock(&self.model).as_ref() {
@@ -399,6 +413,29 @@ impl Service {
                 state: State::Ready,
                 quant: Some(loaded.quant),
                 message: "Ready.".into(),
+            };
+        }
+        // A developer override bypasses the installed-file/quant plan: the
+        // files were validated when the settings were applied.
+        if over {
+            if !enabled {
+                return Plan {
+                    state: State::Off,
+                    quant: Some(Quant::Student2b),
+                    message: "Turned off in Settings.".into(),
+                };
+            }
+            if models::decider_runtime().is_none() {
+                return Plan {
+                    state: State::NotInstalled,
+                    quant: Some(Quant::Student2b),
+                    message: "The decision model runtime is not installed.".into(),
+                };
+            }
+            return Plan {
+                state: State::Ready,
+                quant: Some(Quant::Student2b),
+                message: "Ready (developer override).".into(),
             };
         }
         let gpu = vram::query();
@@ -547,19 +584,36 @@ impl Service {
             l.last_used = Instant::now();
             return Ok(l.decider.clone());
         }
-        let plan = {
-            let (enabled, forced) = {
-                let cfg = lock(&self.cfg);
-                (cfg.enabled, cfg.forced)
+        let over = lock(&self.cfg).over.clone();
+        let (paths, default_temperature, quant) = if let Some((model, mmproj)) = over {
+            let runtime =
+                models::decider_runtime().ok_or("The decision model runtime is not installed.")?;
+            (
+                DeciderPaths::new(runtime, model, mmproj),
+                // An untrained/foreign GGUF carries no calibration key; its
+                // GGUF metadata is read at load, else this neutral value applies.
+                1.0,
+                Quant::Student2b,
+            )
+        } else {
+            let plan = {
+                let (enabled, forced) = {
+                    let cfg = lock(&self.cfg);
+                    (cfg.enabled, cfg.forced)
+                };
+                let gpu = vram::query();
+                plan(enabled, forced, Installed::probe(), gpu.as_ref(), false)
             };
-            let gpu = vram::query();
-            plan(enabled, forced, Installed::probe(), gpu.as_ref(), false)
+            let quant = match (plan.state, plan.quant) {
+                (State::Ready, Some(q)) => q,
+                _ => return Err(plan.message),
+            };
+            (
+                Self::files(quant).ok_or("The decision model files are missing.")?,
+                conrod_decider::DEFAULT_TEMPERATURE,
+                quant,
+            )
         };
-        let quant = match (plan.state, plan.quant) {
-            (State::Ready, Some(q)) => q,
-            _ => return Err(plan.message),
-        };
-        let paths = Self::files(quant).ok_or("The decision model files are missing.")?;
         self.loading.store(true, Ordering::Release);
         self.bump();
         let loaded = Decider::load(
@@ -567,6 +621,7 @@ impl Service {
             &LoadOptions {
                 device: Device::Auto,
                 max_pixels: DEFAULT_PIXELS,
+                default_temperature,
                 ..LoadOptions::default()
             },
         );
@@ -946,7 +1001,11 @@ mod tests {
         // The smallest model (the 2B student) is what it falls short of.
         assert!(p.message.contains("needs 4.2 GB"), "{}", p.message);
         let forced = plan(true, Some(Quant::Int4), all(), Some(&gpu(3.0)), false);
-        assert!(forced.message.contains("needs 4.5 GB"), "{}", forced.message);
+        assert!(
+            forced.message.contains("needs 4.5 GB"),
+            "{}",
+            forced.message
+        );
         // Even when turned off, a machine that cannot run it says so.
         assert_eq!(
             plan(false, None, all(), Some(&gpu(3.0)), false).state,
@@ -993,7 +1052,14 @@ mod tests {
             ..all()
         };
         assert_eq!(
-            plan(true, Some(Quant::Student2b), teacher_only, Some(&gpu(8.0)), false).state,
+            plan(
+                true,
+                Some(Quant::Student2b),
+                teacher_only,
+                Some(&gpu(8.0)),
+                false
+            )
+            .state,
             State::NotInstalled
         );
         let weights_only = Installed {
@@ -1001,7 +1067,14 @@ mod tests {
             ..all()
         };
         assert_eq!(
-            plan(true, Some(Quant::Student2b), weights_only, Some(&gpu(8.0)), false).state,
+            plan(
+                true,
+                Some(Quant::Student2b),
+                weights_only,
+                Some(&gpu(8.0)),
+                false
+            )
+            .state,
             State::NotInstalled
         );
         assert_eq!(
@@ -1050,6 +1123,45 @@ mod tests {
             plan(true, Some(Quant::Int4), only4, Some(&gpu(8.0)), false).state,
             State::Ready
         );
+    }
+
+    #[test]
+    fn a_developer_override_is_ready_without_the_default_quant_files() {
+        let _guard = crate::HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("conrod-decider-over-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("models")).unwrap();
+        let runtime = dir.join("tools").join(models::DECIDER_RUNTIME);
+        std::fs::create_dir_all(&runtime).unwrap();
+        #[cfg(windows)]
+        std::fs::write(runtime.join("llama.dll"), b"x").unwrap();
+        #[cfg(not(windows))]
+        std::fs::write(runtime.join("libllama.so"), b"x").unwrap();
+        let model = dir.join("models/custom-decider.gguf");
+        let mmproj = dir.join("models/custom-mmproj.gguf");
+        std::fs::write(&model, b"x").unwrap();
+        std::fs::write(&mmproj, b"x").unwrap();
+        let old = std::env::var_os("CONROD_HOME");
+        std::env::set_var("CONROD_HOME", &dir);
+        let svc = Service::default();
+        svc.configure(&Settings {
+            use_decider: true,
+            decider_quant: "2b".into(),
+            decider_override_model: model.display().to_string(),
+            decider_override_mmproj: mmproj.display().to_string(),
+            ..Settings::default()
+        });
+        // No int8/int4/2b catalogue file is installed; the override is enough.
+        assert_eq!(svc.plan_now().state, State::Ready);
+        assert!(svc.cfg.lock().unwrap().over.is_some());
+        // Turning the feature off still wins over the override.
+        svc.configure(&Settings::default());
+        assert!(!svc.enabled());
+        match old {
+            Some(value) => std::env::set_var("CONROD_HOME", value),
+            None => std::env::remove_var("CONROD_HOME"),
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

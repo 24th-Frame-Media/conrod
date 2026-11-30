@@ -1304,6 +1304,19 @@ fn settings_match_snapshot() {
         m.remove("lightroom_bridge"); // Rust-only: the plug-in installer
         m.remove("auto_apply"); // Rust-only: stars and picks applied at album finish
         m.remove("vlm_reasoning"); // Rust-only: whether the vision model may think
+                                   // Rust-only: developer model overrides do not exist in the
+                                   // Python app's settings snapshot.
+        for key in [
+            "vlm_override_model",
+            "vlm_override_mmproj",
+            "vlm_override_prompt",
+            "vlm_override_name",
+            "decider_override_model",
+            "decider_override_mmproj",
+            "decider_override_name",
+        ] {
+            m.remove(key);
+        }
                                    // Rust-only: the shipped detector is YOLO26m; the Python app's
                                    // snapshot still names yolo11s.
         m.remove("detect_model");

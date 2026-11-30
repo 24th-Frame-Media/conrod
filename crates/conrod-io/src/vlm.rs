@@ -839,7 +839,9 @@ pub fn openai_request_at_with_system(
     }
     messages.push(json!({"role": "user", "content": content}));
     // Strict structured outputs require every property listed as required
-    // and additionalProperties set explicitly.
+    // and additionalProperties set explicitly. A non-object schema (the
+    // "json" sentinel) means "plain JSON object", used when a developer prompt
+    // carries the fields itself.
     let mut strict_schema = schema.clone();
     if let Value::Object(map) = &mut strict_schema {
         map.insert("additionalProperties".into(), Value::Bool(false));
@@ -862,7 +864,7 @@ pub fn openai_request_at_with_system(
             );
         }
     }
-    let response_format = if strict {
+    let response_format = if strict && schema.is_object() {
         json!({
             "type": "json_schema",
             "json_schema": {"name": "vehicle", "schema": strict_schema, "strict": true},
@@ -2559,17 +2561,22 @@ pub fn uses_bike_prompt(is_bike: bool, hints: &VlmHints) -> bool {
 /// to fit a local server's context window next to the image and the reply, and
 /// a note of what was cut.
 pub fn vehicle_prompt_fit(settings: &Settings, is_bike: bool, hints: &VlmHints) -> PromptFit {
+    let override_prompt = conrod_core::models::vlm_override().and_then(|over| over.prompt);
     let swapped;
-    let base = match hints.subject {
-        SubjectKind::Aircraft => AIRCRAFT_PROMPT,
-        SubjectKind::Player => PLAYER_PROMPT,
-        SubjectKind::Bicycle => {
-            swapped = BIKE_PROMPT.replace("motorcycle", "bicycle");
-            swapped.as_str()
-        }
-        SubjectKind::Road if is_bike => BIKE_PROMPT,
-        SubjectKind::Road => CAR_PROMPT,
+    let base: String = match override_prompt {
+        Some(prompt) => prompt,
+        None => match hints.subject {
+            SubjectKind::Aircraft => AIRCRAFT_PROMPT.to_string(),
+            SubjectKind::Player => PLAYER_PROMPT.to_string(),
+            SubjectKind::Bicycle => {
+                swapped = BIKE_PROMPT.replace("motorcycle", "bicycle");
+                swapped
+            }
+            SubjectKind::Road if is_bike => BIKE_PROMPT.to_string(),
+            SubjectKind::Road => CAR_PROMPT.to_string(),
+        },
     };
+    let overridden = conrod_core::models::vlm_override().is_some_and(|over| over.prompt.is_some());
     let with_plate = wants_plate(settings, hints);
     let body = base
         .lines()
@@ -2609,10 +2616,16 @@ pub fn vehicle_prompt_fit(settings: &Settings, is_bike: bool, hints: &VlmHints) 
         .as_deref()
         .map(|context| format!("Shoot guidance: {context}\n"))
         .unwrap_or_default();
-    let prompt = format!(
-        "{guidance}{}\n\nContext guides attention only; never infer unseen details. {targets}\nReply with one JSON object only.",
-        body.trim()
-    );
+    // A developer prompt is complete as written: no v3 target line or closing
+    // instruction is appended. The built-in prompts keep their long-standing tail.
+    let prompt = if overridden {
+        format!("{guidance}{}", body.trim())
+    } else {
+        format!(
+            "{guidance}{}\n\nContext guides attention only; never infer unseen details. {targets}\nReply with one JSON object only.",
+            body.trim()
+        )
+    };
     PromptFit {
         prompt,
         trimmed: fitted.trimmed,
@@ -2753,6 +2766,10 @@ pub struct VehicleDescription {
     pub model_suggested: bool,
     pub is_competition: bool,
     pub confidence: f64,
+    /// The v4 prompts' 15-35 word plain caption, when the reply has one. v3
+    /// replies leave it `None`; it is carried to `dc:description` through the
+    /// existing caption path.
+    pub description: Option<String>,
 }
 
 impl VehicleDescription {
@@ -2990,7 +3007,11 @@ fn map_vehicle_as(
         make,
         model,
         colour: text(parsed.get("colour")),
-        body_type: None,
+        // v4 packs name a class or operator. `body_type` was already the
+        // free-text class slot, so they land there without new plumbing.
+        body_type: text(parsed.get("body_type"))
+            .or_else(|| text(parsed.get("vehicle_type")))
+            .or_else(|| text(parsed.get("bike_type"))),
         race_number,
         numbers,
         number_confidence: if weak_spot {
@@ -3003,7 +3024,7 @@ fn map_vehicle_as(
         } else {
             None
         },
-        team: None,
+        team: text(parsed.get("team")).or_else(|| text(parsed.get("operator"))),
         driver: None,
         country: None,
         sponsors: visible.clone(),
@@ -3013,6 +3034,7 @@ fn map_vehicle_as(
         model_evidence,
         is_competition: is_competition(parsed.get("is_competition")),
         confidence,
+        description: text(parsed.get("description")),
     }
 }
 
@@ -3131,7 +3153,17 @@ pub fn describe_with_reply(
     }
     let with_plate = wants_plate(settings, hints);
     let bike = uses_bike_prompt(is_bike, hints);
-    let reply_schema = schema_for(with_plate, bike);
+    // A developer prompt names its own fields (the v4 templates add
+    // `description`, `operator`, ...), so the constrained v3 schema would cut
+    // them. "json" asks for a plain JSON object instead (llama-server and
+    // Ollama both accept it).
+    let prompt_overridden =
+        conrod_core::models::vlm_override().is_some_and(|over| over.prompt.is_some());
+    let reply_schema = if prompt_overridden {
+        Value::String("json".into())
+    } else {
+        schema_for(with_plate, bike)
+    };
     let ask = |sys: &str, penalty: Option<f64>| {
         client.call_with_system(
             settings,
@@ -3517,6 +3549,38 @@ mod tests {
     }
 
     #[test]
+    fn a_v4_car_reply_keeps_description_and_unknown_fields_are_ignored() {
+        let settings = Settings::default();
+        let reply = json!({
+            "number": "43",
+            "number_location": "door",
+            "numbers": [{"number": "43", "location": "door"}],
+            "plate": null,
+            "visible_text": ["MOTUL"],
+            "colour": "black and green",
+            "action": ["airborne", "kerb_strike", "not_a_real_tag"],
+            "make": "Ford",
+            "model": "Mustang",
+            "evidence": "design",
+            "is_competition": true,
+            "confidence": 0.8,
+            "description": "Black and green Ford Mustang mid-air over a kerb, with dust behind the rear tyres in afternoon light.",
+            "operator": null,
+            "vehicle_type": "race_car",
+            "brand_new_field": {"ignored": true}
+        });
+        let d = map_vehicle(&reply, &settings, true, false);
+        assert_eq!(
+            d.description.as_deref(),
+            Some("Black and green Ford Mustang mid-air over a kerb, with dust behind the rear tyres in afternoon light.")
+        );
+        assert_eq!(d.body_type.as_deref(), Some("race_car"));
+        assert_eq!(d.action, vec!["airborne".to_string()]);
+        assert_eq!(d.race_number.as_deref(), Some("43"));
+        assert!(d.is_competition);
+    }
+
+    #[test]
     fn a_bike_reply_reads_bike_panels_and_rider_effects() {
         use conrod_core::analysis::NumberCandidate;
         let settings = Settings::default();
@@ -3590,7 +3654,15 @@ mod tests {
         );
         assert_eq!(
             enums(&car, &["properties", "number_location", "enum"]),
-            ["door", "bonnet", "roof", "windscreen", "nose", "other", "none"]
+            [
+                "door",
+                "bonnet",
+                "roof",
+                "windscreen",
+                "nose",
+                "other",
+                "none"
+            ]
         );
         assert_eq!(
             enums(&bike, &["properties", "number_location", "enum"]),
@@ -3599,7 +3671,14 @@ mod tests {
         assert_eq!(
             enums(
                 &bike,
-                &["properties", "numbers", "items", "properties", "location", "enum"]
+                &[
+                    "properties",
+                    "numbers",
+                    "items",
+                    "properties",
+                    "location",
+                    "enum"
+                ]
             ),
             ["front", "side", "tail", "rider", "helmet", "other"]
         );

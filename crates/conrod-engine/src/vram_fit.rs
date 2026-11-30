@@ -177,9 +177,19 @@ pub fn local_vision(settings: &Settings) -> Option<(String, String)> {
     }
 }
 
-/// What the built-in vision server holds: the spotter's footprint when it is
-/// the installed pair, else the stock 8B's.
+/// What the built-in vision server holds: a developer override's real file
+/// size when set, else the spotter's footprint when it is the installed pair,
+/// else the stock 8B's.
 pub fn builtin_vision_bytes() -> u64 {
+    if let Some(model) = models::vlm_override().and_then(|o| o.model) {
+        let mmproj = models::vlm_override().and_then(|o| o.mmproj);
+        let weights = std::fs::metadata(&model).map(|m| m.len()).unwrap_or(0);
+        let projector = mmproj
+            .and_then(|p| std::fs::metadata(p).ok())
+            .map(|m| m.len())
+            .unwrap_or(0);
+        return weights + projector;
+    }
     if models::builtin_vision().0 == models::SPOTTER {
         SPOTTER_BYTES
     } else {

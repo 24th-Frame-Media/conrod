@@ -79,19 +79,27 @@ pub struct BuiltinPaths {
 }
 
 impl BuiltinPaths {
-    /// Discover the bundled runtime and Qwen3-VL GGUF pair on disk.
+    /// Discover the bundled runtime and Qwen3-VL GGUF pair on disk. A developer
+    /// model override wins over the hardcoded spotter/stock pair.
     pub fn probe() -> Result<Self, String> {
+        let over = models::vlm_override();
         let (model_name, mmproj_name) = models::builtin_vision();
-        let model = models::find(model_name).ok_or_else(|| {
-            format!(
-                "Built-in vision weights ({model_name}) are not downloaded. Install them in Settings → AI models."
-            )
-        })?;
-        let mmproj = models::find(mmproj_name).ok_or_else(|| {
-            format!(
-                "Built-in vision projector ({mmproj_name}) is not downloaded. Install it in Settings → AI models."
-            )
-        })?;
+        let model = match over.as_ref().and_then(|o| o.model.clone()) {
+            Some(path) => path,
+            None => models::find(model_name).ok_or_else(|| {
+                format!(
+                    "Built-in vision weights ({model_name}) are not downloaded. Install them in Settings → AI models."
+                )
+            })?,
+        };
+        let mmproj = match over.as_ref().and_then(|o| o.mmproj.clone()) {
+            Some(path) => path,
+            None => models::find(mmproj_name).ok_or_else(|| {
+                format!(
+                    "Built-in vision projector ({mmproj_name}) is not downloaded. Install it in Settings → AI models."
+                )
+            })?,
+        };
         let server = models::vision_server().ok_or_else(|| {
             "Built-in llama.cpp runtime is not installed. Re-download the built-in vision model in Settings → AI models."
                 .to_string()
@@ -373,6 +381,21 @@ pub fn register() {
         Arc::new(|| service().unload()),
     );
     conrod_io::vlm::register_builtin_lease(Arc::new(|| Box::new(service().lease())));
+}
+
+/// Apply a developer model override from settings. Logs every fallback, frees
+/// a running server whose model changed, and leaves the default pair alone
+/// when no override is set. Safe to call on every settings save.
+pub fn apply_settings(settings: &conrod_core::settings::Settings) {
+    let (over, warnings) = models::resolve_vlm_override(settings);
+    for warning in &warnings {
+        eprintln!("conrod: {warning}");
+    }
+    let changed = models::vlm_override() != over;
+    models::set_vlm_override(over);
+    if changed {
+        service().unload();
+    }
 }
 
 /// Held while one request is in flight against the built-in server.

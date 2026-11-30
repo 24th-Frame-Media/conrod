@@ -558,6 +558,8 @@ pub enum Command {
     InstallModels(InstallModelsArgs),
     /// Live, disk-truth model rows + the install in flight, for the AI card.
     ModelsStatus {},
+    /// Developer overrides: the effective model per slot, its source, warnings.
+    ModelOverrides {},
     /// The decision model card: install state, VRAM, quantization.
     DeciderStatus {},
     InstallDecider {},

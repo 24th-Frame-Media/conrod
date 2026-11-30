@@ -508,6 +508,21 @@ pub struct Settings {
     pub text_min_length: i64,
     pub max_text_items: i64,
     pub use_vlm: bool,
+    /// Developer override: a local GGUF path or catalogue file name for the
+    /// built-in spotter. Empty uses the hardcoded default (or `CONROD_VLM_MODEL`).
+    pub vlm_override_model: String,
+    /// Developer override: the spotter's vision projector path or file name.
+    pub vlm_override_mmproj: String,
+    /// Developer override: a prompt text file for the spotter.
+    pub vlm_override_prompt: String,
+    /// Developer override: a name shown in the status area.
+    pub vlm_override_name: String,
+    /// Developer override: the in-process decision model's GGUF path.
+    pub decider_override_model: String,
+    /// Developer override: the decision model's vision projector path.
+    pub decider_override_mmproj: String,
+    /// Developer override: a name shown in the status area.
+    pub decider_override_name: String,
     pub vlm_provider: String,
     pub vlm_model: String,
     pub vlm_host: String,
@@ -757,6 +772,13 @@ impl Default for Settings {
             text_min_length: 2,
             max_text_items: 12,
             use_vlm: true,
+            vlm_override_model: String::new(),
+            vlm_override_mmproj: String::new(),
+            vlm_override_prompt: String::new(),
+            vlm_override_name: String::new(),
+            decider_override_model: String::new(),
+            decider_override_mmproj: String::new(),
+            decider_override_name: String::new(),
             vlm_provider: "ollama".into(),
             vlm_model: "qwen3-vl:8b-instruct-q4_K_M".into(),
             vlm_host: DEFAULT_VLM_HOST.into(),
@@ -2145,5 +2167,40 @@ mod tests {
         let on: Settings =
             serde_json::from_value(serde_json::json!({"identify_parallel": true})).unwrap();
         assert!(on.identify_parallel);
+    }
+
+    #[test]
+    fn developer_model_overrides_default_to_empty_and_old_files_load_unchanged() {
+        let fresh = Settings::default();
+        for value in [
+            &fresh.vlm_override_model,
+            &fresh.vlm_override_mmproj,
+            &fresh.vlm_override_prompt,
+            &fresh.vlm_override_name,
+            &fresh.decider_override_model,
+            &fresh.decider_override_mmproj,
+            &fresh.decider_override_name,
+        ] {
+            assert!(value.is_empty());
+        }
+
+        // An old settings file without the keys keeps the same defaults; a
+        // file with them round-trips.
+        let old: Settings = serde_json::from_value(serde_json::json!({
+            "use_vlm": true,
+            "scan_profile": "motorsport"
+        }))
+        .unwrap();
+        assert!(old.vlm_override_model.is_empty());
+        assert!(old.decider_override_model.is_empty());
+
+        let mut saved = old.clone();
+        saved.vlm_override_model = "/tmp/spotter.gguf".into();
+        saved.decider_override_mmproj = "/tmp/mmproj.gguf".into();
+        let text = serde_json::to_string(&saved).unwrap();
+        let back: Settings = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.vlm_override_model, "/tmp/spotter.gguf");
+        assert_eq!(back.decider_override_mmproj, "/tmp/mmproj.gguf");
+        assert_eq!(back.scan_profile, "motorsport");
     }
 }

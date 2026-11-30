@@ -359,6 +359,7 @@ pub fn read_vision(
                 a.country = d.country.clone();
                 a.action = d.action.clone();
                 a.is_competition = d.is_competition;
+                a.description = d.description.clone();
                 described = d;
             }
             Err(e @ (VlmError::Stopped | VlmError::Misconfigured(_))) => return Err(e.to_string()),

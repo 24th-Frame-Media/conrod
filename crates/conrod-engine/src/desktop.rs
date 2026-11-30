@@ -497,6 +497,7 @@ impl Desktop {
         let reader = conrod_store::connect(Some(&root.join("conrod.db"))).map_err(err)?;
         let settings = Settings::load(&root.join("settings.json"));
         crate::decider::service().configure(&settings);
+        crate::builtin_vlm::apply_settings(&settings);
         crate::builtin_vlm::register();
         task.finish();
         let albums: i64 = db
@@ -1047,6 +1048,7 @@ impl Desktop {
                 }
             }
             Command::ModelsStatus {} => Ok(self.models_status()),
+            Command::ModelOverrides {} => Ok(self.model_overrides()),
             Command::DeciderStatus {} => Ok(crate::decider::service().status()),
             Command::InstallDecider {} => crate::decider::install_in_background(self),
             Command::SaveSettings(updates) => self.save_settings(&updates),
@@ -1208,6 +1210,7 @@ impl Desktop {
         let task = self.hub.start("Saving settings", 0);
         next.save(&self.root.join("settings.json")).map_err(err)?;
         crate::decider::service().configure(&next);
+        crate::builtin_vlm::apply_settings(&next);
         *stored = next;
         let saved = stored.clone();
         drop(stored);
@@ -1295,6 +1298,43 @@ impl Desktop {
     /// The AI card's live re-check: every local model row re-read from disk
     /// right now, plus the install in flight (real bytes, or its plain failure).
     /// Never a cached snapshot, and never a cloud service row.
+    /// The developer overrides in force: effective file and where it came from.
+    /// The UI shows this under the deliberate Developer toggle; warnings mean a
+    /// configured path was skipped and the default is in use.
+    pub fn model_overrides(&self) -> Value {
+        let settings = lock(&self.settings);
+        let (vlm, vlm_warnings) = conrod_core::models::resolve_vlm_override(&settings);
+        let (decider, decider_warnings) = conrod_core::models::resolve_decider_override(&settings);
+        let (model_name, mmproj_name) = conrod_core::models::builtin_vision();
+        let vlm_model = vlm
+            .as_ref()
+            .and_then(|o| o.model.clone())
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| model_name.to_string());
+        let vlm_mmproj = vlm
+            .as_ref()
+            .and_then(|o| o.mmproj.clone())
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| mmproj_name.to_string());
+        json!({
+            "vlm": {
+                "model": vlm_model,
+                "mmproj": vlm_mmproj,
+                "name": vlm.as_ref().and_then(|o| o.display_name.clone()),
+                "overridden": vlm.as_ref().is_some_and(|o| o.model.is_some()),
+                "prompt_overridden": vlm.as_ref().is_some_and(|o| o.prompt.is_some()),
+                "warnings": vlm_warnings,
+            },
+            "decider": {
+                "model": decider.as_ref().map(|o| o.model.display().to_string()),
+                "mmproj": decider.as_ref().map(|o| o.mmproj.display().to_string()),
+                "name": decider.as_ref().and_then(|o| o.display_name.clone()),
+                "overridden": decider.is_some(),
+                "warnings": decider_warnings,
+            },
+        })
+    }
+
     pub fn models_status(&self) -> Value {
         let identify_vram = crate::vram_fit::snapshot(&lock(&self.settings));
         json!({

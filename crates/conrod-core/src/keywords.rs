@@ -115,11 +115,15 @@ pub fn for_frame(
     ordered
 }
 
-/// A one-line description, for writers who want a caption as well.
+/// A one-line description, for writers who want a caption as well. A v4
+/// spotter pack's own plain caption wins over the generated title.
 pub fn caption_for(analyses: &[VehicleAnalysis]) -> String {
     analyses
         .iter()
-        .map(VehicleAnalysis::title)
+        .map(|a| match given(&a.description) {
+            Some(description) => description.to_string(),
+            None => a.title(),
+        })
         .filter(|t| !t.is_empty())
         .collect::<Vec<_>>()
         .join("; ")

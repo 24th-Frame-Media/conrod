@@ -101,6 +101,40 @@ Best free: **qwen3-vl:8b** on your own PC.
 Best paid value: **gpt-6-luna** at about **$0.42 per 1,000 cars**.  
 [See all 10 models](#benchmark-details).
 
+### Overriding the default models (developer)
+
+The built-in spotter and decision models have hardcoded defaults. A developer
+testing a new GGUF or prompt can override them without rebuilding. Ordinary
+users never need this; a wrong file can break output parsing.
+
+Each field is optional and an empty field means "use the default". Resolution
+order per field is **saved setting → environment → hardcoded default**. A
+setting that is present but unreadable falls back to the default with a warning
+(shown under System → Developer options); it does not fall through to the
+environment. A model value may be an absolute path or a file name already known
+to `scripts/assets.json` / present in the model folders.
+
+| Slot | Setting | Environment |
+|---|---|---|
+| Spotter weights | `vlm_override_model` | `CONROD_VLM_MODEL` |
+| Spotter projector | `vlm_override_mmproj` | `CONROD_VLM_MMPROJ` |
+| Spotter prompt file | `vlm_override_prompt` | `CONROD_VLM_PROMPT` |
+| Spotter display name | `vlm_override_name` | `CONROD_VLM_NAME` |
+| Decider weights | `decider_override_model` | `CONROD_DECIDER_MODEL` |
+| Decider projector | `decider_override_mmproj` | `CONROD_DECIDER_MMPROJ` |
+| Decider display name | `decider_override_name` | `CONROD_DECIDER_NAME` |
+
+The decider override needs both its weights and projector; with only one set it
+is ignored and the default quant runs. `CONROD_VLM_PROMPT` points at a text
+file: it replaces the built-in prompt verbatim, and the request asks for a plain
+JSON object rather than the v3 constrained schema, so v4 fields such as
+`description` are accepted. An overridden decider reads its calibration
+temperature from the GGUF metadata when present, otherwise a neutral `1.0`.
+
+Edit the fields in **Settings → System → Developer options** and press Save
+changes; the running server is unloaded so the next Identify starts the new
+model. To revert one slot, use its **Reset to default** button.
+
 ---
 
 ## Benchmark

@@ -103,7 +103,10 @@ fn bundled_dirs(exe_dir: Option<&Path>) -> Vec<PathBuf> {
 }
 
 fn exe_dir() -> Option<PathBuf> {
-    std::env::current_exe().ok()?.parent().map(Path::to_path_buf)
+    std::env::current_exe()
+        .ok()?
+        .parent()
+        .map(Path::to_path_buf)
 }
 
 fn env_path(name: &str) -> Option<PathBuf> {
@@ -117,7 +120,11 @@ fn candidates(name: &str) -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = env_path("CONROD_MODELS_DIR").into_iter().collect();
     dirs.push(data_root().join("models"));
     dirs.extend(resources().map(|r| r.join("models")));
-    dirs.extend(bundled_dirs(exe_dir().as_deref()).into_iter().map(|d| d.join("models")));
+    dirs.extend(
+        bundled_dirs(exe_dir().as_deref())
+            .into_iter()
+            .map(|d| d.join("models")),
+    );
     if let Some((_, cache)) = LIBRARY_CACHES.iter().find(|(n, _)| *n == name) {
         dirs.push(user_home().join(".cache").join(cache));
     }
@@ -226,6 +233,244 @@ pub fn builtin_vision() -> (&'static str, &'static str) {
     } else {
         (VISION, VISION_MMPROJ)
     }
+}
+
+// ── developer model overrides ────────────────────────────────────────────
+
+/// A validated developer override for the built-in vision (spotter) slot.
+/// Each field may be absent; an absent field keeps the hardcoded default.
+/// `prompt` is the file's text, already read and checked.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VlmOverride {
+    pub model: Option<PathBuf>,
+    pub mmproj: Option<PathBuf>,
+    pub prompt: Option<String>,
+    pub display_name: Option<String>,
+}
+
+impl VlmOverride {
+    /// Whether any field differs from the default.
+    pub fn is_empty(&self) -> bool {
+        self.model.is_none()
+            && self.mmproj.is_none()
+            && self.prompt.is_none()
+            && self.display_name.is_none()
+    }
+}
+
+/// A validated developer override for the in-process decision model. Both
+/// files are required: the model is useless without its vision projector.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DeciderOverride {
+    pub model: PathBuf,
+    pub mmproj: PathBuf,
+    pub display_name: Option<String>,
+}
+
+static VLM_OVERRIDE: std::sync::Mutex<Option<VlmOverride>> = std::sync::Mutex::new(None);
+
+/// The override in force for this process. Set from settings by the engine
+/// before the built-in server starts; the prompt builder reads it too.
+pub fn vlm_override() -> Option<VlmOverride> {
+    VLM_OVERRIDE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
+
+pub fn set_vlm_override(over: Option<VlmOverride>) {
+    *VLM_OVERRIDE.lock().unwrap_or_else(|e| e.into_inner()) = over.filter(|o| !o.is_empty());
+}
+
+/// Resolve the VLM override from settings, then the environment. A setting
+/// field that is present but unusable produces a warning and falls back to the
+/// hardcoded default for that field (never to the environment).
+pub fn resolve_vlm_override(
+    settings: &crate::settings::Settings,
+) -> (Option<VlmOverride>, Vec<String>) {
+    resolve_vlm_override_with(|name| std::env::var_os(name), settings)
+}
+
+pub fn resolve_vlm_override_with(
+    env: impl Fn(&str) -> Option<OsString>,
+    settings: &crate::settings::Settings,
+) -> (Option<VlmOverride>, Vec<String>) {
+    let mut warnings = Vec::new();
+    let model = pick_override_file(
+        "VLM model",
+        &settings.vlm_override_model,
+        "CONROD_VLM_MODEL",
+        &env,
+        &mut warnings,
+    );
+    let mmproj = pick_override_file(
+        "VLM mmproj",
+        &settings.vlm_override_mmproj,
+        "CONROD_VLM_MMPROJ",
+        &env,
+        &mut warnings,
+    );
+    let prompt = pick_override_prompt(
+        &settings.vlm_override_prompt,
+        "CONROD_VLM_PROMPT",
+        &env,
+        &mut warnings,
+    );
+    let display_name = pick_override_text(&settings.vlm_override_name, "CONROD_VLM_NAME", &env);
+    let over = VlmOverride {
+        model,
+        mmproj,
+        prompt,
+        display_name,
+    };
+    if over.is_empty() {
+        (None, warnings)
+    } else {
+        (Some(over), warnings)
+    }
+}
+
+/// [`resolve_vlm_override`] for the decision model.
+pub fn resolve_decider_override(
+    settings: &crate::settings::Settings,
+) -> (Option<DeciderOverride>, Vec<String>) {
+    resolve_decider_override_with(|name| std::env::var_os(name), settings)
+}
+
+pub fn resolve_decider_override_with(
+    env: impl Fn(&str) -> Option<OsString>,
+    settings: &crate::settings::Settings,
+) -> (Option<DeciderOverride>, Vec<String>) {
+    let mut warnings = Vec::new();
+    let model = pick_override_file(
+        "decider model",
+        &settings.decider_override_model,
+        "CONROD_DECIDER_MODEL",
+        &env,
+        &mut warnings,
+    );
+    let mmproj = pick_override_file(
+        "decider mmproj",
+        &settings.decider_override_mmproj,
+        "CONROD_DECIDER_MMPROJ",
+        &env,
+        &mut warnings,
+    );
+    match (model, mmproj) {
+        (Some(model), Some(mmproj)) => {
+            let display_name =
+                pick_override_text(&settings.decider_override_name, "CONROD_DECIDER_NAME", &env);
+            (
+                Some(DeciderOverride {
+                    model,
+                    mmproj,
+                    display_name,
+                }),
+                warnings,
+            )
+        }
+        (Some(_), None) => {
+            warnings.push(
+                "Decider override: a mmproj path is required; using the default decision model."
+                    .into(),
+            );
+            (None, warnings)
+        }
+        (None, Some(_)) => {
+            warnings.push(
+                "Decider override: a model path is required when mmproj is set; using the default."
+                    .into(),
+            );
+            (None, warnings)
+        }
+        (None, None) => (None, warnings),
+    }
+}
+
+fn pick_override_text(
+    setting: &str,
+    env_name: &str,
+    env: &impl Fn(&str) -> Option<OsString>,
+) -> Option<String> {
+    let setting = setting.trim();
+    if !setting.is_empty() {
+        return Some(setting.to_string());
+    }
+    env(env_name)
+        .filter(|v| !v.is_empty())
+        .map(|v| v.to_string_lossy().trim().to_string())
+        .filter(|v| !v.is_empty())
+}
+
+fn pick_override_file(
+    what: &str,
+    setting: &str,
+    env_name: &str,
+    env: &impl Fn(&str) -> Option<OsString>,
+    warnings: &mut Vec<String>,
+) -> Option<PathBuf> {
+    let setting = setting.trim();
+    let (value, source) = if !setting.is_empty() {
+        (setting.to_string(), "setting")
+    } else {
+        match env(env_name).filter(|v| !v.is_empty()) {
+            Some(value) => (value.to_string_lossy().trim().to_string(), "environment"),
+            None => return None,
+        }
+    };
+    match locate_override(&value) {
+        Some(path) => Some(path),
+        None => {
+            warnings.push(format!(
+                "{what} override from {source} ({value}) is not a readable file; using the default."
+            ));
+            None
+        }
+    }
+}
+
+fn pick_override_prompt(
+    setting: &str,
+    env_name: &str,
+    env: &impl Fn(&str) -> Option<OsString>,
+    warnings: &mut Vec<String>,
+) -> Option<String> {
+    let text = pick_override_text(setting, env_name, env)?;
+    match locate_override(&text) {
+        Some(path) => match std::fs::read_to_string(&path) {
+            Ok(prompt) if !prompt.trim().is_empty() => Some(prompt),
+            Ok(_) => {
+                warnings.push(format!(
+                    "VLM prompt override {} is empty; using the built-in prompt.",
+                    path.display()
+                ));
+                None
+            }
+            Err(error) => {
+                warnings.push(format!(
+                    "VLM prompt override {} is unreadable ({error}); using the built-in prompt.",
+                    path.display()
+                ));
+                None
+            }
+        },
+        None => {
+            warnings.push(format!(
+                "VLM prompt override ({text}) is not a readable file; using the built-in prompt."
+            ));
+            None
+        }
+    }
+}
+
+/// A path as given, else a model catalogue id resolved through the normal
+/// model folders (`<data>/models`, bundled, downloaded).
+fn locate_override(value: &str) -> Option<PathBuf> {
+    let path = PathBuf::from(value);
+    if path.is_file() {
+        return Some(path);
+    }
+    find(value)
 }
 
 /// Where the llama.cpp runtime may be, best first: `CONROD_RUNTIME_DIR`, a
@@ -363,13 +608,118 @@ mod tests {
         touch(&sys.join("tar"));
         assert_eq!(pick(None), Some(sys.join("tar").canonicalize().unwrap()));
         touch(&other.join("bsdtar"));
-        assert_eq!(pick(None), Some(other.join("bsdtar").canonicalize().unwrap()));
+        assert_eq!(
+            pick(None),
+            Some(other.join("bsdtar").canonicalize().unwrap())
+        );
         let bundled = root.join("opt/lib/conrod/bsdtar");
         touch(&bundled);
         assert_eq!(pick(None), Some(bundled.canonicalize().unwrap()));
         let env = root.join("mine/tar");
         touch(&env);
         assert_eq!(pick(Some(&env)), Some(env.canonicalize().unwrap()));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    fn settings_with(pairs: &[(&str, &str)]) -> crate::settings::Settings {
+        let mut settings = crate::settings::Settings::default();
+        for (key, value) in pairs {
+            match *key {
+                "vlm_override_model" => settings.vlm_override_model = value.to_string(),
+                "vlm_override_mmproj" => settings.vlm_override_mmproj = value.to_string(),
+                "vlm_override_prompt" => settings.vlm_override_prompt = value.to_string(),
+                "vlm_override_name" => settings.vlm_override_name = value.to_string(),
+                "decider_override_model" => settings.decider_override_model = value.to_string(),
+                "decider_override_mmproj" => settings.decider_override_mmproj = value.to_string(),
+                "decider_override_name" => settings.decider_override_name = value.to_string(),
+                other => panic!("unknown setting {other}"),
+            }
+        }
+        settings
+    }
+
+    #[test]
+    fn an_empty_override_keeps_the_default() {
+        let settings = settings_with(&[]);
+        let (over, warnings) = resolve_vlm_override_with(|_| None, &settings);
+        assert!(over.is_none());
+        assert!(warnings.is_empty());
+        let (decider, warnings) = resolve_decider_override_with(|_| None, &settings);
+        assert!(decider.is_none());
+        assert!(warnings.is_empty());
+    }
+
+    #[test]
+    fn a_setting_wins_over_the_environment_and_the_environment_over_the_default() {
+        let root = scratch("override-order");
+        let setting_model = root.join("setting.gguf");
+        let env_model = root.join("env.gguf");
+        touch(&setting_model);
+        touch(&env_model);
+        let settings = settings_with(&[("vlm_override_model", &setting_model.to_string_lossy())]);
+        let env = |_name: &str| Some(env_model.clone().into_os_string());
+        let (over, warnings) = resolve_vlm_override_with(env, &settings);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(over.and_then(|o| o.model), Some(setting_model.clone()));
+
+        // An empty setting lets the environment through.
+        let empty = settings_with(&[]);
+        let env = |_name: &str| Some(env_model.clone().into_os_string());
+        let (over, _) = resolve_vlm_override_with(env, &empty);
+        assert_eq!(over.and_then(|o| o.model), Some(env_model.clone()));
+
+        // Neither set: the hardcoded default (no override).
+        let (over, _) = resolve_vlm_override_with(|_| None, &empty);
+        assert!(over.is_none());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn an_invalid_setting_falls_back_to_the_default_with_a_warning() {
+        let root = scratch("override-invalid");
+        let env_model = root.join("env.gguf");
+        touch(&env_model);
+        let missing = root.join("missing.gguf");
+        let settings = settings_with(&[("vlm_override_model", &missing.to_string_lossy())]);
+        // The environment must not rescue a present-but-broken setting.
+        let env = |name: &str| {
+            (name == "CONROD_VLM_MODEL").then(|| env_model.clone().into_os_string())
+        };
+        let (over, warnings) = resolve_vlm_override_with(env, &settings);
+        assert!(over.is_none());
+        assert!(
+            warnings.iter().any(|w| w.contains("not a readable file")),
+            "{warnings:?}"
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_prompt_override_is_read_and_the_decider_needs_both_files() {
+        let root = scratch("override-prompt");
+        let prompt = root.join("car.txt");
+        std::fs::write(&prompt, "read the car {CANDIDATES}").unwrap();
+        let model = root.join("decider.gguf");
+        let mmproj = root.join("mmproj.gguf");
+        touch(&model);
+        touch(&mmproj);
+        let settings = settings_with(&[
+            ("vlm_override_prompt", &prompt.to_string_lossy()),
+            ("decider_override_model", &model.to_string_lossy()),
+        ]);
+        let (over, warnings) = resolve_vlm_override_with(|_| None, &settings);
+        assert_eq!(
+            over.and_then(|o| o.prompt),
+            Some("read the car {CANDIDATES}".to_string())
+        );
+        assert!(warnings.is_empty(), "{warnings:?}");
+        // A decider model without a projector is ignored, not half-used.
+        let (decider, warnings) = resolve_decider_override_with(|_| None, &settings);
+        assert!(decider.is_none());
+        assert!(
+            warnings.iter().any(|w| w.contains("mmproj")),
+            "{warnings:?}"
+        );
         std::fs::remove_dir_all(&root).unwrap();
     }
 }
