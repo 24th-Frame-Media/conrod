@@ -146,7 +146,7 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
                   <legend>{group.title}</legend>
                   <div className="wizard-chips">
                     {group.choices.map((choice) => (
-                      <label key={choice.id} className={`wizard-chip${selected.includes(choice.id) ? ' on' : ''}`} title={choice.hint}>
+                      <label key={choice.id} className={`wizard-chip${selected.includes(choice.id) ? ' on' : ''}`} title={choice.hint ?? group.hint}>
                         <input type="checkbox" checked={selected.includes(choice.id)} onChange={() => toggleShoot(choice.id)} />
                         <span>{choice.title}</span>
                       </label>

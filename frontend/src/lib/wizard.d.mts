@@ -1,5 +1,5 @@
-export type WizardChoice = { id: string; title: string; hint: string };
-export type WizardGroup = { id: string; title: string; choices: WizardChoice[] };
+export type WizardChoice = { id: string; title: string; hint?: string };
+export type WizardGroup = { id: string; title: string; hint: string; choices: WizardChoice[] };
 export type PeopleAnswer = 'none' | 'around' | 'faces';
 /** The profile the wizard saves, as the engine stores it in the global `user_profile` setting. */
 export type UserProfile = {

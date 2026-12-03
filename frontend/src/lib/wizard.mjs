@@ -7,44 +7,59 @@ import { applyOverrides, defaultSummary, READ_KEYS } from './presetPolicy.mjs';
 
 /**
  * What the wizard offers, grouped exactly as the Import sheet groups it (types.ts `PROFILE_GROUPS`): the same
- * Motorsport / Portraits / Events / Mixed headings and the same names, so a photographer learns one list.
+ * Motorsport / Vehicles / Portraits / Events & sport / Mixed headings, hints, names and order, so a photographer
+ * learns one list. The group's own id is its general preset and comes first in `choices`.
  */
 export const WIZARD_GROUPS = [
-  { id: 'motorsport', title: 'Motorsport', choices: [
-    { id: 'motorsport', title: 'Motorsport', hint: 'Cars, bikes and the perfect pan' },
-    { id: 'motorsport-burnouts', title: 'Burnouts', hint: 'Smoke, crowds, comps' },
+  { id: 'motorsport', title: 'Motorsport', hint: 'Numbers, plates, pans, moments', choices: [
+    { id: 'motorsport', title: 'Motorsport', hint: 'Numbers, plates, pans, moments' },
     { id: 'motorsport-track', title: 'Track days', hint: 'Road cars on a circuit' },
     { id: 'motorsport-rally', title: 'Rallies', hint: 'Stages, service parks, spectators' },
-    { id: 'motorsport-meet', title: 'Car meets & shows', hint: 'Parked cars, owners and badges' },
-    { id: 'sport-cycling', title: 'Cycling', hint: 'Riders, bikes and the race' },
-    { id: 'sport-action', title: 'Action sports', hint: 'Riders, boards and tricks' },
+    { id: 'motorsport-bike-road', title: 'Bike racing' },
+    { id: 'motorsport-bike-dirt', title: 'Motocross' },
+    { id: 'motorsport-drift', title: 'Drifting' },
+    { id: 'motorsport-drag', title: 'Drag racing' },
+    { id: 'motorsport-burnouts', title: 'Burnouts', hint: 'Smoke, crowds, comps' },
+    { id: 'motorsport-bike-stunt', title: 'Bike stunts' },
+  ] },
+  { id: 'heavy-vehicle', title: 'Vehicles', hint: 'Parked cars, stock, trucks, boats, planes', choices: [
+    { id: 'heavy-vehicle', title: 'Vehicles', hint: 'Parked cars, stock, trucks, boats, planes' },
+    { id: 'motorsport-meet', title: 'Meet (Cars)', hint: 'Parked cars or bikes, owners and badges' },
+    { id: 'motorsport-bike-meet', title: 'Meet (Bikes)' },
     { id: 'auto-dealer', title: 'Dealership stock', hint: 'One car at a time, clean and sharp' },
+    { id: 'rail', title: 'Trains' },
+    { id: 'maritime', title: 'Boats' },
     { id: 'aviation', title: 'Aviation', hint: 'Air shows and spotting' },
   ] },
-  { id: 'portrait', title: 'Portraits', choices: [
-    { id: 'portrait', title: 'Portraits', hint: 'Eyes and faces decide the frame' },
+  { id: 'portrait', title: 'Portraits', hint: 'People and pets, faces on', choices: [
+    { id: 'portrait', title: 'Portraits', hint: 'People and pets, faces on' },
     { id: 'portrait-group', title: 'Group photos', hint: 'Everyone looking at once' },
     { id: 'portrait-couple', title: 'Couple photos', hint: 'Two people, one moment' },
     { id: 'portrait-pets', title: 'Pets', hint: 'Eyes, play and expression' },
   ] },
-  { id: 'event', title: 'Events', choices: [
-    { id: 'event', title: 'Events', hint: 'Speakers, crowds, the occasion' },
+  { id: 'event', title: 'Events & sport', hint: 'Crowds, action, stage and arenas', choices: [
+    { id: 'event', title: 'Events & sport', hint: 'Crowds, action, stage and arenas' },
     { id: 'event-shows', title: 'Live shows (performers)', hint: 'Performers, animals and prizes — not car shows' },
     { id: 'event-parties', title: 'Parties', hint: 'Candids and celebrations' },
-    { id: 'sport-field', title: 'Field sports', hint: 'Football, rugby, cricket' },
-    { id: 'sport-court', title: 'Court sports', hint: 'Basketball, netball, volleyball' },
-    { id: 'sport-rodeo', title: 'Rodeo', hint: 'Rider and animal' },
-    { id: 'sport-equestrian', title: 'Equestrian', hint: 'Horse and rider' },
     { id: 'wedding', title: 'Weddings', hint: 'Couple, guests, expressions' },
     { id: 'concert', title: 'Concerts', hint: 'Stage light, dark frames are fine' },
+    { id: 'sport-field', title: 'Field sports', hint: 'Football, rugby, cricket' },
+    { id: 'sport-court', title: 'Court sports', hint: 'Basketball, netball, volleyball' },
+    { id: 'sport-cycling', title: 'Cycling', hint: 'Riders, bikes and the race' },
+    { id: 'sport-action', title: 'Action sports', hint: 'Riders, boards and tricks' },
+    { id: 'sport-rodeo', title: 'Rodeo', hint: 'Rider and animal' },
+    { id: 'sport-equestrian', title: 'Equestrian', hint: 'Horse and rider' },
   ] },
-  { id: 'mix', title: 'Mixed', choices: [
-    { id: 'mix', title: 'Mixed', hint: 'Nature, property and no dominant subject' },
+  { id: 'mix', title: 'Mixed', hint: 'Street, landscape, wildlife, property', choices: [
+    { id: 'mix', title: 'Mixed', hint: 'Street, landscape, wildlife, property' },
+    { id: 'street', title: 'Street' },
+    { id: 'landscape', title: 'Landscape', hint: 'Horizon, foreground, sky' },
+    { id: 'nature-macro', title: 'Macro' },
+    { id: 'wildlife-birds', title: 'Birds', hint: 'Animals and birds in flight' },
+    { id: 'wildlife-mammals', title: 'Mammals' },
+    { id: 'astro', title: 'Astro', hint: 'Stars, meteors, aurora' },
     { id: 'property-listing', title: 'Property listing', hint: 'Rooms and exteriors' },
     { id: 'property-report', title: 'Condition report', hint: 'Every detail, nothing culled for taste' },
-    { id: 'wildlife-birds', title: 'Birds', hint: 'Animals and birds in flight' },
-    { id: 'landscape', title: 'Landscape', hint: 'Horizon, foreground, sky' },
-    { id: 'astro', title: 'Astro', hint: 'Stars, meteors, aurora' },
   ] },
 ];
 

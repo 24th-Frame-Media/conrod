@@ -338,43 +338,58 @@ export type ProfileGroup = ProfileOption & { hint: string; children: readonly Pr
 
 export const PROFILE_GROUPS: readonly ProfileGroup[] = [
   {
-    id: 'motorsport', title: 'Motorsport', hint: 'Cars, bikes & the perfect pan', children: [
-      { id: 'motorsport-burnouts', title: 'Burnouts' },
-      { id: 'motorsport-track', title: 'Track days' },
-      { id: 'motorsport-rally', title: 'Rallies' },
-      { id: 'motorsport-meet', title: 'Car meets & shows', hint: 'Parked cars, owners and badges' },
-      { id: 'sport-cycling', title: 'Cycling', hint: 'Riders, bikes and the race' },
-      { id: 'sport-action', title: 'Action sports', hint: 'Riders, boards and tricks' },
+    id: 'motorsport', title: 'Motorsport', hint: 'Numbers, plates, pans, moments', children: [
+      { id: 'motorsport-track', title: 'Track days', hint: 'Road cars on a circuit' },
+      { id: 'motorsport-rally', title: 'Rallies', hint: 'Stages, service parks, spectators' },
+      { id: 'motorsport-bike-road', title: 'Bike racing' },
+      { id: 'motorsport-bike-dirt', title: 'Motocross' },
+      { id: 'motorsport-drift', title: 'Drifting' },
+      { id: 'motorsport-drag', title: 'Drag racing' },
+      { id: 'motorsport-burnouts', title: 'Burnouts', hint: 'Smoke, crowds, comps' },
+      { id: 'motorsport-bike-stunt', title: 'Bike stunts' },
+    ],
+  },
+  {
+    id: 'heavy-vehicle', title: 'Vehicles', hint: 'Parked cars, stock, trucks, boats, planes', children: [
+      { id: 'motorsport-meet', title: 'Meet (Cars)', hint: 'Parked cars or bikes, owners and badges' },
+      { id: 'motorsport-bike-meet', title: 'Meet (Bikes)' },
       { id: 'auto-dealer', title: 'Dealership stock', hint: 'One car at a time, clean and sharp' },
+      { id: 'rail', title: 'Trains' },
+      { id: 'maritime', title: 'Boats' },
       { id: 'aviation', title: 'Aviation', hint: 'Air shows and spotting' },
     ],
   },
   {
-    id: 'portrait', title: 'Portraits', hint: 'People, faces & eyes', children: [
-      { id: 'portrait-group', title: 'Group photos' },
-      { id: 'portrait-couple', title: 'Couple photos' },
-      { id: 'portrait-pets', title: 'Pets' },
+    id: 'portrait', title: 'Portraits', hint: 'People and pets, faces on', children: [
+      { id: 'portrait-group', title: 'Group photos', hint: 'Everyone looking at once' },
+      { id: 'portrait-couple', title: 'Couple photos', hint: 'Two people, one moment' },
+      { id: 'portrait-pets', title: 'Pets', hint: 'Eyes, play and expression' },
     ],
   },
   {
-    id: 'event', title: 'Events', hint: 'Every part of the occasion', children: [
+    id: 'event', title: 'Events & sport', hint: 'Crowds, action, stage and arenas', children: [
       { id: 'event-shows', title: 'Live shows (performers)', hint: 'Performers, animals and prizes — not car shows' },
-      { id: 'event-parties', title: 'Parties' },
-      { id: 'sport-field', title: 'Field sports' },
-      { id: 'sport-court', title: 'Court sports' },
-      { id: 'sport-rodeo', title: 'Rodeo' },
-      { id: 'sport-equestrian', title: 'Equestrian' },
-      { id: 'wedding', title: 'Weddings' },
-      { id: 'concert', title: 'Concerts' },
+      { id: 'event-parties', title: 'Parties', hint: 'Candids and celebrations' },
+      { id: 'wedding', title: 'Weddings', hint: 'Couple, guests, expressions' },
+      { id: 'concert', title: 'Concerts', hint: 'Stage light, dark frames are fine' },
+      { id: 'sport-field', title: 'Field sports', hint: 'Football, rugby, cricket' },
+      { id: 'sport-court', title: 'Court sports', hint: 'Basketball, netball, volleyball' },
+      { id: 'sport-cycling', title: 'Cycling', hint: 'Riders, bikes and the race' },
+      { id: 'sport-action', title: 'Action sports', hint: 'Riders, boards and tricks' },
+      { id: 'sport-rodeo', title: 'Rodeo', hint: 'Rider and animal' },
+      { id: 'sport-equestrian', title: 'Equestrian', hint: 'Horse and rider' },
     ],
   },
   {
-    id: 'mix', title: 'Mixed', hint: 'Nature, property & no dominant subject', children: [
-      { id: 'property-listing', title: 'Property listing' },
-      { id: 'property-report', title: 'Condition report' },
-      { id: 'wildlife-birds', title: 'Birds' },
-      { id: 'landscape', title: 'Landscape' },
-      { id: 'astro', title: 'Astro' },
+    id: 'mix', title: 'Mixed', hint: 'Street, landscape, wildlife, property', children: [
+      { id: 'street', title: 'Street' },
+      { id: 'landscape', title: 'Landscape', hint: 'Horizon, foreground, sky' },
+      { id: 'nature-macro', title: 'Macro' },
+      { id: 'wildlife-birds', title: 'Birds', hint: 'Animals and birds in flight' },
+      { id: 'wildlife-mammals', title: 'Mammals' },
+      { id: 'astro', title: 'Astro', hint: 'Stars, meteors, aurora' },
+      { id: 'property-listing', title: 'Property listing', hint: 'Rooms and exteriors' },
+      { id: 'property-report', title: 'Condition report', hint: 'Every detail, nothing culled for taste' },
     ],
   },
 ];

@@ -15,7 +15,13 @@ test('every shoot type the wizard offers is one the engine knows, once', () => {
   assert.equal(new Set(WIZARD_PRESETS).size, WIZARD_PRESETS.length);
   for (const id of WIZARD_PRESETS) assert.ok(rustNames.includes(id), id);
   for (const id of PEOPLE_PRESETS) assert.ok(WIZARD_PRESETS.includes(id), id);
-  assert.deepEqual(WIZARD_GROUPS.map((g) => g.title), ['Motorsport', 'Portraits', 'Events', 'Mixed'], 'the wizard lists shoots exactly as Import does');
+  assert.deepEqual(WIZARD_GROUPS.map((g) => g.id), ['motorsport', 'heavy-vehicle', 'portrait', 'event', 'mix'], 'the wizard lists shoots exactly as Import does');
+  assert.deepEqual(WIZARD_GROUPS.map((g) => g.title), ['Motorsport', 'Vehicles', 'Portraits', 'Events & sport', 'Mixed'], 'the wizard lists shoots exactly as Import does');
+  // Every group header is its general preset and comes first, so the wizard offers all 40 presets.
+  for (const group of WIZARD_GROUPS) {
+    assert.deepEqual(group.choices[0], { id: group.id, title: group.title, hint: group.hint }, group.id);
+  }
+  assert.equal(WIZARD_PRESETS.length, 40);
 });
 
 test('the wizard opens by itself on a fresh install only', () => {
