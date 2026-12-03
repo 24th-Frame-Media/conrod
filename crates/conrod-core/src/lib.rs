@@ -23,6 +23,7 @@ pub mod race_number;
 pub mod registry;
 pub mod ridge;
 pub mod sets;
+pub mod vocab_v4;
 pub mod settings;
 pub mod sport;
 pub mod tasks;

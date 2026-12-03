@@ -261,6 +261,16 @@ impl PresetPolicy {
     }
 }
 
+/// What the main subject of a frame is, as far as routing between car and bike
+/// questions is concerned. `Unknown` means the detector could not tell (a
+/// motorcycle labelled `bicycle`, or no vehicle box at all).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VehicleKind {
+    Car,
+    Motorcycle,
+    Unknown,
+}
+
 /// A concrete kind of shoot. The parent profile supplies the broad culling
 /// behaviour; a child preset only changes the few defaults that benefit from
 /// more context.
@@ -295,13 +305,25 @@ pub enum ShootPreset {
     Wedding,
     Concert,
     WildlifeBirds,
+    WildlifeMammals,
     Landscape,
     Astro,
     Aviation,
+    MotorsportDrift,
+    MotorsportDrag,
+    MotorsportBikeRoad,
+    MotorsportBikeDirt,
+    MotorsportBikeStunt,
+    MotorsportBikeMeet,
+    HeavyVehicle,
+    Rail,
+    Maritime,
+    Street,
+    NatureMacro,
 }
 
 impl ShootPreset {
-    pub const ALL: [ShootPreset; 28] = [
+    pub const ALL: [ShootPreset; 40] = [
         ShootPreset::Portrait,
         ShootPreset::PortraitGroup,
         ShootPreset::PortraitCouple,
@@ -330,6 +352,18 @@ impl ShootPreset {
         ShootPreset::Landscape,
         ShootPreset::Astro,
         ShootPreset::Aviation,
+        ShootPreset::MotorsportDrift,
+        ShootPreset::MotorsportDrag,
+        ShootPreset::MotorsportBikeRoad,
+        ShootPreset::MotorsportBikeDirt,
+        ShootPreset::MotorsportBikeStunt,
+        ShootPreset::MotorsportBikeMeet,
+        ShootPreset::HeavyVehicle,
+        ShootPreset::Rail,
+        ShootPreset::Maritime,
+        ShootPreset::Street,
+        ShootPreset::NatureMacro,
+        ShootPreset::WildlifeMammals,
     ];
 
     pub fn parse(name: &str) -> ShootPreset {
@@ -363,6 +397,19 @@ impl ShootPreset {
             "landscape" => ShootPreset::Landscape,
             "astro" => ShootPreset::Astro,
             "aviation" => ShootPreset::Aviation,
+            "motorsport-drift" => ShootPreset::MotorsportDrift,
+            "motorsport-drag" => ShootPreset::MotorsportDrag,
+            "motorsport-bike-road" => ShootPreset::MotorsportBikeRoad,
+            "motorsport-bike-dirt" => ShootPreset::MotorsportBikeDirt,
+            "motorsport-bike-stunt" => ShootPreset::MotorsportBikeStunt,
+            "motorsport-bike-meet" => ShootPreset::MotorsportBikeMeet,
+            "heavy-vehicle" => ShootPreset::HeavyVehicle,
+            "rail" => ShootPreset::Rail,
+            "maritime" => ShootPreset::Maritime,
+            "street" => ShootPreset::Street,
+            "nature-macro" => ShootPreset::NatureMacro,
+            "wildlife-mammals" => ShootPreset::WildlifeMammals,
+
             _ => ShootPreset::Motorsport,
         }
     }
@@ -398,6 +445,32 @@ impl ShootPreset {
             ShootPreset::Landscape => "landscape",
             ShootPreset::Astro => "astro",
             ShootPreset::Aviation => "aviation",
+            ShootPreset::MotorsportDrift => "motorsport-drift",
+            ShootPreset::MotorsportDrag => "motorsport-drag",
+            ShootPreset::MotorsportBikeRoad => "motorsport-bike-road",
+            ShootPreset::MotorsportBikeDirt => "motorsport-bike-dirt",
+            ShootPreset::MotorsportBikeStunt => "motorsport-bike-stunt",
+            ShootPreset::MotorsportBikeMeet => "motorsport-bike-meet",
+            ShootPreset::HeavyVehicle => "heavy-vehicle",
+            ShootPreset::Rail => "rail",
+            ShootPreset::Maritime => "maritime",
+            ShootPreset::Street => "street",
+            ShootPreset::NatureMacro => "nature-macro",
+            ShootPreset::WildlifeMammals => "wildlife-mammals",
+        }
+    }
+
+    /// The preset whose vocabulary a frame should be asked with.
+    ///
+    /// The two meet presets route per frame: a car in a bike meet asks the car
+    /// questions and the other way round, because one album usually holds both.
+    /// The preset the photographer picked only states the majority, so an
+    /// unknown vehicle keeps `self`. Every other preset is its own answer.
+    pub fn resolve(self, vehicle: VehicleKind) -> ShootPreset {
+        match (self, vehicle) {
+            (ShootPreset::MotorsportMeet, VehicleKind::Motorcycle) => ShootPreset::MotorsportBikeMeet,
+            (ShootPreset::MotorsportBikeMeet, VehicleKind::Car) => ShootPreset::MotorsportMeet,
+            _ => self,
         }
     }
 
@@ -415,7 +488,7 @@ impl ShootPreset {
             ShootPreset::MotorsportBurnouts => "Burnouts",
             ShootPreset::MotorsportTrack => "Track days",
             ShootPreset::MotorsportRally => "Rallies",
-            ShootPreset::MotorsportMeet => "Car meets",
+            ShootPreset::MotorsportMeet => "Meet (Cars)",
             ShootPreset::Event => "Events",
             ShootPreset::EventShows => "Shows",
             ShootPreset::EventParties => "Parties",
@@ -436,6 +509,18 @@ impl ShootPreset {
             ShootPreset::Landscape => "Landscape",
             ShootPreset::Astro => "Astro",
             ShootPreset::Aviation => "Aviation",
+            ShootPreset::MotorsportDrift => "Drifting",
+            ShootPreset::MotorsportDrag => "Drag racing",
+            ShootPreset::MotorsportBikeRoad => "Bike racing",
+            ShootPreset::MotorsportBikeDirt => "Motocross",
+            ShootPreset::MotorsportBikeStunt => "Bike stunts",
+            ShootPreset::MotorsportBikeMeet => "Meet (Bikes)",
+            ShootPreset::HeavyVehicle => "Heavy vehicles",
+            ShootPreset::Rail => "Trains",
+            ShootPreset::Maritime => "Boats",
+            ShootPreset::Street => "Street",
+            ShootPreset::NatureMacro => "Macro",
+            ShootPreset::WildlifeMammals => "Mammals",
         }
     }
 
@@ -527,6 +612,42 @@ impl ShootPreset {
             }
             ShootPreset::Aviation => {
                 "Aviation: capture the aircraft's attitude, type, and tail registration."
+            }
+            ShootPreset::MotorsportDrift => {
+                "Drifting: capture tandem proximity, steering angle, tyre smoke, and wall taps."
+            }
+            ShootPreset::MotorsportDrag => {
+                "Drag racing: capture launches, wheelstands, burnouts, flames, and parachute deployments."
+            }
+            ShootPreset::MotorsportBikeRoad => {
+                "Road motorcycle racing and track days: capture rider lean, race numbers, livery, and close battles."
+            }
+            ShootPreset::MotorsportBikeDirt => {
+                "Off-road motorcycles: motocross, enduro, and flat-track action in air, berms, and roost."
+            }
+            ShootPreset::MotorsportBikeStunt => {
+                "Stunt motorcycles: capture wheelies, stoppies, burnouts, drifts, and rider control."
+            }
+            ShootPreset::MotorsportBikeMeet => {
+                "Motorcycle meets and shows: capture parked bikes, custom details, paddock prep, and riders."
+            }
+            ShootPreset::Rail => {
+                "Trains and rail: capture locomotive identity, livery, consist framing, and atmospheric effects."
+            }
+            ShootPreset::Maritime => {
+                "Maritime and ships: capture vessel name, hull markings, sea state, sails, and harbour context."
+            }
+            ShootPreset::HeavyVehicle => {
+                "Buses, trucks, and heavy machinery: capture fleet identity, livery, haulage role, and work action."
+            }
+            ShootPreset::Street => {
+                "Street photography: capture decisive human gestures, urban geometry, shadows, and candid moments."
+            }
+            ShootPreset::NatureMacro => {
+                "Nature macro: capture crisp focus on eyes, droplets, pollinators, and fine textures."
+            }
+            ShootPreset::WildlifeMammals => {
+                "Wild mammals: capture sharp eyes, dynamic movement, hunting, and parent-young behaviour."
             }
         }
     }
@@ -711,6 +832,74 @@ impl ShootPreset {
                 .pan()
                 .min_box(0.5)
                 .vlm(none.with_plates().with_make_model().with_sponsors()),
+            // Drift and drag are circuit-style comps: the car decides, numbers
+            // and livery identify it, the crowd is part of the picture.
+            ShootPreset::MotorsportDrift | ShootPreset::MotorsportDrag => PresetPolicy::new(Motorsport)
+                .vehicles()
+                .no_faces()
+                .pan()
+                .blur("critical")
+                .vlm(none.with_numbers().with_plates().with_make_model()),
+            // Bike racing and motocross: the bike decides, the rider sits behind
+            // a helmet, numbers and livery identify the entry.
+            ShootPreset::MotorsportBikeRoad | ShootPreset::MotorsportBikeDirt => PresetPolicy::new(Motorsport)
+                .vehicles()
+                .no_faces()
+                .pan()
+                .blur("critical")
+                .vlm(VlmTargets::RACE),
+            // Bike stunts: a stunt paddock, so a lenient blur like burnouts.
+            ShootPreset::MotorsportBikeStunt => PresetPolicy::new(Motorsport)
+                .vehicles()
+                .no_faces()
+                .pan()
+                .blur("lenient")
+                .vlm(none.with_numbers().with_plates().with_make_model()),
+            // Bike meets: parked bikes, riders around them; same work as a car meet.
+            ShootPreset::MotorsportBikeMeet => PresetPolicy::new(Motorsport)
+                .vehicles()
+                .floor(16)
+                .vlm(VlmTargets::PLATES),
+            // Trucks, buses and coaches: big, slow subjects, plates and operator
+            // names matter more than motion.
+            ShootPreset::HeavyVehicle => PresetPolicy::new(Motorsport)
+                .vehicles()
+                .classes(&[5, 7])
+                .no_faces()
+                .blur("strict")
+                .min_box(0.5)
+                .vlm(none.with_plates().with_make_model().with_sponsors()),
+            // Trains and boats are scenes and subjects, not panning races.
+            ShootPreset::Rail => PresetPolicy::new(Mix)
+                .vehicles()
+                .classes(&[6])
+                .no_faces()
+                .min_box(0.5)
+                .vlm(none.with_make_model()),
+            ShootPreset::Maritime => PresetPolicy::new(Mix)
+                .vehicles()
+                .classes(&[8])
+                .no_faces()
+                .min_box(0.5)
+                .vlm(none.with_make_model()),
+            ShootPreset::Street => PresetPolicy::new(Mix)
+                .vehicles()
+                .no_faces()
+                .vlm(VlmTargets::PLATES),
+            // Macro: the small thing is the subject, so a low box floor and no
+            // people or vehicles.
+            ShootPreset::NatureMacro => PresetPolicy::new(Mix)
+                .no_people()
+                .no_faces()
+                .blur("strict")
+                .min_box(0.3)
+                .group(GroupUnit::KeepSet),
+            ShootPreset::WildlifeMammals => PresetPolicy::new(Mix)
+                .animals()
+                .no_people()
+                .no_faces()
+                .pan()
+                .min_box(0.5),
         }
     }
 
@@ -1333,6 +1522,32 @@ mod tests {
     }
 
     #[test]
+    fn meets_route_between_the_car_and_bike_vocabularies() {
+        use VehicleKind::*;
+        // A car in a bike meet asks the car questions; the other way round too.
+        assert_eq!(MotorsportMeet.resolve(Motorcycle), MotorsportBikeMeet);
+        assert_eq!(MotorsportBikeMeet.resolve(Car), MotorsportMeet);
+        // The majority the photographer picked wins when nothing can tell.
+        assert_eq!(MotorsportMeet.resolve(Unknown), MotorsportMeet);
+        assert_eq!(MotorsportBikeMeet.resolve(Unknown), MotorsportBikeMeet);
+        // Agreeing vehicles stay where they are.
+        assert_eq!(MotorsportMeet.resolve(Car), MotorsportMeet);
+        assert_eq!(MotorsportBikeMeet.resolve(Motorcycle), MotorsportBikeMeet);
+        // Nothing else routes, whatever the vehicle.
+        for preset in ShootPreset::ALL {
+            if !matches!(preset, MotorsportMeet | MotorsportBikeMeet) {
+                for vehicle in [Car, Motorcycle, Unknown] {
+                    assert_eq!(preset.resolve(vehicle), preset, "{preset:?}");
+                }
+            }
+        }
+        // The routed presets ask real questions of their own.
+        for preset in [MotorsportMeet, MotorsportBikeMeet] {
+            assert!(!crate::moments::vocabulary(preset).is_empty(), "{preset:?}");
+        }
+    }
+
+    #[test]
     fn race_numbers_are_read_where_competitors_wear_them() {
         // Competition shoots, players' jerseys, plus a mix that assumes
         // nothing. Meets, dealers, aircraft, portraits, weddings, shows... get none.
@@ -1346,6 +1561,11 @@ mod tests {
                 SportAction,
                 SportField,
                 SportCourt,
+                MotorsportDrift,
+                MotorsportDrag,
+                MotorsportBikeRoad,
+                MotorsportBikeDirt,
+                MotorsportBikeStunt,
                 Mix,
             ],
             |l| l.numbers,
@@ -1430,6 +1650,12 @@ mod tests {
                 MotorsportMeet,
                 AutoDealer,
                 Aviation,
+                MotorsportDrift,
+                MotorsportDrag,
+                MotorsportBikeStunt,
+                MotorsportBikeMeet,
+                HeavyVehicle,
+                Street,
                 Mix,
             ],
             |l| l.plates,
@@ -1447,6 +1673,16 @@ mod tests {
                 MotorsportMeet,
                 AutoDealer,
                 Aviation,
+                MotorsportDrift,
+                MotorsportDrag,
+                MotorsportBikeRoad,
+                MotorsportBikeDirt,
+                MotorsportBikeStunt,
+                MotorsportBikeMeet,
+                HeavyVehicle,
+                Rail,
+                Maritime,
+                Street,
                 Mix,
             ],
             |l| l.make_model,
@@ -1470,6 +1706,16 @@ mod tests {
                 SportAction,
                 AutoDealer,
                 Aviation,
+                MotorsportDrift,
+                MotorsportDrag,
+                MotorsportBikeRoad,
+                MotorsportBikeDirt,
+                MotorsportBikeStunt,
+                MotorsportBikeMeet,
+                HeavyVehicle,
+                Rail,
+                Maritime,
+                Street,
             ],
             |l| l.vehicles,
         );
@@ -1493,6 +1739,7 @@ mod tests {
                 SportRodeo,
                 SportEquestrian,
                 WildlifeBirds,
+                WildlifeMammals,
             ],
             |l| l.animals,
         );
@@ -1671,8 +1918,14 @@ mod tests {
         assert_eq!(lanes(Aviation).vehicle_classes, &[4]);
         assert_eq!(lanes(SportCycling).vehicle_classes, &[1]);
         assert_eq!(lanes(SportAction).vehicle_classes, &[1, 3]);
+        assert_eq!(lanes(HeavyVehicle).vehicle_classes, &[5, 7]);
+        assert_eq!(lanes(Rail).vehicle_classes, &[6]);
+        assert_eq!(lanes(Maritime).vehicle_classes, &[8]);
         for preset in ShootPreset::ALL {
-            if !matches!(preset, Aviation | SportCycling | SportAction) {
+            if !matches!(
+                preset,
+                Aviation | SportCycling | SportAction | HeavyVehicle | Rail | Maritime
+            ) {
                 assert!(lanes(preset).vehicle_classes.is_empty(), "{preset:?}");
             }
         }
