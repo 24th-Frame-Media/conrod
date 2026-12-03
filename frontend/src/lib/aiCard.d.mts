@@ -29,7 +29,7 @@ export type BuiltinModel = {
   id: string;
   role: 'vision' | 'decisions';
   group: string;
-  dl?: string;
+  dl?: string | null;
   on: boolean;
   assets: readonly string[] | null;
 };

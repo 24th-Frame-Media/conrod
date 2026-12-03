@@ -29,6 +29,9 @@ pub const WRITE: &[&str] = &["exiftool"];
 pub const QUALITY: &[&str] = &[models::QUALITY];
 /// The built-in vision model: weights + vision projector, one Download button.
 pub const VISION: &[&str] = &[models::VISION, models::VISION_MMPROJ];
+/// The v4 spotter pair: what the built-in vision server loads when both files are
+/// on disk, so a Download of "the built-in vision model" fetches these.
+pub const SPOTTER: &[&str] = &[models::SPOTTER, models::SPOTTER_MMPROJ];
 
 /// The rows of the Setup card: what a person would name it, and the assets it needs.
 const GROUPS: [(&str, &[&str]); 6] = [
@@ -73,7 +76,7 @@ pub fn row_id_for(asset_id: &str) -> String {
     {
         return "decider".into();
     }
-    if VISION.contains(&asset_id) {
+    if VISION.contains(&asset_id) || SPOTTER.contains(&asset_id) {
         return "builtin-vision".into();
     }
     if QUALITY.contains(&asset_id) {
@@ -210,19 +213,31 @@ pub fn rows() -> Value {
     )
 }
 
-/// The built-in vision row: disk truth for both GGUFs, never a serving claim
-/// from a cloud service. `downloaded` flips only when both verified files exist.
+/// The built-in vision row: disk truth for the pair the server would load, never
+/// a serving claim from a cloud service. `downloaded` flips only when both
+/// verified files exist. The pair is the v4 spotter when it is on disk and the
+/// stock Qwen3-VL-8B otherwise, the same choice [`models::builtin_vision`] makes
+/// for the server; `assets` names exactly the two files a Download should fetch.
 pub fn vision_row() -> Value {
-    let weights = models::find(models::VISION).is_some();
-    let mmproj = models::find(models::VISION_MMPROJ).is_some();
-    let downloaded = weights && mmproj;
+    let (weights, mmproj) = models::builtin_vision();
+    let have_weights = models::find(weights).is_some();
+    let have_mmproj = models::find(mmproj).is_some();
+    let downloaded = have_weights && have_mmproj;
     let manifest = assets::manifest();
-    let available = VISION.iter().all(|id| {
+    let available = [weights, mmproj].iter().all(|id| {
         manifest
             .iter()
             .find(|a| a.id() == *id)
             .is_some_and(|a| a.pinned())
     });
+    let (missing_bytes, total_bytes) = [weights, mmproj].iter().fold(
+        (0u64, 0u64),
+        |(missing, total), id| match manifest.iter().find(|a| a.id() == *id) {
+            Some(a) if !present(a) => (missing + a.size, total + a.size),
+            Some(a) => (missing, total + a.size),
+            None => (missing, total),
+        },
+    );
     let detail = if downloaded {
         if crate::builtin_vlm::service().running() {
             "Running on this PC (built-in).".to_string()
@@ -234,20 +249,23 @@ pub fn vision_row() -> Value {
     } else if !available {
         "Not available yet: no pinned source to download it from.".to_string()
     } else {
-        let bytes: u64 = manifest
-            .iter()
-            .filter(|a| VISION.contains(&a.id()) && !present(a))
-            .map(|a| a.size)
-            .sum();
         format!(
             "Not downloaded yet ({:.1} GB).",
-            bytes as f64 / (1u64 << 30) as f64
+            missing_bytes as f64 / (1u64 << 30) as f64
         )
     };
+    // Name the weights, not the slot: the v4 spotter is what ships, and the
+    // stock Qwen3-VL-8B is only the fallback when no spotter pair is on disk.
+    let name = if weights == models::SPOTTER {
+        "Spotter 2B (built-in)"
+    } else {
+        "Vision model (built-in)"
+    };
     json!({
-        "id": "builtin-vision", "name": "Vision model (built-in)", "file": models::VISION,
+        "id": "builtin-vision", "name": name, "file": weights,
         "ready": downloaded, "downloaded": downloaded, "optional": true,
         "available": available, "detail": detail,
+        "assets": [weights, mmproj], "bytes": missing_bytes, "total_bytes": total_bytes,
     })
 }
 
@@ -344,7 +362,9 @@ pub fn install_ids(d: &Arc<Desktop>, ids: Vec<String>) -> Result<Value, String> 
     let mut ids = if ids.is_empty() { everything() } else { ids };
     // Installing the built-in Qwen3-VL pair also ensures the bundled llama.cpp
     // runtime (`llama-server.exe`) is present so it can run without Ollama.
-    if ids.iter().any(|id| VISION.contains(&id.as_str()))
+    if ids
+        .iter()
+        .any(|id| VISION.contains(&id.as_str()) || SPOTTER.contains(&id.as_str()))
         && models::vision_server().is_none()
         && !ids.iter().any(|id| id == models::DECIDER_RUNTIME)
     {
@@ -658,6 +678,11 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("Not downloaded yet"));
+        // A Download fetches exactly the pair the server would load, with the
+        // bytes still missing (the stock pair, since no spotter is on disk).
+        assert_eq!(row["assets"], json!([models::VISION, models::VISION_MMPROJ]));
+        assert_eq!(row["file"], models::VISION);
+        assert!(row["bytes"].as_u64().unwrap() > 1_000_000);
         // Only one of the two files is NOT downloaded.
         std::fs::write(home.dir.join("models").join(models::VISION), b"x").unwrap();
         assert_eq!(vision_row()["downloaded"], false);

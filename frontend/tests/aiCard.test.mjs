@@ -251,7 +251,7 @@ test('built-in rows: downloaded is disk truth, on follows the setting, matched b
     { id: 'builtin-vision', name: 'Vision model (built-in)', file: 'Qwen3VL-8B-Instruct-Q4_K_M.gguf', ready: false, downloaded: false },
     { id: 'decider', name: 'Decision model', file: 'decider-flash-v1.2-q8_0.gguf', ready: false, downloaded: false, optional: true },
   ], false);
-  assert.deepEqual(missing['qwen3-vl:8b'], { downloaded: false, on: false, available: true });
+  assert.deepEqual(missing['conrod-spotter-2b'], { downloaded: false, on: false, available: true });
   assert.deepEqual(missing['pplx-decider-local'], { downloaded: false, on: false, available: true });
 
   // The decider IS on disk but switched off: ready=false, downloaded=true.
@@ -261,7 +261,7 @@ test('built-in rows: downloaded is disk truth, on follows the setting, matched b
     { id: 'decider', name: 'Decision model', ready: false, downloaded: true, optional: true },
   ], false);
   assert.deepEqual(installedOff['pplx-decider-local'], { downloaded: true, on: false, available: true });
-  assert.deepEqual(installedOff['qwen3-vl:8b'], { downloaded: true, on: true, available: true });
+  assert.deepEqual(installedOff['conrod-spotter-2b'], { downloaded: true, on: true, available: true });
 
   // Installed AND active: the switch is on.
   const installedOn = builtinRowStates([
@@ -269,7 +269,7 @@ test('built-in rows: downloaded is disk truth, on follows the setting, matched b
     { id: 'decider', ready: true, downloaded: true, optional: true },
   ], true);
   assert.deepEqual(installedOn['pplx-decider-local'], { downloaded: true, on: true, available: true });
-  assert.equal(builtinRowStates([], false)['qwen3-vl:8b'].downloaded, false);
+  assert.equal(builtinRowStates([], false)['conrod-spotter-2b'].downloaded, false);
 });
 
 test('a cloud "Vision model" health row is never the built-in vision model', () => {
@@ -280,11 +280,11 @@ test('a cloud "Vision model" health row is never the built-in vision model', () 
     { id: 'vlm-local', name: 'Ollama (localhost)', file: 'vlm', ready: true },
     { name: 'Vision model', file: 'vlm', ready: true },
   ];
-  assert.equal(builtinRowStates(rows, false)['qwen3-vl:8b'].downloaded, false);
+  assert.equal(builtinRowStates(rows, false)['conrod-spotter-2b'].downloaded, false);
   assert.equal(builtinRowStates(rows, false)['pplx-decider-local'].downloaded, false);
   // With the real local row present, only IT decides the state.
   const withLocal = [...rows, { id: 'builtin-vision', ready: false, downloaded: false }];
-  assert.equal(builtinRowStates(withLocal, false)['qwen3-vl:8b'].downloaded, false);
+  assert.equal(builtinRowStates(withLocal, false)['conrod-spotter-2b'].downloaded, false);
 });
 
 test('legacy rows without ids still match locally, and unavailable is honest', () => {
@@ -296,7 +296,7 @@ test('legacy rows without ids still match locally, and unavailable is honest', (
   const na = builtinRowStates([
     { id: 'builtin-vision', ready: false, downloaded: false, available: false },
   ], false);
-  assert.deepEqual(na['qwen3-vl:8b'], { downloaded: false, on: false, available: false });
+  assert.deepEqual(na['conrod-spotter-2b'], { downloaded: false, on: false, available: false });
 });
 
 /* ── "None — skip" is excluded from cost and pool counts ────────────────── */
@@ -327,17 +327,17 @@ test('a download completes only when the row flips to downloaded (verified on di
     { id: 'builtin-vision', ready: false, downloaded: false },
     { id: 'decider', ready: false, downloaded: false },
   ];
-  assert.equal(builtinRowStates(before, false)['qwen3-vl:8b'].downloaded, false);
+  assert.equal(builtinRowStates(before, false)['conrod-spotter-2b'].downloaded, false);
   assert.equal(builtinRowStates(before, false)['pplx-decider-local'].downloaded, false);
   // A serving "ready" without downloaded (a cloud row) still never completes it.
-  assert.equal(builtinRowStates([{ id: 'vlm-x', name: 'Vision model', file: 'vlm', ready: true }], false)['qwen3-vl:8b'].downloaded, false);
+  assert.equal(builtinRowStates([{ id: 'vlm-x', name: 'Vision model', file: 'vlm', ready: true }], false)['conrod-spotter-2b'].downloaded, false);
   // Once the installer verifies the hashes and the row flips, only then does
   // the row show its switch (the real completion condition).
   const after = [
     { id: 'builtin-vision', ready: true, downloaded: true },
     { id: 'decider', ready: false, downloaded: true },
   ];
-  assert.equal(builtinRowStates(after, true)['qwen3-vl:8b'].downloaded, true);
+  assert.equal(builtinRowStates(after, true)['conrod-spotter-2b'].downloaded, true);
   assert.equal(builtinRowStates(after, true)['pplx-decider-local'].downloaded, true);
 });
 
@@ -370,6 +370,6 @@ test('built-in vision toggle writes provider:builtin to vlm_services without cre
   assert.equal(builtinVisionEnabled({ vlm_services: offList }), false);
 
   const rows = [{ id: 'builtin-vision', ready: true, downloaded: true }];
-  assert.equal(builtinRowStates(rows, false, false)['qwen3-vl:8b'].on, false);
-  assert.equal(builtinRowStates(rows, false, true)['qwen3-vl:8b'].on, true);
+  assert.equal(builtinRowStates(rows, false, false)['conrod-spotter-2b'].on, false);
+  assert.equal(builtinRowStates(rows, false, true)['conrod-spotter-2b'].on, true);
 });

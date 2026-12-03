@@ -144,7 +144,7 @@ pub fn local_vision(settings: &Settings) -> Option<(String, String)> {
     let local = |provider: &str, host: &str, model: &str| {
         if provider.eq_ignore_ascii_case("builtin") {
             let label = if model.trim().is_empty() {
-                "qwen3-vl:8b"
+                "conrod-spotter-2b"
             } else {
                 model.trim()
             };

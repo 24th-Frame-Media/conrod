@@ -229,7 +229,7 @@ fn identify_workers(settings: &Settings) -> usize {
 fn vision_models(settings: &Settings) -> (String, &'static str) {
     match settings.enabled_vlm_service() {
         Some(service) if service.provider.eq_ignore_ascii_case("builtin") => {
-            ("Qwen3-VL 8B (built-in)".into(), "GPU")
+            ("Built-in vision (this PC)".into(), "GPU")
         }
         Some(service) if service.provider.eq_ignore_ascii_case("ollama") => (
             format!("{} via {}", service.model, service.provider),

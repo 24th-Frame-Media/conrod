@@ -81,9 +81,10 @@ function localRows() {
       detail: decisionInstalled ? mockDeciderStatus().message : 'Not installed yet.',
     },
     {
-      id: 'builtin-vision', name: 'Vision model (built-in)', file: 'Qwen3VL-8B-Instruct-Q4_K_M.gguf',
+      id: 'builtin-vision', name: 'Spotter 2B (built-in)', file: 'conrod-spotter-2b-v4-q8_0.gguf',
+      assets: ['conrod-spotter-2b-v4-q8_0.gguf', 'mmproj-conrod-spotter-2b-v4-f16.gguf'], bytes: 2_653_821_304, total_bytes: 2_653_821_304,
       ready: visionInstalled, downloaded: visionInstalled, optional: true, available: aidl !== 'unavailable',
-      detail: visionInstalled ? 'On this PC.' : aidl === 'unavailable' ? 'Not available yet: no pinned source to download it from.' : 'Not downloaded yet (5.8 GB).',
+      detail: visionInstalled ? 'On this PC.' : aidl === 'unavailable' ? 'Not available yet: no pinned source to download it from.' : 'Not downloaded yet (2.5 GB).',
     },
     {
       id: 'quality', name: 'Quality', file: 'nima-mobilenet-technical.onnx',

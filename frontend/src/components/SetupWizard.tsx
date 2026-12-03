@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { call, engine } from '../lib/api';
-import { canInstall, sizeWords } from '../lib/decider.mjs';
+import { builtinVisionEnabled, setBuiltinVision } from '../lib/aiCard.mjs';
+import { sizeWords } from '../lib/decider.mjs';
 import {
   PEOPLE_ANSWERS, PEOPLE_PRESETS, READ_KEYS, READ_LABELS, WIZARD_GROUPS, answersFromProfile, buildProfile, choiceTitle, listWords,
   orderSelected, prefilledReads, profileOf, readerApplies, summaryLines, type PeopleAnswer,
 } from '../lib/wizard.mjs';
-import type { DeciderStatus, Settings } from '../lib/types';
+import type { DeciderStatus, ModelInfo, Settings } from '../lib/types';
 import { Icon, Portal } from './basics';
 import { StrictnessSlider } from './StrictnessSlider';
 
@@ -40,6 +41,10 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
   const [momentsRank, setMomentsRank] = useState(initial.momentsRank);
   const [status, setStatus] = useState<DeciderStatus | null>(null);
   const [useDecider, setUseDecider] = useState<boolean | null>(null);
+  // The engine's own row for the built-in vision pair, so the download fetches
+  // exactly what the server would load and the size is real.
+  const [visionRow, setVisionRow] = useState<ModelInfo | null>(null);
+  const [useVision, setUseVision] = useState<boolean | null>(null);
   const [saving, setSaving] = useState(false);
   const sheet = useRef<HTMLDivElement>(null);
 
@@ -48,9 +53,14 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
     setStep(0);
     setSelected(initial.selected); setDefaultId(initial.defaultId); setPeople(initial.people); setReads(initial.reads);
     setBlur(initial.blur); setMomentsRank(initial.momentsRank); setUseDecider(null); setStatus(null);
+    setVisionRow(null); setUseVision(null);
   }, [visible]); // eslint-disable-line react-hooks/exhaustive-deps -- reseed on open only
   useEffect(() => {
-    if (visible && step === 3 && !status) void engine.deciderStatus().then(setStatus).catch(() => undefined);
+    if (!visible || step !== 3 || status) return;
+    void engine.deciderStatus().then(setStatus).catch(() => undefined);
+    void engine.modelsStatus()
+      .then((m) => setVisionRow(m.rows.find((r) => r.id === 'builtin-vision') ?? null))
+      .catch(() => undefined);
   }, [visible, step, status]);
 
   const ordered = useMemo(() => orderSelected(selected, defaultId), [selected, defaultId]);
@@ -65,9 +75,17 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
   );
   const lines = useMemo(() => summaryLines(profile), [profile]);
 
-  const modelReady = status != null && canInstall(status);
   const installed = status != null && status.installed && !status.needs_install && status.state !== 'no_gpu' && status.state !== 'no_vram';
   const wantDecider = useDecider ?? (installed ? status.enabled : false);
+  // About 3.4 GB: the measured serve (3.2 GB on an RX 6700 XT with a 4096-token
+  // Q8_0 KV cache) plus headroom. Below that the server cannot hold it.
+  const VISION_VRAM = 3.4 * 2 ** 30;
+  const visionInstalled = visionRow?.downloaded === true;
+  const visionAvailable = visionRow?.available !== false;
+  const visionFits = status?.gpu != null && status.gpu.free >= VISION_VRAM;
+  const builtinOn = builtinVisionEnabled(settings);
+  const wantVision = useVision ?? (visionInstalled ? builtinOn : visionAvailable && visionFits);
+  const visionBytes = visionRow?.bytes ?? 0;
 
   // Focus the first control of each screen, so the keyboard picks up where the eyes are.
   useEffect(() => {
@@ -84,14 +102,17 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
       const next = skip ? { ...old, done: true } : profile;
       const patch: Record<string, unknown> = { user_profile: next };
       if (!skip && next.default_preset) patch.scan_profile = next.default_preset;
-      const install = !skip && modelReady && wantDecider;
-      if (!skip && status != null && (install || installed) && wantDecider !== status.enabled) patch.use_decider = wantDecider;
+      const installVision = !skip && !visionInstalled && wantVision && visionAvailable;
+      if (!skip && visionRow != null && wantVision !== builtinOn && (visionInstalled || installVision)) {
+        patch.vlm_services = setBuiltinVision(settings, wantVision);
+      }
+      if (!skip && status != null && installed && wantDecider !== status.enabled) patch.use_decider = wantDecider;
       const saved = await call<Settings>('save_settings', patch);
       onSaved(saved);
-      if (install) {
+      if (installVision) {
         try {
-          await engine.installDecider();
-          toast('Installing the decision model. It keeps going in the background.', { tone: 'ok' });
+          await engine.installModels([...(visionRow?.assets ?? [])]);
+          toast('Downloading the vision model. It keeps going in the background.', { tone: 'ok' });
         } catch (e) {
           toast(String(e), { tone: 'error' });
         }
@@ -104,7 +125,7 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
     } finally {
       setSaving(false);
     }
-  }, [settings, profile, modelReady, wantDecider, installed, status, onSaved, onClose, toast]);
+  }, [settings, profile, visionRow, visionInstalled, wantVision, visionAvailable, builtinOn, wantDecider, installed, status, onSaved, onClose, toast]);
 
   const last = step === STEPS.length - 1;
   const next = () => { if (last) void save(false); else setStep((s) => s + 1); };
@@ -242,37 +263,47 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
           {step === 3 && (
             <section aria-label={STEPS[3]}>
               <h2 id="wizard-title">This computer</h2>
-              <p className="lede">Conrod can use an optional on-device decision model to judge moments more accurately. It needs a graphics card with enough video memory.</p>
-              <div className="wizard-hardware" role="group" aria-label="Graphics card and decision model">
+              <p className="lede">Conrod reads your subjects on this computer with the built-in vision model. It needs a graphics card with enough video memory.</p>
+              <div className="wizard-hardware" role="group" aria-label="Graphics card and local models">
                 {!status && <p className="muted">Checking your graphics card</p>}
                 {status && (
                   <>
                     <p><b>{status.gpu ? status.gpu.name : 'No graphics card found'}</b>
                       {status.gpu && <span className="muted"> {gb(status.gpu.total)} video memory, {gb(status.gpu.free)} free</span>}</p>
-                    {(status.state === 'no_gpu' || status.state === 'no_vram') && (
-                      <p className="muted">The decision model cannot run here ({status.state === 'no_gpu' ? 'no graphics card it can use' : `it needs about ${gb(status.needs['2b'] ?? status.needs.int4)} free and this has less`}). Conrod works fine without it: moments are judged by the vision model instead.</p>
+                    {!visionFits && (
+                      <p className="muted">
+                        The built-in vision model cannot run here ({status.gpu ? `it needs about ${gb(VISION_VRAM)} free and this has less` : 'no graphics card it can use'}).
+                        Conrod still works with a vision service you set up in Settings.
+                      </p>
                     )}
-                    {modelReady && (
+                    {visionFits && visionAvailable && (
                       <label className="wizard-radio">
-                        <input type="checkbox" checked={wantDecider} onChange={(e) => setUseDecider(e.target.checked)} />
+                        <input type="checkbox" checked={wantVision} onChange={(e) => setUseVision(e.target.checked)} />
                         <span>
-                          <b>{status.installed && status.download_bytes === 0 ? 'Use the decision model' : `Download and use the decision model (${sizeWords(status.download_bytes)})`}</b>
-                          <small>Downloaded once, checked against a pinned hash and resumed if interrupted. It keeps going in the background after setup, and holds a few GB of video memory while it works.</small>
+                          <b>{visionInstalled ? 'Use the built-in vision model' : `Download the built-in vision model (${sizeWords(visionBytes)})`}</b>
+                          <small>
+                            {visionInstalled
+                              ? 'Already on this computer. It reads cars, bikes, trucks and buses: make, model, plate, race number, colour and caption.'
+                              : 'One download, checked against a pinned hash and resumed if interrupted. It keeps going in the background after setup, and holds about 3.4 GB of video memory while it runs.'}
+                          </small>
                         </span>
                       </label>
                     )}
-                    {installed && !modelReady && (
+                    {visionRow?.available === false && (
+                      <p className="muted">The built-in vision model has no download source in this build.</p>
+                    )}
+                    {installed && (
                       <label className="wizard-radio">
                         <input type="checkbox" checked={wantDecider} onChange={(e) => setUseDecider(e.target.checked)} />
-                        <span><b>Use the decision model</b><small>It is already installed on this computer.</small></span>
+                        <span><b>Use the decision model</b><small>Already installed on this computer.</small></span>
                       </label>
                     )}
-                    {status.state === 'installing' && <p className="muted">It is downloading now. It will be ready when it finishes.</p>}
+                    <p className="muted">The v4 decision model is still training. Until it ships, moments are judged by the vision model.</p>
                   </>
                 )}
               </div>
               <p className="muted wizard-note">
-                Vision services (the model that reads subjects) are set up in Settings.{' '}
+                Other vision models and services are set up in Settings.{' '}
                 <button type="button" className="wizard-link" onClick={() => void save(false, onOpenSettings)} disabled={saving}>Finish and open Settings</button>
               </p>
             </section>
@@ -301,7 +332,9 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
                   </ul>
                 </>
               )}
-              {status && modelReady && wantDecider && <p className="muted wizard-note">The decision model will start downloading when you finish.</p>}
+              {visionRow && !visionInstalled && wantVision && (
+                <p className="muted wizard-note">The vision model will start downloading when you finish.</p>
+              )}
             </section>
           )}
 

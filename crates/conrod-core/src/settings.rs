@@ -966,6 +966,25 @@ impl Default for VlmService {
 /// share one card component for both jobs.
 pub type MomentsService = VlmService;
 
+/// The built-in vision service's `model` is a label for the weights the app
+/// ships, not an Ollama tag. Files written before the v4 spotter called it
+/// `qwen3-vl:8b`; rename that once so Settings and the status area name what
+/// really runs.
+fn rename_builtin_vision_model(settings: &mut Settings) -> bool {
+    let mut changed = false;
+    for service in &mut settings.vlm_services {
+        if !service.provider.eq_ignore_ascii_case("builtin") {
+            continue;
+        }
+        let model = service.model.trim();
+        if model.is_empty() || model.eq_ignore_ascii_case("qwen3-vl:8b") {
+            service.model = "conrod-spotter-2b".into();
+            changed = true;
+        }
+    }
+    changed
+}
+
 /// Same JSON kind, with ints and floats both counting as numbers -- a file
 /// on disk may store `1` where `1.0` is meant, or vice versa.
 fn same_kind(a: &Value, b: &Value) -> bool {
@@ -1076,6 +1095,7 @@ impl Settings {
             settings.focus_scale = FOCUS_SCALE;
         }
         settings.seed_vlm_services();
+        migrated |= rename_builtin_vision_model(&mut settings);
         settings.corrupt = corrupt;
         if migrated {
             let _ = settings.save(path);
@@ -1840,6 +1860,23 @@ mod tests {
         assert!(!nothing.lanes().asks_model());
         assert_eq!(nothing.vision_off(None), Some(VisionOff::Lanes));
         assert_eq!(VisionOff::Lanes.word(), "lanes");
+    }
+
+    #[test]
+    fn an_old_builtin_vision_label_is_renamed_to_the_spotter() {
+        let mut settings = Settings::default();
+        settings.vlm_services = vec![VlmService {
+            id: "vlm-builtin".into(),
+            provider: "builtin".into(),
+            model: "qwen3-vl:8b".into(),
+            ..VlmService::default()
+        }];
+        assert!(rename_builtin_vision_model(&mut settings));
+        assert_eq!(settings.vlm_services[0].model, "conrod-spotter-2b");
+        // A label somebody chose is theirs; only the old shipped one changes.
+        settings.vlm_services[0].model = "my reader".into();
+        assert!(!rename_builtin_vision_model(&mut settings));
+        assert_eq!(settings.vlm_services[0].model, "my reader");
     }
 
     #[test]

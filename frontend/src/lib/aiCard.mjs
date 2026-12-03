@@ -126,8 +126,10 @@ export const BUILTIN = {
   note: 'Ready on this PC. Nothing is uploaded.',
   models: [
     {
-      id: 'qwen3-vl:8b', role: 'vision', group: 'Reads photos', on: true,
-      dl: '~6 GB', assets: ['Qwen3VL-8B-Instruct-Q4_K_M.gguf', 'mmproj-Qwen3VL-8B-Instruct-F16.gguf'],
+      id: 'conrod-spotter-2b', role: 'vision', group: 'Reads photos', on: true,
+      // The pair and its size come from the engine row (`builtin-vision`), so the
+      // Download fetches whatever the server would actually load.
+      dl: null, assets: null,
     },
     { id: 'pplx-decider-local', role: 'decisions', group: 'Makes decisions', dl: '~5 GB', on: false, assets: null },
   ],
@@ -144,7 +146,7 @@ export const DECIDER_QUANTS = [
 /** The engine row id each built-in card row reads (never a fuzzy name match:
  *  a cloud "Vision model" health row is NOT the built-in vision model). */
 export const BUILTIN_ROW_ID = {
-  'qwen3-vl:8b': 'builtin-vision',
+  'conrod-spotter-2b': 'builtin-vision',
   'pplx-decider-local': 'decider',
 };
 
@@ -520,7 +522,7 @@ export function checkOutcome(res, err) {
    can never stand in for the built-in model. `available:false` means no pinned
    source exists yet: the row says "not available yet", with no Download. */
 const BUILTIN_MATCH = {
-  'qwen3-vl:8b': ['vision', 'qwen'],
+  'conrod-spotter-2b': ['vision', 'spotter', 'qwen'],
   'pplx-decider-local': ['decision', 'decider'],
 };
 /** Whether Conrod's built-in Qwen3-VL vision runner is enabled in `vlm_services`. */
@@ -537,7 +539,7 @@ export function setBuiltinVision(settings = {}, enabled = true) {
   const list = arr(settings && settings.vlm_services);
   const idx = list.findIndex((s) => s && String(s.provider || '').toLowerCase() === 'builtin');
   if (idx >= 0) {
-    return list.map((s, i) => (i === idx ? { ...s, enabled: Boolean(enabled), model: s.model || 'qwen3-vl:8b' } : s));
+    return list.map((s, i) => (i === idx ? { ...s, enabled: Boolean(enabled), model: s.model || 'conrod-spotter-2b' } : s));
   }
   if (!enabled) return list.slice();
   return [
@@ -545,7 +547,7 @@ export function setBuiltinVision(settings = {}, enabled = true) {
     {
       id: 'vlm-builtin',
       provider: 'builtin',
-      model: 'qwen3-vl:8b',
+      model: 'conrod-spotter-2b',
       host: '',
       api_key: '',
       key_kind: 'auto',
@@ -578,10 +580,10 @@ export function builtinRowStates(models = [], useDecider = false, useBuiltinVisi
     const available = !row || row.available !== false;
     return { downloaded, available };
   };
-  const vision = stateOf('qwen3-vl:8b');
+  const vision = stateOf('conrod-spotter-2b');
   const decision = stateOf('pplx-decider-local');
   return {
-    'qwen3-vl:8b': {
+    'conrod-spotter-2b': {
       downloaded: vision.downloaded,
       on: vision.downloaded && Boolean(useBuiltinVision),
       available: vision.available,

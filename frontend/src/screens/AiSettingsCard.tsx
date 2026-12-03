@@ -10,6 +10,7 @@ import {
   type AiHelper, type BuiltinModel, type Opt, type ServiceCard,
 } from '../lib/aiCard.mjs';
 import type { IdentifyVram, ModelInfo, ModelsStatus, SettingValue, Settings as SettingsMap, Toaster } from '../lib/types';
+import { sizeWords } from '../lib/decider.mjs';
 import { placeAnchoredMenu } from '../lib/anchoredMenu.mjs';
 import { IdentifyConcurrency } from '../components/IdentifyConcurrency';
 import { Icon } from '../components/basics';
@@ -137,8 +138,8 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
   }, [rowSource]);
 
   const ctx = useMemo(() => {
-    const v = builtinRows['qwen3-vl:8b'];
-    const builtinVision = v && v.on && v.downloaded ? ['qwen3-vl:8b'] : [];
+    const v = builtinRows['conrod-spotter-2b'];
+    const builtinVision = v && v.on && v.downloaded ? ['conrod-spotter-2b'] : [];
     const d = builtinRows['pplx-decider-local'];
     const builtinDecisions = d && d.on && d.downloaded ? ['pplx-decider-local'] : [];
     const cardsCtx = cards.map((c) => ({
@@ -380,9 +381,11 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
     startedAtRef.current = Date.now();
     // Exactly the clicked model's assets (vision), or the decider's own
     // installer (weights + projector + runtime, VRAM-gated quant).
+    const engineRow = rowSource.find((m) => m.id === BUILTIN_ROW_ID[id]);
+    const assets = row.assets ?? engineRow?.assets ?? [];
     const cmd = row.role === 'decisions'
       ? engine.installDecider()
-      : engine.installModels(row.assets ? [...row.assets] : []);
+      : engine.installModels(assets.length ? [...assets] : []);
     void Promise.resolve(cmd).then(
       () => {
         if (!aliveRef.current) return;
@@ -471,9 +474,11 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
     const prog = running && installInfo && installInfo.id === engineId
       ? downloadProgress(installInfo.done, installInfo.total)
       : null;
+    const engineRow = rowSource.find((r) => r.id === BUILTIN_ROW_ID[m.id]);
+    const size = m.dl ?? (engineRow?.bytes ? sizeWords(engineRow.bytes) : null);
     const meta = st.available === false ? 'not available yet'
       : running ? (prog ? prog.label : 'Downloading…')
-        : missing ? (m.dl ? `${m.dl} · not downloaded` : 'not downloaded')
+        : missing ? (size ? `${size} · not downloaded` : 'not downloaded')
           : m.role === 'vision' ? 'on this PC · built-in'
             : 'on this PC';
     let ctl;
@@ -531,6 +536,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
         <h3 className="mo-group">Reads photos</h3>
         {BUILTIN.models.filter((m) => m.role === 'vision').map(builtinRow)}
         <h3 className="mo-group">Makes decisions</h3>
+        <p className="note">The v4 decision model is still training. Until it ships, moments are judged by the vision model.</p>
         {momentSt.path === 'cloud' && (
           <p className="mo-served">Moments are judged by {momentSt.label}. The download below is only for this PC's local model.</p>
         )}

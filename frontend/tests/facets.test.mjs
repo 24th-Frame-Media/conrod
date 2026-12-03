@@ -22,7 +22,7 @@ test('tabs follow what each competition and vehicle type reads', () => {
   assert.deepEqual(facetsFor('motorsport-meet'), ['plate', 'make', 'person']);
   assert.deepEqual(facetsFor('auto-dealer'), ['plate', 'make']);
   assert.deepEqual(facetsFor('sport-cycling'), ['number', 'person']);
-  assert.deepEqual(facetsFor('aviation'), ['plate', 'make', 'team']);
+  assert.deepEqual(facetsFor('aviation'), ['plate', 'make', 'team', 'person']);
 });
 
 test('an album switch changes the tabs', () => {
