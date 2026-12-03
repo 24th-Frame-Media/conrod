@@ -181,23 +181,10 @@ impl MomentJudge for DeciderJudge {
         Ok(decision::read_moments(&response, vocab))
     }
 
-    fn judge_pair(
-        &self,
-        context: &str,
-        vocab: &[Moment],
-        frame: &str,
-        crop: Option<&str>,
-    ) -> Result<MomentVerdict, String> {
-        // The llama.cpp multimodal path takes any number of images in one request, so the
-        // model can see the whole frame (and the ground under the wheels) as well as the car.
-        let mut images = vec![frame.to_string()];
-        if let Some(crop) = crop {
-            images.push(crop.to_string());
-        }
-        let request = decision::moment_request(context, vocab, images);
-        let response = self.transport.decide(&request)?;
-        Ok(decision::read_moments(&response, vocab))
-    }
+    // No `judge_pair` override: both deciders this app ships were distilled on one
+    // whole frame per moment request (1280 px, no crop). A second image changes the
+    // state sentence and the token stream, which is exactly the off-distribution
+    // case the v4 export is meant to rule out, so the crop is ignored here.
 
     fn peak(&self, context: &str, images: &[String]) -> Result<Option<Vec<f64>>, String> {
         if images.len() < 2 {
@@ -760,7 +747,9 @@ mod tests {
     }
 
     #[test]
-    fn the_decider_sees_the_whole_frame_first_and_the_car_crop_second() {
+    fn the_decider_is_asked_about_the_whole_frame_and_not_a_crop() {
+        // Both shipped deciders were distilled on one whole frame per request, so a
+        // second image would be off-distribution even when the engine has a crop.
         let vocab = vocabulary(ShootPreset::MotorsportTrack);
         let (judge, mock) = decider(|_| Ok(Response::default()));
         judge
@@ -771,22 +760,18 @@ mod tests {
                 Some("data:image/jpeg;base64,CROP"),
             )
             .unwrap();
-        // With no crop it stays one image: a judge that has only the frame still works.
         judge
             .judge_pair("Track day.", vocab, "data:image/jpeg;base64,FRAME", None)
             .unwrap();
         let seen = mock.seen.lock().unwrap();
         assert_eq!(seen.len(), 2);
-        assert_eq!(
-            seen[0].images,
-            [
-                "data:image/jpeg;base64,FRAME",
-                "data:image/jpeg;base64,CROP"
-            ],
-            "the whole frame must come first so the ground stays visible"
-        );
-        assert!(seen[0].state.as_str().unwrap().contains("whole photograph"));
-        assert_eq!(seen[1].images, ["data:image/jpeg;base64,FRAME"]);
+        for request in seen.iter() {
+            assert_eq!(request.images, ["data:image/jpeg;base64,FRAME"]);
+            assert!(
+                !request.state.as_str().unwrap().contains("whole photograph"),
+                "one image: the training state sentence, no crop note"
+            );
+        }
     }
 
     #[test]
