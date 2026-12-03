@@ -23,6 +23,18 @@ pub struct NumberMap {
 }
 
 impl NumberMap {
+    /// The row for a car number: the exact key first, then any row whose number
+    /// names the same competitor (a class letter may be on one side only).
+    fn row(&self, number: &str) -> Option<&Vec<(String, String)>> {
+        if let Some(row) = self.rows.get(&canonical(number)) {
+            return Some(row);
+        }
+        self.rows
+            .iter()
+            .find(|(n, _)| crate::race_number::same(n, number))
+            .map(|(_, row)| row)
+    }
+
     /// Parse entry-list CSV text. Errors only when there is a header but no
     /// number column; an empty file is an empty map.
     pub fn parse(text: &str) -> Result<NumberMap, String> {
@@ -88,7 +100,7 @@ impl NumberMap {
             format!("{prefix}#{number}"),
             format!("{prefix}Car {number}"),
         ];
-        if let Some(row) = self.rows.get(&canonical(number)) {
+        if let Some(row) = self.row(number) {
             for (_, value) in row {
                 // A cell may hold several values, e.g. "Repco;Castrol".
                 for part in value.replace(';', ",").split(',') {
@@ -105,8 +117,7 @@ impl NumberMap {
     }
 
     pub fn describe(&self, number: &str) -> String {
-        self.rows
-            .get(&canonical(number))
+        self.row(number)
             .map(|row| {
                 row.iter()
                     .map(|(_, v)| v.as_str())
@@ -134,13 +145,8 @@ fn find_number_field(fields: &[String]) -> Option<&str> {
     })
 }
 
-/// "#07 " and "7" are the same competitor as far as lookup is concerned.
+/// "#07 " and "7" are the same competitor as far as lookup is concerned, and a
+/// class letter (`C151`) is optional when the other side omits it.
 pub fn canonical(value: &str) -> String {
-    let digits: String = value.chars().filter(char::is_ascii_digit).collect();
-    let trimmed = digits.trim_start_matches('0');
-    if trimmed.is_empty() {
-        digits
-    } else {
-        trimmed.to_string()
-    }
+    crate::race_number::key(value)
 }

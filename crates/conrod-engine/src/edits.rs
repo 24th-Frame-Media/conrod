@@ -17,10 +17,13 @@ use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Map, Value};
 use std::collections::HashSet;
 
-/// The digits of `text`, or `None` when there are none.
+/// A race number typed by hand: digits, optionally with the class letter that is
+/// painted with them (`C151`). What a person types is ground truth, so the only
+/// clean-up is upper-casing, dropping spaces and punctuation, and dropping a word
+/// typed in front of the number (`no. 12`); a typed token with no digit at all is
+/// not a number.
 fn digits(text: &str) -> Option<String> {
-    let kept: String = text.chars().filter(char::is_ascii_digit).collect();
-    (!kept.is_empty()).then_some(kept)
+    conrod_core::race_number::typed(text)
 }
 
 /// Letters and digits only, upper-cased, or `None` when nothing is left.
@@ -314,17 +317,18 @@ mod tests {
         let out = lib
             .run(
                 "edit_detection",
-                json!({"detectionId": det, "number": " #4 7a", "plate": "ab-12 cd", "team": " Falcon ", "sponsors": ["Shell", " shell ", "", "Pirelli"]}),
+                json!({"detectionId": det, "number": " #c4 7", "plate": "ab-12 cd", "team": " Falcon ", "sponsors": ["Shell", " shell ", "", "Pirelli"]}),
             )
             .unwrap();
-        assert_eq!(out["number"], "47");
+        // A class letter typed flush with the number stays part of it.
+        assert_eq!(out["number"], "C47");
         assert_eq!(out["plate"], "AB12CD");
         assert_eq!(out["attributes"]["team"], "Falcon");
         assert_eq!(out["attributes"]["team_corroborated"], true);
         assert_eq!(out["attributes"]["sponsors"], json!(["Shell", "Pirelli"]));
         assert_eq!(out["attributes"]["plate_conf"], 1.0);
         assert_eq!(out["attributes"]["number_conf"], 1.0);
-        assert_eq!(out["title"], "#47 Car");
+        assert_eq!(out["title"], "#C47 Car");
         assert!(out["keywords"].as_array().unwrap().len() >= 3);
         let (source, conf, reviewed): (String, f64, i64) = lib
             .db()

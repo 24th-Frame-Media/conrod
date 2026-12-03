@@ -19,6 +19,7 @@ pub mod moments;
 pub mod normalise;
 pub mod profile;
 pub mod progress;
+pub mod race_number;
 pub mod registry;
 pub mod ridge;
 pub mod sets;

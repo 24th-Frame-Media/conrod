@@ -260,7 +260,10 @@ pub fn choose_race_number(
             continue;
         }
         let rank = location_rank(&candidate.location);
-        match unique.iter_mut().find(|(n, _)| *n == number) {
+        match unique
+            .iter_mut()
+            .find(|(n, _)| crate::race_number::same(n, number))
+        {
             Some((_, best)) => *best = (*best).max(rank),
             None => unique.push((number, rank)),
         }
@@ -278,11 +281,15 @@ pub fn choose_race_number(
     if pool.len() > 1 {
         let best_seen = pool
             .iter()
-            .map(|(number, _)| seen.get(*number).copied().unwrap_or(0))
+            .map(|(number, _)| {
+                seen.get(&crate::race_number::key(number)).copied().unwrap_or(0)
+            })
             .max()
             .unwrap_or(0);
         if best_seen > 0 {
-            pool.retain(|(number, _)| seen.get(*number).copied().unwrap_or(0) == best_seen);
+            pool.retain(|(number, _)| {
+                seen.get(&crate::race_number::key(number)).copied().unwrap_or(0) == best_seen
+            });
         }
     }
     pool.first().map(|(number, _)| (*number).to_string())

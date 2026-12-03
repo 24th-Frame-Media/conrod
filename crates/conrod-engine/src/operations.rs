@@ -753,7 +753,7 @@ impl Run<'_> {
                 lock(&self.burst_numbers)
                     .entry(burst)
                     .or_default()
-                    .entry(number)
+                    .entry(conrod_core::race_number::key(&number))
                     .and_modify(|count| *count += 1)
                     .or_insert(1);
             }

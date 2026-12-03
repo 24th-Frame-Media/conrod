@@ -701,18 +701,14 @@ fn vlm_candidates(described: &VehicleDescription, plate: Option<&str>) -> Vec<Nu
             location: String::new(),
         });
     for candidate in described.numbers.iter().chain(fallback.iter()) {
-        let digits: String = candidate
-            .number
-            .chars()
-            .filter(char::is_ascii_digit)
-            .collect();
+        // The class letter painted with the number belongs to it (`C151`), so it
+        // is kept; the year and length rules live in `race_number::normalise`.
+        let Some(number) = conrod_core::race_number::normalise(&candidate.number, 1, 4) else {
+            continue;
+        };
+        let digits = conrod_core::race_number::digits(&number);
         if digits.is_empty() || digits.len() > 3 {
             continue;
-        }
-        if let Ok(year) = digits.parse::<u32>() {
-            if (1900..=2099).contains(&year) {
-                continue;
-            }
         }
         if !plate_digits.is_empty()
             && (plate_digits == digits
@@ -720,11 +716,14 @@ fn vlm_candidates(described: &VehicleDescription, plate: Option<&str>) -> Vec<Nu
         {
             continue;
         }
-        if out.iter().any(|c| c.number == digits) {
+        if out
+            .iter()
+            .any(|c| conrod_core::race_number::same(&c.number, &number))
+        {
             continue;
         }
         out.push(NumberCandidate {
-            number: digits,
+            number,
             location: candidate.location.clone(),
         });
     }

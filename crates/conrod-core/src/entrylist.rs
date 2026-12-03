@@ -128,13 +128,16 @@ impl EntryList {
         self.entries.is_empty()
     }
 
-    /// The entry for a car number; leading zeros do not matter.
+    /// The entry for a car number. Leading zeros do not matter, and a class
+    /// letter painted with the number (`C151`) may be missing from the list
+    /// (`151`) or the other way round; two different letters never match.
     pub fn get(&self, number: &str) -> Option<&Entry> {
-        let key = number_key(number);
-        if key.is_empty() {
+        if crate::race_number::key(number).is_empty() {
             return None;
         }
-        self.entries.iter().find(|e| number_key(&e.number) == key)
+        self.entries
+            .iter()
+            .find(|e| crate::race_number::same(&e.number, number))
     }
 
     /// The one entry whose driver names appear in `evidence`, if the match is
@@ -199,18 +202,9 @@ impl EntryList {
     }
 }
 
-/// Digits with leading zeros dropped. A number with no digits compares as typed.
+/// Digits with leading zeros dropped, or the text as typed when it holds none.
 fn number_key(number: &str) -> String {
-    let digits: String = number.chars().filter(char::is_ascii_digit).collect();
-    if digits.is_empty() {
-        return number.trim().to_uppercase();
-    }
-    let significant = digits.trim_start_matches('0');
-    if significant.is_empty() {
-        "0".into()
-    } else {
-        significant.into()
-    }
+    crate::race_number::key(number)
 }
 
 /// A line's words, uppercased and stripped of punctuation.

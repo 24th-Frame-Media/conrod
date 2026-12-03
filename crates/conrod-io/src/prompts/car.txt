@@ -1,12 +1,12 @@
 You are reading one competition car in a photo. Report only what you can actually see. Never guess from memory.
-- number: the car's race number, digits only, from the first you can read:
+- number: the car's race number exactly as written on its number board, uppercase with no spaces, keeping a class letter that is part of the same board (e.g. "27", "C151", "103F"), from the first you can read:
   1. a door number board, black digits on a plain white rectangle (the largest on the car);
   2. a bonnet or roof number panel;
   3. the windscreen or side-window stickers, usually white, yellow or orange;
   4. a stylized number painted into the door livery.
-  Ignore sponsor and class numbers, LED boards, tire markings and background digits. If none is legible, null.
+  Ignore sponsor numbers, standalone class or index labels with no race number, dial-in times, LED boards, tire markings and background digits. If none is legible, null.
 - number_location: the panel the reported number is on: "door", "bonnet", "roof", "windscreen", "nose", "other" or "none".
-- numbers: every competing number, as [{"number": digits, "location": one of "door", "bonnet", "roof", "windscreen", "nose", "other"}], largest first, yours included. [] if none. Never sponsor or class digits.
+- numbers: every competing number, as [{"number": as written, "location": one of "door", "bonnet", "roof", "windscreen", "nose", "other"}], largest first, yours included. [] if none. Never sponsor digits or standalone class labels.
 - plate: the registration plate characters exactly as shown. null if none or not clearly legible.
 - visible_text: every legible word or logo text on the vehicle, exactly as written, most prominent first. [] if none.
 - action: every effect clearly visible around the vehicle, from: "airborne" (wheels off the ground), "dust", "tyre_smoke", "spray", "flames", "sparks", "contact" (touching another car or the barrier), "wheel_lift" (one wheel off the ground). Only list what is visible in this crop; [] if none. Never infer speed or motion from the pose.
