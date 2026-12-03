@@ -73,7 +73,10 @@ impl NumberMap {
                 .find(|(n, _)| *n == number_field)
                 .map_or("", |c| c.1);
             let key = canonical(number);
-            if key.is_empty() {
+            // A number cell with no digit at all is text (a header repeat, a
+            // note), not a competitor: keep it out of the map. `key` itself
+            // returns the text as typed so comparisons still work elsewhere.
+            if key.is_empty() || crate::race_number::digits(&key).is_empty() {
                 continue;
             }
             let mut row: Vec<(String, String)> = Vec::new();

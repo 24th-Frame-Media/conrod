@@ -333,55 +333,61 @@ fn settings_hosts_and_anthropic_auth_match_fixture() {
 #[test]
 fn schema_is_stable() {
     let req = schema(true)["required"].as_array().unwrap().clone();
-    assert_eq!(req.len(), 11);
+    assert_eq!(req.len(), 12);
     assert!(req.iter().any(|v| v.as_str() == Some("is_competition")));
     assert!(req.iter().any(|v| v.as_str() == Some("plate")));
     assert!(req.iter().any(|v| v.as_str() == Some("action")));
+    assert!(req.iter().any(|v| v.as_str() == Some("description")));
     let without = schema(false)["required"].as_array().unwrap().clone();
-    assert_eq!(without.len(), 10);
+    assert_eq!(without.len(), 11);
     assert!(!without.iter().any(|v| v.as_str() == Some("plate")));
 }
 
 #[test]
-fn vehicle_prompt_matches_the_album_targets() {
+fn vehicle_prompt_is_the_v4_file_itself() {
     let mut settings = Settings::default();
     let hints = VlmHints::default();
     let baseline = vehicle_prompt(&settings, false, &hints);
-    // The shoot preset's sentence is deliberately absent: it costs the number.
-    assert!(!baseline.contains("Motorsport: capture vehicle identity"));
-    assert!(baseline.contains("never infer unseen details."));
-    assert!(baseline.contains("Reply with one JSON object only."));
+    // The built-in prompt is the trainer's file: no v3 tail, no dropped plate.
+    assert!(!baseline.contains("Context guides attention only"));
+    assert!(!baseline.contains("Reply with one JSON object only."));
     assert!(baseline.contains("- plate: the registration plate"));
     assert!(!baseline.contains("{CANDIDATES}"));
     assert!(
         baseline.len() < 4200,
-        "local prompt (v4 car text plus tail) should stay concise"
+        "local prompt (v4 car text) should stay concise"
     );
     settings.scan_profile = "motorsport-rally".into();
-    assert!(vehicle_prompt(&settings, false, &hints).len() < 4200);
+    assert_eq!(vehicle_prompt(&settings, false, &hints), baseline);
+    // Even an album that does not read numbers sends the file whole.
     settings.read_numbers = false;
-    let road = vehicle_prompt(&settings, false, &hints);
-    assert!(road.contains("Set number to null."));
+    assert_eq!(vehicle_prompt(&settings, false, &hints), baseline);
     settings.read_plates = false;
     let bike = vehicle_prompt(&settings, true, &hints);
     assert!(bike.contains("motorcycle and its rider"));
-    assert!(!bike.contains("- plate:"));
+    assert!(bike.contains("- plate: the registration plate"));
 }
 
 #[test]
-fn racing_hints_drop_the_plate_from_prompt_and_schema() {
+fn racing_hints_drop_the_plate_from_the_schema_but_not_the_prompt() {
     let settings = Settings {
         vlm_input_edge: 1024,
         ..Settings::default()
     };
     let racing = VlmHints {
         racing: true,
-        candidates: vec!["Ford Mustang S650".into(), "Toyota GR Supra".into()],
+        candidates: vec!["#17 Ford Mustang S650".into(), "Toyota GR Supra".into()],
         ..VlmHints::default()
     };
     let prompt = vehicle_prompt(&settings, false, &racing);
-    assert!(!prompt.contains("- plate:"));
-    assert!(prompt.contains("make/model must be one of: Ford Mustang S650, Toyota GR Supra."));
+    assert!(
+        prompt.contains("- plate:"),
+        "the v4 file always asks for the plate line"
+    );
+    assert!(prompt.contains(
+        "Known entries at this event (pick only if visually confirmed): \
+         #17 Ford Mustang S650; Toyota GR Supra."
+    ));
     assert!(!schema(false)["properties"]
         .as_object()
         .unwrap()

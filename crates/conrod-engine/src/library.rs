@@ -59,6 +59,7 @@ pub fn update_job_settings(d: &Desktop, a: &UpdateJobSettingsArgs) -> Result<Val
         // retire the transport fields, so this patch never resurrects them.
         conrod_core::settings::migrate_moments_services(&mut map);
 
+        let mut retire_accepted = false;
         for (k, v) in &a.patch {
             if k == "use_vlm" {
                 // The album's own vision choice: a boolean, or null to follow
@@ -76,7 +77,15 @@ pub fn update_job_settings(d: &Desktop, a: &UpdateJobSettingsArgs) -> Result<Val
             }
             if k == "scan_profile" {
                 if let Some(s) = v.as_str() {
-                    let preset = conrod_core::profile::ShootPreset::parse(s);
+                    // A type this build does not know (a newer version's preset,
+                    // or a hand-edited album) is kept exactly as sent. Rewriting
+                    // it to the fallback would destroy the album's real type the
+                    // first time any setting is saved. It behaves as Mixed until
+                    // this build learns the name.
+                    let Some(preset) = conrod_core::profile::ShootPreset::from_name(s) else {
+                        map.insert(k.clone(), Value::String(s.trim().to_string()));
+                        continue;
+                    };
                     // A new shoot type takes the photographer's defaults for
                     // that type; the album's own overrides stay as sent.
                     if map.get("scan_profile").and_then(Value::as_str) != Some(preset.name()) {
@@ -84,6 +93,13 @@ pub fn update_job_settings(d: &Desktop, a: &UpdateJobSettingsArgs) -> Result<Val
                         map.insert("user_defaults".into(), Value::Object(defaults.to_map()));
                     }
                     map.insert(k.clone(), Value::String(preset.name().into()));
+                    // A type the photographer picks by hand retires any accepted
+                    // suggestion: otherwise `resolved_vision_settings` would keep
+                    // reading the album with the old accepted preset. Done after
+                    // this loop, with the same database guard.
+                    if preset.name() != "auto" {
+                        retire_accepted = true;
+                    }
                     continue;
                 }
             }
@@ -107,6 +123,13 @@ pub fn update_job_settings(d: &Desktop, a: &UpdateJobSettingsArgs) -> Result<Val
             params![updated_json, a.job_id],
         )
         .map_err(err)?;
+        if retire_accepted {
+            db.execute(
+                "UPDATE jobs SET shoot_type_suggested=NULL, shoot_type_confidence=NULL, shoot_type_accepted=NULL WHERE id=?",
+                params![a.job_id],
+            )
+            .map_err(err)?;
+        }
         updated_json
     };
     let map: Map<String, Value> = serde_json::from_str(&updated_json).unwrap_or_default();

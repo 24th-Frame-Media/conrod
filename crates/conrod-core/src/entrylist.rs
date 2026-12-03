@@ -131,13 +131,23 @@ impl EntryList {
     /// The entry for a car number. Leading zeros do not matter, and a class
     /// letter painted with the number (`C151`) may be missing from the list
     /// (`151`) or the other way round; two different letters never match.
+    ///
+    /// An exact key match wins over a class-letter fallback: when the list
+    /// holds both `C151` and `151`, a frame reading `151` is the `151` entry,
+    /// not whichever row came first.
     pub fn get(&self, number: &str) -> Option<&Entry> {
-        if crate::race_number::key(number).is_empty() {
+        let key = crate::race_number::key(number);
+        if key.is_empty() {
             return None;
         }
         self.entries
             .iter()
-            .find(|e| crate::race_number::same(&e.number, number))
+            .find(|e| crate::race_number::key(&e.number) == key)
+            .or_else(|| {
+                self.entries
+                    .iter()
+                    .find(|e| crate::race_number::same(&e.number, number))
+            })
     }
 
     /// The one entry whose driver names appear in `evidence`, if the match is
@@ -200,11 +210,6 @@ impl EntryList {
             .collect();
         set.into_iter().map(str::to_string).collect()
     }
-}
-
-/// Digits with leading zeros dropped, or the text as typed when it holds none.
-fn number_key(number: &str) -> String {
-    crate::race_number::key(number)
 }
 
 /// A line's words, uppercased and stripped of punctuation.
@@ -368,6 +373,26 @@ mod tests {
         assert!(list.get("8").is_none());
         assert!(list.get("").is_none());
         assert!(list.get("a1").is_some());
+    }
+
+    #[test]
+    fn an_exact_number_beats_a_class_letter_match() {
+        let list = parse("number,team\nC151,Class Car\n151,Plain Car\n").unwrap();
+        assert_eq!(list.get("151").unwrap().team.as_deref(), Some("Plain Car"));
+        assert_eq!(list.get("0151").unwrap().team.as_deref(), Some("Plain Car"));
+        assert_eq!(list.get("C151").unwrap().team.as_deref(), Some("Class Car"));
+        // With only the class entry, a plain read still finds it.
+        let only = parse("number,team\nC151,Class Car\n").unwrap();
+        assert_eq!(only.get("151").unwrap().team.as_deref(), Some("Class Car"));
+    }
+
+    #[test]
+    fn all_zero_numbers_are_distinct_entries() {
+        let list = parse("number,team\n0,Zero\n00,Double zero\n").unwrap();
+        assert_eq!(list.get("0").unwrap().team.as_deref(), Some("Zero"));
+        assert_eq!(list.get("00").unwrap().team.as_deref(), Some("Double zero"));
+        // Kept as written: three zeros are not the same plate as two.
+        assert!(list.get("000").is_none());
     }
 
     #[test]

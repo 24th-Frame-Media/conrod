@@ -29,6 +29,15 @@ pub fn vocabulary(preset: ShootPreset) -> &'static [Moment] {
     crate::vocab_v4::vocabulary(preset)
 }
 
+/// The moments ranking accepts at this kind of shoot. A meet album holds both
+/// cars and bikes, so its frames are judged with either meet vocabulary; this
+/// is their union. Every other preset ranks on its own. Never use it to build a
+/// request: the judge is asked [`vocabulary`], the list and order it was
+/// trained on.
+pub fn ranking_vocabulary(preset: ShootPreset) -> &'static [Moment] {
+    crate::vocab_v4::ranking_vocabulary(preset)
+}
+
 /// Words the vision model used to tag vehicles before the vocabulary, kept
 /// readable: `VehicleAnalysis.action` still holds them.
 /// A motorcycle adds the rider's knee, elbow and foot.
@@ -112,13 +121,17 @@ pub struct Lift {
 }
 
 /// The strongest confident moment of the frame, or none. `vocab` carries the
-/// weights; a tag outside it (an old album, another preset) lifts nothing.
+/// weights; a tag it lacks falls back to a v3 alias so an already-judged frame
+/// keeps its lift, and any other tag lifts nothing.
 pub fn lift(verdict: &MomentVerdict, vocab: &[Moment], threshold: f64) -> Option<Lift> {
     verdict
         .confident(threshold)
         .into_iter()
         .filter_map(|r| {
-            let moment = vocab.iter().find(|v| v.key == r.tag)?;
+            let moment = vocab
+                .iter()
+                .find(|v| v.key == r.tag)
+                .or_else(|| crate::vocab_v4::legacy_moment(&r.tag))?;
             let amount = moment.weight * verdict.strength.unwrap_or(1.0).clamp(0.0, 1.0);
             Some(Lift {
                 tag: moment.key.to_string(),
@@ -143,10 +156,11 @@ pub fn counts_for_rank(rank_on: bool, passes_sharpness_gate: bool, culled: bool)
     rank_on && passes_sharpness_gate && !culled
 }
 
-/// The preset's moments when the album judges them, else none.
+/// The preset's moments when the album judges them, else none. What ranking
+/// sees: a meet album ranks on the union of both meet vocabularies.
 pub fn active(preset: ShootPreset, detect: bool) -> &'static [Moment] {
     if detect {
-        vocabulary(preset)
+        ranking_vocabulary(preset)
     } else {
         &[]
     }
@@ -257,6 +271,157 @@ mod tests {
             "bouquet_toss",
         ] {
             assert!(wedding.contains(&tag), "{tag}");
+        }
+    }
+
+    #[test]
+    fn a_meet_ranks_on_the_union_of_both_meet_vocabularies() {
+        let cars = vocabulary(ShootPreset::MotorsportMeet);
+        let bikes = vocabulary(ShootPreset::MotorsportBikeMeet);
+        let union = ranking_vocabulary(ShootPreset::MotorsportMeet);
+        assert_eq!(
+            ranking_vocabulary(ShootPreset::MotorsportBikeMeet),
+            union,
+            "both meets rank on the same union"
+        );
+        // Every key of both lists appears exactly once, and every entry is one
+        // of theirs, in the stated order: car entries first, then the bike-meet
+        // keys the car list does not already carry.
+        for moment in cars.iter().chain(bikes) {
+            let seen = union.iter().filter(|m| m.key == moment.key).count();
+            assert_eq!(seen, 1, "{} appears {seen} times", moment.key);
+        }
+        let car_keys: Vec<_> = cars.iter().map(|m| m.key).collect();
+        let mut want = car_keys.clone();
+        want.extend(
+            bikes
+                .iter()
+                .map(|m| m.key)
+                .filter(|key| !car_keys.contains(key)),
+        );
+        let got: Vec<_> = union.iter().map(|m| m.key).collect();
+        assert_eq!(got, want);
+        assert_eq!(union.len(), 11, "7 car-meet entries + 4 bike-only keys");
+        // A shared key keeps the car-meet entry, which is the same in both.
+        assert_eq!(&union[..cars.len()], cars, "car entries come first, whole");
+    }
+
+    #[test]
+    fn the_car_meet_vocabulary_keeps_its_trained_json_order() {
+        let keys: Vec<_> = vocabulary(ShootPreset::MotorsportMeet)
+            .iter()
+            .map(|m| m.key)
+            .collect();
+        assert_eq!(
+            keys,
+            [
+                "owner_with_car",
+                "badge_detail",
+                "engine_bay",
+                "interior",
+                "wheel_detail",
+                "night_headlights",
+                "driver_wave",
+            ],
+            "the request asks the car-meet questions in the generated order"
+        );
+        // The ranking union starts with that slice unchanged.
+        assert_eq!(
+            &ranking_vocabulary(ShootPreset::MotorsportMeet)[..keys.len()],
+            vocabulary(ShootPreset::MotorsportMeet)
+        );
+        // And the bike entry the frame was judged with is not in the request.
+        assert!(!keys.contains(&"bike_detail"));
+    }
+
+    #[test]
+    fn a_bike_detail_lifts_a_frame_in_a_car_meet() {
+        let lanes = crate::profile::Lanes::defaults(ShootPreset::MotorsportMeet);
+        let v = verdict(&[("bike_detail", 0.95)], Some(1.0));
+        let l = lift(&v, lanes.moments(), lanes.moments_threshold)
+            .expect("a bike tag stored in a car-meet album still lifts");
+        assert_eq!(l.tag, "bike_detail");
+        assert!(l.amount > 0.0);
+    }
+
+    #[test]
+    fn stored_v3_tags_still_lift_where_v4_moved_them() {
+        // A mixed album no longer asks `golden_hour`, but an old verdict on it
+        // still carries the tag: it lifts with its v3 label and weight.
+        let mix = crate::profile::Lanes::defaults(ShootPreset::Mix);
+        assert!(!mix.moments().iter().any(|m| m.key == "golden_hour"));
+        let v = verdict(&[("golden_hour", 0.95)], Some(1.0));
+        let l = lift(&v, mix.moments(), mix.moments_threshold)
+            .expect("a v3 tag stored in a mixed album still lifts");
+        assert_eq!(l.tag, "golden_hour");
+        assert_eq!(l.label, "Golden hour");
+        assert!((l.amount - 0.6).abs() < 1e-9);
+
+        // The same fallback covers the other two tags v4 moved.
+        let portrait = crate::profile::Lanes::defaults(ShootPreset::Portrait);
+        let l = lift(
+            &verdict(&[("everyone_looking", 0.95)], Some(1.0)),
+            portrait.moments(),
+            portrait.moments_threshold,
+        )
+        .expect("a v3 group tag stored in a portrait album still lifts");
+        assert_eq!(l.label, "Everyone looking");
+        assert!((l.amount - 0.8).abs() < 1e-9);
+        let l = lift(
+            &verdict(&[("dramatic_light", 0.95)], Some(1.0)),
+            mix.moments(),
+            mix.moments_threshold,
+        )
+        .expect("dramatic light still lifts");
+        assert!((l.amount - 0.7).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_vocabulary_tag_beats_the_legacy_alias() {
+        // A vocab entry for the same key wins, even with another label/weight:
+        // the alias is only a fallback for tags the vocabulary lacks.
+        let custom = [Moment {
+            key: "golden_hour",
+            label: "Custom light",
+            ask: "Custom?",
+            weight: 0.1,
+        }];
+        let l = lift(
+            &verdict(&[("golden_hour", 0.95)], Some(1.0)),
+            &custom,
+            0.85,
+        )
+        .expect("the vocabulary entry lifts");
+        assert_eq!(l.label, "Custom light");
+        assert!((l.amount - 0.1).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_legacy_alias_stays_out_of_the_request_vocabulary() {
+        // The v4 lists the judge is asked are unchanged by the alias.
+        let mix: Vec<_> = vocabulary(ShootPreset::Mix).iter().map(|m| m.key).collect();
+        assert_eq!(
+            mix,
+            [
+                "airborne",
+                "tyre_smoke",
+                "flames",
+                "laughter",
+                "celebration",
+                "crowd_reaction",
+            ]
+        );
+        let portrait: Vec<_> = vocabulary(ShootPreset::Portrait)
+            .iter()
+            .map(|m| m.key)
+            .collect();
+        assert_eq!(
+            portrait,
+            ["genuine_smile", "laughter", "eye_contact", "candid"]
+        );
+        for key in ["golden_hour", "dramatic_light", "everyone_looking"] {
+            assert!(!mix.contains(&key) && !portrait.contains(&key), "{key}");
+            assert!(crate::vocab_v4::legacy_moment(key).is_some(), "{key}");
         }
     }
 

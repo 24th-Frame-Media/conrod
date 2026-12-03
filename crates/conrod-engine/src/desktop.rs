@@ -3952,15 +3952,16 @@ mod tests {
                     "done": true,
                     "default_preset": "motorsport-track",
                     "blur": "strict",
-                    "presets": {"motorsport-track": {"faces": true}, "nonsense": {"faces": true}},
+                    "presets": {"motorsport-track": {"faces": true}, "nonsense": {"animals": true}},
                     "junk": 1,
                 }, "user_defaults": {"faces": true}}),
             )
             .unwrap();
-        // Unknown keys are dropped; the global file never carries an album's copy.
+        // Unknown keys are dropped. An unknown shoot type is kept for the build
+        // that wrote it; the global file never carries an album's copy.
         assert_eq!(
             saved["user_profile"]["presets"],
-            json!({"motorsport-track": {"faces": true}})
+            json!({"motorsport-track": {"faces": true}, "nonsense": {"animals": true}})
         );
         assert!(saved["user_profile"].get("junk").is_none());
         assert_eq!(saved["user_defaults"], json!({}));
@@ -3982,6 +3983,10 @@ mod tests {
         );
         // The photographer's default for the type: faces on at a track day.
         assert!(effective.lanes().faces && effective.lanes().people_judged);
+        // The unknown type is not the album's type: its switches stay on disk
+        // and are never copied into the album.
+        assert!(effective.user_defaults.get("animals").is_none());
+        assert!(!effective.lanes().animals);
         // The profile's blur level applies where the sheet chose none.
         assert_eq!(effective.effective_blur(), "strict");
 

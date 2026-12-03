@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Generate `crates/conrod-core/src/vocab_v4.rs` from the v4 moment vocabulary.
 
-Input: `data/v4_moment_vocab.json` in the conrod-models repo (pass --vocab, or CONROD_VOCAB).
-Output: one `&[Moment]` slice per preset, entries in the JSON's order, and `vocabulary(preset)`.
+Input: `data/v4_moment_vocab.json` in the conrod-models repo, passed with `--vocab`.
+Output: one `&[Moment]` slice per preset, entries in the JSON's order, `vocabulary(preset)`,
+and `ranking_vocabulary(preset)` (a meet's union of the car and bike meet lists).
 
-The file is generated, never edited by hand. If two presets disagree about a moment's label, ask
-or weight, the generator stops: shared keys must mean the same thing everywhere.
+The file is generated, never edited by hand. A key may be asked differently per preset (bike road
+and bike meet both carry `pit_or_grid`), so entries are written out in full and those clashes are
+counted. Inside a ranking union a duplicate key must agree, or the generator stops.
 """
 from __future__ import annotations
 
@@ -16,6 +18,24 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "crates" / "conrod-core" / "src" / "vocab_v4.rs"
 DEFAULT_VOCAB = Path("/mnt/nvme-1tb/code/src/photo/conrod-models/data/v4_moment_vocab.json")
+
+# A meet album holds both cars and bikes, so ranking must accept the tags of
+# either vocabulary: a frame is asked the routed preset's questions, but every
+# frame is ranked against the album. The union below is written car-first.
+RANKING_UNIONS = [
+    ("motorsport-meet", "motorsport-bike-meet"),
+]
+
+# v3 stored `golden_hour`, `dramatic_light` and `everyone_looking` on frames at
+# shoot types v4 no longer asks them at. A judged old frame still carries the
+# tag, so ranking must read it: each legacy key points at the preset whose v4
+# entry has the same label and weight v3 gave it. The request prompts never use
+# this table, and a key the ranking vocabulary carries always wins.
+LEGACY_ALIASES = [
+    ("golden_hour", "landscape"),
+    ("dramatic_light", "landscape"),
+    ("everyone_looking", "portrait-group"),
+]
 
 VARIANTS = {
     "motorsport": "Motorsport",
@@ -66,6 +86,17 @@ def rust_str(text: str) -> str:
     return f'"{escaped}"'
 
 
+def moment_lines(moment: dict) -> list[str]:
+    return [
+        "    Moment {",
+        f"        key: {rust_str(moment['key'])},",
+        f"        label: {rust_str(moment['label'])},",
+        f"        ask: {rust_str(moment['ask'])},",
+        f"        weight: {float(moment['weight'])!r},",
+        "    },",
+    ]
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--vocab", type=Path, default=DEFAULT_VOCAB)
@@ -111,14 +142,63 @@ def main() -> int:
         const = f"MOMENTS_{variant.upper()}"
         lines.append(f"const {const}: &[Moment] = &[")
         for moment in preset["vocabulary"]:
-            lines.append("    Moment {")
-            lines.append(f"        key: {rust_str(moment['key'])},")
-            lines.append(f"        label: {rust_str(moment['label'])},")
-            lines.append(f"        ask: {rust_str(moment['ask'])},")
-            lines.append(f"        weight: {float(moment['weight'])!r},")
-            lines.append("    },")
+            lines += moment_lines(moment)
         lines.append("];")
         lines.append("")
+
+    # The union is deduplicated by key: keys shared by both meet vocabularies keep
+    # the car entry, and order stays car entries first. A duplicate that is not
+    # identical must stop the build rather than silently change a weight.
+    by_name = {preset["name"]: preset["vocabulary"] for preset in presets}
+    union_arms = []
+    for car_preset, bike_preset in RANKING_UNIONS:
+        union: list[dict] = []
+        union_seen: set[str] = set()
+        for name in (car_preset, bike_preset):
+            for moment in by_name[name]:
+                if moment["key"] in union_seen:
+                    previous = next(m for m in union if m["key"] == moment["key"])
+                    if (previous["label"], previous["ask"], float(previous["weight"])) != (
+                        moment["label"],
+                        moment["ask"],
+                        float(moment["weight"]),
+                    ):
+                        raise SystemExit(
+                            f"moment {moment['key']!r} differs between {car_preset} and {name}; "
+                            "the ranking union cannot pick one silently"
+                        )
+                    continue
+                union_seen.add(moment["key"])
+                union.append(moment)
+        const = f"MOMENTS_{VARIANTS[car_preset].upper()}_RANKING"
+        union_arms.append((car_preset, bike_preset, const))
+        lines.append("/// Ranking vocabulary of a meet album: both meet vocabularies, deduplicated")
+        lines.append(f"/// by key, {car_preset} entries first.")
+        lines.append(f"const {const}: &[Moment] = &[")
+        for moment in union:
+            lines += moment_lines(moment)
+        lines.append("];")
+        lines.append("")
+
+    # Legacy v3 tags, each taken from the v4 preset that still asks it. They are
+    # ranking-only: the generated request vocabulary above is untouched.
+    aliases = []
+    for key, preset_name in LEGACY_ALIASES:
+        matches = [moment for moment in by_name[preset_name] if moment["key"] == key]
+        if len(matches) != 1:
+            raise SystemExit(
+                f"legacy alias {key!r} is asked {len(matches)} times in {preset_name!r}; "
+                "ranking needs exactly one label and weight"
+            )
+        aliases.append(matches[0])
+    lines.append("/// Tags v3 stored on already-judged frames at shoot types v4 only asks")
+    lines.append("/// them at now. Ranking reads them; the request vocabulary above never does.")
+    lines.append("/// A tag the ranking vocabulary carries always wins over its alias.")
+    lines.append("const MOMENTS_LEGACY: &[Moment] = &[")
+    for moment in aliases:
+        lines += moment_lines(moment)
+    lines.append("];")
+    lines.append("")
 
     lines += [
         "/// The moments worth judging at this kind of shoot. Empty: nothing to judge.",
@@ -133,6 +213,28 @@ def main() -> int:
         "        // An album whose type is not chosen yet behaves like Mixed.",
         "        Auto => MOMENTS_MIX,",
         "    }",
+        "}",
+        "",
+        "/// The moments ranking sees at this kind of shoot: a meet album holds both",
+        "/// cars and bikes, so it takes the union of the two meet vocabularies; every",
+        "/// other preset ranks on its own. The request itself still asks the routed",
+        "/// preset's [`vocabulary`], the list and order the decider was trained on.",
+        "pub fn ranking_vocabulary(preset: ShootPreset) -> &'static [Moment] {",
+        "    use ShootPreset::*;",
+        "    match preset {",
+    ]
+    for car_preset, bike_preset, const in union_arms:
+        arms = f"{VARIANTS[car_preset]} | {VARIANTS[bike_preset]}"
+        lines.append(f"        {arms} => {const},")
+    lines += [
+        "        _ => vocabulary(preset),",
+        "    }",
+        "}",
+        "",
+        "/// A v3 tag that still lifts an already-judged frame when the ranking",
+        "/// vocabulary does not carry it. Never consulted for a request.",
+        "pub fn legacy_moment(key: &str) -> Option<&'static Moment> {",
+        "    MOMENTS_LEGACY.iter().find(|moment| moment.key == key)",
         "}",
         "",
     ]

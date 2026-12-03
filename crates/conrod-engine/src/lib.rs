@@ -415,8 +415,15 @@ pub(crate) fn framing_policy(preset: ShootPreset) -> Option<vis_framing::Framing
     use ShootPreset::*;
     match preset {
         Motorsport | MotorsportBurnouts | MotorsportTrack | MotorsportRally | MotorsportMeet
-        | SportField | SportCourt | SportRodeo | SportEquestrian | SportCycling | SportAction
-        | WildlifeBirds | Aviation | AutoDealer => Some(vis_framing::FramingPolicy::sport()),
+        | MotorsportDrift | MotorsportDrag | MotorsportBikeRoad | MotorsportBikeDirt
+        | MotorsportBikeStunt | MotorsportBikeMeet | SportField | SportCourt | SportRodeo
+        | SportEquestrian | SportCycling | SportAction | WildlifeBirds | WildlifeMammals
+        | Aviation | AutoDealer | HeavyVehicle => Some(vis_framing::FramingPolicy::sport()),
+        // People in the street: the portrait framing (head room, no lead room)
+        // reads better than the sport one.
+        Street => Some(vis_framing::FramingPolicy::portrait()),
+        // Trains and ships are scenes; framing ranking stays off. Rail and
+        // maritime get their own models later, and their framing with them.
         Portrait | PortraitGroup | PortraitCouple | PortraitPets | Wedding | Event | EventShows
         | EventParties => Some(vis_framing::FramingPolicy::portrait()),
         _ => None,
@@ -2367,8 +2374,12 @@ mod tests {
         assert!(!o.classes.contains(&detect::PERSON));
         let o = detect_options(&album("wildlife-birds", r#"{"animals":false}"#));
         assert!(o.classes.is_empty());
-        // Aircraft and bicycles name their own classes, never cars.
-        assert_eq!(detect_options(&album("aviation", "{}")).classes, vec![4]);
+        // Aircraft and bicycles name their own classes, never cars. Aviation
+        // also looks for the crew the cockpit-pilot moment asks about.
+        assert_eq!(
+            detect_options(&album("aviation", "{}")).classes,
+            vec![4, detect::PERSON]
+        );
         assert_eq!(detect_options(&album("sport-cycling", "{}")).classes[0], 1);
         assert!(!detect_options(&album("sport-cycling", "{}"))
             .classes

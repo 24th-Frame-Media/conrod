@@ -40,7 +40,8 @@ fn main() {
     } else {
         vlm::CAR_PROMPT
     };
-    let schema = vlm::schema_for(true, bike);
+    let shape = vlm::ReplyShape::for_read(bike, vlm::SubjectKind::Road);
+    let schema = vlm::schema_for(true, shape);
     println!("vram used before: {} MiB", used_mib());
     for (n, path) in args[1..].iter().enumerate() {
         let b64 = Command::new("base64").args(["-w0", path]).output().unwrap().stdout;

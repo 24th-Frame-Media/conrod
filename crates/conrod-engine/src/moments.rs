@@ -573,8 +573,14 @@ pub(crate) fn run_type_round(
     if lanes.preset == ShootPreset::Auto {
         return auto_type_round(d, job, stop, task, cfg, judge, progress);
     }
-    let vocab = lanes.moments();
-    if vocab.is_empty() {
+    if !lanes.moments_detect {
+        return Ok(None);
+    }
+    // A request asks one preset's own list and order, never the ranking union a
+    // meet album ranks on. Which preset is the frame's: a meet routes it per
+    // frame just as the frame round does, so a sampled bike gets bike questions.
+    let album_vocab = conrod_core::moments::vocabulary(lanes.preset);
+    if album_vocab.is_empty() {
         return Ok(None);
     }
     let control = d.stage_control(job);
@@ -617,7 +623,6 @@ pub(crate) fn run_type_round(
     if let Some(feed) = &feed {
         feed.begin_phase(MOMENTS_PHASE, total);
     }
-    let context = lanes.preset.prompt_context();
     let mut done = 0usize;
     for members in &sampled {
         for frame in members {
@@ -631,6 +636,16 @@ pub(crate) fn run_type_round(
                 break;
             }
             let id = frame["id"].as_i64().unwrap_or_default();
+            // A meet album holds cars and bikes, so the questions are the ones for
+            // the vehicle in this frame; every other preset is its own answer.
+            let kind = vehicle_kind(frame["crop_cls"].as_str().unwrap_or_default());
+            let resolved = lanes.preset.resolve(kind);
+            let context = resolved.prompt_context();
+            let vocab = conrod_core::moments::vocabulary(resolved);
+            if vocab.is_empty() {
+                done += 1;
+                continue;
+            }
             let Ok(image) = picture(
                 frame["preview_path"].as_str(),
                 frame["path"].as_str().unwrap_or_default(),
@@ -1687,6 +1702,79 @@ mod tests {
             [lib.job],
         );
         assert_eq!(judged, 4, "every sampled frame now carries its verdict");
+    }
+
+    #[test]
+    fn the_type_round_asks_a_meets_frames_with_the_vocabulary_for_their_vehicle() {
+        use crate::testkit::Lib;
+        use conrod_core::profile::{Lanes, Overrides, ShootPreset};
+        use std::sync::Mutex;
+
+        /// Records each request's context and question keys, in the order asked.
+        struct Recorder(Mutex<Vec<(String, Vec<&'static str>)>>);
+        impl MomentJudge for Recorder {
+            fn name(&self) -> &'static str {
+                "fake"
+            }
+            fn judge(
+                &self,
+                context: &str,
+                vocab: &[Moment],
+                _image: &str,
+            ) -> std::result::Result<MomentVerdict, String> {
+                let keys = vocab.iter().map(|m| m.key).collect();
+                lock(&self.0).push((context.to_string(), keys));
+                Ok(MomentVerdict::default())
+            }
+        }
+
+        let lib = Lib::new("type-round-meet-route");
+        let shot = preview(&lib, "frame.jpg");
+        // One car and one motorcycle, each in its own burst so both are sampled.
+        let car = lib.frame("car.jpg", Some(11));
+        let bike = lib.frame("bike.jpg", Some(12));
+        for id in [car, bike] {
+            lib.sql(
+                "UPDATE images SET preview_path=? WHERE id=?",
+                rusqlite::params![shot, id],
+            );
+        }
+        let car_box = lib.detection(car, "vehicle", 0.9);
+        let bike_box = lib.detection(bike, "motorcycle", 0.9);
+        for id in [car_box, bike_box] {
+            lib.sql(
+                "UPDATE detections SET crop_path='Z:\\crop.jpg' WHERE id=?",
+                [id],
+            );
+        }
+        let lanes = Lanes::resolve(ShootPreset::MotorsportMeet, false, &Overrides::default());
+        let task = lib.d().hub.start("Judging moments", 0);
+        let judge = Recorder(Mutex::new(Vec::new()));
+        run_type_round(
+            lib.d(),
+            lib.job,
+            &AtomicBool::new(false),
+            &task,
+            &Settings::default(),
+            &lanes,
+            &judge,
+            None,
+        )
+        .unwrap();
+
+        let asked = lock(&judge.0);
+        assert_eq!(asked.len(), 2, "one request per sampled frame");
+        let (car_context, car_keys) = &asked[0];
+        let (bike_context, bike_keys) = &asked[1];
+        assert_eq!(*car_context, ShootPreset::MotorsportMeet.prompt_context());
+        assert!(car_keys.contains(&"engine_bay"), "{car_keys:?}");
+        assert!(!car_keys.contains(&"bike_detail"), "{car_keys:?}");
+        assert_eq!(
+            *bike_context,
+            ShootPreset::MotorsportBikeMeet.prompt_context()
+        );
+        assert!(bike_keys.contains(&"bike_detail"), "{bike_keys:?}");
+        assert!(!bike_keys.contains(&"engine_bay"), "{bike_keys:?}");
     }
 
     #[test]

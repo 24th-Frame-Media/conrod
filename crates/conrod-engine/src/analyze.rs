@@ -662,11 +662,12 @@ fn trusted_vlm_number(
     }
     let listed = |n: &str| list.is_some_and(|l| l.get(n).is_some());
     let claim = choose_race_number(&candidates, listed, seen)?;
+    let claim_digits = conrod_core::race_number::digits(&claim);
     if let Some(p) = plate {
         let p_digits: String = p.chars().filter(|c| c.is_ascii_digit()).collect();
         if !p_digits.is_empty()
-            && (p_digits == claim
-                || p_digits.trim_start_matches('0') == claim.trim_start_matches('0'))
+            && (p_digits == claim_digits
+                || p_digits.trim_start_matches('0') == claim_digits.trim_start_matches('0'))
         {
             return None;
         }
@@ -674,8 +675,10 @@ fn trusted_vlm_number(
     if list.is_some_and(|l| l.get(&claim).is_some()) {
         return Some(claim);
     }
+    // A class letter is not a digit: `C47` is a two-digit number, and OCR
+    // disagreement should not veto it as if it were three digits long.
     if !tokens.is_empty()
-        && claim.len() >= 3
+        && claim_digits.len() >= 3
         && roundels.is_empty()
         && ocr_number.number.as_deref() != Some(&claim)
     {
@@ -1127,6 +1130,32 @@ mod tests {
         // Rejected uncorroborated 3-digit number when OCR tokens are present
         let tok = vec![token("FORD", 0.9)];
         assert_eq!(trusted(&racer, &[], &none, None, &tok, None), None);
+    }
+
+    #[test]
+    fn a_two_digit_class_number_is_judged_by_its_digits_not_its_characters() {
+        // `C47` is two digits behind a class letter, so OCR disagreement does
+        // not veto it the way it vetoes an uncorroborated three-digit number.
+        let racer = VehicleDescription {
+            race_number: Some("C47".into()),
+            is_competition: true,
+            ..VehicleDescription::default()
+        };
+        let none = OcrReading::default();
+        let tok = vec![token("FORD", 0.9)];
+        assert_eq!(
+            trusted(&racer, &[], &none, None, &tok, None).as_deref(),
+            Some("C47")
+        );
+        // The plate check compares digit runs: AB47 still vetoes C47.
+        assert_eq!(trusted(&racer, &[], &none, Some("AB47"), &[], None), None);
+        // A plain three-digit number keeps the veto.
+        let plain = VehicleDescription {
+            race_number: Some("147".into()),
+            is_competition: true,
+            ..VehicleDescription::default()
+        };
+        assert_eq!(trusted(&plain, &[], &none, None, &tok, None), None);
     }
 
     #[test]

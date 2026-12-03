@@ -7,6 +7,7 @@
 use crate::analyze::{analyze, Analysed, Context, Readers};
 use conrod_core::entrylist;
 use conrod_core::models;
+use conrod_core::profile::ShootPreset;
 use conrod_core::registry::KnownVehicle;
 use conrod_core::settings::Settings;
 use conrod_io::settings::Settings as IoSettings;
@@ -30,13 +31,23 @@ const ENTRY_LIST: &str = concat!(
 
 fn settings_for(group: &str) -> Settings {
     let mut s = Settings::default();
-    if group == "carmeet" {
-        s.scan_profile = "motorsport-meet".into();
-    } else {
-        s.scan_profile = "motorsport".into();
-        s.entry_list = ENTRY_LIST.into();
+    match group {
+        "carmeet" => s.scan_profile = "motorsport-meet".into(),
+        // A heavy-vehicle album resolves its trucks and buses with the heavy
+        // prompt, exactly as the app's own profile does.
+        "heavy" | "heavy-vehicle" => s.scan_profile = "heavy-vehicle".into(),
+        _ => {
+            s.scan_profile = "motorsport".into();
+            s.entry_list = ENTRY_LIST.into();
+        }
     }
     s
+}
+
+/// The crop's detector class: `car` when the manifest predates the field, so
+/// the eval keeps reading the old crops the way the app would.
+fn crop_class(c: &Value) -> &str {
+    c["class"].as_str().unwrap_or("car")
 }
 
 fn plate_options(s: &Settings) -> plates::PlateOptions {
@@ -71,21 +82,35 @@ fn decode(path: &str) -> Result<Rgb, String> {
 const DEBUG_IDS: [&str; 4] = ["001", "017", "022", "053"];
 
 /// The exact request the app sends for this crop, rebuilt without a call so
-/// the eval can show what differs from `scripts/vlm_bench.py`.
-fn debug_request(s: &Settings, crop: &Rgb, racing: bool) -> Value {
+/// the eval can show what differs from `scripts/vlm_bench.py`. The subject and
+/// context are resolved from the album preset and the crop's class exactly as
+/// `analyze::read_vision` resolves them.
+fn debug_request(
+    s: &Settings,
+    crop: &Rgb,
+    racing: bool,
+    class: &str,
+    context: Option<&str>,
+) -> Value {
     let io = IoSettings::from_core(s);
     let candidates = entrylist::load(&PathBuf::from(ENTRY_LIST))
         .map(|l| l.candidates())
         .unwrap_or_default();
+    let subject = vlm::SubjectKind::for_class(class, ShootPreset::parse(&s.scan_profile));
+    let is_bike = class == "motorcycle";
     let hints = vlm::VlmHints {
         racing,
         candidates,
-        ..vlm::VlmHints::default()
+        subject,
+        context: context.map(str::to_owned),
     };
-    let prompt = vlm::vehicle_prompt(&io, false, &hints);
-    let schema = vlm::schema(s.read_plates && !racing);
+    let prompt = vlm::vehicle_prompt(&io, is_bike, &hints);
+    let shape = vlm::ReplyShape::for_read(is_bike, subject);
+    let schema = vlm::schema_for(s.read_plates && !racing, shape);
     let image = vlm::encode_for_model(crop, s.vlm_input_edge as u32);
     json!({
+        "subject": format!("{subject:?}"),
+        "context": context,
         "prompt": prompt,
         "schema": schema,
         "image": {
@@ -182,6 +207,8 @@ fn vlm_production_eval() {
     for c in &crops {
         let id = c["id"].as_str().unwrap_or_default().to_string();
         let group = c["group"].as_str().unwrap_or("motorsport").to_string();
+        let class = crop_class(c).to_string();
+        let is_bike = class == "motorcycle";
         let path = c["crop"].as_str().unwrap_or_default().to_string();
         let s = settings_for(&group);
         let t0 = Instant::now();
@@ -197,10 +224,10 @@ fn vlm_production_eval() {
                 seen_numbers: &empty,
                 prompt_context: None,
             };
-            let done = analyze(&crop, None, "car", false, &ctx, &mut readers)?;
+            let done = analyze(&crop, None, &class, is_bike, &ctx, &mut readers)?;
             let elapsed = t0.elapsed().as_secs_f64();
             let debug = if DEBUG_IDS.contains(&id.as_str()) {
-                debug_request(&s, &crop, group == "motorsport")
+                debug_request(&s, &crop, group == "motorsport", &class, None)
             } else {
                 Value::Null
             };
@@ -244,4 +271,57 @@ fn vlm_production_eval() {
         out.flush().expect("flush");
     }
     println!("wrote {}", out_path.display());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn crop() -> Rgb {
+        Rgb::new(2, 2, vec![0; 12])
+    }
+
+    #[test]
+    fn a_truck_in_the_heavy_preset_builds_the_heavy_request() {
+        let s = Settings {
+            scan_profile: "heavy-vehicle".into(),
+            vlm_provider: "anthropic".into(),
+            ..Settings::default()
+        };
+        let req = debug_request(&s, &crop(), false, "truck", Some("capture fleet identity"));
+        assert_eq!(req["subject"], json!("HeavyVehicle"));
+        let prompt = req["prompt"].as_str().unwrap();
+        assert!(prompt.contains("heavy working vehicle"), "{prompt}");
+        assert!(
+            prompt.contains("Shoot guidance: capture fleet identity"),
+            "{prompt}"
+        );
+        let props = req["schema"]["properties"].as_object().unwrap();
+        assert!(props.contains_key("operator"));
+        assert!(props.contains_key("vehicle_type"));
+        assert!(!props.contains_key("is_competition"));
+        let locations: Vec<&str> = props["number_location"]["enum"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        assert!(locations.contains(&"rear"), "{locations:?}");
+        assert!(!locations.contains(&"door"), "{locations:?}");
+    }
+
+    #[test]
+    fn the_same_truck_outside_the_heavy_preset_stays_a_car() {
+        let req = debug_request(&Settings::default(), &crop(), false, "truck", None);
+        assert_eq!(req["subject"], json!("Road"));
+        assert!(req["prompt"]
+            .as_str()
+            .unwrap()
+            .contains("You are reading one car in a photo."));
+        assert!(req["schema"]["properties"]
+            .as_object()
+            .unwrap()
+            .get("vehicle_type")
+            .is_none());
+    }
 }

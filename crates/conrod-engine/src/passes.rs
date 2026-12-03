@@ -133,6 +133,8 @@ fn moment_signal(stored: Option<&str>, lanes: &conrod_core::profile::Lanes) -> (
         return (0, false);
     };
     let verdict = conrod_core::moments::MomentVerdict::from_json(text);
+    // `lanes.moments()` is the album's ranking vocabulary: a meet's union of the
+    // car and bike lists, so either vehicle's tag can lift a frame here.
     let lift = conrod_core::moments::lift(&verdict, lanes.moments(), lanes.moments_threshold);
     (
         lift.map_or(0, |l| conrod_core::moments::bucket(l.amount)),

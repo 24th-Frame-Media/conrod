@@ -9,7 +9,9 @@
 //! for the type, the type's policy (see `Lanes::resolve_with`).
 //!
 //! Stored as a JSON object and read tolerantly, like every other setting:
-//! unknown keys, unknown shoot types and non-boolean switches are dropped.
+//! unknown keys and non-boolean switches are dropped. A shoot type this build
+//! does not know is not dropped: it is kept verbatim, so a settings file
+//! written by a newer build survives an older build's load and save.
 //!
 //! ```json
 //! {
@@ -45,6 +47,14 @@ pub struct UserProfile {
     pub all: Overrides,
     /// Switches for one shoot type; they win over `all`.
     pub presets: BTreeMap<&'static str, Overrides>,
+    /// Shoot type names stored by a newer build that this build does not know.
+    /// They ride along verbatim, after the known ones in `shoots`.
+    pub unknown_shoots: Vec<String>,
+    /// `default_preset` as stored, when it names a type this build does not know.
+    pub unknown_default_preset: Option<String>,
+    /// Per-type switches for unknown shoot types, kept exactly as stored (not
+    /// validated) so another build's settings are not lost on a save here.
+    pub unknown_presets: BTreeMap<String, Value>,
 }
 
 fn preset_of(name: &str) -> Option<ShootPreset> {
@@ -61,33 +71,60 @@ fn switches(value: Option<&Value>) -> Overrides {
 }
 
 impl UserProfile {
-    /// Read the stored object, dropping anything that is not understood.
+    /// Read the stored object, dropping anything that is not understood but
+    /// keeping shoot types this build does not know for the build that wrote
+    /// them.
     pub fn from_map(map: &Map<String, Value>) -> UserProfile {
         let mut shoots = Vec::new();
+        let mut unknown_shoots: Vec<String> = Vec::new();
         if let Some(Value::Array(list)) = map.get("shoots") {
-            for preset in list.iter().filter_map(|v| preset_of(v.as_str()?)) {
-                if !shoots.contains(&preset) {
-                    shoots.push(preset);
+            for name in list.iter().filter_map(Value::as_str) {
+                match preset_of(name) {
+                    Some(preset) => {
+                        if !shoots.contains(&preset) {
+                            shoots.push(preset);
+                        }
+                    }
+                    // Unknown: not this build's to normalise. Keep the name as
+                    // written, without its duplicates or empty entries.
+                    None if !name.is_empty() && !unknown_shoots.iter().any(|kept| kept == name) => {
+                        unknown_shoots.push(name.to_string());
+                    }
+                    None => {}
                 }
             }
         }
         let mut presets = BTreeMap::new();
+        let mut unknown_presets = BTreeMap::new();
         if let Some(Value::Object(by_type)) = map.get("presets") {
             for (name, value) in by_type {
-                if let Some(preset) = preset_of(name) {
-                    let set = switches(Some(value));
-                    if !set.is_empty() {
-                        presets.insert(preset.name(), set);
+                match preset_of(name) {
+                    Some(preset) => {
+                        let set = switches(Some(value));
+                        if !set.is_empty() {
+                            presets.insert(preset.name(), set);
+                        }
+                    }
+                    None => {
+                        unknown_presets.insert(name.clone(), value.clone());
                     }
                 }
             }
         }
+        let (default_preset, unknown_default_preset) = match map
+            .get("default_preset")
+            .and_then(Value::as_str)
+        {
+            Some(name) => match preset_of(name) {
+                Some(preset) => (Some(preset), None),
+                None if !name.is_empty() => (None, Some(name.to_string())),
+                None => (None, None),
+            },
+            None => (None, None),
+        };
         UserProfile {
             done: map.get("done").and_then(Value::as_bool).unwrap_or(false),
-            default_preset: map
-                .get("default_preset")
-                .and_then(Value::as_str)
-                .and_then(preset_of),
+            default_preset,
             shoots,
             blur: map
                 .get("blur")
@@ -95,6 +132,9 @@ impl UserProfile {
                 .and_then(|w| BLUR_WORDS.into_iter().find(|b| *b == w.trim())),
             all: switches(map.get("all")),
             presets,
+            unknown_shoots,
+            unknown_default_preset,
+            unknown_presets,
         }
     }
 
@@ -107,16 +147,17 @@ impl UserProfile {
         }
         if let Some(preset) = self.default_preset {
             out.insert("default_preset".into(), preset.name().into());
+        } else if let Some(name) = &self.unknown_default_preset {
+            out.insert("default_preset".into(), name.as_str().into());
         }
-        if !self.shoots.is_empty() {
-            out.insert(
-                "shoots".into(),
-                self.shoots
-                    .iter()
-                    .map(|p| p.name())
-                    .collect::<Vec<_>>()
-                    .into(),
-            );
+        if !self.shoots.is_empty() || !self.unknown_shoots.is_empty() {
+            let names = self
+                .shoots
+                .iter()
+                .map(|p| p.name().to_string())
+                .chain(self.unknown_shoots.iter().cloned())
+                .collect::<Vec<_>>();
+            out.insert("shoots".into(), names.into());
         }
         if let Some(blur) = self.blur {
             out.insert("blur".into(), blur.into());
@@ -124,18 +165,22 @@ impl UserProfile {
         if !self.all.is_empty() {
             out.insert("all".into(), Value::Object(self.all.to_map()));
         }
-        if !self.presets.is_empty() {
-            let by_type: Map<String, Value> = self
+        if !self.presets.is_empty() || !self.unknown_presets.is_empty() {
+            let mut by_type: Map<String, Value> = self
                 .presets
                 .iter()
                 .map(|(name, set)| ((*name).to_string(), Value::Object(set.to_map())))
                 .collect();
+            for (name, value) in &self.unknown_presets {
+                by_type.insert(name.clone(), value.clone());
+            }
             out.insert("presets".into(), Value::Object(by_type));
         }
         out
     }
 
-    /// Read and re-write: the stored object with everything unknown gone.
+    /// Read and re-write: the stored object with everything unknown gone,
+    /// except shoot types another build may own, which pass through.
     pub fn sanitize(map: &Map<String, Value>) -> Map<String, Value> {
         UserProfile::from_map(map).to_map()
     }
@@ -160,6 +205,7 @@ mod tests {
     use super::*;
     use crate::profile::{Feature, Lanes};
     use crate::settings::Settings;
+    use serde_json::json;
 
     fn profile(json: &str) -> UserProfile {
         let Value::Object(map) = serde_json::from_str(json).unwrap() else {
@@ -169,17 +215,87 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_or_junk_profile_changes_nothing() {
+    fn junk_settings_are_dropped_and_unknown_presets_kept() {
         assert_eq!(profile("{}"), UserProfile::default());
         let junk = profile(
             r#"{"done":"yes","default_preset":"banquet","shoots":["wedding","nope","wedding"],
                 "blur":"extreme","all":{"faces":"on","nonsense":true},
                 "presets":{"nope":{"faces":true},"portrait":{"faces":1}}}"#,
         );
-        assert!(!junk.done && junk.default_preset.is_none() && junk.blur.is_none());
+        assert!(!junk.done && junk.blur.is_none());
         assert_eq!(junk.shoots, vec![ShootPreset::Wedding]);
         assert!(junk.all.is_empty() && junk.presets.is_empty());
+        // Unknown preset settings are not understood, but they are not dropped:
+        // a newer build wrote them and may load this file again.
+        assert_eq!(junk.default_preset, None);
+        assert_eq!(junk.unknown_default_preset.as_deref(), Some("banquet"));
+        assert_eq!(junk.unknown_shoots, vec!["nope"]);
+        assert_eq!(
+            junk.unknown_presets,
+            BTreeMap::from([("nope".into(), json!({"faces": true}))])
+        );
         assert!(UserProfile::default().to_map().is_empty());
+    }
+
+    #[test]
+    fn a_newer_builds_presets_ride_along_untouched() {
+        let p = profile(
+            r#"{"default_preset":"time-lapse",
+                "shoots":["wedding","time-lapse","night-sky"],
+                "presets":{"time-lapse":{"faces":true},"night-sky":{"plates":1}}}"#,
+        );
+        assert_eq!(p.unknown_default_preset.as_deref(), Some("time-lapse"));
+        assert_eq!(p.unknown_shoots, vec!["time-lapse", "night-sky"]);
+        assert_eq!(p.unknown_presets.len(), 2);
+
+        let map = p.to_map();
+        assert_eq!(map["default_preset"], "time-lapse");
+        assert_eq!(map["shoots"], json!(["wedding", "time-lapse", "night-sky"]));
+        assert_eq!(map["presets"]["time-lapse"], json!({"faces": true}));
+        // Not this build's type, so its switches pass through unvalidated.
+        assert_eq!(map["presets"]["night-sky"], json!({"plates": 1}));
+        assert_eq!(UserProfile::from_map(&map), p);
+    }
+
+    #[test]
+    fn a_known_preset_is_still_validated_and_normalised() {
+        let p = profile(
+            r#"{"default_preset":" Motorsport-Track ",
+                "shoots":["WEDDING","wedding","nope"],
+                "presets":{"Wedding":{"faces":1,"names":false,"bogus":true},
+                           "motorsport-track":{"faces":"on"}}}"#,
+        );
+        assert_eq!(p.default_preset, Some(ShootPreset::MotorsportTrack));
+        assert_eq!(p.shoots, vec![ShootPreset::Wedding]);
+        assert_eq!(p.unknown_shoots, vec!["nope"]);
+        // A known type keeps only its valid switches; motorsport-track has
+        // none left and is dropped, as before.
+        assert_eq!(p.presets.len(), 1);
+        assert_eq!(
+            p.presets.get("wedding").and_then(|set| set.get(Feature::Names)),
+            Some(false)
+        );
+
+        let map = p.to_map();
+        assert_eq!(map["default_preset"], "motorsport-track");
+        assert_eq!(map["shoots"], json!(["wedding", "nope"]));
+        assert_eq!(map["presets"], json!({"wedding": {"names": false}}));
+    }
+
+    #[test]
+    fn an_unknown_preset_round_trip_is_stable() {
+        let Value::Object(map) = serde_json::from_str(
+            r#"{"done":true,"default_preset":"time-lapse",
+                "shoots":["time-lapse","wedding"],"blur":"strict",
+                "presets":{"time-lapse":{"faces":true},"wedding":{"names":false}}}"#,
+        )
+        .unwrap() else {
+            panic!("an object")
+        };
+        let once = UserProfile::sanitize(&map);
+        let twice = UserProfile::sanitize(&once);
+        assert_eq!(once, twice);
+        assert_eq!(UserProfile::from_map(&once).to_map(), once);
     }
 
     #[test]

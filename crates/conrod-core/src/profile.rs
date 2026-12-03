@@ -410,12 +410,19 @@ impl ShootPreset {
             "nature-macro" => ShootPreset::NatureMacro,
             "wildlife-mammals" => ShootPreset::WildlifeMammals,
 
-            _ => ShootPreset::Motorsport,
+            // A type this build does not know (a newer version's preset, a
+            // typo, a hand-edited album) behaves like Mixed: neutral detectors
+            // and readers, matching what the picker shows for an unknown type.
+            _ => ShootPreset::Mix,
         }
     }
 
     /// The preset a name spells, when it is one: the inverse of [`name`]. Unlike
     /// [`parse`], an unknown name is `None` instead of a guessed preset.
+    ///
+    /// `Auto` is an album state, not a concrete type in [`ALL`], so
+    /// `from_name("auto")` is `None`; the album's type has not been chosen yet,
+    /// and [`parse`] is the one that maps it for the scanner.
     pub fn from_name(name: &str) -> Option<ShootPreset> {
         let wanted = name.trim();
         ShootPreset::ALL
@@ -499,8 +506,8 @@ impl ShootPreset {
             ShootPreset::MotorsportTrack => "Track days",
             ShootPreset::MotorsportRally => "Rallies",
             ShootPreset::MotorsportMeet => "Meet (Cars)",
-            ShootPreset::Event => "Events",
-            ShootPreset::EventShows => "Shows",
+            ShootPreset::Event => "Events & sport",
+            ShootPreset::EventShows => "Live shows (performers)",
             ShootPreset::EventParties => "Parties",
             ShootPreset::Mix => "Mixed",
             ShootPreset::Auto => "Auto (decide from the frames)",
@@ -833,11 +840,12 @@ impl ShootPreset {
                 .dark_ok()
                 .group(GroupUnit::KeepSet),
             // Aircraft only; registrations ride the plate lane, type the
-            // make/model lane, the operator the livery lane.
+            // make/model lane, the operator the livery lane. Crew are looked
+            // for (the cockpit-pilot moment asks about them) but faces stay
+            // off: an aircraft is the subject, not a portrait.
             ShootPreset::Aviation => PresetPolicy::new(Motorsport)
                 .vehicles()
                 .classes(&[4])
-                .no_people()
                 .no_faces()
                 .pan()
                 .min_box(0.5)
@@ -878,7 +886,14 @@ impl ShootPreset {
                 .no_faces()
                 .blur("strict")
                 .min_box(0.5)
-                .vlm(none.with_plates().with_make_model().with_sponsors()),
+                // The heavy prompt asks for a fleet/route number as well as the
+                // plate, so the reader is on: the number is stored when the model
+                // finds one.
+                .vlm(none
+                    .with_numbers()
+                    .with_plates()
+                    .with_make_model()
+                    .with_sponsors()),
             // Trains and boats are scenes and subjects, not panning races.
             ShootPreset::Rail => PresetPolicy::new(Mix)
                 .vehicles()
@@ -896,9 +911,10 @@ impl ShootPreset {
                 .vehicles()
                 .no_faces()
                 .vlm(VlmTargets::PLATES),
-            // Macro: the small thing is the subject, so a low box floor and no
-            // people or vehicles.
+            // Macro: the small animal is the subject (insects, pollinators),
+            // so a low box floor, animals on, and no people, faces or vehicles.
             ShootPreset::NatureMacro => PresetPolicy::new(Mix)
+                .animals()
                 .no_people()
                 .no_faces()
                 .blur("strict")
@@ -1025,10 +1041,14 @@ impl Feature {
 
     /// Plain photographer wording, in the shoot's own terms.
     pub fn label(self, preset: ShootPreset) -> &'static str {
-        use ShootPreset::{Aviation, SportAction, SportCourt, SportCycling, SportField};
+        use ShootPreset::{
+            Aviation, Maritime, Rail, SportAction, SportCourt, SportCycling, SportField,
+        };
         match (self, preset) {
             (Feature::Numbers, SportField | SportCourt) => "Jersey numbers",
             (Feature::Vehicles, Aviation) => "Aircraft",
+            (Feature::Vehicles, Rail) => "Trains",
+            (Feature::Vehicles, Maritime) => "Boats",
             (Feature::Vehicles, SportCycling) => "Bicycles",
             (Feature::Vehicles, SportAction) => "Bikes",
             (Feature::Vehicles, _) => "Cars & bikes",
@@ -1278,7 +1298,10 @@ impl Lanes {
         self.identifies()
     }
 
-    /// The moments this album asks a judge for.
+    /// The moments this album ranks on: what any frame of it can be judged
+    /// with. A meet holds cars and bikes, so that is the union of both meet
+    /// vocabularies. The request still asks the routed preset's own
+    /// `vocabulary`.
     pub fn moments(&self) -> &'static [crate::moments::Moment] {
         crate::moments::active(self.preset, self.moments_detect)
     }
@@ -1345,6 +1368,8 @@ impl Lanes {
             "moments": {
                 "detect": row(Feature::MomentsDetect),
                 "rank": row(Feature::MomentsRank),
+                // The UI summary keeps the request list: the frontend copy is
+                // generated from it. A meet still asks the routed preset.
                 "vocabulary": crate::moments::vocabulary(self.preset)
                     .iter()
                     .map(|m| json!({"key": m.key, "label": m.label, "weight": m.weight}))
@@ -1454,7 +1479,7 @@ mod tests {
             assert_eq!(ScanProfile::parse(p.name()), p);
         }
         assert_eq!(ScanProfile::parse("  Portrait "), ScanProfile::Portrait);
-        assert_eq!(ScanProfile::parse("banquet"), ScanProfile::Motorsport);
+        assert_eq!(ScanProfile::parse("banquet"), ScanProfile::Mix);
         for preset in ShootPreset::ALL {
             assert_eq!(ShootPreset::parse(preset.name()), preset);
             assert_eq!(ScanProfile::parse(preset.name()), preset.profile());
@@ -1475,6 +1500,11 @@ mod tests {
         assert!(
             !ShootPreset::ALL.contains(&ShootPreset::Auto),
             "auto is an album state, not a concrete type the setup lists"
+        );
+        assert_eq!(
+            ShootPreset::from_name("auto"),
+            None,
+            "auto is an album state; from_name only names concrete types"
         );
     }
 
@@ -1576,6 +1606,8 @@ mod tests {
                 MotorsportBikeRoad,
                 MotorsportBikeDirt,
                 MotorsportBikeStunt,
+                // Heavy vehicles read a fleet or route number as well as the plate.
+                HeavyVehicle,
                 Mix,
             ],
             |l| l.numbers,
@@ -1648,6 +1680,20 @@ mod tests {
             assert_eq!(l.moments_rank, has, "{preset:?}");
             assert_eq!(!l.moments().is_empty(), has, "{preset:?}");
         }
+    }
+
+    #[test]
+    fn a_meet_ranks_on_both_vehicle_vocabularies() {
+        let keys = |preset| -> Vec<&'static str> {
+            lanes(preset).moments().iter().map(|m| m.key).collect()
+        };
+        // The album ranks on the union, so a bike frame's tag lifts a car meet.
+        assert!(keys(MotorsportMeet).contains(&"bike_detail"));
+        assert!(keys(MotorsportBikeMeet).contains(&"engine_bay"));
+        // The request still asks the album's own list (see moments::vocabulary).
+        assert!(!crate::moments::vocabulary(MotorsportMeet)
+            .iter()
+            .any(|m| m.key == "bike_detail"));
     }
 
     #[test]
@@ -1750,6 +1796,7 @@ mod tests {
                 SportEquestrian,
                 WildlifeBirds,
                 WildlifeMammals,
+                NatureMacro,
             ],
             |l| l.animals,
         );
@@ -1976,13 +2023,24 @@ mod tests {
         assert_eq!(vehicles["on"], true);
         assert_eq!(vehicles["default"], false);
         assert_eq!(vehicles["overridden"], true);
-        assert_eq!(s["label"], "Shows");
+        assert_eq!(s["label"], "Live shows (performers)");
         assert_eq!(s["blur"], "lenient");
         assert_eq!(s["darkOk"], true);
         // Aviation talks about aircraft, not cars.
         let a = lanes(Aviation).summary();
         assert_eq!(a["detects"][0]["label"], "Aircraft");
         assert_eq!(a["reads"][1]["label"], "Registrations");
+        assert_eq!(a["detects"][1]["default"], true, "the cockpit is crewed");
+        assert_eq!(a["detects"][2]["default"], false, "an aircraft is not a portrait");
+        // Trains and boats name their own vehicle lane.
+        assert_eq!(
+            lanes(Rail).summary()["detects"][0]["label"],
+            "Trains"
+        );
+        assert_eq!(
+            lanes(Maritime).summary()["detects"][0]["label"],
+            "Boats"
+        );
     }
 
     /// The frontend's copy of every preset's default summary (browser mock,

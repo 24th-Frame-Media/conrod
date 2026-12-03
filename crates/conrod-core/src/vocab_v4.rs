@@ -2183,6 +2183,101 @@ const MOMENTS_MIX: &[Moment] = &[
     },
 ];
 
+/// Ranking vocabulary of a meet album: both meet vocabularies, deduplicated
+/// by key, motorsport-meet entries first.
+const MOMENTS_MOTORSPORTMEET_RANKING: &[Moment] = &[
+    Moment {
+        key: "owner_with_car",
+        label: "Owner with car",
+        ask: "Is an owner or driver posing or talking next to their car?",
+        weight: 0.5,
+    },
+    Moment {
+        key: "badge_detail",
+        label: "Badge detail",
+        ask: "Is a badge, emblem or lettering the clear subject?",
+        weight: 0.4,
+    },
+    Moment {
+        key: "engine_bay",
+        label: "Engine bay",
+        ask: "Is an open engine bay the clear subject?",
+        weight: 0.4,
+    },
+    Moment {
+        key: "interior",
+        label: "Interior",
+        ask: "Is a car interior the clear subject?",
+        weight: 0.4,
+    },
+    Moment {
+        key: "wheel_detail",
+        label: "Wheel detail",
+        ask: "Is a wheel or brake the clear subject?",
+        weight: 0.3,
+    },
+    Moment {
+        key: "night_headlights",
+        label: "Night headlights",
+        ask: "Are bright headlights or light beams illuminating the car at night or dusk?",
+        weight: 0.6,
+    },
+    Moment {
+        key: "driver_wave",
+        label: "Driver waving",
+        ask: "Is a driver visibly waving or gesturing to the camera, marshals or crowd?",
+        weight: 0.7,
+    },
+    Moment {
+        key: "bike_detail",
+        label: "Bike detail",
+        ask: "Is a motorcycle engine, exhaust, tank badge, wheel or brake detail the clear subject?",
+        weight: 0.4,
+    },
+    Moment {
+        key: "pit_or_grid",
+        label: "Pit or paddock",
+        ask: "Is the motorcycle on stands, in the paddock or being prepped by a rider or mechanic?",
+        weight: 0.5,
+    },
+    Moment {
+        key: "crowd_reaction",
+        label: "Crowd reaction",
+        ask: "Is a crowd visibly reacting, cheering or watching the action?",
+        weight: 0.5,
+    },
+    Moment {
+        key: "rider_wave",
+        label: "Rider waving",
+        ask: "Is a motorcycle rider visibly waving or gesturing to the camera, marshals or crowd?",
+        weight: 0.7,
+    },
+];
+
+/// Tags v3 stored on already-judged frames at shoot types v4 only asks
+/// them at now. Ranking reads them; the request vocabulary above never does.
+/// A tag the ranking vocabulary carries always wins over its alias.
+const MOMENTS_LEGACY: &[Moment] = &[
+    Moment {
+        key: "golden_hour",
+        label: "Golden hour",
+        ask: "Is the scene lit by warm low golden-hour light?",
+        weight: 0.6,
+    },
+    Moment {
+        key: "dramatic_light",
+        label: "Dramatic light",
+        ask: "Is there dramatic light, such as light beams or a stormy break in the clouds?",
+        weight: 0.7,
+    },
+    Moment {
+        key: "everyone_looking",
+        label: "Everyone looking",
+        ask: "Is every person in the group looking at the camera?",
+        weight: 0.8,
+    },
+];
+
 /// The moments worth judging at this kind of shoot. Empty: nothing to judge.
 pub fn vocabulary(preset: ShootPreset) -> &'static [Moment] {
     use ShootPreset::*;
@@ -2230,4 +2325,22 @@ pub fn vocabulary(preset: ShootPreset) -> &'static [Moment] {
         // An album whose type is not chosen yet behaves like Mixed.
         Auto => MOMENTS_MIX,
     }
+}
+
+/// The moments ranking sees at this kind of shoot: a meet album holds both
+/// cars and bikes, so it takes the union of the two meet vocabularies; every
+/// other preset ranks on its own. The request itself still asks the routed
+/// preset's [`vocabulary`], the list and order the decider was trained on.
+pub fn ranking_vocabulary(preset: ShootPreset) -> &'static [Moment] {
+    use ShootPreset::*;
+    match preset {
+        MotorsportMeet | MotorsportBikeMeet => MOMENTS_MOTORSPORTMEET_RANKING,
+        _ => vocabulary(preset),
+    }
+}
+
+/// A v3 tag that still lifts an already-judged frame when the ranking
+/// vocabulary does not carry it. Never consulted for a request.
+pub fn legacy_moment(key: &str) -> Option<&'static Moment> {
+    MOMENTS_LEGACY.iter().find(|moment| moment.key == key)
 }

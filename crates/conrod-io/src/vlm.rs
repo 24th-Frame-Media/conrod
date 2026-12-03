@@ -2314,6 +2314,9 @@ impl VlmClient {
 pub const CAR_PROMPT: &str = include_str!("prompts/car.txt");
 pub const BIKE_PROMPT: &str = include_str!("prompts/bike.txt");
 pub const HEAVY_VEHICLE_PROMPT: &str = include_str!("prompts/heavy_vehicle.txt");
+pub const CYCLIST_PROMPT: &str = include_str!("prompts/cyclist.txt");
+pub const TRAIN_PROMPT: &str = include_str!("prompts/train.txt");
+pub const SHIP_PROMPT: &str = include_str!("prompts/ship.txt");
 pub const AIRCRAFT_PROMPT: &str = include_str!("prompts/aircraft.txt");
 pub const PLAYER_PROMPT: &str = include_str!("prompts/player.txt");
 
@@ -2323,8 +2326,9 @@ pub struct VlmHints {
     /// A race or track preset: the car's own race number is the identity
     /// that matters, and a plate is left out of the question entirely.
     pub racing: bool,
-    /// Entry-list "Make Model" strings the answer must be one of; empty when
-    /// the shoot has no list.
+    /// Known entries at the event, as `"#113 KTM"` or `"Aprilia RSV4"`; the
+    /// number rides along when the caller has it. Empty when the shoot has no
+    /// list.
     pub candidates: Vec<String>,
     /// What the crop shows, when it is not a car or motorcycle.
     pub subject: SubjectKind,
@@ -2335,29 +2339,36 @@ pub struct VlmHints {
 }
 
 /// The kind of machine in the crop, so the model is never asked about a car
-/// when the crop is an aircraft or a bicycle.
+/// when the crop is an aircraft, a bicycle, a train or a ship.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum SubjectKind {
     /// A car or truck, or a motorcycle (`is_bike`).
     #[default]
     Road,
     Aircraft,
-    Bicycle,
+    /// A bicycle and its rider.
+    Cyclist,
     /// A player on a field or court: the number is a jersey number.
     Player,
     /// A bus or commercial truck, read with the heavy-vehicle prompt.
     HeavyVehicle,
+    /// A locomotive or train, read with the rail prompt.
+    Train,
+    /// A ship or boat, read with the maritime prompt.
+    Ship,
 }
 
 impl SubjectKind {
-    /// From the detector's class name (`airplane`, `bicycle`, ...), without a
-    /// preset: every vehicle that is not an aircraft, bicycle or player is a
+    /// From the detector's class name (`airplane`, `bicycle`, `train`, ...),
+    /// without a preset: every vehicle that is not one of the known kinds is a
     /// road vehicle.
     pub fn from_class(class: &str) -> SubjectKind {
         match class {
             "airplane" => SubjectKind::Aircraft,
-            "bicycle" => SubjectKind::Bicycle,
+            "bicycle" => SubjectKind::Cyclist,
             "person" => SubjectKind::Player,
+            "train" => SubjectKind::Train,
+            "boat" => SubjectKind::Ship,
             _ => SubjectKind::Road,
         }
     }
@@ -2365,7 +2376,8 @@ impl SubjectKind {
     /// From the detector's class name and the album's resolved preset. Only a
     /// `heavy-vehicle` album reads a truck or bus with the heavy-vehicle prompt;
     /// every other preset keeps [`from_class`](SubjectKind::from_class)'s
-    /// mapping, so a truck in a car album is still a road vehicle.
+    /// mapping, so a truck in a car album is still a road vehicle. A train or
+    /// boat is its own kind in any album.
     pub fn for_class(class: &str, preset: conrod_core::profile::ShootPreset) -> SubjectKind {
         if preset == conrod_core::profile::ShootPreset::HeavyVehicle
             && matches!(class, "truck" | "bus")
@@ -2377,14 +2389,15 @@ impl SubjectKind {
     }
 }
 
+/// The heading the v4 spotter pack trains the entry list with.
+const CANDIDATE_HEADING: &str =
+    "Known entries at this event (pick only if visually confirmed): ";
+
 fn candidate_line(hints: &VlmHints) -> String {
     if hints.candidates.is_empty() {
         String::new()
     } else {
-        format!(
-            "make/model must be one of: {}.",
-            hints.candidates.join(", ")
-        )
+        format!("{CANDIDATE_HEADING}{}.", hints.candidates.join("; "))
     }
 }
 
@@ -2406,7 +2419,8 @@ const PROMPT_HEADROOM_TOKENS: usize = 128;
 const IMAGE_PATCH_PX: usize = 32;
 /// The most tokens shoot guidance may take, however much room is left.
 const GUIDANCE_MAX_TOKENS: usize = 80;
-/// The fixed closing lines every prompt ends with (~170 characters).
+/// The v3 closing lines a developer override prompt still ends with (~170
+/// characters). Built-in v4 prompts are sent whole and have no tail.
 const PROMPT_TAIL_TOKENS: usize = 60;
 /// Characters per token assumed when estimating: English prose is ~4, but
 /// entry-list names, digits and punctuation tokenise at about 2-3.
@@ -2458,8 +2472,6 @@ fn clip_chars(text: &str, max_chars: usize) -> String {
 /// The two variable prompt parts after fitting them to the context window.
 struct FittedHints {
     candidates: Vec<String>,
-    /// Whether the candidate list lost entries (it then stops saying "must").
-    partial: bool,
     guidance: Option<String>,
     /// What was cut, in one plain line; `None` when everything fit.
     trimmed: Option<String>,
@@ -2474,7 +2486,6 @@ fn fit_hints(settings: &Settings, base_tokens: usize, hints: &VlmHints) -> Fitte
         .map(str::to_string);
     let mut fitted = FittedHints {
         candidates: hints.candidates.clone(),
-        partial: false,
         guidance,
         trimmed: None,
     };
@@ -2505,14 +2516,13 @@ fn fit_hints(settings: &Settings, base_tokens: usize, hints: &VlmHints) -> Fitte
         }
     }
     if !fitted.candidates.is_empty() {
-        let overhead = "make/model is likely one of: ."
-            .len()
+        let overhead = (CANDIDATE_HEADING.len() + 1)
             .div_ceil(CHARS_PER_TOKEN);
         let mut chars = left.saturating_sub(overhead) * CHARS_PER_TOKEN;
         let total = fitted.candidates.len();
         let mut kept = Vec::new();
         for candidate in &fitted.candidates {
-            let cost = candidate.chars().count() + 2; // ", "
+            let cost = candidate.chars().count() + 2; // "; "
             if cost > chars {
                 break;
             }
@@ -2524,7 +2534,6 @@ fn fit_hints(settings: &Settings, base_tokens: usize, hints: &VlmHints) -> Fitte
                 "entry list cut to {} of {total} make/models",
                 kept.len()
             ));
-            fitted.partial = true;
             fitted.candidates = kept;
         }
     }
@@ -2566,59 +2575,60 @@ pub fn vehicle_prompt(settings: &Settings, is_bike: bool, hints: &VlmHints) -> S
     vehicle_prompt_fit(settings, is_bike, hints).prompt
 }
 
-/// Whether [`vehicle_prompt_fit`] asks with the motorcycle prompt (a bicycle
-/// borrows it), so the reply takes the bike's number panels and effects.
+/// Whether [`vehicle_prompt_fit`] asks with the motorcycle prompt, so the reply
+/// takes the bike's number panels and effects. A bicycle has its own cyclist
+/// prompt and is not a motorcycle.
 pub fn uses_bike_prompt(is_bike: bool, hints: &VlmHints) -> bool {
-    match hints.subject {
-        SubjectKind::Bicycle => true,
-        SubjectKind::Road => is_bike,
-        SubjectKind::Aircraft | SubjectKind::Player | SubjectKind::HeavyVehicle => false,
+    hints.subject == SubjectKind::Road && is_bike
+}
+
+/// The built-in prompt file for this read.
+fn built_in_prompt(is_bike: bool, subject: SubjectKind) -> &'static str {
+    match subject {
+        SubjectKind::Aircraft => AIRCRAFT_PROMPT,
+        SubjectKind::Player => PLAYER_PROMPT,
+        SubjectKind::Cyclist => CYCLIST_PROMPT,
+        SubjectKind::Train => TRAIN_PROMPT,
+        SubjectKind::Ship => SHIP_PROMPT,
+        SubjectKind::HeavyVehicle => HEAVY_VEHICLE_PROMPT,
+        SubjectKind::Road if is_bike => BIKE_PROMPT,
+        SubjectKind::Road => CAR_PROMPT,
     }
 }
 
 /// [`vehicle_prompt`], with the entry-list candidates and the shoot guidance cut
 /// to fit a local server's context window next to the image and the reply, and
 /// a note of what was cut.
+///
+/// A built-in prompt is the v4 file sent as the trainer sends it: every line
+/// (the plate included, whatever the album wants read) with only
+/// `{CANDIDATES}` filled in, and nothing appended. A developer override is not
+/// a v4 file, so it keeps the older treatment.
 pub fn vehicle_prompt_fit(settings: &Settings, is_bike: bool, hints: &VlmHints) -> PromptFit {
     let override_prompt = conrod_core::models::vlm_override().and_then(|over| over.prompt);
-    let swapped;
+    let overridden = override_prompt.is_some();
+    let with_plate = wants_plate(settings, hints);
     let base: String = match override_prompt {
         Some(prompt) => prompt,
-        None => match hints.subject {
-            SubjectKind::Aircraft => AIRCRAFT_PROMPT.to_string(),
-            SubjectKind::Player => PLAYER_PROMPT.to_string(),
-            SubjectKind::Bicycle => {
-                swapped = BIKE_PROMPT.replace("motorcycle", "bicycle");
-                swapped
-            }
-            SubjectKind::HeavyVehicle => HEAVY_VEHICLE_PROMPT.to_string(),
-            SubjectKind::Road if is_bike => BIKE_PROMPT.to_string(),
-            SubjectKind::Road => CAR_PROMPT.to_string(),
-        },
+        None => built_in_prompt(is_bike, hints.subject).to_string(),
     };
-    let overridden = conrod_core::models::vlm_override().is_some_and(|over| over.prompt.is_some());
-    let with_plate = wants_plate(settings, hints);
-    let body = base
-        .lines()
-        .filter(|line| with_plate || !line.starts_with("- plate:"))
-        .collect::<Vec<_>>()
-        .join("\n");
+    // Only a developer override loses the plate line when the album does not
+    // read plates; the built-in v4 files always ask exactly as trained.
+    let body = if overridden && !with_plate {
+        base.lines()
+            .filter(|line| !line.starts_with("- plate:"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    } else {
+        base
+    };
     let base_tokens = estimate_tokens(&body) + PROMPT_TAIL_TOKENS;
     let fitted = fit_hints(settings, base_tokens, hints);
-    let candidates = if fitted.candidates.is_empty() {
-        String::new()
-    } else if fitted.partial {
-        format!(
-            "make/model is likely one of: {}.",
-            fitted.candidates.join(", ")
-        )
-    } else {
-        candidate_line(&VlmHints {
-            candidates: fitted.candidates.clone(),
-            ..VlmHints::default()
-        })
-    };
-    // The v4 prompts end with `{CANDIDATES}` (the models repo's trainer renders
+    let candidates = candidate_line(&VlmHints {
+        candidates: fitted.candidates.clone(),
+        ..VlmHints::default()
+    });
+    // The v4 promises end with `{CANDIDATES}` (the models repo's trainer renders
     // it the same way). A prompt without the placeholder, such as a developer
     // override, gets the same block appended rather than losing the list.
     let body = if body.contains("{CANDIDATES}") {
@@ -2643,15 +2653,14 @@ pub fn vehicle_prompt_fit(settings: &Settings, is_bike: bool, hints: &VlmHints) 
         .as_deref()
         .map(|context| format!("Shoot guidance: {context}\n"))
         .unwrap_or_default();
-    // A developer prompt is complete as written: no v3 target line or closing
-    // instruction is appended. The built-in prompts keep their long-standing tail.
     let prompt = if overridden {
-        format!("{guidance}{}", body.trim())
-    } else {
         format!(
             "{guidance}{}\n\nContext guides attention only; never infer unseen details. {targets}\nReply with one JSON object only.",
             body.trim()
         )
+    } else {
+        // The v4 file whole: no v3 target line, no closing instruction.
+        format!("{guidance}{}", body.trim())
     };
     PromptFit {
         prompt,
@@ -2662,13 +2671,53 @@ pub fn vehicle_prompt_fit(settings: &Settings, is_bike: bool, hints: &VlmHints) 
 /// The reply's shape. `with_plate` is false for a race car, or when the
 /// plate reader is off, so the model is never asked for one.
 pub fn schema(with_plate: bool) -> Value {
-    schema_for(with_plate, false)
+    schema_for(with_plate, ReplyShape::Car)
 }
 
-/// Action effects a v4 vehicle reply may name: the union of the car and
-/// motorcycle prompts. A bike may name any car tag and the other way round, so
-/// one list serves both.
-pub const VEHICLE_ACTION_TAGS: [&str; 38] = [
+/// The reply shape a read asks for: which fields, number panels and action
+/// effects the model may name. Chosen from the same hints that choose the
+/// prompt, so the two never disagree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReplyShape {
+    Car,
+    /// A motorcycle.
+    Bike,
+    HeavyVehicle,
+    /// A bicycle and its rider.
+    Cyclist,
+    Train,
+    Ship,
+    Aircraft,
+    Player,
+}
+
+impl ReplyShape {
+    /// Every built-in prompt has its own shape; a road vehicle is a motorcycle
+    /// when the caller says so, and a car otherwise.
+    pub fn for_read(is_bike: bool, subject: SubjectKind) -> ReplyShape {
+        match subject {
+            SubjectKind::Road => {
+                if is_bike {
+                    ReplyShape::Bike
+                } else {
+                    ReplyShape::Car
+                }
+            }
+            SubjectKind::HeavyVehicle => ReplyShape::HeavyVehicle,
+            SubjectKind::Cyclist => ReplyShape::Cyclist,
+            SubjectKind::Train => ReplyShape::Train,
+            SubjectKind::Ship => ReplyShape::Ship,
+            SubjectKind::Aircraft => ReplyShape::Aircraft,
+            SubjectKind::Player => ReplyShape::Player,
+        }
+    }
+}
+
+/// Action effects a v4 car or motorcycle reply may name: the union of the car
+/// and bike prompts. A bike may name any car tag and the other way round, so
+/// one list serves both. See [`VEHICLE_ACTION_TAGS`] for the parser's union
+/// with the heavy-vehicle tags.
+pub const CAR_ACTION_TAGS: [&str; 38] = [
     "airborne",
     "dust",
     "tyre_smoke",
@@ -2709,12 +2758,126 @@ pub const VEHICLE_ACTION_TAGS: [&str; 38] = [
     "water_splash",
 ];
 
-/// A car reply uses the shared v4 action set.
-pub const CAR_ACTION_TAGS: [&str; 38] = VEHICLE_ACTION_TAGS;
+/// A motorcycle reply uses the same set: the bike prompt's own tags are a
+/// subset of it, and an older reply may still name a car tag.
+pub const BIKE_ACTION_TAGS: [&str; 38] = CAR_ACTION_TAGS;
 
-/// A motorcycle reply uses the same set: the v4 bike prompt adds rider tags to
-/// the car set rather than replacing it.
-pub const BIKE_ACTION_TAGS: [&str; 38] = VEHICLE_ACTION_TAGS;
+/// Action effects the heavy-vehicle prompt can name (see
+/// `prompts/heavy_vehicle.txt`). Only `wet_spray` is shared with the car set.
+pub const HEAVY_ACTION_TAGS: [&str; 8] = [
+    "exhaust_stack",
+    "heavy_haul_oversize",
+    "mud_or_dust_offroad",
+    "night_marker_lights",
+    "convoy_or_meet",
+    "working_machinery",
+    "badge_or_chrome_detail",
+    "wet_spray",
+];
+
+/// Every action tag any of the three vehicle prompts can emit. The schemas are
+/// per kind; [`action_list`] accepts this whole union, so no reply's tag is
+/// dropped just because another kind's schema named it.
+pub const VEHICLE_ACTION_TAGS: [&str; 45] = [
+    "airborne",
+    "dust",
+    "tyre_smoke",
+    "spray",
+    "flames",
+    "sparks",
+    "contact",
+    "wheel_lift",
+    "kerb_strike",
+    "sideways",
+    "smoke_cloud",
+    "tyre_burst",
+    "glowing_brakes",
+    "brake_lockup",
+    "overtake",
+    "start_launch",
+    "drift_tandem",
+    "drag_wheelstand",
+    "parachute_deploy",
+    "roost_gravel",
+    "wet_spray",
+    "night_headlights",
+    "mechanical_failure",
+    "driver_celebration",
+    "driver_wave",
+    "knee_down",
+    "elbow_down",
+    "foot_down",
+    "wheelie",
+    "stoppie",
+    "motocross_whip",
+    "roost",
+    "berm_lean",
+    "rider_lookback",
+    "rider_wave",
+    "close_racing",
+    "crash",
+    "water_splash",
+    "exhaust_stack",
+    "heavy_haul_oversize",
+    "mud_or_dust_offroad",
+    "night_marker_lights",
+    "convoy_or_meet",
+    "working_machinery",
+    "badge_or_chrome_detail",
+];
+
+/// Action effects the cyclist prompt can name (`prompts/cyclist.txt`).
+pub const CYCLIST_ACTION_TAGS: [&str; 8] = [
+    "airborne",
+    "sprint_finish",
+    "crash",
+    "peloton",
+    "climb_effort",
+    "corner_lean",
+    "gravel_or_mud_spray",
+    "podium_or_celebration",
+];
+
+/// Action effects the train prompt can name (`prompts/train.txt`).
+pub const TRAIN_ACTION_TAGS: [&str; 12] = [
+    "steam_plume",
+    "diesel_exhaust",
+    "pantograph_sparks",
+    "bridge_or_viaduct",
+    "curve_consist",
+    "passing_meet",
+    "headlight_beam",
+    "snow_plough",
+    "tunnel_portal",
+    "level_crossing",
+    "station_platform",
+    "double_header",
+];
+
+/// Action effects the ship prompt can name (`prompts/ship.txt`).
+pub const SHIP_ACTION_TAGS: [&str; 9] = [
+    "bow_wave_spray",
+    "sailing_heel",
+    "spinnaker_full",
+    "tug_assist",
+    "wake_trail",
+    "port_cranes",
+    "bridge_or_canal",
+    "naval_formation",
+    "sunset_silhouette",
+];
+
+/// Action effects the aircraft prompt can name (`prompts/aircraft.txt`).
+pub const AIRCRAFT_ACTION_TAGS: [&str; 8] = [
+    "airborne",
+    "dust",
+    "tyre_smoke",
+    "spray",
+    "flames",
+    "sparks",
+    "contact",
+    "wheel_lift",
+];
 
 /// Where a car carries a number.
 const CAR_NUMBER_LOCATIONS: [&str; 6] = ["door", "bonnet", "roof", "windscreen", "nose", "other"];
@@ -2722,66 +2885,342 @@ const CAR_NUMBER_LOCATIONS: [&str; 6] = ["door", "bonnet", "roof", "windscreen",
 /// Where a motorcycle or its rider carries a number.
 const BIKE_NUMBER_LOCATIONS: [&str; 6] = ["front", "side", "tail", "rider", "helmet", "other"];
 
-/// [`schema`] for a motorcycle (`is_bike`) or a car: a bike has its own
-/// number panels and the rider's knee, elbow and foot effects.
-pub fn schema_for(with_plate: bool, is_bike: bool) -> Value {
-    let (locations, actions): (&[&str], &[&str]) = if is_bike {
-        (&BIKE_NUMBER_LOCATIONS, &BIKE_ACTION_TAGS)
-    } else {
-        (&CAR_NUMBER_LOCATIONS, &CAR_ACTION_TAGS)
-    };
+/// Where a bus, truck or working machine carries a number.
+pub const HEAVY_VEHICLE_NUMBER_LOCATIONS: [&str; 5] = ["front", "side", "roof", "rear", "other"];
+
+/// The heavy-vehicle categories the prompt asks the model to choose from.
+pub const HEAVY_VEHICLE_TYPES: [&str; 11] = [
+    "transit_bus",
+    "coach",
+    "semi_tractor",
+    "rigid_truck",
+    "dump_truck",
+    "fire_truck",
+    "excavator_loader",
+    "crane",
+    "tractor",
+    "van_utility",
+    "other",
+];
+
+/// Where a cyclist's number is worn or mounted.
+const CYCLIST_NUMBER_LOCATIONS: [&str; 5] = ["back", "frame", "helmet", "front_plate", "other"];
+
+/// Where a locomotive or unit carries its number.
+const TRAIN_NUMBER_LOCATIONS: [&str; 6] = [
+    "cab_side",
+    "nose",
+    "numberboard",
+    "front_buffer",
+    "car_body",
+    "other",
+];
+
+/// Where a vessel carries its number or marking.
+const SHIP_NUMBER_LOCATIONS: [&str; 5] = ["bow", "stern", "superstructure", "sail", "other"];
+
+/// Where an aircraft carries its number.
+const AIRCRAFT_NUMBER_LOCATIONS: [&str; 5] = ["door", "roof", "windscreen", "nose", "other"];
+
+/// Where a player's jersey number is printed.
+const PLAYER_NUMBER_LOCATIONS: [&str; 1] = ["other"];
+
+/// The motorcycle styles the bike prompt asks for.
+const BIKE_TYPES: [&str; 11] = [
+    "sportbike",
+    "motocross",
+    "enduro",
+    "supermoto",
+    "naked",
+    "cruiser",
+    "adventure",
+    "flat_track",
+    "stunt",
+    "scooter",
+    "other",
+];
+
+/// The bicycle disciplines the cyclist prompt asks for.
+pub const CYCLIST_BIKE_TYPES: [&str; 9] = [
+    "road",
+    "tt_triathlon",
+    "gravel",
+    "cyclocross",
+    "mtb_xc",
+    "mtb_downhill_enduro",
+    "track",
+    "bmx",
+    "other",
+];
+
+/// The power types the train prompt asks for.
+const TRAIN_TRACTION_TYPES: [&str; 8] = [
+    "steam",
+    "diesel",
+    "electric",
+    "dmu_emu",
+    "high_speed",
+    "tram_light_rail",
+    "heritage",
+    "other",
+];
+
+/// The service roles the train prompt asks for.
+const TRAIN_SERVICE_TYPES: [&str; 8] = [
+    "freight",
+    "passenger",
+    "commuter",
+    "high_speed",
+    "excursion",
+    "switcher_yard",
+    "maintenance",
+    "other",
+];
+
+/// The vessel categories the ship prompt asks for.
+pub const SHIP_VESSEL_TYPES: [&str; 12] = [
+    "container_ship",
+    "bulk_carrier",
+    "tanker",
+    "cruise_ship",
+    "ferry",
+    "tugboat",
+    "warship",
+    "sailboat",
+    "motor_yacht",
+    "fishing_boat",
+    "workboat",
+    "other",
+];
+
+/// Where a subject of this kind carries a number, `other` included. A
+/// motorcycle is a [`SubjectKind::Road`] read with `is_bike` and is handled by
+/// [`checked_location`] before this is called.
+fn number_locations(subject: SubjectKind) -> &'static [&'static str] {
+    match subject {
+        SubjectKind::Road => &CAR_NUMBER_LOCATIONS,
+        SubjectKind::HeavyVehicle => &HEAVY_VEHICLE_NUMBER_LOCATIONS,
+        SubjectKind::Cyclist => &CYCLIST_NUMBER_LOCATIONS,
+        SubjectKind::Train => &TRAIN_NUMBER_LOCATIONS,
+        SubjectKind::Ship => &SHIP_NUMBER_LOCATIONS,
+        SubjectKind::Aircraft => &AIRCRAFT_NUMBER_LOCATIONS,
+        SubjectKind::Player => &PLAYER_NUMBER_LOCATIONS,
+    }
+}
+
+/// The fields each built-in prompt asks for, in the order the prompt lists
+/// them. `plate` is dropped when the read does not want one.
+fn fields(shape: ReplyShape) -> &'static [&'static str] {
+    match shape {
+        ReplyShape::Car => &[
+            "number",
+            "number_location",
+            "numbers",
+            "plate",
+            "visible_text",
+            "colour",
+            "action",
+            "make",
+            "model",
+            "evidence",
+            "is_competition",
+            "confidence",
+            "description",
+        ],
+        ReplyShape::Bike => &[
+            "number",
+            "number_location",
+            "numbers",
+            "plate",
+            "visible_text",
+            "bike_type",
+            "colour",
+            "action",
+            "make",
+            "model",
+            "evidence",
+            "is_competition",
+            "confidence",
+            "description",
+        ],
+        ReplyShape::HeavyVehicle => &[
+            "number",
+            "number_location",
+            "plate",
+            "operator",
+            "vehicle_type",
+            "make",
+            "model",
+            "visible_text",
+            "colour",
+            "action",
+            "evidence",
+            "confidence",
+            "description",
+        ],
+        ReplyShape::Cyclist => &[
+            "number",
+            "number_location",
+            "bike_type",
+            "make",
+            "visible_text",
+            "colour",
+            "action",
+            "is_competition",
+            "confidence",
+            "description",
+        ],
+        ReplyShape::Train => &[
+            "number",
+            "number_location",
+            "operator",
+            "make",
+            "model",
+            "traction",
+            "service_type",
+            "visible_text",
+            "colour",
+            "action",
+            "evidence",
+            "confidence",
+            "description",
+        ],
+        ReplyShape::Ship => &[
+            "vessel_name",
+            "number",
+            "number_location",
+            "operator",
+            "vessel_type",
+            "make",
+            "model",
+            "visible_text",
+            "colour",
+            "action",
+            "evidence",
+            "confidence",
+            "description",
+        ],
+        ReplyShape::Aircraft => &[
+            "number",
+            "number_location",
+            "plate",
+            "visible_text",
+            "action",
+            "make",
+            "model",
+            "evidence",
+        ],
+        ReplyShape::Player => &[
+            "number",
+            "number_location",
+            "visible_text",
+            "action",
+            "make",
+            "model",
+            "evidence",
+            "colour",
+            "is_competition",
+        ],
+    }
+}
+
+impl ReplyShape {
+    fn locations(self) -> &'static [&'static str] {
+        match self {
+            ReplyShape::Car => &CAR_NUMBER_LOCATIONS,
+            ReplyShape::Bike => &BIKE_NUMBER_LOCATIONS,
+            ReplyShape::HeavyVehicle => &HEAVY_VEHICLE_NUMBER_LOCATIONS,
+            ReplyShape::Cyclist => &CYCLIST_NUMBER_LOCATIONS,
+            ReplyShape::Train => &TRAIN_NUMBER_LOCATIONS,
+            ReplyShape::Ship => &SHIP_NUMBER_LOCATIONS,
+            ReplyShape::Aircraft => &AIRCRAFT_NUMBER_LOCATIONS,
+            ReplyShape::Player => &PLAYER_NUMBER_LOCATIONS,
+        }
+    }
+
+    fn actions(self) -> &'static [&'static str] {
+        match self {
+            ReplyShape::Car => &CAR_ACTION_TAGS,
+            ReplyShape::Bike => &BIKE_ACTION_TAGS,
+            ReplyShape::HeavyVehicle => &HEAVY_ACTION_TAGS,
+            ReplyShape::Cyclist => &CYCLIST_ACTION_TAGS,
+            ReplyShape::Train => &TRAIN_ACTION_TAGS,
+            ReplyShape::Ship => &SHIP_ACTION_TAGS,
+            ReplyShape::Aircraft => &AIRCRAFT_ACTION_TAGS,
+            // The player prompt asks for no action tags at all.
+            ReplyShape::Player => &[],
+        }
+    }
+}
+
+/// The schema value of one reply field.
+fn field_schema(shape: ReplyShape, field: &str) -> Value {
+    match field {
+        "number" | "plate" | "make" | "model" | "colour" | "operator" | "vessel_name"
+        | "description" => json!({"type": ["string", "null"]}),
+        "visible_text" => json!({"type": "array", "items": {"type": "string"}}),
+        "evidence" => json!({"type": "string", "enum": ["badge", "script", "design", "none"]}),
+        "is_competition" => json!({"type": "boolean"}),
+        "confidence" => json!({"type": "number"}),
+        "bike_type" if shape == ReplyShape::Cyclist => {
+            json!({"type": "string", "enum": CYCLIST_BIKE_TYPES})
+        }
+        "bike_type" => json!({"type": "string", "enum": BIKE_TYPES}),
+        "vehicle_type" => json!({"type": "string", "enum": HEAVY_VEHICLE_TYPES}),
+        "vessel_type" => json!({"type": "string", "enum": SHIP_VESSEL_TYPES}),
+        "traction" => json!({"type": "string", "enum": TRAIN_TRACTION_TYPES}),
+        "service_type" => json!({"type": "string", "enum": TRAIN_SERVICE_TYPES}),
+        // No prompt asks for anything else; an empty object keeps this total.
+        _ => json!({}),
+    }
+}
+
+/// [`schema`] for a read's reply shape: every field the shape's prompt asks for
+/// and no field it does not, because a constrained model can only answer with
+/// what the schema allows. A heavy schema has its operator and type but no
+/// `is_competition`; the panels list is optional where a prompt does not ask
+/// for it.
+pub fn schema_for(with_plate: bool, shape: ReplyShape) -> Value {
+    let locations = shape.locations();
     let mut with_none = locations.to_vec();
     with_none.push("none");
-    let mut properties = json!({
-        "number": {"type": ["string", "null"]},
-        "number_location": {
-            "type": "string",
-            "enum": with_none,
-        },
-        "numbers": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "number": {"type": "string"},
-                    "location": {
-                        "type": "string",
-                        "enum": locations,
+    let mut properties = serde_json::Map::new();
+    let mut required: Vec<&str> = Vec::new();
+    for field in fields(shape) {
+        if *field == "plate" && !with_plate {
+            continue;
+        }
+        let value = match *field {
+            "number_location" => json!({"type": "string", "enum": with_none.clone()}),
+            "numbers" => json!({
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "number": {"type": "string"},
+                        "location": {
+                            "type": "string",
+                            "enum": locations,
+                        },
                     },
+                    "required": ["number", "location"],
                 },
-                "required": ["number", "location"],
-            },
-        },
-        "visible_text": {"type": "array", "items": {"type": "string"}},
-        "action": {
-            "type": "array",
-            "items": {
-                "type": "string",
-                "enum": actions,
-            },
-        },
-        "make": {"type": ["string", "null"]},
-        "model": {"type": ["string", "null"]},
-        "evidence": {"type": "string", "enum": ["badge", "script", "design", "none"]},
-        "colour": {"type": ["string", "null"]},
-        "is_competition": {"type": "boolean"},
-        "confidence": {"type": "number"},
-    });
-    let mut required = vec![
-        "number",
-        "number_location",
-        "visible_text",
-        "action",
-        "make",
-        "model",
-        "evidence",
-        "colour",
-        "is_competition",
-        "confidence",
-    ];
-    if with_plate {
-        properties["plate"] = json!({"type": ["string", "null"]});
-        required.push("plate");
+            }),
+            "action" => {
+                let actions = shape.actions();
+                if actions.is_empty() {
+                    json!({"type": "array", "items": {"type": "string"}})
+                } else {
+                    json!({"type": "array", "items": {"type": "string", "enum": actions}})
+                }
+            }
+            other => field_schema(shape, other),
+        };
+        properties.insert((*field).to_string(), value);
+        // The panels list is the one field a reply may leave out.
+        if *field != "numbers" {
+            required.push(field);
+        }
     }
     json!({"type": "object", "properties": properties, "required": required})
 }
@@ -2808,7 +3247,8 @@ pub struct VehicleDescription {
     pub sponsors: Vec<String>,
     pub livery_text: Vec<String>,
     /// Visible action effects around the vehicle, from the shared v4 action
-    /// set ([`VEHICLE_ACTION_TAGS`]); a motorcycle adds the rider's own tags.
+    /// union ([`VEHICLE_ACTION_TAGS`]); a motorcycle adds the rider's own tags
+    /// and a heavy vehicle its stack, haul and machinery tags.
     pub action: Vec<String>,
     /// What the model based the make/model on: "badge", "script" or "design".
     pub model_evidence: Option<String>,
@@ -2913,13 +3353,16 @@ fn text_list(value: Option<&Value>) -> Vec<String> {
 ///
 /// A race number is digits, optionally with the class letter painted flush with
 /// them (`C151`, `103F`); see [`conrod_core::race_number`]. The letter is kept in
-/// the value and is optional when numbers are compared later.
+/// the value and is optional when numbers are compared later. `normalise`'s
+/// bound counts the whole token, so the bound is widened by one character for
+/// the letter; the digit run is still held to the configured maximum and the
+/// year filter still applies.
 fn digits(value: Option<&Value>, settings: &Settings) -> Option<String> {
     let text = text(value)?;
     conrod_core::race_number::normalise(
         &text,
         settings.number_min_len,
-        settings.number_max_len,
+        settings.number_max_len.saturating_add(1),
     )
 }
 
@@ -2949,7 +3392,14 @@ fn map_vehicle(
     with_number: bool,
     with_plate: bool,
 ) -> VehicleDescription {
-    map_vehicle_as(parsed, settings, with_number, with_plate, false)
+    map_vehicle_as(
+        parsed,
+        settings,
+        with_number,
+        with_plate,
+        false,
+        SubjectKind::Road,
+    )
 }
 
 /// A motorcycle number panel from a reply. An older reply, or a model trained
@@ -2968,14 +3418,35 @@ fn bike_location(location: &str) -> String {
     mapped.to_string()
 }
 
+/// A reported number panel, checked against the subject's own set. A panel the
+/// subject cannot show (a heavy truck's "door", a car's "helmet") becomes
+/// `"other"` rather than being passed through as a made-up location. `"none"`
+/// and an absent panel keep their meaning.
+fn checked_location(location: &str, is_bike: bool, subject: SubjectKind) -> String {
+    if is_bike {
+        return bike_location(location);
+    }
+    let location = location.trim().to_lowercase();
+    if location.is_empty() || location == "none" {
+        return location;
+    }
+    if number_locations(subject).contains(&location.as_str()) {
+        location
+    } else {
+        "other".to_string()
+    }
+}
+
 /// Map a provider's parsed reply onto a [`VehicleDescription`], for [`describe`].
-/// `is_bike` reads the number panels as a motorcycle's.
+/// `is_bike` reads the number panels as a motorcycle's, and `subject` as a heavy
+/// vehicle's when the album resolved it that way.
 fn map_vehicle_as(
     parsed: &Value,
     settings: &Settings,
     with_number: bool,
     with_plate: bool,
     is_bike: bool,
+    subject: SubjectKind,
 ) -> VehicleDescription {
     let evidence = parsed
         .get("evidence")
@@ -2998,11 +3469,7 @@ fn map_vehicle_as(
     let number_location = text(parsed.get("number_location"))
         .map(|l| l.trim().to_lowercase())
         .unwrap_or_default();
-    let number_location = if is_bike {
-        bike_location(&number_location)
-    } else {
-        number_location
-    };
+    let number_location = checked_location(&number_location, is_bike, subject);
     let weak_spot = !is_bike && number_location == "nose";
     let model_evidence = match evidence.as_str() {
         "badge" | "script" | "design" => Some(evidence.clone()),
@@ -3020,15 +3487,10 @@ fn map_vehicle_as(
         None
     };
     let mut numbers = if with_number {
-        number_candidates(parsed.get("numbers"), settings)
+        number_candidates(parsed.get("numbers"), settings, is_bike, subject)
     } else {
         Vec::new()
     };
-    if is_bike {
-        for candidate in &mut numbers {
-            candidate.location = bike_location(&candidate.location);
-        }
-    }
     // The answer's own number belongs in the candidate list, so the tiebreak
     // always has something to choose from even on an older reply shape.
     if let Some(number) = &race_number {
@@ -3046,11 +3508,14 @@ fn map_vehicle_as(
         make,
         model,
         colour: text(parsed.get("colour")),
-        // v4 packs name a class or operator. `body_type` was already the
+        // v4 packs name a class, operator or type. `body_type` was already the
         // free-text class slot, so they land there without new plumbing.
         body_type: text(parsed.get("body_type"))
             .or_else(|| text(parsed.get("vehicle_type")))
-            .or_else(|| text(parsed.get("bike_type"))),
+            .or_else(|| text(parsed.get("bike_type")))
+            .or_else(|| text(parsed.get("vessel_type")))
+            .or_else(|| text(parsed.get("traction")))
+            .or_else(|| text(parsed.get("service_type"))),
         race_number,
         numbers,
         number_confidence: if weak_spot {
@@ -3079,10 +3544,13 @@ fn map_vehicle_as(
 
 /// The numbers a reply listed, deduplicated by number, first sighting kept.
 /// Each must pass the same [`digits`] gate as the answer's own number, so a
-/// year sticker or over-long digit run cannot enter the tiebreak.
+/// year sticker or over-long digit run cannot enter the tiebreak. Its panel is
+/// checked against the subject's set the same way as the answer's.
 fn number_candidates(
     value: Option<&Value>,
     settings: &Settings,
+    is_bike: bool,
+    subject: SubjectKind,
 ) -> Vec<conrod_core::analysis::NumberCandidate> {
     let mut out: Vec<conrod_core::analysis::NumberCandidate> = Vec::new();
     for item in value.and_then(Value::as_array).into_iter().flatten() {
@@ -3095,22 +3563,36 @@ fn number_candidates(
         let location = text(item.get("location"))
             .map(|l| l.trim().to_lowercase())
             .unwrap_or_default();
+        let mut location = checked_location(&location, is_bike, subject);
+        if location == "none" {
+            // Only the answer's own panel may say the number is nowhere; a
+            // candidate's panel is a place it was seen or an unknown one.
+            location = "other".to_string();
+        }
         out.push(conrod_core::analysis::NumberCandidate { number, location });
     }
     out
 }
 
-/// The action effects the model reported, restricted to the schema's set so a
-/// free-form answer cannot put prose where the UI expects a tag.
+/// The action effects the model reported, restricted to the union of the built-in
+/// prompts' sets so a free-form answer cannot put prose where the UI expects a
+/// tag, and no prompt's tag is silently dropped.
 fn action_list(value: Option<&Value>) -> Vec<String> {
-    const KNOWN: [&str; 38] = VEHICLE_ACTION_TAGS;
+    fn known(tag: &str) -> bool {
+        CAR_ACTION_TAGS.contains(&tag)
+            || HEAVY_ACTION_TAGS.contains(&tag)
+            || CYCLIST_ACTION_TAGS.contains(&tag)
+            || TRAIN_ACTION_TAGS.contains(&tag)
+            || SHIP_ACTION_TAGS.contains(&tag)
+            || AIRCRAFT_ACTION_TAGS.contains(&tag)
+    }
     let mut out: Vec<String> = Vec::new();
     for item in value.and_then(Value::as_array).into_iter().flatten() {
         let Some(word) = item.as_str() else {
             continue;
         };
         let key = word.trim().to_lowercase().replace([' ', '-'], "_");
-        if KNOWN.contains(&key.as_str()) && !out.contains(&key) {
+        if known(&key) && !out.contains(&key) {
             out.push(key);
         }
     }
@@ -3200,7 +3682,7 @@ pub fn describe_with_reply(
     let reply_schema = if prompt_overridden {
         Value::String("json".into())
     } else {
-        schema_for(with_plate, bike)
+        schema_for(with_plate, ReplyShape::for_read(is_bike, hints.subject))
     };
     let ask = |sys: &str, penalty: Option<f64>| {
         client.call_with_system(
@@ -3227,7 +3709,14 @@ pub fn describe_with_reply(
             return Err(err);
         }
     };
-    let vehicle = map_vehicle_as(&parsed, settings, settings.read_numbers, with_plate, bike);
+    let vehicle = map_vehicle_as(
+        &parsed,
+        settings,
+        settings.read_numbers,
+        with_plate,
+        bike,
+        hints.subject,
+    );
     Ok((vehicle, parsed, attempts))
 }
 
@@ -3640,7 +4129,7 @@ mod tests {
             "action": ["knee down", "elbow-down", "foot_down", "wheel_lift"],
             "confidence": 0.9,
         });
-        let d = map_vehicle_as(&reply, &settings, true, false, true);
+        let d = map_vehicle_as(&reply, &settings, true, false, true, SubjectKind::Road);
         assert_eq!(
             d.numbers,
             vec![
@@ -3665,7 +4154,8 @@ mod tests {
         // A bike's front number is its official one: no nose penalty.
         let front = json!({"number": "27", "number_location": "nose", "confidence": 0.9});
         assert_eq!(
-            map_vehicle_as(&front, &settings, true, false, true).number_confidence,
+            map_vehicle_as(&front, &settings, true, false, true, SubjectKind::Road)
+                .number_confidence,
             0.9
         );
     }
@@ -3683,8 +4173,8 @@ mod tests {
                 .map(|x| x.as_str().unwrap().to_string())
                 .collect()
         };
-        let car = schema_for(true, false);
-        let bike = schema_for(true, true);
+        let car = schema_for(true, ReplyShape::Car);
+        let bike = schema_for(true, ReplyShape::Bike);
         assert_eq!(schema(true), car);
         assert_eq!(
             enums(&car, &["properties", "action", "items", "enum"]),
@@ -3735,19 +4225,291 @@ mod tests {
     }
 
     #[test]
+    fn a_heavy_vehicle_reply_keeps_operator_type_panels_and_effects() {
+        use conrod_core::analysis::NumberCandidate;
+        let settings = Settings::default();
+        let reply = json!({
+            "number": "421",
+            "number_location": "front",
+            "numbers": [
+                {"number": "421", "location": "front"},
+                {"number": "118", "location": "side"},
+                {"number": "77", "location": "door"},
+            ],
+            "plate": "XQ99AB",
+            "operator": "Transit Systems",
+            "vehicle_type": "transit_bus",
+            "visible_text": ["TRANSIT SYSTEMS"],
+            "colour": "white and blue",
+            "action": ["exhaust_stack", "night_marker_lights", "working_machinery"],
+            "make": "Scania",
+            "model": "K320UB",
+            "evidence": "badge",
+            "confidence": 0.8,
+            "description": "White and blue Transit Systems bus with its marker lights lit at dusk.",
+        });
+        let d = map_vehicle_as(&reply, &settings, true, true, false, SubjectKind::HeavyVehicle);
+        assert_eq!(d.race_number.as_deref(), Some("421"));
+        assert_eq!(d.plate.as_deref(), Some("XQ99AB"));
+        assert_eq!(d.body_type.as_deref(), Some("transit_bus"));
+        assert_eq!(d.team.as_deref(), Some("Transit Systems"));
+        assert_eq!(
+            d.numbers,
+            vec![
+                NumberCandidate {
+                    number: "421".into(),
+                    location: "front".into()
+                },
+                NumberCandidate {
+                    number: "118".into(),
+                    location: "side".into()
+                },
+                NumberCandidate {
+                    number: "77".into(),
+                    location: "other".into()
+                },
+            ],
+            "a heavy truck has no door number, so an out-of-set panel becomes other"
+        );
+        assert_eq!(
+            d.action,
+            vec!["exhaust_stack", "night_marker_lights", "working_machinery"]
+        );
+        assert!(!d.is_competition, "the heavy prompt never claims a competition");
+        // The answer's own panel is checked against the heavy set too.
+        let wrong = json!({"number": "5", "number_location": "door", "confidence": 0.9});
+        let d = map_vehicle_as(&wrong, &settings, true, false, false, SubjectKind::HeavyVehicle);
+        assert_eq!(d.numbers[0].location, "other");
+        assert_eq!(d.number_confidence, 0.9, "only a car's nose board is a weak spot");
+    }
+
+    #[test]
+    fn a_heavy_schema_asks_for_operator_and_type_not_car_panels() {
+        let heavy = schema_for(true, ReplyShape::HeavyVehicle);
+        let props = heavy["properties"].as_object().unwrap();
+        assert_eq!(props["vehicle_type"]["enum"], json!(HEAVY_VEHICLE_TYPES));
+        assert_eq!(
+            props["number_location"]["enum"],
+            json!(["front", "side", "roof", "rear", "other", "none"])
+        );
+        assert!(
+            !props.contains_key("numbers"),
+            "the heavy prompt asks for one number, not a panel list"
+        );
+        assert_eq!(
+            props["description"]["type"],
+            json!(["string", "null"]),
+            "v4 captions must be allowed through the schema"
+        );
+        assert_eq!(props["action"]["items"]["enum"], json!(HEAVY_ACTION_TAGS));
+        assert!(
+            !props.contains_key("is_competition"),
+            "the heavy prompt does not ask whether the machine is a competition vehicle"
+        );
+        let required: Vec<&str> = heavy["required"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        assert!(required.contains(&"operator"), "{required:?}");
+        assert!(required.contains(&"vehicle_type"), "{required:?}");
+        assert!(required.contains(&"plate"), "{required:?}");
+        assert!(!required.contains(&"is_competition"), "{required:?}");
+        // A heavy read without a plate asks for no plate field at all.
+        let no_plate = schema_for(false, ReplyShape::HeavyVehicle);
+        assert!(!no_plate["properties"]
+            .as_object()
+            .unwrap()
+            .contains_key("plate"));
+    }
+
+    /// Every `"tag"` word on a prompt's `- action:` line, in prompt order.
+    fn action_tags_in(prompt: &str) -> Vec<String> {
+        let line = prompt
+            .lines()
+            .find(|line| line.starts_with("- action:"))
+            .expect("the prompt has an action line");
+        line.split('"')
+            .skip(1)
+            .step_by(2)
+            .map(str::trim)
+            .filter(|tag| !tag.is_empty())
+            .map(str::to_string)
+            .collect()
+    }
+
+    #[test]
+    fn every_action_tag_in_a_prompt_is_in_its_list() {
+        let cases = [
+            (CAR_PROMPT, ReplyShape::Car, "car"),
+            (BIKE_PROMPT, ReplyShape::Bike, "bike"),
+            (HEAVY_VEHICLE_PROMPT, ReplyShape::HeavyVehicle, "heavy"),
+            (CYCLIST_PROMPT, ReplyShape::Cyclist, "cyclist"),
+            (TRAIN_PROMPT, ReplyShape::Train, "train"),
+            (SHIP_PROMPT, ReplyShape::Ship, "ship"),
+            (AIRCRAFT_PROMPT, ReplyShape::Aircraft, "aircraft"),
+            (PLAYER_PROMPT, ReplyShape::Player, "player"),
+        ];
+        for (prompt, shape, name) in cases {
+            let list = shape.actions();
+            let tags = action_tags_in(prompt);
+            if name == "player" {
+                assert!(tags.is_empty(), "the player prompt asks for no tags");
+            } else {
+                assert!(!tags.is_empty(), "the {name} prompt lists its actions");
+            }
+            for tag in &tags {
+                assert!(
+                    list.contains(&tag.as_str()),
+                    "{name} prompt tag {tag} is missing from its list"
+                );
+                let reply = json!({"action": [tag]});
+                assert_eq!(
+                    action_list(reply.get("action")),
+                    vec![tag.clone()],
+                    "{name} prompt tag {tag} would be dropped by action_list"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn every_v4_vehicle_action_tag_survives_the_parser() {
         for tag in VEHICLE_ACTION_TAGS {
             let reply = json!({"action": [tag]});
             assert_eq!(
                 action_list(reply.get("action")),
                 vec![tag],
-                "{tag} is in the v4 car/bike prompts and must parse"
+                "{tag} is in one of the vehicle prompts and must parse"
             );
         }
         // The same reply may carry several; order is kept and duplicates dropped.
         let all = json!({"action": VEHICLE_ACTION_TAGS.to_vec()});
         assert_eq!(action_list(all.get("action")).len(), VEHICLE_ACTION_TAGS.len());
         assert!(action_list(Some(&json!(["not_a_tag"]))).is_empty());
+    }
+
+    /// The `- field:` names a prompt file asks for, in file order.
+    fn prompt_fields(prompt: &str) -> Vec<String> {
+        prompt
+            .lines()
+            .filter_map(|line| line.strip_prefix("- "))
+            .filter_map(|line| line.split_once(':').map(|(field, _)| field.trim().to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn every_field_a_prompt_asks_for_is_in_its_schema() {
+        let cases = [
+            (CAR_PROMPT, ReplyShape::Car, "car"),
+            (BIKE_PROMPT, ReplyShape::Bike, "bike"),
+            (HEAVY_VEHICLE_PROMPT, ReplyShape::HeavyVehicle, "heavy"),
+            (CYCLIST_PROMPT, ReplyShape::Cyclist, "cyclist"),
+            (TRAIN_PROMPT, ReplyShape::Train, "train"),
+            (SHIP_PROMPT, ReplyShape::Ship, "ship"),
+            (AIRCRAFT_PROMPT, ReplyShape::Aircraft, "aircraft"),
+            (PLAYER_PROMPT, ReplyShape::Player, "player"),
+        ];
+        for (prompt, shape, name) in cases {
+            let fields = prompt_fields(prompt);
+            assert!(!fields.is_empty(), "the {name} prompt names its fields");
+            let schema = schema_for(true, shape);
+            let props = schema["properties"].as_object().unwrap();
+            let required: Vec<&str> = schema["required"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_str().unwrap())
+                .collect();
+            for field in &fields {
+                assert!(
+                    props.contains_key(field),
+                    "{name} prompt asks for {field}, which its schema does not allow"
+                );
+                // `numbers` is the one field a constrained reply may leave out.
+                if field != "numbers" {
+                    assert!(
+                        required.contains(&field.as_str()),
+                        "{name} prompt asks for {field}, which its schema does not require"
+                    );
+                }
+            }
+            if props.contains_key("is_competition") {
+                assert!(
+                    fields.contains(&"is_competition".to_string()),
+                    "{name} schema offers a field its prompt does not ask for"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_built_in_prompt_is_the_v4_file_with_the_candidates_filled() {
+        let settings = Settings::default();
+        let expected = |file: &str| file.replace("{CANDIDATES}", "").trim().to_string();
+        assert_eq!(
+            vehicle_prompt(&settings, false, &VlmHints::default()),
+            expected(CAR_PROMPT)
+        );
+        assert_eq!(
+            vehicle_prompt(&settings, true, &VlmHints::default()),
+            expected(BIKE_PROMPT)
+        );
+        for (subject, file) in [
+            (SubjectKind::HeavyVehicle, HEAVY_VEHICLE_PROMPT),
+            (SubjectKind::Cyclist, CYCLIST_PROMPT),
+            (SubjectKind::Train, TRAIN_PROMPT),
+            (SubjectKind::Ship, SHIP_PROMPT),
+            (SubjectKind::Aircraft, AIRCRAFT_PROMPT),
+            (SubjectKind::Player, PLAYER_PROMPT),
+        ] {
+            let hints = VlmHints {
+                subject,
+                ..VlmHints::default()
+            };
+            assert_eq!(vehicle_prompt(&settings, false, &hints), expected(file));
+        }
+        // A racing album still asks the file's plate line: the v4 trainer always
+        // sends it, and only the reply's plate field is dropped from the schema.
+        let racing = VlmHints {
+            racing: true,
+            ..VlmHints::default()
+        };
+        assert!(vehicle_prompt(&settings, false, &racing).contains("- plate:"));
+    }
+
+    #[test]
+    fn train_ship_and_cyclist_classes_get_their_own_prompts_and_kinds() {
+        assert_eq!(SubjectKind::from_class("train"), SubjectKind::Train);
+        assert_eq!(SubjectKind::from_class("boat"), SubjectKind::Ship);
+        assert_eq!(SubjectKind::from_class("bicycle"), SubjectKind::Cyclist);
+        use conrod_core::profile::ShootPreset;
+        assert_eq!(
+            SubjectKind::for_class("train", ShootPreset::Motorsport),
+            SubjectKind::Train,
+            "a train maps by class alone"
+        );
+        assert_eq!(
+            SubjectKind::for_class("boat", ShootPreset::HeavyVehicle),
+            SubjectKind::Ship,
+            "a boat maps by class alone"
+        );
+        assert_eq!(
+            SubjectKind::for_class("bicycle", ShootPreset::Motorsport),
+            SubjectKind::Cyclist
+        );
+    }
+
+    #[test]
+    fn a_class_letter_rides_flush_with_a_number_inside_the_default_bound() {
+        let settings = Settings::default();
+        let parse = |raw: &str| digits(Some(&json!(raw)), &settings);
+        assert_eq!(parse("C151").as_deref(), Some("C151"));
+        assert_eq!(parse("103F").as_deref(), Some("103F"));
+        assert_eq!(parse("27").as_deref(), Some("27"));
+        assert_eq!(parse("12345"), None, "the digit run still has a bound");
+        assert_eq!(parse("2024"), None, "a year sticker is still not a number");
     }
 
     #[test]
@@ -3798,8 +4560,8 @@ mod tests {
             plane.contains("- plate:"),
             "registrations ride the plate line"
         );
-        let cycle = ask(SubjectKind::Bicycle, false);
-        assert!(cycle.contains("bicycle"), "{cycle}");
+        let cycle = ask(SubjectKind::Cyclist, false);
+        assert!(cycle.contains("cyclist and bicycle"), "{cycle}");
         assert!(!cycle.contains("motorcycle"), "{cycle}");
         assert!(ask(SubjectKind::Road, true).contains("motorcycle"));
         assert!(ask(SubjectKind::Road, false).contains("You are reading one car in a photo."));
@@ -3807,8 +4569,18 @@ mod tests {
             ask(SubjectKind::HeavyVehicle, false).contains("heavy working vehicle"),
             "a truck or bus gets its own prompt"
         );
+        assert!(
+            ask(SubjectKind::Train, false).contains("train or lead locomotive"),
+            "a train gets the rail prompt"
+        );
+        assert!(
+            ask(SubjectKind::Ship, false).contains("ship, boat or vessel"),
+            "a ship gets the maritime prompt"
+        );
         assert_eq!(SubjectKind::from_class("airplane"), SubjectKind::Aircraft);
-        assert_eq!(SubjectKind::from_class("bicycle"), SubjectKind::Bicycle);
+        assert_eq!(SubjectKind::from_class("bicycle"), SubjectKind::Cyclist);
+        assert_eq!(SubjectKind::from_class("train"), SubjectKind::Train);
+        assert_eq!(SubjectKind::from_class("boat"), SubjectKind::Ship);
         assert_eq!(SubjectKind::from_class("truck"), SubjectKind::Road);
         use conrod_core::profile::ShootPreset;
         assert_eq!(
@@ -3837,12 +4609,16 @@ mod tests {
         assert_eq!(candidate_line(&none), "");
         let some = VlmHints {
             racing: false,
-            candidates: vec!["Ford Mustang S650".into(), "Toyota GR Supra".into()],
+            candidates: vec![
+                "#113 KTM".into(),
+                "Aprilia RSV4".into(),
+                "Toyota GR Supra".into(),
+            ],
             ..VlmHints::default()
         };
         assert_eq!(
             candidate_line(&some),
-            "make/model must be one of: Ford Mustang S650, Toyota GR Supra."
+            "Known entries at this event (pick only if visually confirmed): #113 KTM; Aprilia RSV4; Toyota GR Supra."
         );
     }
 
@@ -3877,8 +4653,8 @@ mod tests {
             assert!(note.contains("of 400"), "{note}");
             assert!(note.contains("shoot guidance shortened"), "{note}");
             assert!(
-                fit.prompt.contains("make/model is likely one of"),
-                "a partial list no longer says 'must'"
+                fit.prompt.contains(CANDIDATE_HEADING),
+                "a partial list keeps the trained heading"
             );
             assert!(
                 fit.prompt.contains("Make0 Model-0"),
@@ -3902,7 +4678,8 @@ mod tests {
         };
         let fit = vehicle_prompt_fit(&local, false, &short);
         assert_eq!(fit.trimmed, None);
-        assert!(fit.prompt.contains("make/model must be one of: Make0"));
+        assert!(fit.prompt.contains(CANDIDATE_HEADING));
+        assert!(fit.prompt.contains("Make0"));
         assert!(fit.prompt.contains("Shoot guidance: Rally."));
 
         let cloud = Settings {
