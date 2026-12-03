@@ -242,9 +242,21 @@ fn pending(d: &Desktop, job: i64, everything: bool, rejudge: bool) -> Result<Vec
     let unread = if rejudge { "" } else { "AND i.moments IS NULL" };
     rows(
         &lock(&d.reader),
-        &format!("SELECT i.id,i.path,i.preview_path,i.thumb_path,i.moments,(SELECT d.crop_path FROM detections d WHERE d.image_id=i.id AND d.crop_path IS NOT NULL AND d.crop_path!='' ORDER BY COALESCE(d.sharpness,0) DESC,d.id LIMIT 1) AS crop_path FROM images i WHERE i.job_id=? AND i.status='done' AND COALESCE(i.rejected,0)=0 AND COALESCE(i.copy_of,0)=0 {unread} {keepers} ORDER BY i.id"),
+        &format!("SELECT i.id,i.path,i.preview_path,i.thumb_path,i.moments,(SELECT d.crop_path FROM detections d WHERE d.image_id=i.id AND d.crop_path IS NOT NULL AND d.crop_path!='' ORDER BY COALESCE(d.sharpness,0) DESC,d.id LIMIT 1) AS crop_path,(SELECT d.cls FROM detections d WHERE d.image_id=i.id AND d.crop_path IS NOT NULL AND d.crop_path!='' ORDER BY COALESCE(d.sharpness,0) DESC,d.id LIMIT 1) AS crop_cls FROM images i WHERE i.job_id=? AND i.status='done' AND COALESCE(i.rejected,0)=0 AND COALESCE(i.copy_of,0)=0 {unread} {keepers} ORDER BY i.id"),
         [job],
     )
+}
+
+/// What a frame's main subject is, for routing between the car and bike
+/// vocabularies: the detector's own class, or `Unknown` when it cannot say
+/// (a motorcycle it called `bicycle`, or no vehicle box at all).
+fn vehicle_kind(class: &str) -> conrod_core::profile::VehicleKind {
+    use conrod_core::profile::VehicleKind;
+    match class {
+        "motorcycle" => VehicleKind::Motorcycle,
+        "car" | "truck" | "bus" => VehicleKind::Car,
+        _ => VehicleKind::Unknown,
+    }
 }
 
 /// What an incremental Decision run would still do: frames nobody has judged,
@@ -316,8 +328,7 @@ pub(crate) fn run(
     scope: &str,
     rejudge: bool,
 ) -> Result<usize> {
-    let vocab: &[Moment] = lanes.moments();
-    if vocab.is_empty() {
+    if lanes.moments().is_empty() {
         return Ok(0);
     }
     let vlm_judge = cfg.use_vlm.then(|| {
@@ -426,7 +437,6 @@ fn run_with(
     if stop.load(Ordering::Relaxed) || control.is_skipped(IDENTIFY_DECISION) {
         return Ok(0);
     }
-    let vocab: &[Moment] = lanes.moments();
     let everything = scope == settings::IDENTIFY_EVERYTHING;
     let frames = pending(d, job, everything, rejudge)?;
     // The stage's counters: every frame still to judge plus every burst still
@@ -468,6 +478,14 @@ fn run_with(
                     break;
                 }
                 let id = frame["id"].as_i64().unwrap_or_default();
+                // A meet album holds cars and bikes, so the questions are the ones for
+                // the vehicle in this frame; every other preset is its own answer.
+                let kind = vehicle_kind(frame["crop_cls"].as_str().unwrap_or_default());
+                let resolved = lanes.preset.resolve(kind);
+                let (context, vocab) = (
+                    resolved.prompt_context(),
+                    conrod_core::moments::vocabulary(resolved),
+                );
                 let label = frame_label(frame["path"].as_str().unwrap_or_default());
                 let thumb = thumb_of(frame["preview_path"].as_str(), frame["thumb_path"].as_str());
                 let Ok(image) = picture(
@@ -565,7 +583,7 @@ pub(crate) fn run_type_round(
     }
     let frames = rows(
         &lock(&d.reader),
-        "SELECT i.id,i.burst_key,i.path,i.preview_path,i.thumb_path,(SELECT d.crop_path FROM detections d WHERE d.image_id=i.id AND d.crop_path IS NOT NULL AND d.crop_path!='' ORDER BY COALESCE(d.sharpness,0) DESC,d.id LIMIT 1) AS crop_path FROM images i WHERE i.job_id=? AND i.burst_key IS NOT NULL AND i.status='done' AND COALESCE(i.rejected,0)=0 AND COALESCE(i.copy_of,0)=0 AND i.moments IS NULL ORDER BY i.burst_key,i.id",
+        "SELECT i.id,i.burst_key,i.path,i.preview_path,i.thumb_path,(SELECT d.crop_path FROM detections d WHERE d.image_id=i.id AND d.crop_path IS NOT NULL AND d.crop_path!='' ORDER BY COALESCE(d.sharpness,0) DESC,d.id LIMIT 1) AS crop_path,(SELECT d.cls FROM detections d WHERE d.image_id=i.id AND d.crop_path IS NOT NULL AND d.crop_path!='' ORDER BY COALESCE(d.sharpness,0) DESC,d.id LIMIT 1) AS crop_cls FROM images i WHERE i.job_id=? AND i.burst_key IS NOT NULL AND i.status='done' AND COALESCE(i.rejected,0)=0 AND COALESCE(i.copy_of,0)=0 AND i.moments IS NULL ORDER BY i.burst_key,i.id",
         [job],
     )?;
     let mut bursts: BTreeMap<i64, Vec<Value>> = BTreeMap::new();
@@ -1265,6 +1283,18 @@ mod tests {
             accepted, None,
             "nothing was accepted on the photographer's behalf"
         );
+    }
+
+    #[test]
+    fn a_frames_detector_class_says_whether_it_is_a_car_or_a_bike() {
+        use conrod_core::profile::VehicleKind;
+        assert_eq!(super::vehicle_kind("car"), VehicleKind::Car);
+        assert_eq!(super::vehicle_kind("truck"), VehicleKind::Car);
+        assert_eq!(super::vehicle_kind("bus"), VehicleKind::Car);
+        assert_eq!(super::vehicle_kind("motorcycle"), VehicleKind::Motorcycle);
+        // YOLO calls a lot of motorcycles bicycles; do not guess from that.
+        assert_eq!(super::vehicle_kind("bicycle"), VehicleKind::Unknown);
+        assert_eq!(super::vehicle_kind(""), VehicleKind::Unknown);
     }
 
     #[test]
