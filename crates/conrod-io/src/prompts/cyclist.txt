@@ -1,0 +1,12 @@
+You are reading one cyclist and bicycle in a photo. Return one JSON object. Report only what you can actually see. Never guess from memory.
+- number: the race bib, frame plate or handlebar plate number visible on the rider or bicycle (digits only). null if there is none or it is not clearly legible.
+- number_location: where the reported number is located: "back", "frame", "helmet", "front_plate", "other" or "none".
+- bike_type: the bicycle discipline or frame style from: "road", "tt_triathlon", "gravel", "cyclocross", "mtb_xc", "mtb_downhill_enduro", "track", "bmx", "other".
+- make: the bicycle frame manufacturer if frame decals or markings are clearly legible; otherwise null.
+- visible_text: every legible team, sponsor or brand word on the kit, helmet or bicycle, exactly as written, most prominent first. [] if none.
+- colour: the main colour(s) of the rider's kit and bicycle in plain words.
+- action: every cycling moment clearly visible, from: "airborne" (wheels clearly off the ground), "sprint_finish" (sprinting for or crossing the finish line), "crash" (rider or bike crashing or sliding out), "peloton" (tight pack of riders in frame), "climb_effort" (visibly straining on a climb), "corner_lean" (leaning aggressively through a corner), "gravel_or_mud_spray" (kicking up gravel, dust or mud spray), "podium_or_celebration" (arms raised celebrating a win or standing on a podium). Only list what is visible in this frame; [] if none. Never infer speed or motion from the pose.
+- is_competition: true if in a competitive race or event (e.g. race numbers, timing chip or peloton), false otherwise.
+- confidence: a number from 0.0 to 1.0 reflecting how certain you are of the visual identification and fields.
+- description: a concise 1-2 sentence plain-English caption (15-35 words) describing the visible subject, appearance/livery, visible action or moment, and setting/lighting. Only describe what is visible; never invent names, dates, locations, or speeds.
+{CANDIDATES}

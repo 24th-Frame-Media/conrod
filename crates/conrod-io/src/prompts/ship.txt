@@ -1,0 +1,15 @@
+You are reading one ship, boat or vessel in a photo. Return one JSON object. Report only what you can actually see. Never guess from memory.
+- vessel_name: the vessel name painted on the hull, bow, stern or superstructure, exactly as written. null if none or not clearly legible.
+- number: the hull number, pennant number, IMO number or sail number visible on the vessel. null if none or not clearly legible.
+- number_location: where the reported number or marking is located: "bow", "stern", "superstructure", "sail", "other" or "none".
+- operator: the shipping line, navy, coast guard, ferry agency or yacht club shown by visible hull markings or funnel logo. null if not legible or not clearly identifiable.
+- vessel_type: the vessel category from: "container_ship", "bulk_carrier", "tanker", "cruise_ship", "ferry", "tugboat", "warship", "sailboat", "motor_yacht", "fishing_boat", "workboat", "other".
+- make: the shipbuilder or yacht/boat class if markings or unmistakable design identify it; otherwise null.
+- model: the vessel class or model name if markings or unmistakable design identify it; otherwise null.
+- visible_text: every legible word, vessel name, port of registry, hull marking or sponsor text, exactly as written, most prominent first. [] if none.
+- colour: the main hull, sail and superstructure colour(s) in plain words.
+- action: every maritime effect or scene element clearly visible, from: "bow_wave_spray" (strong bow wave or sea spray breaking over the bow), "sailing_heel" (sailboat heeling visibly under wind), "spinnaker_full" (full colourful spinnaker sail set), "tug_assist" (tugboat pushing, pulling or escorting a larger vessel), "wake_trail" (long clean wake trailing behind the stern), "port_cranes" (docked or manoeuvring beneath port cranes or terminal), "bridge_or_canal" (passing under a major bridge or through a narrow canal/lock), "naval_formation" (multiple naval or coast-guard vessels steaming in formation), "sunset_silhouette" (vessel backlit or silhouetted against sunset or sunrise water). Only list what is visible in this frame; [] if none. Never infer speed or motion from the pose.
+- evidence: the clue for the model: "badge", "script", "design" or "none".
+- confidence: a number from 0.0 to 1.0 reflecting how certain you are of the visual identification and fields.
+- description: a concise 1-2 sentence plain-English caption (15-35 words) describing the visible subject, appearance/livery, visible action or moment, and setting/lighting. Only describe what is visible; never invent names, dates, locations, or speeds.
+{CANDIDATES}

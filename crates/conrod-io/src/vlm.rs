@@ -2313,6 +2313,7 @@ impl VlmClient {
 
 pub const CAR_PROMPT: &str = include_str!("prompts/car.txt");
 pub const BIKE_PROMPT: &str = include_str!("prompts/bike.txt");
+pub const HEAVY_VEHICLE_PROMPT: &str = include_str!("prompts/heavy_vehicle.txt");
 pub const AIRCRAFT_PROMPT: &str = include_str!("prompts/aircraft.txt");
 pub const PLAYER_PROMPT: &str = include_str!("prompts/player.txt");
 
@@ -2344,16 +2345,34 @@ pub enum SubjectKind {
     Bicycle,
     /// A player on a field or court: the number is a jersey number.
     Player,
+    /// A bus or commercial truck, read with the heavy-vehicle prompt.
+    HeavyVehicle,
 }
 
 impl SubjectKind {
-    /// From the detector's class name (`airplane`, `bicycle`, ...).
+    /// From the detector's class name (`airplane`, `bicycle`, ...), without a
+    /// preset: every vehicle that is not an aircraft, bicycle or player is a
+    /// road vehicle.
     pub fn from_class(class: &str) -> SubjectKind {
         match class {
             "airplane" => SubjectKind::Aircraft,
             "bicycle" => SubjectKind::Bicycle,
             "person" => SubjectKind::Player,
             _ => SubjectKind::Road,
+        }
+    }
+
+    /// From the detector's class name and the album's resolved preset. Only a
+    /// `heavy-vehicle` album reads a truck or bus with the heavy-vehicle prompt;
+    /// every other preset keeps [`from_class`](SubjectKind::from_class)'s
+    /// mapping, so a truck in a car album is still a road vehicle.
+    pub fn for_class(class: &str, preset: conrod_core::profile::ShootPreset) -> SubjectKind {
+        if preset == conrod_core::profile::ShootPreset::HeavyVehicle
+            && matches!(class, "truck" | "bus")
+        {
+            SubjectKind::HeavyVehicle
+        } else {
+            SubjectKind::from_class(class)
         }
     }
 }
@@ -2553,7 +2572,7 @@ pub fn uses_bike_prompt(is_bike: bool, hints: &VlmHints) -> bool {
     match hints.subject {
         SubjectKind::Bicycle => true,
         SubjectKind::Road => is_bike,
-        SubjectKind::Aircraft | SubjectKind::Player => false,
+        SubjectKind::Aircraft | SubjectKind::Player | SubjectKind::HeavyVehicle => false,
     }
 }
 
@@ -2572,6 +2591,7 @@ pub fn vehicle_prompt_fit(settings: &Settings, is_bike: bool, hints: &VlmHints) 
                 swapped = BIKE_PROMPT.replace("motorcycle", "bicycle");
                 swapped
             }
+            SubjectKind::HeavyVehicle => HEAVY_VEHICLE_PROMPT.to_string(),
             SubjectKind::Road if is_bike => BIKE_PROMPT.to_string(),
             SubjectKind::Road => CAR_PROMPT.to_string(),
         },
@@ -2585,22 +2605,29 @@ pub fn vehicle_prompt_fit(settings: &Settings, is_bike: bool, hints: &VlmHints) 
         .join("\n");
     let base_tokens = estimate_tokens(&body) + PROMPT_TAIL_TOKENS;
     let fitted = fit_hints(settings, base_tokens, hints);
-    let body = body.replace(
-        "{CANDIDATES}",
-        &if fitted.candidates.is_empty() {
-            String::new()
-        } else if fitted.partial {
-            format!(
-                "make/model is likely one of: {}.",
-                fitted.candidates.join(", ")
-            )
-        } else {
-            candidate_line(&VlmHints {
-                candidates: fitted.candidates.clone(),
-                ..VlmHints::default()
-            })
-        },
-    );
+    let candidates = if fitted.candidates.is_empty() {
+        String::new()
+    } else if fitted.partial {
+        format!(
+            "make/model is likely one of: {}.",
+            fitted.candidates.join(", ")
+        )
+    } else {
+        candidate_line(&VlmHints {
+            candidates: fitted.candidates.clone(),
+            ..VlmHints::default()
+        })
+    };
+    // The v4 prompts end with `{CANDIDATES}` (the models repo's trainer renders
+    // it the same way). A prompt without the placeholder, such as a developer
+    // override, gets the same block appended rather than losing the list.
+    let body = if body.contains("{CANDIDATES}") {
+        body.replace("{CANDIDATES}", &candidates)
+    } else if candidates.is_empty() {
+        body
+    } else {
+        format!("{}\n{candidates}", body.trim_end())
+    };
     let targets = if settings.read_numbers {
         "Read a competition number only from the subject; ignore unrelated digits."
     } else {
@@ -2638,8 +2665,10 @@ pub fn schema(with_plate: bool) -> Value {
     schema_for(with_plate, false)
 }
 
-/// Action effects a car reply may name.
-pub const CAR_ACTION_TAGS: [&str; 8] = [
+/// Action effects a v4 vehicle reply may name: the union of the car and
+/// motorcycle prompts. A bike may name any car tag and the other way round, so
+/// one list serves both.
+pub const VEHICLE_ACTION_TAGS: [&str; 38] = [
     "airborne",
     "dust",
     "tyre_smoke",
@@ -2648,22 +2677,44 @@ pub const CAR_ACTION_TAGS: [&str; 8] = [
     "sparks",
     "contact",
     "wheel_lift",
-];
-
-/// A motorcycle reply may also name the rider's own contact with the ground.
-pub const BIKE_ACTION_TAGS: [&str; 11] = [
-    "airborne",
-    "dust",
-    "tyre_smoke",
-    "spray",
-    "flames",
-    "sparks",
-    "contact",
-    "wheel_lift",
+    "kerb_strike",
+    "sideways",
+    "smoke_cloud",
+    "tyre_burst",
+    "glowing_brakes",
+    "brake_lockup",
+    "overtake",
+    "start_launch",
+    "drift_tandem",
+    "drag_wheelstand",
+    "parachute_deploy",
+    "roost_gravel",
+    "wet_spray",
+    "night_headlights",
+    "mechanical_failure",
+    "driver_celebration",
+    "driver_wave",
     "knee_down",
     "elbow_down",
     "foot_down",
+    "wheelie",
+    "stoppie",
+    "motocross_whip",
+    "roost",
+    "berm_lean",
+    "rider_lookback",
+    "rider_wave",
+    "close_racing",
+    "crash",
+    "water_splash",
 ];
+
+/// A car reply uses the shared v4 action set.
+pub const CAR_ACTION_TAGS: [&str; 38] = VEHICLE_ACTION_TAGS;
+
+/// A motorcycle reply uses the same set: the v4 bike prompt adds rider tags to
+/// the car set rather than replacing it.
+pub const BIKE_ACTION_TAGS: [&str; 38] = VEHICLE_ACTION_TAGS;
 
 /// Where a car carries a number.
 const CAR_NUMBER_LOCATIONS: [&str; 6] = ["door", "bonnet", "roof", "windscreen", "nose", "other"];
@@ -2756,9 +2807,8 @@ pub struct VehicleDescription {
     pub country: Option<String>,
     pub sponsors: Vec<String>,
     pub livery_text: Vec<String>,
-    /// Visible action effects around the car: `airborne`, `dust`, `tyre_smoke`,
-    /// `spray`, `flames`, `sparks`, `contact`, `wheel_lift`; a motorcycle also
-    /// `knee_down`, `elbow_down`, `foot_down`.
+    /// Visible action effects around the vehicle, from the shared v4 action
+    /// set ([`VEHICLE_ACTION_TAGS`]); a motorcycle adds the rider's own tags.
     pub action: Vec<String>,
     /// What the model based the make/model on: "badge", "script" or "design".
     pub model_evidence: Option<String>,
@@ -3053,8 +3103,7 @@ fn number_candidates(
 /// The action effects the model reported, restricted to the schema's set so a
 /// free-form answer cannot put prose where the UI expects a tag.
 fn action_list(value: Option<&Value>) -> Vec<String> {
-    // Every car tag is a bike tag too, so the bike list is the whole set.
-    const KNOWN: [&str; 11] = BIKE_ACTION_TAGS;
+    const KNOWN: [&str; 38] = VEHICLE_ACTION_TAGS;
     let mut out: Vec<String> = Vec::new();
     for item in value.and_then(Value::as_array).into_iter().flatten() {
         let Some(word) = item.as_str() else {
@@ -3564,7 +3613,11 @@ mod tests {
             Some("Black and green Ford Mustang mid-air over a kerb, with dust behind the rear tyres in afternoon light.")
         );
         assert_eq!(d.body_type.as_deref(), Some("race_car"));
-        assert_eq!(d.action, vec!["airborne".to_string()]);
+        assert_eq!(
+            d.action,
+            vec!["airborne".to_string(), "kerb_strike".to_string()],
+            "v4 car tags parse; an invented tag is still dropped"
+        );
         assert_eq!(d.race_number.as_deref(), Some("43"));
         assert!(d.is_competition);
     }
@@ -3682,6 +3735,22 @@ mod tests {
     }
 
     #[test]
+    fn every_v4_vehicle_action_tag_survives_the_parser() {
+        for tag in VEHICLE_ACTION_TAGS {
+            let reply = json!({"action": [tag]});
+            assert_eq!(
+                action_list(reply.get("action")),
+                vec![tag],
+                "{tag} is in the v4 car/bike prompts and must parse"
+            );
+        }
+        // The same reply may carry several; order is kept and duplicates dropped.
+        let all = json!({"action": VEHICLE_ACTION_TAGS.to_vec()});
+        assert_eq!(action_list(all.get("action")).len(), VEHICLE_ACTION_TAGS.len());
+        assert!(action_list(Some(&json!(["not_a_tag"]))).is_empty());
+    }
+
+    #[test]
     fn the_prompt_asks_for_every_number_and_its_panel() {
         let settings = Settings::default();
         let prompt = vehicle_prompt(&settings, false, &VlmHints::default());
@@ -3733,10 +3802,33 @@ mod tests {
         assert!(cycle.contains("bicycle"), "{cycle}");
         assert!(!cycle.contains("motorcycle"), "{cycle}");
         assert!(ask(SubjectKind::Road, true).contains("motorcycle"));
-        assert!(ask(SubjectKind::Road, false).contains("competition car"));
+        assert!(ask(SubjectKind::Road, false).contains("You are reading one car in a photo."));
+        assert!(
+            ask(SubjectKind::HeavyVehicle, false).contains("heavy working vehicle"),
+            "a truck or bus gets its own prompt"
+        );
         assert_eq!(SubjectKind::from_class("airplane"), SubjectKind::Aircraft);
         assert_eq!(SubjectKind::from_class("bicycle"), SubjectKind::Bicycle);
         assert_eq!(SubjectKind::from_class("truck"), SubjectKind::Road);
+        use conrod_core::profile::ShootPreset;
+        assert_eq!(
+            SubjectKind::for_class("truck", ShootPreset::HeavyVehicle),
+            SubjectKind::HeavyVehicle
+        );
+        assert_eq!(
+            SubjectKind::for_class("bus", ShootPreset::HeavyVehicle),
+            SubjectKind::HeavyVehicle
+        );
+        assert_eq!(
+            SubjectKind::for_class("truck", ShootPreset::Motorsport),
+            SubjectKind::Road,
+            "a heavy class outside its preset stays a road vehicle"
+        );
+        assert_eq!(
+            SubjectKind::for_class("airplane", ShootPreset::HeavyVehicle),
+            SubjectKind::Aircraft,
+            "the preset only changes trucks and buses"
+        );
     }
 
     #[test]
@@ -3765,6 +3857,7 @@ mod tests {
         for provider in ["ollama", "builtin"] {
             let settings = Settings {
                 vlm_provider: provider.into(),
+                vlm_input_edge: 1024,
                 ..Settings::default()
             };
             let hints = VlmHints {
@@ -3804,6 +3897,7 @@ mod tests {
         };
         let local = Settings {
             vlm_provider: "ollama".into(),
+            vlm_input_edge: 1024,
             ..Settings::default()
         };
         let fit = vehicle_prompt_fit(&local, false, &short);
@@ -4627,7 +4721,7 @@ mod tests {
         assert!(sent["system"]
             .as_str()
             .unwrap()
-            .contains("You are reading one competition car"));
+            .contains("You are reading one car in a photo"));
         assert_eq!(sent["options"]["num_ctx"], json!(4096));
         assert_eq!(sent["options"]["num_batch"], json!(2048));
     }

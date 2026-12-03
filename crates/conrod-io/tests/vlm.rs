@@ -353,9 +353,12 @@ fn vehicle_prompt_matches_the_album_targets() {
     assert!(baseline.contains("Reply with one JSON object only."));
     assert!(baseline.contains("- plate: the registration plate"));
     assert!(!baseline.contains("{CANDIDATES}"));
-    assert!(baseline.len() < 2000, "local prompt should stay concise");
+    assert!(
+        baseline.len() < 4200,
+        "local prompt (v4 car text plus tail) should stay concise"
+    );
     settings.scan_profile = "motorsport-rally".into();
-    assert!(vehicle_prompt(&settings, false, &hints).len() < 2000);
+    assert!(vehicle_prompt(&settings, false, &hints).len() < 4200);
     settings.read_numbers = false;
     let road = vehicle_prompt(&settings, false, &hints);
     assert!(road.contains("Set number to null."));
@@ -367,7 +370,10 @@ fn vehicle_prompt_matches_the_album_targets() {
 
 #[test]
 fn racing_hints_drop_the_plate_from_prompt_and_schema() {
-    let settings = Settings::default();
+    let settings = Settings {
+        vlm_input_edge: 1024,
+        ..Settings::default()
+    };
     let racing = VlmHints {
         racing: true,
         candidates: vec!["Ford Mustang S650".into(), "Toyota GR Supra".into()],

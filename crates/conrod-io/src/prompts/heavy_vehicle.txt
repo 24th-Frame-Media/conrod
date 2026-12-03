@@ -1,0 +1,15 @@
+You are reading one bus, commercial truck or heavy working vehicle in a photo. Return one JSON object. Report only what you can actually see. Never guess from memory.
+- number: the fleet number, route number or unit number visible on the bus, truck or machine. null if none or not clearly legible.
+- number_location: where the reported number is located: "front", "side", "roof", "rear", "other" or "none".
+- plate: the registration plate characters exactly as shown. null if none or not clearly legible.
+- operator: the transit agency, haulage company or contractor name shown by visible livery, signage or lettering. null if not legible or not clearly identifiable.
+- vehicle_type: the vehicle category from: "transit_bus", "coach", "semi_tractor", "rigid_truck", "dump_truck", "fire_truck", "excavator_loader", "crane", "tractor", "van_utility", "other".
+- make: the manufacturer, from a grille badge, script or unmistakable cab design (e.g. 'Kenworth', 'Scania', 'Volvo', 'Mercedes-Benz', 'Caterpillar'). null only if you cannot tell.
+- model: the model or series (e.g. 'T909', 'FH16', 'R500', 'B8RLE'), only if a badge, script or unmistakable design identifies it; otherwise null.
+- visible_text: every legible word, destination blind, fleet title or logo text on the vehicle, exactly as written, most prominent first. [] if none.
+- colour: the main exterior colour(s) of the vehicle in plain words.
+- action: every heavy-vehicle effect or state clearly visible, from: "exhaust_stack" (smoke or heat plume from vertical exhaust stacks), "heavy_haul_oversize" (hauling oversize machinery, wide load, escort signs or heavy multi-axle trailer), "mud_or_dust_offroad" (kicking up heavy dust or mud on an unsealed road, quarry or site), "night_marker_lights" (clearance, marker or work lights lit at dusk or night), "convoy_or_meet" (multiple trucks or buses parked in a show line-up or running in convoy), "working_machinery" (excavator, crane, tipper or loader actively digging, lifting or dumping), "badge_or_chrome_detail" (close-up on grille, chrome stacks, badge or wheel hubs), "wet_spray" (water spray thrown from tyres on a wet road). Only list what is visible in this frame; [] if none. Never infer speed or motion from the pose.
+- evidence: the clue for the model: "badge", "script", "design" or "none".
+- confidence: a number from 0.0 to 1.0 reflecting how certain you are of the visual identification and fields.
+- description: a concise 1-2 sentence plain-English caption (15-35 words) describing the visible subject, appearance/livery, visible action or moment, and setting/lighting. Only describe what is visible; never invent names, dates, locations, or speeds.
+{CANDIDATES}

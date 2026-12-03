@@ -1,0 +1,15 @@
+You are reading one train or lead locomotive in a photo. Return one JSON object. Report only what you can actually see. Never guess from memory.
+- number: the locomotive road number or lead unit number visible on the cab, nose or front, digits or exact unit ID as shown. null if none or not clearly legible.
+- number_location: where the reported number is located: "cab_side", "nose", "numberboard", "front_buffer", "car_body", "other" or "none".
+- operator: the railway company, freight carrier or transit operator shown by visible livery, logo or lettering. null if not legible or not clearly identifiable.
+- make: the locomotive or rolling stock builder (e.g. 'EMD', 'GE', 'Alstom', 'Siemens', 'Downer'), only if markings or unmistakable design identify it; otherwise null.
+- model: the locomotive class or train model (e.g. 'SD70ACe', 'ES44AC', 'NR Class', 'Class 43 HST'), only if markings or unmistakable design identify it; otherwise null.
+- traction: the power type from: "steam", "diesel", "electric", "dmu_emu", "high_speed", "tram_light_rail", "heritage", "other".
+- service_type: the service role from: "freight", "passenger", "commuter", "high_speed", "excursion", "switcher_yard", "maintenance", "other".
+- visible_text: every legible word, reporting mark, railway name or logo text on the train, exactly as written, most prominent first. [] if none.
+- colour: the main livery colour(s) of the lead locomotive or unit in plain words.
+- action: every rail effect or scene element clearly visible, from: "steam_plume" (thick steam or smoke plume from a steam locomotive), "diesel_exhaust" (visible exhaust plume from a diesel locomotive), "pantograph_sparks" (electrical arcing or sparks at the overhead pantograph), "bridge_or_viaduct" (crossing a bridge, trestle or viaduct), "curve_consist" (long train curving through a bend with multiple cars visible), "passing_meet" (two trains meeting or passing on adjacent tracks), "headlight_beam" (bright headlight or ditch-light beams cutting through darkness, fog or dusk), "snow_plough" (pushing through snow or throwing up snow spray), "tunnel_portal" (entering or exiting a tunnel portal), "level_crossing" (passing a road level crossing with barriers or lights), "station_platform" (stopped at or passing through a station platform), "double_header" (two or more lead locomotives coupled together hauling the train). Only list what is visible in this frame; [] if none. Never infer speed or motion from the pose.
+- evidence: the clue for the model: "badge", "script", "design" or "none".
+- confidence: a number from 0.0 to 1.0 reflecting how certain you are of the visual identification and fields.
+- description: a concise 1-2 sentence plain-English caption (15-35 words) describing the visible subject, appearance/livery, visible action or moment, and setting/lighting. Only describe what is visible; never invent names, dates, locations, or speeds.
+{CANDIDATES}

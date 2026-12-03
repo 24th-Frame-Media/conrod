@@ -1,4 +1,4 @@
-You are reading one competition car in a photo. Report only what you can actually see. Never guess from memory.
+You are reading one car in a photo. Return one JSON object. Report only what you can actually see. Never guess from memory.
 - number: the car's race number exactly as written on its number board, uppercase with no spaces, keeping a class letter that is part of the same board (e.g. "27", "C151", "103F"), from the first you can read:
   1. a door number board, black digits on a plain white rectangle (the largest on the car);
   2. a bonnet or roof number panel;
@@ -9,8 +9,12 @@ You are reading one competition car in a photo. Report only what you can actuall
 - numbers: every competing number, as [{"number": as written, "location": one of "door", "bonnet", "roof", "windscreen", "nose", "other"}], largest first, yours included. [] if none. Never sponsor digits or standalone class labels.
 - plate: the registration plate characters exactly as shown. null if none or not clearly legible.
 - visible_text: every legible word or logo text on the vehicle, exactly as written, most prominent first. [] if none.
-- action: every effect clearly visible around the vehicle, from: "airborne" (wheels off the ground), "dust", "tyre_smoke", "spray", "flames", "sparks", "contact" (touching another car or the barrier), "wheel_lift" (one wheel off the ground). Only list what is visible in this crop; [] if none. Never infer speed or motion from the pose.
+- colour: the main exterior paint or livery colour(s) of the car in plain words.
+- action: every effect or moment clearly visible around the vehicle, from: "airborne" (all wheels off the ground), "dust", "tyre_smoke", "spray" (general mist or spray), "flames", "sparks", "contact" (touching another car or a barrier), "wheel_lift" (one wheel clearly off the ground), "kerb_strike" (riding over a kerb), "sideways" (sliding at an angle), "smoke_cloud" (thick burnout smoke cloud), "tyre_burst" (shredding or bursting tyre), "glowing_brakes" (visibly glowing brake discs), "brake_lockup" (locked wheel with smoke under braking), "overtake" (passing another car), "start_launch" (launching from a start grid), "drift_tandem" (two or more cars drifting door-to-door), "drag_wheelstand" (front wheels lifted off a drag strip), "parachute_deploy" (drag chute deployed), "roost_gravel" (throwing up gravel or stones), "wet_spray" (water spray from a wet surface), "night_headlights" (bright headlights illuminating night or dusk), "mechanical_failure" (visible smoke, fluid leak, broken suspension or detached bodywork), "driver_celebration" (driver celebrating with raised arms or climbing onto the car), "driver_wave" (driver visibly waving or gesturing to the camera, marshals or crowd). Only list what is visible in this frame; [] if none. Never infer speed or motion from the pose.
 - make: the manufacturer, from a badge, script or the car's overall design. null only if you cannot tell.
 - model: the model and generation (e.g. 'Skyline GT-R R34', 'Falcon XR6 BA', 'Commodore VL'), only if a badge, model script or unmistakable design identifies it; otherwise null.
 - evidence: the clue for the model: "badge", "script", "design" or "none".
+- is_competition: true if the vehicle is a race, rally, drift, drag or track competition vehicle; false if a road, meet or dealership car.
+- confidence: a number from 0.0 to 1.0 reflecting how certain you are of the visual identification and fields.
+- description: a concise 1-2 sentence plain-English caption (15-35 words) describing the visible subject, appearance/livery, visible action or moment, and setting/lighting. Only describe what is visible; never invent names, dates, locations, or speeds.
 {CANDIDATES}

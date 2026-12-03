@@ -12,6 +12,7 @@ use conrod_core::analysis::{
     choose_race_number, corroborated, merge_number, NumberCandidate, OcrReading, VehicleAnalysis,
 };
 use conrod_core::entrylist::{self, EntryList};
+use conrod_core::profile::ShootPreset;
 use conrod_core::registry::{self, KnownVehicle};
 use conrod_core::settings::Settings;
 use conrod_io::settings::Settings as IoSettings;
@@ -294,7 +295,10 @@ pub fn read_vision(
     // competition shoot reads numbers and does not ask the model for plates.
     let lanes = s.lanes();
     let racing = lanes.numbers && !lanes.plates;
-    let subject = vlm::SubjectKind::from_class(kind);
+    // The resolved preset decides whether a detector truck or bus is read with
+    // the heavy-vehicle prompt; a truck in any other album stays a road vehicle.
+    let preset = ShootPreset::parse(&s.scan_profile);
+    let subject = vlm::SubjectKind::for_class(kind, preset);
     let mut vlm_prompt = None;
     if s.use_vlm && lanes.asks_model() {
         if let Some((_, io)) = describer.as_ref() {
