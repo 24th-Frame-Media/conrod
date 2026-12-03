@@ -645,8 +645,8 @@ mod tests {
         for name in [
             "conrod-decider-2b-q8_0.gguf",
             "mmproj-conrod-decider-2b-f16.gguf",
-            "conrod-spotter-2b-v3-q8_0.gguf",
-            "mmproj-conrod-spotter-2b-v3-f16.gguf",
+            "conrod-spotter-2b-v4-q8_0.gguf",
+            "mmproj-conrod-spotter-2b-v4-f16.gguf",
         ] {
             let a = all.iter().find(|a| a.name == name).expect(name);
             assert!(a.pinned() && a.optional, "{name}");
@@ -699,7 +699,7 @@ mod tests {
     fn a_private_hugging_face_file_answers_a_head_request_with_the_token() {
         let asset = manifest()
             .into_iter()
-            .find(|a| a.name == "conrod-spotter-2b-v3-q8_0.gguf")
+            .find(|a| a.name == "conrod-spotter-2b-v4-q8_0.gguf")
             .unwrap();
         let url = &asset.sources[0];
         let agent = ureq::Agent::config_builder()

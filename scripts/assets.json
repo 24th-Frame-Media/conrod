@@ -1,4 +1,4 @@
-﻿{
+{
   "release": "https://github.com/24th-Frame-Media/conrod/releases/download/assets-v1",
   "assets": [
     {
@@ -195,7 +195,7 @@
       "extract": false,
       "optional": true,
       "licence": "Apache-2.0 (conrod-decider:2b, a Qwen3-VL-2B student distilled from pplx-decider-flash-v1.2; opt-in decision model, 2.2 GB)",
-      "note": "Private Hugging Face repo: needs HF_TOKEN or ~/.cache/huggingface/token (a read token for kapsikkum).",
+      "note": "Private Hugging Face repo: needs HF_TOKEN or ~/.cache/huggingface/token. The v4 decision model is coming soon; this is the current 2b release.",
       "sha256": "10c68d3932da8a4efe2735dcedc0418203e345581d74bc3bf773a0c91b1d7514",
       "size": 2165040512,
       "sources": [
@@ -216,29 +216,29 @@
       ]
     },
     {
-      "name": "conrod-spotter-2b-v3-q8_0.gguf",
+      "name": "conrod-spotter-2b-v4-q8_0.gguf",
       "dest": "models",
       "extract": false,
       "optional": true,
-      "licence": "Apache-2.0 (conrod-spotter-2b-v3, a Qwen3-VL-2B fine-tune for vehicles, plates, race numbers and action tags; opt-in built-in vision model, 1.8 GB)",
-      "note": "Private Hugging Face repo: needs HF_TOKEN or ~/.cache/huggingface/token (a read token for kapsikkum).",
-      "sha256": "84cc9f6fdb5b777c15209327cd01ef6e2769cb68781638d41fceb7c1c4c888c1",
+      "licence": "Apache-2.0 (conrod-spotter-2b-v4, a Qwen3-VL-2B fine-tune for cars, motorcycles, trucks and buses: make, model, plates, race numbers and captions; opt-in built-in vision model, 1.8 GB)",
+      "note": "Public Hugging Face repo, Apache-2.0. Served at Q8_0 with a Q8_0 KV cache, 4096 context and one slot: about 3 GB of VRAM.",
+      "sha256": "fd594b009a1a9568cc5f7d70b5c4afc6bc73120f23f65bfedc1f5fc5adc894f2",
       "size": 1834427520,
       "sources": [
-        "https://huggingface.co/kapsikkum/conrod-spotter-2b/resolve/main/conrod-spotter-2b-v3-q8_0.gguf"
+        "https://huggingface.co/kapsikkum/conrod-spotter-2b/resolve/main/conrod-spotter-2b-v4-q8_0.gguf"
       ]
     },
     {
-      "name": "mmproj-conrod-spotter-2b-v3-f16.gguf",
+      "name": "mmproj-conrod-spotter-2b-v4-f16.gguf",
       "dest": "models",
       "extract": false,
       "optional": true,
-      "licence": "Apache-2.0 (conrod-spotter-2b-v3 vision projector)",
-      "note": "Private Hugging Face repo: needs HF_TOKEN or ~/.cache/huggingface/token (a read token for kapsikkum).",
-      "sha256": "07eb6cc812fa7c41ae1581ff78b65588302e88dd02f08a51ba4a86cb869bdffd",
+      "licence": "Apache-2.0 (conrod-spotter-2b-v4 vision projector)",
+      "note": "Public Hugging Face repo, Apache-2.0. The projector stays F16: quantising it costs accuracy for very little memory.",
+      "sha256": "27297d58d59e6bcba373b0d389997ce22299e5151d39a21ca776d5f88dc29c9a",
       "size": 819394784,
       "sources": [
-        "https://huggingface.co/kapsikkum/conrod-spotter-2b/resolve/main/mmproj-conrod-spotter-2b-v3-f16.gguf"
+        "https://huggingface.co/kapsikkum/conrod-spotter-2b/resolve/main/mmproj-conrod-spotter-2b-v4-f16.gguf"
       ]
     },
     {

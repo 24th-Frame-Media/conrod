@@ -45,12 +45,13 @@ pub const TASTE_HEAD: &str = "taste-head.json";
 /// projector. Opt-in (optional in scripts/assets.json), fetched resumably.
 pub const VISION: &str = "Qwen3VL-8B-Instruct-Q4_K_M.gguf";
 pub const VISION_MMPROJ: &str = "mmproj-Qwen3VL-8B-Instruct-F16.gguf";
-/// conrod-spotter-2b-v3: the Qwen3-VL-2B fine-tune for vehicles, plates, race
-/// numbers and action tags. When both files are installed the built-in vision
-/// server runs it instead of the stock 8B (see [`builtin_vision`]). Opt-in,
-/// placed by hand until it is hosted.
-pub const SPOTTER: &str = "conrod-spotter-2b-v3-q8_0.gguf";
-pub const SPOTTER_MMPROJ: &str = "mmproj-conrod-spotter-2b-v3-f16.gguf";
+/// conrod-spotter-2b-v4: the Qwen3-VL-2B fine-tune for cars, motorcycles,
+/// trucks and buses (make, model, plates, race numbers, captions and action
+/// tags). When both files are installed the built-in vision server runs it
+/// instead of the stock 8B (see [`builtin_vision`]). Opt-in, public on Hugging
+/// Face under Apache-2.0.
+pub const SPOTTER: &str = "conrod-spotter-2b-v4-q8_0.gguf";
+pub const SPOTTER_MMPROJ: &str = "mmproj-conrod-spotter-2b-v4-f16.gguf";
 /// The decision model (Perplexity pplx-decider-flash-v1.2, official GGUF): int8 weights,
 /// the vision projector, and the int4 file derived from the int8 on the machine.
 /// All opt-in (optional in scripts/assets.json).
@@ -59,6 +60,7 @@ pub const DECIDER_INT4: &str = "decider-flash-v1.2-q4_k_m.gguf";
 pub const DECIDER_MMPROJ: &str = "mmproj-decider-flash-v1.2-f16.gguf";
 /// The distilled student of the decision model (conrod-decider:2b, a Qwen3-VL-2B
 /// fine-tune): Q8_0 weights and its own vision projector. Opt-in like the rest.
+/// The v4 decision model is still training; this is the current 2b release.
 pub const DECIDER_2B: &str = "conrod-decider-2b-q8_0.gguf";
 pub const DECIDER_2B_MMPROJ: &str = "mmproj-conrod-decider-2b-f16.gguf";
 /// The llama.cpp runtime asset (a folder id, unpacked under <data>/tools).
