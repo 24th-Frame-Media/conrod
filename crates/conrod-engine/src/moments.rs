@@ -29,35 +29,120 @@ use std::sync::Arc;
 const TYPE_FRAMES_PER_BURST: usize = 3;
 /// Frames of the album the `auto` type question sees, spread evenly.
 const TYPE_SAMPLE: usize = 8;
-/// The concrete types an `auto` album can be told it fits. A suggestion only;
-/// the photographer still accepts it.
-const TYPE_CHOICES: [(&str, &str); 10] = [
+/// The concrete v4 shoot groups an `auto` album can be told it fits, in the
+/// order the vocabulary lists them. A suggestion only; the photographer still
+/// accepts it, and it opens [`suggested_preset`]'s preset when they do.
+const TYPE_CHOICES: [(&str, &str); 24] = [
     (
-        "motorsport",
-        "Circuit racing or a track day: cars and motorcycles in action",
+        "motorsport-car",
+        "Car racing, track day, rally, drift, drag or burnouts: competition cars in action",
+    ),
+    (
+        "motorsport-bike",
+        "Motorcycle racing, motocross, track day or stunt riding: bikes and riders in action",
     ),
     (
         "motorsport-meet",
-        "A car meet or show: parked and posed vehicles",
+        "A car or bike meet, show or dealership lot: parked and posed vehicles",
     ),
-    ("sport-rodeo", "A rodeo: riders on bucking bulls or horses"),
+    (
+        "aviation",
+        "Aviation or an airshow: aircraft in flight, taxiing or on static display",
+    ),
+    (
+        "rail",
+        "Trains and railways: locomotives, passenger rolling stock or freight consists",
+    ),
+    (
+        "maritime",
+        "Maritime and ships: commercial vessels, yachts, ferries or naval craft on water",
+    ),
+    (
+        "heavy-vehicle",
+        "Buses, coaches, commercial trucks or heavy working machinery",
+    ),
+    (
+        "sport-field",
+        "Field sports: football, rugby, cricket, hockey or baseball on grass or turf",
+    ),
+    (
+        "sport-court",
+        "Court sports: basketball, tennis, volleyball, netball or badminton",
+    ),
+    (
+        "sport-cycling",
+        "Cycling: road racing, criterium, track, gravel or mountain biking",
+    ),
+    (
+        "sport-action",
+        "Action sports: surfing, skateboarding, snowboarding, skiing or BMX",
+    ),
+    (
+        "sport-rodeo",
+        "A rodeo: riders on bucking bulls or broncs, and roping events",
+    ),
     (
         "sport-equestrian",
-        "Equestrian: horses and riders over fences",
+        "Equestrian: horses and riders over fences, dressage or flat racing",
     ),
-    ("wedding", "A wedding: the couple, vows and guests"),
+    (
+        "wildlife-birds",
+        "Wild birds: birds in flight, perched or hunting in nature",
+    ),
+    (
+        "wildlife-mammals",
+        "Wild mammals: wild land or marine mammals in their natural habitat",
+    ),
+    (
+        "portrait-pets",
+        "Pets: dogs, cats and domestic animals at home or outdoors",
+    ),
+    (
+        "wedding",
+        "A wedding: the couple, ceremony, vows and reception guests",
+    ),
     (
         "portrait",
-        "A portrait session: people posed for the camera",
+        "A portrait session: individuals, couples or groups posed for the camera",
     ),
-    ("event", "An event: people, performers and the crowd"),
-    ("concert", "A concert: performers and stage light"),
-    ("wildlife-birds", "Birds or wildlife: animals in the wild"),
+    (
+        "event",
+        "An event or party: conferences, shows, parades, crowds and celebrations",
+    ),
+    (
+        "concert",
+        "A concert or gig: performers, musicians and stage lighting",
+    ),
     (
         "landscape",
-        "Landscape or property: places, rooms and horizons",
+        "Landscape or property: scenic vistas, horizons, architecture and rooms",
+    ),
+    (
+        "astro",
+        "Astrophotography: Milky Way, aurora, star trails, meteors, moon or deep sky",
+    ),
+    (
+        "street",
+        "Street photography: candid urban scenes, passers-by, shadows and reflections",
+    ),
+    (
+        "nature-macro",
+        "Nature macro: close-up insects, flowers, dew droplets and small natural textures",
     ),
 ];
+
+/// The preset an `auto` album opens with when the judge suggests `group`: the
+/// car and bike groups open their capture-first preset, a meet its meet preset,
+/// and every other group the preset of the same name. An unknown group has no
+/// preset, so a suggestion can never open something that does not exist.
+fn suggested_preset(group: &str) -> Option<ShootPreset> {
+    match group {
+        "motorsport-car" => Some(ShootPreset::Motorsport),
+        "motorsport-bike" => Some(ShootPreset::MotorsportBikeRoad),
+        "motorsport-meet" => Some(ShootPreset::MotorsportMeet),
+        group => ShootPreset::from_name(group),
+    }
+}
 
 /// Longest side of a frame sent to the judge: well inside the decider's 1.6 MP.
 const FRAME_EDGE: u32 = 1280;
@@ -639,18 +724,25 @@ fn auto_type_round(
         task.detail(format!("No type suggestion: the model named {choice}"));
         return Ok(None);
     }
+    // The job stores the preset the album would open with, not the group name:
+    // accepting a suggestion resolves it through the preset list.
+    let Some(preset) = suggested_preset(&choice) else {
+        task.detail(format!("No type suggestion: {choice} has no preset"));
+        return Ok(None);
+    };
     lock(&d.db)
         .execute(
             "UPDATE jobs SET shoot_type_suggested=?, shoot_type_confidence=? WHERE id=?",
-            params![choice, confidence, job],
+            params![preset.name(), confidence, job],
         )
         .map_err(err)?;
     task.detail(format!(
-        "Suggested shoot type: {choice} ({:.0}% sure)",
+        "Suggested shoot type: {} ({:.0}% sure)",
+        preset.name(),
         confidence * 100.0
     ));
     let _ = cfg;
-    Ok(Some((choice, confidence)))
+    Ok(Some((preset.name().to_string(), confidence)))
 }
 
 /// `accept_type_suggestion {jobId, type}`: the photographer accepting the
@@ -1173,6 +1265,188 @@ mod tests {
             accepted, None,
             "nothing was accepted on the photographer's behalf"
         );
+    }
+
+    #[test]
+    fn the_type_choices_are_the_v4_groups_in_vocabulary_order() {
+        let names: Vec<&str> = TYPE_CHOICES.iter().map(|(name, _)| *name).collect();
+        assert_eq!(
+            names,
+            [
+                "motorsport-car",
+                "motorsport-bike",
+                "motorsport-meet",
+                "aviation",
+                "rail",
+                "maritime",
+                "heavy-vehicle",
+                "sport-field",
+                "sport-court",
+                "sport-cycling",
+                "sport-action",
+                "sport-rodeo",
+                "sport-equestrian",
+                "wildlife-birds",
+                "wildlife-mammals",
+                "portrait-pets",
+                "wedding",
+                "portrait",
+                "event",
+                "concert",
+                "landscape",
+                "astro",
+                "street",
+                "nature-macro",
+            ]
+        );
+    }
+
+    #[test]
+    fn every_v4_group_maps_to_a_preset_that_exists() {
+        assert_eq!(
+            suggested_preset("motorsport-car"),
+            Some(ShootPreset::Motorsport)
+        );
+        assert_eq!(
+            suggested_preset("motorsport-bike"),
+            Some(ShootPreset::MotorsportBikeRoad)
+        );
+        assert_eq!(
+            suggested_preset("motorsport-meet"),
+            Some(ShootPreset::MotorsportMeet)
+        );
+        for (group, _) in TYPE_CHOICES {
+            let preset = suggested_preset(group)
+                .unwrap_or_else(|| panic!("{group} maps to no preset"));
+            assert_eq!(
+                ShootPreset::from_name(preset.name()),
+                Some(preset),
+                "{group} maps to a preset that is not in the preset list"
+            );
+        }
+        assert_eq!(suggested_preset("not-a-shoot"), None);
+    }
+
+    #[test]
+    fn an_auto_album_stores_the_preset_the_suggested_group_opens() {
+        use crate::testkit::Lib;
+        use conrod_core::profile::{Lanes, Overrides};
+
+        struct Typer(&'static str);
+        impl MomentJudge for Typer {
+            fn name(&self) -> &'static str {
+                "fake"
+            }
+            fn judge(
+                &self,
+                _context: &str,
+                _vocab: &[Moment],
+                _image: &str,
+            ) -> std::result::Result<MomentVerdict, String> {
+                Ok(MomentVerdict::default())
+            }
+            fn choose(
+                &self,
+                _context: &str,
+                options: &[(&str, &str)],
+                _images: &[String],
+            ) -> std::result::Result<Option<(String, f64)>, String> {
+                assert!(
+                    options.iter().any(|(name, _)| *name == self.0),
+                    "{} is not offered",
+                    self.0
+                );
+                Ok(Some((self.0.into(), 0.9)))
+            }
+        }
+
+        let lib = Lib::new("auto-type-group");
+        let id = lib.frame("a.jpg", Some(1));
+        lib.sql(
+            "UPDATE images SET preview_path=? WHERE id=?",
+            rusqlite::params![preview(&lib, "spread.jpg"), id],
+        );
+        lib.sql(
+            "UPDATE jobs SET settings_json='{\"scan_profile\":\"auto\"}' WHERE id=?",
+            [lib.job],
+        );
+        let lanes = Lanes::resolve(ShootPreset::Auto, false, &Overrides::default());
+        let task = lib.d().hub.start("Judging moments", 0);
+        let got = run_type_round(
+            lib.d(),
+            lib.job,
+            &AtomicBool::new(false),
+            &task,
+            &Settings::default(),
+            &lanes,
+            &Typer("motorsport-car"),
+            None,
+        )
+        .unwrap();
+        assert_eq!(got, Some(("motorsport".into(), 0.9)));
+        let suggested: String =
+            lib.one("SELECT shoot_type_suggested FROM jobs WHERE id=?", [lib.job]);
+        assert_eq!(
+            suggested, "motorsport",
+            "the job stores the preset the album would open with, not the group"
+        );
+    }
+
+    #[test]
+    fn an_auto_album_rejects_a_name_it_does_not_offer() {
+        use crate::testkit::Lib;
+        use conrod_core::profile::{Lanes, Overrides};
+
+        struct Typer;
+        impl MomentJudge for Typer {
+            fn name(&self) -> &'static str {
+                "fake"
+            }
+            fn judge(
+                &self,
+                _context: &str,
+                _vocab: &[Moment],
+                _image: &str,
+            ) -> std::result::Result<MomentVerdict, String> {
+                Ok(MomentVerdict::default())
+            }
+            fn choose(
+                &self,
+                _context: &str,
+                _options: &[(&str, &str)],
+                _images: &[String],
+            ) -> std::result::Result<Option<(String, f64)>, String> {
+                Ok(Some(("not-a-group".into(), 0.9)))
+            }
+        }
+
+        let lib = Lib::new("auto-type-unknown");
+        let id = lib.frame("a.jpg", Some(1));
+        lib.sql(
+            "UPDATE images SET preview_path=? WHERE id=?",
+            rusqlite::params![preview(&lib, "spread.jpg"), id],
+        );
+        lib.sql(
+            "UPDATE jobs SET settings_json='{\"scan_profile\":\"auto\"}' WHERE id=?",
+            [lib.job],
+        );
+        let lanes = Lanes::resolve(ShootPreset::Auto, false, &Overrides::default());
+        let task = lib.d().hub.start("Judging moments", 0);
+        let got = run_type_round(
+            lib.d(),
+            lib.job,
+            &AtomicBool::new(false),
+            &task,
+            &Settings::default(),
+            &lanes,
+            &Typer,
+            None,
+        )
+        .unwrap();
+        assert_eq!(got, None, "a name the album never offered is refused");
+        let suggested: Option<String> =
+            lib.one("SELECT shoot_type_suggested FROM jobs WHERE id=?", [lib.job]);
+        assert_eq!(suggested, None, "nothing is stored on a refusal");
     }
 
     #[test]

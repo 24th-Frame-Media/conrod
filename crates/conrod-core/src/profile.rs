@@ -414,6 +414,16 @@ impl ShootPreset {
         }
     }
 
+    /// The preset a name spells, when it is one: the inverse of [`name`]. Unlike
+    /// [`parse`], an unknown name is `None` instead of a guessed preset.
+    pub fn from_name(name: &str) -> Option<ShootPreset> {
+        let wanted = name.trim();
+        ShootPreset::ALL
+            .iter()
+            .copied()
+            .find(|preset| preset.name().eq_ignore_ascii_case(wanted))
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             ShootPreset::Portrait => "portrait",
