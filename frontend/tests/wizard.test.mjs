@@ -19,9 +19,15 @@ test('every shoot type the wizard offers is one the engine knows, once', () => {
   assert.deepEqual(WIZARD_GROUPS.map((g) => g.title), ['Motorsport', 'Vehicles', 'Portraits', 'Events & sport', 'Mixed'], 'the wizard lists shoots exactly as Import does');
   // Every group header is its general preset and comes first, so the wizard offers all 40 presets.
   for (const group of WIZARD_GROUPS) {
-    assert.deepEqual(group.choices[0], { id: group.id, title: group.title, hint: group.hint }, group.id);
+    assert.deepEqual(
+      group.choices[0],
+      { id: group.id, title: group.generalTitle ?? group.title, hint: group.hint },
+      group.id,
+    );
   }
   assert.equal(WIZARD_PRESETS.length, 40);
+  // Auto is an album state, not a profile shoot: the engine's user profile accepts only real presets.
+  assert.ok(!WIZARD_PRESETS.includes('auto'), 'the wizard deliberately does not offer Auto');
 });
 
 test('the wizard opens by itself on a fresh install only', () => {
@@ -37,6 +43,47 @@ test('the wizard opens by itself on a fresh install only', () => {
 
 test('a skipped wizard changes nothing but remembers it was skipped', () => {
   assert.deepEqual(buildProfile({ selected: [] }), { done: true });
+});
+
+test('a re-run keeps shoot types and presets this build does not offer', () => {
+  const stored = {
+    done: true,
+    default_preset: 'time-lapse',
+    shoots: ['time-lapse', 'motorsport-track'],
+    blur: 'strict',
+    all: { moments_rank: false, evening: true },
+    presets: { 'time-lapse': { faces: true, plates: false }, 'motorsport-track': { plates: false } },
+    exposure: { bias: 1 },
+  };
+  const merged = buildProfile({ selected: ['wedding'], momentsRank: true }, stored);
+  assert.deepEqual(merged.shoots, ['wedding', 'time-lapse'], 'the newer build\'s type rides along');
+  assert.equal(merged.default_preset, 'wedding', 'the photographer\'s new first choice is the default');
+  assert.deepEqual(merged.presets['time-lapse'], { faces: true, plates: false }, 'unknown presets are untouched');
+  assert.equal(merged.presets['motorsport-track'], undefined, 'a known type the photographer removed loses its entry');
+  assert.deepEqual(merged.all, { evening: true }, 'other all-type switches survive; moments is the wizard\'s');
+  assert.deepEqual(merged.exposure, { bias: 1 }, 'unknown root keys are not the wizard\'s to drop');
+  assert.equal(merged.blur, undefined, 'the wizard owns the blur answer');
+  // The stored profile is only read, never edited in place.
+  assert.deepEqual(stored.presets['motorsport-track'], { plates: false });
+  assert.equal(stored.default_preset, 'time-lapse');
+});
+
+test('re-running without choosing types keeps unknown types, their default and their presets', () => {
+  const stored = {
+    done: true,
+    default_preset: 'time-lapse',
+    shoots: ['time-lapse', 'motorsport-track'],
+    presets: { 'time-lapse': { faces: true }, 'night-sky': { plates: 1 } },
+    all: { evening: true },
+  };
+  const merged = buildProfile({ selected: [] }, stored);
+  assert.deepEqual(merged.shoots, ['time-lapse']);
+  assert.equal(merged.default_preset, 'time-lapse');
+  assert.deepEqual(merged.presets, { 'time-lapse': { faces: true }, 'night-sky': { plates: 1 } });
+  assert.deepEqual(merged.all, { evening: true });
+  assert.equal(merged.done, true);
+  // Carried types are not previewed on the last screen, which only speaks for what the wizard offered.
+  assert.deepEqual(summaryLines({ shoots: ['time-lapse', 'wedding'] }).map((line) => line.preset), ['wedding']);
 });
 
 test('the first type chosen is the default, the rest follow as chosen', () => {
@@ -64,6 +111,20 @@ test('faces at motorsport are off until asked for, and people stay on', () => {
     assert.equal(isOn(policies[id], 'faces'), false, id);
   }
   assert.equal(isOn(applyOverrides(defaultSummary('motorsport-track'), { faces: true }), 'names'), true);
+});
+
+test('drift, drag and bike racing ask who is in the pictures too', () => {
+  const added = ['motorsport-drift', 'motorsport-drag', 'motorsport-bike-road', 'motorsport-bike-dirt', 'motorsport-bike-stunt'];
+  for (const id of added) {
+    assert.ok(PEOPLE_PRESETS.includes(id), id);
+    assert.equal(isOn(policies[id], 'people'), true, id);
+    assert.equal(isOn(policies[id], 'faces'), false, id);
+  }
+  // The face answer stores the same switch the older motorsport types store.
+  assert.deepEqual(buildProfile({ selected: ['motorsport-drift'], people: { 'motorsport-drift': 'faces' } }).presets['motorsport-drift'], { faces: true });
+  assert.deepEqual(buildProfile({ selected: ['motorsport-bike-road'], people: { 'motorsport-bike-road': 'none' } }).presets['motorsport-bike-road'], { people: false });
+  // The meets keep faces on, so they are not asked.
+  assert.ok(!PEOPLE_PRESETS.includes('motorsport-meet') && !PEOPLE_PRESETS.includes('motorsport-bike-meet'));
 });
 
 test('readers start from what the chosen types read, and only changed ones are saved', () => {

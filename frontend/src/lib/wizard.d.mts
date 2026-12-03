@@ -34,7 +34,7 @@ export function profileDefaults(profile: UserProfile | null | undefined, preset:
 export function shouldAutoOpenWizard(args: { profile: UserProfile | null | undefined; albums: number; whatsNewSeen: string | null | undefined }): boolean;
 export function prefilledReads(selected: string[], people?: Record<string, PeopleAnswer>): Record<string, boolean>;
 export function readerApplies(selected: string[], key: string, people?: Record<string, PeopleAnswer>): string[];
-export function buildProfile(args: { selected: string[]; people?: Record<string, PeopleAnswer>; reads?: Record<string, boolean>; blur?: string | null; momentsRank?: boolean }): UserProfile;
+export function buildProfile(args: { selected: string[]; people?: Record<string, PeopleAnswer>; reads?: Record<string, boolean>; blur?: string | null; momentsRank?: boolean }, existing?: UserProfile | null): UserProfile;
 export function answersFromProfile(profile: UserProfile | null | undefined): WizardAnswers;
 export function orderSelected(selected: string[], defaultId: string | null | undefined): string[];
 export function summaryLines(profile: UserProfile | null | undefined): SummaryLine[];

@@ -58,7 +58,11 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
   const answerFor = (id: string): PeopleAnswer => people[id] ?? 'around';
   const prefill = useMemo(() => prefilledReads(ordered, people), [ordered, people]);
   const checked = (key: string) => (typeof reads[key] === 'boolean' ? reads[key] : prefill[key]);
-  const profile = useMemo(() => buildProfile({ selected: ordered, people, reads, blur, momentsRank }), [ordered, people, reads, blur, momentsRank]);
+  // Merge into the stored profile so a re-run keeps newer-build shoot types, their presets and unknown keys.
+  const profile = useMemo(
+    () => buildProfile({ selected: ordered, people, reads, blur, momentsRank }, profileOf(settings)),
+    [ordered, people, reads, blur, momentsRank, settings],
+  );
   const lines = useMemo(() => summaryLines(profile), [profile]);
 
   const modelReady = status != null && canInstall(status);

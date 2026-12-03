@@ -9,10 +9,15 @@ import { applyOverrides, defaultSummary, READ_KEYS } from './presetPolicy.mjs';
  * What the wizard offers, grouped exactly as the Import sheet groups it (types.ts `PROFILE_GROUPS`): the same
  * Motorsport / Vehicles / Portraits / Events & sport / Mixed headings, hints, names and order, so a photographer
  * learns one list. The group's own id is its general preset and comes first in `choices`.
+ *
+ * Auto is deliberately left out. It is an album state ("no type chosen yet"), and the decision model's
+ * suggestion only sets the type of that one album; the engine's profile (`user_profile.rs`) accepts only real
+ * presets, so an Auto entry in `shoots` would be carried as an unknown type instead of doing anything. The
+ * Import sheet still offers Auto per album.
  */
 export const WIZARD_GROUPS = [
-  { id: 'motorsport', title: 'Motorsport', hint: 'Numbers, plates, pans, moments', choices: [
-    { id: 'motorsport', title: 'Motorsport', hint: 'Numbers, plates, pans, moments' },
+  { id: 'motorsport', title: 'Motorsport', hint: 'Numbers, pans and moments', choices: [
+    { id: 'motorsport', title: 'Motorsport', hint: 'Numbers, pans and moments' },
     { id: 'motorsport-track', title: 'Track days', hint: 'Road cars on a circuit' },
     { id: 'motorsport-rally', title: 'Rallies', hint: 'Stages, service parks, spectators' },
     { id: 'motorsport-bike-road', title: 'Bike racing' },
@@ -22,8 +27,8 @@ export const WIZARD_GROUPS = [
     { id: 'motorsport-burnouts', title: 'Burnouts', hint: 'Smoke, crowds, comps' },
     { id: 'motorsport-bike-stunt', title: 'Bike stunts' },
   ] },
-  { id: 'heavy-vehicle', title: 'Vehicles', hint: 'Parked cars, stock, trucks, boats, planes', choices: [
-    { id: 'heavy-vehicle', title: 'Vehicles', hint: 'Parked cars, stock, trucks, boats, planes' },
+  { id: 'heavy-vehicle', title: 'Vehicles', hint: 'Trucks, buses and heavy gear', generalTitle: 'Heavy vehicles', choices: [
+    { id: 'heavy-vehicle', title: 'Heavy vehicles', hint: 'Trucks, buses and heavy gear' },
     { id: 'motorsport-meet', title: 'Meet (Cars)', hint: 'Parked cars or bikes, owners and badges' },
     { id: 'motorsport-bike-meet', title: 'Meet (Bikes)' },
     { id: 'auto-dealer', title: 'Dealership stock', hint: 'One car at a time, clean and sharp' },
@@ -71,8 +76,15 @@ export function choiceTitle(id) {
   return CHOICES.find((c) => c.id === id)?.title ?? id;
 }
 
-/** Motorsport types where drivers, crew and a crowd are around the cars: the wizard asks who is in the pictures. */
-export const PEOPLE_PRESETS = ['motorsport', 'motorsport-track', 'motorsport-rally', 'motorsport-burnouts'];
+/**
+ * Motorsport types where riders, crew and a crowd are around the vehicles and faces stay off by default: the
+ * wizard asks who is in the pictures. The two meets are left out because faces are already part of those types.
+ */
+export const PEOPLE_PRESETS = [
+  'motorsport', 'motorsport-track', 'motorsport-rally', 'motorsport-burnouts',
+  'motorsport-drift', 'motorsport-drag',
+  'motorsport-bike-road', 'motorsport-bike-dirt', 'motorsport-bike-stunt',
+];
 
 /** The three answers to "who is in your pictures". `around` is Conrod's own default for these types. */
 export const PEOPLE_ANSWERS = [
@@ -146,14 +158,33 @@ function peopleSwitches(preset, answer) {
   return {};
 }
 
+const cloneValue = (value) => {
+  if (Array.isArray(value)) return value.map(cloneValue);
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, cloneValue(v)]));
+  return value;
+};
+const objectOf = (value) => (value && typeof value === 'object' && !Array.isArray(value) ? cloneValue(value) : {});
+
 /**
  * The profile the wizard saves. `selected` is in the order chosen, the default type first. `reads` holds only
  * the readers the photographer changed (true/false); an untouched one follows each type. A reader is changed only
  * where it can work (a plate needs a car), so a wedding never gets a plate switch.
+ *
+ * `existing` is the stored profile. The wizard owns only the answers it asked: `done`, its shoot list, the
+ * default it can name, `blur`, the moments switch, and the per-type switches of the types it offers. Everything
+ * else is carried through untouched, so a newer build's shoot types, their `presets` entries and unknown root
+ * keys survive a re-run (the engine does the same in `user_profile.rs`). A known type the photographer removed
+ * loses its entry: that part of the list is the wizard's.
  */
-export function buildProfile({ selected, people = {}, reads = {}, blur = null, momentsRank = true }) {
+export function buildProfile({ selected, people = {}, reads = {}, blur = null, momentsRank = true }, existing = {}) {
+  const prior = profileOf({ user_profile: existing });
   const shoots = [...new Set(selected.filter((id) => WIZARD_PRESETS.includes(id)))];
-  const presets = {};
+  // Types this build does not offer are not ours to drop: a newer build wrote them, or they are the Auto state.
+  const carried = Array.isArray(prior.shoots)
+    ? prior.shoots.filter((id) => typeof id === 'string' && id !== '' && !WIZARD_PRESETS.includes(id) && !shoots.includes(id))
+    : [];
+  const presets = objectOf(prior.presets);
+  for (const preset of WIZARD_PRESETS) if (!shoots.includes(preset)) delete presets[preset];
   for (const preset of shoots) {
     const set = peopleSwitches(preset, people[preset]);
     const base = summaryFor(preset, set);
@@ -163,12 +194,26 @@ export function buildProfile({ selected, people = {}, reads = {}, blur = null, m
       if (row && !row.blocked && row.on !== reads[key]) set[key] = reads[key];
     }
     if (Object.keys(set).length) presets[preset] = set;
+    else delete presets[preset];
   }
-  const profile = { done: true };
-  if (shoots.length) { profile.default_preset = shoots[0]; profile.shoots = shoots; }
+  const profile = { ...cloneValue(prior), done: true };
+  const everyShoot = [...shoots, ...carried];
+  // The photographer's new first choice wins; with none, a default this build cannot name rides along.
+  const keptDefault = typeof prior.default_preset === 'string' && !WIZARD_PRESETS.includes(prior.default_preset) ? prior.default_preset : null;
+  const defaultPreset = shoots[0] ?? keptDefault;
+  if (everyShoot.length) profile.shoots = everyShoot;
+  else delete profile.shoots;
+  if (defaultPreset) profile.default_preset = defaultPreset;
+  else delete profile.default_preset;
   if (typeof blur === 'string' && ['critical', 'strict', 'moderate', 'lenient'].includes(blur)) profile.blur = blur;
-  if (momentsRank === false) profile.all = { moments_rank: false };
+  else delete profile.blur;
+  const all = objectOf(prior.all);
+  if (momentsRank === false) all.moments_rank = false;
+  else delete all.moments_rank;
+  if (Object.keys(all).length) profile.all = all;
+  else delete profile.all;
   if (Object.keys(presets).length) profile.presets = presets;
+  else delete profile.presets;
   return profile;
 }
 
@@ -208,7 +253,8 @@ export function orderSelected(selected, defaultId) {
 /** One plain line per shoot type for the last screen: what Conrod will look for and read there. */
 export function summaryLines(profile) {
   const p = profileOf({ user_profile: profile });
-  const shoots = Array.isArray(p.shoots) ? p.shoots : [];
+  // Only the types this wizard offered and the photographer picked: carried newer-build types are not previewed here.
+  const shoots = Array.isArray(p.shoots) ? p.shoots.filter((id) => WIZARD_PRESETS.includes(id)) : [];
   return shoots.map((preset) => {
     const s = summaryFor(preset, profileDefaults(p, preset));
     const names = (rows) => rows.filter((r) => r.on).map((r) => r.label.toLowerCase());

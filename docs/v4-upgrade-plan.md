@@ -13,30 +13,33 @@ Written 2026-12-03 against `wt/linux` @ `2ff66e3` (race-number class letters alr
    VLM prompt where the preset reads subjects.
 3. Reading still works: the VLM reply fields v4 asks for are stored and shown.
 
-## What is already true (verified)
+## The baseline it started from (verified at `2ff66e3`)
 
-- **Contexts**: all 28 shared presets' `prompt_context()` strings are character-identical to
-  `data/v4_moment_vocab.json`. Only 12 presets are missing.
+- **Contexts**: 28 of the 40 presets were shared with v4, and their `prompt_context()`
+  strings are character-identical to `data/v4_moment_vocab.json`. The 12 v4-only
+  presets were missing.
 - **Constants**: `FRAME_EDGE 1280`, `PEAK_EDGE 640`, `PEAK_FRAMES 8`, `TYPE_SAMPLE 8`,
   `TYPE_FRAMES_PER_BURST 3` all match v4.
 - **Request shape**: `decision::moment_request` emits one `noul` per vocabulary item, in order,
   then the `strength` score question; `type_request` emits one `choice` question. Same shape as
   the v4 export.
 - **VLM reply fields**: `colour`, `description`, `is_competition`, `confidence` (as
-  `vlm_conf`), `number(s)`, `plate`, `visible_text`, `make/model/evidence` are already parsed
+  `vlm_conf`), `number(s)`, `plate`, `visible_text`, `make/model/evidence` were already parsed
   and stored. v4 adds no new vehicle field beyond these.
-- **Gaps in the reply parser**: `action` is restricted to Conrod's 11 tags; v4 lists ~25.
+- **Gaps in the reply parser**: `action` was restricted to Conrod's 11 tags; v4 lists ~25.
 
 ## Gaps
 
-| Area | Now | v4 | Where |
-|---|---|---|---|
-| Presets | 28 | 40 (v4 exactly) | `conrod-core/src/profile.rs`: enum, `ALL`, `name`, `label`, `policy`, `from_name` |
-| Moment vocabulary | 98 entries | 342 v4 entries (223 unique keys) | `conrod-core/src/moments.rs` |
-| Shoot types | 10 | 24 | `conrod-engine/src/moments.rs` `TYPE_CHOICES` |
-| VLM prompts | 4 files, chosen by subject class | 12 files, one per subject group | `conrod-io/src/prompts/`, `vlm::vehicle_prompt_fit` |
-| Action tags | 11 | ~25 | `conrod-io/src/vlm.rs` `BIKE_ACTION_TAGS` |
-| Detector subject mapping | road/aircraft/bicycle/player | + train, ship, heavy vehicle, wildlife | `vlm::SubjectKind::from_class` |
+Each row is what the baseline lacked; the last column is the phase that closed it.
+
+| Area | Baseline | v4 | Where | Phase |
+|---|---|---|---|---|
+| Presets | 28 | 40 (v4 exactly) | `conrod-core/src/profile.rs`: enum, `ALL`, `name`, `label`, `policy`, `from_name` | 1 |
+| Moment vocabulary | 98 entries | 342 v4 entries (221 unique keys) | `conrod-core/src/moments.rs` | 1 |
+| Shoot types | 10 | 24 | `conrod-engine/src/moments.rs` `TYPE_CHOICES` | 2 |
+| VLM prompts | 4 files, chosen by subject class | 12 files, one per subject group | `conrod-io/src/prompts/`, `vlm::vehicle_prompt_fit` | 3 |
+| Action tags | 11 | ~25 in the prompt text, 38 accepted | `conrod-io/src/vlm.rs` `VEHICLE_ACTION_TAGS` | 3 |
+| Detector subject mapping | road/aircraft/bicycle/player | + train, ship, heavy vehicle, wildlife | `vlm::SubjectKind::from_class` | 3 (heavy vehicle only; train, ship and wildlife are still open) |
 
 ## Phases
 
@@ -62,9 +65,9 @@ separate commit on `wt/linux`. Nothing ships to `main` until the user says so.
 3. Point `moments::vocabulary` at the generated slices; delete the hand-written constants.
 4. Routing presets: `ShootPreset::resolve(self, vehicle: VehicleKind) -> ShootPreset`, with
    `VehicleKind::{Car, Motorcycle, Unknown}`. Called by the moment judge
-   (`conrod-io/src/moments.rs`), which today only knows a preset and a crop. The detector class
-   reaches it from `conrod-engine/src/moments.rs` (it already picks the crops); `Unknown`
-   resolves to `self` (the user's majority choice), never to an extra model call.
+   (`conrod-io/src/moments.rs`), which at the baseline only knew a preset and a crop. The
+   detector class reaches it from `conrod-engine/src/moments.rs` (it already picks the crops);
+   `Unknown` resolves to `self` (the user's majority choice), never to an extra model call.
    `motorsport-meet` and `motorsport-bike-meet` route the same way; no other preset routes.
 5. Tests: every preset has a name/label/policy; `name()` round-trips through `from_name`;
    vocabulary order matches `vocab_v4` (a test that reads the generated table, not the JSON);
@@ -73,6 +76,11 @@ separate commit on `wt/linux`. Nothing ships to `main` until the user says so.
 
 **Acceptance:** a parity script (Phase 5 step 1) shows the request text equal to the export's
 for every preset.
+
+**Done** (commit `cd3bdb0`): 40 presets with a name, label and policy; `vocab_v4.rs` generated
+from `data/v4_moment_vocab.json` and `moments::vocabulary` reads it; `ShootPreset::resolve`
+routes the two meets, wired at the Decision stage in `51ccfbc`; the question cap is 24. Request
+parity was closed in Phase 5.
 
 ### Phase 2 — Shoot types
 
@@ -90,6 +98,9 @@ group maps to the preset the album opens with:
 Tests: every v4 group name is accepted, an unknown one is rejected, the option order matches,
 and each group maps to a preset that exists.
 
+**Done** (commit `b252633`): `TYPE_CHOICES` is the 24 v4 groups in JSON order; a suggestion
+stores the preset its group opens, and an unknown name is rejected.
+
 ### Phase 3 — Prompts and subject kinds (vehicles pack only)
 
 The vehicles pack (cars, bikes, trucks and buses) is the only v4 pack that exists, so only its
@@ -100,18 +111,28 @@ promised for them.
 1. Adopt the v4 `car.txt`, `bike.txt` and `heavy_vehicle.txt` prompts verbatim (the spotter was
    trained on that text; the wording of "competition" does not matter, the tokens do).
 2. Extend `SubjectKind` with `HeavyVehicle`; map detector classes `truck` and `bus` to it when
-   the album's preset is `heavy-vehicle` (today every non-aircraft class is `Road`).
-3. Widen `BIKE_ACTION_TAGS` to the v4 action set (25 tags); unknown tags are still dropped.
+   the album's preset is `heavy-vehicle` (at the baseline every non-aircraft class was `Road`).
+3. Widen `BIKE_ACTION_TAGS` to the v4 action set; unknown tags are still dropped. The union the
+   three prompts can emit is 38 tags.
 4. Keep the v4 aircraft and player prompts out of this phase (other packs).
 
 **Acceptance:** a smoke run over one car, one bike and one truck crop returns a parseable reply,
 and every v4 action tag survives the parser.
+
+**Done** (commit `c56643c`): the car, bike and heavy-vehicle prompts are the v4 files verbatim;
+`SubjectKind::HeavyVehicle` exists and is chosen for a truck or bus only in the heavy-vehicle
+preset; the action set is the 38-tag union the prompts can emit. Aircraft and player prompts
+stay with their own packs.
 
 ### Phase 4 — Surface
 
 - Preset picker: the 12 new names/labels appear; existing saved albums keep their names.
 - Old albums with `shoot_type = "motorsport"` still resolve (no rename).
 - Developer override unchanged; `decider_quant=2b` still points at M2 until the v4 GGUF exists.
+
+**Done** (commit `673bf36`): the picker and wizard show the five groups (Motorsport, Vehicles,
+Portraits, Events & sport, Mixed) with the relabelled Meet (Cars) and Meet (Bikes); saved albums
+keep their stored type names.
 
 ### Phase 5 — Verification before shipping
 
@@ -124,11 +145,17 @@ and every v4 action tag survives the parser.
 3. **App smoke**: open a real album per group, run Decision, accept the suggestion, check the
    moment tags and the caption.
 
+**Done so far** (commit `0d7b1d3`): `examples/request_dump.rs` and
+`scripts/compare_v4_requests.py` diff Conrod's request against `data/decider_v4_train.jsonl` —
+36 presets with 0 differences in state text, question ids, order, types, instructions or
+options; Mix has no rows in the export. The model swap and the app smoke are still open.
+
 ## Categories screen (decided)
 
 The Import sheet's `PROFILE_GROUPS` (`frontend/src/lib/types.ts`) and the first-run wizard
-(`frontend/src/lib/wizard.mjs`) share one list. Today 4 groups, each group header being a preset
-itself; the header is the catch-all for that group. Same shape, five groups, 40 presets:
+(`frontend/src/lib/wizard.mjs`) share one list. The old shape was 4 groups, each group header
+being a preset itself; the header is the catch-all for that group. The new shape keeps exactly
+that, with five groups and 40 presets:
 
 | # | Group (header preset) | Hint | Presets |
 |---|---|---|---|
@@ -177,7 +204,7 @@ preset is chosen.
 ## Decisions (user, 2026-12-03)
 
 1. Labels follow the existing house style: one or two short Title-case words, plural common
-   nouns where the preset is a kind of thing ("Track days", "Car meets", "Birds").
+   nouns where the preset is a kind of thing ("Track days", "Meet (Cars)", "Birds").
 
    | Preset | Label |
    |---|---|

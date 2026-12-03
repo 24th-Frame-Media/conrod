@@ -48,16 +48,19 @@ export function momentsOf(stored, vocabulary = [], threshold = DEFAULT_THRESHOLD
 }
 
 /** Why a frame was lifted, in the photographer's words, or '' when nothing lifts it. `rankOn` is the album's switch;
- *  only a vocabulary tag counts, like the engine. */
+ *  a tag the album ranks on is preferred, but a confident tag outside the request list still lifts: a meet album
+ *  ranks on both vehicle vocabularies while its request list is only the album preset's own, so a car-meet frame
+ *  lifted by `bike_detail` must still explain itself. */
 export function liftNote(stored, vocabulary, threshold, rankOn) {
   if (!rankOn) return '';
   const { sure, peak } = momentsOf(stored, vocabulary, threshold);
+  const weightOf = (tag) => vocabulary.find((v) => v.key === tag)?.weight ?? 0;
   const counted = sure.filter((m) => vocabulary.some((v) => v.key === m.tag));
+  // An unknown tag has no weight to compare, so the sure list's own order (highest p first) decides.
+  const pool = counted.length ? counted : sure;
+  const best = pool.length ? pool.reduce((a, b) => (weightOf(b.tag) > weightOf(a.tag) ? b : a)) : null;
   const bits = [];
-  if (counted.length) {
-    const best = counted.reduce((a, b) => ((vocabulary.find((v) => v.key === b.tag)?.weight ?? 0) > (vocabulary.find((v) => v.key === a.tag)?.weight ?? 0) ? b : a));
-    bits.push(best.label.toLowerCase());
-  }
+  if (best) bits.push(best.label.toLowerCase());
   if (peak) bits.push('peak of the burst');
   return bits.length ? `Lifted: ${bits.join(', ')}` : '';
 }

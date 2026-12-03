@@ -10,15 +10,26 @@ const rust = readFileSync(new URL('../../crates/conrod-core/src/profile.rs', imp
 const types = readFileSync(new URL('../src/lib/types.ts', import.meta.url), 'utf8');
 const rustNames = [...rust.matchAll(/^\s+"([a-z-]+)" => ShootPreset::\w+,\r?$/gm)].map((m) => m[1]);
 // `auto` is a meta-type ("let Conrod decide"), not one of the presets
-// `ShootPreset::ALL` iterates: the picker and the generated summary skip it.
+// `ShootPreset::ALL` iterates: the picker offers it as an album state, the policy summary skips it.
 const enginePresets = rustNames.filter((name) => name !== 'auto');
 const group = types.slice(types.indexOf('export const PROFILE_GROUPS'), types.indexOf('export const MIXED_PROFILE'));
 const tsIds = [...group.matchAll(/id: '([a-z-]+)'/g)].map((m) => m[1]);
 
-test('the type picker lists exactly the presets the engine knows, and the engine summary covers each', () => {
+test('the type picker lists auto and exactly the presets the engine knows, and the engine summary covers each', () => {
   assert.ok(rustNames.length >= 28, 'parsed the Rust preset names');
-  assert.deepEqual([...tsIds].sort(), [...enginePresets].sort());
+  assert.deepEqual([...tsIds].sort(), [...rustNames].sort(), 'the picker offers Auto and every real preset');
   assert.deepEqual(Object.keys(policies).sort(), [...enginePresets].sort());
+});
+
+test('Auto is a picker entry of its own, first, with an honest hint and no children', () => {
+  // The picker states Auto plainly as an album state; it is not a "__ · general" group.
+  assert.equal(tsIds.filter((id) => id === 'auto').length, 1);
+  const autoAt = group.indexOf("id: 'auto'");
+  assert.ok(autoAt >= 0 && autoAt < group.indexOf("id: 'motorsport'"), 'Auto comes before the shoot groups');
+  const entry = group.slice(autoAt, group.indexOf("id: 'motorsport'"));
+  assert.match(entry, /title: 'Auto'/);
+  assert.match(entry, /hint: '[^']*suggest[^']*'/i, 'the hint says the decision model suggests a type');
+  assert.match(entry, /children: \[\]/, 'Auto has no children: it is a state, not a group');
 });
 
 test('every summary lists every detector and reader the engine can switch', () => {

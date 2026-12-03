@@ -296,11 +296,12 @@ export function concurrencyView(identifyVram = null, settings = {}) {
 // ---- Shoot type suggestion ----
 
 /** View model for the engine's `shoot_type_suggested` and confidence on an album.
- *  Suggestions are shown for `auto`/`mixed` albums and never silently applied;
- *  accepting only affects Vision prompts that have not run yet. */
+ *  Suggestions are written only for an `auto` album (no type chosen yet) and never
+ *  silently applied; accepting only affects Vision prompts that have not run yet.
+ *  `mix` is a real, chosen shoot type, not the auto state. */
 export function typeSuggestionView(album = null, settings = null) {
   const profile = String(album?.scan_profile ?? settings?.scan_profile ?? '');
-  const isAuto = profile === 'auto' || profile === 'mixed';
+  const isAuto = profile === 'auto';
   const type = album?.shoot_type_suggested ?? null;
   const confidence = finite(album?.shoot_type_confidence);
   const accepted = album?.shoot_type_accepted ?? null;

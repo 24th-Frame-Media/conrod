@@ -303,6 +303,10 @@ test('an auto album SHOWS the suggestion + confidence, never applies it silently
 
 test('a typed album and an accepted suggestion show nothing; declining keeps the stored type', () => {
   assert.equal(typeSuggestionView({ scan_profile: 'motorsport', shoot_type_suggested: 'sport-rodeo' }).shown, false);
+  // `mix` is a chosen shoot type, not the auto state: nothing is suggested for it.
+  const mixed = typeSuggestionView({ scan_profile: 'mix', shoot_type_suggested: 'sport-rodeo', shoot_type_confidence: 0.9 });
+  assert.equal(mixed.isAuto, false);
+  assert.equal(mixed.shown, false);
   assert.equal(typeSuggestionView({ scan_profile: 'auto', shoot_type_suggested: 'x', shoot_type_confidence: 0.9, shoot_type_accepted: 'x' }).shown, false);
   assert.equal(typeSuggestionView({ scan_profile: 'auto', shoot_type_suggested: null }).shown, false);
   const declined = typeSuggestionView({ scan_profile: 'auto', shoot_type_suggested: 'sport-rodeo', shoot_type_confidence: 0.82 });

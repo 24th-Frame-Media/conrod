@@ -1515,7 +1515,7 @@ export default {
   },
   "event": {
     "preset": "event",
-    "label": "Events",
+    "label": "Events & sport",
     "profile": "event",
     "detects": [
       {
@@ -1663,7 +1663,7 @@ export default {
   },
   "event-shows": {
     "preset": "event-shows",
-    "label": "Shows",
+    "label": "Live shows (performers)",
     "profile": "event",
     "detects": [
       {
@@ -4236,8 +4236,8 @@ export default {
       {
         "key": "people",
         "label": "People",
-        "on": false,
-        "default": false,
+        "on": true,
+        "default": true,
         "overridden": false,
         "requires": null,
         "blocked": false
@@ -5536,8 +5536,8 @@ export default {
       {
         "key": "numbers",
         "label": "Race numbers",
-        "on": false,
-        "default": false,
+        "on": true,
+        "default": true,
         "overridden": false,
         "requires": "vehicles",
         "blocked": false
@@ -5650,7 +5650,7 @@ export default {
     "detects": [
       {
         "key": "vehicles",
-        "label": "Cars & bikes",
+        "label": "Trains",
         "on": true,
         "default": true,
         "overridden": false,
@@ -5828,7 +5828,7 @@ export default {
     "detects": [
       {
         "key": "vehicles",
-        "label": "Cars & bikes",
+        "label": "Boats",
         "on": true,
         "default": true,
         "overridden": false,
@@ -6167,8 +6167,8 @@ export default {
       {
         "key": "animals",
         "label": "Animals",
-        "on": false,
-        "default": false,
+        "on": true,
+        "default": true,
         "overridden": false,
         "requires": null,
         "blocked": false

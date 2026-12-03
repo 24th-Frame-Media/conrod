@@ -15,7 +15,10 @@ export function ShootTypeSelect({ value, onChange, id, label = 'Shoot type' }: P
       <select id={id} aria-label={label} value={current} onChange={(e) => onChange(e.target.value)}>
         {PROFILE_GROUPS.map((g) => (
           <optgroup key={g.id} label={g.title}>
-            <option value={g.id}>{g.title} · general</option>
+            {/* Auto is its own state, not a group general preset, so it is named plainly. */}
+            {g.children.length === 0
+              ? <option value={g.id}>{g.title}</option>
+              : <option value={g.id}>{g.generalTitle ?? `${g.title} · general`}</option>}
             {g.children.map((child) => <option key={child.id} value={child.id}>{g.title} · {child.title}</option>)}
           </optgroup>
         ))}

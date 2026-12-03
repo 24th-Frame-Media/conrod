@@ -334,11 +334,23 @@ export type MarkValues = { stars?: number | null; rejected?: boolean; picked?: b
 export type Toaster = (message: string, options?: { tone?: 'error' | 'ok'; ms?: number }) => void;
 
 export type ProfileOption = { id: string; title: string; /** Shown instead of the group hint when this type is picked. */ hint?: string };
-export type ProfileGroup = ProfileOption & { hint: string; children: readonly ProfileOption[] };
+export type ProfileGroup = ProfileOption & {
+  hint: string;
+  /** Label for the group's own (header) preset, when its real name is not "<group> · general". */
+  generalTitle?: string;
+  children: readonly ProfileOption[];
+};
 
 export const PROFILE_GROUPS: readonly ProfileGroup[] = [
   {
-    id: 'motorsport', title: 'Motorsport', hint: 'Numbers, plates, pans, moments', children: [
+    // Not a shoot type: the album state for "no type chosen yet". The Decision
+    // stage samples the frames and suggests one of the 24 groups; accepting it
+    // stores a normal preset. It comes first because an import that has not
+    // been classified starts here.
+    id: 'auto', title: 'Auto', hint: 'No shoot type yet — the decision model suggests one after the scan', children: [],
+  },
+  {
+    id: 'motorsport', title: 'Motorsport', hint: 'Numbers, pans and moments', children: [
       { id: 'motorsport-track', title: 'Track days', hint: 'Road cars on a circuit' },
       { id: 'motorsport-rally', title: 'Rallies', hint: 'Stages, service parks, spectators' },
       { id: 'motorsport-bike-road', title: 'Bike racing' },
@@ -350,7 +362,7 @@ export const PROFILE_GROUPS: readonly ProfileGroup[] = [
     ],
   },
   {
-    id: 'heavy-vehicle', title: 'Vehicles', hint: 'Parked cars, stock, trucks, boats, planes', children: [
+    id: 'heavy-vehicle', title: 'Vehicles', hint: 'Trucks, buses and heavy gear', generalTitle: 'Heavy vehicles', children: [
       { id: 'motorsport-meet', title: 'Meet (Cars)', hint: 'Parked cars or bikes, owners and badges' },
       { id: 'motorsport-bike-meet', title: 'Meet (Bikes)' },
       { id: 'auto-dealer', title: 'Dealership stock', hint: 'One car at a time, clean and sharp' },
