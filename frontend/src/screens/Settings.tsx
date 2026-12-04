@@ -7,10 +7,10 @@ import { relaunch } from '@tauri-apps/plugin-process';
 import { engine, inTauri } from '../lib/api';
 import { plural } from '../lib/format';
 import {
-  FIELDS, SECTIONS, TABS, albumOverrideCounts, dirtyKeys, dirtyTabs, searchFields, tabById,
+  FIELDS, SECTIONS, TABS, albumOverrideCounts, dirtyKeys, dirtyTabs, searchFields, tabById, visibleTabs,
   type SettingsTabId,
 } from '../lib/settings.mjs';
-import { SettingsSection, SettingRow } from '../components/SettingsFields';
+import { SettingsRow, SettingsSection, SettingRow } from '../components/SettingsFields';
 import { Maintenance } from '../components/Maintenance';
 import { DeveloperModels } from '../components/DeveloperModels';
 import { LightroomBridge } from '../components/LightroomBridge';
@@ -45,7 +45,7 @@ type UpdateCardProps = {
   onOpenWhatsNew?: () => void;
 };
 
-function UpdateCard({ info, upToDate, error, checking, installing, progress, version, onCheck, onInstall, onOpenWhatsNew }: UpdateCardProps) {
+function UpdateSection({ info, upToDate, error, checking, installing, progress, version, onCheck, onInstall, onOpenWhatsNew }: UpdateCardProps) {
   const badge = checking
     ? <span className="pill-badge checking">Checking…</span>
     : info
@@ -57,55 +57,133 @@ function UpdateCard({ info, upToDate, error, checking, installing, progress, ver
           : null;
 
   return (
-    <section className="sidebar-card" aria-labelledby="settings-updates">
-      <h4 id="settings-updates">App updates</h4>
-      <div className="sidebar-card-header">
-        <div className="sidebar-brand">
-          <span className="sidebar-brand-name">Conrod</span>
-          {version && <span className="sidebar-brand-version">v{version}</span>}
-        </div>
-        {badge}
-      </div>
-      <div className="sidebar-update-body">
-        {info ? (
-          <div className="sidebar-update-alert">
-            <div className="sidebar-update-lead">
-              <strong>Version v{info.version} is ready</strong>
-              {info.date ? <span className="muted small"> · {info.date.slice(0, 10)}</span> : null}
-            </div>
-            {info.notes && (
-              <details className="sidebar-update-notes">
-                <summary>Release highlights</summary>
-                <div className="notes-text">{info.notes}</div>
-              </details>
-            )}
-            <button type="button" className="primary small full-width" disabled={installing} onClick={onInstall}>
+    <section className="settings-section" aria-labelledby="settings-updates">
+      <header className="settings-section-head">
+        <h3 id="settings-updates">App updates</h3>
+        <p className="section-hint">Signed updates install in place. Your library is untouched.</p>
+      </header>
+      <SettingsRow
+        label={version ? `Conrod v${version}` : 'Conrod'}
+        hint="Checks the GitHub release for a signed update and installs it for you."
+        control={(
+          <div className="settings-control-group">
+            {badge}
+            <button type="button" className="ghost small" disabled={checking || installing} onClick={onCheck}>
+              {checking ? 'Checking…' : 'Check for updates'}
+            </button>
+          </div>
+        )}
+      />
+      {info && (
+        <SettingsRow
+          label={`Version ${info.version} is ready`}
+          hint={(
+            <>
+              {info.date ? `${info.date.slice(0, 10)}. ` : ''}
+              {info.notes ? (
+                <details className="settings-notes">
+                  <summary>Release highlights</summary>
+                  <div className="settings-notes-text">{info.notes}</div>
+                </details>
+              ) : 'Signed update, installed in place.'}
+            </>
+          )}
+          control={(
+            <button type="button" className="secondary small" disabled={installing} onClick={onInstall}>
               {installing
                 ? progress && progress.total > 0
                   ? `Downloading ${Math.round((progress.done / progress.total) * 100)}%…`
                   : 'Installing update…'
                 : 'Install update and restart'}
             </button>
-            <p className="sidebar-update-desc">Signed update, installed in place. Your library is untouched.</p>
-          </div>
-        ) : (
-          <p className="sidebar-update-desc">
-            {error ? `Could not check for updates: ${error}` : 'Checks the GitHub release for a signed update and installs it for you.'}
-          </p>
-        )}
-        <div className="sidebar-btn-row">
-          <button type="button" className="secondary small" disabled={checking || installing} onClick={onCheck}>
-            {checking ? 'Checking…' : 'Check for updates'}
-          </button>
-          <span className="sidebar-link-group">
-            <button type="button" className="sidebar-ext-link" onClick={onOpenWhatsNew}>What's new</button>
-            <button type="button" className="sidebar-ext-link" onClick={() => void openUrl('https://github.com/24th-Frame-Media/conrod/releases')}>
-              Releases ↗
+          )}
+        />
+      )}
+      {error && (
+        <SettingsRow label="Update check" hint={`Could not check for updates: ${error}`} control={null} />
+      )}
+      <SettingsRow
+        label="Release notes"
+        hint="What changed in each version."
+        control={(
+          <div className="settings-control-group">
+            <button type="button" className="ghost small" onClick={() => onOpenWhatsNew?.()}>What's new</button>
+            <button type="button" className="ghost small" onClick={() => void openUrl('https://github.com/24th-Frame-Media/conrod/releases')}>
+              Releases
             </button>
-          </span>
-        </div>
-      </div>
+          </div>
+        )}
+      />
     </section>
+  );
+}
+
+type AboutLibraryProps = {
+  albumCount: number;
+  totalPhotos: number;
+  knownCount: number | null;
+  overrides: { key: string; label: string; count: number }[];
+  onOpenWizard?: () => void;
+  onOpenKnown: () => void;
+};
+
+/** About tab: version and updates, setup, this library and per-album overrides. */
+function AboutLibrary({ albumCount, totalPhotos, knownCount, overrides, onOpenWizard, onOpenKnown }: AboutLibraryProps) {
+  return (
+    <>
+      <section className="settings-section" aria-labelledby="settings-about-setup">
+        <header className="settings-section-head">
+          <h3 id="settings-about-setup">Set up Conrod</h3>
+          <p className="section-hint">Tell Conrod what you shoot and it tunes what it looks for, reads and how picky it is.</p>
+        </header>
+        <SettingsRow
+          label="Shoot types and defaults"
+          hint="Albums keep their own choices."
+          control={(
+            <button type="button" className="ghost small" onClick={onOpenWizard} disabled={!onOpenWizard}>
+              Set up Conrod again
+            </button>
+          )}
+        />
+      </section>
+
+      <section className="settings-section" aria-labelledby="settings-about-library">
+        <header className="settings-section-head">
+          <h3 id="settings-about-library">This library</h3>
+          <p className="section-hint">Albums and photos Conrod has already imported.</p>
+        </header>
+        <SettingsRow label="Albums" control={<span className="settings-value">{albumCount}</span>} />
+        <SettingsRow label="Photos" control={<span className="settings-value">{totalPhotos.toLocaleString()}</span>} />
+        <SettingsRow
+          label="Known vehicles"
+          hint="Names Conrod has read before, so it can fill blanks next time."
+          control={(
+            <div className="settings-control-group">
+              <span className="settings-value">{knownCount === null ? '—' : knownCount.toLocaleString()}</span>
+              <button type="button" className="ghost small" onClick={onOpenKnown}>Open known vehicles</button>
+            </div>
+          )}
+        />
+      </section>
+
+      <section className="settings-section" aria-labelledby="settings-about-overrides">
+        <header className="settings-section-head">
+          <h3 id="settings-about-overrides">Album overrides</h3>
+          <p className="section-hint">Albums whose own value differs from these defaults.</p>
+        </header>
+        {overrides.map((override) => (
+          <SettingsRow
+            key={override.key}
+            label={override.label}
+            control={(
+              <span className={`settings-value${override.count ? '' : ' is-muted'}`}>
+                {override.count ? plural(override.count, 'album') : 'defaults'}
+              </span>
+            )}
+          />
+        ))}
+      </section>
+    </>
   );
 }
 
@@ -239,7 +317,7 @@ export function Settings({ settings, identifyVram = null, onSaved, run, toast, j
   };
 
   const onTabKey = (e: ReactKeyboardEvent<HTMLElement>) => {
-    const ids = TABS.map((tab) => tab.id);
+    const ids = visibleTabs().map((tab) => tab.id);
     const at = ids.indexOf(activeTab);
     let next = -1;
     if (e.key === 'ArrowRight') next = (at + 1) % ids.length;
@@ -296,7 +374,7 @@ export function Settings({ settings, identifyVram = null, onSaved, run, toast, j
         <header className="settings-head">
           <div className="settings-title">
             <h2>Settings</h2>
-            <p className="lede">Global defaults for every new scan.</p>
+            <p className="lede settings-scope-line">Defaults for new imports. Albums keep their own choices.</p>
           </div>
           <div className="settings-find">
             <input
@@ -314,17 +392,9 @@ export function Settings({ settings, identifyVram = null, onSaved, run, toast, j
           </div>
         </header>
 
-        <div className="settings-scope-note">
-          <span className="settings-scope-icon" aria-hidden="true"><Icon name="diamond" size={14} /></span>
-          <p>
-            <b>Every album can carry its own shoot type, blur strictness, burst gap, and whether it reads plates, race numbers and people.</b>{' '}
-            Where it does, the album's value wins. Saving here changes the defaults new scans start from; an album you have already scanned keeps what it was scanned with.
-          </p>
-        </div>
-
         <div className="settings-main">
           <nav className="settings-tabs" role="tablist" aria-label="Settings sections" onKeyDown={onTabKey}>
-            {TABS.map((tab) => {
+            {visibleTabs().map((tab) => {
               const dirtyCount = tabsDirty[tab.id];
               const selected = !searching && activeTab === tab.id;
               return (
@@ -433,8 +503,6 @@ export function Settings({ settings, identifyVram = null, onSaved, run, toast, j
                 section.id === 'lightroom' ? (
                   <LightroomBridge
                     key={section.id}
-                    value={draft.lightroom_bridge ?? false}
-                    changed={draft.lightroom_bridge !== settings.lightroom_bridge}
                     onChange={(value) => setValue('lightroom_bridge', value)}
                     run={run}
                     toast={toast}
@@ -449,75 +517,58 @@ export function Settings({ settings, identifyVram = null, onSaved, run, toast, j
                   <section className="settings-section settings-system" aria-labelledby="settings-system-head">
                     <header className="settings-section-head">
                       <h3 id="settings-system-head">Maintenance</h3>
-                      <p className="section-hint">Check the models this machine uses, clear cached previews, or reset the library. These actions never touch your original photographs.</p>
+                      <p className="section-hint">Check that everything Conrod needs is installed, clear cached previews, or reset the library. These actions never touch your original photographs.</p>
                     </header>
                     <Maintenance />
                   </section>
+
+                  <details className="settings-section settings-advanced">
+                    <summary>
+                      <span className="summary-title" role="heading" aria-level={3}>Step order</span>
+                      <span className="summary-hint">For testing. The order the reading steps run in, and whether they run at once.</span>
+                    </summary>
+                    <div className="settings-advanced-body">
+                      <WorkflowSettings
+                        draft={draft}
+                        saved={settings}
+                        identifyVram={identifyVram}
+                        onChange={setValue}
+                        embedded
+                      />
+                    </div>
+                  </details>
+
                   <DeveloperModels draft={draft} saved={settings} onChange={setValue} />
+                </>
+              )}
+
+              {activeTab === 'about' && (
+                <>
+                  <UpdateSection
+                    info={updateInfo}
+                    upToDate={upToDate}
+                    error={updateError}
+                    checking={checkingUpdate}
+                    installing={installingUpdate}
+                    progress={updateProgress}
+                    version={appVersion}
+                    onCheck={() => void checkForUpdates(true)}
+                    onInstall={handleInstallUpdate}
+                    onOpenWhatsNew={onOpenWhatsNew}
+                  />
+                  <AboutLibrary
+                    albumCount={jobs.length}
+                    totalPhotos={totalPhotos}
+                    knownCount={knownCount}
+                    overrides={overrides}
+                    onOpenWizard={onOpenWizard}
+                    onOpenKnown={() => setCatalogOpen(true)}
+                  />
                 </>
               )}
             </div>
           )}
         </div>
-
-        <aside className="settings-sidebar" aria-label="Status and library">
-          <UpdateCard
-            info={updateInfo}
-            upToDate={upToDate}
-            error={updateError}
-            checking={checkingUpdate}
-            installing={installingUpdate}
-            progress={updateProgress}
-            version={appVersion}
-            onCheck={() => void checkForUpdates(true)}
-            onInstall={handleInstallUpdate}
-            onOpenWhatsNew={onOpenWhatsNew}
-          />
-
-          <section className="sidebar-card" aria-labelledby="settings-setup">
-            <h4 id="settings-setup">Set up Conrod</h4>
-            <p className="sidebar-card-note">Tell Conrod what you shoot and it tunes what it looks for, reads and how picky it is. Albums keep their own choices.</p>
-            <button type="button" className="ghost small sidebar-card-action" onClick={onOpenWizard} disabled={!onOpenWizard}>
-              Set up Conrod again
-            </button>
-          </section>
-
-          <section className="sidebar-card" aria-labelledby="settings-library">
-            <h4 id="settings-library">This library</h4>
-            <dl className="sidebar-stat-grid">
-              <div className="sidebar-stat-item">
-                <dt className="stat-label">Albums</dt>
-                <dd className="stat-value">{jobs.length}</dd>
-              </div>
-              <div className="sidebar-stat-item">
-                <dt className="stat-label">Photos</dt>
-                <dd className="stat-value">{totalPhotos.toLocaleString()}</dd>
-              </div>
-              <div className="sidebar-stat-item">
-                <dt className="stat-label">Known vehicles</dt>
-                <dd className="stat-value">{knownCount === null ? '—' : knownCount.toLocaleString()}</dd>
-              </div>
-            </dl>
-            <button type="button" className="ghost small sidebar-card-action" onClick={() => setCatalogOpen(true)}>
-              Open known vehicles →
-            </button>
-          </section>
-
-          <section className="sidebar-card" aria-labelledby="settings-overrides">
-            <h4 id="settings-overrides">Album overrides</h4>
-            <p className="sidebar-card-note">Albums whose own value differs from these defaults.</p>
-            <ul className="override-list">
-              {overrides.map((override) => (
-                <li className="override-row" key={override.key}>
-                  <span>{override.label}</span>
-                  <span className={`override-count${override.count ? '' : ' is-default'}`}>
-                    {override.count ? plural(override.count, 'album') : 'defaults'}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </section>
-        </aside>
       </div>
       {saveBar}
     </div>

@@ -1,4 +1,4 @@
-export type SettingsTabId = 'culling' | 'identification' | 'workflow' | 'metadata' | 'lightroom' | 'system';
+export type SettingsTabId = 'culling' | 'identification' | 'workflow' | 'metadata' | 'lightroom' | 'system' | 'about';
 export type SettingsFieldKind = 'toggle' | 'number' | 'text' | 'segmented' | 'profile' | 'workflow';
 export type IdentifyStageKey = 'ocr' | 'decision' | 'vision';
 export const DEFAULT_IDENTIFY_ORDER: readonly IdentifyStageKey[];
@@ -15,7 +15,7 @@ export type SettingsField = {
   unit?: string;
   options?: readonly SettingsFieldOption[];
 };
-export type SettingsTab = { id: SettingsTabId; label: string; hint: string };
+export type SettingsTab = { id: SettingsTabId; label: string; hint: string; hidden?: boolean };
 export type SettingsSection = {
   id: string;
   tab: SettingsTabId;
@@ -34,6 +34,7 @@ export type SettingsMatch = {
 export type AlbumOverrideCount = { key: string; label: string; count: number };
 
 export const TABS: readonly SettingsTab[];
+export function visibleTabs(): SettingsTab[];
 export const FIELDS: Record<string, SettingsField>;
 export const SECTIONS: readonly SettingsSection[];
 export const OVERRIDABLE: readonly { key: string; label: string }[];

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DEFAULT_IDENTIFY_ORDER, FIELDS, OVERRIDABLE, SECTIONS, TABS,
-  albumOverrideCounts, dirtyKeys, dirtyTabs, fieldsOf, keyTab, moveIdentifyStage, normalizeIdentifyOrder, searchFields, tabById,
+  albumOverrideCounts, dirtyKeys, dirtyTabs, fieldsOf, keyTab, moveIdentifyStage, normalizeIdentifyOrder, searchFields, tabById, visibleTabs,
 } from '../src/lib/settings.mjs';
 
 const LEGACY_GROUPS = [
@@ -27,26 +27,35 @@ test('every setting keeps its engine key and appears in exactly one section', ()
     if (key === 'vlm_services') continue; // a whole list, rendered by the providers section
     assert.ok(seen.has(key), `${key} is still on the page`);
   }
-  assert.equal(SECTIONS.length, 12); // includes dedicated Workflow tab section
-  assert.deepEqual(TABS.map((t) => t.label), ['Culling', 'Identification', 'Workflow', 'Metadata', 'Lightroom', 'System']);
+  assert.equal(SECTIONS.length, 13); // includes the dedicated Workflow tab section and Advanced folds
+  assert.deepEqual(TABS.map((t) => t.label), ['Culling', 'Identification', 'Workflow', 'Metadata', 'Lightroom', 'System', 'About']);
+});
+
+test('Workflow is hidden from photographers and lives under System > Advanced', () => {
+  assert.deepEqual(visibleTabs().map((t) => t.id), ['culling', 'identification', 'metadata', 'lightroom', 'system', 'about']);
+  assert.equal(TABS.find((t) => t.id === 'workflow').hidden, true);
+  assert.equal(tabById('about').label, 'About');
 });
 
 test('blur strictness offers critical as the strictest stop', () => {
   assert.deepEqual(FIELDS.blur_strictness.options.map((o) => o.id), ['critical', 'strict', 'moderate', 'lenient']);
 });
 
-test('sections expose their fields in section order, and every tab has a section except System', () => {
-  assert.deepEqual(fieldsOf('culling').slice(0, 3).map((f) => f.key), ['blur_strictness', 'burst_gap', 'sharp_at']);
+test('sections expose their fields in section order, and every visible tab has a section except System and About', () => {
+  assert.deepEqual(fieldsOf('culling').slice(0, 3).map((f) => f.key), ['blur_strictness', 'burst_gap', 'cull_blurred']);
 
-  assert.deepEqual(fieldsOf('detection-tuning').map((f) => f.key), ['detect_conf', 'min_box_fraction', 'max_vehicles_per_frame']);
+  assert.deepEqual(fieldsOf('detection-tuning').map((f) => f.key), ['sharp_at', 'blurred_below', 'auto_reject_below_stars', 'detect_conf', 'min_box_fraction', 'max_vehicles_per_frame']);
+  assert.deepEqual(fieldsOf('moments-tuning').map((f) => f.key), ['moments_threshold']);
+  assert.equal(SECTIONS.find((s) => s.id === 'moments-tuning').advanced, true);
   assert.deepEqual(fieldsOf('missing'), []);
   for (const tab of TABS) {
     const count = SECTIONS.filter((s) => s.tab === tab.id).length;
-    assert.equal(count > 0, tab.id !== 'system', `${tab.id} sections`);
+    assert.equal(count > 0, tab.id !== 'system' && tab.id !== 'about', `${tab.id} sections`);
   }
   assert.equal(tabById('culling').label, 'Culling');
   assert.equal(tabById('nope'), null);
   assert.equal(keyTab('read_plates'), 'identification');
+  assert.equal(keyTab('moments_threshold'), 'identification');
   assert.equal(keyTab('vlm_services'), 'identification');
   assert.equal(keyTab('not_a_setting'), null);
 });
@@ -76,10 +85,10 @@ test('dirty state is per key, per tab and compares lists deeply', () => {
   assert.deepEqual(dirtyKeys(saved, saved), []);
   const draft = { ...saved, blur_strictness: 'strict', burst_gap: 2, include_cars: true };
   assert.deepEqual(dirtyKeys(draft, saved).sort(), ['blur_strictness', 'burst_gap']);
-  assert.deepEqual(dirtyTabs(draft, saved), { culling: 2, identification: 0, workflow: 0, metadata: 0, lightroom: 0, system: 0 });
+  assert.deepEqual(dirtyTabs(draft, saved), { culling: 2, identification: 0, workflow: 0, metadata: 0, lightroom: 0, system: 0, about: 0 });
   const services = { ...saved, vlm_services: [{ id: 'a' }, { id: 'b' }] };
-  assert.deepEqual(dirtyTabs(services, saved), { culling: 0, identification: 1, workflow: 0, metadata: 0, lightroom: 0, system: 0 });
-  assert.deepEqual(dirtyTabs({ ...draft, close_to_tray: true, odd_key: 1 }, saved), { culling: 2, identification: 0, workflow: 0, metadata: 1, lightroom: 0, system: 0 });
+  assert.deepEqual(dirtyTabs(services, saved), { culling: 0, identification: 1, workflow: 0, metadata: 0, lightroom: 0, system: 0, about: 0 });
+  assert.deepEqual(dirtyTabs({ ...draft, close_to_tray: true, odd_key: 1 }, saved), { culling: 2, identification: 0, workflow: 0, metadata: 1, lightroom: 0, system: 0, about: 0 });
   assert.deepEqual(dirtyKeys({}, saved).sort(), Object.keys(saved).sort());
 });
 

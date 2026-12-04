@@ -38,10 +38,12 @@ type Props = {
   saved: SettingsMap;
   identifyVram?: IdentifyVram | null;
   onChange: (key: string, value: SettingValue) => void;
+  /** Inside System > Advanced the caller supplies the heading and the frame. */
+  embedded?: boolean;
 };
 
 /** Configurable Identify workflow: run stages simultaneously and/or choose their execution order. */
-export function WorkflowSettings({ draft, saved, identifyVram = null, onChange }: Props) {
+export function WorkflowSettings({ draft, saved, identifyVram = null, onChange, embedded = false }: Props) {
   const parallel = Boolean(draft.identify_parallel);
   const parallelDirty = Boolean(draft.identify_parallel) !== Boolean(saved.identify_parallel);
   const order = normalizeIdentifyOrder(Array.isArray(draft.identify_order) ? draft.identify_order : null);
@@ -50,15 +52,8 @@ export function WorkflowSettings({ draft, saved, identifyVram = null, onChange }
   const serialCard = identifyVram?.mode === 'serial';
   const gpuOrder = order.filter((k): k is 'decision' | 'vision' => k === 'decision' || k === 'vision');
 
-  return (
-    <section className="settings-section wf-section" aria-labelledby="settings-section-identify-workflow">
-      <header className="settings-section-head">
-        <h3 id="settings-section-identify-workflow">Identify workflow</h3>
-        <p className="section-hint">
-          Choose the order OCR, Decider, and Vision run in, or allow them to run at the same time to cut total wait time.
-        </p>
-      </header>
-
+  const content = (
+    <>
       <div className={`setting${parallelDirty ? ' is-dirty' : ''}`} data-setting="identify_parallel">
         <div className="setting-copy">
           <label className="label" htmlFor="setting-identify_parallel">
@@ -192,6 +187,20 @@ export function WorkflowSettings({ draft, saved, identifyVram = null, onChange }
           )}
         </div>
       </div>
+    </>
+  );
+
+  if (embedded) return <div className="wf-section wf-section-embedded">{content}</div>;
+
+  return (
+    <section className="settings-section wf-section" aria-labelledby="settings-section-identify-workflow">
+      <header className="settings-section-head">
+        <h3 id="settings-section-identify-workflow">Identify workflow</h3>
+        <p className="section-hint">
+          Choose the order OCR, Decider, and Vision run in, or allow them to run at the same time to cut total wait time.
+        </p>
+      </header>
+      {content}
     </section>
   );
 }
