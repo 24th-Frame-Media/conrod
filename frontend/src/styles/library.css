@@ -21,11 +21,11 @@
    auto-fit with a 1fr ceiling uses the whole window: two albums share the row
    instead of leaving the right half empty, and a third lands beside them as the
    window grows. The card never drops below the thumbnail slider's cell width;
-   a group with a single album stops at two cells instead of filling the window
+   a group with a single album stops at one cell instead of filling the window
    (a full row of albums still uses every pixel). */
 .lib-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--cell, 340px)), 1fr)); gap: var(--space-4); }
 .lib-card { cursor: pointer; position: relative; min-width: 0; border-radius: var(--radius); animation: stage-in .22s var(--ease) backwards; }
-.lib-card:only-child { max-width: calc(var(--cell, 340px) * 2); }
+.lib-card:only-child { max-width: var(--cell, 340px); }
 .lib-card:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; }
 .lib-shot {
   position: relative; width: 100%;
