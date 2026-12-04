@@ -41,10 +41,11 @@ function JobCard({ job, active, live, queue, scanningElsewhere, onOpen, onResume
   const view = cardView(job, { queue, scanningElsewhere, percent, stage, eta, queuePosition: queue.indexOf(job.id) });
 
   const [cover, setCover] = useState<string>();
+  const [coverBad, setCoverBad] = useState(false);
   useEffect(() => {
     let alive = true;
     void call<{ path: string } | null>('cover', { jobId: job.id })
-      .then((c) => { if (alive) setCover(asset(c?.path)); })
+      .then((c) => { if (alive) { setCover(asset(c?.path)); setCoverBad(false); } })
       .catch(() => undefined);
     return () => { alive = false; };
   }, [job.id, job.done]);
@@ -64,7 +65,7 @@ function JobCard({ job, active, live, queue, scanningElsewhere, onOpen, onResume
     else if (view.primary.action === 'resume') onResume();
     else onOpen();
   };
-  const showPlaceholder = view.placeholder || !cover;
+  const showPlaceholder = view.placeholder || !cover || coverBad;
 
   return (
     <article className="lib-card" tabIndex={0} onClick={onOpen}
@@ -73,7 +74,7 @@ function JobCard({ job, active, live, queue, scanningElsewhere, onOpen, onResume
         {showPlaceholder ? (
           <div className="lib-placeholder"><Icon name="folder" size={30} /><span>No preview yet</span></div>
         ) : (
-          <img className="lib-cover" src={cover} alt="" />
+          <img className="lib-cover" src={cover} alt="" onError={() => setCoverBad(true)} />
         )}
         <span className={`lib-chip lib-chip--${view.chip.tone}`}>{view.chip.text}</span>
         <div className="lib-overflow" ref={menuRef}>
