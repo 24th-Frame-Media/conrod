@@ -159,12 +159,14 @@
   transition: border-color .14s var(--ease), opacity .16s var(--ease);
 }
 .ai-settings .mo:hover { border-color: var(--line-hover); }
-.ai-settings .mo.off { opacity: .62; }
+.ai-settings .mo.off { opacity: 1; }
+/* An off row reads as quieter through its dimmed model name, not a blanket opacity that drags its small text under 4.5:1. */
+.ai-settings .mo.off .mo-name .mono { color: var(--text-dim); }
 .ai-settings .mo.off:hover { opacity: .85; }
 .ai-settings .mo-line { display: flex; align-items: center; gap: var(--space-2); min-height: 26px; }
 .ai-settings .mo-name { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: var(--space-2); flex-wrap: wrap; }
 .ai-settings .mo-name .mono { color: var(--text); word-break: break-word; }
-.ai-settings .mo-meta { color: var(--text-mute); font-size: var(--fs-xs); white-space: nowrap; }
+.ai-settings .mo-meta { color: var(--text-dim); font-size: var(--fs-xs); white-space: nowrap; }
 .ai-settings .mo .mo-opts { padding-left: var(--space-12); }
 .ai-settings .mo-dl { flex: none; }
 /* A real, indeterminate running state while the installer works. */
@@ -204,8 +206,8 @@
   width: 15px; height: 15px; border-radius: 50%; background: var(--text-mute);
   transition: transform .16s var(--ease), background-color .16s var(--ease);
 }
-.ai-settings .switch.on { background: var(--good); border-color: var(--good); }
-.ai-settings .switch.on::after { transform: translateX(17px); background: #fff; }
+.ai-settings .switch.on { background: var(--accent); border-color: var(--accent); }
+.ai-settings .switch.on::after { transform: translateX(17px); background: var(--on-accent); }
 .ai-settings .switch:hover { border-color: var(--line-hover); }
 .ai-settings .switch.mini { width: 32px; height: 18px; }
 .ai-settings .switch.mini::after { width: 12px; height: 12px; }
@@ -311,8 +313,8 @@
    selectors are new and specific to the plain cards. */
 .ai-settings .ai-plain h2 { font-size: 16px; font-weight: 500; letter-spacing: .01em; }
 .ai-settings .ai-plain-state { color: var(--text-dim); font-size: 12px; line-height: 1.45; margin: 6px 0 16px; }
-.ai-settings .ai-vram-note { display: flex; align-items: flex-start; gap: 8px; margin: -6px 0 16px; font-size: 12px; line-height: 1.45; color: var(--text-dim); }
-.ai-settings .ai-vram-note .dot { flex: none; margin-top: 5px; }
+.ai-settings .ai-vram-note { display: flex; align-items: flex-start; gap: var(--space-2); margin: 0 0 var(--space-4); padding: var(--space-2) var(--space-3); border-left: 3px solid var(--warn); border-radius: 0 var(--radius-sm) var(--radius-sm) 0; background: color-mix(in srgb, var(--warn) 8%, var(--surface)); font-size: 13px; line-height: 1.45; color: var(--text-dim); }
+.ai-settings .ai-vram-note .dot { display: none; }
 .ai-settings .ai-choices { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 20px; }
 .ai-settings .ai-choice {
   display: flex; flex-direction: column; gap: 8px; min-width: 0;

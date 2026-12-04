@@ -465,10 +465,10 @@ export function vramNeedReason(bytes, cardBytes) {
 export function vramConsequence({ visionFits = true, decisionFits = true } = {}) {
   if (visionFits && decisionFits) return '';
   if (!visionFits && !decisionFits) {
-    return 'Conrod may not run both helpers here, so it can use an online helper or read photos on the processor.';
+    return 'Conrod may not run both helpers here, so it can use an online helper or read photos on the CPU (slower).';
   }
   if (!visionFits) {
-    return 'Conrod may not read photos here, so it can use an online helper or the processor.';
+    return 'Conrod may not read photos here, so it can use an online helper or the CPU (slower).';
   }
   return 'Conrod may not be able to judge moments here, so it will use an online helper if one is set up.';
 }

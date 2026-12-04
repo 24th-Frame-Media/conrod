@@ -474,6 +474,8 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
   const builtinRow = (m: BuiltinModel) => {
     const st = builtinRows[m.id] || { on: false, downloaded: false, available: true };
     const missing = !st.downloaded;
+    // The plain card's warning already says the photo helper does not fit; its own Download must not invite it.
+    const noRoom = m.role === 'vision' && identifyVram?.visionFits === false;
     const engineId = BUILTIN_ROW_ID[m.id];
     // Running is the engine's own install state for this row (or a command we
     // just sent whose tracker entry has not landed yet), never a local guess.
@@ -499,8 +501,8 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
         <span className="mo-spin" aria-hidden="true" />Downloading…
       </button>;
     } else if (missing) {
-      ctl = <button className={`btn small primary mo-dl${failed ? ' retry' : ''}`} disabled={anyRunning} onClick={() => downloadBuiltin(m.id)}>
-        {failed ? 'Try again' : 'Download'}
+      ctl = <button className={`btn small primary mo-dl${failed ? ' retry' : ''}`} disabled={anyRunning || noRoom} title={noRoom ? 'This model needs more video memory than this PC has.' : undefined} onClick={() => downloadBuiltin(m.id)}>
+        {noRoom ? 'Not enough video memory' : failed ? 'Try again' : 'Download'}
       </button>;
     } else if (m.role === 'vision') {
       ctl = <Switch mini on={st.on} ariaLabel={m.id} onChange={(v) => onChange('vlm_services', setBuiltinVision(draft, v) as unknown as SettingValue)} />;
@@ -830,6 +832,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
   const online = onlineChoice(cards);
   const choice = choiceState({ pc: pcRow.downloaded && pcRow.on, online: online.active });
   const vram = vramNotice(identifyVram);
+  const noRoom = Boolean(vram && !vram.visionFits);
 
   const pcPlainCard = () => (
     <article className={`ai-choice${choice === 'pc' || choice === 'both' ? ' is-on' : ''}`} data-choice="pc">
@@ -851,8 +854,8 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
         {pcRunning
           ? <button className="btn small primary" disabled><span className="mo-spin" aria-hidden="true" />Downloading…</button>
           : pcView.action === 'download' || pcView.action === 'retry'
-            ? <button className="btn small primary" disabled={anyInstall} onClick={() => pcModel && downloadBuiltin(pcModel.id)}>
-                {pcView.action === 'retry' ? 'Try again' : 'Download'}
+            ? <button className="btn small primary" disabled={anyInstall || noRoom} title={noRoom ? 'The built-in photo helper needs more video memory than this PC has.' : undefined} onClick={() => pcModel && downloadBuiltin(pcModel.id)}>
+                {noRoom ? 'Not enough video memory' : pcView.action === 'retry' ? 'Try again' : 'Download'}
               </button>
             : pcView.action === 'switch'
               ? <>
@@ -902,7 +905,6 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
         <p className="ai-plain-state">{choiceLine(choice, { pcInstalled: pcRow.downloaded })}</p>
         {vram && (
           <p className="ai-vram-note" role="status">
-            <span className="dot amber" aria-hidden="true" />
             <span>{vram.text}</span>
           </p>
         )}
