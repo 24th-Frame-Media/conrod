@@ -117,6 +117,10 @@ input, select, button, textarea {
   border: 1px solid var(--line); border-radius: var(--radius); padding: var(--space-2) var(--space-3);
 }
 input:focus, select:focus { outline: none; border-color: var(--text-dim); }
+/* One compact height for every dropdown: the native control is taller than the
+   text it shows, and WebKitGTK adds its own box on top of the padding. */
+select { height: 32px; padding-top: 0; padding-bottom: 0; }
+
 input::placeholder { color: var(--text-mute); }
 input[type="search"]::-webkit-search-cancel-button { filter: invert(.6); }
 :root[data-theme="light"] input[type="search"]::-webkit-search-cancel-button { filter: invert(.2); }
