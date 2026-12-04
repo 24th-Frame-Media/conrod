@@ -53,11 +53,11 @@ const Card = memo(function Card({ frame, facts, rank, selected, keeper, single, 
         {Boolean(frame.picked) && <span className="focus picked" title="Picked (P)">picked</span>}
         <button className="icon-btn" aria-label={facts?.cull ? 'Undo reject' : 'Reject'} title={facts?.cull ? 'Undo reject (U)' : 'Reject (X)'}
           onClick={(e) => { e.stopPropagation(); onReject(frame.id, !facts?.cull); }}><Icon name={facts?.cull ? 'undo' : 'x'} size={14} /></button>
-        {facts?.cull && <div className="culled-note" title={facts.cullDetail ?? facts.cull}>{facts.cull}</div>}
+        {facts?.cull && <div className="culled-note selectable" title={facts.cullDetail ?? facts.cull}>{facts.cull}</div>}
         {frame.status !== 'done' && <span className="stack-count">{frame.status}</span>}
       </div>
       <div className="body">
-        <div className="cap" title={frame.path}>{filename(frame.path)}</div>
+        <div className="cap selectable" title={frame.path}>{filename(frame.path)}</div>
         <FrameChips facts={facts} />
       </div>
     </div>

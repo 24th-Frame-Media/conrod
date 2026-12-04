@@ -112,7 +112,7 @@ export function LightroomImport({ visible, jobId, albumLabel, autoRun = false, o
               <p className="muted export-hint">{pendingLine(waiting)}; Conrod moves each one to <b>done</b> after it reads it.</p>
             </>
           )}
-          {pendingError != null && <p className="error-text" title={pendingError}>{pendingError}</p>}
+          {pendingError != null && <p className="error-text selectable" title={pendingError}>{pendingError}</p>}
         </div>
 
         <div className="field-group lr-block">
@@ -141,7 +141,7 @@ export function LightroomImport({ visible, jobId, albumLabel, autoRun = false, o
             {percent != null && <b className="lr-summary-pct">{percent}</b>}
           </div>
         )}
-        {error != null && <p className="error-text" title={error}>{error}</p>}
+        {error != null && <p className="error-text selectable" title={error}>{error}</p>}
 
         <div className="modal-actions" style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 18 }}>
           <button type="button" className="ghost" onClick={onClose}>{result == null ? 'Cancel' : 'Done'}</button>

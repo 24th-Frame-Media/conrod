@@ -60,7 +60,7 @@ function UpdateSection({ info, upToDate, error, checking, installing, progress, 
     <section className="settings-section" aria-labelledby="settings-updates">
       <header className="settings-section-head">
         <h3 id="settings-updates">App updates</h3>
-        <p className="section-hint">Signed updates install in place. Your library is untouched.</p>
+        <p className="section-hint selectable">Signed updates install in place. Your library is untouched.</p>
       </header>
       <SettingsRow
         label={version ? `Conrod v${version}` : 'Conrod'}
@@ -83,7 +83,7 @@ function UpdateSection({ info, upToDate, error, checking, installing, progress, 
               {info.notes ? (
                 <details className="settings-notes">
                   <summary>Release highlights</summary>
-                  <div className="settings-notes-text">{info.notes}</div>
+                  <div className="settings-notes-text selectable">{info.notes}</div>
                 </details>
               ) : 'Signed update, installed in place.'}
             </>
@@ -134,7 +134,7 @@ function AboutLibrary({ albumCount, totalPhotos, knownCount, overrides, onOpenWi
       <section className="settings-section" aria-labelledby="settings-about-setup">
         <header className="settings-section-head">
           <h3 id="settings-about-setup">Set up Conrod</h3>
-          <p className="section-hint">Tell Conrod what you shoot and it tunes what it looks for, reads and how picky it is.</p>
+          <p className="section-hint selectable">Tell Conrod what you shoot and it tunes what it looks for, reads and how picky it is.</p>
         </header>
         <SettingsRow
           label="Shoot types and defaults"
@@ -150,7 +150,7 @@ function AboutLibrary({ albumCount, totalPhotos, knownCount, overrides, onOpenWi
       <section className="settings-section" aria-labelledby="settings-about-library">
         <header className="settings-section-head">
           <h3 id="settings-about-library">This library</h3>
-          <p className="section-hint">Albums and photos Conrod has already imported.</p>
+          <p className="section-hint selectable">Albums and photos Conrod has already imported.</p>
         </header>
         <SettingsRow label="Albums" control={<span className="settings-value">{albumCount}</span>} />
         <SettingsRow label="Photos" control={<span className="settings-value">{totalPhotos.toLocaleString()}</span>} />
@@ -169,7 +169,7 @@ function AboutLibrary({ albumCount, totalPhotos, knownCount, overrides, onOpenWi
       <section className="settings-section" aria-labelledby="settings-about-overrides">
         <header className="settings-section-head">
           <h3 id="settings-about-overrides">Album overrides</h3>
-          <p className="section-hint">Albums whose own value differs from these defaults.</p>
+          <p className="section-hint selectable">Albums whose own value differs from these defaults.</p>
         </header>
         {overrides.map((override) => (
           <SettingsRow
@@ -369,7 +369,7 @@ export function Settings({ settings, identifyVram = null, onSaved, run, toast, j
       {dev && (
         <div className="dev-banner">
           <span className="dev-flag">DEV</span>
-          <span>Development instance: albums, settings and cache live in <code className="mono">{dev.home}</code>. Your production library (<code className="mono">~/.conrod</code>) is untouched.</span>
+          <span className="selectable">Development instance: albums, settings and cache live in <code className="mono">{dev.home}</code>. Your production library (<code className="mono">~/.conrod</code>) is untouched.</span>
           <button type="button" className="ghost small" onClick={() => { if (inTauri) void openPath(dev.path).catch(() => undefined); }}>Open data folder</button>
         </div>
       )}

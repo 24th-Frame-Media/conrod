@@ -217,12 +217,12 @@ export function KeysDialog({ onClose }: { onClose: () => void }) {
   return (
     <Modal label="Keyboard shortcuts" className="small-dialog" onClose={onClose}>
       <div className="dialog-head"><h3>Keyboard shortcuts</h3><button className="ghost small" onClick={onClose}>Close</button></div>
-      <dl className="keys">
+      <dl className="keys selectable">
         {KEYS.map(([k, what]) => (
           <div key={k}><dt>{k.split(/\s{2}\/\s{2}/).map((part) => <kbd key={part}>{part}</kbd>)}</dt><dd>{what}</dd></div>
         ))}
       </dl>
-      <p className="muted small-print">With auto-advance on (Manage shoot), P and X move on to the next burst or frame, and with cross-stack arrows on, ← and → carry on into the stack beside them.</p>
+      <p className="muted small-print selectable">With auto-advance on (Manage shoot), P and X move on to the next burst or frame, and with cross-stack arrows on, ← and → carry on into the stack beside them.</p>
     </Modal>
   );
 }

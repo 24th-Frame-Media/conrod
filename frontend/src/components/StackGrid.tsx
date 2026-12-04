@@ -99,7 +99,7 @@ const StackCard = memo(function StackCard({ stack, selected, open, suggestion, s
       <div className="burst-caption">
         {single ? (
           <>
-            <b title={lead.path}>{filename(lead.path)}</b>
+            <b className="selectable" title={lead.path}>{filename(lead.path)}</b>
             <FrameChips facts={fact} />
           </>
         ) : (

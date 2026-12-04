@@ -108,7 +108,7 @@ export function ScanFailureBanner({ failure, onRetry, onLibrary }: { failure: Sc
   return (
     <section className="scan-summary scan-failure" role="alert">
       <div className="ss-mark"><Icon name="x" size={20} /></div>
-      <div className="ss-text">
+      <div className="ss-text selectable">
         <b>{failure.title}{failure.label ? ` · ${failure.label}` : ''}</b>
         <span className="muted" title={failure.detail || undefined}>{failure.message}</span>
       </div>
@@ -423,7 +423,7 @@ export function IngestScreen({
         {snap && snap.failedStages.length > 0 && (
           <section className="scan-summary scan-failure ing-stage-failure" role="alert" aria-label="Failed stages">
             <div className="ss-mark"><Icon name="x" size={20} /></div>
-            <div className="ss-text">
+            <div className="ss-text selectable">
               <b>These steps did not finish</b>
               <span className="muted">{snap.failedStages.map((f) => `${f.label}: ${f.reason}`).join(' · ')}</span>
             </div>
@@ -436,7 +436,7 @@ export function IngestScreen({
         {(phase === 'done' || phase === 'stopped') && mode === 'ingest' && p && (
           <section className="scan-summary" aria-label="Scan summary">
             <div className="ss-mark"><Icon name={phase === 'done' ? 'check' : 'x'} size={20} /></div>
-            <div className="ss-text">
+            <div className="ss-text selectable">
               <b>{phase === 'done'
                 ? summaryLine(total, p.found) + (idLive?.done ? ` · ${idLive.done.toLocaleString()} ${idLive.done === 1 ? subject.one : subject.many} read` : '') + (job.errors ? ` · ${job.errors.toLocaleString()} could not be read` : '')
                 : `Stopped at ${pct}% · ${p.found.subjects.toLocaleString()} subjects found so far`}</b>
@@ -450,13 +450,13 @@ export function IngestScreen({
         {phase === 'error' && mode === 'ingest' && (
           failure
             ? <ScanFailureBanner failure={failure} onRetry={onRetryScan ?? onResume} onLibrary={onLibrary} />
-            : <div className="scan-summary"><div className="ss-text"><b>The scan did not finish</b>
+            : <div className="scan-summary"><div className="ss-text selectable"><b>The scan did not finish</b>
               <span className="muted">The activity list in the top bar says why. Then try again.</span></div><button onClick={onLibrary}>Back to library</button></div>
         )}
         {mode === 'identify' && (phase === 'done' || phase === 'stopped' || phase === 'error') && (
           <section className={`scan-summary id-summary ${phase}`} aria-label="Identification summary">
             <div className="ss-mark"><Icon name={phase === 'done' ? 'check' : 'x'} size={20} /></div>
-            <div className="ss-text">
+            <div className="ss-text selectable">
               <b>{phase === 'done'
                 ? `${done.toLocaleString()} ${done === 1 ? subject.one : subject.many} read in ${elapsed(idLive?.elapsed_ms) || 'no time at all'}`
                 : phase === 'stopped' ? `Stopped at ${pct}% · ${done.toLocaleString()} ${subject.many} read` : 'Reading did not finish'}</b>
@@ -536,8 +536,8 @@ export function IngestScreen({
                         {node.state === 'active' && <i className="id-node-dot" aria-hidden="true" />}
                       </span>
                       <b>{node.label}</b>
-                      <small className="ing-sub" title={node.title || node.sub}>{node.sub}</small>
-                      {node.meta && <small className="ing-meta" title={node.meta}>{node.meta}</small>}
+                      <small className="ing-sub selectable" title={node.title || node.sub}>{node.sub}</small>
+                      {node.meta && <small className="ing-meta selectable" title={node.meta}>{node.meta}</small>}
                     </>
                   );
                   const cls = `id-node ${node.state}${node.off ? ' off' : ''}`;

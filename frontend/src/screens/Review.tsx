@@ -88,11 +88,11 @@ function IdentificationBanner({ task, settings, title, onSkip }: { task: Task; s
           <span className="identify-strip-title">{title}</span>
           <span className="identify-strip-pct">{percent}%</span>
           <span className="identify-strip-sep">·</span>
-          <span className="identify-strip-file" title={task.detail}>{currentItem(task)}</span>
-          <span className="identify-strip-count">({task.done.toLocaleString()} of {task.total.toLocaleString()})</span>
+          <span className="identify-strip-file selectable" title={task.detail}>{currentItem(task)}</span>
+          <span className="identify-strip-count selectable">({task.done.toLocaleString()} of {task.total.toLocaleString()})</span>
         </div>
         <div className="identify-strip-right">
-          {models.length > 0 && <span className="identify-strip-models">Using {models.join(' · ')}</span>}
+          {models.length > 0 && <span className="identify-strip-models selectable">Using {models.join(' · ')}</span>}
           <button
             type="button"
             className="ghost small identify-strip-skip"

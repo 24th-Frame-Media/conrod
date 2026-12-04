@@ -79,14 +79,14 @@ export function DeveloperModels({ draft, saved, onChange }: Props) {
           <section className="settings-section settings-developer-slot" aria-labelledby="developer-vlm">
             <header className="settings-section-head">
               <h4 id="developer-vlm">Spotter (vision)</h4>
-              <p className="section-hint">
+              <p className="section-hint selectable">
                 {error ? `Could not read the override status: ${error}` : status
                   ? `${status.vlm.overridden ? 'Overridden' : 'Default'}: ${status.vlm.name || status.vlm.model}`
                   : 'Checking the effective model…'}
               </p>
             </header>
             {status?.vlm.warnings.map((warning) => (
-              <p className="setting-warning" key={warning} role="alert">{warning}</p>
+              <p className="setting-warning selectable" key={warning} role="alert">{warning}</p>
             ))}
             {VLM_KEYS.map((key) => (
               <SettingRow
@@ -103,14 +103,14 @@ export function DeveloperModels({ draft, saved, onChange }: Props) {
           <section className="settings-section settings-developer-slot" aria-labelledby="developer-decider">
             <header className="settings-section-head">
               <h4 id="developer-decider">Decision model</h4>
-              <p className="section-hint">
+              <p className="section-hint selectable">
                 {status
                   ? `${status.decider.overridden ? 'Overridden' : 'Default (auto quant)'}${status.decider.model ? `: ${status.decider.name || status.decider.model}` : ''}`
                   : 'Checking the effective model…'}
               </p>
             </header>
             {status?.decider.warnings.map((warning) => (
-              <p className="setting-warning" key={warning} role="alert">{warning}</p>
+              <p className="setting-warning selectable" key={warning} role="alert">{warning}</p>
             ))}
             {DECIDER_KEYS.map((key) => (
               <SettingRow
@@ -124,7 +124,7 @@ export function DeveloperModels({ draft, saved, onChange }: Props) {
             <button type="button" className="ghost small" onClick={() => reset(DECIDER_KEYS)}>Reset to default</button>
           </section>
 
-          <p className="section-hint">Overriding a model can break output parsing. An empty field uses the default; a path that cannot be read is ignored with a warning and falls back.</p>
+          <p className="section-hint selectable">Overriding a model can break output parsing. An empty field uses the default; a path that cannot be read is ignored with a warning and falls back.</p>
         </>
       )}
     </section>

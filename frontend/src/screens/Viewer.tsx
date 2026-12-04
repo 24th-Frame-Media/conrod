@@ -89,7 +89,7 @@ export function Viewer({ rv, run, showBoxes, onToggleBoxes, onStep, position, de
         <button type="button" className="frame-step following" title="Next frame (→)" aria-label="Next frame" onClick={() => onStep(1)}>
           <Icon name="chevRight" size={20} />
         </button>
-        <p id="frame-caption" className="loupe-caption mono" title={frame.path}>{[filename(frame.path), position].filter(Boolean).join(' · ')}</p>
+        <p id="frame-caption" className="loupe-caption mono selectable" title={frame.path}>{[filename(frame.path), position].filter(Boolean).join(' · ')}</p>
       </div>
     </div>
   );

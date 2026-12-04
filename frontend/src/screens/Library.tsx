@@ -160,7 +160,7 @@ export function Library({ jobs, scanning, live, activeJob, queue, cell, onCell, 
         <button className="primary lib-import" onClick={onNewScan}><Icon name="plus" size={15} /> Import photos</button>
       </header>
 
-      {work.tone === 'bad' && <div className="lib-alert" role="alert">{work.text}</div>}
+      {work.tone === 'bad' && <div className="lib-alert selectable" role="alert">{work.text}</div>}
 
       {jobs.length > 0 && (
         <InSide>

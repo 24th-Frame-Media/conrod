@@ -212,7 +212,7 @@ export function Benchmark({ run, toast, settings, status }: Props) {
         })()}
         </div>
       )}
-      {error && <p className="muted" style={{ color: 'var(--danger, #e0605a)' }}>{error}</p>}
+      {error && <p className="muted selectable" style={{ color: 'var(--danger, #e0605a)' }}>{error}</p>}
 
       {rows.length > 0 && (
         <table className="mono" style={{ width: '100%', marginTop: 22 }}>

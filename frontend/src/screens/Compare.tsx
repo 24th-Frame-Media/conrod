@@ -41,7 +41,7 @@ function Pane({ frame, run, rv, showBoxes, onToggleBoxes, active, onActivate, zo
               compact linked={linked} onViewChange={onView} />
           </div>
           <div className="compare-pane-foot">
-            <span className="mono muted" title={frame.path}>{filename(frame.path)}</span>
+            <span className="mono muted selectable" title={frame.path}>{filename(frame.path)}</span>
             <span className={`pane-state ${state.toLowerCase()}`}>{frame.picked ? <Icon name="check" size={12} /> : null}{state}</span>
             <span className="spacer" />
             <StarControl value={stars} onChange={(n) => void rv.mark({ stars: n }, frame.id)} />

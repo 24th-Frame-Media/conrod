@@ -110,11 +110,11 @@ export function Inspector({
   return (
     <div className="inspector" aria-label="Selected photograph">
       <header className="insp-head">
-        <h2 className="insp-title" title={frame.path}>{title}</h2>
-        {detail && <p className="insp-sub">{detail}</p>}
-        <p className="insp-file mono" title={frame.path}>{file}{position ? ` · ${position}` : ''}</p>
-        {(shot.camera || shot.settings) && <p className="insp-shot">{[shot.camera, shot.settings].filter(Boolean).join(' · ')}</p>}
-        {shot.taken && <p className="insp-shot">{shot.taken}</p>}
+        <h2 className="insp-title selectable" title={frame.path}>{title}</h2>
+        {detail && <p className="insp-sub selectable">{detail}</p>}
+        <p className="insp-file mono selectable" title={frame.path}>{file}{position ? ` · ${position}` : ''}</p>
+        {(shot.camera || shot.settings) && <p className="insp-shot selectable">{[shot.camera, shot.settings].filter(Boolean).join(' · ')}</p>}
+        {shot.taken && <p className="insp-shot selectable">{shot.taken}</p>}
         {frame.status !== 'done' && <span className="tag">{frame.status}</span>}
       </header>
 
@@ -133,7 +133,7 @@ export function Inspector({
         <span className="insp-measured">{starSource(frame)}</span>
         <button type="button" className="link-btn" title="Back to the measured rating (U)" onClick={() => onMark({ stars: null, rejected: false })}>Clear<kbd>U</kbd></button>
       </div>
-      {why && <p className="inspector-why">{why}</p>}
+      {why && <p className="inspector-why selectable">{why}</p>}
 
       <div className="insp-tabs" role="tablist" aria-label="Inspector sections">
         <button type="button" role="tab" aria-selected={tab === 'photo'} className={tab === 'photo' ? 'on' : ''} onClick={() => setTab('photo')}>Photo</button>
@@ -167,7 +167,7 @@ export function Inspector({
             )}
             <section className="insp-section" aria-label="Details">
               <h3>Details</h3>
-              <dl className="meta">
+              <dl className="meta selectable">
                 <dt>Size</dt>
                 <dd>{frame.width ? `${frame.width} × ${frame.height}` : 'None'}</dd>
                 <dt>Focus</dt>
@@ -180,8 +180,8 @@ export function Inspector({
               {frame.taste != null && (
                 <p className="muted taste-score" title="Learned taste: ranks this frame against its burst. A sort signal, not a keeper.">Taste {frame.taste.toFixed(2)}</p>
               )}
-              <p className="insp-path mono muted" title={frame.path}>{frame.path}</p>
-              {frame.error && <p className="error-text">{frame.error}</p>}
+              <p className="insp-path mono muted selectable" title={frame.path}>{frame.path}</p>
+              {frame.error && <p className="error-text selectable">{frame.error}</p>}
             </section>
           </>
         )}
@@ -192,7 +192,7 @@ export function Inspector({
               <div className="insp-ident">
                 <button className="ghost small" disabled={guess === 'Asking…'} onClick={() => void identify(frame.path)}
                   title="Ask about this photo. Nothing is saved.">Identify</button>
-                {guess && <span className="mono" style={{ fontSize: 12 }}>{guess}</span>}
+                {guess && <span className="mono selectable" style={{ fontSize: 12 }}>{guess}</span>}
               </div>
             )}
             <DetectionsTable
@@ -235,7 +235,7 @@ export function Inspector({
                       <li key={f.id}>
                         <button type="button" className={`insp-frame${f.id === frame.id ? ' on' : ''}${culled(f) ? ' culled' : ''}`} onClick={() => onSelectFrame(f.id)} title={f.path}>
                           <span className="insp-thumb"><LoadableImage src={asset(f.thumb_path)} alt={filename(f.path)} /></span>
-                          <span className="insp-frame-name mono">{filename(f.path)}</span>
+                          <span className="insp-frame-name mono selectable">{filename(f.path)}</span>
                           {isKeeper && <span className={`insp-keeper${f.picked ? ' picked' : ''}`} title={f.picked ? 'Keeper, picked by you' : 'Keeper, the engine\u2019s best of the burst'}><Icon name="check" size={12} /></span>}
                           <span className="insp-frame-stars">{'\u2605'.repeat(frameStars(f))}</span>
                         </button>

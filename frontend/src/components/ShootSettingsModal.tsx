@@ -270,7 +270,7 @@ export function ShootSettingsModal({
           </div>
         </div>
 
-        {saveError && <p className="form-error" role="alert">{saveError}</p>}
+        {saveError && <p className="form-error selectable" role="alert">{saveError}</p>}
         <div className="modal-actions" style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 20 }}>
           <button type="button" className="ghost" onClick={onClose} disabled={saving}>
             Cancel

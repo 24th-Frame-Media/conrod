@@ -55,7 +55,7 @@ export function BurstFilmstrip({ frames, keeperIds, selectedId, culled, rankOf, 
                 {isCulled && <span className="cull-tag">Culled</span>}
               </div>
               <StarPill frame={frame} />
-              <small>{filename(frame.path)}</small>
+              <small className="selectable">{filename(frame.path)}</small>
               {(cleanest || cleaner || labels.length > 0) && (
                 <span className="comp-labels">
                   {cleanest && <span className="tag cleanest" title="Calmest background of the frames measured in this stack">Cleanest background</span>}

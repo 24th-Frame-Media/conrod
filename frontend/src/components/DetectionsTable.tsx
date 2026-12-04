@@ -332,7 +332,7 @@ export function DetectionsTable({
                   <div className="det-info">
                     <div className="det-title-row">
                       <span className={`det-pill pill-${cat}`}>{d.cls}</span>
-                      {a.plate && <span className="det-chip-plate">{a.plate}</span>}
+                      {a.plate && <span className="det-chip-plate selectable">{a.plate}</span>}
                       {a.number_source === 'ocr' && <span className="det-badge badge-ocr" title="Only OCR read this number; the vision model has not confirmed it.">OCR</span>}
                       {d.burst_pick ? <span className="det-badge badge-keeper"><KeeperMark inline />Best</span> : null}
                       {d.panning ? <span className="det-badge badge-panned">panned</span> : null}
@@ -341,11 +341,11 @@ export function DetectionsTable({
                     </div>
 
                     <div className="det-sub">
-                      <span className="det-title">{primaryTitle}</span>
+                      <span className="det-title selectable">{primaryTitle}</span>
                       {secondaryDetails ? (
-                        <span className="det-sub-muted">· {secondaryDetails}</span>
+                        <span className="det-sub-muted selectable">· {secondaryDetails}</span>
                       ) : (
-                        <span className="det-sub-muted">· {widthPx}×{heightPx}px</span>
+                        <span className="det-sub-muted selectable">· {widthPx}×{heightPx}px</span>
                       )}
                     </div>
                   </div>
@@ -371,7 +371,7 @@ export function DetectionsTable({
                           <span className="det-seen-badge">
                             Seen before{evidence.seen.similarity ? ` · ${Math.round(evidence.seen.similarity * 100)}% match` : ''}
                           </span>
-                          <span className="det-seen-name">
+                          <span className="det-seen-name selectable">
                             {evidence.seen.plate} {[evidence.seen.make, evidence.seen.model].filter(Boolean).join(' ')}
                           </span>
                         </div>
@@ -436,7 +436,7 @@ export function DetectionsTable({
                       <div className="det-seen-box">
                         <div className="det-seen-text">
                           <span className="det-seen-badge">Seen before?</span>
-                          <span className="det-seen-name">
+                          <span className="det-seen-name selectable">
                             {d.known_person_match.name}
                             {d.known_person_match.country ? ` · ${d.known_person_match.country}` : ''}
                             {d.known_person_match.similarity
@@ -573,7 +573,7 @@ export function DetectionsTable({
                         )}
 
                         {isLandmark && (
-                          <div className="det-meta-grid">
+                          <div className="det-meta-grid selectable">
                             <div className="det-meta-item">
                               <dt>Type</dt>
                               <dd>{d.cls}</dd>
@@ -591,7 +591,7 @@ export function DetectionsTable({
                       </div>
                     ) : (
                       /* Read-Only Metadata Grid */
-                      <div className="det-meta-grid">
+                      <div className="det-meta-grid selectable">
                         {a.make && (
                           <div className="det-meta-item">
                             <dt>Make</dt>

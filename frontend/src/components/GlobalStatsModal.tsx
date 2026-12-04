@@ -80,7 +80,7 @@ export function GlobalStatsModal({ visible, onClose }: Props) {
 
         {loading && <p className="muted shoot-stats-note">Reading library data…</p>}
         {error != null && (
-          <p className="error-text shoot-stats-error" title={error}>
+          <p className="error-text shoot-stats-error selectable" title={error}>
             Library statistics could not be read.
           </p>
         )}

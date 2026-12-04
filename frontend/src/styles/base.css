@@ -88,6 +88,11 @@ body {
    the top layer over everything, so their backdrop repeats the edge. */
 body { border: 1px solid var(--line-hover); }
 dialog::backdrop { border: 1px solid var(--line-hover); }
+/* The shell is a tool, not a document: dragging must never paint a stray
+   highlight over labels, buttons or tabs. Content a photographer copies
+   (filenames, paths, EXIF, plate text, errors, release notes) opts back in. */
+html, body, #root { user-select: none; -webkit-user-select: none; }
+.selectable, input, textarea, select option, [contenteditable], code, pre { user-select: text; -webkit-user-select: text; }
 ::selection { background: var(--selection); }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 h2 { font-size: var(--fs-xl); font-weight: 500; margin: 0 0 var(--space-2); }
@@ -100,10 +105,11 @@ p { margin: 0; }
 code.mono, pre.mono, #frame-caption, .compare-pane-foot .mono { font-family: var(--mono); font-size: var(--fs-sm); }
 .spacer { flex: 1; }
 kbd { font: 11px ui-monospace, Consolas, monospace; padding: 0 var(--space-2); border: 1px solid var(--line); border-radius: var(--radius-sm); color: var(--text-dim); }
-::-webkit-scrollbar { width: 12px; height: 12px; }
-::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background: var(--scroll); border-radius: var(--radius-sm); border: 3px solid var(--bg); }
-::-webkit-scrollbar-thumb:hover { background: var(--scroll-hover); }
+/* Native overlay scrollbars take no layout width, so panels keep their full
+   size and content never shifts when a bar appears. scrollbar-width/color is
+   the fallback for engines that use the standard properties. */
+* { scrollbar-width: thin; scrollbar-color: var(--scroll) transparent; }
+*:hover { scrollbar-color: var(--scroll-hover) transparent; }
 
 /* controls */
 input, select, button, textarea {

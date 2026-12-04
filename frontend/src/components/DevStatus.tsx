@@ -64,9 +64,9 @@ export function DevCluster({ dev, state }: { dev: DevInfo; state: ReloadState })
             <span className={`state ${s.stateCls}`}>{s.state}</span>
           </div>
           <div className="readout">
-            <div className="read"><span className="lbl">Build</span><span className="val mono">{BUILD_LABEL(dev.version, dev.commit)}</span></div>
-            <div className="read"><span className="lbl">UI source</span><span className="val">{s.ui(dev.url)}</span></div>
-            <div className="read"><span className="lbl">Data home</span><span className="val mono strong">{dev.home}</span></div>
+            <div className="read"><span className="lbl">Build</span><span className="val mono selectable">{BUILD_LABEL(dev.version, dev.commit)}</span></div>
+            <div className="read"><span className="lbl">UI source</span><span className="val selectable">{s.ui(dev.url)}</span></div>
+            <div className="read"><span className="lbl">Data home</span><span className="val mono strong selectable">{dev.home}</span></div>
           </div>
           <p className="small-print">Started with <span className="mono">--dev</span>. Production Conrod keeps its library in <span className="mono">~/.conrod</span>; this instance never reads or writes it.</p>
           <div className="popover-actions">

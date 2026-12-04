@@ -117,9 +117,6 @@
 .ai-settings .mo-scroll {
   flex: 1; min-height: 0; overflow: visible; margin: 2px -8px 0; padding: 0 var(--space-2) var(--space-1);
 }
-.ai-settings .mo-scroll::-webkit-scrollbar { width: 8px; }
-.ai-settings .mo-scroll::-webkit-scrollbar-thumb { background: var(--scroll); border-radius: var(--radius-sm); }
-.ai-settings .mo-scroll::-webkit-scrollbar-thumb:hover { background: var(--scroll-hover); }
 .ai-settings .mo-group {
   position: sticky; top: 0; z-index: 2; background: var(--surface-2);
   font-size: var(--fs-xs); letter-spacing: .02em; color: var(--text-mute); font-weight: 500;

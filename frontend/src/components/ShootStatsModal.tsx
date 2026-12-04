@@ -99,7 +99,7 @@ export function ShootStatsModal({ visible, jobId, jobLabel, onClose, onStatsLoad
 
         {loading && <p className="muted shoot-stats-note">Reading shot data…</p>}
         {error != null && (
-          <p className="error-text shoot-stats-error" title={error}>
+          <p className="error-text shoot-stats-error selectable" title={error}>
             Shot statistics could not be read.
           </p>
         )}

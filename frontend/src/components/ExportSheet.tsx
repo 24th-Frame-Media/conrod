@@ -109,13 +109,13 @@ export function ExportSheet({ visible, jobId, albumLabel, frames, keepers, dryRu
             {sending ? 'Sending…' : sent ? 'Send again' : 'Send verdicts to Lightroom'}
           </button>
           {sent != null && (
-            <p className="export-result" title={sent.path}>
+            <p className="export-result selectable" title={sent.path}>
               <Icon name="check" size={14} />
               <span className="mono">{lightroomExportLine(sent)}</span>
             </p>
           )}
           {sendError != null && (
-            <p className="error-text" title={sendError}>{sendError}</p>
+            <p className="error-text selectable" title={sendError}>{sendError}</p>
           )}
           <p className="muted export-hint">
             The Conrod Bridge plugin applies them the next time Lightroom is open: <b>Library → Plug-in Extras → Apply verdicts from Conrod</b>.

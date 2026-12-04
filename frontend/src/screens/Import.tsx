@@ -155,7 +155,7 @@ export function ImportDialog({ draft, setDraft, profile, setProfile, settings, s
           </details>
         </div>
         <div className="import-foot">
-          {blocked && <p className="import-foot-reason">{blocked}</p>}
+          {blocked && <p className="import-foot-reason selectable">{blocked}</p>}
           {scanning && <span className="muted import-foot-note">This album joins the queue{(status.queue ?? []).length ? ` (${(status.queue ?? []).length} already waiting)` : ''} and starts when this import finishes.</span>}
           <button className="ghost" onClick={onClose}>Cancel</button>
           <button className="primary" disabled={blocked !== null} onClick={start}>{importActionLabel({ count: photoCount, scanning })}</button>

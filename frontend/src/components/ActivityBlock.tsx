@@ -393,7 +393,7 @@ export function ActivityBlock({
                     <div className="task" key={t.id}>
                       <div className="task-row"><b>{t.label}</b><span className={`state ${t.state}`}>{t.state}</span></div>
                       {(t.error || t.detail || t.total > 0) && (
-                        <small className="muted">{t.error || t.detail || `${t.done.toLocaleString()} of ${t.total.toLocaleString()}`}</small>
+                        <small className="muted selectable">{t.error || t.detail || `${t.done.toLocaleString()} of ${t.total.toLocaleString()}`}</small>
                       )}
                     </div>
                   ))}

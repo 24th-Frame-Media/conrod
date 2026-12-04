@@ -20,7 +20,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       {children}
       <div className="toasts" role="status" aria-live="polite">
         {items.map((t) => (
-          <button key={t.id} className={`toast ${t.tone ?? ''}`} onClick={() => dismiss(t.id)}>{t.message}</button>
+          <button key={t.id} className={`toast selectable ${t.tone ?? ''}`} onClick={() => dismiss(t.id)}>{t.message}</button>
         ))}
       </div>
     </Context>

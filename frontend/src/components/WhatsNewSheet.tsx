@@ -22,7 +22,7 @@ function EntryBlock({ entry }: { entry: WhatsNewEntry }) {
     </div>
   ));
   return (
-    <article className="whatsnew-entry">
+    <article className="whatsnew-entry selectable">
       <header className="whatsnew-entry-head">
         <h3>v{entry.version}</h3>
         {date && <span className="muted small">{date}</span>}
@@ -44,8 +44,8 @@ export function WhatsNewSheet({ visible, fresh, earlier, onClose }: Props) {
   return (
     <Sheet label="What's new" className="whatsnew-sheet" onClose={onClose}>
           <button type="button" className="ghost icon import-close" aria-label="Close" onClick={onClose}><Icon name="x" /></button>
-          <h2>What's new</h2>
-          <p className="lede">The highlights since you last opened Conrod.</p>
+          <h2 className="selectable">What's new</h2>
+          <p className="lede selectable">The highlights since you last opened Conrod.</p>
 
           <div className="whatsnew-list">
             {fresh.map((entry) => <EntryBlock key={entry.version} entry={entry} />)}
