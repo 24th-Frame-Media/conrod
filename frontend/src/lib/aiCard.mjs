@@ -596,6 +596,86 @@ export function builtinRowStates(models = [], useDecider = false, useBuiltinVisi
   };
 }
 
+/* ── the plain choice view: On this PC / Online helper ─────────────────────
+   The default Settings card shows two choices in photographer words. Every
+   model id, dropdown, sharing mode and per-service switch stays behind the
+   Advanced disclosure; the answers below are the only default-view copy. */
+
+export const PC_CHOICE = {
+  title: 'On this PC',
+  cost: 'Free. Nothing leaves your computer.',
+};
+export const ONLINE_CHOICE = {
+  title: 'Online helper',
+  cost: 'Paid per photo. Your photos are sent to the helper.',
+};
+
+/** Which choice is doing the work: both may run at once (work is shared). */
+export function choiceState({ pc = false, online = false } = {}) {
+  if (pc && online) return 'both';
+  if (online) return 'online';
+  if (pc) return 'pc';
+  return 'none';
+}
+/** One plain line for the state above. No model names. `pcInstalled` says the
+ *  built-in models are on disk but their switch is off, so "nothing is set up"
+ *  would be wrong. */
+export function choiceLine(state, { pcInstalled = false } = {}) {
+  switch (state) {
+    case 'pc': return 'Cars are named on this PC.';
+    case 'online': return 'Cars are named by your online helper.';
+    case 'both': return 'Cars are named on this PC and by your online helper.';
+    default: return pcInstalled
+      ? 'The helper on this PC is installed but switched off.'
+      : 'Nothing is set up yet. Pick one of the two below.';
+  }
+}
+
+/** A short, rounded download size for the plain card (2.6 GB, 430 MB). */
+export function plainSize(bytes) {
+  const b = Number(bytes) || 0;
+  if (b >= 1e9) return `${(Math.floor(b / 1e8) / 10).toFixed(1)} GB`;
+  return `${Math.round(b / 1e6)} MB`;
+}
+
+/** The plain state of the built-in model on this PC. `action` tells the card
+ *  which one control to show: download / retry / the on-off switch / none. */
+export function pcChoice({ downloaded = false, on = false, available = true, running = false, failed = null, size = null, progress = null } = {}) {
+  const sizeLine = size ? `About ${size} download` : 'Free to use';
+  if (running) return {
+    state: 'busy', status: 'Downloading',
+    detail: [size ? `About ${size}` : '', progress].filter(Boolean).join(' · ') || 'Keep Conrod open.',
+    action: 'none',
+  };
+  if (downloaded) return { state: 'ready', status: on ? 'Ready on this PC' : 'Installed, switched off', detail: '', action: 'switch' };
+  if (available === false) return { state: 'unavailable', status: 'Not available yet', detail: 'The online helper does this job for now.', action: 'none' };
+  if (failed) return { state: 'failed', status: 'Download failed', detail: String(failed), action: 'retry' };
+  return { state: 'missing', status: 'Not downloaded', detail: sizeLine, action: 'download' };
+}
+
+/** The plain rows for the Online helper card: service name and its cost line,
+ *  with the model ids left out. `active` means at least one enabled service is
+ *  set up (key or host) and has a model picked, so it can do the work. */
+export function onlineChoice(cards = []) {
+  const services = (Array.isArray(cards) ? cards : [])
+    .filter((c) => c && SERVICE_TYPES[c.type])
+    .map((c) => {
+      const def = SERVICE_TYPES[c.type];
+      const picks = [];
+      if (isPicked(c.visionSel)) picks.push({ id: c.visionSel, local: c.type === 'ollama' });
+      if (def.decisions && isPicked(c.decisionSel)) picks.push({ id: c.decisionSel, local: false });
+      const setUp = def.kind === 'host' ? Boolean(c.host) : Boolean(c.apiKey);
+      return {
+        key: c.key,
+        name: def.name,
+        cost: picks.length ? costLine(picks) : 'No models picked yet — no cost.',
+        needsKey: !setUp,
+        active: c.enabled !== false && picks.length > 0 && setUp,
+      };
+    });
+  return { services, active: services.some((s) => s.active) };
+}
+
 /** Honest download progress from the engine's real byte counts. `total` of 0
  *  (or missing) is truly unknown: an indeterminate bar, never a fake percent. */
 export function downloadProgress(done, total) {

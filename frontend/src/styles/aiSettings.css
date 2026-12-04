@@ -304,3 +304,51 @@
 @media (prefers-reduced-motion: reduce) {
   .ai-settings *, .ai-settings *::before, .ai-settings *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }
+
+/* ---- default view: the two plain choices (On this PC / Online helper) ----
+   Everything below the Advanced disclosure keeps its own rules above; these
+   selectors are new and specific to the plain cards. */
+.ai-settings .ai-plain h2 { font-size: 16px; font-weight: 500; letter-spacing: .01em; }
+.ai-settings .ai-plain-state { color: var(--text-dim); font-size: 12px; line-height: 1.45; margin: 6px 0 16px; }
+.ai-settings .ai-choices { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 20px; }
+.ai-settings .ai-choice {
+  display: flex; flex-direction: column; gap: 8px; min-width: 0;
+  background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius-lg);
+  padding: 16px;
+}
+.ai-settings .ai-choice.is-on { border-color: var(--text-dim); }
+.ai-settings .ai-choice-top { display: flex; align-items: center; gap: 8px; }
+.ai-settings .ai-choice-top h3 { flex: 1; min-width: 0; font-size: 15px; font-weight: 500; letter-spacing: .01em; }
+.ai-settings .ai-choice-flag {
+  flex: none; font-size: 11px; color: var(--text-dim);
+  border: 1px solid var(--line); border-radius: 999px; padding: 2px 9px;
+}
+.ai-settings .ai-choice-cost { font-size: 12px; color: var(--text-dim); line-height: 1.45; }
+.ai-settings .ai-choice-detail { font-size: 12px; color: var(--text-mute); line-height: 1.45; }
+.ai-settings .ai-choice-status { color: var(--text-dim); }
+.ai-settings .ai-choice-act { display: flex; align-items: center; gap: 10px; margin-top: auto; padding-top: 10px; min-height: 30px; }
+.ai-settings .ai-choice-services { display: grid; gap: 8px; }
+.ai-settings .ai-choice-service {
+  display: grid; gap: 2px; padding-top: 8px; border-top: 1px solid var(--line-soft);
+}
+.ai-settings .ai-choice-service-name { font-size: 13px; font-weight: 500; }
+.ai-settings .ai-choice-service-cost { font-size: 11px; color: var(--text-mute); line-height: 1.4; font-variant-numeric: tabular-nums; }
+.ai-settings .ai-choice-needs { font-size: 11px; color: var(--text-mute); }
+.ai-settings .ai-choice-switch-label { font-size: 12px; color: var(--text-dim); }
+.ai-settings .ai-choice-progress { height: 4px; border-radius: 999px; background: var(--surface-3); overflow: hidden; }
+.ai-settings .ai-choice-progress > span { display: block; height: 100%; border-radius: 999px; background: var(--good); transition: width .4s var(--ease); }
+
+/* ---- Advanced disclosure: the technical card, untouched inside ---- */
+.ai-settings .ai-adv { margin-top: 4px; border-top: 1px solid var(--line-soft); }
+.ai-settings .ai-adv > summary {
+  display: flex; align-items: baseline; gap: 10px; cursor: pointer;
+  padding: 10px 2px; list-style: none;
+}
+.ai-settings .ai-adv > summary::-webkit-details-marker { display: none; }
+.ai-settings .ai-adv-title { font-size: 13px; font-weight: 500; }
+.ai-settings .ai-adv-hint { flex: 1; font-size: 11px; color: var(--text-mute); }
+.ai-settings .ai-adv-chev { flex: none; align-self: center; color: var(--text-mute); transition: transform .16s var(--ease); }
+.ai-settings .ai-adv[open] .ai-adv-chev { transform: rotate(180deg); }
+.ai-settings .ai-adv-body { padding-top: 12px; }
+
+@media (max-width: 900px) { .ai-settings .ai-choices { grid-template-columns: 1fr; } }

@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  ADD_ORDER, BUILTIN, DECIDER_QUANTS, HELPERS, IN_TOK, OUT_TOK, SERVICE_TYPES, SHARING,
+  ADD_ORDER, BUILTIN, DECIDER_QUANTS, HELPERS, IN_TOK, ONLINE_CHOICE, OUT_TOK, PC_CHOICE, SERVICE_TYPES, SHARING,
   SIMPLE_CONTROLS, THINK_HINT,
-  addService, builtinRowStates, builtinVisionEnabled, cardsFromDraft, checkOutcome, costLine, decisionCandidates,
-  decisionModels, defaultThinking, downloadProgress, fmtUsd, helperStatus, isPicked, makeCard,
-  modelLine, momentsStatus, patchService, photoCost, poolCount, providerToType, removeService,
-  servingFor, setBuiltinVision, setSharing, sharingValue, summaryText, visionCandidates,
+  addService, builtinRowStates, builtinVisionEnabled, cardsFromDraft, checkOutcome, choiceLine, choiceState, costLine,
+  decisionCandidates, decisionModels, defaultThinking, downloadProgress, fmtUsd, helperStatus, isPicked, makeCard,
+  modelLine, momentsStatus, onlineChoice, patchService, pcChoice, photoCost, plainSize, poolCount, providerToType,
+  removeService, servingFor, setBuiltinVision, setSharing, sharingValue, summaryText, visionCandidates,
 } from '../src/lib/aiCard.mjs';
 
 test('the card is exactly seven helpers, with plain names, no model words at rest, and real setting keys', () => {
@@ -372,4 +372,97 @@ test('built-in vision toggle writes provider:builtin to vlm_services without cre
   const rows = [{ id: 'builtin-vision', ready: true, downloaded: true }];
   assert.equal(builtinRowStates(rows, false, false)['conrod-spotter-2b'].on, false);
   assert.equal(builtinRowStates(rows, false, true)['conrod-spotter-2b'].on, true);
+});
+
+/* ── the plain default view: two choices, photographer words, no model ids ── */
+test('the two plain choices are named in photographer words', () => {
+  assert.equal(PC_CHOICE.title, 'On this PC');
+  assert.equal(ONLINE_CHOICE.title, 'Online helper');
+  assert.match(PC_CHOICE.cost, /Free/);
+  assert.match(PC_CHOICE.cost, /Nothing leaves your computer/);
+  assert.match(ONLINE_CHOICE.cost, /Paid per photo/);
+  for (const text of [PC_CHOICE.cost, ONLINE_CHOICE.cost]) {
+    assert.doesNotMatch(text, /model|provider|quant|VRAM|pipeline|inference|tokens/i);
+  }
+});
+
+test('which choice is active: pc / online / both / none, with one plain line', () => {
+  assert.equal(choiceState({ pc: true, online: false }), 'pc');
+  assert.equal(choiceState({ pc: false, online: true }), 'online');
+  assert.equal(choiceState({ pc: true, online: true }), 'both');
+  assert.equal(choiceState({}), 'none');
+  assert.deepEqual(['pc', 'online', 'both', 'none'].map(choiceLine), [
+    'Cars are named on this PC.',
+    'Cars are named by your online helper.',
+    'Cars are named on this PC and by your online helper.',
+    'Nothing is set up yet. Pick one of the two below.',
+  ]);
+  for (const state of ['pc', 'online', 'both', 'none']) {
+    assert.doesNotMatch(choiceLine(state), /model|provider|quant|round robin/i);
+  }
+  // Installed but switched off is not "nothing is set up".
+  assert.equal(choiceLine('none', { pcInstalled: true }), 'The helper on this PC is installed but switched off.');
+  assert.equal(choiceLine('none', { pcInstalled: false }), 'Nothing is set up yet. Pick one of the two below.');
+});
+
+test('plain download size rounds the way the card says it', () => {
+  assert.equal(plainSize(2_653_821_304), '2.6 GB');
+  assert.equal(plainSize(5_866_161_155), '5.8 GB');
+  assert.equal(plainSize(430_000_000), '430 MB');
+  assert.equal(plainSize(0), '0 MB');
+});
+
+test('the On this PC card shows one plain state and one action', () => {
+  // Nothing installed: the size and a Download.
+  assert.deepEqual(pcChoice({ size: '2.6 GB' }), {
+    state: 'missing', status: 'Not downloaded', detail: 'About 2.6 GB download', action: 'download',
+  });
+  // Running: no second Download, real size, no invented percent here.
+  assert.equal(pcChoice({ running: true, size: '2.6 GB' }).state, 'busy');
+  assert.equal(pcChoice({ running: true, size: '2.6 GB' }).action, 'none');
+  // Real byte progress replaces the size line while it runs.
+  assert.equal(pcChoice({ running: true, progress: '1.50 GB of 2.47 GB · 61%' }).detail, '1.50 GB of 2.47 GB · 61%');
+  // The size stays visible next to the running percentage.
+  assert.equal(pcChoice({ running: true, size: '2.6 GB', progress: '12% downloaded' }).detail, 'About 2.6 GB · 12% downloaded');
+  // Installed: the switch, and it says when it is switched off.
+  assert.equal(pcChoice({ downloaded: true, on: true }).status, 'Ready on this PC');
+  assert.equal(pcChoice({ downloaded: true, on: false }).status, 'Installed, switched off');
+  assert.equal(pcChoice({ downloaded: true, on: true }).action, 'switch');
+  // The old local decision model is not offered by the default view.
+  assert.equal(pcChoice({ available: false }).action, 'none');
+  assert.equal(pcChoice({ available: false }).status, 'Not available yet');
+  // A failed install keeps the engine's plain reason and offers Retry.
+  const failed = pcChoice({ failed: 'Not enough disk space.' });
+  assert.equal(failed.action, 'retry');
+  assert.equal(failed.detail, 'Not enough disk space.');
+  for (const view of [pcChoice({ size: '2.6 GB' }), pcChoice({ downloaded: true }), pcChoice({ available: false })]) {
+    assert.doesNotMatch(`${view.status} ${view.detail}`, /model|gguf|VRAM|provider/i);
+  }
+});
+
+test('the Online helper card lists services by name with the existing cost line', () => {
+  const one = onlineChoice([{ key: 'opencode', type: 'opencode', enabled: true, apiKey: 'k', visionSel: 'glm-5.3-flash', decisionSel: 'jev-1.13' }]);
+  assert.equal(one.active, true);
+  assert.equal(one.services.length, 1);
+  assert.equal(one.services[0].name, 'OpenCode');
+  assert.match(one.services[0].cost, /per 1,000 photos/);
+  assert.equal(one.services[0].needsKey, false);
+  assert.doesNotMatch(`${one.services[0].name} ${one.services[0].cost}`, /glm|jev|model id/);
+
+  // No key: named, but not in use, and the card can say it needs one.
+  const noKey = onlineChoice([{ key: 'gemini', type: 'gemini', enabled: true, apiKey: '', visionSel: 'gemini-4-hydrogen', decisionSel: 'none' }]);
+  assert.equal(noKey.active, false);
+  assert.equal(noKey.services[0].needsKey, true);
+
+  // A switched-off card never counts as in use.
+  const off = onlineChoice([{ key: 'opencode', type: 'opencode', enabled: false, apiKey: 'k', visionSel: 'glm-5.3-flash', decisionSel: 'none' }]);
+  assert.equal(off.active, false);
+
+  // An Ollama host needs a host, not a key.
+  const host = onlineChoice([{ key: 'ollama-1', type: 'ollama', enabled: true, host: 'http://h:11434', visionSel: 'qwen3-vl:8b', decisionSel: 'none' }]);
+  assert.equal(host.active, true);
+  assert.match(host.services[0].cost, /Free/);
+
+  // Nothing set up: no rows, no active helper, and no invented cost.
+  assert.deepEqual(onlineChoice([]), { services: [], active: false });
 });

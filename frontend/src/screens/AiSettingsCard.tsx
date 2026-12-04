@@ -2,11 +2,11 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { engine, mocked } from '../lib/api';
 import {
   ADD_DESC, ADD_ORDER, BUILTIN, BUILTIN_ROW_ID, DECIDER_QUANTS, DECISION_HELPER,
-  HELPERS, SERVICE_TYPES, SHARING, SHARING_HINT, SIMPLE_CONTROLS, THINK_HINT,
-  addService, builtinRowStates, builtinVisionEnabled, cardsFromDraft, checkOutcome, costLine,
-  decisionCandidates, decisionFlag, decisionMeta, downloadProgress, helperStatus, isPicked, modelLine,
-  momentsStatus, patchService, poolCount, removeService, servingFor, setBuiltinVision, setSharing,
-  sharingValue, summaryText, visionCandidates,
+  HELPERS, ONLINE_CHOICE, PC_CHOICE, SERVICE_TYPES, SHARING, SHARING_HINT, SIMPLE_CONTROLS, THINK_HINT,
+  addService, builtinRowStates, builtinVisionEnabled, cardsFromDraft, checkOutcome, choiceLine, choiceState,
+  costLine, decisionCandidates, decisionFlag, decisionMeta, downloadProgress, helperStatus, isPicked, modelLine,
+  momentsStatus, onlineChoice, patchService, pcChoice, plainSize, poolCount, removeService, servingFor,
+  setBuiltinVision, setSharing, sharingValue, summaryText, visionCandidates,
   type AiHelper, type BuiltinModel, type Opt, type ServiceCard,
 } from '../lib/aiCard.mjs';
 import type { IdentifyVram, ModelInfo, ModelsStatus, SettingValue, Settings as SettingsMap, Toaster } from '../lib/types';
@@ -45,10 +45,10 @@ function Switch({ on, onChange, ariaLabel, mini }: { on: boolean; onChange: (v: 
   );
 }
 
-/** The AI services card. The services panel is always shown; each added service
- *  is one card with its own key or host, Test/Remove, a cost line, a per-card
- *  Thinking toggle (default off), and Vision/Decisions dropdowns filled from
- *  the engine's live model lists. */
+/** The Photo helpers card. The default view offers two plain choices: the
+ *  built-in models on this PC, or an online helper with its cost. Model
+ *  dropdowns, the work-sharing mode, the per-service Thinking switch and every
+ *  service card live behind the Advanced disclosure. */
 export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, onModelsChanged }: Props) {
   // Dev-mock shortcuts so a screenshot state opens straight from a URL.
   const dev = () => (import.meta.env.DEV && mocked ? new URLSearchParams(location.search) : new URLSearchParams());
@@ -57,6 +57,12 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
   const routing = sharingValue(draft);
 
   const [modelLists, setModelLists] = useState<Record<string, CardModels>>({});
+  // The plain view is the default; the technical rows live behind Advanced.
+  // The dev states that open a row inside Advanced open it too.
+  const [advanced, setAdvanced] = useState(() => {
+    const p = dev();
+    return p.get('aiadd') === '1' || Boolean(p.get('aipopup')) || p.get('aitest') === '1';
+  });
   const [addMenuOpen, setAddMenuOpen] = useState(() => dev().get('aiadd') === '1');
   const [openPopup, setOpenPopup] = useState<string | null>(() => dev().get('aipopup') || null);
   const [testing, setTesting] = useState<Record<string, 'testing' | 'ok' | 'fail'>>({});
@@ -645,13 +651,15 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
           <Switch mini on={on} ariaLabel={h.title} onChange={() => toggleHelper(h)} />
           <div className="helper-main">
             <h4 className="helper-title" title={h.desc}>{h.title}</h4>
-            <div className="hm-line">
-              {momentSt.path === 'cloud'
-                ? <span className="hm-model" title={momentSt.label}>{momentSt.label}{momentSt.others.length ? ` +${momentSt.others.length} more` : ''}</span>
-                : momentSt.ready
-                  ? <span className="hm-model">pplx-decider-local</span>
-                  : <span className="hm-none">local decision model</span>}
-            </div>
+            {advanced && (
+              <div className="hm-line">
+                {momentSt.path === 'cloud'
+                  ? <span className="hm-model" title={momentSt.label}>{momentSt.label}{momentSt.others.length ? ` +${momentSt.others.length} more` : ''}</span>
+                  : momentSt.ready
+                    ? <span className="hm-model">pplx-decider-local</span>
+                    : <span className="hm-none">local decision model</span>}
+              </div>
+            )}
           </div>
           <div className="helper-status"><span className={`dot ${st.dot}`} /><span className={`ph-status${st.cls ? ' ' + st.cls : ''}`}>{st.text}</span></div>
         </div>
@@ -666,69 +674,178 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
         <Switch mini on={on} ariaLabel={h.title} onChange={() => toggleHelper(h)} />
         <div className="helper-main">
           <h4 className="helper-title" title={h.desc}>{h.title}</h4>
-          <div className="hm-line">
-            {line.noModel ? <span className="hm-none">no model yet</span> : (
-              <>
-                <span className="hm-model">{line.head}</span>
-                {line.rest.length > 0 && (
-                  <span className={`hm-more-wrap${open ? ' open' : ''}`}>
-                    <button className="hm-more" aria-expanded={open} aria-haspopup="true"
-                      onClick={(e) => { e.stopPropagation(); setOpenPopup((cur) => cur === h.id ? null : h.id); }}>
-                      +{line.rest.length} more <svg width="9" height="9" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" /></svg>
-                    </button>
-                    {open && <span className="hm-pop" ref={helperPopRef}>
-                      <span className="hm-pop-title">Models in use</span>
-                      {line.all.map((id) => <span key={id}>{id}</span>)}
-                    </span>}
-                  </span>
-                )}
-              </>
-            )}
-          </div>
+          {advanced && (
+            <div className="hm-line">
+              {line.noModel ? <span className="hm-none">no model yet</span> : (
+                <>
+                  <span className="hm-model">{line.head}</span>
+                  {line.rest.length > 0 && (
+                    <span className={`hm-more-wrap${open ? ' open' : ''}`}>
+                      <button className="hm-more" aria-expanded={open} aria-haspopup="true"
+                        onClick={(e) => { e.stopPropagation(); setOpenPopup((cur) => cur === h.id ? null : h.id); }}>
+                        +{line.rest.length} more <svg width="9" height="9" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" /></svg>
+                      </button>
+                      {open && <span className="hm-pop" ref={helperPopRef}>
+                        <span className="hm-pop-title">Models in use</span>
+                        {line.all.map((id) => <span key={id}>{id}</span>)}
+                      </span>}
+                    </span>
+                  )}
+                </>
+              )}
+            </div>
+          )}
         </div>
         <div className="helper-status"><span className={`dot ${st.dot}`} /><span className={`ph-status${st.cls ? ' ' + st.cls : ''}`}>{st.text}</span></div>
       </div>
     );
   };
 
+  /* ---------- the default view: two plain choices, no model ids ---------- */
+  const pcModel = BUILTIN.models.find((m) => m.role === 'vision');
+  const pcRow = pcModel ? builtinRows[pcModel.id] || { on: false, downloaded: false, available: true } : { on: false, downloaded: false, available: true };
+  const pcEngineId = pcModel ? BUILTIN_ROW_ID[pcModel.id] : null;
+  const pcRunning = Boolean(pcModel) && (downloading === pcModel!.id || Boolean(installInfo && installInfo.id === pcEngineId && !installInfo.error));
+  const pcProg = pcRunning && installInfo && installInfo.id === pcEngineId
+    ? downloadProgress(installInfo.done, installInfo.total)
+    : null;
+  const pcEngineRow = pcEngineId ? rowSource.find((r) => r.id === pcEngineId) : undefined;
+  const pcSize = pcEngineRow?.bytes ? plainSize(pcEngineRow.bytes) : (pcModel?.dl ?? null);
+  const pcView = pcChoice({
+    downloaded: pcRow.downloaded,
+    on: pcRow.on,
+    available: pcRow.available !== false,
+    running: pcRunning,
+    failed: pcModel ? dlError[pcModel.id] : null,
+    size: pcSize,
+    progress: pcProg?.known && pcProg.pct != null ? `${pcProg.pct}% downloaded` : null,
+  });
+  const anyInstall = downloading !== null || Boolean(installInfo && !installInfo.error);
+  const online = onlineChoice(cards);
+  const choice = choiceState({ pc: pcRow.downloaded && pcRow.on, online: online.active });
+
+  const pcPlainCard = () => (
+    <article className={`ai-choice${choice === 'pc' || choice === 'both' ? ' is-on' : ''}`} data-choice="pc">
+      <div className="ai-choice-top">
+        <h3>{PC_CHOICE.title}</h3>
+        {(choice === 'pc' || choice === 'both') && <span className="ai-choice-flag">In use</span>}
+      </div>
+      <p className="ai-choice-cost">{PC_CHOICE.cost}</p>
+      <p className="ai-choice-detail">
+        <span className="ai-choice-status">{pcView.status}</span>
+        {pcView.detail ? <span className="ai-choice-detail-text"> · {pcView.detail}</span> : null}
+      </p>
+      {pcRunning && pcProg?.known && (
+        <div className="ai-choice-progress" role="progressbar" aria-valuenow={pcProg.pct ?? 0} aria-valuemin={0} aria-valuemax={100} aria-label="Download progress">
+          <span style={{ width: `${pcProg.pct}%` }} />
+        </div>
+      )}
+      <div className="ai-choice-act">
+        {pcRunning
+          ? <button className="btn small primary" disabled><span className="mo-spin" aria-hidden="true" />Installing…</button>
+          : pcView.action === 'download' || pcView.action === 'retry'
+            ? <button className="btn small primary" disabled={anyInstall} onClick={() => pcModel && downloadBuiltin(pcModel.id)}>
+                {pcView.action === 'retry' ? 'Retry' : 'Download'}
+              </button>
+            : pcView.action === 'switch'
+              ? <>
+                  <span className="ai-choice-switch-label">Use this PC</span>
+                  <Switch mini on={pcRow.on} ariaLabel="Use this PC" onChange={(v) => onChange('vlm_services', setBuiltinVision(draft, v) as unknown as SettingValue)} />
+                </>
+              : null}
+      </div>
+    </article>
+  );
+
+  const onlinePlainCard = () => (
+    <article className={`ai-choice${online.active ? ' is-on' : ''}`} data-choice="online">
+      <div className="ai-choice-top">
+        <h3>{ONLINE_CHOICE.title}</h3>
+        {online.active && <span className="ai-choice-flag">In use</span>}
+      </div>
+      <p className="ai-choice-cost">{ONLINE_CHOICE.cost}</p>
+      {online.services.length === 0 ? (
+        <>
+          <p className="ai-choice-detail">No online helper is set up.</p>
+          <div className="ai-choice-act">
+            <button className="btn small" onClick={() => setAdvanced(true)}>Add an online helper</button>
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="ai-choice-services">
+            {online.services.map((s) => (
+              <div className="ai-choice-service" key={s.key}>
+                <span className="ai-choice-service-name">{s.name}</span>
+                <span className="ai-choice-service-cost">{s.cost}</span>
+                {s.needsKey && <span className="ai-choice-needs">Needs a key</span>}
+              </div>
+            ))}
+          </div>
+          <p className="ai-choice-detail">Prices are estimates. Each service bills you directly.</p>
+        </>
+      )}
+    </article>
+  );
+
   return (
     <section className="ai-settings">
-      <div className="strip">
-        <span className={`dot ${summary.dot}`} />
-        <span className="strip-text">{summary.text}</span>
-        <span className="spacer" />
-      </div>
-
-      <hr className="divider" />
-
-      <div className="svc-head"><h2>AI services</h2></div>
-      <p className="sub">The models on this PC are always here. Add a service for more help, pick its models from the dropdowns. Cloud prices are estimates per photo.</p>
-
-      <div className="share-bar">
-        <h3>How work is shared</h3>
-        <div className="seg" role="group" aria-label="How work is shared across services">
-          {SHARING.map((s) => (
-            <button key={s.id} className={routing === s.id ? 'on' : ''} aria-pressed={routing === s.id} onClick={() => chooseSharing(s.id)}>{s.name}</button>
-          ))}
+      <div className="ai-plain">
+        <h2>How Conrod Reads Photos</h2>
+        <p className="ai-plain-state">{choiceLine(choice, { pcInstalled: pcRow.downloaded })}</p>
+        <div className="ai-choices">
+          {pcPlainCard()}
+          {onlinePlainCard()}
         </div>
-        <span className="share-hint">{SHARING_HINT}</span>
-        <span className="spacer" />
-        <span className="pool">
-          {pool.n ? <><b>{pool.n}</b> model{pool.n === 1 ? '' : 's'} in the pool · {pool.svc} service{pool.svc === 1 ? '' : 's'}</> : 'Nothing in the pool yet'}
-        </span>
       </div>
 
-      <div className="grid">
-        {builtinCard()}
-        {cards.map(serviceCard)}
-        {addTile()}
-      </div>
+      <details className="ai-adv" open={advanced} onToggle={(e) => setAdvanced(e.currentTarget.open)}>
+        <summary>
+          <span className="ai-adv-title">Advanced</span>
+          <span className="ai-adv-hint">Extra settings for helpers and services.</span>
+          <svg className="ai-adv-chev" width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+            <path d="M3 4.5 6 7.5 9 4.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </summary>
+        <div className="ai-adv-body">
+          <div className="strip">
+            <span className={`dot ${summary.dot}`} />
+            <span className="strip-text">{summary.text}</span>
+            <span className="spacer" />
+          </div>
 
-      <IdentifyConcurrency draft={draft} identifyVram={identifyVram} onChange={onChange} embedded />
+          <hr className="divider" />
+
+          <div className="svc-head"><h2>AI services</h2></div>
+          <p className="sub">The models on this PC are always here. Add a service for more help, pick its models from the dropdowns. Cloud prices are estimates per photo.</p>
+
+          <div className="share-bar">
+            <h3>How work is shared</h3>
+            <div className="seg" role="group" aria-label="How work is shared across services">
+              {SHARING.map((s) => (
+                <button key={s.id} className={routing === s.id ? 'on' : ''} aria-pressed={routing === s.id} onClick={() => chooseSharing(s.id)}>{s.name}</button>
+              ))}
+            </div>
+            <span className="share-hint">{SHARING_HINT}</span>
+            <span className="spacer" />
+            <span className="pool">
+              {pool.n ? <><b>{pool.n}</b> model{pool.n === 1 ? '' : 's'} in the pool · {pool.svc} service{pool.svc === 1 ? '' : 's'}</> : 'Nothing in the pool yet'}
+            </span>
+          </div>
+
+          <div className="grid">
+            {builtinCard()}
+            {cards.map(serviceCard)}
+            {addTile()}
+          </div>
+
+          <IdentifyConcurrency draft={draft} identifyVram={identifyVram} onChange={onChange} embedded />
+        </div>
+      </details>
 
       <section className="helpers">
         <h2 className="section-title">Photo helpers</h2>
-        <p className="sub">Each helper shows the model it runs on. Switch one off to skip it.</p>
+        <p className="sub">{advanced ? 'Each helper shows the model it runs on. Switch one off to skip it.' : 'Switch one off to skip it.'}</p>
         <div className="helper-list">{HELPERS.map(helperRow)}</div>
       </section>
     </section>

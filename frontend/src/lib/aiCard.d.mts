@@ -163,3 +163,28 @@ export function builtinRowStates(
   useBuiltinVision?: boolean,
 ): Record<string, BuiltinRowState>;
 export function downloadProgress(done: number, total: number): { known: boolean; pct: number | null; label: string };
+
+/** The default view's two plain choices, in photographer words. */
+export type ChoiceState = 'pc' | 'online' | 'both' | 'none';
+export type PcChoiceView = {
+  state: 'missing' | 'busy' | 'ready' | 'unavailable' | 'failed';
+  status: string;
+  detail: string;
+  action: 'download' | 'retry' | 'switch' | 'none';
+};
+export type OnlineService = { key: string; name: string; cost: string; needsKey: boolean; active: boolean };
+export const PC_CHOICE: { title: string; cost: string };
+export const ONLINE_CHOICE: { title: string; cost: string };
+export function choiceState(input?: { pc?: boolean; online?: boolean }): ChoiceState;
+export function choiceLine(state: ChoiceState, options?: { pcInstalled?: boolean }): string;
+export function plainSize(bytes: number): string;
+export function pcChoice(input?: {
+  downloaded?: boolean;
+  on?: boolean;
+  available?: boolean;
+  running?: boolean;
+  failed?: string | null;
+  size?: string | null;
+  progress?: string | null;
+}): PcChoiceView;
+export function onlineChoice(cards?: readonly ServiceCard[]): { services: OnlineService[]; active: boolean };
