@@ -110,7 +110,7 @@ test('the stage_paused word reads like a pause but is its own state', () => {
 });
 
 test('Resume on a parked stage goes to the stage control, never resume_scan', () => {
-  const titlebar = read('components/TitleBar.tsx');
+  const titlebar = read('components/ActivityBlock.tsx');
   assert.match(titlebar, /actions\.resumeStage\(id\)/);
   const app = read('App.tsx');
   assert.match(app, /engine\.stageControl\('stage_pause', id, stage, \{ paused: false \}\)/);

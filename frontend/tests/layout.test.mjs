@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  clampInsp, clampSide, clampStrip, defaultsFor, inspectorOverlays, layoutMode, parseLayout, resolveLayout, toggleAll, togglePanel,
+  clampInsp, clampSide, parseSectionOpen, sectionKey, clampStrip, defaultsFor, inspectorOverlays, layoutMode, parseLayout, resolveLayout, toggleAll, togglePanel,
 } from '../src/lib/layout.mjs';
 
 test('defaults follow the window: the sidebar is away in the loupe, the inspector is an overlay at 1366', () => {
@@ -69,4 +69,12 @@ test('layout mode follows the page and the review view', () => {
   assert.equal(layoutMode('Review', 'grid'), 'grid');
   assert.equal(inspectorOverlays('grid', 1366), true);
   assert.equal(inspectorOverlays('loupe', 1366), false);
+});
+
+test('sidebar sections remember open or closed per mode', () => {
+  assert.notEqual(sectionKey('library', 'status'), sectionKey('loupe', 'status'));
+  assert.equal(parseSectionOpen('0', true), false);
+  assert.equal(parseSectionOpen('1', false), true);
+  assert.equal(parseSectionOpen(null, true), true);
+  assert.equal(parseSectionOpen('junk', false), false);
 });

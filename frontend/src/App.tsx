@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getCurrentWindow, UserAttentionType } from '@tauri-apps/api/window';
 import { Icon, KeysDialog, Splash } from './components/basics';
-import { TitleBar, type Crumb, type StatusActions } from './components/TitleBar';
+import { TitleBar, type Crumb } from './components/TitleBar';
+import { ActivityBlock, type StatusActions } from './components/ActivityBlock';
 import { Sidebar } from './components/Sidebar';
 import { PanelResizer } from './components/PanelResizer';
 import { SetupWizard } from './components/SetupWizard';
@@ -416,9 +417,12 @@ export function App() {
 
   return (
     <div className="app" style={layout.vars}>
-      <TitleBar crumbs={crumbs} jobs={eng.jobs} models={eng.models} status={status} health={health} actions={actions} popoverOpen={dev?.popover ?? false} dev={devInfo} reloadState={reloadState} runSnapshot={runSnapshot} onOpenJob={openJob} />
+      <TitleBar crumbs={crumbs} jobs={eng.jobs} status={status} dev={devInfo} reloadState={reloadState} />
       <div className={`shell${layout.sideHidden ? ' side-off' : ''}`} data-mode={layout.mode}>
-      <Sidebar page={view} onLibrary={() => setPage('Library')} onImport={() => setShowImport(true)} onSettings={() => setPage('Settings')} onHelp={() => setHelp(true)} />
+      <Sidebar page={view} mode={layout.mode} jobs={eng.jobs} jobId={jobId} activeJob={status.activeJob} queue={status.queue ?? []} onLibrary={() => setPage('Library')} onOpenJob={openJob}
+        activity={<ActivityBlock status={status} jobs={eng.jobs} models={eng.models} health={health} actions={actions} defaultOpen={dev?.popover ?? false}
+          scanRows={runSnapshot.jobs} activeJobId={runSnapshot.activeJob ?? status.activeJob} onOpenJob={openJob} scanPaused={runSnapshot.paused} parkedStages={runSnapshot.parkedStages} />}
+        onImport={() => setShowImport(true)} onSettings={() => setPage('Settings')} onHelp={() => setHelp(true)} />
       {!layout.sideHidden && <PanelResizer edge="right" size={layout.sideW} onSize={layout.setSideW} onReset={layout.resetSideW} label="Resize the sidebar" />}
       <button type="button" className={`edge-btn side${layout.sideHidden ? ' off' : ''}`} onClick={() => layout.toggle('side')}
         title={layout.sideHidden ? 'Show the sidebar (F7)' : 'Hide the sidebar (F7)'} aria-label={layout.sideHidden ? 'Show the sidebar' : 'Hide the sidebar'}>

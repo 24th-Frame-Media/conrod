@@ -111,3 +111,7 @@ export function layoutMode(page, view) {
 
 /** The inspector sits over the photos instead of beside them, in a compact window's grid. */
 export const inspectorOverlays = (mode, vw) => mode === 'grid' && vw < COMPACT_WIDTH;
+
+/** Sidebar sections remember open or closed per mode: Library and Loupe keep their own. */
+export const sectionKey = (mode, id) => `conrod.side.${mode}.${id}`;
+export const parseSectionOpen = (raw, fallback) => (raw === '1' ? true : raw === '0' ? false : fallback);

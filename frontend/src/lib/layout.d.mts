@@ -24,3 +24,5 @@ export function togglePanel(mode: LayoutMode, resolved: LayoutState, panel: Pane
 export function toggleAll(mode: LayoutMode, resolved: LayoutState, away: Panel[] | null): { patch: LayoutStored; away: Panel[] | null };
 export function layoutMode(page: string, view?: string): LayoutMode;
 export function inspectorOverlays(mode: LayoutMode, vw: number): boolean;
+export function sectionKey(mode: LayoutMode, id: string): string;
+export function parseSectionOpen(raw: string | null | undefined, fallback: boolean): boolean;
