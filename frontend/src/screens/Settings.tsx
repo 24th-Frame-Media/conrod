@@ -53,7 +53,7 @@ function UpdateSection({ info, upToDate, error, checking, installing, progress, 
       : upToDate
         ? <span className="pill-badge up-to-date">Up to date</span>
         : error
-          ? <span className="pill-badge error">Check failed</span>
+          ? <span className="pill-badge error">Could not check</span>
           : null;
 
   return (
@@ -484,7 +484,7 @@ export function Settings({ settings, identifyVram = null, onSaved, run, toast, j
                     <details className="settings-section settings-advanced">
                       <summary>
                         <span className="summary-title" role="heading" aria-level={3}>Model benchmark</span>
-                        <span className="summary-hint">Pick a sample, mark the truth and score vision models against it.</span>
+                        <span className="summary-hint">Pick a sample, mark what is right, and score vision models against it.</span>
                       </summary>
                       <div className="settings-advanced-body">
                         <Benchmark run={run} toast={toast} settings={draft} status={status} />
@@ -510,7 +510,7 @@ export function Settings({ settings, identifyVram = null, onSaved, run, toast, j
                   <section className="settings-section settings-system" aria-labelledby="settings-system-head">
                     <header className="settings-section-head">
                       <h3 id="settings-system-head">Maintenance</h3>
-                      <p className="section-hint">Check that everything Conrod needs is installed, clear cached previews, or reset the library. These actions never touch your original photographs.</p>
+                      <p className="section-hint">Check that everything Conrod needs is downloaded, clear saved previews, or reset the library. None of these touch your photos.</p>
                     </header>
                     <Maintenance />
                   </section>

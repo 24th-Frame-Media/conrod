@@ -15,7 +15,7 @@ export function importActionLabel({ count = null, scanning = false } = {}) {
  *  @param {{ root?: string, busy?: boolean, gapOk?: boolean }} [state] */
 export function importBlockedReason({ root = '', busy = false, gapOk = true } = {}) {
   if (busy) return 'Starting the import…';
-  if (!gapOk) return 'Burst gap must be between 0.1 and 60 seconds.';
+  if (!gapOk) return 'Burst gap goes from 0.1 to 60 s.';
   if (!String(root).trim()) return 'Choose a folder to import.';
   return null;
 }

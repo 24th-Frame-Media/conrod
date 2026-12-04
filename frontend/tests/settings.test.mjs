@@ -70,7 +70,7 @@ test('search matches labels, keys and hints, ignoring case and padding', () => {
   assert.deepEqual(searchFields('  '), []);
   assert.deepEqual(searchFields('burst').map((m) => m.key), ['burst_gap']);
   assert.equal(searchFields('STRICTNESS')[0].key, 'blur_strictness');
-  assert.equal(searchFields('licence plates')[0].key, 'read_plates');
+  assert.equal(searchFields('number plates')[0].key, 'read_plates');
   assert.equal(searchFields('vlm_services').length, 0);
   const plate = searchFields('plate').map((m) => m.key);
   assert.ok(plate.includes('read_plates') && plate.includes('write_plate_keyword'));

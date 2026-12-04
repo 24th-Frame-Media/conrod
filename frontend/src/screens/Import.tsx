@@ -128,7 +128,7 @@ export function ImportDialog({ draft, setDraft, profile, setProfile, settings, s
             <small className="muted">{workflowHint(workflow, { vehicles: carShoot })}</small>
           </div>
           <div className="import-field">
-            <label htmlFor="import-identify-scope">Identify</label>
+            <label htmlFor="import-identify-scope">Read</label>
             <select id="import-identify-scope" value={identifyScope} onChange={(e) => setIdentifyScope(identifyScopeOf(e.target.value))}>
               {IDENTIFY_SCOPE_OPTIONS.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
             </select>
@@ -144,7 +144,7 @@ export function ImportDialog({ draft, setDraft, profile, setProfile, settings, s
             <div className="import-advanced-body">
               <label className="import-check"><input type="checkbox" checked={recursive} onChange={(e) => setRecursive(e.target.checked)} /><span><b>Include subfolders</b></span></label>
               <div className="import-gap">
-                <label htmlFor="import-gap"><b>Burst gap</b><small>Frames closer together than this share a burst. Changing it later regroups instantly.</small></label>
+                <label htmlFor="import-gap"><b>Burst gap</b><small>Photos closer together than this share a burst. You can change it later; bursts regroup at once.</small></label>
                 <span className="import-gap-input"><input id="import-gap" type="number" min={0.1} max={60} step={0.1} value={burstGap} aria-invalid={!gapOk} onChange={(e) => setBurstGap(e.target.value)} /><span className="muted">s</span></span>
               </div>
               <GroupingFields value={grouping} onChange={(patch) => setGrouping((current) => ({ ...current, ...patch }))} idPrefix="import" />

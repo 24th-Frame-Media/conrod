@@ -177,7 +177,7 @@ test('parallel is opt-in and carries the cue; sequential stays the default', () 
   assert.equal(snapshot().surface.parallel, false);
   assert.equal(snapshot({ settings: resolvedSettings({ identify_parallel: true }) }).surface.parallel, true);
   assert.match(PARALLEL_NOTE, /can change results/);
-  assert.match(PARALLEL_NOTE, /slower to verify/);
+  assert.match(PARALLEL_NOTE, /One after another is the default/);
   assert.match(FIELDS.identify_parallel.hint, /slower to verify/);
   assert.match(read('components/WorkflowSettings.tsx'), /PARALLEL_NOTE/);
   assert.match(read('screens/Ingest.tsx'), /Parallel identify is on/);

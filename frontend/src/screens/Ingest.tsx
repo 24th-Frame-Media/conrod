@@ -351,7 +351,7 @@ export function IngestScreen({
               <p className="ing-hero-sentence">{sentence}</p>
               {heroNote && <p className="ing-hero-note">{heroNote}</p>}
               {mode === 'ingest' && (phase === 'starting' || phase === 'scan' || phase === 'group' || phase === 'pick') && (
-                <p className="ing-hero-note"><Icon name="eye" size={13} /> Review opens when the scan finishes. Other albums stay open from the Library.</p>
+                <p className="ing-hero-note"><Icon name="eye" size={13} /> Review opens when the scan finishes. Your other albums are in the Library.</p>
               )}
             </div>
             <div className="ing-hero-side">
@@ -362,7 +362,7 @@ export function IngestScreen({
                     <button
                       className="ghost"
                       onClick={identifyPaused ? onResumeIdentify : onPauseIdentify}
-                      title={identifyPaused ? 'Continue where it stopped.' : 'Pause after the current item finishes.'}
+                      title={identifyPaused ? 'Continue where it stopped.' : 'Pause after the photos in hand.'}
                     >
                       {identifyPaused ? 'Resume' : 'Pause'}
                     </button>
@@ -372,7 +372,7 @@ export function IngestScreen({
                       remaining={Math.max(0, shownTotal - shownDone)}
                       onSkip={() => onStageControl('stage_skip', activeIdentifyStage.id, { skip: true })} />
                   )}
-                  <button className="ghost danger" onClick={() => onCancelOperation(operation ?? `Identifying:${job.id}`)}>Stop identification</button>
+                  <button className="ghost danger" onClick={() => onCancelOperation(operation ?? `Identifying:${job.id}`)}>Stop reading</button>
                 </div>
               )}
               {live && mode === 'ingest' && !identifying && (
@@ -412,7 +412,7 @@ export function IngestScreen({
             <Icon name="hourglass" size={13} />
             <span>Next: {queue[0].label}, {queue.length} waiting</span>
             {onUnqueue && queue.map((q) => (
-              <button key={q.id} type="button" className="ghost small" title={`Take ${q.label} out of the line. Nothing imported is lost.`}
+              <button key={q.id} type="button" className="ghost small" title={`Take ${q.label} out of the queue. Nothing is lost.`}
                 onClick={() => onUnqueue(q)}>Remove {q.label}</button>
             ))}
           </div>
@@ -424,11 +424,11 @@ export function IngestScreen({
           <section className="scan-summary scan-failure ing-stage-failure" role="alert" aria-label="Failed stages">
             <div className="ss-mark"><Icon name="x" size={20} /></div>
             <div className="ss-text">
-              <b>These stages need another try</b>
+              <b>These steps did not finish</b>
               <span className="muted">{snap.failedStages.map((f) => `${f.label}: ${f.reason}`).join(' · ')}</span>
             </div>
             <div className="ss-actions">
-              {onRetryScan && <button className="primary" onClick={onRetryScan}>Retry the failed stage</button>}
+              {onRetryScan && <button className="primary" onClick={onRetryScan}>Try again</button>}
             </div>
           </section>
         )}
@@ -441,7 +441,7 @@ export function IngestScreen({
                 ? summaryLine(total, p.found) + (idLive?.done ? ` · ${idLive.done.toLocaleString()} ${idLive.done === 1 ? subject.one : subject.many} read` : '') + (job.errors ? ` · ${job.errors.toLocaleString()} could not be read` : '')
                 : `Stopped at ${pct}% · ${p.found.subjects.toLocaleString()} subjects found so far`}</b>
               <span className="muted">{phase !== 'done' ? 'Frames that were read can be reviewed now. Resume the scan from the Library to finish grouping and picking.'
-                : job.errors ? `${job.error_samples?.[0] ?? 'Some files could not be read'}. The rest are ready to review; retry the failed frames from the Library.`
+                : job.errors ? `${job.error_samples?.[0] ?? 'Some files could not be read'}. The rest are ready to review; try the failed photos again from the Library.`
                   : 'Keepers are suggestions. Nothing is rejected or written until you say so.'}</span>
             </div>
             <button className="primary" autoFocus={phase === 'done'} onClick={onReview}>Review</button>
@@ -451,7 +451,7 @@ export function IngestScreen({
           failure
             ? <ScanFailureBanner failure={failure} onRetry={onRetryScan ?? onResume} onLibrary={onLibrary} />
             : <div className="scan-summary"><div className="ss-text"><b>The scan did not finish</b>
-              <span className="muted">Check the activity log in the top bar, then try again.</span></div><button onClick={onLibrary}>Back to library</button></div>
+              <span className="muted">The activity list in the top bar says why. Then try again.</span></div><button onClick={onLibrary}>Back to library</button></div>
         )}
         {mode === 'identify' && (phase === 'done' || phase === 'stopped' || phase === 'error') && (
           <section className={`scan-summary id-summary ${phase}`} aria-label="Identification summary">
@@ -459,14 +459,14 @@ export function IngestScreen({
             <div className="ss-text">
               <b>{phase === 'done'
                 ? `${done.toLocaleString()} ${done === 1 ? subject.one : subject.many} read in ${elapsed(idLive?.elapsed_ms) || 'no time at all'}`
-                : phase === 'stopped' ? `Stopped at ${pct}% · ${done.toLocaleString()} ${subject.many} read` : 'Identification did not finish'}</b>
+                : phase === 'stopped' ? `Stopped at ${pct}% · ${done.toLocaleString()} ${subject.many} read` : 'Reading did not finish'}</b>
               <span className="muted">{phase === 'error'
                 ? (idLive?.errors?.[0] ?? 'Check the activity log in the top bar.')
-                : 'Identifications are suggestions until you accept them. Nothing is written until you say so.'}</span>
+                : 'What Conrod read is a suggestion until you accept it. Nothing is written until you say so.'}</span>
             </div>
             <div className="ss-actions">
               {(phase === 'stopped' || phase === 'error') && onContinueIdentify
-                && <button className="primary" onClick={onContinueIdentify}>Continue identification</button>}
+                && <button className="primary" onClick={onContinueIdentify}>Continue reading</button>}
               <button className="ghost" onClick={onReview}>Back to review</button>
             </div>
           </section>
@@ -476,7 +476,7 @@ export function IngestScreen({
           <div className="ing-strip-head">
             <span className="section-label">{mode === 'identify' ? `Recent ${subject.many}` : 'Just finished'}<span>{strip.length ? 'newest first' : ''}</span></span>
             {picked != null && (
-              <button type="button" className="id-live-return on" title="Back to the details" onClick={() => setPicked(null)}>
+              <button type="button" className="id-live-return on" title="Back to details" onClick={() => setPicked(null)}>
                 <i aria-hidden="true" />Back to details
               </button>
             )}
@@ -495,7 +495,7 @@ export function IngestScreen({
                       {thumb ? <img src={thumb} alt="" loading="lazy" draggable={false} /> : <span className="id-card-noimg" aria-hidden="true" />}
                       <span className="id-card-num">{hash(car.number)}</span>
                       <span className="id-card-make">{[car.make, car.model].filter(Boolean).join(' ') || car.plate || (visionOff ? 'Vision off' : subject.fields.notRead)}</span>
-                      <span className={`id-card-conf ${car.number ? tone : 'none'}`}>{conf != null ? `${conf}%` : car.number ? 'no confidence' : 'no number'}</span>
+                      <span className={`id-card-conf ${car.number ? tone : 'none'}`}>{conf != null ? `${conf}%` : car.number ? 'not sure' : 'no number'}</span>
                     </button>
                   );
                 }
@@ -505,13 +505,13 @@ export function IngestScreen({
                     title={[f.file, verdictText(f.verdict, f.panning)].filter(Boolean).join(' · ') || 'Frame'} onClick={() => pickFrame(f.image_id)}>
                     {f.thumb_url ? <img src={asset(f.thumb_url)} alt="" loading="lazy" draggable={false} /> : <span className="id-card-noimg" aria-hidden="true" />}
                     <span className="id-card-num">{verdictText(f.verdict, f.panning) || 'Frame'}</span>
-                    <span className="id-card-make">{f.label || 'Not identified'}</span>
+                    <span className="id-card-make">{f.label || 'Not read'}</span>
                     <span className="id-card-conf">{starsText(f.stars) || ' '}</span>
                   </button>
                 );
               })}
             </div>
-          ) : <p className="muted id-recent-empty">{mode === 'identify' ? `Finished ${subject.many} appear here, with the number the engine read.` : `Frames and ${subject.many} appear here as they come through.`}</p>}
+          ) : <p className="muted id-recent-empty">{mode === 'identify' ? `Finished ${subject.many} appear here, with the number Conrod read.` : `Frames and ${subject.many} appear here as they come through.`}</p>}
         </section>
 
         <details className="ing-details" ref={detailsRef}>
@@ -630,7 +630,7 @@ export function IngestScreen({
                 ) : (
                   <p className="muted ing-empty-note">
                     {filter ? 'No workers on this stage right now.'
-                      : phase === 'starting' ? 'Loading the models and listing the files. The workers appear in a moment.'
+                      : phase === 'starting' ? 'Getting ready and listing the photos. Progress shows in a moment.'
                         : mode === 'identify' ? `Waiting for the workers to pick up the first ${subject.many}…` : 'Waiting for the workers to pick up the first frames…'}
                   </p>
                 )}

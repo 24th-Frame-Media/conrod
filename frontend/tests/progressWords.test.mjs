@@ -54,7 +54,7 @@ test('time left and the status dot speak photographer, not terminal', () => {
   assert.equal(leftWords('estimating…'), 'Working out time left');
   assert.equal(leftWords('almost done'), 'almost done');
   assert.equal(leftWords(''), '');
-  assert.equal(statusWord('scan'), 'Importing');
+  assert.equal(statusWord('scan'), 'Scanning');
   assert.equal(statusWord('scan', true), 'Paused');
   assert.equal(statusWord('starting', true), 'Getting ready', 'nothing is paused before it starts');
   assert.equal(statusWord('done', true), 'Complete');

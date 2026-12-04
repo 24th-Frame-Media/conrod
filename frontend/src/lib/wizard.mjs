@@ -89,7 +89,7 @@ export const PEOPLE_PRESETS = [
 /** The three answers to "who is in your pictures". `around` is Conrod's own default for these types. */
 export const PEOPLE_ANSWERS = [
   { id: 'none', title: 'Just the cars', hint: 'Skip people altogether. Fastest.' },
-  { id: 'around', title: 'Pit lane, paddock and crowd', hint: 'Look for people, but do not work on faces. The usual choice.' },
+  { id: 'around', title: 'Pit lane, paddock and crowd', hint: 'Finds people, but leaves faces alone. The usual choice.' },
   { id: 'faces', title: 'Drivers and crew too', hint: 'Find faces and eyes, and suggest names.' },
 ];
 

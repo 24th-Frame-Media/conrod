@@ -5,10 +5,10 @@
 export const TABS = [
   { id: 'culling', label: 'Culling', hint: 'What counts as a keeper' },
   { id: 'identification', label: 'Identification', hint: 'Plates, numbers and photo reading' },
-  { id: 'workflow', label: 'Workflow', hint: 'Stage order and parallel execution', hidden: true },
+  { id: 'workflow', label: 'Workflow', hint: 'The order Conrod reads in', hidden: true },
   { id: 'metadata', label: 'Metadata', hint: 'What is written next to your files' },
   { id: 'lightroom', label: 'Lightroom', hint: 'Stars, picks and labels in your files' },
-  { id: 'system', label: 'System', hint: 'Models, cache and library data' },
+  { id: 'system', label: 'System', hint: 'Downloads, saved previews and library data' },
   { id: 'about', label: 'About', hint: 'App updates, this library and album overrides' },
 ];
 
@@ -27,7 +27,7 @@ export const NAV = [
   { id: 'car-names', label: 'Car names', hint: 'Plates, numbers and photo reading', aliases: ['identification'] },
   { id: 'files', label: 'Files and metadata', hint: 'What is written next to your files', aliases: ['metadata'] },
   { id: 'lightroom', label: 'Lightroom', hint: 'Stars, picks and labels in your files', aliases: ['lightroom'] },
-  { id: 'maintenance', label: 'Maintenance', hint: 'Models, cache and library data', aliases: ['system'] },
+  { id: 'maintenance', label: 'Maintenance', hint: 'Downloads, saved previews and library data', aliases: ['system'] },
   { id: 'about', label: 'About Conrod', hint: 'Updates, set up, this library and album overrides', aliases: ['about'] },
   { id: 'advanced', label: 'Advanced', hint: 'Step order and developer options', aliases: ['workflow'] },
 ];
@@ -60,7 +60,7 @@ export function dirtyNav(draft, saved) {
 export const DEFAULT_IDENTIFY_ORDER = ['ocr', 'decision', 'vision'];
 
 /** One line shown wherever parallel identify is offered: sequential is the default, and why. */
-export const PARALLEL_NOTE = 'Parallel can change results and is slower to verify. Sequential OCR, Decision, Vision is the default.';
+export const PARALLEL_NOTE = 'Reading all at once can change results. One after another is the default.';
 
 /** Normalise a configured Identify stage order into a valid 3-stage permutation of ['ocr', 'decision', 'vision']. */
 export function normalizeIdentifyOrder(order) {
@@ -98,7 +98,7 @@ export const FIELDS = {
   },
   burst_gap: {
     label: 'Burst gap', kind: 'number', album: true, unit: 's',
-    hint: 'Frames taken closer together than this belong to one pass.',
+    hint: 'Photos taken closer together than this form one burst.',
   },
   sharp_at: {
     label: 'Sharp at', kind: 'number',
@@ -114,11 +114,11 @@ export const FIELDS = {
   },
   cull_blurred: {
     label: 'Cull blurred frames', kind: 'toggle',
-    hint: 'A red rating, never a deletion.',
+    hint: 'Marked as culled. Nothing is deleted.',
   },
   cull_exposure: {
     label: 'Cull blown or crushed frames', kind: 'toggle',
-    hint: 'Frames blown out or crushed to black beyond what a RAW can recover get a red rating, never a deletion. Night, stage and high-key shoots are exempt.',
+    hint: 'Photos blown out or crushed to black beyond what a raw file can recover are marked as culled. Nothing is deleted. Night, stage and high-key shoots are exempt.',
   },
   scan_profile: {
     label: 'Default shoot type', kind: 'profile', album: true,
@@ -147,7 +147,7 @@ export const FIELDS = {
   // ── identification ──
   moments_backend: {
     label: 'Judge moments with', kind: 'segmented',
-    hint: 'The vision model names tags it is sure of but has no real probability, so its readings are marked unverified. The decision model answers calibrated probabilities: on this PC or through OpenRouter, as chosen under AI models below.',
+    hint: 'The car reader names what it sees but cannot say how sure it is, so its moments are marked unverified. A moments helper gives real odds, on this PC or online, as set under Advanced.',
     options: [{ id: 'vlm', name: 'Vision model' }, { id: 'decider', name: 'Decision model' }],
   },
   moments_threshold: {
@@ -168,8 +168,8 @@ export const FIELDS = {
   },
   moments_opencode_key: { label: 'OpenCode key', kind: 'text', hint: 'The OpenCode Console key, charged per use to your pay-as-you-go credits. Do not paste an OpenCode Go coding-subscription key. Leave blank to reuse the key of an OpenCode vision service. Stored in your settings file; never written to logs.' },
   read_plates: {
-    label: 'Read licence plates', kind: 'toggle', album: true,
-    hint: 'OCR registration plates.',
+    label: 'Read number plates', kind: 'toggle', album: true,
+    hint: 'Reads the letters and numbers on plates.',
   },
   read_numbers: {
     label: 'Read race numbers', kind: 'toggle', album: true,
@@ -181,7 +181,7 @@ export const FIELDS = {
   },
   read_action: {
     label: 'Read action', kind: 'toggle', album: true,
-    hint: 'Dust, tyre smoke, airborne, flames and contact, from the vision model.',
+    hint: 'Dust, tyre smoke, airborne, flames and contact, read by the car reader.',
   },
   use_known_vehicles: {
     label: 'Use known vehicles', kind: 'toggle',
@@ -189,7 +189,7 @@ export const FIELDS = {
   },
   normalise_names: {
     label: 'Tidy make and model names', kind: 'toggle',
-    hint: 'Spelling and capitalisation are normalised.',
+    hint: 'Fixes spelling and capitals, so the same car is written the same way.',
   },
   entry_list: {
     label: 'Entry list', kind: 'text',
@@ -197,7 +197,7 @@ export const FIELDS = {
   },
   vlm_strategy: {
     label: 'Load balancing', kind: 'segmented',
-    hint: 'How work is spread across the enabled providers.',
+    hint: 'How work is shared between your online helpers.',
     options: [{ id: 'least_busy', name: 'Least busy' }, { id: 'round_robin', name: 'Round robin' }, { id: 'random', name: 'Random' }],
   },
   moments_strategy: {
@@ -210,20 +210,20 @@ export const FIELDS = {
     hint: 'When every moment service fails, let the car reader judge the frame. Its readings stay unverified.',
   },
   use_vlm: {
-    label: 'Use a vision model', kind: 'toggle',
+    label: 'Read cars', kind: 'toggle',
     hint: 'Ask a vision model for make, model, colour and team.',
   },
   vlm_reasoning: {
-    label: 'Extended thinking', kind: 'toggle',
+    label: 'Thinking', kind: 'toggle',
     hint: 'Some models think step by step before answering. Off keeps car reading fast and cheap. Not all services support this.',
   },
   use_decider: {
     label: 'Use the decision model', kind: 'toggle',
-    hint: "Runs the Perplexity decision model to answer yes/no questions about a frame. Off, or not enough video memory: every scan behaves exactly as without it.",
+    hint: 'Judges moments on this PC. When it is off, or the graphics card is too small, scans run as they would without it.',
   },
   use_quality_score: {
-    label: 'Score sharpness/quality', kind: 'toggle',
-    hint: 'Scores each subject for technical quality and uses it only to break a tie between equally sharp frames. Opt-in: it needs its own small model download.',
+    label: 'Break ties by quality', kind: 'toggle',
+    hint: 'Scores each subject for quality, only to break a tie between equally sharp photos. Needs its own small download.',
   },
   decider_quant: {
     label: 'Precision', kind: 'segmented',
@@ -234,7 +234,7 @@ export const FIELDS = {
   vlm_max_retries: { label: 'Retries', kind: 'number', hint: 'How many times to retry a failed request.' },
   vlm_input_edge: {
     label: 'Longest image edge', kind: 'number', unit: 'px',
-    hint: 'Images are resized so their longest edge fits this before upload.',
+    hint: 'Photos are made smaller to fit this before they are sent.',
   },
   // Developer overrides. Shown only under System → Developer options.
   vlm_override_model: {
@@ -291,7 +291,7 @@ export const FIELDS = {
   // ── applied automatically ──
   auto_apply: {
     label: 'Apply stars and picks automatically', kind: 'toggle',
-    hint: 'When an album finishes, write its stars and its suggested picks to the files. A pick flag cannot live in an XMP file, so the pick is written as a colour label (Blue by default) that Lightroom reads on Metadata → Read Metadata from File, or when the photos are imported.',
+    hint: 'When an album finishes, write its stars and its suggested picks to the files. A pick flag cannot live in an XMP file, so the pick is written as a colour label (Blue by default) that Lightroom reads on Metadata, Read Metadata from File, or when the photos are imported.',
   },
   pick_label: {
     label: 'Colour for suggested picks', kind: 'segmented',
@@ -320,7 +320,7 @@ export const SECTIONS = [
     keys: ['blur_strictness', 'burst_gap', 'cull_blurred', 'cull_exposure'],
   },
   {
-    id: 'new-scans', tab: 'culling', title: 'New scans',
+    id: 'new-scans', tab: 'culling', title: 'New albums',
     hint: 'Where the import sheet starts.',
     keys: ['scan_profile'],
   },
@@ -348,17 +348,17 @@ export const SECTIONS = [
   },
   {
     id: 'known-fill', tab: 'identification', title: 'Known vehicles and names',
-    hint: 'Fill in what the model misses, without guessing over a fresh reading.',
+    hint: 'Fill in what Conrod could not read, without overwriting a fresh reading.',
     keys: ['use_known_vehicles', 'normalise_names', 'entry_list'],
   },
   {
     id: 'vision-limits', tab: 'identification', title: 'Vision limits', advanced: true,
-    hint: 'Only worth changing when a host is slow or rejects large images.',
+    hint: 'Only worth changing when a helper is slow or turns away large photos.',
     keys: ['vlm_timeout', 'vlm_max_retries', 'vlm_input_edge'],
   },
   {
-    id: 'identify-workflow', tab: 'workflow', title: 'Identify workflow',
-    hint: 'Choose the order OCR, Decider and Vision run in, or run them at the same time.',
+    id: 'identify-workflow', tab: 'workflow', title: 'Reading order',
+    hint: 'Choose the order numbers, moments and cars are read in, or read them all at once.',
     keys: ['identify_parallel', 'identify_order'],
   },
   {
@@ -381,7 +381,7 @@ export const SECTIONS = [
     keys: ['auto_apply', 'pick_label'],
   },
   {
-    id: 'lightroom', tab: 'lightroom', title: 'Lightroom Plug-in',
+    id: 'lightroom', tab: 'lightroom', title: 'Lightroom plug-in',
     hint: 'Optional. Adds live flags and labels inside Lightroom Classic without re-reading metadata. Conrod reads and writes the files fine without it.',
     keys: ['lightroom_bridge'],
   },
@@ -392,7 +392,7 @@ export const OVERRIDABLE = [
   { key: 'scan_profile', label: 'Shoot type' },
   { key: 'blur_strictness', label: 'Blur strictness' },
   { key: 'burst_gap', label: 'Burst gap' },
-  { key: 'read_plates', label: 'Licence plates' },
+  { key: 'read_plates', label: 'Number plates' },
   { key: 'read_numbers', label: 'Race numbers' },
   { key: 'read_action', label: 'Action effects' },
   { key: 'moments_threshold', label: 'Moment confidence' },

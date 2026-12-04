@@ -21,7 +21,7 @@ type Props = {
   toast: (message: string, options?: { tone?: 'ok' | 'error' }) => void;
 };
 
-const STEPS = ['What you shoot', 'People and readers', 'How picky', 'This computer', 'All set'] as const;
+const STEPS = ['What you shoot', 'People and reading', 'How picky', 'This computer', 'All set'] as const;
 const gb = (bytes: number) => (bytes / 2 ** 30).toFixed(1) + ' GB';
 
 /**
@@ -112,7 +112,7 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
       if (installVision) {
         try {
           await engine.installModels([...(visionRow?.assets ?? [])]);
-          toast('Downloading the vision model. It keeps going in the background.', { tone: 'ok' });
+          toast('Downloading the photo helper. It carries on in the background.', { tone: 'ok' });
         } catch (e) {
           toast(String(e), { tone: 'error' });
         }
@@ -165,7 +165,7 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
           {step === 0 && (
             <section aria-label={STEPS[0]}>
               <h2 id="wizard-title">What do you shoot?</h2>
-              <p className="lede">Pick everything you shoot, or skip this and Conrod stays as it is. It uses your answers to decide what to look for and what to read.</p>
+              <p className="lede">Pick everything you shoot. Conrod uses it to decide what to look for and what to read. Skip it and nothing changes.</p>
               {WIZARD_GROUPS.map((group) => (
                 <fieldset className="wizard-group" key={group.id}>
                   <legend>{group.title}</legend>
@@ -208,7 +208,7 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
               ))}
               <fieldset className="wizard-ask">
                 <legend>What should Conrod read?</legend>
-                <p className="muted wizard-note">Ticked ones come from your shoots. A reader only works where it can: numbers come off the subjects that show them, names off faces.</p>
+                <p className="muted wizard-note">Ticked ones come from what you shoot. Each works only where it can: numbers on subjects that wear them, names from faces.</p>
                 <div className="wizard-reads">
                   {READ_KEYS.map((key) => {
                     const where = readerApplies(ordered, key, people);
@@ -231,7 +231,7 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
           {step === 2 && (
             <section aria-label={STEPS[2]}>
               <h2 id="wizard-title">How picky should Conrod be?</h2>
-              <p className="lede">This is how soft a frame can be before Conrod marks it as blurred.</p>
+              <p className="lede">How soft a photo can be before Conrod marks it as blurred.</p>
               <fieldset className="wizard-ask">
                 <legend>Blur check</legend>
                 <label className="wizard-radio">
@@ -263,8 +263,8 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
           {step === 3 && (
             <section aria-label={STEPS[3]}>
               <h2 id="wizard-title">This computer</h2>
-              <p className="lede">Conrod reads your subjects on this computer with the built-in vision model. It needs a graphics card with enough video memory.</p>
-              <div className="wizard-hardware" role="group" aria-label="Graphics card and local models">
+              <p className="lede">Conrod can read photos on this computer. It needs a graphics card with enough memory.</p>
+              <div className="wizard-hardware" role="group" aria-label="Graphics card">
                 {!status && <p className="muted">Checking your graphics card</p>}
                 {status && (
                   <>
@@ -280,22 +280,22 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
                       <label className="wizard-radio">
                         <input type="checkbox" checked={wantVision} onChange={(e) => setUseVision(e.target.checked)} />
                         <span>
-                          <b>{visionInstalled ? 'Use the built-in vision model' : `Download the built-in vision model (${sizeWords(visionBytes)})`}</b>
+                          <b>{visionInstalled ? 'Use the photo helper' : `Download the photo helper (${sizeWords(visionBytes)})`}</b>
                           <small>
                             {visionInstalled
                               ? 'Already on this computer. It reads cars, bikes, trucks and buses: make, model, plate, race number, colour and caption.'
-                              : 'One download, checked against a pinned hash and resumed if interrupted. It keeps going in the background after setup, and holds about 3.4 GB of video memory while it runs.'}
+                              : 'One download that picks up where it left off. It carries on after setup, and uses about 3.4 GB of graphics memory while it reads.'}
                           </small>
                         </span>
                       </label>
                     )}
                     {visionRow?.available === false && (
-                      <p className="muted">The built-in vision model has no download source in this build.</p>
+                      <p className="muted">The photo helper for this computer is not out yet.</p>
                     )}
                     {installed && (
                       <label className="wizard-radio">
                         <input type="checkbox" checked={wantDecider} onChange={(e) => setUseDecider(e.target.checked)} />
-                        <span><b>Use the decision model</b><small>Already installed on this computer.</small></span>
+                        <span><b>Judge moments on this computer</b><small>Already on this computer.</small></span>
                       </label>
                     )}
                   </>
@@ -332,7 +332,7 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
                 </>
               )}
               {visionRow && !visionInstalled && wantVision && (
-                <p className="muted wizard-note">The vision model will start downloading when you finish.</p>
+                <p className="muted wizard-note">The photo helper starts downloading when you finish.</p>
               )}
             </section>
           )}
@@ -342,7 +342,7 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
             <span className="wizard-spacer" />
             {step > 0 && <button type="button" className="ghost" onClick={back} disabled={saving}>Back</button>}
             <button type="button" className="primary" data-wizard-focus={step === 4 ? '' : undefined} onClick={next} disabled={saving}>
-              {last ? (saving ? 'Saving' : lines.length ? 'Save and finish' : 'Finish') : step === 0 && selected.length === 0 ? 'Skip this step' : 'Next'}
+              {last ? (saving ? 'Saving…' : lines.length ? 'Save and finish' : 'Finish') : step === 0 && selected.length === 0 ? 'Skip this step' : 'Next'}
             </button>
           </div>
         </div>

@@ -91,7 +91,7 @@ export function statusWord(phase, paused = false) {
   if (paused && RUNNING.has(phase) && phase !== 'starting') return 'Paused';
   switch (phase) {
     case 'starting': return 'Getting ready';
-    case 'scan': return 'Importing';
+    case 'scan': return 'Scanning';
     case 'group':
     case 'pick':
     case 'vision':

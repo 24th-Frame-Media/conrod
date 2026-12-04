@@ -17,7 +17,7 @@ test('the reason names exactly what is missing, and nothing when all is ready', 
   assert.equal(importBlockedReason({ root: '' }), 'Choose a folder to import.');
   assert.equal(importBlockedReason({ root: '   ' }), 'Choose a folder to import.');
   assert.equal(importBlockedReason({ root: 'D:\\Photos\\Bathurst' }), null);
-  assert.equal(importBlockedReason({ root: 'D:\\Photos\\Bathurst', gapOk: false }), 'Burst gap must be between 0.1 and 60 seconds.');
+  assert.equal(importBlockedReason({ root: 'D:\\Photos\\Bathurst', gapOk: false }), 'Burst gap goes from 0.1 to 60 s.');
   assert.equal(importBlockedReason({ root: '', busy: true }), 'Starting the import…');
 });
 
