@@ -117,9 +117,10 @@ input, select, button, textarea {
   border: 1px solid var(--line); border-radius: var(--radius); padding: var(--space-2) var(--space-3);
 }
 input:focus, select:focus { outline: none; border-color: var(--text-dim); }
-/* One compact height for every dropdown: the native control is taller than the
-   text it shows, and WebKitGTK adds its own box on top of the padding. */
-select { height: 32px; padding-top: 0; padding-bottom: 0; }
+/* Compact dropdowns: small vertical padding and a tight line box. No fixed
+   height: the native control's text metrics differ per platform and a pinned
+   height clips the label in WebKitGTK. */
+select { height: auto; min-height: 0; padding-top: 5px; padding-bottom: 5px; line-height: 1.35; }
 
 input::placeholder { color: var(--text-mute); }
 input[type="search"]::-webkit-search-cancel-button { filter: invert(.6); }
