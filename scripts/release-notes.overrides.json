@@ -115,6 +115,51 @@
           "text": "Each step of a scan can be run again by itself, and a re-run only does the work not already done: cars already read and bursts already judged are left alone, and your own picks, stars and edits are never overwritten."
         }
       ]
+    },
+    "1.0.0": {
+      "highlights": "A new Conrod: one shell with a sidebar, a full-size photo and a filmstrip, blue keepers, and two trained AI models that read and judge your photos on this PC.",
+      "add": [
+        {
+          "section": "New",
+          "text": "A new layout: albums and filters in a left sidebar, the photo large in the middle, details on the right and a filmstrip underneath. Every panel folds away and is remembered."
+        },
+        {
+          "section": "New",
+          "text": "Keepers are blue, matching the Blue label your photos get in Lightroom."
+        },
+        {
+          "section": "New",
+          "text": "Two AI models that run on this PC: one reads the photo (cars, bikes, trucks and buses, plates, race numbers and captions), one judges moments and shoot types. Both download from inside Conrod."
+        },
+        {
+          "section": "New",
+          "text": "Compare one, two or four photos at once, with a shared zoom and a keeper mark."
+        },
+        {
+          "section": "New",
+          "text": "Settings is one tidy list. AI models, culling, imports, Lightroom and maintenance each have one place."
+        },
+        {
+          "section": "New",
+          "text": "A simpler import: what will happen is one line, with the switches behind Change, and Cancel and Import always in reach."
+        },
+        {
+          "section": "Improved",
+          "text": "Scanning and identifying show one plain sentence with the count and time left; the technical detail is in Details if you want it."
+        },
+        {
+          "section": "Improved",
+          "text": "Conrod warns before you turn on a model this computer cannot hold in its video memory."
+        },
+        {
+          "section": "Improved",
+          "text": "Shoot types each explain themselves, and a wrong or old shoot type no longer gets rewritten."
+        },
+        {
+          "section": "Fixed",
+          "text": "Plates are read again on meet albums, and race numbers keep their class letters (C151, 103F)."
+        }
+      ]
     }
   },
   "commits": {
