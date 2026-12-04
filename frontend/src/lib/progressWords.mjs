@@ -79,6 +79,24 @@ export function heroSentence({ step = '', done = 0, total = 0, left = '' } = {})
   return parts.join(' · ');
 }
 
+/**
+ * The line in the workers panel before any worker has a photo in hand: what the scan is doing instead,
+ * with its count, e.g. "Reading photos · 120 of 1,284". `step` is the snapshot's stage id.
+ */
+export function waitingLine({ step = 'read', done = 0, total = 0 } = {}) {
+  return heroSentence({ step: stepName(step) || STEP_NAMES.read, done, total });
+}
+
+/**
+ * One calm line about where the photos are, shown only when that changes how they are read:
+ * a hard drive or another computer is read one photo at a time. '' for a fast drive or no answer yet.
+ */
+export function driveNote(drive) {
+  if (drive === 'slow') return 'Your photos are on a hard drive, so Conrod reads them one at a time to keep it steady.';
+  if (drive === 'network') return 'Your photos are on another computer, so Conrod reads them one at a time.';
+  return '';
+}
+
 /** The ETA line in photographer words: "about 2 min left", "almost done", "Working out time left". */
 export function leftWords(label) {
   const text = String(label ?? '').trim();

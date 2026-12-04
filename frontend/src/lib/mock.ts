@@ -5,7 +5,7 @@ import { mockDeciderStatus, startDeciderSim } from './mockDecider';
 import type { ShootStats } from './shot.mjs';
 import { applyOverrides, defaultSummary, overridesOf } from './presetPolicy.mjs';
 import { profileDefaults } from './wizard.mjs';
-import type { Bootstrap, DeciderLive, Detection, Frame, GlobalStats, IdentifyItem, IdentifyLive, IdentifyStage, IdentifyVram, Job, KnownVehicle, Page, PipelineWorker, ScanProgress, ScanStatus, Settings, Status, WorkerLimits } from './types';
+import type { Bootstrap, DeciderLive, Detection, Frame, GlobalStats, IdentifyItem, IdentifyLive, IdentifyStage, IdentifyVram, Job, KnownVehicle, Page, PipelineWorker, ScanDrive, ScanProgress, ScanStatus, Settings, Status, WorkerLimits } from './types';
 import * as aiCard from './aiCard.mjs';
 import { nineStages, resolvedSettings, bothLocalSettings, VRAM_SERIAL, VRAM_FITS, VRAM_SMALL } from './mockSeeds.mjs';
 import { mockHome, mockJoin, mockOS, mockPictures } from './mockPaths.mjs';
@@ -318,6 +318,11 @@ function identifyItem(k: number, stage: IdentifyStage, startedAt: number): Ident
   };
 }
 
+/** `&drive=slow|network` plays the scan from a hard drive or a share, for the calm line on the Ingest screen. */
+function driveParam(word: string | null): ScanDrive | undefined {
+  return word === 'slow' || word === 'network' || word === 'fast' ? word : undefined;
+}
+
 /** `?vision=off` (turned off for the album), `settings`, `service` (no service set up) or `lanes`: the identify page plays without the vision model. */
 function visionOffParam(word: string | null) {
   return word === 'off' || word === 'album' ? 'album' : word === 'settings' ? 'settings' : word === 'service' || word === 'no_service' ? 'no_service' : word === 'lanes' ? 'lanes' : undefined;
@@ -334,7 +339,7 @@ function startIngest(db: Db, jobId: number, mode: 'ingest' | 'identify'): void {
   ingest = startIngestSim({
     thumb: mockThumb, item: identifyItem, onScan: emitScan, onIdentify: emitIdentify, speed: () => Number(params().get('speed')) || 1,
     onEnd: (how) => { if (mode === 'ingest' && job) job.status = how === 'done' ? 'done' : 'stopped'; },
-  }, { jobId, mode, total, cars, at: Number(p.get('at')) || 0, paused: p.has('paused'), legacy: p.has('legacy'), visionOff: visionOffParam(p.get('vision')) });
+  }, { jobId, mode, total, cars, at: Number(p.get('at')) || 0, paused: p.has('paused'), legacy: p.has('legacy'), visionOff: visionOffParam(p.get('vision')), drive: driveParam(p.get('drive')) });
   if (mode === 'ingest' && job && ingest.finished) job.status = 'done';
 }
 const startSim = (db: Db, jobId: number) => startIngest(db, jobId, 'ingest');

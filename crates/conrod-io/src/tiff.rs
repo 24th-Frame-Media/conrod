@@ -157,6 +157,31 @@ impl<'a> Tiff<'a> {
         self.slice(at, len)
     }
 
+    /// The u32 at `at`, in the buffer's byte order.
+    pub fn long_at(&self, at: usize) -> Option<u32> {
+        self.u32_at(at)
+    }
+
+    /// Where the IFD after the one at `offset` starts (0 when there is none),
+    /// or `None` when the IFD's table runs past the end of the buffer.
+    pub fn next_ifd(&self, offset: usize) -> Option<usize> {
+        let count = usize::from(self.u16_at(offset)?);
+        let at = offset.checked_add(2)?.checked_add(count.checked_mul(12)?)?;
+        self.u32_at(at).map(|next| next as usize)
+    }
+
+    /// Whether the IFD at `ifd` has an entry for `tag`, wherever its value is.
+    pub fn has_entry(&self, ifd: usize, tag: u16) -> bool {
+        let Some(count) = self.u16_at(ifd) else {
+            return false;
+        };
+        (0..usize::from(count)).any(|i| {
+            ifd.checked_add(2 + i * 12)
+                .and_then(|entry| self.u16_at(entry))
+                == Some(tag)
+        })
+    }
+
     /// Every entry of the IFD at `offset` that is ASCII or an unsigned
     /// integer; other types are not needed and are skipped.
     pub fn ifd(&self, offset: usize) -> HashMap<u16, Value> {

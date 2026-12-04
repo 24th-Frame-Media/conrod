@@ -109,6 +109,22 @@ struct LaneState {
     current: Option<LiveFrame>,
 }
 
+/// The header pass before the cull ("Reading capture times"): files read so
+/// far, of how many, and how fast.
+struct SeedCount {
+    done: u64,
+    total: u64,
+    meter: RateMeter,
+}
+
+/// The header pass as one snapshot sees it.
+struct SeedSnapshot {
+    done: u64,
+    total: u64,
+    rate: f64,
+    eta: Option<f64>,
+}
+
 pub struct Progress {
     job: i64,
     started: Instant,
@@ -124,6 +140,9 @@ pub struct Progress {
     /// Configured seconds of identify work per crop: the VLM estimate over the
     /// identify worker count.
     identify_cost_per_item: f64,
+    seed: Mutex<SeedCount>,
+    /// The kind of drive the photos are on, once the scan has looked.
+    drive: Mutex<Option<&'static str>>,
 }
 
 /// The configured cost of one VLM crop: 8 s of qwen2.5vl:7b on the reference
@@ -199,6 +218,12 @@ impl Progress {
             finished: AtomicBool::new(false),
             final_sent: AtomicBool::new(false),
             identify_cost_per_item,
+            seed: Mutex::new(SeedCount {
+                done: 0,
+                total: 0,
+                meter: RateMeter::new(8.0),
+            }),
+            drive: Mutex::new(None),
         })
     }
 
@@ -223,6 +248,24 @@ impl Progress {
     /// `items` more frames are in front of `stage`.
     pub fn plan(&self, stage: &'static str, items: u64) {
         self.with_node(stage, |node| node.total = node.total.saturating_add(items));
+    }
+
+    /// The header pass has read `done` of its `total` files. While it runs, the
+    /// header shows its count as the read stage's, so the first step has a
+    /// number from the first second. Workers report out of order, so a count
+    /// never goes back.
+    pub fn seed(&self, done: u64, total: u64) {
+        let mut seed = crate::lock(&self.seed);
+        if seed.total != total {
+            seed.total = total;
+            seed.done = 0;
+        }
+        seed.done = seed.done.max(done.min(total));
+    }
+
+    /// The kind of drive the photos are on: `fast`, `slow` or `network`.
+    pub fn drive(&self, class: &'static str) {
+        *crate::lock(&self.drive) = Some(class);
     }
 
     /// `items` frames went through `stage` in an earlier run of this album: they
@@ -617,19 +660,35 @@ impl Progress {
                 eta_s: eta,
             });
         }
-        let overall = self.overall(&nodes);
-        let (stage, done, total, rate, eta) = stages.get(phase).or_else(|| stages.first()).map_or(
-            ("read".to_string(), 0, 0, 0.0, None),
-            |node| {
-                (
-                    node.id.to_string(),
-                    node.done,
-                    node.total,
-                    round2(node.meter.rate().unwrap_or(0.0)),
-                    node.meter.eta(node.done, node.total).map(round1),
-                )
-            },
-        );
+        let seed = {
+            let mut seed = crate::lock(&self.seed);
+            let done = seed.done;
+            seed.meter.observe(now, done);
+            SeedSnapshot {
+                done,
+                total: seed.total,
+                rate: round2(seed.meter.rate().unwrap_or(0.0)),
+                eta: seed.meter.eta(done, seed.total).map(round1),
+            }
+        };
+        let overall = self.overall(&nodes, &seed);
+        let (stage, done, total, rate, eta) = if seed.done < seed.total {
+            // The header pass is the photos being read, before any lane is.
+            ("read".to_string(), seed.done, seed.total, seed.rate, seed.eta)
+        } else {
+            stages.get(phase).or_else(|| stages.first()).map_or(
+                ("read".to_string(), 0, 0, 0.0, None),
+                |node| {
+                    (
+                        node.id.to_string(),
+                        node.done,
+                        node.total,
+                        round2(node.meter.rate().unwrap_or(0.0)),
+                        node.meter.eta(node.done, node.total).map(round1),
+                    )
+                },
+            )
+        };
         let lane_out: Vec<WorkerLane> = lanes
             .iter()
             .enumerate()
@@ -674,6 +733,7 @@ impl Progress {
                 workers: lane_out,
             },
             overall,
+            drive: (*crate::lock(&self.drive)).map(str::to_owned),
         }
     }
 
@@ -682,7 +742,7 @@ impl Progress {
     /// stage with the most items. A stage that has not started yet contributes
     /// its configured cost (`identify` = the VLM estimate), which is why the
     /// ETA is flagged unsure until every real stage is 20 items in.
-    fn overall(&self, nodes: &[StageNode]) -> Overall {
+    fn overall(&self, nodes: &[StageNode], seed: &SeedSnapshot) -> Overall {
         let frame_cost = nodes
             .iter()
             .find(|node| {
@@ -721,6 +781,20 @@ impl Progress {
                 };
             }
         }
+        // The header pass reads every new frame lightly before the cull: it
+        // counts like a cull stage, so the bar moves from the first second.
+        if seed.total > 0 {
+            let weight = frame_cost / 4.0;
+            done += seed.done as f64 * weight;
+            total += seed.total as f64 * weight;
+            if seed.done < seed.total {
+                rate += if seed.rate > 0.0 {
+                    seed.rate * weight
+                } else {
+                    1.0
+                };
+            }
+        }
         let left = (total - done).max(0.0);
         let fraction = if total > 0.0 {
             (done / total).clamp(0.0, 1.0)
@@ -735,7 +809,8 @@ impl Progress {
                 .iter()
                 .filter(|node| !matches!(node.id.as_str(), "group" | "pick"))
                 .filter(|node| node.total >= ETA_CONFIDENT_AFTER)
-                .all(|node| node.done >= ETA_CONFIDENT_AFTER);
+                .all(|node| node.done >= ETA_CONFIDENT_AFTER)
+            && (seed.total < ETA_CONFIDENT_AFTER || seed.done >= ETA_CONFIDENT_AFTER);
         Overall {
             done: round2(done),
             total: round2(total),
@@ -835,6 +910,35 @@ mod tests {
             ],
             &[("read", 2), (IDENTIFY_OCR, 1)],
         )
+    }
+
+    #[test]
+    fn the_header_pass_counts_as_reading_photos_until_it_is_done() {
+        let p = fake(1);
+        p.plan("read", 10);
+        p.seed(0, 4);
+        let snap = p.snapshot();
+        assert_eq!((snap.stage.as_str(), snap.done, snap.total), ("read", 0, 4));
+        assert!(snap.overall.total > 0.0);
+        p.seed(3, 4);
+        // A worker reporting late never takes the count back.
+        p.seed(2, 4);
+        let snap = p.snapshot();
+        assert_eq!((snap.done, snap.total), (3, 4));
+        assert!(
+            snap.overall.fraction > 0.0,
+            "the bar moves while the headers are read"
+        );
+        p.seed(4, 4);
+        let snap = p.snapshot();
+        assert_eq!(
+            (snap.stage.as_str(), snap.done, snap.total),
+            ("read", 0, 10),
+            "then the read stage's own count"
+        );
+        assert_eq!(snap.drive, None);
+        p.drive("slow");
+        assert_eq!(p.snapshot().drive.as_deref(), Some("slow"));
     }
 
     #[test]

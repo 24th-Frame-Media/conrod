@@ -1662,8 +1662,9 @@ pub(crate) fn scan_files_filtered(
 }
 
 /// [`scan_files_filtered`] with a cancellable pre-scan setup closure (e.g. EXIF
-/// unit seeding) that runs on the background worker thread before loading the
-/// detector, so `start_scan` returns immediately without holding `Desktop.active`.
+/// unit seeding) that runs on a background thread while the detector loads, so
+/// `start_scan` returns immediately without holding `Desktop.active`. The cull
+/// lanes start once both are done.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn scan_files_with_setup(
     paths: Vec<PathBuf>,
@@ -1690,17 +1691,56 @@ pub(crate) fn scan_files_with_setup(
                 self.0.store(true, Ordering::Release);
             }
         }
+        /// The setup closure on its own thread, joined before the lanes start
+        /// or, on any early return, before the scan reports itself finished.
+        struct Setup(Option<std::thread::JoinHandle<()>>);
+        impl Setup {
+            fn wait(&mut self) {
+                if let Some(handle) = self.0.take() {
+                    let _ = handle.join();
+                }
+            }
+        }
+        impl Drop for Setup {
+            fn drop(&mut self) {
+                self.wait();
+            }
+        }
         let _completion = Completion(complete);
         if flag.load(Ordering::Relaxed) {
             return;
         }
-        before_scan(&flag);
+        // The photos' drive, looked at once: a hard drive or a network share
+        // is read one file at a time (conrod_io::drive), and the scan screen
+        // says so. Every read under the folder, the header pass's included,
+        // waits its turn until the cull is over.
+        let folder = conrod_io::drive::common_folder(&paths);
+        let drive = folder
+            .as_deref()
+            .map_or(conrod_io::drive::DriveClass::Fast, conrod_io::drive::classify);
+        let _gentle = folder
+            .as_deref()
+            .filter(|_| drive.gentle())
+            .map(conrod_io::drive::gentle);
+        let faces_planned = settings.lanes().faces;
+        if let Some(p) = &progress {
+            p.drive(drive.as_str());
+            // Every step has its count from the start, not once the detector
+            // has loaded.
+            for stage in &CULL_STAGES[..if faces_planned { 4 } else { 3 }] {
+                p.plan(stage, paths.len() as u64);
+            }
+        }
+        let setup_flag = flag.clone();
+        let mut seeding = Setup(Some(std::thread::spawn(move || {
+            before_scan(&setup_flag)
+        })));
         if paths.is_empty() || flag.load(Ordering::Relaxed) {
             return;
         }
         let loading = hub.start("Loading the detector", 0);
         let mut needs = setup::SCAN.to_vec();
-        if settings.lanes().faces {
+        if faces_planned {
             needs.extend(setup::FACES);
         }
         if let Err(e) = setup::ensure(&hub, &flag, &needs) {
@@ -1774,6 +1814,11 @@ pub(crate) fn scan_files_with_setup(
                     .map(Mutex::new)
             })
             .flatten();
+        // The header pass may still be reading; the lanes need its units.
+        seeding.wait();
+        if flag.load(Ordering::Relaxed) {
+            return;
+        }
         let task = hub.start(
             format!("Culling ({}, {device})", profile.label()),
             paths.len() as u64,
@@ -1788,9 +1833,6 @@ pub(crate) fn scan_files_with_setup(
         // shoots that do not read faces, and then has no frames at all.
         let stages = &CULL_STAGES[..if faces.is_some() { 4 } else { 3 }];
         if let Some(p) = &progress {
-            for stage in stages {
-                p.plan(stage, paths.len() as u64);
-            }
             p.phase("detect");
             p.describe("detect", detector_name.clone(), device);
             p.describe("read", "camera preview", "CPU");

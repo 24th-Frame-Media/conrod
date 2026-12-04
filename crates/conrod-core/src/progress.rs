@@ -400,6 +400,11 @@ pub struct ScanProgress {
     pub pipeline: Pipeline,
     /// The whole scan: the header's bar and time left.
     pub overall: Overall,
+    /// The kind of drive the photos are on: `fast`, `slow` (a spinning hard
+    /// drive) or `network`. A slow or network drive is read one file at a
+    /// time. `None` until the scan has looked.
+    #[serde(default)]
+    pub drive: Option<String>,
 }
 
 impl ScanProgress {
@@ -547,6 +552,7 @@ mod tests {
                 eta_s: Some(5.0),
                 eta_confident: false,
             },
+            drive: Some("slow".into()),
         };
         let value = serde_json::to_value(&progress).unwrap();
         for key in [
@@ -563,6 +569,7 @@ mod tests {
             "found",
             "pipeline",
             "overall",
+            "drive",
         ] {
             assert!(value.get(key).is_some(), "missing {key}: {value}");
         }

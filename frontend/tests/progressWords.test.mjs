@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { IDENTIFY_STEP_NAMES, STEP_NAMES, heroSentence, leftWords, photoSteps, statusWord, stepName } from '../src/lib/progressWords.mjs';
+import { readFileSync } from 'node:fs';
+import { IDENTIFY_STEP_NAMES, STEP_NAMES, driveNote, heroSentence, leftWords, photoSteps, statusWord, stepName, waitingLine } from '../src/lib/progressWords.mjs';
 
 test('every scan stage has the glossary photographer name, whatever the mode says', () => {
   const expected = {
@@ -62,4 +63,31 @@ test('time left and the status dot speak photographer, not terminal', () => {
   assert.equal(statusWord('error'), 'Failed');
   assert.equal(statusWord('vision'), 'Working');
   assert.equal(statusWord('group'), 'Working', 'the sentence already names the step');
+});
+
+test('before any worker has a photo, the panel says what is being read and how far along', () => {
+  assert.equal(waitingLine({ step: 'read', done: 120, total: 1284 }), 'Reading photos · 120 of 1,284');
+  assert.equal(waitingLine({ step: 'detect', done: 0, total: 40 }), 'Finding subjects · 0 of 40');
+  assert.equal(waitingLine({ total: 0 }), 'Reading photos', 'no count until there is one');
+  assert.equal(waitingLine(), 'Reading photos');
+  assert.equal(waitingLine({ step: 'mystery', done: 1, total: 2 }), 'Reading photos · 1 of 2');
+});
+
+test('a slow or network drive gets one calm line and a fast one none', () => {
+  assert.equal(driveNote('slow'), 'Your photos are on a hard drive, so Conrod reads them one at a time to keep it steady.');
+  assert.equal(driveNote('network'), 'Your photos are on another computer, so Conrod reads them one at a time.');
+  for (const fast of ['fast', null, undefined, '', 'unknown']) assert.equal(driveNote(fast), '', String(fast));
+  for (const drive of ['slow', 'network']) assert.doesNotMatch(driveNote(drive), /[\u2014\u2013]|disk i\/o|rotational|hdd/i);
+});
+
+test('the scan payload carries the drive and the screen uses it instead of the old waiting text', () => {
+  const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
+  const ingest = read('../src/screens/Ingest.tsx');
+  assert.doesNotMatch(ingest, /Waiting for the workers to pick up the first frames/);
+  assert.match(ingest, /driveNote\(p\?\.drive\)/);
+  assert.match(ingest, /waitingLine\(\{ step: p\?\.stage, done: p\?\.done, total: p\?\.total \}\)/);
+  assert.match(read('../src/lib/types.ts'), /drive\?: ScanDrive \| null;/);
+  assert.match(read('../src/lib/types.ts'), /export type ScanDrive = 'fast' \| 'slow' \| 'network';/);
+  assert.match(read('../src/lib/mockIngest.ts'), /drive: opts\.drive \?\? 'fast'/);
+  assert.match(read('../src/lib/mock.ts'), /drive: driveParam\(p\.get\('drive'\)\)/);
 });

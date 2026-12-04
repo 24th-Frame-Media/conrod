@@ -21,7 +21,7 @@ import {
   identifyEta, identifyNodes, ingestFraction, ingestIdentify, ingestNodes, ingestPhase, laneKey, laneState,
   phaseRunning, phaseTone, starsText, stripItems, verdictText, visionExpected,
 } from '../lib/ingest.mjs';
-import { heroSentence, leftWords, photoSteps, statusWord, stepName } from '../lib/progressWords.mjs';
+import { driveNote, heroSentence, leftWords, photoSteps, statusWord, stepName, waitingLine } from '../lib/progressWords.mjs';
 import { activeWorkers, scanSeedFor } from '../lib/runSnapshot.mjs';
 import { visionHeader, visionOffReason, type VisionAction } from '../lib/vision.mjs';
 import { etaLabel, etaRemaining, orderStages, overallEta, overallFraction, summaryLine } from '../lib/scan.mjs';
@@ -317,6 +317,8 @@ export function IngestScreen({
     : heroSentence({ step: stepName(heroStep, mode), done: heroDone, total: heroTotal, left: phase === 'stopped' ? '' : leftWords(etaLabel(heroEta, heroStable)) });
   // The sentence's muted footnote: only a reason the steps cannot run.
   const heroNote = visionOff && (phase === 'vision' || phase === 'peaks' || mode === 'identify') ? visionHeader(visionOff) : '';
+  // Photos on a hard drive or another computer are read one at a time; say so once, calmly, while they are read.
+  const slowNote = mode === 'ingest' && (phase === 'starting' || phase === 'scan') ? driveNote(p?.drive) : '';
   // "Found so far" shows the counts this run already has, never a made-up one.
   const foundEntries: [string, number][] = p
     ? [
@@ -350,6 +352,7 @@ export function IngestScreen({
               <h2>{job.label}</h2>
               <p className="ing-hero-sentence">{sentence}</p>
               {heroNote && <p className="ing-hero-note">{heroNote}</p>}
+              {slowNote && <p className="ing-hero-note ing-drive-note" role="note">{slowNote}</p>}
               {mode === 'ingest' && (phase === 'starting' || phase === 'scan' || phase === 'group' || phase === 'pick') && (
                 <p className="ing-hero-note"><Icon name="eye" size={13} /> Review opens when the scan finishes. Your other albums are in the Library.</p>
               )}
@@ -631,7 +634,7 @@ export function IngestScreen({
                   <p className="muted ing-empty-note">
                     {filter ? 'No workers on this stage right now.'
                       : phase === 'starting' ? 'Getting ready and listing the photos. Progress shows in a moment.'
-                        : mode === 'identify' ? `Waiting for the workers to pick up the first ${subject.many}…` : 'Waiting for the workers to pick up the first frames…'}
+                        : mode === 'identify' ? `Waiting for the workers to pick up the first ${subject.many}…` : waitingLine({ step: p?.stage, done: p?.done, total: p?.total })}
                   </p>
                 )}
               </section>
