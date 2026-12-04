@@ -65,9 +65,12 @@ export function Viewer({ rv, run, showBoxes, onToggleBoxes, onStep, position, de
 
   if (!frame) return null;
   const dets = facts.get(frame.id)?.dets ?? [];
+  const fact = facts.get(frame.id);
+  const rejected = Boolean(frame.rejected || fact?.cull);
+  const kept = rv.keepers.has(frame.id);
 
   return (
-    <div className={`loupe${idle ? ' idle' : ''}`} onPointerMove={wake} onPointerDown={wake}>
+    <div className={`loupe${idle ? ' idle' : ''}${rejected ? ' rejected' : kept ? ' keeper' : ''}`} onPointerMove={wake} onPointerDown={wake}>
       <div className="frame-stage-big">
         <ZoomImage
           ref={zoomImgRef}
@@ -83,6 +86,11 @@ export function Viewer({ rv, run, showBoxes, onToggleBoxes, onStep, position, de
           onHoverDet={detection.onHover}
           categoryFilter={detection.categoryFilter}
         />
+        {(rejected || kept) && (
+          <span className={`loupe-state ${rejected ? 'rejected' : 'keeper'}`} title={rejected ? (fact?.cullDetail ?? 'Rejected') : 'Keeper'}>
+            <Icon name={rejected ? 'x' : 'check'} size={13} />{rejected ? 'Rejected' : 'Keeper'}
+          </span>
+        )}
         <button type="button" className="frame-step previous" title="Previous frame (←)" aria-label="Previous frame" onClick={() => onStep(-1)}>
           <Icon name="chevLeft" size={20} />
         </button>

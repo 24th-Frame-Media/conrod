@@ -1,6 +1,6 @@
 import { useContext, useEffect, useRef } from 'react';
 import { asset } from '../lib/api';
-import { burstHead, burstWindow, scrollToShow } from '../lib/filmstrip.mjs';
+import { burstHead, burstWindow } from '../lib/filmstrip.mjs';
 import { filename, frameStars } from '../lib/review';
 import type { Stack } from '../lib/stacks.mjs';
 import type { Frame } from '../lib/types';
@@ -26,9 +26,12 @@ export function Filmstrip({ stacks, index, selectedId, keeperIds, culled, onSele
   useEffect(() => {
     const el = scroller.current, item = el?.querySelector<HTMLElement>('.film-item.selected');
     if (!el || !item) return;
-    const to = scrollToShow(item.offsetLeft, item.offsetWidth, el.scrollLeft, el.clientWidth);
-    if (to != null) el.scrollLeft = to;
-  }, [selectedId, layout.stripHidden]);
+    // Keep the current frame in the middle, both on open and after every arrow key: the frames either side stay in view.
+    const elRect = el.getBoundingClientRect(), itemRect = item.getBoundingClientRect();
+    const left = el.scrollLeft + (itemRect.left - elRect.left) - (el.clientWidth - itemRect.width) / 2;
+    const max = Math.max(0, el.scrollWidth - el.clientWidth);
+    el.scrollLeft = Math.max(0, Math.min(max, left));
+  }, [selectedId, index, layout.stripHidden]);
 
   if (layout.stripHidden) {
     return (

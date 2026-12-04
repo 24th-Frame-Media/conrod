@@ -12,16 +12,16 @@
 .lib-link { font: inherit; font-size: var(--fs-xs); font-weight: 500; color: var(--primary); background: none; border: 0; padding: 0; border-radius: 0; cursor: pointer; text-decoration: none; }
 .lib-link:hover { text-decoration: underline; text-underline-offset: 3px; border: 0; }
 
-.lib-zone { padding: var(--space-4) var(--space-4) 44px; }
+.lib-zone { padding: var(--space-4) var(--space-4) var(--space-8); }
 .lib-group + .lib-group { margin-top: var(--space-6); }
 .lib-group-head { margin: 0 0 var(--space-3); font-size: var(--fs-md); font-weight: 500; color: var(--text); letter-spacing: .01em; }
 .lib-group-head .lib-group-count { color: var(--text-mute); font-weight: 500; font-variant-numeric: tabular-nums; }
 
 /* The cover wall: 3:2 native RAW ratio, capped at 300px tall.
-   auto-fill (not auto-fit) keeps the empty tracks on a partial row, so a lone
-   album stays the same width as a full row instead of stretching into one
-   giant card. The card max-width is a hard ceiling for any very wide track. */
-.lib-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--cell, 340px), 1fr)); gap: var(--space-4); }
+   auto-fit with a 1fr ceiling uses the whole window: two albums share the row
+   instead of leaving the right half empty, and a third lands beside them as the
+   window grows. The card never drops below the thumbnail slider's cell width. */
+.lib-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--cell, 340px)), 1fr)); gap: var(--space-4); }
 .lib-card { cursor: pointer; position: relative; min-width: 0; border-radius: var(--radius); animation: stage-in .22s var(--ease) backwards; }
 .lib-card:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; }
 .lib-shot {

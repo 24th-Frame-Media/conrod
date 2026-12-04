@@ -174,6 +174,8 @@ button.small { padding: var(--space-1) var(--space-3); font-size: var(--fs-xs); 
 .field-row input { flex: 1; min-width: 0; }
 .check-line { display: flex; align-items: center; gap: var(--space-2); color: var(--text-dim); margin: var(--space-2) 0; }
 .actions-row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-3); margin-top: var(--space-5); }
+/* Every dialog footer button is the same 40px target as the import sheet's. */
+.wizard-actions > button, .modal-actions > button, .actions-row.end > button { min-height: 40px; }
 .actions-row.end { justify-content: flex-end; }
 
 /* chips, tags, dots */
@@ -267,7 +269,7 @@ button.crumb:hover { color: var(--text); background: var(--fill-2); }
 .mode-tab { flex: 1; min-width: 0; height: 28px; padding: 0 var(--space-1); display: flex; align-items: center; justify-content: center; gap: var(--space-1); background: transparent; border: 0; border-radius: var(--radius-sm); color: var(--text-dim); font-size: var(--fs-sm); }
 .mode-tab:hover { color: var(--text); border-color: transparent; }
 .mode-tab.on { background: var(--surface-3); color: var(--text); }
-.mode-tab kbd { font-size: 10px; padding: 0 4px; border-color: var(--line-soft); }
+.mode-tab kbd { font-size: 11px; padding: 0 4px; border-color: var(--line-soft); }
 @media (max-width: 1500px) { .mode-tab kbd { display: none; } }
 .side-slot:empty { display: none; }
 .side-row.keepers .side-row-label::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: var(--space-2); border-radius: 50%; background: var(--keeper); vertical-align: 1px; }
@@ -276,7 +278,7 @@ button.crumb:hover { color: var(--text); background: var(--fill-2); }
 .side-chip { display: flex; align-items: center; gap: 3px; height: 28px; padding: 0 var(--space-2); background: var(--fill-1); border: 1px solid var(--line-soft); border-radius: var(--radius-sm); color: var(--text-dim); font-size: var(--fs-xs); white-space: nowrap; }
 .side-chip:hover { color: var(--text); background: var(--fill-2); }
 .side-chip.on { background: var(--surface-3); color: var(--text); border-color: var(--line-hover); }
-.side-chip .chip-star { font-size: 10px; }
+.side-chip .chip-star { font-size: 11px; }
 .side-chip .side-count { margin-left: auto; }
 .side-clear { flex: none; padding: 0 var(--space-2); height: 22px; background: transparent; border: 0; color: var(--text-dim); font-size: var(--fs-xs); border-radius: var(--radius-sm); }
 .side-clear:hover { color: var(--text); background: var(--fill-2); border: 0; }
@@ -290,7 +292,7 @@ button.crumb:hover { color: var(--text); background: var(--fill-2); }
 .side-caret { display: grid; place-items: center; transform: rotate(-90deg); transition: transform .14s var(--ease); }
 .side-caret.open { transform: none; }
 .side-title { flex: 1; min-width: 0; }
-.side-count { flex: none; font-size: var(--fs-xs); color: var(--text-mute); font-variant-numeric: tabular-nums; }
+.side-count { flex: none; font-size: var(--fs-xs); color: var(--text-dim); font-variant-numeric: tabular-nums; }
 .side-body { display: flex; flex-direction: column; gap: 1px; padding-top: 2px; }
 .side-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
 .side-empty { padding: var(--space-1) var(--space-2); color: var(--text-mute); font-size: var(--fs-xs); }
@@ -445,6 +447,8 @@ button.crumb:hover { color: var(--text); background: var(--fill-2); }
   color: var(--on-overlay-active);
   font-weight: 500;
 }
+/* A keycap on the photo reads as a letter, so "O" is not mistaken for a zero (the clear-stars key). */
+.zoom-tools kbd { font-family: var(--ui); }
 .zoom-tools .zoom-percent-btn {
   
   font-size: var(--fs-xs);
@@ -480,13 +484,13 @@ button.crumb:hover { color: var(--text); background: var(--fill-2); }
 .panel-resizer.left { top: 0; bottom: 0; right: calc(var(--insp-w) - 2px); width: 4px; cursor: col-resize; }
 .panel-resizer.right { top: 0; bottom: 0; left: calc(var(--side-w) - 2px); width: 4px; cursor: col-resize; }
 .panel-resizer:hover, .panel-resizer:active { background: var(--line-hover); }
-.edge-btn { position: absolute; z-index: 31; top: 50%; width: 14px; height: 40px; margin-top: -20px; padding: 0; display: grid; place-items: center; border-radius: var(--radius-sm); background: var(--surface-2); border: 1px solid var(--line); color: var(--text-mute); opacity: 0; transition: opacity .14s var(--ease); }
+.edge-btn { position: absolute; z-index: 31; top: 50%; width: 16px; height: 40px; margin-top: -20px; padding: 0; display: grid; place-items: center; border-radius: var(--radius-sm); background: var(--surface-2); border: 1px solid var(--line); color: var(--text-mute); opacity: .6; transition: opacity .14s var(--ease); }
 .edge-btn.side { left: max(0px, calc(var(--side-w) - 7px)); }
 .edge-btn.side.off { left: 0; border-left: 0; border-radius: 0 var(--radius-sm) var(--radius-sm) 0; }
 .edge-btn.insp { right: max(0px, calc(var(--insp-w) - 7px)); }
 .edge-btn.insp.off { right: 0; border-right: 0; border-radius: var(--radius-sm) 0 0 var(--radius-sm); }
 .shell:hover .edge-btn, .edge-btn:focus-visible { opacity: .7; }
-.edge-btn.off { opacity: .55; }
+.edge-btn.off { opacity: .6; }
 .edge-btn:hover { opacity: 1 !important; color: var(--text); }
 @keyframes stage-in { from { opacity: 0; transform: translateY(4px); } }
 .screen { flex: 1; min-height: 0; overflow-y: auto; }
@@ -550,6 +554,11 @@ dialog::backdrop { background: rgba(0, 0, 0, .78); }
 dialog[open] { animation: dialog-in .18s var(--ease); }
 @keyframes dialog-in { from { opacity: 0; transform: translateY(4px); } }
 .small-dialog { width: min(440px, 92vw); padding: var(--space-5); }
+/* The list scrolls, the title and the footer never move: at 1080 the full key list used to run off the dialog. */
+.small-dialog[open] { display: flex; flex-direction: column; max-height: 84vh; }
+.small-dialog .dialog-head { flex: none; }
+.small-dialog .keys, .small-dialog .dialog-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.small-dialog .small-print { flex: none; margin-top: var(--space-3); }
 .dialog-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin-bottom: var(--space-3); }
 .dialog-head h3 { margin: 0; font-size: var(--fs-lg); letter-spacing: 0; color: var(--text); font-weight: 500; }
 .dialog-body { color: var(--text-dim); font-size: var(--fs-sm); }

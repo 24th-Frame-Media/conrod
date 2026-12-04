@@ -215,7 +215,7 @@ test('the main AI card warns once, with the consequence, only when a built-in mo
   const judge = vramNotice({ visionFits: true, decisionFits: false });
   assert.equal(judge.text, 'Conrod may not be able to judge moments here, so it will use an online helper if one is set up.');
   const reader = vramNotice({ visionFits: false, decisionFits: true });
-  assert.equal(reader.text, 'Conrod may not read photos here, so it can use an online helper or the processor.');
+  assert.equal(reader.text, 'Conrod may not read photos here, so it can use an online helper or the CPU (slower).');
   const both = vramNotice({ visionFits: false, decisionFits: false });
   assert.equal(both.text, vramConsequence({ visionFits: false, decisionFits: false }));
   assert.match(both.text, /online helper/);

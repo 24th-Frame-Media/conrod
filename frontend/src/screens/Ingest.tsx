@@ -346,7 +346,7 @@ export function IngestScreen({
         <header className={`ing-hero ${phase}`}>
           <div className="ing-hero-head">
             <div className="ing-hero-title">
-              <span className="ing-hero-eyebrow">Import</span>
+              <span className="ing-hero-eyebrow">{mode === 'identify' ? 'Identify' : 'Import'}</span>
               <h2>{job.label}</h2>
               <p className="ing-hero-sentence">{sentence}</p>
               {heroNote && <p className="ing-hero-note">{heroNote}</p>}
