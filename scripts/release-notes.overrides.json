@@ -126,6 +126,9 @@
     },
     "1.0.1": {
       "highlights": "Tidier Library with a single album, and the built-in AI models shown by their real names."
+    },
+    "1.0.2": {
+      "highlights": "Much faster scans from slow hard drives with live progress, one Conrod Decider model, and a steady sidebar."
     }
   },
   "commits": {
@@ -1063,6 +1066,21 @@
     "92f686a": {
       "section": "Fixed",
       "text": "Settings shows the built-in models by name, Conrod Spotter and Conrod Decider, instead of internal file names."
+    },
+    "8c43974": {
+      "section": "Improved",
+      "text": "The decision model is now Conrod Decider only, the one we trained for this job: one download of about 3 GB, no precision menu to puzzle over. Settings and the setup wizard say how much video memory the Spotter and the Decider each need, in plain words."
+    },
+    "77914c0": "skip",
+    "3f3c693": {
+      "section": "Improved",
+      "text": "Scanning from a slow hard drive is much quicker and steadier. Conrod reads about a fifth of the data per photo (about 4 MB instead of 17 MB for a Canon CR3), reads from a hard drive or a network share one photo at a time, and reuses what it already read instead of opening each photo again."
+    },
+    "6263c95": "skip",
+    "19e3bc8": "skip",
+    "e9b2ca8": {
+      "section": "Fixed",
+      "text": "The sidebar is the same width on every screen and every window size, until you drag it yourself."
     }
   }
 }

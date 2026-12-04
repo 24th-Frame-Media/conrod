@@ -267,7 +267,7 @@ The Linux manifest entry downloads the official llama.cpp b12359 Ubuntu Vulkan b
 
 Models are looked for in `CONROD_MODELS_DIR`, `~/.conrod/models` (what you downloaded or placed there wins), then the bundled `models/` folders (`../lib/conrod/models`, `/app/lib/conrod/models`, `resources/models`).
 
-**Hugging Face token.** `conrod-decider-2b` is in a private Hugging Face repository (`kapsikkum/conrod-decider-2b`); the spotter (`kapsikkum/conrod-spotter-2b`) is public and Apache-2.0, so it downloads without a token. The downloader sends `Authorization: Bearer <token>` to `huggingface.co` (and nowhere else) when `HF_TOKEN` is set or `~/.cache/huggingface/token` exists (`huggingface-cli login` writes it; `HF_HOME` is honoured). Without a token a 401/403/404 from Hugging Face is reported as "this file is in a private repository: set HF_TOKEN". Place the files by hand in `~/.conrod/models/` if you prefer.
+**Hugging Face token.** Both models, `kapsikkum/conrod-spotter-2b` and `kapsikkum/conrod-decider-2b`, are public and Apache-2.0, so they download without a token. The downloader sends `Authorization: Bearer <token>` to `huggingface.co` (and nowhere else) when `HF_TOKEN` is set or `~/.cache/huggingface/token` exists (`huggingface-cli login` writes it; `HF_HOME` is honoured). Place the files by hand in `~/.conrod/models/` if you prefer.
 
 **VRAM** is read from amdgpu sysfs (`/sys/class/drm/card*/device/mem_info_vram_{total,used}`), falling back to `nvidia-smi`. Measured on an RX 6700 XT (12 GB), whole process, 1.6 MP requests: Conrod Decider 3.96 GiB, spotter 3.36 GiB; the spotter and the decider resident together peak at 9.0 GiB including the ~1.7 GiB the desktop already holds.
 
