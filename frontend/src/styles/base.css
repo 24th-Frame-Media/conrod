@@ -24,6 +24,8 @@
   /* Type scale. rem against the 14px root, so --fs-md is 14px and the whole scale steps up with the root at 2400px. */
   --fs-xs: calc(12rem / 14); --fs-sm: calc(13rem / 14); --fs-md: 1rem; --fs-lg: calc(16rem / 14);
   --fs-xl: calc(20rem / 14); --fs-2xl: calc(24rem / 14); --fs-fig: 2rem;
+  /* Shell frame. The widths are set on .app by useLayout; these are the fallbacks. */
+  --title-h: 40px; --bar-h: 48px; --side-w: 248px; --insp-w: 320px; --strip-h: 120px;
   --ease: cubic-bezier(.22, 1, .36, 1);
   --dur-fast: 120ms; --dur-enter: 200ms;
   --ui: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
