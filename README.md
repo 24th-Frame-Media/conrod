@@ -253,7 +253,7 @@ npm --prefix frontend test
 | --- | --- |
 | ONNX models (`yolo26m-960.onnx`, plates, OCR, DINOv2, YuNet) | `~/.conrod/models/`; `conrod-cli install-models` (or Settings) downloads them, including `yolo26m-960.onnx` from the `assets-v1` release |
 | Decision model: `decider-flash-v1.2-q8_0.gguf` + `mmproj-decider-flash-v1.2-f16.gguf` (teacher) | `~/.conrod/models/` |
-| `conrod-decider:2b`: `conrod-decider-2b-q8_0.gguf` + `mmproj-conrod-decider-2b-f16.gguf` | `~/.conrod/models/`; select with Settings -> Precision -> 2B (`decider_quant = "2b"`), or it is the last automatic choice when the teacher's 4-bit does not fit |
+| `conrod-decider:2b`: `conrod-decider-2b-v4-q8_0.gguf` + `mmproj-conrod-decider-2b-v4-f16.gguf` | `~/.conrod/models/`; select with Settings -> Precision -> 2B (`decider_quant = "2b"`), or it is the last automatic choice when the teacher's 4-bit does not fit |
 | Spotter VLM: `conrod-spotter-2b-v4-q8_0.gguf` + `mmproj-conrod-spotter-2b-v4-f16.gguf` | `~/.conrod/models/`; the built-in vision server runs it instead of Qwen3-VL-8B whenever both files exist |
 | llama.cpp runtime (`libllama.so`, `libmtmd.so`, `libggml*.so`, `libggml-vulkan.so`, `llama-server`) | `~/.conrod/tools/decider-runtime/` |
 

@@ -643,8 +643,8 @@ mod tests {
         }
         assert!(linux.iter().any(|a| a.name.ends_with(".tar.gz") && a.strip == 1));
         for name in [
-            "conrod-decider-2b-q8_0.gguf",
-            "mmproj-conrod-decider-2b-f16.gguf",
+            "conrod-decider-2b-v4-q8_0.gguf",
+            "mmproj-conrod-decider-2b-v4-f16.gguf",
             "conrod-spotter-2b-v4-q8_0.gguf",
             "mmproj-conrod-spotter-2b-v4-f16.gguf",
         ] {

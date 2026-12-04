@@ -58,11 +58,11 @@ pub const SPOTTER_MMPROJ: &str = "mmproj-conrod-spotter-2b-v4-f16.gguf";
 pub const DECIDER_INT8: &str = "decider-flash-v1.2-q8_0.gguf";
 pub const DECIDER_INT4: &str = "decider-flash-v1.2-q4_k_m.gguf";
 pub const DECIDER_MMPROJ: &str = "mmproj-decider-flash-v1.2-f16.gguf";
-/// The distilled student of the decision model (conrod-decider:2b, a Qwen3-VL-2B
-/// fine-tune): Q8_0 weights and its own vision projector. Opt-in like the rest.
-/// The v4 decision model is still training; this is the current 2b release.
-pub const DECIDER_2B: &str = "conrod-decider-2b-q8_0.gguf";
-pub const DECIDER_2B_MMPROJ: &str = "mmproj-conrod-decider-2b-f16.gguf";
+/// The v4 student of the decision model (conrod-decider:2b, a Qwen3-VL-2B
+/// fine-tune): causal attention, Q8_0 weights plus its own F16 vision
+/// projector. Opt-in like the rest.
+pub const DECIDER_2B: &str = "conrod-decider-2b-v4-q8_0.gguf";
+pub const DECIDER_2B_MMPROJ: &str = "mmproj-conrod-decider-2b-v4-f16.gguf";
 /// The llama.cpp runtime asset (a folder id, unpacked under <data>/tools).
 pub const DECIDER_RUNTIME: &str = "decider-runtime";
 const OCR_DETECTOR_V3: &str = "ch_PP-OCRv3_det_infer.onnx";
