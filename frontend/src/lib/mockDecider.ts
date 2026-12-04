@@ -62,7 +62,7 @@ export function mockDeciderStatus(): DeciderStatus {
 export function startDeciderSim(emit: (p: DeciderLive) => void, thumb: (k: number) => string): () => void {
   const v = variant();
   const base = (state: DeciderState, message: string): DeciderLive => ({
-    state, enabled: state !== 'off', message, model: 'pplx-decider-flash-v1.2', device: 'NVIDIA GeForce RTX 3070 Ti Laptop GPU', quant: 'int8', capacity: 1,
+    state, enabled: state !== 'off', message, model: 'Conrod Decider', device: 'NVIDIA GeForce RTX 3070 Ti Laptop GPU', quant: 'int8', capacity: 1,
     busy: 0, queued: 0, done: 0, errors: 0, avg_ms: null, current: null, recent: [], install: null,
   });
   if (v !== 'run' && v !== 'none') {

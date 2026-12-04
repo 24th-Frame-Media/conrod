@@ -126,12 +126,12 @@ export const BUILTIN = {
   note: 'Runs on this PC. Nothing is uploaded.',
   models: [
     {
-      id: 'conrod-spotter-2b', role: 'vision', group: 'Reads photos', on: true,
+      id: 'conrod-spotter-2b', name: 'Conrod Spotter', role: 'vision', group: 'Reads photos', on: true,
       // The pair and its size come from the engine row (`builtin-vision`), so the
       // Download fetches whatever the server would actually load.
       dl: null, assets: null,
     },
-    { id: 'pplx-decider-local', role: 'decisions', group: 'Makes decisions', dl: '~5 GB', on: false, assets: null },
+    { id: 'pplx-decider-local', name: 'Conrod Decider', role: 'decisions', group: 'Makes decisions', dl: '~5 GB', on: false, assets: null },
   ],
 };
 

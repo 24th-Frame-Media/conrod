@@ -100,7 +100,7 @@ export function DeciderLane({ live, serving = null, layout = 'card', paused = fa
 
   const foot = (
     <p className="muted dec-foot mono">
-      {serving || [live.model, live.quant, live.device].filter(Boolean).join(' · ') || 'pplx-decider-flash'}
+      {serving || [live.model, live.quant, live.device].filter(Boolean).join(' · ') || 'Decision model'}
       {last?.ms ? ` · ${msWords(last.ms)} · ${last.tokens} tokens` : ''}
     </p>
   );

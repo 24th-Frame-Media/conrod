@@ -789,12 +789,12 @@ impl Service {
             Some(l) => (
                 l.decider.device.as_ref().map(|d| d.name.clone()),
                 Some(l.quant.label()),
-                Some("pplx-decider-flash-v1.2"),
+                Some("Conrod Decider"),
             ),
             None => (
                 None,
                 plan.quant.map(Quant::label),
-                Some("pplx-decider-flash-v1.2"),
+                Some("Conrod Decider"),
             ),
         };
         let said = |s: &Said| {

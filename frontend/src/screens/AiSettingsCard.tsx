@@ -515,7 +515,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
       quant = (
         <div className="mo-opts"><label>Precision
           <select
-            aria-label={`Precision for ${m.id}`}
+            aria-label={`Precision for ${m.name}`}
             value={DECIDER_QUANTS.some((q) => q.id === curQuant) ? curQuant : 'auto'}
             onChange={(e) => onChange('decider_quant', e.target.value)}
           >
@@ -526,7 +526,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
     }
     return (
       <div className={`mo${st.on && st.downloaded ? '' : ' off'}`} key={m.id}>
-        <div className="mo-line">{ctl}<div className="mo-name"><span className="mono">{m.id}</span><span className="mo-meta">{meta}</span></div></div>
+        <div className="mo-line">{ctl}<div className="mo-name"><span className="mono">{m.name}</span><span className="mo-meta">{meta}</span></div></div>
         {running && prog?.known && (
           <div className="mo-progress" role="progressbar" aria-valuenow={prog.pct ?? 0} aria-valuemin={0} aria-valuemax={100} aria-label={`Downloading ${m.id}`}>
             <span style={{ width: `${prog.pct}%` }} />
@@ -761,7 +761,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
           {momentSt.path === 'cloud'
             ? <span className="hm-model" title={momentSt.label}>{momentSt.label}{momentSt.others.length ? ` +${momentSt.others.length} more` : ''}</span>
             : momentSt.ready
-              ? <span className="hm-model">pplx-decider-local</span>
+              ? <span className="hm-model">Conrod Decider</span>
               : <span className="hm-none">local decision model</span>}
         </div>
       );

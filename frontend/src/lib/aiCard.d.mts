@@ -27,6 +27,8 @@ export type ServiceTypeDef = {
 };
 export type BuiltinModel = {
   id: string;
+  /** Product name shown in the app; the id stays the engine's key. */
+  name: string;
   role: 'vision' | 'decisions';
   group: string;
   dl?: string | null;
