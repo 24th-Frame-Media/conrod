@@ -2129,8 +2129,39 @@ dialog.viewer {
 .bench-progress span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ── import sheet ── */
-.import-sheet { width: min(560px, 92vw); }
-.import-field { display: grid; gap: 8px; margin-bottom: 16px; }
+/* The sheet is a column: the body scrolls, the footer never leaves the screen. */
+.import-sheet {
+  width: min(560px, 92vw);
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.import-sheet-body { padding: 28px 32px 12px; overflow-y: auto; min-height: 0; }
+.import-sheet-body > h2 { margin: 0 0 4px; }
+.import-sheet-body > .lede { margin: 0 0 20px; color: var(--text-mute); }
+.import-sheet .import-close { z-index: 1; }
+.import-foot {
+  flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 8px;
+  padding: 14px 32px; border-top: 1px solid var(--line-soft); background: var(--surface);
+}
+.import-foot button { min-height: 40px; padding: 8px 20px; white-space: nowrap; }
+.import-foot-reason, .import-foot-note { flex: 1 1 auto; min-width: 0; margin: 0; font-size: 12px; line-height: 1.4; color: var(--text-mute); }
+/* The collapsed answer to "what will it do": one line plus a way into the switches. */
+.import-what { display: grid; gap: 8px; }
+.import-what-line { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; font-size: 12px; line-height: 1.5; color: var(--text-dim); }
+.import-what-toggle {
+  flex: none; padding: 0; border: 0; background: none; font-size: 12px; color: var(--text);
+  text-decoration: underline; text-underline-offset: 2px;
+}
+.import-what-toggle:hover { color: var(--text); border-color: transparent; }
+.import-what-toggle:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.import-what-body {
+  padding: 12px 14px; border: 1px solid var(--line-soft); border-radius: var(--radius, 10px);
+  background: var(--surface-2);
+}
+.import-what-body[hidden] { display: none; }
+.import-field { display: grid; gap: 8px; margin-bottom: 14px; }
 .import-field > label { font-size: 12px; color: var(--text-mute); font-weight: 500; letter-spacing: .01em; }
 .import-field > select { width: 100%; }
 .import-field .field-row { margin-bottom: 0; }
@@ -2204,7 +2235,6 @@ dialog.viewer {
 .import-gap-input input { width: 76px; text-align: right; font-variant-numeric: tabular-nums; }
 .import-gap-input input[aria-invalid="true"] { border-color: var(--bad); }
 .import-entries { margin-bottom: 0; align-items: center; }
-.import-sheet .actions-row { position: sticky; bottom: -28px; margin: 12px 0 -28px; padding: 16px 0 28px; background: var(--surface); }
 
 /* Stacking, shared by the import sheet and an album's shoot settings. */
 .grouping-fields { display: grid; gap: 12px; padding-top: 12px; border-top: 1px solid var(--line-soft); }
