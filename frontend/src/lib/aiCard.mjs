@@ -417,12 +417,91 @@ export function modelLine(list) {
   const all = list.map((x) => x.id);
   return { head: all[0], rest: all.slice(1), all, noModel: false };
 }
-/** Status for a helper row (no location tags, no AI-cloud wording). */
-export function helperStatus(on, list) {
-  if (!on) return { text: 'Off', cls: 'off', dot: 'off' };
-  if (list.some((x) => x.ready)) return { text: 'Ready', cls: '', dot: 'ok' };
-  if (list.length) return { text: 'Not installed', cls: 'locked', dot: 'amber' };
-  return { text: 'No model', cls: 'off', dot: 'off' };
+/* ── helper row status: what is true, and what to do ──────────────────────
+   One to three plain words on the row, a one-line reason (hover, and small
+   text whenever there is something to know), and at most one action. No model
+   or engine names on the row; a service name may appear in the reason. Tones:
+   'ok' (green dot), 'quiet' (grey), 'warn' (amber, a failed download only). */
+
+/** A failure reason short enough for a small line: its first sentence, cut at a word near 60
+ *  characters. The full text stays on hover. */
+export function briefReason(message) {
+  const text = String(message ?? '').trim();
+  if (!text) return 'The download stopped. Try again.';
+  // A command or file prefix ("install_models: ") says nothing to a photographer.
+  const plain = text.replace(/^(?:[\w.\/-]+:\s+)+/, '') || text;
+  const first = (plain.match(/^.*?[.?](?=\s|$)/) || [plain])[0].trim();
+  const sentence = first.charAt(0).toUpperCase() + first.slice(1);
+  if (sentence.length <= 60) return sentence;
+  const cut = sentence.slice(0, 60);
+  const space = cut.lastIndexOf(' ');
+  return `${(space > 30 ? cut.slice(0, space) : cut.slice(0, 57)).replace(/[\s,.:;]+$/, '')}...`;
+}
+
+const OFF_VIEW = { word: 'Off', tone: 'quiet', reason: 'Switched off. Conrod skips this.', hover: 'Switched off. Conrod skips this.', action: null, note: false };
+const KEEP_OPEN = 'Keep Conrod open while it downloads.';
+const NOT_OUT = ' A moments helper for this PC is not out yet.';
+const downloading = (pct) => (pct == null ? 'Downloading' : `Downloading ${pct}%`);
+const dlLabel = (size) => (size ? `Download ${size}` : 'Download');
+const joinNames = (names) => names.length <= 1 ? (names[0] || '')
+  : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+
+/**
+ * The status of one helper row. `f` carries only facts the card already has:
+ *  - all: `on` (the row's switch);
+ *  - bundled helpers: `ready`, `qualityPending` (sharpness tie-break not out yet),
+ *    `install` = { running, pct, failed, size } for its missing files;
+ *  - 'reads-cars': `pc` = { state: ready|off|missing|unavailable|downloading|failed, size, pct, error },
+ *    `online` = [{ service, ready }];
+ *  - 'moments': `pcJudge` (the decision model on this PC will answer), `online` = [{ service, ready }],
+ *    `carReader` (the engine falls back to the car reader, and it works), `unreleased`.
+ * Returns { word, tone, reason, hover, action: null | { kind, label }, note }; `note` shows the reason as
+ * small text; `hover` is the reason in full (a failure's whole message).
+ */
+export function helperView(helperId, f = {}) {
+  if (!f.on) return OFF_VIEW;
+  const online = Array.isArray(f.online) ? f.online : [];
+  const readyOnline = [...new Set(online.filter((s) => s.ready).map((s) => s.service))];
+  const keyless = online.find((s) => !s.ready);
+  const view = (word, tone, reason, action = null, note = true, hover = reason) => ({ word, tone, reason, hover, action, note });
+  const failedView = (error) => view('Download failed', 'warn', briefReason(error), { kind: 'retry', label: 'Try again' }, true, String(error || '').trim() || briefReason(error));
+
+  if (helperId === DECISION_HELPER) {
+    const later = f.unreleased ? NOT_OUT : '';
+    if (f.pcJudge && readyOnline.length) return view('Ready', 'ok', `Judged on this PC, with ${joinNames(readyOnline)} as backup.`, null, false);
+    if (f.pcJudge) return view('Ready', 'ok', 'Judged on this PC.', null, false);
+    if (readyOnline.length) return view('Ready', 'ok', `Judged by ${joinNames(readyOnline)}.`, null, false);
+    if (f.carReader) {
+      const key = keyless ? ` Add your ${keyless.service} key under Advanced to use it instead.` : '';
+      return view('Uses car reader', 'ok', `The car reader judges moments for now.${later}${key}`);
+    }
+    if (keyless) return view('Needs a key', 'quiet', `Add your ${keyless.service} key under Advanced to judge moments.`, { kind: 'key', label: 'Add key' });
+    return view('Skipped for now', 'quiet', `Nothing can judge moments yet. Switch on Reads cars, or add an online helper.${later}`);
+  }
+
+  if (helperId === VISION_HELPER) {
+    const pc = f.pc || { state: 'missing' };
+    const pcReady = pc.state === 'ready';
+    if (pcReady && readyOnline.length) return view('Ready', 'ok', `Reads cars on this PC and through ${joinNames(readyOnline)}.`, null, false);
+    if (pcReady) return view('Ready', 'ok', 'Reads cars on this PC.', null, false);
+    if (readyOnline.length) return view('Ready', 'ok', `Reads cars through ${joinNames(readyOnline)}.`, null, false);
+    if (pc.state === 'downloading') return view(downloading(pc.pct), 'quiet', KEEP_OPEN);
+    if (pc.state === 'failed') return failedView(pc.error);
+    if (keyless) return view('Needs a key', 'quiet', `Add your ${keyless.service} key under Advanced to read cars.`, { kind: 'key', label: 'Add key' });
+    if (pc.state === 'off') return view('', 'quiet', 'The car reader on this PC is switched off.', { kind: 'use-pc', label: 'Use this PC' });
+    if (pc.state === 'unavailable') return view('Online only', 'quiet', 'This PC cannot read cars yet. An online helper can.', { kind: 'add-helper', label: 'Add helper' });
+    return view('', 'quiet', 'Reads cars on this PC after a one-time download, or add an online helper.', { kind: 'download', label: dlLabel(pc.size) });
+  }
+
+  // Bundled helpers: Conrod's own models on this PC.
+  if (f.ready) {
+    const reason = f.qualityPending ? 'Runs on this PC. The extra tie-break check is not out yet.' : 'Runs on this PC.';
+    return view('Ready', 'ok', reason, null, false);
+  }
+  const install = f.install || {};
+  if (install.running) return view(downloading(install.pct), 'quiet', KEEP_OPEN);
+  if (install.failed) return failedView(install.failed);
+  return view('', 'quiet', 'Needs a one-time download to run on this PC.', { kind: 'download', label: dlLabel(install.size) });
 }
 
 /* ── who is actually doing the moments (decisions) job ─────────────────────
@@ -445,11 +524,36 @@ const DECISION_SERVICES = {
  * only matters when no cloud decision service is enabled with a picked model.
  * Returns { path, service, model, label, status, ready, others }.
  */
-export function momentsStatus(settings = {}, localInstalled = false) {
-  const cloud = cardsFromDraft(settings)
+function cloudDecisions(settings) {
+  return cardsFromDraft(settings)
     .filter((c) => c.enabled && c.decisionSel && c.decisionSel !== 'none'
       && c.decisionSel !== 'in_process' && DECISION_SERVICES[c.type])
     .map((c) => ({ service: DECISION_SERVICES[c.type], model: c.decisionSel, ready: Boolean(c.apiKey) }));
+}
+
+/** The online services judging moments, as { service, ready } (ready = has its key). */
+export function decisionServices(settings = {}) {
+  return cloudDecisions(settings).map(({ service, ready }) => ({ service, ready }));
+}
+
+/** Whether the moments lane's own seat on this PC is switched on in `moments_services`
+ *  (the engine asks the local decision model only through an enabled `in_process` entry). */
+export function localJudgeEnabled(settings = {}) {
+  return arr(settings && settings.moments_services).some((s) => {
+    const p = String((s && s.provider) || '').toLowerCase();
+    return s && s.enabled !== false && (p === 'in_process' || p === 'local');
+  });
+}
+
+/** The online services reading cars, as { service, ready }, from the card context `servingFor` uses. */
+export function visionServices(cards = []) {
+  return (Array.isArray(cards) ? cards : [])
+    .filter((c) => c && c.enabled && SERVICE_TYPES[c.type] && isPicked(c.visionSel))
+    .map((c) => ({ service: SERVICE_TYPES[c.type].name, ready: cardReady(c) }));
+}
+
+export function momentsStatus(settings = {}, localInstalled = false) {
+  const cloud = cloudDecisions(settings);
   if (cloud.length) {
     const first = cloud[0];
     return {
@@ -461,7 +565,7 @@ export function momentsStatus(settings = {}, localInstalled = false) {
   }
   return {
     path: 'local', service: null, model: localInstalled ? 'pplx-decider-local' : null,
-    label: 'On this PC', status: localInstalled ? 'Ready' : 'Not installed',
+    label: 'On this PC', status: localInstalled ? 'Ready' : 'Not downloaded',
     ready: Boolean(localInstalled), others: [],
   };
 }

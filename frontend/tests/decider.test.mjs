@@ -13,7 +13,7 @@ const live = (extra = {}) => ({
 });
 
 test('the node says why it is dimmed and counts frames once it works', () => {
-  for (const [state, word] of [['off', 'off'], ['not_installed', 'not installed'], ['no_vram', 'low VRAM'], ['no_gpu', 'no GPU']]) {
+  for (const [state, word] of [['off', 'off'], ['not_installed', 'not downloaded'], ['no_vram', 'low VRAM'], ['no_gpu', 'no GPU']]) {
     const node = deciderNode(live({ state }));
     assert.equal(node.off, true, state);
     assert.equal(node.sub, `Decision model · ${word}`);
@@ -115,14 +115,14 @@ test('DECIDER node names the serving cloud service, never the local "not install
   assert.equal(node.off, false, 'a cloud service is never dimmed');
   assert.equal(node.sub, serving);
   assert.equal(node.title, serving);
-  assert.doesNotMatch(node.title, /not installed/i);
+  assert.doesNotMatch(node.title, /not (installed|downloaded)/i);
   assert.doesNotMatch(node.title, /pplx-decider/i, 'never names the local model as the server');
 
   const step = deciderStepNode(notInstalled, serving);
   assert.equal(step.off, false);
   assert.equal(step.sub, serving);
   assert.equal(step.title, serving);
-  assert.doesNotMatch(step.title, /not installed/i);
+  assert.doesNotMatch(step.title, /not (installed|downloaded)/i);
 
   // Both flowcharts thread the serving service to their DECIDER node too.
   assert.equal(identifyNodes({ stage: 'vision' }, 'qwen', live({ state: 'not_installed' }), serving)[3].sub, serving);
@@ -131,7 +131,7 @@ test('DECIDER node names the serving cloud service, never the local "not install
 
 test('without a cloud service the DECIDER node keeps the local install state', () => {
   assert.equal(deciderNode(live({ state: 'not_installed' })).off, true);
-  assert.equal(deciderNode(live({ state: 'not_installed' })).sub, 'Decision model · not installed');
+  assert.equal(deciderNode(live({ state: 'not_installed' })).sub, 'Decision model · not downloaded');
   assert.equal(deciderStepNode(live({ state: 'not_installed' })).off, true);
   assert.equal(deciderStepNode(live({ state: 'not_installed' })).sub, 'off');
   assert.equal(identifyNodes({ stage: 'vision' }, 'qwen', live({ state: 'off' }), null)[3].off, true);
@@ -168,7 +168,7 @@ test('the settings card explains each state and offers install only where it can
     gpu: { name: 'GPU', total: 8 * 2 ** 30, free: 7 * 2 ** 30 }, needs: { int8: 6.5 * 2 ** 30, int4: 4.5 * 2 ** 30 }, install: null, ...extra,
   });
   const fresh = statusLine(status());
-  assert.equal(fresh.title, 'Not installed');
+  assert.equal(fresh.title, 'Not downloaded');
   assert.match(fresh.detail, /5\.9 GB/);
   assert.equal(canInstall(status()), true);
   const low = status({ state: 'no_vram', quant: null, message: 'Not enough video memory: 3.0 GB free, needs 4.5 GB.' });

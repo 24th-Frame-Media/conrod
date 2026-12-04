@@ -28,7 +28,7 @@ const HEALTH_NAMES: Record<string, string> = {
 const healthName = (m: ModelInfo) => HEALTH_NAMES[m.name] ?? m.name;
 const healthState = (m: ModelInfo) => {
   const word = modelWord(m);
-  return word === 'Optional' ? 'Not installed' : word;
+  return word === 'Optional' ? 'Not downloaded' : word;
 };
 
 const TABS: [Page, string, string][] = [

@@ -28,7 +28,7 @@ export function modelWord(model) {
   if (model?.ready) return 'Ready';
   if (model?.optional) return 'Optional';
   if (model?.file === VISION) return 'Unavailable';
-  return 'Not installed';
+  return 'Not downloaded';
 }
 
 /** The task label without its album suffix, as the title bar has always shown it. */
@@ -72,7 +72,7 @@ export function healthStatus({ tasks = [], models = [] } = {}) {
     return {
       tone: 'warn',
       label: 'Setup needed',
-      detail: `${missing.length} of ${groups.local.length} models are not installed. Install them from Library → Setup.`,
+      detail: `${missing.length} of ${groups.local.length} models are not downloaded yet. Get them from Library, Setup.`,
     };
   }
   const visionOff = groups.vision.length > 0 && !groups.vision.some((model) => model.ready && !/disabled in settings/i.test(model.detail ?? ''));

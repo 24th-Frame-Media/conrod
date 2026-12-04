@@ -46,7 +46,6 @@ export type ServiceCard = {
 export type SharingOption = { id: string; name: string };
 export type ServingModel = { id: string; ready: boolean };
 export type ModelLine = { head: string | null; rest: string[]; all: string[]; noModel: boolean };
-export type HelperStatus = { text: string; cls: string; dot: string };
 /** `image`: sees photos / does not / unknown, as the engine's decision_models said. */
 export type Opt = { id: string; name: string; image?: boolean | null; unverified?: boolean };
 export type LiveModel = { id?: string; model?: string; name?: string; vision?: boolean };
@@ -150,7 +149,25 @@ export function patchService(
 ): { vlm_services: unknown[]; moments_services: unknown[] };
 export function servingFor(helperId: string, ctx?: AiPoolCtx): ServingModel[];
 export function modelLine(list: readonly ServingModel[]): ModelLine;
-export function helperStatus(on: boolean, list: readonly ServingModel[]): HelperStatus;
+export type ServiceState = { service: string; ready: boolean };
+export type HelperAction = { kind: 'download' | 'retry' | 'key' | 'use-pc' | 'add-helper'; label: string };
+export type HelperView = { word: string; tone: 'ok' | 'quiet' | 'warn'; reason: string; hover: string; action: HelperAction | null; note: boolean };
+export type HelperFacts = {
+  on: boolean;
+  ready?: boolean;
+  qualityPending?: boolean;
+  install?: { running?: boolean; pct?: number | null; failed?: string | null; size?: string | null };
+  pc?: { state: 'ready' | 'off' | 'missing' | 'unavailable' | 'downloading' | 'failed'; size?: string | null; pct?: number | null; error?: string | null };
+  online?: readonly ServiceState[];
+  pcJudge?: boolean;
+  carReader?: boolean;
+  unreleased?: boolean;
+};
+export function briefReason(message: unknown): string;
+export function helperView(helperId: string, facts?: HelperFacts): HelperView;
+export function decisionServices(settings?: Record<string, unknown>): ServiceState[];
+export function localJudgeEnabled(settings?: Record<string, unknown>): boolean;
+export function visionServices(cards?: readonly unknown[]): ServiceState[];
 export function momentsStatus(settings?: Record<string, unknown>, localInstalled?: boolean): MomentsStatus;
 export function poolCount(ctx?: AiPoolCtx): { n: number; svc: number };
 export function summaryText(ctx?: AiPoolCtx): { text: string; dot: string };

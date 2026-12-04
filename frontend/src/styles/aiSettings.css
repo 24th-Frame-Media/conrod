@@ -296,8 +296,11 @@
 .ai-settings .hm-pop span { font-family: var(--mono); font-size: var(--fs-xs); color: var(--text-dim); white-space: nowrap; }
 .ai-settings .hm-pop .hm-pop-title { font-family: inherit; font-size: var(--fs-xs); color: var(--text-mute); }
 .ai-settings .helper-status { flex: none; display: flex; align-items: center; gap: var(--space-2); font-size: var(--fs-xs); color: var(--text-dim); margin-top: var(--space-1); }
-.ai-settings .ph-status.locked { color: var(--warn); }
+.ai-settings .ph-status.warn { color: var(--warn); }
 .ai-settings .ph-status.off { color: var(--text-mute); }
+/* The one-line reason under a helper's title: only when there is something to know. */
+.ai-settings .helper-why { margin: 1px 0 0; font-size: var(--fs-xs); line-height: 1.4; color: var(--text-mute); }
+.ai-settings .helper-status .helper-act { margin-top: calc(-1 * var(--space-1)); white-space: nowrap; }
 
 @media (max-width: 900px) { .ai-settings .helper-list { grid-template-columns: 1fr; } }
 @media (max-width: 700px) { .ai-settings .service { min-height: 410px; } }

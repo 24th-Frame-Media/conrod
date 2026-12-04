@@ -4,8 +4,8 @@ import {
   ADD_ORDER, BUILTIN, DECIDER_QUANTS, HELPERS, IN_TOK, ONLINE_CHOICE, OUT_TOK, PC_CHOICE, SERVICE_TYPES, SHARING,
   SIMPLE_CONTROLS, THINK_HINT,
   addService, builtinRowStates, builtinVisionEnabled, cardsFromDraft, checkOutcome, choiceLine, choiceState, costLine,
-  decisionCandidates, decisionModels, defaultThinking, downloadProgress, fmtUsd, helperStatus, isPicked, makeCard,
-  modelLine, momentsStatus, onlineChoice, patchService, pcChoice, photoCost, plainSize, poolCount, providerToType,
+  decisionCandidates, decisionModels, defaultThinking, downloadProgress, fmtUsd, helperView, isPicked, makeCard,
+  briefReason, decisionServices, localJudgeEnabled, visionServices, modelLine, momentsStatus, onlineChoice, patchService, pcChoice, photoCost, plainSize, poolCount, providerToType,
   removeService, servingFor, setBuiltinVision, setSharing, sharingValue, summaryText, visionCandidates,
 } from '../src/lib/aiCard.mjs';
 
@@ -105,11 +105,110 @@ test('helper serving: non-AI helpers use bundled models, AI helpers use the pool
   assert.deepEqual(servingFor('moments', ctx).map((x) => x.id), ['pplx-decider-local', 'jev-1.13']);
 });
 
-test('helper status: ready / not installed / no model / off, no cloud wording', () => {
-  assert.equal(helperStatus(false, [{ id: 'x', ready: true }]).text, 'Off');
-  assert.equal(helperStatus(true, [{ id: 'x', ready: true }]).text, 'Ready');
-  assert.equal(helperStatus(true, [{ id: 'x', ready: false }]).text, 'Not installed');
-  assert.equal(helperStatus(true, []).text, 'No model');
+const BANNED = /not installed|install|model|engine|error|\u2014|!/i;
+const rowText = (v) => `${v.word} ${v.action ? v.action.label : ''}`;
+
+test('helper view: off is quiet, ready is green, nothing reads "Not installed"', () => {
+  const off = helperView('faces', { on: false, ready: true });
+  assert.deepEqual([off.word, off.tone, off.action, off.note], ['Off', 'quiet', null, false]);
+  const ready = helperView('faces', { on: true, ready: true });
+  assert.deepEqual([ready.word, ready.tone, ready.reason, ready.note], ['Ready', 'ok', 'Runs on this PC.', false]);
+  const sharp = helperView('sharpness', { on: true, ready: true, qualityPending: true });
+  assert.equal(sharp.word, 'Ready');
+  assert.match(sharp.reason, /tie-break check is not out yet/);
+});
+
+test('helper view: a missing bundled model is a Download offer with its size, not a warning', () => {
+  const missing = helperView('plates', { on: true, ready: false, install: { size: '45 MB' } });
+  assert.equal(missing.word, '');
+  assert.equal(missing.tone, 'quiet');
+  assert.deepEqual(missing.action, { kind: 'download', label: 'Download 45 MB' });
+  assert.equal(helperView('plates', { on: true, install: {} }).action.label, 'Download');
+  const running = helperView('plates', { on: true, install: { running: true, pct: 42 } });
+  assert.deepEqual([running.word, running.action], ['Downloading 42%', null]);
+  const failed = helperView('plates', { on: true, install: { failed: 'install_models: connection reset by peer' } });
+  assert.deepEqual([failed.word, failed.tone, failed.reason], ['Download failed', 'warn', 'Connection reset by peer']);
+  assert.deepEqual(failed.action, { kind: 'retry', label: 'Try again' });
+});
+
+test('helper view: reads cars says where it reads, and offers the one next step', () => {
+  const online = [{ service: 'OpenCode', ready: true }];
+  assert.equal(helperView('reads-cars', { on: true, pc: { state: 'ready' }, online }).reason, 'Reads cars on this PC and through OpenCode.');
+  assert.equal(helperView('reads-cars', { on: true, pc: { state: 'missing' }, online }).reason, 'Reads cars through OpenCode.');
+  assert.equal(helperView('reads-cars', { on: true, pc: { state: 'ready' } }).reason, 'Reads cars on this PC.');
+  const dl = helperView('reads-cars', { on: true, pc: { state: 'missing', size: '2.6 GB' } });
+  assert.deepEqual(dl.action, { kind: 'download', label: 'Download 2.6 GB' });
+  const off = helperView('reads-cars', { on: true, pc: { state: 'off' } });
+  assert.deepEqual(off.action, { kind: 'use-pc', label: 'Use this PC' });
+  const key = helperView('reads-cars', { on: true, pc: { state: 'missing' }, online: [{ service: 'Gemini', ready: false }] });
+  assert.deepEqual([key.word, key.action.kind], ['Needs a key', 'key']);
+  assert.match(key.reason, /Gemini key/);
+  const only = helperView('reads-cars', { on: true, pc: { state: 'unavailable' } });
+  assert.deepEqual([only.word, only.action.label], ['Online only', 'Add helper']);
+  assert.equal(helperView('reads-cars', { on: true, pc: { state: 'downloading', pct: null } }).word, 'Downloading');
+  assert.equal(helperView('reads-cars', { on: true, pc: { state: 'failed', error: '' } }).tone, 'warn');
+});
+
+test('helper view: spots moments follows the engine order and never looks broken', () => {
+  const ready = [{ service: 'OpenCode', ready: true }];
+  assert.equal(helperView('moments', { on: true, pcJudge: true, online: ready }).reason, 'Judged on this PC, with OpenCode as backup.');
+  assert.equal(helperView('moments', { on: true, pcJudge: true }).reason, 'Judged on this PC.');
+  assert.equal(helperView('moments', { on: true, online: ready }).reason, 'Judged by OpenCode.');
+  // No moments helper anywhere: the car reader stands in (moments_vlm_fallback), green.
+  const fallback = helperView('moments', { on: true, carReader: true, unreleased: true });
+  assert.deepEqual([fallback.word, fallback.tone, fallback.action], ['Uses car reader', 'ok', null]);
+  assert.match(fallback.reason, /not out yet/);
+  const withKey = helperView('moments', { on: true, carReader: true, online: [{ service: 'OpenCode', ready: false }] });
+  assert.match(withKey.reason, /Add your OpenCode key/);
+  const key = helperView('moments', { on: true, online: [{ service: 'OpenCode', ready: false }] });
+  assert.deepEqual([key.word, key.action.label], ['Needs a key', 'Add key']);
+  const none = helperView('moments', { on: true, unreleased: false });
+  assert.deepEqual([none.word, none.tone, none.action], ['Skipped for now', 'quiet', null]);
+  assert.doesNotMatch(none.reason, /not out yet/);
+});
+
+test('helper view: row text stays plain (no install, model or engine words, no em dash or !)', () => {
+  const cases = [
+    ['faces', { on: false }], ['faces', { on: true, ready: true }], ['plates', { on: true, install: { size: '9 MB' } }],
+    ['plates', { on: true, install: { running: true } }], ['plates', { on: true, install: { failed: 'x' } }],
+    ...['ready', 'off', 'missing', 'unavailable', 'downloading', 'failed'].map((state) => ['reads-cars', { on: true, pc: { state } }]),
+    ['reads-cars', { on: true, pc: { state: 'missing' }, online: [{ service: 'OpenCode', ready: false }] }],
+    ['moments', { on: true, pcJudge: true }], ['moments', { on: true, carReader: true }], ['moments', { on: true }],
+    ['moments', { on: true, online: [{ service: 'OpenCode', ready: false }] }],
+  ];
+  for (const [id, facts] of cases) {
+    const v = helperView(id, facts);
+    assert.doesNotMatch(rowText(v), BANNED, `${id} ${JSON.stringify(facts)}`);
+    for (const part of [v.word, v.action?.label].filter(Boolean)) assert.ok(part.split(/\s+/).length <= 3, `${id}: "${part}" is 1 to 3 words`);
+    assert.doesNotMatch(v.reason, /\u2014|!/);
+    assert.ok(v.reason.length > 0);
+    assert.ok(v.word || v.action, 'a row always says something');
+  }
+});
+
+test('helper facts: online services, the local seat and brief reasons', () => {
+  const settings = {
+    moments_services: [
+      { provider: 'in_process', model: 'in_process', enabled: true },
+      { provider: 'opencode', model: 'jev-1.13', api_key: '', enabled: true },
+    ],
+  };
+  assert.equal(localJudgeEnabled(settings), true);
+  assert.equal(localJudgeEnabled({ moments_services: [{ provider: 'in_process', enabled: false }] }), false);
+  assert.deepEqual(decisionServices(settings), [{ service: 'OpenCode', ready: false }]);
+  assert.deepEqual(visionServices([
+    { type: 'opencode', enabled: true, visionSel: 'glm-5.3-flash', apiKey: 'k' },
+    { type: 'gemini', enabled: false, visionSel: 'gemini-4-hydrogen', apiKey: 'k' },
+    { type: 'openai', enabled: true, visionSel: 'none', apiKey: 'k' },
+  ]), [{ service: 'OpenCode', ready: true }]);
+  assert.equal(briefReason(''), 'The download stopped. Try again.');
+  assert.equal(briefReason('Not enough disk space for the model: it needs 5.8 GB free, but only 66 MB is left. Free some space and try again.'),
+    'Not enough disk space for the model: it needs 5.8 GB free...');
+  const failed = helperView('reads-cars', { on: true, pc: { state: 'failed', error: 'x: Disk full. Free some space.' } });
+  assert.deepEqual([failed.reason, failed.hover], ['Disk full.', 'x: Disk full. Free some space.']);
+  assert.ok(briefReason('a'.repeat(100)).endsWith('...'));
+  assert.ok(briefReason('a'.repeat(100)).length <= 60);
+  assert.ok(briefReason('word '.repeat(30)).length <= 63);
 });
 
 test('wiring: add / patch / remove service rows, one card per service', () => {
@@ -158,7 +257,7 @@ test('moments status: a cloud service active shows that service and model, not "
   assert.equal(ms.label, 'jev-1.13 via OpenCode');
   assert.equal(ms.status, 'Ready');
   assert.equal(ms.ready, true);
-  assert.doesNotMatch(`${ms.label} ${ms.status}`, /not installed|off/i);
+  assert.doesNotMatch(`${ms.label} ${ms.status}`, /not installed|not downloaded|off/i);
   // The picked decision model is read from the OpenCode service, not the local in-process seat.
   assert.doesNotMatch(ms.label, /in_process/i);
 });
@@ -172,7 +271,7 @@ test('moments status: local-only shows the local install state', () => {
   const missing = momentsStatus(local, false);
   assert.equal(missing.path, 'local');
   assert.equal(missing.label, 'On this PC');
-  assert.equal(missing.status, 'Not installed');
+  assert.equal(missing.status, 'Not downloaded');
   assert.equal(missing.ready, false);
   const installed = momentsStatus(local, true);
   assert.equal(installed.path, 'local');

@@ -292,7 +292,7 @@ export const SECTIONS = [
   },
   {
     id: 'ai-models', tab: 'identification', title: 'Photo helpers',
-    hint: 'What Conrod finds, checks and reads. Everything runs on this PC unless a row says Cloud.',
+    hint: 'What Conrod finds, checks and reads in your photos.',
      keys: [
       'include_cars', 'include_bikes', 'include_trucks',
       'read_plates', 'read_numbers', 'read_text', 'include_people',
