@@ -1,0 +1,55 @@
+/* What the Review sidebar offers to filter by, and the counts behind each choice. Pure, so node --test can pin it. */
+
+/** The photo views, in the order the Show section lists them. `needsLook` is only offered where there are cars to read. */
+export const SHOW_VIEWS = [
+  { id: 'all', label: 'All photos' },
+  { id: 'keepers', label: 'Keepers' },
+  { id: 'undecided', label: 'Undecided' },
+  { id: 'rejected', label: 'Rejected' },
+  { id: 'top3', label: 'Top 3 per burst' },
+  { id: 'review', label: 'Needs review' },
+];
+const NEEDS_LOOK = { id: 'needsLook', label: 'Needs a look' };
+
+export function showOptions({ vehicleBrowse = false, current = 'all' } = {}) {
+  return vehicleBrowse || current === 'needsLook' ? [...SHOW_VIEWS, NEEDS_LOOK] : SHOW_VIEWS;
+}
+
+/** Star chips: Any, 1+, 2+, 3+, 4+, and exactly 5. */
+export const STAR_STEPS = [0, 1, 2, 3, 4, 5];
+export const starLabel = (n) => (n === 0 ? 'Any' : n === 5 ? '5' : `${n}+`);
+
+/** The five Lightroom colour labels, Conrod's keeper blue first. */
+export const LABELS = ['blue', 'red', 'yellow', 'green', 'purple'];
+export const labelName = (id) => id.charAt(0).toUpperCase() + id.slice(1);
+
+/** The colour a frame carries: the label read back from Lightroom, else the keeper colour Conrod writes for a keeper. */
+export function frameLabel(frame, { keeper = false, pickLabel = null } = {}) {
+  const read = typeof frame?.catalog_label === 'string' ? frame.catalog_label.trim().toLowerCase() : '';
+  if (LABELS.includes(read)) return read;
+  const pick = typeof pickLabel === 'string' ? pickLabel.trim().toLowerCase() : '';
+  return keeper && LABELS.includes(pick) ? pick : null;
+}
+
+/** How many frames carry each colour. Only what the data says: a colour nobody set counts 0. */
+export function labelCounts(frames, keepers, pickLabel) {
+  const counts = Object.fromEntries(LABELS.map((l) => [l, 0]));
+  for (const f of frames) {
+    const label = frameLabel(f, { keeper: keepers?.has?.(f.id) ?? false, pickLabel });
+    if (label) counts[label] += 1;
+  }
+  return counts;
+}
+
+/** One count per option, from a function that counts the frames an option would show. */
+export const countOptions = (options, countFor) => Object.fromEntries(options.map((o) => [o, countFor(o)]));
+
+/** The word for a facet value in its list. */
+export function facetText(kind, value) {
+  if (kind === 'number') return `#${value}`;
+  if (kind === 'subject' || kind === 'moment') {
+    const text = String(value).replace(/_/g, ' ');
+    return text.charAt(0).toUpperCase() + text.slice(1);
+  }
+  return String(value);
+}

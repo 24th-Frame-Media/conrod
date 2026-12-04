@@ -13,6 +13,8 @@ export type Job = {
 export type Frame = {
   id: number; path: string; status: string; thumb_path: string | null; preview_path: string | null;
   width: number; height: number; rating: number | null; manual_stars: number | null; rejected: number; picked: number;
+  /** The colour label read back from Lightroom Classic (`images.catalog_label`), when an import has run. */
+  catalog_label?: string | null;
   burst_key: number | null; dupe_key?: number | null; burst_pick?: number | null; error: string | null;
   /** Keep-together set (bracket / focus / interval): one stack, never culled alone. */
   set_id?: number | null;

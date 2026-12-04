@@ -1,0 +1,11 @@
+export type ShowOption = { id: string; label: string };
+export const SHOW_VIEWS: readonly ShowOption[];
+export function showOptions(opts?: { vehicleBrowse?: boolean; current?: string }): readonly ShowOption[];
+export const STAR_STEPS: readonly number[];
+export function starLabel(n: number): string;
+export const LABELS: readonly string[];
+export function labelName(id: string): string;
+export function frameLabel(frame: { catalog_label?: string | null } | null | undefined, opts?: { keeper?: boolean; pickLabel?: string | null }): string | null;
+export function labelCounts(frames: readonly { id: number; catalog_label?: string | null }[], keepers: ReadonlySet<number> | undefined, pickLabel: string | null | undefined): Record<string, number>;
+export function countOptions<T extends string | number>(options: readonly T[], countFor: (option: T) => number): Record<T, number>;
+export function facetText(kind: string, value: string): string;

@@ -1,6 +1,7 @@
 import { burstTopRanks, filename, filterFrames, flawWords, focusSharp, frameFlaw, frameStars, frameExcluded, subjectExcluded } from '../review.mjs';
 import { decisionOf, groupKeyOf, keeperIds } from './stacks.mjs';
 import { tasteOrder } from './taste.mjs';
+import { frameLabel } from './sideFilters.mjs';
 import { sureTags } from './moments.mjs';
 import type { AttributeKey, Attributes, Detection, Facet, Frame, Review, Sort, View } from './types';
 
@@ -28,8 +29,8 @@ export type FrameFacts = {
   reviewed: boolean;
 };
 export type FacetItem = { value: string; count: number; who: string; thumb?: string | null };
-export type Filters = { search: string; minStars: number; view: View; sort: Sort; facet: Facet | null };
-export const defaultFilters: Filters = { search: '', minStars: 0, view: 'all', sort: 'frame', facet: null };
+export type Filters = { search: string; minStars: number; view: View; sort: Sort; facet: Facet | null; /** A Lightroom colour label (`blue`, `red`...) the photos must carry. */ label: string | null };
+export const defaultFilters: Filters = { search: '', minStars: 0, view: 'all', sort: 'frame', facet: null, label: null };
 
 export function parseAttributes(d: Detection): Attributes {
   let attrs: Attributes = {};
@@ -249,13 +250,14 @@ function facetValues(x: FrameFacts | undefined, kind: Facet['kind']): string[] |
  * Keepers are worked out on the whole album first (a filter must not change which frame is a burst's keeper).
  * Rejected frames keep their place, so marking never reshuffles the list under the selection.
  */
-export function visibleFrames(frames: Frame[], facts: Map<number, FrameFacts>, f: Filters, keepers: Set<number> = keeperIds(frames, facts)): Frame[] {
+export function visibleFrames(frames: Frame[], facts: Map<number, FrameFacts>, f: Filters, keepers: Set<number> = keeperIds(frames, facts), pickLabel: string | null = null): Frame[] {
   const needle = f.search.trim().toLowerCase();
   const top3 = f.view === 'top3' ? burstRankMap(frames, keepers) : null;
   const keep = (frame: Frame) => {
     const x = facts.get(frame.id);
     if (needle && !x?.text.includes(needle)) return false;
     if (f.facet && !facetValues(x, f.facet.kind)?.includes(f.facet.value)) return false;
+    if (f.label && frameLabel(frame, { keeper: keepers.has(frame.id), pickLabel }) !== f.label) return false;
     if (f.view === 'rejected') return decisionOf(frame, x) === 'rejected';
     if (f.view === 'undecided') return decisionOf(frame, x) === 'undecided';
     if (f.view === 'keepers') return keepers.has(frame.id);

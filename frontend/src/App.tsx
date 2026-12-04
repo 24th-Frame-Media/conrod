@@ -83,6 +83,9 @@ export function App() {
 
   const rv = useReview(jobId, run);
   const eng = useEngine(jobId, rv.refresh, run);
+  const pickLabel = typeof eng.settings.pick_label === 'string' ? eng.settings.pick_label : null;
+  const { setPickLabel } = rv;
+  useEffect(() => { setPickLabel(pickLabel); }, [pickLabel, setPickLabel]);
   // Who actually serves the moments job, in plain words (a cloud service, else the local path).
   const decisionService = decisionServiceLabel(eng.settings);
   const startup = useStartup();
@@ -471,7 +474,7 @@ export function App() {
         )}
         {view === 'Review' && (
           <ReviewScreen rv={rv} jobs={eng.jobs} jobId={jobId} scanning={status.activeJob === jobId && jobId !== null} status={status} settings={eng.settings}
-            showBoxes={showBoxes} onToggleBoxes={() => setShowBoxes((v) => !v)} verbs={reviewVerbs} onViewChange={setReviewView}
+            showBoxes={showBoxes} onToggleBoxes={() => setShowBoxes((v) => !v)} verbs={reviewVerbs} onViewChange={(v) => { setReviewView(v); setViewer(v === 'loupe'); }}
             onJobsChanged={eng.refreshJobs} cell={burstCell} onCell={setBurstCell} onCull={() => jobId != null && void startScan({ jobId })} onIdentify={(scope, onlyNew) => jobId != null && identify(jobId, scope, onlyNew)} onOpenViewer={() => setViewer(true)}
               onLibrary={() => setPage('Library')} onWatchIdentify={() => jobId != null && setPage('Identify')} onWatchScan={() => setPage('Scan')}
               openShootSettings={shootSettingsNonce}

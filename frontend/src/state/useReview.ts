@@ -83,7 +83,9 @@ export function useReview(jobId: number | null, run: Runner) {
   const facets = useMemo(() => buildFacets(review.frames, facts), [review.frames, facts]);
   /** Every burst's keeper: manual picks if any, else the engine's pick. Always over the whole album. */
   const keepers = useMemo(() => keeperIds(review.frames, facts), [review.frames, facts]);
-  const frames = useMemo(() => visibleFrames(review.frames, facts, filters, keepers), [review.frames, facts, filters, keepers]);
+  /** The colour Conrod writes on keepers (a setting), so the colour-label filter can count them. App sets it. */
+  const [pickLabel, setPickLabel] = useState<string | null>(null);
+  const frames = useMemo(() => visibleFrames(review.frames, facts, filters, keepers, pickLabel), [review.frames, facts, filters, keepers, pickLabel]);
   const frame: Frame | null = useMemo(() => review.frames.find((f) => f.id === selected) ?? null, [review.frames, selected]);
   const patchFilters = useCallback((patch: Partial<Filters>) => setFilters((f) => ({ ...f, ...patch })), []);
 
@@ -157,6 +159,6 @@ export function useReview(jobId: number | null, run: Runner) {
     return step.entry.id;
   }, [applyMany]);
 
-  return { review, refresh, loading, selected, setSelected, filters, patchFilters, grouping, setGrouping, expanded, setExpanded, facts, facets, keepers, frames, frame, step, mark, markMany, undo, redo };
+  return { review, refresh, loading, pickLabel, setPickLabel, selected, setSelected, filters, patchFilters, grouping, setGrouping, expanded, setExpanded, facts, facets, keepers, frames, frame, step, mark, markMany, undo, redo };
 }
 export type ReviewModel = ReturnType<typeof useReview>;

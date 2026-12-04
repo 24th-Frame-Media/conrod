@@ -1,10 +1,12 @@
 import { useMemo, useEffect, useState, useRef, type MutableRefObject } from 'react';
 import { Confirm, Empty, Icon, Modal } from '../components/basics';
 import { Facets } from '../components/Facets';
+import { ReviewSidebar } from '../components/ReviewSidebar';
+import { LABELS, STAR_STEPS, countOptions, labelCounts as labelCountsOf, showOptions } from '../lib/sideFilters.mjs';
 import { Inspector } from '../components/Inspector';
 import { PhotoGrid } from '../components/PhotoGrid';
 import { StackGrid, type StackView } from '../components/StackGrid';
-import { burstRankMap, decisionOf, defaultFilters, filename, vehicleGroups, type FrameFacts } from '../lib/review';
+import { burstRankMap, decisionOf, defaultFilters, filename, vehicleGroups, visibleFrames, type FrameFacts } from '../lib/review';
 import { buildStacks, groupKeyOf, isSingleton, makeStack, nextUndecided, singletonIds, softBursts as softBurstMapOf, stepFlat, stepInStack as stepWithinStack, stepRow, stepStack, suggestionSizes, type Stack } from '../lib/stacks.mjs';
 import { edgeFrameId, stepInStack } from '../lib/navigation.mjs';
 import { reviewedStacks, stackDecision } from '../lib/decisions.mjs';
@@ -254,6 +256,12 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
   const albumBursts = useMemo(() => buildStacks(review.frames.filter((f) => f.status === 'done'), { facts, keepers, all: review.frames }), [review.frames, facts, keepers]);
   const progress = useMemo(() => reviewedStacks(albumBursts, (f) => decisionOf(f, facts.get(f.id)) === 'undecided'), [albumBursts, facts]);
   const acceptSuggestion = (id: number) => { void rv.mark({ picked: true }, id); };
+  const counts = useMemo(() => ({
+    show: countOptions(showOptions({ vehicleBrowse, current: filters.view }).map((o) => o.id), (view) => visibleFrames(review.frames, facts, { ...filters, view: view as typeof filters.view }, keepers, rv.pickLabel).length),
+    stars: countOptions(STAR_STEPS, (minStars) => visibleFrames(review.frames, facts, { ...filters, minStars }, keepers, rv.pickLabel).length),
+    // Colour counts follow the other filters, but not the colour filter itself, so every chip shows what choosing it would give.
+    labels: labelCountsOf(visibleFrames(review.frames, facts, { ...filters, label: null }, keepers, rv.pickLabel), keepers, rv.pickLabel),
+  }), [review.frames, facts, filters, keepers, rv.pickLabel, vehicleBrowse]);
   const burstStacks = useMemo(() => {
     const stacks = buildStacks(frames.filter((f) => f.status === 'done'), { facts, keepers, all: review.frames }).map((s) => describe(s, facts, ranks));
     // "Taste": highest inside each burst first, bursts by the taste of their lead.
@@ -477,7 +485,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
       </div>
     );
   }
-  const filtered = filters.search !== '' || filters.facet !== null || filters.view !== 'all' || filters.minStars > 0;
+  const filtered = filters.search !== '' || filters.facet !== null || filters.view !== 'all' || filters.minStars > 0 || filters.label !== null;
   const emptyState = (
     <Empty icon="images" title={review.frames.length ? 'Nothing matches these filters' : rv.loading ? 'Loading this album…' : scanning ? 'Waiting for the first frames…' : 'No photographs to show yet'}>
       {filtered && <button className="ghost" onClick={() => patchFilters({ ...defaultFilters })}>Clear filters</button>}
@@ -881,9 +889,6 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
         <div className="spacer" />
         <input id="search" type="search" aria-label="Search photos" placeholder="Search" spellCheck={false}
           value={filters.search} onChange={(e) => patchFilters({ search: e.target.value })} />
-        <select aria-label="Photo filter" value={filters.view} onChange={(e) => patchFilters({ view: e.target.value as typeof filters.view })}>
-          <option value="all">All photos</option><option value="keepers">Keepers</option><option value="undecided">Undecided</option><option value="rejected">Rejected</option><option value="top3">Top 3 per burst</option><option value="review">Needs review</option>{(vehicleBrowse || filters.view === 'needsLook') && <option value="needsLook">Needs a look</option>}
-        </select>
         <select className="bar-wide" aria-label="Group" value={groupingNow} onChange={(e) => rv.setGrouping(e.target.value as typeof grouping)}>
           {groupChoices.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
         </select>
@@ -1083,8 +1088,10 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
         </section>
       )}
       {identifyTask && <IdentificationBanner task={identifyTask} settings={albumSettings} title={identifyBannerTitle(policy)} onSkip={onSkipIdentify} />}
+      <ReviewSidebar view={view} onView={(v) => { verbs.current.setView(v); if (v === 'loupe') onOpenViewer(); }} filters={filters} patch={patchFilters}
+        show={showOptions({ vehicleBrowse, current: filters.view })} showCounts={counts.show} starCounts={counts.stars} labelCounts={counts.labels}
+        facets={<Facets preset={currentProfile} overrides={{ ...userDefaults, ...albumOverrides }} facets={rv.facets} facet={filters.facet} onPick={(facet) => patchFilters({ facet })} />} />
       <div className="review-main">
-        <Facets preset={currentProfile} overrides={{ ...userDefaults, ...albumOverrides }} facets={rv.facets} facet={filters.facet} onPick={(facet) => patchFilters({ facet })} />
         {stacked
           ? <StackGrid stacks={shown} selectedKey={selectedKey} selectedId={selected} expandedKey={expandedKey} keeperIds={keepers} facts={facts} suggestions={suggestions} softBursts={softBursts}
               culled={(f) => Boolean(facts.get(f.id)?.cull)} onToggle={toggleStack} onSelect={rv.setSelected} onOpen={openViewer} onPick={acceptSuggestion}
