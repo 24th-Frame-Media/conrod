@@ -5,11 +5,11 @@ import { IDENTIFY_STEP_NAMES, STEP_NAMES, heroSentence, leftWords, photoSteps, s
 test('every scan stage has the glossary photographer name, whatever the mode says', () => {
   const expected = {
     read: 'Reading photos', detect: 'Finding subjects', sharpness: 'Checking sharpness', faces: 'Finding faces',
-    'identify:ocr': 'Reading numbers', 'identify:decision': 'Spotting moments', 'identify:vision': 'Naming cars',
+    'identify:ocr': 'Reading numbers', 'identify:decision': 'Spotting moments', 'identify:vision': 'Naming subjects',
     group: 'Grouping bursts', pick: 'Picking keepers',
   };
   for (const [id, name] of Object.entries(expected)) assert.equal(stepName(id), name);
-  assert.equal(stepName('vision', 'identify'), 'Naming cars');
+  assert.equal(stepName('vision', 'identify'), 'Naming subjects');
   assert.equal(stepName('load', 'identify'), 'Opening photos');
   assert.equal(stepName('read', 'identify'), 'Reading numbers', 'the identify row reads numbers, not photos');
   assert.equal(stepName('read'), 'Reading photos', 'the import row opens photos');
@@ -42,7 +42,7 @@ test('the header sentence is "step · done of total · time left", with only the
     heroSentence({ step: 'Checking sharpness', done: 40, total: 100, left: 'about 2 min left' }),
     'Checking sharpness · 40 of 100 · about 2 min left',
   );
-  assert.equal(heroSentence({ step: 'Naming cars', done: 0, total: 12 }), 'Naming cars · 0 of 12');
+  assert.equal(heroSentence({ step: 'Naming subjects', done: 0, total: 12 }), 'Naming subjects · 0 of 12');
   assert.equal(heroSentence({ step: 'Getting ready' }), 'Getting ready', 'no count before the first item');
   assert.equal(heroSentence({ step: 'Grouping bursts', done: 2000, total: 3061 }), 'Grouping bursts · 2,000 of 3,061');
   assert.equal(heroSentence({}), '');

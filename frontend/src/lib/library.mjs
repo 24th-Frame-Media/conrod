@@ -174,7 +174,7 @@ export function cardView(job, opts = {}) {
 const ERROR_COPY = {
   folder_unreachable: (label) => `${label} is not reachable. Is its drive connected? Then press Resume scan. Nothing already measured is lost.`,
   disk_full: () => `The drive with Conrod's saved previews is full. Clear them in Settings, System, then press Resume. Nothing already measured is lost.`,
-  exiftool_missing: () => `ExifTool was not found, so focus points cannot be read. Cull will use the sharpest car instead.`,
+  exiftool_missing: () => `ExifTool was not found, so focus points cannot be read. Cull will use the sharpest subject instead.`,
   no_gpu: () => `No graphics card found. Conrod finds subjects on the processor instead, more slowly.`,
 };
 export function errorBanner(label, kind = 'folder_unreachable') {

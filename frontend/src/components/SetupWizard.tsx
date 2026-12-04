@@ -283,7 +283,7 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
                           <b>{visionInstalled ? 'Use the photo helper' : `Download the photo helper (${sizeWords(visionBytes)})`}</b>
                           <small>
                             {visionInstalled
-                              ? 'Already on this computer. It reads cars, bikes, trucks and buses: make, model, plate, race number, colour and caption.'
+                              ? 'Already on this computer. It reads the subject: make, model, plate, race number, colour and caption.'
                               : 'One download that picks up where it left off. It carries on after setup, and uses about 3.4 GB of graphics memory while it reads.'}
                           </small>
                         </span>

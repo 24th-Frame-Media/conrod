@@ -715,7 +715,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
         on,
         pcJudge: Boolean(decider?.on) && localJudgeEnabled(draft),
         online: decisionServices(draft),
-        // The engine's last resort (moments_vlm_fallback): the car reader judges, when it can read.
+        // The engine's last resort (moments_vlm_fallback): the photo reader judges, when it can read.
         carReader: draft.moments_vlm_fallback !== false && Boolean(readsCars && isHelperOn(readsCars)) && (pcVision || onlineVision),
         unreleased: decider?.available === false && !decider?.downloaded,
       };

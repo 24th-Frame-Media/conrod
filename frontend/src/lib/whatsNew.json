@@ -4,11 +4,11 @@
     "date": "2026-11-19",
     "highlights": "Sharpness measured on the subject itself, better pans and bursts, a top three for each burst, undo, a light theme and live reading.",
     "points": [
-      "Sharper picks: Conrod now judges sharpness on the car, not the background.",
+      "Sharper picks: Conrod now judges sharpness on the subject, not the background.",
       "Panned shots are kept, and bursts split where the action changes.",
       "See the best three frames of every burst, and filter to them.",
       "Undo your last keep, reject or star rating.",
-      "A light theme, and cars named live while Conrod works."
+      "A light theme, and subjects named live while Conrod works."
     ],
     "sections": [
       {
@@ -113,7 +113,7 @@
   {
     "version": "1.0.0-beta.7",
     "date": "2026-09-25",
-    "highlights": "Use several online helpers at once, compare car readers on your own photos, and cull shoots with people in them.",
+    "highlights": "Use several online helpers at once, compare readers on your own photos, and cull shoots with people in them.",
     "sections": [
       {
         "title": "New",
@@ -208,7 +208,7 @@
         "title": "New",
         "items": [
           "A native app with an installer and a portable zip: no Python to install, and it starts much faster.",
-          "Everything is rebuilt natively: reading RAW files, finding cars, rating sharpness, grouping bursts, reading plates and race numbers, and writing XMP files for Lightroom.",
+          "Everything is rebuilt natively: reading RAW files, finding subjects, rating sharpness, grouping bursts, reading plates and race numbers, and writing XMP files for Lightroom.",
           "Updates arrive through the app itself."
         ]
       }

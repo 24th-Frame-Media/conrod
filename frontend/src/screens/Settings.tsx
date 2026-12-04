@@ -462,9 +462,9 @@ export function Settings({ settings, identifyVram = null, onSaved, run, toast, j
                   <SettingsSection key={section.id} section={section} draft={draft} saved={settings} onChange={setValue} />
                 ))}
 
-                {activeNav === 'car-names' && (
+                {activeNav === 'photo-reading' && (
                   <>
-                    {sectionsOf('car-names').map((section) => (
+                    {sectionsOf('photo-reading').map((section) => (
                       section.id === 'ai-models' ? (
                         <AiSettingsCard
                           key={section.id}

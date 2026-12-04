@@ -131,11 +131,11 @@ test('helper view: a missing bundled model is a Download offer with its size, no
   assert.deepEqual(failed.action, { kind: 'retry', label: 'Try again' });
 });
 
-test('helper view: reads cars says where it reads, and offers the one next step', () => {
+test('helper view: reads subjects says where it reads, and offers the one next step', () => {
   const online = [{ service: 'OpenCode', ready: true }];
-  assert.equal(helperView('reads-cars', { on: true, pc: { state: 'ready' }, online }).reason, 'Reads cars on this PC and through OpenCode.');
-  assert.equal(helperView('reads-cars', { on: true, pc: { state: 'missing' }, online }).reason, 'Reads cars through OpenCode.');
-  assert.equal(helperView('reads-cars', { on: true, pc: { state: 'ready' } }).reason, 'Reads cars on this PC.');
+  assert.equal(helperView('reads-cars', { on: true, pc: { state: 'ready' }, online }).reason, 'Reads subjects on this PC and through OpenCode.');
+  assert.equal(helperView('reads-cars', { on: true, pc: { state: 'missing' }, online }).reason, 'Reads subjects through OpenCode.');
+  assert.equal(helperView('reads-cars', { on: true, pc: { state: 'ready' } }).reason, 'Reads subjects on this PC.');
   const dl = helperView('reads-cars', { on: true, pc: { state: 'missing', size: '2.6 GB' } });
   assert.deepEqual(dl.action, { kind: 'download', label: 'Download 2.6 GB' });
   const off = helperView('reads-cars', { on: true, pc: { state: 'off' } });
@@ -154,9 +154,9 @@ test('helper view: spots moments follows the engine order and never looks broken
   assert.equal(helperView('moments', { on: true, pcJudge: true, online: ready }).reason, 'Judged on this PC, with OpenCode as backup.');
   assert.equal(helperView('moments', { on: true, pcJudge: true }).reason, 'Judged on this PC.');
   assert.equal(helperView('moments', { on: true, online: ready }).reason, 'Judged by OpenCode.');
-  // No moments helper anywhere: the car reader stands in (moments_vlm_fallback), green.
+  // No moments helper anywhere: the photo reader stands in (moments_vlm_fallback), green.
   const fallback = helperView('moments', { on: true, carReader: true, unreleased: true });
-  assert.deepEqual([fallback.word, fallback.tone, fallback.action], ['Uses car reader', 'ok', null]);
+  assert.deepEqual([fallback.word, fallback.tone, fallback.action], ['Uses photo reader', 'ok', null]);
   assert.match(fallback.reason, /not out yet/);
   const withKey = helperView('moments', { on: true, carReader: true, online: [{ service: 'OpenCode', ready: false }] });
   assert.match(withKey.reason, /Add your OpenCode key/);
@@ -491,9 +491,9 @@ test('which choice is active: pc / online / both / none, with one plain line', (
   assert.equal(choiceState({ pc: true, online: true }), 'both');
   assert.equal(choiceState({}), 'none');
   assert.deepEqual(['pc', 'online', 'both', 'none'].map(choiceLine), [
-    'Cars are named on this PC.',
-    'Cars are named by your online helper.',
-    'Cars are named on this PC and by your online helper.',
+    'Photos are read on this PC.',
+    'Photos are read by your online helper.',
+    'Photos are read on this PC and by your online helper.',
     'Nothing is set up yet. Pick one of the two below.',
   ]);
   for (const state of ['pc', 'online', 'both', 'none']) {

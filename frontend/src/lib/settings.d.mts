@@ -56,7 +56,7 @@ export function albumOverrideCounts(
   settings: Record<string, unknown> | null | undefined,
 ): AlbumOverrideCount[];
 
-export type SettingsNavId = 'culling' | 'new-imports' | 'car-names' | 'files' | 'lightroom' | 'maintenance' | 'about' | 'advanced';
+export type SettingsNavId = 'culling' | 'new-imports' | 'photo-reading' | 'files' | 'lightroom' | 'maintenance' | 'about' | 'advanced';
 export type SettingsNav = { id: SettingsNavId; label: string; hint: string; aliases: readonly string[] };
 export const NAV: readonly SettingsNav[];
 export function resolveNav(id: string | null | undefined): SettingsNav;

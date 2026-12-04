@@ -30,17 +30,17 @@ test('health badge says Setup needed for a missing required model, not for optio
   assert.equal(optionalOnly.tone, 'ok');
 });
 
-test('a configured vision service that is off is amber Ready · cars not read', () => {
+test('a configured vision service that is off is amber Ready · photos not read', () => {
   const status = healthStatus({ models: [models[0], models[3]] });
-  assert.equal(status.label, 'Ready · cars not read');
+  assert.equal(status.label, 'Ready · photos not read');
   assert.equal(status.tone, 'warn');
-  assert.match(status.detail, /Car reading is not working/);
+  assert.match(status.detail, /Photo reading is not working/);
   assert.equal(modelWord(models[3]), 'Unavailable');
 });
 
 test('vision disabled in Settings is the same amber state, worded as not read', () => {
   const status = healthStatus({ models: [models[0], { name: 'Vision model', file: 'vlm', ready: true, detail: 'Disabled in settings' }] });
-  assert.equal(status.label, 'Ready · cars not read');
+  assert.equal(status.label, 'Ready · photos not read');
   assert.equal(modelWord({ name: 'Vision model', file: 'vlm', ready: true, detail: 'Disabled in settings' }), 'Off in Settings');
 });
 

@@ -24,7 +24,7 @@ export function visibleTabs() {
 export const NAV = [
   { id: 'culling', label: 'Culling', hint: 'What counts as a keeper', aliases: ['culling'] },
   { id: 'new-imports', label: 'New imports', hint: 'What a new album starts with', aliases: [] },
-  { id: 'car-names', label: 'Car names', hint: 'Plates, numbers and photo reading', aliases: ['identification'] },
+  { id: 'photo-reading', label: 'Photo reading', hint: 'Plates, race numbers, names and what the photo shows', aliases: ['car-names', 'identification'] },
   { id: 'files', label: 'Files and metadata', hint: 'What is written next to your files', aliases: ['metadata'] },
   { id: 'lightroom', label: 'Lightroom', hint: 'Stars, picks and labels in your files', aliases: ['lightroom'] },
   { id: 'maintenance', label: 'Maintenance', hint: 'Downloads, saved previews and library data', aliases: ['system'] },
@@ -147,7 +147,7 @@ export const FIELDS = {
   // ── identification ──
   moments_backend: {
     label: 'Judge moments with', kind: 'segmented',
-    hint: 'The car reader names what it sees but cannot say how sure it is, so its moments are marked unverified. A moments helper gives real odds, on this PC or online, as set under Advanced.',
+    hint: 'The vision model names what it sees but cannot say how sure it is, so its moments are marked unverified. A moments helper gives real odds, on this PC or online, as set under Advanced.',
     options: [{ id: 'vlm', name: 'Vision model' }, { id: 'decider', name: 'Decision model' }],
   },
   moments_threshold: {
@@ -173,7 +173,7 @@ export const FIELDS = {
   },
   read_numbers: {
     label: 'Read race numbers', kind: 'toggle', album: true,
-    hint: 'Competition numbers on cars and bikes.',
+    hint: 'Competition numbers wherever they appear.',
   },
   read_text: {
     label: 'Read other text', kind: 'toggle',
@@ -181,7 +181,7 @@ export const FIELDS = {
   },
   read_action: {
     label: 'Read action', kind: 'toggle', album: true,
-    hint: 'Dust, tyre smoke, airborne, flames and contact, read by the car reader.',
+    hint: 'Dust, tyre smoke, airborne, flames and contact, read by the vision model.',
   },
   use_known_vehicles: {
     label: 'Use known vehicles', kind: 'toggle',
@@ -206,16 +206,16 @@ export const FIELDS = {
     options: [{ id: 'least_busy', name: 'Least busy' }, { id: 'round_robin', name: 'Round robin' }, { id: 'random', name: 'Random' }],
   },
   moments_vlm_fallback: {
-    label: 'Use the car reader if no moment service answers', kind: 'toggle',
-    hint: 'When every moment service fails, let the car reader judge the frame. Its readings stay unverified.',
+    label: 'Use the vision model if no moment service answers', kind: 'toggle',
+    hint: 'When every moment service fails, let the vision model judge the frame. Its readings stay unverified.',
   },
   use_vlm: {
-    label: 'Read cars', kind: 'toggle',
-    hint: 'Ask a vision model for make, model, colour and team.',
+    label: 'Read subjects', kind: 'toggle',
+    hint: 'Ask a vision model what the subject is: make or name, colour and team.',
   },
   vlm_reasoning: {
     label: 'Thinking', kind: 'toggle',
-    hint: 'Some models think step by step before answering. Off keeps car reading fast and cheap. Not all services support this.',
+    hint: 'Some models think step by step before answering. Off keeps photo reading fast and cheap. Not all services support this.',
   },
   use_decider: {
     label: 'Use the decision model', kind: 'toggle',
@@ -358,7 +358,7 @@ export const SECTIONS = [
   },
   {
     id: 'identify-workflow', tab: 'workflow', title: 'Reading order',
-    hint: 'Choose the order numbers, moments and cars are read in, or read them all at once.',
+    hint: 'Choose the order numbers, moments and subjects are read in, or read them all at once.',
     keys: ['identify_parallel', 'identify_order'],
   },
   {

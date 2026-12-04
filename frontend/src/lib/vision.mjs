@@ -44,9 +44,9 @@ export function visionNodeSub(reason) {
 }
 
 const WHY = {
-  album: 'You turned vision off for this album, so Conrod reads plates and numbers only. Make, colour and team stay blank.',
-  settings: 'Vision is switched off in Settings, so Conrod reads plates and numbers only. Make, colour and team stay blank.',
-  no_service: 'No vision service is switched on in Settings, so Conrod reads plates and numbers only. Make, colour and team stay blank.',
+  album: 'You turned vision off for this album, so Conrod reads plates and numbers only. Details, colour and team stay blank.',
+  settings: 'Vision is switched off in Settings, so Conrod reads plates and numbers only. Details, colour and team stay blank.',
+  no_service: 'No vision service is switched on in Settings, so Conrod reads plates and numbers only. Details, colour and team stay blank.',
   lanes: 'This type of shoot has nothing to ask the vision model.',
 };
 

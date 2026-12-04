@@ -17,8 +17,8 @@ export const HELPERS = [
   { id: 'sharpness', title: 'Checks sharpness', desc: 'Flags soft photos and helps choose the sharpest frame in a burst.', keys: ['use_quality_score'] },
   { id: 'faces', title: 'Finds faces', desc: "Checks faces and closed eyes, so a blink can lower a portrait's rating.", keys: ['include_people'] },
   { id: 'plates', title: 'Reads plates', desc: 'Finds number plates and reads their letters and numbers.', keys: ['read_plates'] },
-  { id: 'race-numbers', title: 'Reads race numbers', desc: 'Reads numbers on cars, bikes and race suits; can also read signs and sponsor boards.', keys: ['read_numbers', 'read_text'] },
-  { id: 'reads-cars', title: 'Reads cars', desc: "Tells you the car's make, name, colour and team, and confirms its race number.", capability: 'vision' },
+  { id: 'race-numbers', title: 'Reads race numbers', desc: 'Reads competition numbers, and can also read signs and sponsor boards.', keys: ['read_numbers', 'read_text'] },
+  { id: 'reads-cars', title: 'Reads subjects', desc: "Tells you what the subject is: its make or name, colour and team, and confirms its number.", capability: 'vision' },
   { id: 'moments', title: 'Spots moments', desc: 'Finds things like tyre smoke, a kiss or the peak of a jump, to help choose between sharp frames.', capability: 'decision' },
 ];
 
@@ -36,7 +36,7 @@ export const SIMPLE_CONTROLS = {
     { key: 'read_numbers', label: 'Read race numbers' },
     { key: 'read_text', label: 'Also read signs and sponsor boards' },
   ],
-  'reads-cars': [{ key: 'use_vlm', label: 'Read cars' }],
+  'reads-cars': [{ key: 'use_vlm', label: 'Read subjects' }],
   moments: [{ key: 'identify_decision', label: 'Judge moments' }],
 };
 
@@ -74,7 +74,7 @@ export const SERVICE_TYPES = {
   },
   ollama: {
     name: 'Local Ollama', tag: 'Your network', dot: 'amber', kind: 'host', decisions: false, thinking: true,
-    note: 'A host on your network. Its vision models join car reading and moments.',
+    note: 'A host on your network. Its vision models join photo reading and moments.',
     models: [
       { id: 'qwen3-vl:8b', role: 'vision', local: true, img: true, on: true },
       { id: 'qwen3-vl:4b', role: 'vision', local: true, img: true, on: true },
@@ -454,7 +454,7 @@ const joinNames = (names) => names.length <= 1 ? (names[0] || '')
  *  - 'reads-cars': `pc` = { state: ready|off|missing|unavailable|downloading|failed, size, pct, error },
  *    `online` = [{ service, ready }];
  *  - 'moments': `pcJudge` (the decision model on this PC will answer), `online` = [{ service, ready }],
- *    `carReader` (the engine falls back to the car reader, and it works), `unreleased`.
+ *    `carReader` (the engine falls back to the photo reader, and it works), `unreleased`.
  * Returns { word, tone, reason, hover, action: null | { kind, label }, note }; `note` shows the reason as
  * small text; `hover` is the reason in full (a failure's whole message).
  */
@@ -473,24 +473,24 @@ export function helperView(helperId, f = {}) {
     if (readyOnline.length) return view('Ready', 'ok', `Judged by ${joinNames(readyOnline)}.`, null, false);
     if (f.carReader) {
       const key = keyless ? ` Add your ${keyless.service} key under Advanced to use it instead.` : '';
-      return view('Uses car reader', 'ok', `The car reader judges moments for now.${later}${key}`);
+      return view('Uses photo reader', 'ok', `The photo reader judges moments for now.${later}${key}`);
     }
     if (keyless) return view('Needs a key', 'quiet', `Add your ${keyless.service} key under Advanced to judge moments.`, { kind: 'key', label: 'Add key' });
-    return view('Skipped for now', 'quiet', `Nothing can judge moments yet. Switch on Reads cars, or add an online helper.${later}`);
+    return view('Skipped for now', 'quiet', `Nothing can judge moments yet. Switch on Reads subjects, or add an online helper.${later}`);
   }
 
   if (helperId === VISION_HELPER) {
     const pc = f.pc || { state: 'missing' };
     const pcReady = pc.state === 'ready';
-    if (pcReady && readyOnline.length) return view('Ready', 'ok', `Reads cars on this PC and through ${joinNames(readyOnline)}.`, null, false);
-    if (pcReady) return view('Ready', 'ok', 'Reads cars on this PC.', null, false);
-    if (readyOnline.length) return view('Ready', 'ok', `Reads cars through ${joinNames(readyOnline)}.`, null, false);
+    if (pcReady && readyOnline.length) return view('Ready', 'ok', `Reads subjects on this PC and through ${joinNames(readyOnline)}.`, null, false);
+    if (pcReady) return view('Ready', 'ok', 'Reads subjects on this PC.', null, false);
+    if (readyOnline.length) return view('Ready', 'ok', `Reads subjects through ${joinNames(readyOnline)}.`, null, false);
     if (pc.state === 'downloading') return view(downloading(pc.pct), 'quiet', KEEP_OPEN);
     if (pc.state === 'failed') return failedView(pc.error);
-    if (keyless) return view('Needs a key', 'quiet', `Add your ${keyless.service} key under Advanced to read cars.`, { kind: 'key', label: 'Add key' });
-    if (pc.state === 'off') return view('', 'quiet', 'The car reader on this PC is switched off.', { kind: 'use-pc', label: 'Use this PC' });
-    if (pc.state === 'unavailable') return view('Online only', 'quiet', 'This PC cannot read cars yet. An online helper can.', { kind: 'add-helper', label: 'Add helper' });
-    return view('', 'quiet', 'Reads cars on this PC after a one-time download, or add an online helper.', { kind: 'download', label: dlLabel(pc.size) });
+    if (keyless) return view('Needs a key', 'quiet', `Add your ${keyless.service} key under Advanced to read photos.`, { kind: 'key', label: 'Add key' });
+    if (pc.state === 'off') return view('', 'quiet', 'The reader on this PC is switched off.', { kind: 'use-pc', label: 'Use this PC' });
+    if (pc.state === 'unavailable') return view('Online only', 'quiet', 'This PC cannot read photos yet. An online helper can.', { kind: 'add-helper', label: 'Add helper' });
+    return view('', 'quiet', 'Reads subjects on this PC after a one-time download, or add an online helper.', { kind: 'download', label: dlLabel(pc.size) });
   }
 
   // Bundled helpers: Conrod's own models on this PC.
@@ -726,9 +726,9 @@ export function choiceState({ pc = false, online = false } = {}) {
  *  would be wrong. */
 export function choiceLine(state, { pcInstalled = false } = {}) {
   switch (state) {
-    case 'pc': return 'Cars are named on this PC.';
-    case 'online': return 'Cars are named by your online helper.';
-    case 'both': return 'Cars are named on this PC and by your online helper.';
+    case 'pc': return 'Photos are read on this PC.';
+    case 'online': return 'Photos are read by your online helper.';
+    case 'both': return 'Photos are read on this PC and by your online helper.';
     default: return pcInstalled
       ? 'The helper on this PC is downloaded but switched off.'
       : 'Nothing is set up yet. Pick one of the two below.';
