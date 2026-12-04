@@ -57,6 +57,33 @@ export function Segmented({ options, value, onChange, labelId, label, describedB
   );
 }
 
+type SettingsRowProps = {
+  label: ReactNode;
+  hint?: ReactNode;
+  control: ReactNode;
+  changed?: boolean;
+  settingKey?: string;
+  labelId?: string;
+  hintId?: string;
+  htmlFor?: string;
+  className?: string;
+};
+
+/** The shared settings row: wording and help on the left, one control on the right. */
+export function SettingsRow({ label, hint, control, changed = false, settingKey, labelId, hintId, htmlFor, className }: SettingsRowProps) {
+  return (
+    <div className={`setting${changed ? ' is-dirty' : ''}${className ? ` ${className}` : ''}`} data-setting={settingKey}>
+      <div className="setting-copy">
+        {htmlFor
+          ? <label className="label" id={labelId} htmlFor={htmlFor}>{label}</label>
+          : <span className="label" id={labelId}>{label}</span>}
+        {hint && <p className="hint" id={hintId}>{hint}</p>}
+      </div>
+      <div className="setting-control">{control}</div>
+    </div>
+  );
+}
+
 type SettingRowProps = {
   field: SettingsField;
   value: SettingValue;
@@ -159,17 +186,16 @@ export function SettingRow({ field, value, changed, onChange }: SettingRowProps)
   }
 
   return (
-    <div className={`setting${changed ? ' is-dirty' : ''}`} data-setting={field.key}>
-      <div className="setting-copy">
-        {segmented ? (
-          <span className="label" id={labelId}>{copy}</span>
-        ) : (
-          <label className="label" id={labelId} htmlFor={id}>{copy}</label>
-        )}
-        {field.hint && <p className="hint" id={hintId}>{field.hint}</p>}
-      </div>
-      <div className="setting-control">{control}</div>
-    </div>
+    <SettingsRow
+      settingKey={field.key}
+      changed={changed}
+      label={copy}
+      labelId={labelId}
+      hintId={hintId}
+      htmlFor={segmented ? undefined : id}
+      hint={field.hint ? field.hint : undefined}
+      control={control}
+    />
   );
 }
 

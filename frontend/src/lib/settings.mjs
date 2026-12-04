@@ -5,11 +5,17 @@
 export const TABS = [
   { id: 'culling', label: 'Culling', hint: 'What counts as a keeper' },
   { id: 'identification', label: 'Identification', hint: 'Plates, numbers and photo reading' },
-  { id: 'workflow', label: 'Workflow', hint: 'Stage order and parallel execution' },
+  { id: 'workflow', label: 'Workflow', hint: 'Stage order and parallel execution', hidden: true },
   { id: 'metadata', label: 'Metadata', hint: 'What is written next to your files' },
   { id: 'lightroom', label: 'Lightroom', hint: 'Stars, picks and labels in your files' },
   { id: 'system', label: 'System', hint: 'Models, cache and library data' },
+  { id: 'about', label: 'About', hint: 'App updates, this library and album overrides' },
 ];
+
+/** The tabs a photographer sees. Hidden tabs live under System > Advanced. */
+export function visibleTabs() {
+  return TABS.filter((tab) => !tab.hidden);
+}
 
 /** Default order of the three Identify stages: OCR, then Decision, then Vision. */
 export const DEFAULT_IDENTIFY_ORDER = ['ocr', 'decision', 'vision'];
@@ -271,8 +277,8 @@ for (const [key, field] of Object.entries(FIELDS)) field.key = key;
 export const SECTIONS = [
   {
     id: 'culling', tab: 'culling', title: 'Culling',
-    hint: 'How soft a frame may be before it is rated soft or culled. These are the controls a photographer actually changes.',
-    keys: ['blur_strictness', 'burst_gap', 'sharp_at', 'blurred_below', 'auto_reject_below_stars', 'cull_blurred', 'cull_exposure'],
+    hint: 'How soft a frame may be before it is rated soft or culled.',
+    keys: ['blur_strictness', 'burst_gap', 'cull_blurred', 'cull_exposure'],
   },
   {
     id: 'new-scans', tab: 'culling', title: 'New scans',
@@ -281,8 +287,8 @@ export const SECTIONS = [
   },
   {
     id: 'detection-tuning', tab: 'culling', title: 'Detection tuning', advanced: true,
-    hint: 'Rarely worth changing unless a shoot is being missed or over-detected.',
-    keys: ['detect_conf', 'min_box_fraction', 'max_vehicles_per_frame'],
+    hint: 'Scores and fractions for rare cases. Blur strictness covers everyday use.',
+    keys: ['sharp_at', 'blurred_below', 'auto_reject_below_stars', 'detect_conf', 'min_box_fraction', 'max_vehicles_per_frame'],
   },
   {
     id: 'ai-models', tab: 'identification', title: 'Photo helpers',
@@ -292,10 +298,14 @@ export const SECTIONS = [
       'read_plates', 'read_numbers', 'read_text', 'include_people',
       'use_quality_score', 'use_vlm', 'vlm_reasoning', 'read_action', 'vlm_strategy',
       'use_decider', 'decider_quant', 'moments_transport', 'moments_strategy', 'moments_vlm_fallback',
-      'moments_threshold',
       'moments_openrouter_model', 'moments_openrouter_key',
       'moments_opencode_model', 'moments_opencode_key',
     ],
+  },
+  {
+    id: 'moments-tuning', tab: 'identification', title: 'Moment confidence', advanced: true,
+    hint: 'How sure a moment must be before it is shown as sure or can lift a frame.',
+    keys: ['moments_threshold'],
   },
   {
     id: 'known-fill', tab: 'identification', title: 'Known vehicles and names',
@@ -332,8 +342,8 @@ export const SECTIONS = [
     keys: ['auto_apply', 'pick_label'],
   },
   {
-    id: 'lightroom', tab: 'lightroom', title: 'Optional: Lightroom plug-in',
-    hint: 'Adds live flags and labels inside Lightroom without re-reading metadata. Conrod reads and writes the files fine without it.',
+    id: 'lightroom', tab: 'lightroom', title: 'Lightroom Plug-in',
+    hint: 'Optional. Adds live flags and labels inside Lightroom Classic without re-reading metadata. Conrod reads and writes the files fine without it.',
     keys: ['lightroom_bridge'],
   },
 ];
