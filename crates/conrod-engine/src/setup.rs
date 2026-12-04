@@ -528,7 +528,7 @@ mod tests {
             .iter()
             .any(|a| a.id() == models::DECIDER_RUNTIME && a.extract));
         // The distilled 2B student: pinned, opt-in, with its own projector. It is
-        // hosted in a private Hugging Face repo, so downloads need a token.
+        // hosted on Hugging Face, public under Apache-2.0.
         let student: Vec<_> = manifest
             .iter()
             .filter(|a| [models::DECIDER_2B, models::DECIDER_2B_MMPROJ].contains(&a.id()))

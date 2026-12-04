@@ -264,11 +264,12 @@
 .ai-settings .helpers .sub { margin-bottom: var(--space-1); }
 .ai-settings .helper-list { display: grid; grid-template-columns: 1fr 1fr; column-gap: 28px; }
 .ai-settings .helper {
-  display: flex; align-items: flex-start; gap: var(--space-3); min-width: 0;
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto;
+  column-gap: var(--space-3); align-items: start; min-width: 0;
   padding: var(--space-2) 2px; border-top: 1px solid var(--line-soft);
 }
 .ai-settings .helper .switch { margin-top: 2px; }
-.ai-settings .helper-main { flex: 1; min-width: 0; }
+.ai-settings .helper-main { min-width: 0; }
 .ai-settings .helper-title { font-size: var(--fs-sm); font-weight: 500; letter-spacing: .01em; }
 .ai-settings .hm-line { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; margin-top: 1px; min-height: 15px; }
 .ai-settings .hm-model { font-family: var(--mono); font-size: var(--fs-xs); color: var(--text-dim); }
@@ -296,7 +297,7 @@
 .ai-settings .ph-status.warn { color: var(--warn); }
 .ai-settings .ph-status.off { color: var(--text-mute); }
 /* The one-line reason under a helper's title: only when there is something to know. */
-.ai-settings .helper-why { margin: 1px 0 0; font-size: var(--fs-xs); line-height: 1.4; color: var(--text-mute); }
+.ai-settings .helper-why { grid-column: 1 / -1; margin: 1px 0 0; font-size: var(--fs-xs); line-height: 1.4; color: var(--text-mute); }
 .ai-settings .helper-status .helper-act { margin-top: calc(-1 * var(--space-1)); white-space: nowrap; }
 
 @media (max-width: 900px) { .ai-settings .helper-list { grid-template-columns: 1fr; } }
@@ -310,6 +311,8 @@
    selectors are new and specific to the plain cards. */
 .ai-settings .ai-plain h2 { font-size: 16px; font-weight: 500; letter-spacing: .01em; }
 .ai-settings .ai-plain-state { color: var(--text-dim); font-size: 12px; line-height: 1.45; margin: 6px 0 16px; }
+.ai-settings .ai-vram-note { display: flex; align-items: flex-start; gap: 8px; margin: -6px 0 16px; font-size: 12px; line-height: 1.45; color: var(--text-dim); }
+.ai-settings .ai-vram-note .dot { flex: none; margin-top: 5px; }
 .ai-settings .ai-choices { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 20px; }
 .ai-settings .ai-choice {
   display: flex; flex-direction: column; gap: 8px; min-width: 0;

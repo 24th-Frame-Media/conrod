@@ -64,7 +64,12 @@ pub struct Fit {
     pub decision_bytes: u64,
     /// What the local vision model needs, `0` when vision is off or not local.
     pub vision_bytes: u64,
+    /// Both models can be resident; the stages still run in order.
     pub fits_both: bool,
+    /// The card can hold the local vision model (`true` when none is wanted).
+    pub vision_fits: bool,
+    /// The card can hold the decision model (`true` when none is wanted).
+    pub decision_fits: bool,
     pub mode: Mode,
 }
 
@@ -81,6 +86,8 @@ impl Fit {
             "decisionBytes": self.decision_bytes,
             "visionBytes": self.vision_bytes,
             "fitsBoth": self.fits_both,
+            "visionFits": self.vision_fits,
+            "decisionFits": self.decision_fits,
             "mode": self.mode.word(),
         })
     }
@@ -91,11 +98,16 @@ pub fn fit(card_bytes: u64, decision_bytes: u64, vision_bytes: u64) -> Fit {
     let both = decision_bytes > 0 && vision_bytes > 0;
     let fits_both =
         !both || (card_bytes > 0 && decision_bytes.saturating_add(vision_bytes) <= card_bytes);
+    // A model that is not wanted (zero bytes) always fits. A wanted one needs a
+    // usable card and room for its whole footprint; a card of 0 is no card.
+    let fits_one = |bytes: u64| bytes == 0 || (card_bytes > 0 && bytes <= card_bytes);
     Fit {
         card_bytes,
         decision_bytes,
         vision_bytes,
         fits_both,
+        vision_fits: fits_one(vision_bytes),
+        decision_fits: fits_one(decision_bytes),
         mode: if both && !fits_both {
             Mode::Serial
         } else {
@@ -201,7 +213,7 @@ pub fn builtin_vision_bytes() -> u64 {
 /// auto gate would choose, and whether vision runs on this machine.
 pub fn plan(settings: &Settings) -> Fit {
     let card_bytes = vram::query().map_or(0, |gpu| gpu.total);
-    let decision_bytes = if !crate::decider::wants_decider(settings) || card_bytes == 0 {
+    let decision_bytes = if !crate::decider::wants_decider(settings) {
         0
     } else {
         let forced = crate::decider::forced_quant(&settings.decider_quant);
@@ -320,13 +332,15 @@ mod tests {
     }
 
     #[test]
-    fn only_one_local_model_is_never_a_fit_failure() {
+    fn only_one_local_model_is_never_a_fit_both_failure() {
         let fits = fit(0, 0, VISION_BYTES);
         assert!(fits.fits_both, "nothing competes with vision");
+        assert!(!fits.vision_fits, "but with no usable card the reader still needs more memory");
         assert_eq!(fits.mode, Mode::Concurrent);
         assert!(!fits.both_local());
         let cloud_only = fit(4 * GIB, DECIDER_INT8_BYTES, 0);
         assert!(cloud_only.fits_both);
+        assert!(!cloud_only.decision_fits, "the teacher does not fit 4 GiB");
         assert_eq!(cloud_only.mode, Mode::Concurrent);
     }
 
@@ -345,23 +359,74 @@ mod tests {
         assert_eq!(wire["decisionBytes"], json!(DECIDER_INT8_BYTES));
         assert_eq!(wire["visionBytes"], json!(VISION_BYTES));
         assert_eq!(wire["fitsBoth"], json!(false));
+        // Each model fits on its own on this card; they only fail together,
+        // which is what makes the pair serial.
+        assert_eq!(wire["visionFits"], json!(true));
+        assert_eq!(wire["decisionFits"], json!(true));
         assert_eq!(wire["mode"], json!("serial"));
     }
 
     #[test]
-    fn the_contract_field_always_carries_the_five_keys() {
+    fn the_contract_field_always_carries_the_seven_keys() {
         let wire = fit(12 * GIB, DECIDER_INT4_BYTES, VISION_BYTES).json();
         for key in [
             "cardBytes",
             "decisionBytes",
             "visionBytes",
             "fitsBoth",
+            "visionFits",
+            "decisionFits",
             "mode",
         ] {
             assert!(wire.get(key).is_some(), "missing {key}: {wire}");
         }
-        assert_eq!(wire.as_object().unwrap().len(), 5);
+        assert_eq!(wire.as_object().unwrap().len(), 7);
         assert_eq!(wire["mode"], json!("concurrent"));
+    }
+
+    #[test]
+    fn no_card_fails_both_per_model_fits_when_the_models_are_wanted() {
+        let fits = fit(0, DECIDER_2B_BYTES, SPOTTER_BYTES);
+        assert!(!fits.vision_fits, "a wanted reader needs a usable card");
+        assert!(!fits.decision_fits, "a wanted decision model needs a usable card");
+        assert!(!fits.fits_both);
+        assert_eq!(fits.mode, Mode::Serial);
+    }
+
+    #[test]
+    fn a_small_card_fails_both_per_model_fits() {
+        let fits = fit(2 * GIB, DECIDER_2B_BYTES, SPOTTER_BYTES);
+        assert!(!fits.vision_fits, "3.5 GiB does not fit a 2 GiB card");
+        assert!(!fits.decision_fits, "4 GiB does not fit a 2 GiB card");
+        assert!(!fits.fits_both);
+        assert_eq!(fits.mode, Mode::Serial);
+    }
+
+    #[test]
+    fn a_card_that_fits_the_reader_alone_still_fails_fit_both() {
+        let fits = fit(4 * GIB, DECIDER_2B_BYTES, SPOTTER_BYTES);
+        assert!(fits.vision_fits, "the reader fits");
+        assert!(fits.decision_fits, "the decision model fits");
+        assert!(!fits.fits_both, "but the two together do not");
+        assert_eq!(fits.mode, Mode::Serial);
+    }
+
+    #[test]
+    fn a_card_that_fits_everything_passes_both_per_model_fits() {
+        let fits = fit(12 * GIB, DECIDER_2B_BYTES, SPOTTER_BYTES);
+        assert!(fits.vision_fits);
+        assert!(fits.decision_fits);
+        assert!(fits.fits_both);
+        assert_eq!(fits.mode, Mode::Concurrent);
+    }
+
+    #[test]
+    fn nothing_wanted_fits_even_with_no_card() {
+        let fits = fit(0, 0, 0);
+        assert!(fits.vision_fits, "no reader is wanted");
+        assert!(fits.decision_fits, "no decision model is wanted");
+        assert!(fits.fits_both);
+        assert_eq!(fits.mode, Mode::Concurrent);
     }
 
     #[test]

@@ -195,7 +195,7 @@
       "extract": false,
       "optional": true,
       "licence": "Apache-2.0 (conrod-decider:2b v4, a Qwen3-VL-2B student distilled from pplx-decider-flash-v1.2; opt-in decision model, 2.2 GB)",
-      "note": "Private Hugging Face repo: needs HF_TOKEN or ~/.cache/huggingface/token.",
+      "note": "Public Hugging Face repo, Apache-2.0.",
       "sha256": "752b0ca39d063314235de8ad0ef005f0b0d8acebf30a973f23a7ca881f4c102f",
       "size": 2165040512,
       "sources": [
@@ -208,7 +208,7 @@
       "extract": false,
       "optional": true,
       "licence": "Apache-2.0 (conrod-decider:2b v4 vision projector)",
-      "note": "Private Hugging Face repo: needs HF_TOKEN or ~/.cache/huggingface/token (a read token for kapsikkum).",
+      "note": "Public Hugging Face repo, Apache-2.0. token for kapsikkum).",
       "sha256": "61917506a8eadf52e392a3eafbf3cd73e23312569ebbdbd9ca372c2c7753f231",
       "size": 819394816,
       "sources": [

@@ -7,6 +7,7 @@ import {
   decisionCandidates, decisionModels, defaultThinking, downloadProgress, fmtUsd, helperView, isPicked, makeCard,
   briefReason, decisionServices, localJudgeEnabled, visionServices, modelLine, momentsStatus, onlineChoice, patchService, pcChoice, photoCost, plainSize, poolCount, providerToType,
   removeService, servingFor, setBuiltinVision, setSharing, sharingValue, summaryText, visionCandidates,
+  vramConsequence, vramNeedReason, vramNotice,
 } from '../src/lib/aiCard.mjs';
 
 test('the card is exactly seven helpers, with plain names, no model words at rest, and real setting keys', () => {
@@ -184,6 +185,41 @@ test('helper view: row text stays plain (no install, model or engine words, no e
     assert.ok(v.reason.length > 0);
     assert.ok(v.word || v.action, 'a row always says something');
   }
+});
+
+test('helper view: video memory is a per-model warning with the real numbers', () => {
+  const GIB = 2 ** 30;
+  const vision = helperView('reads-cars', {
+    on: true, pc: { state: 'ready' }, vram: { fits: false, bytes: 3.4 * GIB, card: 2 * GIB },
+  });
+  assert.deepEqual([vision.word, vision.tone, vision.action], ['Needs more memory', 'warn', null]);
+  assert.equal(vision.reason, 'Needs 3.4 GB of video memory, has 2.0 GB.');
+  assert.equal(vision.note, true, 'the reason is small text on the row, not hover only');
+  const decision = helperView('moments', {
+    on: true, pcJudge: true, vram: { fits: false, bytes: 4 * GIB, card: 2 * GIB },
+  });
+  assert.deepEqual([decision.word, decision.tone, decision.reason],
+    ['Needs more memory', 'warn', 'Needs 4.0 GB of video memory, has 2.0 GB.']);
+  // A model that fits keeps today's answer.
+  const fits = helperView('reads-cars', {
+    on: true, pc: { state: 'ready' }, vram: { fits: true, bytes: 3.4 * GIB, card: 12 * GIB },
+  });
+  assert.deepEqual([fits.word, fits.tone], ['Ready', 'ok']);
+  // No usable card: say that, not "0.0 GB".
+  assert.equal(vramNeedReason(3.4 * GIB, 0), 'Needs 3.4 GB of video memory, no usable graphics card.');
+});
+
+test('the main AI card warns once, with the consequence, only when a built-in model does not fit', () => {
+  assert.equal(vramNotice(null), null);
+  assert.equal(vramNotice({ visionFits: true, decisionFits: true }), null);
+  const judge = vramNotice({ visionFits: true, decisionFits: false });
+  assert.equal(judge.text, 'Conrod may not be able to judge moments here, so it will use an online helper if one is set up.');
+  const reader = vramNotice({ visionFits: false, decisionFits: true });
+  assert.equal(reader.text, 'Conrod may not read photos here, so it can use an online helper or the processor.');
+  const both = vramNotice({ visionFits: false, decisionFits: false });
+  assert.equal(both.text, vramConsequence({ visionFits: false, decisionFits: false }));
+  assert.match(both.text, /online helper/);
+  assert.doesNotMatch(both.text, /\u2014|!/);
 });
 
 test('helper facts: online services, the local seat and brief reasons', () => {

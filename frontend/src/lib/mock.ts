@@ -7,7 +7,7 @@ import { applyOverrides, defaultSummary, overridesOf } from './presetPolicy.mjs'
 import { profileDefaults } from './wizard.mjs';
 import type { Bootstrap, DeciderLive, Detection, Frame, GlobalStats, IdentifyItem, IdentifyLive, IdentifyStage, IdentifyVram, Job, KnownVehicle, Page, PipelineWorker, ScanProgress, ScanStatus, Settings, Status, WorkerLimits } from './types';
 import * as aiCard from './aiCard.mjs';
-import { nineStages, resolvedSettings, bothLocalSettings, VRAM_SERIAL, VRAM_FITS } from './mockSeeds.mjs';
+import { nineStages, resolvedSettings, bothLocalSettings, VRAM_SERIAL, VRAM_FITS, VRAM_SMALL } from './mockSeeds.mjs';
 import { mockHome, mockJoin, mockOS, mockPictures } from './mockPaths.mjs';
 
 /** The mock library is spelled for the machine the dev server runs on. Real
@@ -139,6 +139,16 @@ const photo = (k: number): string => COVERS[((k % COVERS.length) + COVERS.length
 type Db = { jobs: Job[]; frames: Frame[]; dets: Detection[]; known: KnownVehicle[]; settings: Settings; identifyVram: IdentifyVram | null; ticks: number; identifySkipped: boolean };
 let cache: Db | undefined;
 
+/** `&vram=small|serial|fits` seeds the identify VRAM contract, so a
+ *  too-little-memory warning opens straight from a URL. */
+function seededVram(): IdentifyVram | null {
+  const v = params().get('vram');
+  if (v === 'small') return VRAM_SMALL() as IdentifyVram;
+  if (v === 'serial') return VRAM_SERIAL() as IdentifyVram;
+  if (v === 'fits') return VRAM_FITS() as IdentifyVram;
+  return null;
+}
+
 function makeDb(): Db {
   const frames: Frame[] = [], dets: Detection[] = [];
   const count = Math.max(8, Number(params().get('frames')) || 64);
@@ -225,6 +235,13 @@ function makeDb(): Db {
       moments_services: [{ id: 'moments-local', provider: 'in_process', model: 'in_process', host: '', api_key: '', enabled: true }],
       use_decider: true,
     };
+    // `&ai=builtin` switches both built-in models on, so the Photo helpers
+    // rows show their on-PC state (and their VRAM warning on a small card).
+    if (ai === 'builtin') return {
+      vlm_services: [{ id: 'vlm-builtin', provider: 'builtin', model: 'conrod-spotter-2b', host: '', api_key: '', enabled: true }],
+      moments_services: [{ id: 'moments-local', provider: 'in_process', model: 'in_process', host: '', api_key: '', enabled: true }],
+      use_decider: true,
+    };
     return {
       vlm_services: [{ id: 'vlm-opencode', provider: 'opencode', model: 'glm-5.3-flash', host: '', api_key: openCodeKey, enabled: true }],
       moments_services: [{ id: 'moments-opencode', provider: 'opencode', model: 'jev-1.13', host: '', api_key: openCodeKey, enabled: true }],
@@ -248,7 +265,7 @@ function makeDb(): Db {
     use_known_vehicles: true, normalise_names: true, write_rating: true, write_label: true, overwrite_rating: false, overwrite_label: false, write_caption: true,
     overwrite_caption: false, write_plate_keyword: true, write_sidecar_for_raw: true, keyword_prefix: 'conrod', decider_quant: 'auto', close_to_tray: false,
   };
-  return { jobs, frames, dets, known, settings, identifyVram: null, ticks: 0, identifySkipped: false };
+  return { jobs, frames, dets, known, settings, identifyVram: seededVram(), ticks: 0, identifySkipped: false };
 }
 
 /* ── ingest simulator (see mockIngest.ts): one timeline feeds both the scan and the identify event streams ── */

@@ -6,7 +6,7 @@ import {
   addService, builtinRowStates, builtinVisionEnabled, cardsFromDraft, checkOutcome, choiceLine, choiceState,
   costLine, decisionCandidates, decisionFlag, decisionMeta, decisionServices, downloadProgress, helperView, isPicked, localJudgeEnabled, modelLine,
   momentsStatus, onlineChoice, patchService, pcChoice, plainSize, poolCount, removeService, servingFor,
-  setBuiltinVision, setSharing, sharingValue, summaryText, visionCandidates, visionServices,
+  setBuiltinVision, setSharing, sharingValue, summaryText, visionCandidates, visionServices, vramNotice,
   type AiHelper, type HelperFacts, type BuiltinModel, type Opt, type ServiceCard,
 } from '../lib/aiCard.mjs';
 import type { IdentifyVram, ModelInfo, ModelsStatus, SettingValue, Settings as SettingsMap, Toaster } from '../lib/types';
@@ -704,8 +704,12 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
     return { state: 'missing', size };
   };
 
+  const vramFacts = (fits: boolean | undefined, bytes: number | undefined) => (identifyVram
+    ? { fits, bytes, card: identifyVram.cardBytes }
+    : null);
+
   const helperFacts = (h: AiHelper, on: boolean): HelperFacts => {
-    if (h.id === 'reads-cars') return { on, pc: pcVisionState(), online: visionServices(ctx.cards) };
+    if (h.id === 'reads-cars') return { on, pc: pcVisionState(), online: visionServices(ctx.cards), vram: vramFacts(identifyVram?.visionFits, identifyVram?.visionBytes) };
     if (h.id === DECISION_HELPER) {
       const decider = builtinRows['pplx-decider-local'];
       const readsCars = HELPERS.find((x) => x.id === 'reads-cars');
@@ -718,6 +722,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
         // The engine's last resort (moments_vlm_fallback): the photo reader judges, when it can read.
         carReader: draft.moments_vlm_fallback !== false && Boolean(readsCars && isHelperOn(readsCars)) && (pcVision || onlineVision),
         unreleased: decider?.available === false && !decider?.downloaded,
+        vram: vramFacts(identifyVram?.decisionFits, identifyVram?.decisionBytes),
       };
     }
     const list = servingFor(h.id, ctx);
@@ -788,7 +793,6 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
         <Switch mini on={on} ariaLabel={h.title} onChange={() => toggleHelper(h)} />
         <div className="helper-main">
           <h4 className="helper-title" title={h.desc}>{h.title}</h4>
-          {view.note && <p className="helper-why">{view.reason}</p>}
           {modelInfo}
         </div>
         <div className="helper-status" title={view.hover}>
@@ -798,6 +802,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
               onClick={() => runAction(h, view.action!.kind)}>{view.action.label}</button>
           )}
         </div>
+        {view.note && <p className="helper-why">{view.reason}</p>}
       </div>
     );
   };
@@ -824,6 +829,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
   const anyInstall = downloading !== null || Boolean(installInfo && !installInfo.error);
   const online = onlineChoice(cards);
   const choice = choiceState({ pc: pcRow.downloaded && pcRow.on, online: online.active });
+  const vram = vramNotice(identifyVram);
 
   const pcPlainCard = () => (
     <article className={`ai-choice${choice === 'pc' || choice === 'both' ? ' is-on' : ''}`} data-choice="pc">
@@ -894,6 +900,12 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
       <div className="ai-plain">
         <h2>How Conrod reads photos</h2>
         <p className="ai-plain-state">{choiceLine(choice, { pcInstalled: pcRow.downloaded })}</p>
+        {vram && (
+          <p className="ai-vram-note" role="status">
+            <span className="dot amber" aria-hidden="true" />
+            <span>{vram.text}</span>
+          </p>
+        )}
         <div className="ai-choices">
           {pcPlainCard()}
           {onlinePlainCard()}

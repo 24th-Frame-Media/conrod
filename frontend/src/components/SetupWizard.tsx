@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { call, engine } from '../lib/api';
-import { builtinVisionEnabled, setBuiltinVision } from '../lib/aiCard.mjs';
+import { builtinVisionEnabled, setBuiltinVision, vramConsequence } from '../lib/aiCard.mjs';
 import { sizeWords } from '../lib/decider.mjs';
 import {
   PEOPLE_ANSWERS, PEOPLE_PRESETS, READ_KEYS, READ_LABELS, WIZARD_GROUPS, answersFromProfile, buildProfile, choiceTitle, listWords,
@@ -271,10 +271,13 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
                     <p><b>{status.gpu ? status.gpu.name : 'No graphics card found'}</b>
                       {status.gpu && <span className="muted"> {gb(status.gpu.total)} video memory, {gb(status.gpu.free)} free</span>}</p>
                     {!visionFits && (
-                      <p className="muted">
-                        The built-in vision model cannot run here ({status.gpu ? `it needs about ${gb(VISION_VRAM)} free and this has less` : 'no graphics card it can use'}).
-                        Conrod still works with a vision service you set up in Settings.
-                      </p>
+                      <>
+                        <p className="muted">
+                          The built-in vision model cannot run here ({status.gpu ? `it needs about ${gb(VISION_VRAM)} free and this has less` : 'no graphics card it can use'}).
+                          Conrod still works with a vision service you set up in Settings.
+                        </p>
+                        <p className="muted wizard-vram-note">{vramConsequence({ visionFits: false })}</p>
+                      </>
                     )}
                     {visionFits && visionAvailable && (
                       <label className="wizard-radio">
