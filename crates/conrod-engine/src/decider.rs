@@ -8,9 +8,9 @@
 
 use crate::lock;
 use conrod_core::models;
-use conrod_core::settings::{data_root, Settings};
+use conrod_core::settings::Settings;
 use conrod_core::tasks::TaskHub;
-use conrod_decider::gating::{self, Quant, GIB};
+use conrod_decider::gating::{self, GIB};
 use conrod_decider::vram::{self, GpuMemory};
 use conrod_decider::{
     protocol, Answer, Decider, DeciderPaths, Device, LoadOptions, Question, Request, Response,
@@ -31,6 +31,13 @@ pub const CAPACITY: usize = 1;
 const IDLE_UNLOAD: Duration = Duration::from_secs(45);
 /// Finished requests the node remembers.
 const RECENT: usize = 8;
+/// The manifest assets an install fetches: the runtime and the two Conrod
+/// Decider files.
+const INSTALL_IDS: [&str; 3] = [
+    models::DECIDER_RUNTIME,
+    models::DECIDER_2B,
+    models::DECIDER_2B_MMPROJ,
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
@@ -66,45 +73,29 @@ impl State {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Installed {
     pub runtime: bool,
+    /// The Conrod Decider weights.
+    pub weights: bool,
+    /// Its vision projector.
     pub mmproj: bool,
-    pub int8: bool,
-    pub int4: bool,
-    /// The distilled 2B student and its own projector.
-    pub student2b: bool,
-    pub mmproj_2b: bool,
 }
 
 impl Installed {
     pub fn probe() -> Installed {
         Installed {
             runtime: models::decider_runtime().is_some(),
-            mmproj: models::find(models::DECIDER_MMPROJ).is_some(),
-            int8: models::find(models::DECIDER_INT8).is_some(),
-            int4: models::find(models::DECIDER_INT4).is_some(),
-            student2b: models::find(models::DECIDER_2B).is_some(),
-            mmproj_2b: models::find(models::DECIDER_2B_MMPROJ).is_some(),
+            weights: models::find(models::DECIDER_2B).is_some(),
+            mmproj: models::find(models::DECIDER_2B_MMPROJ).is_some(),
         }
     }
-    fn has(&self, q: Quant) -> bool {
-        self.runtime
-            && match q {
-                Quant::Int8 => self.mmproj && self.int8,
-                Quant::Int4 => self.mmproj && self.int4,
-                Quant::Student2b => self.mmproj_2b && self.student2b,
-            }
-    }
-    /// Any decision model is ready to load.
-    fn any(&self) -> bool {
-        [Quant::Int8, Quant::Int4, Quant::Student2b]
-            .into_iter()
-            .any(|q| self.has(q))
+    /// Runtime, weights and projector are all there: the model is ready to load.
+    fn complete(&self) -> bool {
+        self.runtime && self.weights && self.mmproj
     }
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Plan {
     pub state: State,
-    pub quant: Option<Quant>,
     pub message: String,
 }
 
@@ -112,53 +103,54 @@ fn gb(bytes: u64) -> String {
     format!("{:.1} GB", bytes as f64 / GIB as f64)
 }
 
+/// Like [`gb`] but rounded up, so a requirement is never understated.
+fn gb_up(bytes: u64) -> String {
+    format!("{:.1} GB", (bytes as f64 / GIB as f64 * 10.0).ceil() / 10.0)
+}
+
+/// What downloading the two Conrod Decider files costs (the runtime is shared).
+fn download_bytes() -> u64 {
+    assets::manifest()
+        .iter()
+        .filter(|a| [models::DECIDER_2B, models::DECIDER_2B_MMPROJ].contains(&a.id()))
+        .map(|a| a.size)
+        .sum()
+}
+
 /// The state a machine is in, from facts only (testable without a GPU or files).
 pub fn plan(
     enabled: bool,
-    forced: Option<Quant>,
     installed: Installed,
     gpu: Option<&GpuMemory>,
     installing: bool,
 ) -> Plan {
-    let make = |state, quant, message: &str| Plan {
+    let make = |state, message: &str| Plan {
         state,
-        quant,
         message: message.to_string(),
     };
     let Some(gpu) = gpu else {
-        return make(
-            State::NoGpu,
-            None,
-            "No graphics card was found for the decision model.",
-        );
+        return make(State::NoGpu, "No graphics card was found for the decision model.");
     };
-    let quant = gating::choose(gpu.free, forced);
-    let Some(quant) = quant else {
-        let needs = forced.unwrap_or(Quant::Student2b).vram_needed();
-        return Plan {
-            state: State::NoVram,
-            quant: None,
-            message: format!(
+    if !gating::fits(gpu.free) {
+        return make(
+            State::NoVram,
+            &format!(
                 "Not enough video memory: {} free, needs {}.",
                 gb(gpu.free),
-                gb(needs)
+                gb_up(gating::VRAM_NEEDED)
             ),
-        };
-    };
-    if !enabled {
-        return make(State::Off, Some(quant), "Turned off in Settings.");
-    }
-    if installing {
-        return make(
-            State::Installing,
-            Some(quant),
-            "Installing the decision model.",
         );
     }
-    if !installed.has(quant) {
-        return make(State::NotInstalled, Some(quant), "Not installed yet.");
+    if !enabled {
+        return make(State::Off, "Turned off in Settings.");
     }
-    make(State::Ready, Some(quant), "Ready.")
+    if installing {
+        return make(State::Installing, "Installing the decision model.");
+    }
+    if !installed.complete() {
+        return make(State::NotInstalled, "Not installed yet.");
+    }
+    make(State::Ready, "Ready.")
 }
 
 #[derive(Debug, Clone)]
@@ -210,13 +202,11 @@ struct Live {
 
 struct Loaded {
     decider: Arc<Decider>,
-    quant: Quant,
     last_used: Instant,
 }
 
 struct Config {
     enabled: bool,
-    forced: Option<Quant>,
     /// A developer override: model and mmproj paths, already validated.
     over: Option<(PathBuf, PathBuf)>,
 }
@@ -259,7 +249,6 @@ impl Default for Service {
         Service {
             cfg: Mutex::new(Config {
                 enabled: false,
-                forced: None,
                 over: None,
             }),
             model: Mutex::new(None),
@@ -282,16 +271,6 @@ impl Default for Service {
 pub fn service() -> &'static Service {
     static SERVICE: OnceLock<Service> = OnceLock::new();
     SERVICE.get_or_init(Service::default)
-}
-
-/// The user's quantization override, if any.
-pub(crate) fn forced_quant(word: &str) -> Option<Quant> {
-    match word {
-        "int8" => Some(Quant::Int8),
-        "int4" => Some(Quant::Int4),
-        "2b" => Some(Quant::Student2b),
-        _ => None,
-    }
 }
 
 /// Whether the in-process model is wanted. A settings file with moment
@@ -368,7 +347,6 @@ impl Service {
             let mut cfg = lock(&self.cfg);
             let changed = cfg.over != over;
             cfg.enabled = wanted;
-            cfg.forced = forced_quant(&settings.decider_quant);
             cfg.over = over;
             drop(cfg);
             if changed {
@@ -392,60 +370,40 @@ impl Service {
         self.enabled() && self.plan_now().state == State::Ready
     }
 
-    /// Whether the model and the detector would crowd the card: the 8-bit model on a card of
-    /// 8 GB or less. Then a model call waits for any running scan's GPU stages
-    /// ([`crate::gpu`]) instead of loading beside them.
-    fn crowds_the_card(&self) -> bool {
-        let loaded = lock(&self.model).as_ref().map(|l| l.quant);
-        let quant = loaded.or_else(|| self.plan_now().quant);
-        quant == Some(Quant::Int8)
-            && vram::query().is_some_and(|g| g.total <= crate::gpu::SMALL_CARD)
-    }
-
     fn plan_now(&self) -> Plan {
-        let (enabled, forced, over) = {
+        let (enabled, over) = {
             let cfg = lock(&self.cfg);
-            (cfg.enabled, cfg.forced, cfg.over.is_some())
+            (cfg.enabled, cfg.over.is_some())
         };
         let installing = lock(&self.installing).is_some();
-        if let Some(loaded) = lock(&self.model).as_ref() {
+        if lock(&self.model).is_some() {
             return Plan {
                 state: State::Ready,
-                quant: Some(loaded.quant),
                 message: "Ready.".into(),
             };
         }
-        // A developer override bypasses the installed-file/quant plan: the
-        // files were validated when the settings were applied.
+        // A developer override bypasses the installed-file plan: the files
+        // were validated when the settings were applied.
         if over {
             if !enabled {
                 return Plan {
                     state: State::Off,
-                    quant: Some(Quant::Student2b),
                     message: "Turned off in Settings.".into(),
                 };
             }
             if models::decider_runtime().is_none() {
                 return Plan {
                     state: State::NotInstalled,
-                    quant: Some(Quant::Student2b),
                     message: "The decision model runtime is not installed.".into(),
                 };
             }
             return Plan {
                 state: State::Ready,
-                quant: Some(Quant::Student2b),
                 message: "Ready (developer override).".into(),
             };
         }
         let gpu = vram::query();
-        plan(
-            enabled,
-            forced,
-            Installed::probe(),
-            gpu.as_ref(),
-            installing,
-        )
+        plan(enabled, Installed::probe(), gpu.as_ref(), installing)
     }
 
     /// Settings card + Health row: everything the UI needs, in one object.
@@ -456,7 +414,7 @@ impl Service {
         let manifest = assets::manifest();
         let missing_bytes: u64 = manifest
             .iter()
-            .filter(|a| Self::install_ids(plan.quant).contains(&a.id()))
+            .filter(|a| INSTALL_IDS.contains(&a.id()))
             .filter(|a| !crate::setup::present(a))
             .map(|a| a.size)
             .sum();
@@ -466,17 +424,11 @@ impl Service {
             "state": state.word(),
             "enabled": self.enabled(),
             "message": self.message(state, &plan),
-            "quant": plan.quant.map(Quant::label),
-            "forced": lock(&self.cfg).forced.map(Quant::label),
-            "installed": installed.any(),
-            "needs_install": plan.quant.is_some_and(|q| !installed.has(q)),
+            "installed": installed.complete(),
+            "needs_install": !installed.complete(),
             "download_bytes": missing_bytes,
             "gpu": gpu.as_ref().map(|g| json!({"name": g.name, "total": g.total, "free": g.free})),
-            "needs": {
-                "int8": Quant::Int8.vram_needed(),
-                "int4": Quant::Int4.vram_needed(),
-                "2b": Quant::Student2b.vram_needed(),
-            },
+            "needs": gating::VRAM_NEEDED,
             "install": download.map(|(done, total)| json!({"done": done, "total": total})),
         })
     }
@@ -488,26 +440,20 @@ impl Service {
         let plan = self.plan_now();
         let state = self.display_state(&plan);
         let installed = Installed::probe();
-        let downloaded = installed.any();
+        let downloaded = installed.complete();
         let ready = matches!(state, State::Ready | State::Loading | State::Running);
-        let detail = if ready || downloaded {
-            format!(
-                "{} ({})",
-                self.message(state, &plan),
-                plan.quant.map_or("-", Quant::label)
-            )
-        } else {
-            self.message(state, &plan)
-        };
+        let detail = self.message(state, &plan);
         json!({
             "id": "decider",
             "name": "Decision model",
-            "file": models::DECIDER_INT8,
+            "file": models::DECIDER_2B,
             "ready": ready,
             "downloaded": downloaded,
             "optional": true,
             "available": true,
             "detail": detail,
+            "total_bytes": download_bytes(),
+            "vramBytes": gating::VRAM_NEEDED,
         })
     }
 
@@ -542,39 +488,12 @@ impl Service {
         }
     }
 
-    /// The (weights, projector) file names a quantization loads.
-    pub(crate) fn model_files(quant: Quant) -> (&'static str, &'static str) {
-        match quant {
-            Quant::Int8 => (models::DECIDER_INT8, models::DECIDER_MMPROJ),
-            Quant::Int4 => (models::DECIDER_INT4, models::DECIDER_MMPROJ),
-            Quant::Student2b => (models::DECIDER_2B, models::DECIDER_2B_MMPROJ),
-        }
-    }
-
-    /// The manifest assets an install of `quant` fetches (the 4-bit file is
-    /// derived on the machine from the 8-bit one, so it downloads the same).
-    fn install_ids(quant: Option<Quant>) -> [&'static str; 3] {
-        match quant {
-            Some(Quant::Student2b) => [
-                models::DECIDER_RUNTIME,
-                models::DECIDER_2B,
-                models::DECIDER_2B_MMPROJ,
-            ],
-            _ => [
-                models::DECIDER_RUNTIME,
-                models::DECIDER_INT8,
-                models::DECIDER_MMPROJ,
-            ],
-        }
-    }
-
-    fn files(quant: Quant) -> Option<DeciderPaths> {
+    fn files() -> Option<DeciderPaths> {
         let runtime = models::decider_runtime()?;
-        let (model, mmproj) = Self::model_files(quant);
         Some(DeciderPaths::new(
             runtime,
-            models::find(model)?,
-            models::find(mmproj)?,
+            models::find(models::DECIDER_2B)?,
+            models::find(models::DECIDER_2B_MMPROJ)?,
         ))
     }
 
@@ -585,7 +504,7 @@ impl Service {
             return Ok(l.decider.clone());
         }
         let over = lock(&self.cfg).over.clone();
-        let (paths, default_temperature, quant) = if let Some((model, mmproj)) = over {
+        let (paths, default_temperature) = if let Some((model, mmproj)) = over {
             let runtime =
                 models::decider_runtime().ok_or("The decision model runtime is not installed.")?;
             (
@@ -593,25 +512,19 @@ impl Service {
                 // An untrained/foreign GGUF carries no calibration key; its
                 // GGUF metadata is read at load, else this neutral value applies.
                 1.0,
-                Quant::Student2b,
             )
         } else {
             let plan = {
-                let (enabled, forced) = {
-                    let cfg = lock(&self.cfg);
-                    (cfg.enabled, cfg.forced)
-                };
+                let enabled = lock(&self.cfg).enabled;
                 let gpu = vram::query();
-                plan(enabled, forced, Installed::probe(), gpu.as_ref(), false)
+                plan(enabled, Installed::probe(), gpu.as_ref(), false)
             };
-            let quant = match (plan.state, plan.quant) {
-                (State::Ready, Some(q)) => q,
-                _ => return Err(plan.message),
-            };
+            if plan.state != State::Ready {
+                return Err(plan.message);
+            }
             (
-                Self::files(quant).ok_or("The decision model files are missing.")?,
+                Self::files().ok_or("The decision model files are missing.")?,
                 conrod_decider::DEFAULT_TEMPERATURE,
-                quant,
             )
         };
         self.loading.store(true, Ordering::Release);
@@ -632,7 +545,6 @@ impl Service {
                 lock(&self.live).last_error = None;
                 *model = Some(Loaded {
                     decider: decider.clone(),
-                    quant,
                     last_used: Instant::now(),
                 });
                 self.bump();
@@ -678,8 +590,6 @@ impl Service {
         });
         self.bump();
         self.slot.acquire();
-        // On a small card, wait here (still shown as queued) for the scan's GPU stages.
-        let gate = self.crowds_the_card().then(crate::gpu::exclusive);
         self.queued.fetch_sub(1, Ordering::AcqRel);
         self.active.fetch_add(1, Ordering::AcqRel);
         if let Some(c) = lock(&self.live).current.as_mut() {
@@ -692,7 +602,6 @@ impl Service {
             .load()
             .and_then(|d| d.decide_timed(request).map_err(|e| e.to_string()));
         self.active.fetch_sub(1, Ordering::AcqRel);
-        drop(gate);
         self.slot.release();
         let ms = started.elapsed().as_millis() as u64;
         {
@@ -785,18 +694,9 @@ impl Service {
         let state = self.display_state(&plan);
         let install = (*lock(&self.installing)).map(|(d, t)| json!({"done": d, "total": t}));
         let live = lock(&self.live);
-        let (device, quant, model_name) = match lock(&self.model).as_ref() {
-            Some(l) => (
-                l.decider.device.as_ref().map(|d| d.name.clone()),
-                Some(l.quant.label()),
-                Some("Conrod Decider"),
-            ),
-            None => (
-                None,
-                plan.quant.map(Quant::label),
-                Some("Conrod Decider"),
-            ),
-        };
+        let device = lock(&self.model)
+            .as_ref()
+            .and_then(|l| l.decider.device.as_ref().map(|d| d.name.clone()));
         let said = |s: &Said| {
             json!({
                 "id": s.id, "kind": s.kind, "text": s.text, "label": s.label, "p": s.p,
@@ -807,9 +707,8 @@ impl Service {
             "state": state.word(),
             "enabled": self.enabled(),
             "message": self.message(state, &plan),
-            "model": model_name,
+            "model": "Conrod Decider",
             "device": device,
-            "quant": quant,
             "capacity": CAPACITY,
             "busy": self.active.load(Ordering::Acquire),
             "queued": self.queued.load(Ordering::Acquire),
@@ -831,25 +730,20 @@ impl Service {
         })
     }
 
-    /// Download what is missing (resumable, hash-checked) and prepare the 4-bit file when the
-    /// GPU calls for it. Progress is in `status().install`; the task hub shows each step.
+    /// Download what is missing (resumable, hash-checked). Progress is in
+    /// `status().install`; the task hub shows each step.
     pub fn install(&self, hub: &TaskHub, stop: &AtomicBool) -> Result<(), String> {
-        let (forced, enabled) = {
-            let cfg = lock(&self.cfg);
-            (cfg.forced, cfg.enabled)
-        };
-        let _ = enabled;
         let gpu = vram::query();
         let Some(gpu) = gpu else {
             let e = "No graphics card was found for the decision model.".to_string();
             crate::setup::progress_error("decider", &e);
             return Err(e);
         };
-        let Some(quant) = gating::choose(gpu.free, forced) else {
-            let e = plan(true, forced, Installed::default(), Some(&gpu), false).message;
+        if !gating::fits(gpu.free) {
+            let e = plan(true, Installed::default(), Some(&gpu), false).message;
             crate::setup::progress_error("decider", &e);
             return Err(e);
-        };
+        }
         if lock(&self.installing).is_some() {
             let e = "The decision model is already being installed.".to_string();
             crate::setup::progress_error("decider", &e);
@@ -857,16 +751,15 @@ impl Service {
         }
         *lock(&self.installing) = Some((0, 1));
         self.bump();
-        let result = self.install_steps(hub, stop, quant);
+        let result = self.install_steps(hub, stop);
         *lock(&self.installing) = None;
         self.bump();
         result
     }
 
-    fn install_steps(&self, hub: &TaskHub, stop: &AtomicBool, quant: Quant) -> Result<(), String> {
+    fn install_steps(&self, hub: &TaskHub, stop: &AtomicBool) -> Result<(), String> {
         let manifest = assets::manifest();
-        let wanted = Self::install_ids(Some(quant));
-        let todo: Vec<&assets::Asset> = wanted
+        let todo: Vec<&assets::Asset> = INSTALL_IDS
             .iter()
             .filter_map(|id| manifest.iter().find(|a| a.id() == *id))
             .filter(|a| !crate::setup::present(a))
@@ -891,46 +784,6 @@ impl Service {
                 }
             }
             before += size;
-        }
-        if quant == Quant::Int4 && models::find(models::DECIDER_INT4).is_none() {
-            let (Some(runtime), Some(int8)) = (
-                models::decider_runtime(),
-                models::find(models::DECIDER_INT8),
-            ) else {
-                return Err("The decision model files are missing.".into());
-            };
-            let dir = data_root().join("models");
-            // The 4-bit file is derived locally and needs about half the int8's
-            // room; refuse plainly rather than filling the disk mid-quantize.
-            let need = std::fs::metadata(&int8).map(|m| m.len() / 2).unwrap_or(0);
-            if let Some(free) = assets::free_bytes(&dir) {
-                if free < need.saturating_add(64 << 20) {
-                    let e = format!(
-                        "Not enough disk space to prepare the 4-bit decision model: it needs about {:.1} GB free, but only {:.1} GB is left. Free some space and try again.",
-                        need as f64 / (1u64 << 30) as f64,
-                        free as f64 / (1u64 << 30) as f64,
-                    );
-                    crate::setup::progress_error("decider", &e);
-                    return Err(e);
-                }
-            }
-            let part = dir.join(format!("{}.part", models::DECIDER_INT4));
-            let task = hub.start("Preparing the 4-bit decision model", 0);
-            let result = Decider::quantize_int4(&runtime, &int8, &part)
-                .map_err(|e| e.to_string())
-                .and_then(|()| {
-                    std::fs::rename(&part, dir.join(models::DECIDER_INT4))
-                        .map_err(|e| e.to_string())
-                });
-            match result {
-                Ok(()) => task.finish(),
-                Err(e) => {
-                    let _ = std::fs::remove_file(&part);
-                    task.fail(e.clone());
-                    crate::setup::progress_error("decider", &e);
-                    return Err(e);
-                }
-            }
         }
         Ok(())
     }
@@ -965,9 +818,9 @@ pub fn install_in_background(d: &Arc<crate::desktop::Desktop>) -> Result<Value, 
     Ok(json!({"operation": key}))
 }
 
-/// Where the int8 model is expected (for messages).
+/// Where the decision model is expected (for messages).
 pub fn model_path() -> PathBuf {
-    models::expected(models::DECIDER_INT8)
+    models::expected(models::DECIDER_2B)
 }
 
 #[cfg(test)]
@@ -985,148 +838,89 @@ mod tests {
     fn all() -> Installed {
         Installed {
             runtime: true,
+            weights: true,
             mmproj: true,
-            int8: true,
-            int4: true,
-            student2b: true,
-            mmproj_2b: true,
         }
     }
 
     #[test]
     fn it_is_unavailable_without_enough_video_memory_and_says_how_much() {
-        let p = plan(true, None, all(), Some(&gpu(3.0)), false);
+        let p = plan(true, all(), Some(&gpu(3.0)), false);
         assert_eq!(p.state, State::NoVram);
         assert!(p.message.contains("3.0 GB free"), "{}", p.message);
-        // The smallest model (the 2B student) is what it falls short of.
-        assert!(p.message.contains("needs 4.2 GB"), "{}", p.message);
-        let forced = plan(true, Some(Quant::Int4), all(), Some(&gpu(3.0)), false);
-        assert!(
-            forced.message.contains("needs 4.5 GB"),
-            "{}",
-            forced.message
-        );
+        assert!(p.message.contains("needs 4.3 GB"), "{}", p.message);
         // Even when turned off, a machine that cannot run it says so.
-        assert_eq!(
-            plan(false, None, all(), Some(&gpu(3.0)), false).state,
-            State::NoVram
-        );
-        assert_eq!(plan(true, None, all(), None, false).state, State::NoGpu);
+        assert_eq!(plan(false, all(), Some(&gpu(3.0)), false).state, State::NoVram);
+        assert_eq!(plan(true, all(), None, false).state, State::NoGpu);
     }
 
     #[test]
-    fn a_big_enough_card_picks_the_largest_quantization_it_can_hold() {
+    fn the_single_model_is_ready_not_installed_or_short_of_memory() {
+        // Room, files on disk: ready.
+        assert_eq!(plan(true, all(), Some(&gpu(8.0)), false).state, State::Ready);
+        // Room, but nothing downloaded yet.
         assert_eq!(
-            plan(true, None, all(), Some(&gpu(12.0)), false).quant,
-            Some(Quant::Int8)
+            plan(true, Installed::default(), Some(&gpu(8.0)), false).state,
+            State::NotInstalled
         );
-        assert_eq!(
-            plan(true, None, all(), Some(&gpu(5.0)), false).quant,
-            Some(Quant::Int4)
-        );
-        // Below the teacher's smallest, the distilled 2B student is the automatic pick.
-        assert_eq!(
-            plan(true, None, all(), Some(&gpu(4.3)), false).quant,
-            Some(Quant::Student2b)
-        );
-        // A forced quantization wins when it fits, and is refused when it does not.
-        assert_eq!(
-            plan(true, Some(Quant::Student2b), all(), Some(&gpu(12.0)), false).quant,
-            Some(Quant::Student2b)
-        );
-        assert_eq!(
-            plan(true, Some(Quant::Int4), all(), Some(&gpu(12.0)), false).quant,
-            Some(Quant::Int4)
-        );
-        assert_eq!(
-            plan(true, Some(Quant::Int8), all(), Some(&gpu(5.0)), false).state,
-            State::NoVram
-        );
+        // Not enough video memory wins over everything on disk.
+        assert_eq!(plan(true, all(), Some(&gpu(4.0)), false).state, State::NoVram);
+        // The fit is the model's own measured requirement, nothing larger.
+        assert_eq!(plan(true, all(), Some(&gpu(4.3)), false).state, State::Ready);
     }
 
     #[test]
-    fn the_student_needs_its_own_projector_not_the_teachers() {
-        let teacher_only = Installed {
-            student2b: false,
-            mmproj_2b: false,
+    fn every_conrod_decider_file_is_needed() {
+        let no_weights = Installed {
+            weights: false,
             ..all()
         };
         assert_eq!(
-            plan(
-                true,
-                Some(Quant::Student2b),
-                teacher_only,
-                Some(&gpu(8.0)),
-                false
-            )
-            .state,
+            plan(true, no_weights, Some(&gpu(8.0)), false).state,
             State::NotInstalled
         );
-        let weights_only = Installed {
-            mmproj_2b: false,
+        let no_projector = Installed {
+            mmproj: false,
             ..all()
         };
         assert_eq!(
-            plan(
-                true,
-                Some(Quant::Student2b),
-                weights_only,
-                Some(&gpu(8.0)),
-                false
-            )
-            .state,
+            plan(true, no_projector, Some(&gpu(8.0)), false).state,
+            State::NotInstalled
+        );
+        let no_runtime = Installed {
+            runtime: false,
+            ..all()
+        };
+        assert_eq!(
+            plan(true, no_runtime, Some(&gpu(8.0)), false).state,
             State::NotInstalled
         );
         assert_eq!(
-            plan(true, Some(Quant::Student2b), all(), Some(&gpu(8.0)), false).state,
-            State::Ready
-        );
-        assert_eq!(forced_quant("2b"), Some(Quant::Student2b));
-        assert_eq!(Quant::Student2b.label(), "2b");
-        assert_eq!(
-            Service::model_files(Quant::Student2b),
-            (models::DECIDER_2B, models::DECIDER_2B_MMPROJ)
+            INSTALL_IDS,
+            [
+                models::DECIDER_RUNTIME,
+                models::DECIDER_2B,
+                models::DECIDER_2B_MMPROJ
+            ]
         );
     }
 
     #[test]
     fn the_user_can_turn_it_off_even_with_room() {
-        let p = plan(false, None, all(), Some(&gpu(12.0)), false);
+        let p = plan(false, all(), Some(&gpu(12.0)), false);
         assert_eq!(p.state, State::Off);
-        assert_eq!(
-            plan(true, None, all(), Some(&gpu(12.0)), false).state,
-            State::Ready
-        );
+        assert_eq!(plan(true, all(), Some(&gpu(12.0)), false).state, State::Ready);
     }
 
     #[test]
     fn installing_and_missing_files_are_told_apart() {
         let none = Installed::default();
-        assert_eq!(
-            plan(true, None, none, Some(&gpu(8.0)), false).state,
-            State::NotInstalled
-        );
-        assert_eq!(
-            plan(true, None, none, Some(&gpu(8.0)), true).state,
-            State::Installing
-        );
-        // int8 chosen but only the 4-bit file is present: not ready, install fixes it.
-        let only4 = Installed {
-            int8: false,
-            ..all()
-        };
-        assert_eq!(
-            plan(true, None, only4, Some(&gpu(8.0)), false).state,
-            State::NotInstalled
-        );
-        assert_eq!(
-            plan(true, Some(Quant::Int4), only4, Some(&gpu(8.0)), false).state,
-            State::Ready
-        );
+        assert_eq!(plan(true, none, Some(&gpu(8.0)), false).state, State::NotInstalled);
+        assert_eq!(plan(true, none, Some(&gpu(8.0)), true).state, State::Installing);
     }
 
     #[test]
-    fn a_developer_override_is_ready_without_the_default_quant_files() {
+    fn a_developer_override_is_ready_without_the_catalogue_files() {
         let _guard = crate::HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("conrod-decider-over-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -1146,12 +940,11 @@ mod tests {
         let svc = Service::default();
         svc.configure(&Settings {
             use_decider: true,
-            decider_quant: "2b".into(),
             decider_override_model: model.display().to_string(),
             decider_override_mmproj: mmproj.display().to_string(),
             ..Settings::default()
         });
-        // No int8/int4/2b catalogue file is installed; the override is enough.
+        // No catalogue file is installed; the override is enough.
         assert_eq!(svc.plan_now().state, State::Ready);
         assert!(svc.cfg.lock().unwrap().over.is_some());
         // Turning the feature off still wins over the override.
@@ -1174,8 +967,8 @@ mod tests {
         std::fs::create_dir_all(dir.join("models")).unwrap();
         let runtime = dir.join("tools").join(models::DECIDER_RUNTIME);
         std::fs::create_dir_all(&runtime).unwrap();
-        std::fs::write(dir.join("models").join(models::DECIDER_INT8), b"x").unwrap();
-        std::fs::write(dir.join("models").join(models::DECIDER_MMPROJ), b"x").unwrap();
+        std::fs::write(dir.join("models").join(models::DECIDER_2B), b"x").unwrap();
+        std::fs::write(dir.join("models").join(models::DECIDER_2B_MMPROJ), b"x").unwrap();
         #[cfg(windows)]
         std::fs::write(runtime.join("llama.dll"), b"x").unwrap();
         #[cfg(not(windows))]
@@ -1192,8 +985,8 @@ mod tests {
         assert_eq!(row["id"], "decider");
         assert_eq!(row["downloaded"], true, "the files are on disk");
         assert_eq!(row["ready"], false, "switched off is not serving");
-        // The detail names the state in plain words; the quant it names depends
-        // on the machine's free VRAM, so only its presence is pinned here.
+        // The detail names the state in plain words; which one depends on the
+        // machine's free VRAM, so only its presence is pinned here.
         assert!(!row["detail"].as_str().unwrap().is_empty());
     }
 

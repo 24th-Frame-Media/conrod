@@ -222,7 +222,7 @@ export type Settings = Record<string, SettingValue> & {
   /** Allow OCR, Decision, and Vision to run concurrently in parallel. */
   identify_parallel?: boolean;
 };
-export type ModelInfo = { id?: string; name: string; file: string; ready: boolean; detail?: string; /** Opt-in (the decision model): not counted against the machine when missing. */ optional?: boolean; /** Disk truth: the files are installed (independent of serving/on state). */ downloaded?: boolean; /** False when no trustworthy pinned source exists yet ("not available yet"). */ available?: boolean; /** The manifest assets a Download fetches (the built-in vision row names its two GGUF files). */ assets?: string[]; /** Bytes still missing for this row, and its full size. */ bytes?: number; total_bytes?: number };
+export type ModelInfo = { id?: string; name: string; file: string; ready: boolean; detail?: string; /** Opt-in (the decision model): not counted against the machine when missing. */ optional?: boolean; /** Disk truth: the files are installed (independent of serving/on state). */ downloaded?: boolean; /** False when no trustworthy pinned source exists yet ("not available yet"). */ available?: boolean; /** The manifest assets a Download fetches (the built-in vision row names its two GGUF files). */ assets?: string[]; /** Bytes still missing for this row, and its full size. */ bytes?: number; total_bytes?: number; /** Video memory (bytes) a local model needs free. */ vramBytes?: number };
 
 /** `models_status`: live local-model rows plus the install in flight (real bytes). */
 export type ModelsStatus = {
@@ -262,7 +262,6 @@ export type DeciderLive = {
   message: string;
   model: string | null;
   device: string | null;
-  quant: 'int8' | 'int4' | '2b' | null;
   /** Requests the GPU takes at once. */
   capacity: number;
   busy: number;
@@ -280,14 +279,13 @@ export type DeciderStatus = {
   state: DeciderState;
   enabled: boolean;
   message: string;
-  quant: 'int8' | 'int4' | '2b' | null;
-  forced: 'int8' | 'int4' | '2b' | null;
   installed: boolean;
-  /** Something the chosen precision needs is missing: the Install button applies. */
+  /** Something the model needs is missing: the Install button applies. */
   needs_install: boolean;
   download_bytes: number;
   gpu: { name: string; total: number; free: number } | null;
-  needs: { int8: number; int4: number; '2b'?: number };
+  /** Video memory (bytes) the model needs free. */
+  needs: number;
   install: { done: number; total: number } | null;
 };
 export type Bootstrap = {

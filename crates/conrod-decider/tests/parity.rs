@@ -1,12 +1,12 @@
-//! Parity with the official `pplx_decider` reference (BF16, Transformers).
+//! Parity of the runtime and protocol with a reference implementation (BF16, Transformers).
 //!
 //! `prompts_match_the_reference` needs no weights. `probabilities_match_the_reference` runs the
 //! real model and is ignored unless the runtime and weights are present:
 //!
 //! ```text
 //! $env:CONROD_DECIDER_RUNTIME = "<folder with llama.dll, mtmd.dll, ggml*.dll>"
-//! $env:CONROD_DECIDER_MODEL   = "<decider-flash-v1.2-q8_0.gguf or the int4 file>"
-//! $env:CONROD_DECIDER_MMPROJ  = "<mmproj-decider-flash-v1.2-f16.gguf>"
+//! $env:CONROD_DECIDER_MODEL   = "<GGUF the fixture was made with (Q8_0)>"
+//! $env:CONROD_DECIDER_MMPROJ  = "<its F16 projector GGUF>"
 //! cargo test --release -p conrod-decider --test parity -- --ignored --nocapture
 //! ```
 //!
@@ -154,7 +154,7 @@ fn probabilities_match_the_reference() {
         "questions {count}, mean gap {:.4}, worst {worst:.4}, argmax flips {flips}",
         sum / count as f64
     );
-    // int8 (Q8_0): mean ~0.007; int4 is looser and checked by the same fixture via the env vars.
+    // Q8_0: mean ~0.007; a looser quantization is checked by the same fixture via the env vars.
     let (max_worst, max_mean) = if std::env::var("CONROD_DECIDER_LOOSE").is_ok() {
         (0.2, 0.04)
     } else {

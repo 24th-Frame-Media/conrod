@@ -252,8 +252,7 @@ npm --prefix frontend test
 | What | Where |
 | --- | --- |
 | ONNX models (`yolo26m-960.onnx`, plates, OCR, DINOv2, YuNet) | `~/.conrod/models/`; `conrod-cli install-models` (or Settings) downloads them, including `yolo26m-960.onnx` from the `assets-v1` release |
-| Decision model: `decider-flash-v1.2-q8_0.gguf` + `mmproj-decider-flash-v1.2-f16.gguf` (teacher) | `~/.conrod/models/` |
-| `conrod-decider:2b`: `conrod-decider-2b-v4-q8_0.gguf` + `mmproj-conrod-decider-2b-v4-f16.gguf` | `~/.conrod/models/`; select with Settings -> Precision -> 2B (`decider_quant = "2b"`), or it is the last automatic choice when the teacher's 4-bit does not fit |
+| Decision model, Conrod Decider: `conrod-decider-2b-v4-q8_0.gguf` + `mmproj-conrod-decider-2b-v4-f16.gguf` | `~/.conrod/models/`; the only local decision model (the old `decider_quant` setting is ignored) |
 | Spotter VLM: `conrod-spotter-2b-v4-q8_0.gguf` + `mmproj-conrod-spotter-2b-v4-f16.gguf` | `~/.conrod/models/`; the built-in vision server runs it instead of Qwen3-VL-8B whenever both files exist |
 | llama.cpp runtime (`libllama.so`, `libmtmd.so`, `libggml*.so`, `libggml-vulkan.so`, `llama-server`) | `~/.conrod/tools/decider-runtime/` |
 
@@ -270,7 +269,7 @@ Models are looked for in `CONROD_MODELS_DIR`, `~/.conrod/models` (what you downl
 
 **Hugging Face token.** `conrod-decider-2b` is in a private Hugging Face repository (`kapsikkum/conrod-decider-2b`); the spotter (`kapsikkum/conrod-spotter-2b`) is public and Apache-2.0, so it downloads without a token. The downloader sends `Authorization: Bearer <token>` to `huggingface.co` (and nowhere else) when `HF_TOKEN` is set or `~/.cache/huggingface/token` exists (`huggingface-cli login` writes it; `HF_HOME` is honoured). Without a token a 401/403/404 from Hugging Face is reported as "this file is in a private repository: set HF_TOKEN". Place the files by hand in `~/.conrod/models/` if you prefer.
 
-**VRAM** is read from amdgpu sysfs (`/sys/class/drm/card*/device/mem_info_vram_{total,used}`), falling back to `nvidia-smi`. Measured on an RX 6700 XT (12 GB), whole process, 1.6 MP requests: teacher int8 5.86 GiB, `conrod-decider:2b` 3.96 GiB, spotter 3.36 GiB; the spotter and the 2B decider resident together peak at 9.0 GiB including the ~1.7 GiB the desktop already holds.
+**VRAM** is read from amdgpu sysfs (`/sys/class/drm/card*/device/mem_info_vram_{total,used}`), falling back to `nvidia-smi`. Measured on an RX 6700 XT (12 GB), whole process, 1.6 MP requests: Conrod Decider 3.96 GiB, spotter 3.36 GiB; the spotter and the decider resident together peak at 9.0 GiB including the ~1.7 GiB the desktop already holds.
 
 **Known gaps.** The child-process kill-on-close guarantee is a job object on Windows; on Linux `llama-server` gets `PR_SET_PDEATHSIG(SIGTERM)` (set from one long-lived thread, since the kernel ties the signal to the spawning thread) plus the pid-file sweep. There is no NSIS installer on Linux; see "Linux packages" for the tarball, Arch, Flatpak and Nix.
 

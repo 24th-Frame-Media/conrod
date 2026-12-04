@@ -71,7 +71,7 @@ Two switches per album:
 ### Who judges moments
 
 - **Vision model** (default): the model reading the cars is also asked about the shoot's tags when they are clearly visible. It gives no calibrated probability: a confident answer becomes p = 0.9, an unsure one p = 0.6 (a maybe). These reads are marked *unverified*.
-- **Decision model**: Perplexity's decision model returns calibrated probabilities. It asks one yes/no question per tag plus one overall strength question, and for a burst it compares up to eight downscaled frames to pick the peak.
+- **Decision model**: Conrod Decider, the decision model, returns calibrated probabilities. It asks one yes/no question per tag plus one overall strength question, and for a burst it compares up to eight downscaled frames to pick the peak.
 
 ### Where the decision model runs
 
@@ -79,7 +79,7 @@ Two switches per album:
 - **Local (this PC)**: force the on-device model.
 - **OpenRouter**: force the OpenRouter transport.
 
-The decision model sees the whole frame and the car crop, and it runs live during identify. Its questions and probabilities appear on the DECIDER node of the Ingest flowchart. On a small card (8 GB or less) running the 8-bit model, a decision call waits for the scan's detector and face passes instead of loading beside them.
+The decision model sees the whole frame and the car crop, and it runs live during identify. Its questions and probabilities appear on the DECIDER node of the Ingest flowchart.
 
 A missing key, a timeout, or a broken reply leaves the frame unjudged. Nothing is demoted and the scan does not wait.
 

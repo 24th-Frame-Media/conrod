@@ -105,7 +105,7 @@ export function DeveloperModels({ draft, saved, onChange }: Props) {
               <h4 id="developer-decider">Decision model</h4>
               <p className="section-hint selectable">
                 {status
-                  ? `${status.decider.overridden ? 'Overridden' : 'Default (auto quant)'}${status.decider.model ? `: ${status.decider.name || status.decider.model}` : ''}`
+                  ? `${status.decider.overridden ? 'Overridden' : 'Default (Conrod Decider)'}${status.decider.model ? `: ${status.decider.name || status.decider.model}` : ''}`
                   : 'Checking the effective model…'}
               </p>
             </header>

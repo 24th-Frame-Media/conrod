@@ -40,7 +40,7 @@
 | A background car is dimmed | It is not the car under your autofocus area | Normal. It drives no rating or cull. |
 | No keeper because all frames are soft | The album's blur bar is above every frame | Lower strictness, or open the best frame and rate it by hand. |
 | Moments never appear | No working model, or below the 0.85 threshold | Check the Moments row; many vision-model moments show as *maybe*. |
-| **Not enough video memory** (decision model) | Another program or Ollama is using the card, or the card is too small | Close it, choose 4-bit, or leave the decision model off; nothing is demoted. |
+| **Not enough video memory** (decision model) | Another program or Ollama is using the card, or the card is too small | Close it, or leave the decision model off; nothing is demoted. |
 
 ## Lightroom
 

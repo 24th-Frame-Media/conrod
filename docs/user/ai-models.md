@@ -29,7 +29,7 @@ Prices and limits were checked on **22 November 2026**. Check the provider's pag
 | **Faces/eyes** | Finds faces and checks whether eyes are open, so a shut eye can lower a portrait's rating. It can also help suggest names. Nothing leaves your PC. | Your PC | About 43 MB, installed automatically. Turn on with **People**. |
 | **Sharpness/quality** | Checks how sharp the subject is. The main sharpness check is a measurement of the picture itself and needs no download. The optional quality model scores a subject's technical quality and is used only to choose between two equally sharp frames. | Your PC | The optional model is a small extra download. Off by default. |
 | **Vision model** | Looks at a cropped picture of a car and reads **make, model, colour, team and race number**. This is the model that "knows what a car is". It is the slowest part of a scan. | (coming) **Built into Conrod** ("This PC (built-in)"), no extra program needed. Or your PC through **Ollama** (a free program you install yourself). Or the cloud (OpenRouter, OpenCode credits, and others). | Built-in: about 5.2 GB of download and about 6 GB of free video memory (the graphics card's own memory). Ollama: about 6 GB of each. Cloud: a key. |
-| **Decision model** | Answers yes/no questions about a photo: tyre smoke? a kiss? the peak of a jump? It helps choose between equally sharp frames. Optional. | On-device: your PC's graphics card. Cloud moments: JEV through OpenCode credits. | About 5.5 GB download and about 6.5 GB of free video memory for the on-device model (or about 4.5 GB in the smaller "4-bit" version). |
+| **Decision model** | Answers yes/no questions about a photo: tyre smoke? a kiss? the peak of a jump? It helps choose between equally sharp frames. Optional. | On-device: your PC's graphics card. Cloud moments: JEV through OpenCode credits. | About 3 GB download and about 4.25 GB of free video memory for the on-device model (Conrod Decider). |
 
 **The vision model can stand in for the decision model.** (coming) If the on-device model does not fit or you do not want
 its download, the vision model can answer the same yes/no questions using the full photo and car crop in the car-reading
@@ -104,7 +104,7 @@ With no graphics card and no key, Conrod still reads plates and race numbers, bu
 For an 8 GB card, common in gaming laptops. The vision and decision models do not both fit on the card. If you have a key:
 
 1. Vision model in the **cloud** (OpenRouter or OpenCode credits), so the card is free for the detector.
-2. Decision model on your **graphics card**, in the smaller 4-bit version if Conrod offers it. Or skip it and let the
+2. Decision model on your **graphics card**. Or skip it and let the
    cloud vision model answer the moment questions (a bit less precise, much faster).
 
 With **no key**: use the built-in vision model (coming) and let it answer the moment questions too. It is the only big
@@ -164,7 +164,7 @@ OpenRouter's public list on 22 November 2026, plus the 5.5% fee on the money you
 
 ### 4.5 The on-device decision model is not available through OpenRouter
 
-The on-device **decision model** runs on your graphics card. OpenRouter's Perplexity decision model accepts text and JSON,
+The on-device **decision model** runs on your graphics card. OpenRouter's hosted decision model accepts text and JSON,
 not images, so Conrod does not send photos to it. OpenCode credits support JEV for moment checks with the same key used for
 vision reads.
 ### 4.6 Privacy
@@ -280,7 +280,7 @@ The key test loads OpenCode's model list and spends no model credit.
   cloud provider. You can add more than one; Conrod shares the work between them. **Use a vision model** is the on/off switch.
   (coming) **Moments are judged by**: Automatic (the decision model if it fits, otherwise the vision model), Decision model,
   or Vision model.
-- **Decision model** row: **Use the decision model** switch and **Precision** (8-bit or the smaller 4-bit). The on-device
+- **Decision model** row: **Use the decision model** switch. The on-device
   model runs on your graphics card.
 - (coming) The first-run **setup wizard** has an "AI helpers" step that picks sensible choices from your graphics card and
   any key you paste, and shows how long a 1,000-photo shoot should take. **Re-check my setup** in Settings runs it again.
@@ -301,7 +301,7 @@ The key test loads OpenCode's model list and spends no model credit.
 | "does not support images" or empty answers | The model cannot look at pictures | Pick one from the tables above, or filter by **Input: Image** on openrouter.ai/models |
 | **400**, "MissingSessionID" | A custom **Endpoint** points at OpenCode's Go base | Clear **Endpoint** so Conrod uses the credits base |
 | Numbers say "Number read by OCR only" | Vision is off or failed for that car | Check the vision switch and server; the scan screen says why |
-| "Not enough video memory: X free, needs Y" (decision model) | Another program (a game, a video, Ollama) is using the card, or the card is too small for both models | Close it, choose the 4-bit version, or leave the on-device model off. You can select JEV through OpenCode credits for moments. (coming) The vision model can answer moment questions too. The scan works without either |
+| "Not enough video memory: X free, needs Y" (decision model) | Another program (a game, a video, Ollama) is using the card, or the card is too small for both models | Close it, or leave the on-device model off. You can select JEV through OpenCode credits for moments. (coming) The vision model can answer moment questions too. The scan works without either |
 | (coming) "Built-in vision model: not enough video memory" | The card has under about 6 GB free | Close other programs that use the graphics card, use a cloud vision server, or leave vision off |
 | (coming) The built-in vision model download stops or fails | A dropped connection or full disk (it needs about 5.2 GB free) | Press download again: it carries on where it stopped and checks the file when done |
 | "No graphics card was found" | Detection runs on the processor | Fine, just slower. Cloud vision still works |
@@ -319,7 +319,7 @@ workspace **budget**, and delete the key on the provider's website if you ever s
 - OpenRouter model list and prices: openrouter.ai/api/v1/models (queried that day)
 - OpenRouter credits, fees, privacy: openrouter.ai/docs/faq
 - OpenRouter free-model and rate limits: openrouter.ai/docs/api/reference/limits
-- Why the decision model is not offered through OpenRouter (images not yet supported): openrouter.ai/perplexity/pplx-decider-flash-v1.3
+- Why the decision model is not offered through OpenRouter (images not yet supported): see the hosted decision model's page on openrouter.ai
 - Built-in vision model files and sizes: huggingface.co/ggml-org/Qwen2.5-VL-7B-Instruct-GGUF (Apache-2.0)
 - OpenCode Console plans, credits, fees and privacy: opencode.ai/docs/console/billing, opencode.ai/docs/console/models
 - OpenCode credits vs Go: the Console inference base charges the balance (`billing_source: "balance"`); `/inference/go` draws the Go coding subscription: opencode.ai/docs/console/api/inference, opencode.ai/docs/console/go

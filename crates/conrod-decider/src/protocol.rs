@@ -1,5 +1,5 @@
 //! The joint inline-readout protocol (version 3): validation, prompt construction and
-//! answer formatting. A port of `pplx_decider/protocol.py`, token for token, with no
+//! answer formatting. A port of the reference `protocol.py`, token for token, with no
 //! dependency on the runtime so it is testable without weights.
 
 use crate::{Answer, Ordered, Question, Request};

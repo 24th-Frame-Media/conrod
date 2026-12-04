@@ -29,7 +29,7 @@ With no card and no key, Conrod still reads plates and race numbers with OCR, bu
 For many gaming laptops. The vision and decision models are each too big to sit on the card together.
 
 1. Put the **vision model in the cloud** (OpenRouter or OpenCode credits), leaving the card for the detector.
-2. Put the **decision model on the card**, in the smaller 4-bit version if offered. Or skip it and let the cloud vision model judge moments.
+2. Put the **decision model on the card**. Or skip it and let the cloud vision model judge moments.
 3. With no key: keep vision local, and let the same model judge moments. It is slow but fits.
 
 Conrod chooses between these when a scan starts and tells you what it chose.

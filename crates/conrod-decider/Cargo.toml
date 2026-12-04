@@ -1,6 +1,6 @@
 [package]
 name = "conrod-decider"
-description = "Perplexity's decision model (pplx-decider-flash) run in-process through llama.cpp: joint questions in, calibrated answers out."
+description = "Conrod Decider, the decision model, run in-process through llama.cpp: joint questions in, calibrated answers out."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

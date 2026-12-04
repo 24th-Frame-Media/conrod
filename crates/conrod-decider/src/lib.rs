@@ -1,4 +1,4 @@
-//! Perplexity's decision model (`pplx-decider-flash`) run in-process.
+//! Conrod Decider, the decision model, run in-process.
 //!
 //! The model answers many questions about one state (text and/or images) in a single
 //! forward pass: no generation, a small readout head read at one marker per question.
@@ -34,8 +34,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-/// Calibrated temperature of `pplx-decider-flash-v1.2` (`decision_config.json`); used
-/// only when the GGUF carries none.
+/// Calibrated temperature (`decision_config.json`); used only when the GGUF carries none.
 pub const DEFAULT_TEMPERATURE: f64 = 1.5539092221462472;
 /// Images are resized to at most this many pixels (the checkpoint's `max_pixels`).
 pub const MAX_PIXELS: u64 = 1_638_400;

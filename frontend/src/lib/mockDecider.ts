@@ -48,12 +48,12 @@ export function mockDeciderStatus(): DeciderStatus {
   const state: DeciderState = v === 'run' ? 'ready' : STATE_OF[v] ?? 'ready';
   const lowVram = state === 'no_vram';
   return {
-    state, enabled: state !== 'off', quant: lowVram || state === 'no_gpu' ? null : 'int8', forced: null,
+    state, enabled: state !== 'off',
     installed: state === 'ready' || state === 'off', needs_install: state === 'not_installed',
-    download_bytes: state === 'not_installed' ? 5_868_000_000 : 0,
+    download_bytes: state === 'not_installed' ? 2_984_435_328 : 0,
     gpu: state === 'no_gpu' ? null : { name: 'NVIDIA GeForce RTX 3070 Ti Laptop GPU', total: 8 * GB, free: lowVram ? 3 * GB : 7.1 * GB },
-    needs: { int8: 6.5 * GB, int4: 4.5 * GB },
-    message: lowVram ? 'Not enough video memory: 3.0 GB free, needs 4.5 GB.' : state === 'no_gpu' ? 'No graphics card was found for the decision model.' : state === 'off' ? 'Turned off in Settings' : state === 'not_installed' ? 'Not installed yet' : 'Ready',
+    needs: 4.25 * GB,
+    message: lowVram ? 'Not enough video memory: 3.0 GB free, needs 4.3 GB.' : state === 'no_gpu' ? 'No graphics card was found for the decision model.' : state === 'off' ? 'Turned off in Settings' : state === 'not_installed' ? 'Not installed yet' : 'Ready',
     install: null,
   };
 }
@@ -62,12 +62,12 @@ export function mockDeciderStatus(): DeciderStatus {
 export function startDeciderSim(emit: (p: DeciderLive) => void, thumb: (k: number) => string): () => void {
   const v = variant();
   const base = (state: DeciderState, message: string): DeciderLive => ({
-    state, enabled: state !== 'off', message, model: 'Conrod Decider', device: 'NVIDIA GeForce RTX 3070 Ti Laptop GPU', quant: 'int8', capacity: 1,
+    state, enabled: state !== 'off', message, model: 'Conrod Decider', device: 'NVIDIA GeForce RTX 3070 Ti Laptop GPU', capacity: 1,
     busy: 0, queued: 0, done: 0, errors: 0, avg_ms: null, current: null, recent: [], install: null,
   });
   if (v !== 'run' && v !== 'none') {
     const status = mockDeciderStatus();
-    emit({ ...base(status.state, status.message), device: null, quant: status.quant });
+    emit({ ...base(status.state, status.message), device: null });
     return () => undefined;
   }
   if (v === 'none') { emit(base('ready', 'Ready')); return () => undefined; }

@@ -144,13 +144,6 @@
   flex: 1; min-width: 0; font-family: var(--mono); font-size: var(--fs-xs); padding: var(--space-2) var(--space-2);
 }
 .ai-settings .pick-meta { color: var(--text-mute); font-size: var(--fs-xs); padding: var(--space-1) 0 0 72px; }
-.ai-settings .mo-opts { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; padding: var(--space-2) 0 1px 72px; }
-.ai-settings .mo-opts label { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--fs-xs); color: var(--text-mute); }
-.ai-settings .mo-opts select {
-  background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-sm);
-  padding: 2px var(--space-2); font-size: var(--fs-xs); color: var(--text-dim); cursor: pointer; max-width: 150px;
-}
-.ai-settings .mo-opts select:hover { border-color: var(--line-hover); color: var(--text); }
 
 /* ---- built-in card: per-model switch rows ---- */
 .ai-settings .mo {
@@ -167,7 +160,6 @@
 .ai-settings .mo-name { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: var(--space-2); flex-wrap: wrap; }
 .ai-settings .mo-name .mono { color: var(--text); word-break: break-word; }
 .ai-settings .mo-meta { color: var(--text-dim); font-size: var(--fs-xs); white-space: nowrap; }
-.ai-settings .mo .mo-opts { padding-left: var(--space-12); }
 .ai-settings .mo-dl { flex: none; }
 /* A real, indeterminate running state while the installer works. */
 .ai-settings .mo-dl.running { display: inline-flex; align-items: center; gap: var(--space-2); }
@@ -188,6 +180,7 @@
   background: var(--good); transition: width .4s var(--ease);
 }
 /* A plain-language install failure stays on the row, with Retry. */
+.ai-settings .mo-needs { color: var(--text-mute); font-size: var(--fs-xs); line-height: 1.4; margin: var(--space-1) 0 0 var(--space-12); }
 .ai-settings .mo-fail { color: var(--bad); font-size: var(--fs-xs); line-height: 1.4; margin: var(--space-1) 0 0 var(--space-12); }
 /* No pinned source: an honest dead end, not a Download button. */
 .ai-settings .mo-na {

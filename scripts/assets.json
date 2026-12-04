@@ -166,35 +166,11 @@
       ]
     },
     {
-      "name": "decider-flash-v1.2-q8_0.gguf",
-      "dest": "models",
-      "extract": false,
-      "optional": true,
-      "licence": "Apache-2.0 (Perplexity pplx-decider-flash-v1.2, official GGUF; opt-in decision model, 5.2 GB)",
-      "sha256": "ffb27ade8976765b0e6943a0b7f5f3fd0f7042d45ad90256a76d608bcd3942c2",
-      "size": 5157837472,
-      "sources": [
-        "https://huggingface.co/perplexity-ai/pplx-decider-flash-gguf-v1.2/resolve/main/decider-flash-v1.2-q8_0.gguf"
-      ]
-    },
-    {
-      "name": "mmproj-decider-flash-v1.2-f16.gguf",
-      "dest": "models",
-      "extract": false,
-      "optional": true,
-      "licence": "Apache-2.0 (Perplexity pplx-decider-flash-v1.2 vision projector, official GGUF)",
-      "sha256": "b2459e42a5f12c9ecbc81742a91cb93b6bbe5082297b4aa9578d453ddcbecfab",
-      "size": 672423040,
-      "sources": [
-        "https://huggingface.co/perplexity-ai/pplx-decider-flash-gguf-v1.2/resolve/main/mmproj-decider-flash-v1.2-f16.gguf"
-      ]
-    },
-    {
       "name": "conrod-decider-2b-v4-q8_0.gguf",
       "dest": "models",
       "extract": false,
       "optional": true,
-      "licence": "Apache-2.0 (conrod-decider:2b v4, a Qwen3-VL-2B student distilled from pplx-decider-flash-v1.2; opt-in decision model, 2.2 GB)",
+      "licence": "Apache-2.0 (Conrod Decider v4; opt-in decision model, 2.2 GB)",
       "note": "Public Hugging Face repo, Apache-2.0.",
       "sha256": "752b0ca39d063314235de8ad0ef005f0b0d8acebf30a973f23a7ca881f4c102f",
       "size": 2165040512,
@@ -207,8 +183,8 @@
       "dest": "models",
       "extract": false,
       "optional": true,
-      "licence": "Apache-2.0 (conrod-decider:2b v4 vision projector)",
-      "note": "Public Hugging Face repo, Apache-2.0. token for kapsikkum).",
+      "licence": "Apache-2.0 (Conrod Decider v4 vision projector)",
+      "note": "Public Hugging Face repo, Apache-2.0.",
       "sha256": "61917506a8eadf52e392a3eafbf3cd73e23312569ebbdbd9ca372c2c7753f231",
       "size": 819394816,
       "sources": [

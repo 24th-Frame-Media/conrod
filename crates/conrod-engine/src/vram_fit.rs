@@ -19,16 +19,12 @@ use conrod_core::models;
 use conrod_core::packs::{self, VisionPack};
 use conrod_core::profile::ShootPreset;
 use conrod_core::settings::Settings;
-use conrod_decider::gating::{self, Quant, GIB};
+use conrod_decider::gating::GIB;
 use conrod_decider::vram;
 use serde_json::{json, Value};
 
-/// The 8-bit decision model: weights and projector for a typical request.
-pub const DECIDER_INT8_BYTES: u64 = 48 * GIB / 10;
-/// The 4-bit decision model: the same projector, smaller weights.
-pub const DECIDER_INT4_BYTES: u64 = 26 * GIB / 10;
-/// The distilled 2B decision model: 2.17 GB weights, 0.82 GB projector, KV and
-/// compute buffers. Measured 3.96 GiB resident on an RX 6700 XT (Vulkan/RADV).
+/// The decision model (Conrod Decider): 2.17 GB weights, 0.82 GB projector, KV
+/// and compute buffers. Measured 3.96 GiB resident on an RX 6700 XT (Vulkan/RADV).
 pub const DECIDER_2B_BYTES: u64 = 4 * GIB;
 /// qwen3-vl:8b Q4_K_M plus its projector, with `num_ctx` 8192.
 pub const VISION_BYTES: u64 = 6 * GIB;
@@ -118,110 +114,22 @@ pub fn fit(card_bytes: u64, decision_bytes: u64, vision_bytes: u64) -> Fit {
     }
 }
 
-/// The footprint of a decider quant: its files plus the context allowance,
+/// The footprint of the decision model: its files plus the context allowance,
 /// never less than the documented size.
-pub fn decider_bytes(quant: Quant) -> u64 {
-    let (files, documented) = match quant {
-        Quant::Int8 => (
-            [models::DECIDER_INT8, models::DECIDER_MMPROJ],
-            DECIDER_INT8_BYTES,
-        ),
-        Quant::Int4 => (
-            [models::DECIDER_INT4, models::DECIDER_MMPROJ],
-            DECIDER_INT4_BYTES,
-        ),
-        Quant::Student2b => (
-            [models::DECIDER_2B, models::DECIDER_2B_MMPROJ],
-            DECIDER_2B_BYTES,
-        ),
-    };
+pub fn decider_bytes() -> u64 {
     let mut total = 0u64;
-    for name in files {
+    for name in [models::DECIDER_2B, models::DECIDER_2B_MMPROJ] {
         let Some(path) = models::find(name) else {
-            return documented;
+            return DECIDER_2B_BYTES;
         };
         let Ok(meta) = std::fs::metadata(path) else {
-            return documented;
+            return DECIDER_2B_BYTES;
         };
         total = total.saturating_add(meta.len());
     }
-    total.saturating_add(CONTEXT_ALLOWANCE).max(documented)
+    total.saturating_add(CONTEXT_ALLOWANCE).max(DECIDER_2B_BYTES)
 }
 
-/// The vision service identify would call when it runs on this machine.
-/// `None` for cloud, a remote or LAN Ollama server, or vision turned off: those
-/// never compete for this card.
-pub fn local_vision(settings: &Settings) -> Option<(String, String)> {
-    if !settings.use_vlm {
-        return None;
-    }
-    let local = |provider: &str, host: &str, model: &str| {
-        if provider.eq_ignore_ascii_case("builtin") {
-            let label = if model.trim().is_empty() {
-                "conrod-spotter-2b"
-            } else {
-                model.trim()
-            };
-            return Some(("builtin".to_string(), label.to_string()));
-        }
-        let host = if host.trim().is_empty() {
-            conrod_core::settings::DEFAULT_VLM_HOST
-        } else {
-            host.trim()
-        };
-        (provider.eq_ignore_ascii_case("ollama") && conrod_io::vlm::is_loopback_host(host))
-            .then(|| (host.trim_end_matches('/').to_string(), model.to_string()))
-    };
-    if !settings.vlm_services.is_empty() {
-        // Every enabled service can receive calls (failover / round-robin), so
-        // any enabled loopback Ollama counts toward this card's VRAM even when
-        // placed behind a cloud service. Every configured service off means
-        // nothing is asked (no fallback to legacy single-provider fields).
-        settings
-            .vlm_services
-            .iter()
-            .filter(|s| s.enabled)
-            .find_map(|s| local(&s.provider, &s.host, &s.model))
-    } else {
-        local(
-            &settings.vlm_provider,
-            &settings.vlm_host,
-            &settings.vlm_model,
-        )
-    }
-}
-
-/// What the built-in vision server holds for `pack`: a developer override's
-/// real file size when set, else the pack's measured footprint.
-pub fn builtin_vision_bytes_for(pack: &VisionPack) -> u64 {
-    if let Some(model) = models::vlm_override().and_then(|o| o.model) {
-        let mmproj = models::vlm_override().and_then(|o| o.mmproj);
-        let weights = std::fs::metadata(&model).map(|m| m.len()).unwrap_or(0);
-        let projector = mmproj
-            .and_then(|p| std::fs::metadata(p).ok())
-            .map(|m| m.len())
-            .unwrap_or(0);
-        return weights + projector;
-    }
-    pack.vram_bytes
-}
-
-/// What the built-in vision server holds for today's default pack (the shim's
-/// choice: vehicles when installed, else stock). Call sites with an album must
-/// use [`plan_for`].
-pub fn builtin_vision_bytes() -> u64 {
-    let pack = packs::default_for_with("auto", models::pack_installed);
-    builtin_vision_bytes_for(pack)
-}
-
-/// The live fit check for these settings, with the reader this album's shoot
-/// type resolves to.
-pub fn plan(settings: &Settings) -> Fit {
-    plan_for(settings, ShootPreset::parse(&settings.scan_profile))
-}
-
-/// [`plan`] for an explicit shoot preset: reserve the pack the next run will
-/// actually read with, not always the vehicles reader.
 pub fn plan_for(settings: &Settings, preset: ShootPreset) -> Fit {
     plan_for_with(
         settings,
@@ -240,12 +148,7 @@ fn plan_for_with(
     let decision_bytes = if !crate::decider::wants_decider(settings) {
         0
     } else {
-        let forced = crate::decider::forced_quant(&settings.decider_quant);
-        // The auto gate measures what the card can hold; its thresholds are the
-        // ones an install already uses. A card too small for every model still
-        // reports the smallest footprint, so the warning has real numbers.
-        let quant = gating::choose(card_bytes, forced).unwrap_or(Quant::Student2b);
-        decider_bytes(quant)
+        decider_bytes()
     };
     let choice = packs::choose_with(settings, preset, &installed);
     let vision_bytes = match local_vision(settings) {
@@ -328,6 +231,9 @@ mod tests {
     use super::*;
     use conrod_core::settings::VlmService;
 
+    /// A decision footprint larger than the real one, to exercise the serial fallback.
+    const BIG_DECIDER_BYTES: u64 = 48 * GIB / 10;
+
     #[test]
     fn both_models_fit_exactly_when_their_sizes_reach_the_card() {
         let card = 16 * GIB;
@@ -337,19 +243,18 @@ mod tests {
         assert!(fits.both_local());
 
         // One gigabyte short is the serial fallback, not a blocked run.
-        let serial = fit(8 * GIB, DECIDER_INT8_BYTES, VISION_BYTES);
+        let serial = fit(8 * GIB, BIG_DECIDER_BYTES, VISION_BYTES);
         assert!(!serial.fits_both);
         assert_eq!(serial.mode, Mode::Serial);
         assert!(serial.both_local());
     }
 
     #[test]
-    fn the_student_is_the_smallest_decider_footprint() {
-        const { assert!(DECIDER_2B_BYTES < DECIDER_INT8_BYTES) };
+    fn the_decider_footprint_clears_the_gate_requirement() {
         // Without its files on disk the documented size stands, and it clears
-        // the gate's own 2B requirement (no model is chosen that cannot load).
-        assert!(DECIDER_2B_BYTES <= Quant::Student2b.vram_needed());
-        let bytes = decider_bytes(Quant::Student2b);
+        // the gate's own requirement (no model is chosen that cannot load).
+        assert!(DECIDER_2B_BYTES <= conrod_decider::gating::VRAM_NEEDED);
+        let bytes = decider_bytes();
         assert!(bytes >= DECIDER_2B_BYTES);
     }
 
@@ -359,8 +264,7 @@ mod tests {
         // Spotter + the 2B decider is what was measured co-resident (9.0 GiB peak
         // with ~1.7 GiB already used by the desktop); it fits a 12 GiB card.
         assert!(fit(12 * GIB, DECIDER_2B_BYTES, SPOTTER_BYTES).fits_both);
-        assert!(fit(12 * GIB, decider_bytes(Quant::Int8), SPOTTER_BYTES).fits_both);
-    }
+            }
 
     #[test]
     fn only_one_local_model_is_never_a_fit_both_failure() {
@@ -372,25 +276,25 @@ mod tests {
         );
         assert_eq!(fits.mode, Mode::Concurrent);
         assert!(!fits.both_local());
-        let cloud_only = fit(4 * GIB, DECIDER_INT8_BYTES, 0);
+        let cloud_only = fit(4 * GIB, BIG_DECIDER_BYTES, 0);
         assert!(cloud_only.fits_both);
-        assert!(!cloud_only.decision_fits, "the teacher does not fit 4 GiB");
+        assert!(!cloud_only.decision_fits, "a 4.8 GB footprint does not fit 4 GiB");
         assert_eq!(cloud_only.mode, Mode::Concurrent);
     }
 
     #[test]
     fn a_card_with_no_room_for_both_says_serial_with_real_numbers() {
         let card = 8 * GIB;
-        let serial = fit(card, DECIDER_INT8_BYTES, VISION_BYTES);
+        let serial = fit(card, BIG_DECIDER_BYTES, VISION_BYTES);
         assert_eq!(serial.card_bytes, card);
-        assert_eq!(serial.decision_bytes, DECIDER_INT8_BYTES);
+        assert_eq!(serial.decision_bytes, BIG_DECIDER_BYTES);
         assert!(
             !serial.fits_both,
             "4.8 GB + 6 GB does not fit a card that reports 8 GiB"
         );
         let wire = serial.json();
         assert_eq!(wire["cardBytes"], json!(card));
-        assert_eq!(wire["decisionBytes"], json!(DECIDER_INT8_BYTES));
+        assert_eq!(wire["decisionBytes"], json!(BIG_DECIDER_BYTES));
         assert_eq!(wire["visionBytes"], json!(VISION_BYTES));
         assert_eq!(wire["fitsBoth"], json!(false));
         // Each model fits on its own on this card; they only fail together,
@@ -402,7 +306,7 @@ mod tests {
 
     #[test]
     fn the_contract_field_always_carries_the_seven_keys() {
-        let wire = fit(12 * GIB, DECIDER_INT4_BYTES, VISION_BYTES).json();
+        let wire = fit(12 * GIB, DECIDER_2B_BYTES, VISION_BYTES).json();
         for key in [
             "cardBytes",
             "decisionBytes",
@@ -785,7 +689,7 @@ mod tests {
             Some(("builtin".to_string(), "qwen3-vl:8b".to_string())),
             "built-in Qwen3-VL competes for this machine's GPU"
         );
-        let serial = fit(8 * GIB, DECIDER_INT8_BYTES, VISION_BYTES);
+        let serial = fit(8 * GIB, BIG_DECIDER_BYTES, VISION_BYTES);
         assert_eq!(serial.mode, Mode::Serial);
     }
 }

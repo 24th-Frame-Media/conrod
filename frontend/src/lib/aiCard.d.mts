@@ -96,7 +96,6 @@ export const ADD_ORDER: readonly string[];
 export const ADD_DESC: Record<string, string>;
 export const THINK_HINT: string;
 export const BUILTIN: { name: string; tag: string; note: string; models: readonly BuiltinModel[] };
-export const DECIDER_QUANTS: readonly SharingOption[];
 export const BUILTIN_ROW_ID: Record<string, string>;
 export const SHARING: readonly SharingOption[];
 export const SHARING_HINT: string;
@@ -171,8 +170,15 @@ export function briefReason(message: unknown): string;
 export function helperView(helperId: string, facts?: HelperFacts): HelperView;
 export function vramNeedReason(bytes?: number, cardBytes?: number): string;
 export function vramConsequence(input?: { visionFits?: boolean; decisionFits?: boolean }): string;
-export type VramNotice = { visionFits: boolean; decisionFits: boolean; text: string };
-export function vramNotice(vram?: { visionFits?: boolean; decisionFits?: boolean } | null): VramNotice | null;
+/** `detail` names how much video memory each short-changed model needs and what this PC has. */
+export type VramNotice = { visionFits: boolean; decisionFits: boolean; text: string; detail: string };
+export function vramNotice(vram?: { visionFits?: boolean; decisionFits?: boolean; cardBytes?: number } | null): VramNotice | null;
+export const LOCAL_MODEL_FACTS: Record<string, { download: number; vram: number }>;
+/** A video-memory figure rounded up to one decimal ("4.3 GB"). */
+export function vramWords(bytes: number): string;
+export function localModelNeeds(id: string, row?: { total_bytes?: number; vramBytes?: number } | null): { download: number; vram: number };
+/** "About 3.0 GB download · needs about 4.3 GB of video memory" (second half only once installed). */
+export function needsLine(id: string, row?: { total_bytes?: number; vramBytes?: number } | null, options?: { installed?: boolean }): string;
 export function decisionServices(settings?: Record<string, unknown>): ServiceState[];
 export function localJudgeEnabled(settings?: Record<string, unknown>): boolean;
 export function visionServices(cards?: readonly unknown[]): ServiceState[];
@@ -211,5 +217,7 @@ export function pcChoice(input?: {
   failed?: string | null;
   size?: string | null;
   progress?: string | null;
+  /** A plain figure such as "3.5 GB" (see vramWords). */
+  vram?: string;
 }): PcChoiceView;
 export function onlineChoice(cards?: readonly ServiceCard[]): { services: OnlineService[]; active: boolean };

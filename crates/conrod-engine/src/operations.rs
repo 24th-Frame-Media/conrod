@@ -258,10 +258,7 @@ fn ocr_models(settings: &Settings) -> (String, &'static str) {
 /// The Decision stage's model line: whichever service will answer.
 fn decision_models(settings: &Settings) -> (String, &'static str) {
     if settings.use_decider {
-        (
-            format!("pplx-decider-flash ({})", settings.decider_quant),
-            "GPU",
-        )
+        ("Conrod Decider".into(), "GPU")
     } else if let Some(service) = settings
         .moments_services
         .iter()

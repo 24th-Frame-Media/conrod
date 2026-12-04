@@ -192,7 +192,7 @@ test('the app hands the album order to the engine-facing screens, not a hardcode
 
 // ---- F-P2-4: the decider lane belongs to its own album ----
 
-const feed = (over = {}) => ({ state: 'running', enabled: true, message: '', model: 'jev', device: 'GPU', quant: 'int8', capacity: 2, busy: 1, queued: 0, done: 3, errors: 0, avg_ms: 400, current: null, recent: [], install: null, ...over });
+const feed = (over = {}) => ({ state: 'running', enabled: true, message: '', model: 'jev', device: 'GPU', capacity: 2, busy: 1, queued: 0, done: 3, errors: 0, avg_ms: 400, current: null, recent: [], install: null, ...over });
 
 test('album A\'s global decider feed never shows on album B', () => {
   const global = feed({ done: 11 });

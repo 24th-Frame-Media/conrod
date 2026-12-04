@@ -8,7 +8,7 @@ import { deciderStepNode } from '../src/lib/identifyFlow.mjs';
 import { FIELDS, SECTIONS } from '../src/lib/settings.mjs';
 
 const live = (extra = {}) => ({
-  state: 'ready', enabled: true, message: 'Ready.', model: 'pplx-decider-flash-v1.2', device: 'RTX 3070 Ti', quant: 'int8',
+  state: 'ready', enabled: true, message: 'Ready.', model: 'Conrod Decider', device: 'RTX 3070 Ti',
   capacity: 1, busy: 0, queued: 0, done: 0, errors: 0, avg_ms: null, current: null, recent: [], install: null, ...extra,
 });
 
@@ -26,7 +26,7 @@ test('the node says why it is dimmed and counts frames once it works', () => {
   assert.deepEqual([busy.off, busy.state, busy.sub], [false, 'active', 'Moments']);
   assert.match(busy.meta, /12 frames/);
   assert.match(busy.meta, /1 failed/);
-  assert.match(busy.meta, /int8/);
+  assert.doesNotMatch(busy.meta, /int8|int4/);
   assert.match(busy.meta, /340 ms/);
   const finished = deciderNode(live({ done: 40, avg_ms: 1300 }));
   assert.deepEqual([finished.state, finished.sub], ['done', 'Moments']);
@@ -116,7 +116,7 @@ test('DECIDER node names the serving cloud service, never the local "not install
   assert.equal(node.sub, serving);
   assert.equal(node.title, serving);
   assert.doesNotMatch(node.title, /not (installed|downloaded)/i);
-  assert.doesNotMatch(node.title, /pplx-decider/i, 'never names the local model as the server');
+  assert.doesNotMatch(node.title, /Conrod Decider/i, 'never names the local model as the server');
 
   const step = deciderStepNode(notInstalled, serving);
   assert.equal(step.off, false);
@@ -157,44 +157,43 @@ test('small formatters', () => {
   assert.equal(msWords(420), '420 ms');
   assert.equal(msWords(1340), '1.3 s');
   assert.equal(msWords(null), '');
-  assert.equal(sizeWords(5_868_000_000), '5.9 GB');
+  assert.equal(sizeWords(2_984_435_328), '3.0 GB');
   assert.equal(sizeWords(672_423_040), '672 MB');
   assert.equal(deciderWord('running'), 'deciding');
 });
 
 test('the settings card explains each state and offers install only where it can work', () => {
   const status = (extra = {}) => ({
-    state: 'not_installed', enabled: false, message: '', quant: 'int8', forced: null, installed: false, needs_install: true, download_bytes: 5_868_000_000,
-    gpu: { name: 'GPU', total: 8 * 2 ** 30, free: 7 * 2 ** 30 }, needs: { int8: 6.5 * 2 ** 30, int4: 4.5 * 2 ** 30 }, install: null, ...extra,
+    state: 'not_installed', enabled: false, message: '', installed: false, needs_install: true, download_bytes: 2_984_435_328,
+    gpu: { name: 'GPU', total: 8 * 2 ** 30, free: 7 * 2 ** 30 }, needs: 4.25 * 2 ** 30, install: null, ...extra,
   });
   const fresh = statusLine(status());
   assert.equal(fresh.title, 'Not downloaded');
-  assert.match(fresh.detail, /5\.9 GB/);
+  assert.match(fresh.detail, /3\.0 GB/);
   assert.equal(canInstall(status()), true);
-  const low = status({ state: 'no_vram', quant: null, message: 'Not enough video memory: 3.0 GB free, needs 4.5 GB.' });
+  const low = status({ state: 'no_vram', message: 'Not enough video memory: 3.0 GB free, needs 4.3 GB.' });
   assert.equal(statusLine(low).tone, 'bad');
   assert.match(statusLine(low).detail, /3\.0 GB free/);
   assert.equal(canInstall(low), false);
-  assert.equal(canInstall(status({ state: 'no_gpu', quant: null, gpu: null })), false);
-  const going = status({ state: 'installing', install: { done: 2_934_000_000, total: 5_868_000_000 } });
+  assert.equal(canInstall(status({ state: 'no_gpu', gpu: null })), false);
+  const going = status({ state: 'installing', install: { done: 1_492_000_000, total: 2_984_000_000 } });
   assert.equal(statusLine(going).title, 'Installing… 50%');
   assert.equal(canInstall(going), false);
   assert.equal(canInstall(status({ state: 'ready', installed: true, needs_install: false, download_bytes: 0 })), false);
   // Off but not installed: install is offered so it can be turned on afterwards.
   assert.equal(canInstall(status({ state: 'off' })), true);
-  // int4 on a card that already has the int8 file: the button prepares the smaller file (nothing to download).
-  assert.equal(canInstall(status({ state: 'not_installed', installed: true, download_bytes: 0, quant: 'int4' })), true);
   assert.equal(statusLine(null).title, 'Checking…');
 });
 
-test('the settings page has the decision toggle and precision override in the AI models section', () => {
+test('the settings page has the decision toggle, and no precision override, in the AI models section', () => {
   const section = SECTIONS.find((s) => s.id === 'ai-models');
-  assert.ok(section.keys.includes('use_decider') && section.keys.includes('decider_quant'));
+  assert.ok(section.keys.includes('use_decider'));
+  assert.ok(!section.keys.includes('decider_quant'), 'one model, nothing to pick');
   assert.ok(section.keys.includes('moments_transport'), 'and where it runs');
   assert.ok(section.keys.includes('moments_opencode_model'), 'and the JEV model');
   assert.ok(section.keys.includes('moments_opencode_key'), 'and its key');
   assert.equal(FIELDS.use_decider.kind, 'toggle');
-  assert.deepEqual(FIELDS.decider_quant.options.map((o) => o.id), ['auto', 'int8', 'int4', '2b']);
+  assert.equal(FIELDS.decider_quant, undefined);
   assert.deepEqual(FIELDS.moments_transport.options.map((o) => o.id), ['auto', 'in_process', 'opencode', 'openrouter']);
   assert.deepEqual(
     FIELDS.moments_opencode_model.options.map((o) => o.id),

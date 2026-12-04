@@ -69,11 +69,11 @@ export function deciderNode(live, serving = null, phase = null) {
   const busy = (live?.busy ?? 0) > 0 || state === 'loading' || state === 'running';
   const answered = live?.done ?? 0;
   const off = !cloud && UNAVAILABLE.has(state) && !busy && answered === 0;
-  // The box says what the model is for; the file, precision and speed live in the meta line and the tooltip.
+  // The box says what the model is for; the file and speed live in the meta line and the tooltip.
   const sub = cloud ? serving : off ? `Moments · ${deciderWord(state)}` : 'Moments';
   const frames = answered > 0 || busy ? `${answered.toLocaleString('en-GB')} frames` : '';
   const failed = live?.errors > 0 ? `${live.errors.toLocaleString('en-GB')} failed` : '';
-  const meta = off ? '' : [frames, failed, live?.quant, live?.avg_ms ? msWords(live.avg_ms) : ''].filter(Boolean).join(' · ');
+  const meta = off ? '' : [frames, failed, live?.avg_ms ? msWords(live.avg_ms) : ''].filter(Boolean).join(' · ');
   const title = cloud ? serving : [sub, live?.message, live?.device, live?.model].filter(Boolean).join(' · ');
   const run = phase && typeof phase === 'object' && (phase.name === 'moments' || phase.name === 'peaks') ? phase : null;
   // A phase the run never finished (stopped, or failed) must not pulse forever:
@@ -114,9 +114,9 @@ export function statusLine(status) {
       const pct = status.install && status.install.total > 0 ? Math.round((status.install.done / status.install.total) * 100) : 0;
       return { tone: 'warn', title: `Installing… ${pct}%`, detail: status.install ? `${sizeWords(status.install.done)} of ${sizeWords(status.install.total)}` : '' };
     }
-    case 'not_installed': return { tone: 'idle', title: 'Not downloaded', detail: `${sizeWords(status.download_bytes)} to download${status.quant === 'int4' ? ' (then prepared for your GPU)' : ''}` };
+    case 'not_installed': return { tone: 'idle', title: 'Not downloaded', detail: `${sizeWords(status.download_bytes)} to download` };
     case 'off': return { tone: 'idle', title: 'Off', detail: status.installed ? 'Installed. Turn it on below.' : 'Download it, then turn it on.' };
-    default: return { tone: 'ok', title: status.state === 'running' ? 'Running' : 'Ready', detail: [status.quant, gpu?.name].filter(Boolean).join(' · ') };
+    default: return { tone: 'ok', title: status.state === 'running' ? 'Running' : 'Ready', detail: gpu?.name ?? '' };
   }
 }
 

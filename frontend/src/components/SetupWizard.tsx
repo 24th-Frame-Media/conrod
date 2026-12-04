@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { call, engine } from '../lib/api';
-import { builtinVisionEnabled, setBuiltinVision, vramConsequence } from '../lib/aiCard.mjs';
+import { builtinVisionEnabled, localModelNeeds, needsLine, setBuiltinVision, vramConsequence, vramWords } from '../lib/aiCard.mjs';
 import { sizeWords } from '../lib/decider.mjs';
 import {
   PEOPLE_ANSWERS, PEOPLE_PRESETS, READ_KEYS, READ_LABELS, WIZARD_GROUPS, answersFromProfile, buildProfile, choiceTitle, listWords,
@@ -45,6 +45,7 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
   // exactly what the server would load and the size is real.
   const [visionRow, setVisionRow] = useState<ModelInfo | null>(null);
   const [useVision, setUseVision] = useState<boolean | null>(null);
+  const [deciderRow, setDeciderRow] = useState<ModelInfo | null>(null);
   const [saving, setSaving] = useState(false);
   const sheet = useRef<HTMLDivElement>(null);
 
@@ -53,13 +54,16 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
     setStep(0);
     setSelected(initial.selected); setDefaultId(initial.defaultId); setPeople(initial.people); setReads(initial.reads);
     setBlur(initial.blur); setMomentsRank(initial.momentsRank); setUseDecider(null); setStatus(null);
-    setVisionRow(null); setUseVision(null);
+    setVisionRow(null); setUseVision(null); setDeciderRow(null);
   }, [visible]); // eslint-disable-line react-hooks/exhaustive-deps -- reseed on open only
   useEffect(() => {
     if (!visible || step !== 3 || status) return;
     void engine.deciderStatus().then(setStatus).catch(() => undefined);
     void engine.modelsStatus()
-      .then((m) => setVisionRow(m.rows.find((r) => r.id === 'builtin-vision') ?? null))
+      .then((m) => {
+        setVisionRow(m.rows.find((r) => r.id === 'builtin-vision') ?? null);
+        setDeciderRow(m.rows.find((r) => r.id === 'decider') ?? null);
+      })
       .catch(() => undefined);
   }, [visible, step, status]);
 
@@ -77,15 +81,24 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
 
   const installed = status != null && status.installed && !status.needs_install && status.state !== 'no_gpu' && status.state !== 'no_vram';
   const wantDecider = useDecider ?? (installed ? status.enabled : false);
-  // About 3.4 GB: the measured serve (3.2 GB on an RX 6700 XT with a 4096-token
-  // Q8_0 KV cache) plus headroom. Below that the server cannot hold it.
-  const VISION_VRAM = 3.4 * 2 ** 30;
+  // One size per model: the engine's own download and video-memory figures, with
+  // the same wording for both (see needsLine). Below the video-memory figure the
+  // model cannot be held.
+  const visionNeeds = localModelNeeds('conrod-spotter-2b', visionRow);
+  const deciderNeeds = localModelNeeds('conrod-decider-local', {
+    ...deciderRow,
+    vramBytes: typeof status?.needs === 'number' ? status.needs : deciderRow?.vramBytes,
+  });
+  const VISION_VRAM = visionNeeds.vram;
   const visionInstalled = visionRow?.downloaded === true;
   const visionAvailable = visionRow?.available !== false;
   const visionFits = status?.gpu != null && status.gpu.free >= VISION_VRAM;
   const builtinOn = builtinVisionEnabled(settings);
   const wantVision = useVision ?? (visionInstalled ? builtinOn : visionAvailable && visionFits);
-  const visionBytes = visionRow?.bytes ?? 0;
+  const visionBytes = visionNeeds.download;
+  const deciderAvailable = deciderRow?.available !== false;
+  const deciderFits = status?.gpu != null && status.gpu.free >= deciderNeeds.vram;
+  const installDecider = status != null && !installed && wantDecider && deciderFits && deciderAvailable;
 
   // Focus the first control of each screen, so the keyboard picks up where the eyes are.
   useEffect(() => {
@@ -107,12 +120,21 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
         patch.vlm_services = setBuiltinVision(settings, wantVision);
       }
       if (!skip && status != null && installed && wantDecider !== status.enabled) patch.use_decider = wantDecider;
+      else if (!skip && installDecider) patch.use_decider = true;
       const saved = await call<Settings>('save_settings', patch);
       onSaved(saved);
       if (installVision) {
         try {
           await engine.installModels([...(visionRow?.assets ?? [])]);
           toast('Downloading the photo helper. It carries on in the background.', { tone: 'ok' });
+        } catch (e) {
+          toast(String(e), { tone: 'error' });
+        }
+      }
+      if (!skip && installDecider) {
+        try {
+          await engine.installDecider();
+          toast('Downloading the moment judge. It carries on in the background.', { tone: 'ok' });
         } catch (e) {
           toast(String(e), { tone: 'error' });
         }
@@ -125,7 +147,7 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
     } finally {
       setSaving(false);
     }
-  }, [settings, profile, visionRow, visionInstalled, wantVision, visionAvailable, builtinOn, wantDecider, installed, status, onSaved, onClose, toast]);
+  }, [settings, profile, visionRow, visionInstalled, wantVision, visionAvailable, builtinOn, wantDecider, installDecider, installed, status, onSaved, onClose, toast]);
 
   const last = step === STEPS.length - 1;
   const next = () => { if (last) void save(false); else setStep((s) => s + 1); };
@@ -273,7 +295,7 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
                     {!visionFits && (
                       <>
                         <p className="muted">
-                          The built-in vision model cannot run here ({status.gpu ? `it needs about ${gb(VISION_VRAM)} free and this has less` : 'no graphics card it can use'}).
+                          The built-in vision model cannot run here ({status.gpu ? `it needs about ${vramWords(VISION_VRAM)} of video memory and this has less` : 'no graphics card it can use'}).
                           Conrod still works with a vision service you set up in Settings.
                         </p>
                         <p className="muted wizard-vram-note">{vramConsequence({ visionFits: false })}</p>
@@ -287,18 +309,32 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
                           <small>
                             {visionInstalled
                               ? 'Already on this computer. It reads the subject: make, model, plate, race number, colour and caption.'
-                              : 'One download that picks up where it left off. It carries on after setup, and uses about 3.4 GB of graphics memory while it reads.'}
+                              : 'One download that picks up where it left off. It carries on after setup.'}
                           </small>
+                          <small className="wizard-needs">{needsLine('conrod-spotter-2b', visionRow, { installed: visionInstalled })}</small>
                         </span>
                       </label>
                     )}
                     {visionRow?.available === false && (
                       <p className="muted">The photo helper for this computer is not out yet.</p>
                     )}
-                    {installed && (
+                    {!installed && !deciderFits && (
+                      <p className="muted">
+                        The built-in moment judge cannot run here ({status.gpu ? `it needs about ${vramWords(deciderNeeds.vram)} of video memory and this has less` : 'no graphics card it can use'}).
+                      </p>
+                    )}
+                    {(installed || (deciderFits && deciderAvailable)) && (
                       <label className="wizard-radio">
                         <input type="checkbox" checked={wantDecider} onChange={(e) => setUseDecider(e.target.checked)} />
-                        <span><b>Judge moments on this computer</b><small>Already on this computer.</small></span>
+                        <span>
+                          <b>{installed ? 'Use the moment judge' : `Download the moment judge (${sizeWords(deciderNeeds.download)})`}</b>
+                          <small>
+                            {installed
+                              ? 'Already on this computer. It judges which frames are the moment.'
+                              : 'One download that picks up where it left off. It carries on after setup.'}
+                          </small>
+                          <small className="wizard-needs">{needsLine('conrod-decider-local', { total_bytes: deciderNeeds.download, vramBytes: deciderNeeds.vram }, { installed })}</small>
+                        </span>
                       </label>
                     )}
                   </>
@@ -336,6 +372,9 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
               )}
               {visionRow && !visionInstalled && wantVision && (
                 <p className="muted wizard-note">The photo helper starts downloading when you finish.</p>
+              )}
+              {installDecider && (
+                <p className="muted wizard-note">The moment judge starts downloading when you finish.</p>
               )}
             </section>
           )}

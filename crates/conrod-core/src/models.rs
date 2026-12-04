@@ -52,15 +52,8 @@ pub const VISION_MMPROJ: &str = "mmproj-Qwen3VL-8B-Instruct-F16.gguf";
 /// Face under Apache-2.0.
 pub const SPOTTER: &str = "conrod-spotter-2b-v4-q8_0.gguf";
 pub const SPOTTER_MMPROJ: &str = "mmproj-conrod-spotter-2b-v4-f16.gguf";
-/// The decision model (Perplexity pplx-decider-flash-v1.2, official GGUF): int8 weights,
-/// the vision projector, and the int4 file derived from the int8 on the machine.
-/// All opt-in (optional in scripts/assets.json).
-pub const DECIDER_INT8: &str = "decider-flash-v1.2-q8_0.gguf";
-pub const DECIDER_INT4: &str = "decider-flash-v1.2-q4_k_m.gguf";
-pub const DECIDER_MMPROJ: &str = "mmproj-decider-flash-v1.2-f16.gguf";
-/// The v4 student of the decision model (conrod-decider:2b, a Qwen3-VL-2B
-/// fine-tune): causal attention, Q8_0 weights plus its own F16 vision
-/// projector. Opt-in like the rest.
+/// The decision model (Conrod Decider, a Qwen3-VL-2B fine-tune): Q8_0 weights
+/// plus its own F16 vision projector. Opt-in (optional in scripts/assets.json).
 pub const DECIDER_2B: &str = "conrod-decider-2b-v4-q8_0.gguf";
 pub const DECIDER_2B_MMPROJ: &str = "mmproj-conrod-decider-2b-v4-f16.gguf";
 /// The llama.cpp runtime asset (a folder id, unpacked under <data>/tools).

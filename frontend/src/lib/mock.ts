@@ -43,7 +43,7 @@ let decisionInstalled = aidl === 'installed' || mockDeciderStatus().state === 'r
 
 /** The engine's real pinned sizes (scripts/assets.json), so mock progress is honest. */
 const VISION_TOTAL = 2_653_821_304;
-const DECIDER_TOTAL = 5157837472 + 672423040 + 38090643;
+const DECIDER_TOTAL = 2165040512 + 819394816 + 38090643;
 type MockInstall = { id: string; done: number; total: number; error: string | null };
 let mockInstall: MockInstall | null = null;
 let installTimer: number | null = null;
@@ -84,15 +84,16 @@ function localRows() {
     { id: 'text', name: 'Text (OCR)', file: 'ch_PP-OCRv4_det_infer.onnx', ready: true, downloaded: true, available: true },
     { id: 'exiftool', name: 'ExifTool', file: 'exiftool', ready: true, downloaded: true, available: true },
     {
-      id: 'decider', name: 'Decision model', file: 'decider-flash-v1.2-q8_0.gguf',
+      id: 'decider', name: 'Decision model', file: 'conrod-decider-2b-v4-q8_0.gguf',
       ready: deciderReady, downloaded: decisionInstalled, optional: true,
+      total_bytes: 2_165_040_512 + 819_394_816, vramBytes: 4.25 * 2 ** 30,
       // `&aidec=unreleased`: no decision model for this PC is out yet (nothing to download).
       available: params().get('aidec') !== 'unreleased',
       detail: decisionInstalled ? mockDeciderStatus().message : 'Not installed yet.',
     },
     {
       id: 'builtin-vision', name: 'Spotter 2B (built-in)', file: 'conrod-spotter-2b-v4-q8_0.gguf',
-      assets: ['conrod-spotter-2b-v4-q8_0.gguf', 'mmproj-conrod-spotter-2b-v4-f16.gguf'], bytes: 2_653_821_304, total_bytes: 2_653_821_304,
+      assets: ['conrod-spotter-2b-v4-q8_0.gguf', 'mmproj-conrod-spotter-2b-v4-f16.gguf'], bytes: 2_653_821_304, total_bytes: 2_653_821_304, vramBytes: 3.5 * 2 ** 30,
       ready: visionInstalled, downloaded: visionInstalled, optional: true, available: aidl !== 'unavailable',
       detail: visionInstalled ? 'On this PC.' : aidl === 'unavailable' ? 'Not available yet: no pinned source to download it from.' : 'Not downloaded yet (2.5 GB).',
     },
@@ -263,7 +264,7 @@ function makeDb(): Db {
     // Per-stage identify switches and local-model worker concurrency seats.
     identify_ocr: true, identify_decision: true, identify_vision_workers: 2, identify_decision_workers: 1,
     use_known_vehicles: true, normalise_names: true, write_rating: true, write_label: true, overwrite_rating: false, overwrite_label: false, write_caption: true,
-    overwrite_caption: false, write_plate_keyword: true, write_sidecar_for_raw: true, keyword_prefix: 'conrod', decider_quant: 'auto', close_to_tray: false,
+    overwrite_caption: false, write_plate_keyword: true, write_sidecar_for_raw: true, keyword_prefix: 'conrod', close_to_tray: false,
   };
   return { jobs, frames, dets, known, settings, identifyVram: seededVram(), ticks: 0, identifySkipped: false };
 }
@@ -480,7 +481,7 @@ export async function mockCall<T>(action: string, args: unknown): Promise<T> {
         { name: 'Text (OCR)', file: 'ocr', ready: true },
         { id: 'vlm-opencode', name: 'OpenCode (pay-as-you-go credits)', file: 'vlm', ready: true, detail: 'glm-5.3-flash available' },
         { id: 'vlm-local', name: 'in_process', file: 'vlm', ready: false, detail: 'Ollama unavailable' },
-        { id: 'decider', name: 'Decision model', file: 'decider-flash-v1.2-q8_0.gguf', ready: true, downloaded: true, optional: true, detail: 'Ready' },
+        { id: 'decider', name: 'Decision model', file: 'conrod-decider-2b-v4-q8_0.gguf', ready: true, downloaded: true, optional: true, detail: 'Ready' },
         { id: 'quality', name: 'Quality', file: 'nima-mobilenet-technical.onnx', ready: false, downloaded: false, optional: true, available: false, detail: 'Not available yet' },
       ]);
       // Local rows plus one row per configured VLM service (file:'vlm'). The

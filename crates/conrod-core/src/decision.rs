@@ -1,5 +1,4 @@
-//! The Decisions request / response schema (Perplexity's decider models,
-//! https://huggingface.co/perplexity-ai/pplx-decider-flash-v1.2), shared by
+//! The Decisions request / response schema, shared by
 //! every transport: OpenRouter's Decisions API, an in-process model, a mock.
 //!
 //! Only the shapes live here, plus the builders and readers that turn a

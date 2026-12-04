@@ -131,23 +131,25 @@ export const BUILTIN = {
       // Download fetches whatever the server would actually load.
       dl: null, assets: null,
     },
-    { id: 'pplx-decider-local', name: 'Conrod Decider', role: 'decisions', group: 'Makes decisions', dl: '~5 GB', on: false, assets: null },
+    { id: 'conrod-decider-local', name: 'Conrod Decider', role: 'decisions', group: 'Makes decisions', dl: null, on: false, assets: null },
   ],
 };
 
-/** Real `decider_quant` precision choices for the built-in local decision model. */
-export const DECIDER_QUANTS = [
-  { id: 'auto', name: 'Auto' },
-  { id: 'int8', name: '8-bit' },
-  { id: 'int4', name: '4-bit' },
-  { id: '2b', name: 'Fast (2B)' },
-];
+/** What each local model costs, one size per model (there is no precision to pick).
+ *  The engine's own rows carry the same figures (`total_bytes`, `vramBytes`);
+ *  these are what a row without them falls back to. `vram` is the Rust side's
+ *  `gating::VRAM_NEEDED` (decider) and `vram_fit::SPOTTER_BYTES` (spotter);
+ *  `download` is the pinned pair in scripts/assets.json. */
+export const LOCAL_MODEL_FACTS = {
+  'conrod-spotter-2b': { download: 2_653_821_304, vram: 3.5 * 2 ** 30 },
+  'conrod-decider-local': { download: 2_984_435_328, vram: 4.25 * 2 ** 30 },
+};
 
 /** The engine row id each built-in card row reads (never a fuzzy name match:
  *  a cloud "Vision model" health row is NOT the built-in vision model). */
 export const BUILTIN_ROW_ID = {
   'conrod-spotter-2b': 'builtin-vision',
-  'pplx-decider-local': 'decider',
+  'conrod-decider-local': 'decider',
 };
 
 /** One global "How work is shared" control. Its value is the engine's
@@ -452,6 +454,38 @@ const joinNames = (names) => names.length <= 1 ? (names[0] || '')
 const VRAM_GIB = 2 ** 30;
 const vramGb = (bytes) => `${((Number(bytes) || 0) / VRAM_GIB).toFixed(1)} GB`;
 
+/** A video-memory figure rounded UP to one decimal ("4.3 GB"), so a need is never understated. */
+export function vramWords(bytes) {
+  const gib = (Number(bytes) || 0) / VRAM_GIB;
+  return `${(Math.ceil(gib * 10 - 1e-6) / 10).toFixed(1)} GB`;
+}
+
+/** A download size in plain decimal gigabytes ("3.0 GB", "640 MB"). */
+function downloadWords(bytes) {
+  const b = Number(bytes) || 0;
+  return b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.round(b / 1e6)} MB`;
+}
+
+/** The download and video memory a local model needs, in bytes: the engine row's
+ *  own figures when it has them, else [`LOCAL_MODEL_FACTS`]. */
+export function localModelNeeds(id, row) {
+  const facts = LOCAL_MODEL_FACTS[id] || {};
+  const total = Number(row?.total_bytes) || 0;
+  const vram = Number(row?.vramBytes) || 0;
+  return { download: total > 0 ? total : facts.download || 0, vram: vram > 0 ? vram : facts.vram || 0 };
+}
+
+/** The one plain line under a local model, the same wording everywhere it is shown:
+ *  "About 3.0 GB download · needs about 4.3 GB of video memory" (just the second
+ *  half once it is installed). */
+export function needsLine(id, row, { installed = false } = {}) {
+  const { download, vram } = localModelNeeds(id, row);
+  const parts = [];
+  if (!installed && download > 0) parts.push(`About ${downloadWords(download)} download`);
+  if (vram > 0) parts.push(`${parts.length ? 'n' : 'N'}eeds about ${vramWords(vram)} of video memory`);
+  return parts.join(' · ');
+}
+
 /** "Needs 3.4 GB of video memory, has 2.0 GB." One visual line on a helper row. */
 export function vramNeedReason(bytes, cardBytes) {
   const need = Number(bytes) || 0;
@@ -479,7 +513,13 @@ export function vramNotice(vram) {
   const visionFits = vram.visionFits !== false;
   const decisionFits = vram.decisionFits !== false;
   if (visionFits && decisionFits) return null;
-  return { visionFits, decisionFits, text: vramConsequence({ visionFits, decisionFits }) };
+  const card = Number(vram.cardBytes) || 0;
+  const has = card > 0 ? `this PC has ${vramWords(card)}.` : 'this PC has no usable graphics card.';
+  const detail = [
+    visionFits ? '' : `The photo helper needs about ${vramWords(LOCAL_MODEL_FACTS['conrod-spotter-2b'].vram)} of video memory; ${has}`,
+    decisionFits ? '' : `The moment judge needs about ${vramWords(LOCAL_MODEL_FACTS['conrod-decider-local'].vram)} of video memory; ${has}`,
+  ].filter(Boolean).join(' ');
+  return { visionFits, decisionFits, text: vramConsequence({ visionFits, decisionFits }), detail };
 }
 
 /**
@@ -607,7 +647,7 @@ export function momentsStatus(settings = {}, localInstalled = false) {
     };
   }
   return {
-    path: 'local', service: null, model: localInstalled ? 'pplx-decider-local' : null,
+    path: 'local', service: null, model: localInstalled ? 'conrod-decider-local' : null,
     label: 'On this PC', status: localInstalled ? 'Ready' : 'Not downloaded',
     ready: Boolean(localInstalled), others: [],
   };
@@ -670,7 +710,7 @@ export function checkOutcome(res, err) {
    source exists yet: the row says "not available yet", with no Download. */
 const BUILTIN_MATCH = {
   'conrod-spotter-2b': ['vision', 'spotter', 'qwen'],
-  'pplx-decider-local': ['decision', 'decider'],
+  'conrod-decider-local': ['decision', 'decider'],
 };
 /** Whether Conrod's built-in Qwen3-VL vision runner is enabled in `vlm_services`. */
 export function builtinVisionEnabled(settings = {}) {
@@ -728,14 +768,14 @@ export function builtinRowStates(models = [], useDecider = false, useBuiltinVisi
     return { downloaded, available };
   };
   const vision = stateOf('conrod-spotter-2b');
-  const decision = stateOf('pplx-decider-local');
+  const decision = stateOf('conrod-decider-local');
   return {
     'conrod-spotter-2b': {
       downloaded: vision.downloaded,
       on: vision.downloaded && Boolean(useBuiltinVision),
       available: vision.available,
     },
-    'pplx-decider-local': {
+    'conrod-decider-local': {
       downloaded: decision.downloaded,
       on: decision.downloaded && Boolean(useDecider),
       available: decision.available,
@@ -787,14 +827,16 @@ export function plainSize(bytes) {
 
 /** The plain state of the built-in model on this PC. `action` tells the card
  *  which one control to show: download / retry / the on-off switch / none. */
-export function pcChoice({ downloaded = false, on = false, available = true, running = false, failed = null, size = null, progress = null } = {}) {
-  const sizeLine = size ? `About ${size} download` : 'Free to use';
+export function pcChoice({ downloaded = false, on = false, available = true, running = false, failed = null, size = null, progress = null, vram = '' } = {}) {
+  // `vram` is a plain figure such as "3.5 GB" (see vramWords); without it the line says nothing about memory.
+  const memory = vram ? `needs about ${vram} of video memory` : '';
+  const sizeLine = [size ? `About ${size} download` : 'Free to use', memory].filter(Boolean).join(' · ');
   if (running) return {
     state: 'busy', status: 'Downloading',
     detail: [size ? `About ${size}` : '', progress].filter(Boolean).join(' · ') || 'Keep Conrod open.',
     action: 'none',
   };
-  if (downloaded) return { state: 'ready', status: on ? 'Ready on this PC' : 'Downloaded, switched off', detail: '', action: 'switch' };
+  if (downloaded) return { state: 'ready', status: on ? 'Ready on this PC' : 'Downloaded, switched off', detail: memory, action: 'switch' };
   if (available === false) return { state: 'unavailable', status: 'Not out yet', detail: 'The online helper does this job for now.', action: 'none' };
   if (failed) return { state: 'failed', status: 'Download failed', detail: String(failed), action: 'retry' };
   return { state: 'missing', status: 'Not downloaded', detail: sizeLine, action: 'download' };

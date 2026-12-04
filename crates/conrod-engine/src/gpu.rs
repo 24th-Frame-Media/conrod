@@ -1,10 +1,9 @@
 //! Video-memory politeness between the scan's GPU models and the decision model.
 //!
-//! On a card of 8 GB or less the 8-bit decision model (about 6.5 GB) cannot sit beside
-//! the detector and the face models. A scan's GPU stages hold a shared [`stage`] guard for
-//! as long as its sessions are loaded; a model call that would crowd the card takes the
-//! [`exclusive`] guard and so waits for them, and they wait for it. Nothing else is
-//! gated: on bigger cards, or at 4 bits, the two coexist and no call ever waits.
+//! A scan's GPU stages hold a shared [`stage`] guard for as long as its sessions are
+//! loaded; a model call that would crowd the card takes the [`exclusive`] guard and so
+//! waits for them, and they wait for it. Nothing else is gated: the decision model is small
+//! enough to sit beside the detector and the face models, so its calls never wait.
 //!
 //! No cycle is possible: the scan's guard is released when its sessions drop, and a scan
 //! never waits on a moment judgement (the judge waits for the scan, never the reverse).

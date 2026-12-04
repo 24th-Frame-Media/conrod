@@ -81,9 +81,6 @@ pub fn row_id_for(asset_id: &str) -> String {
         }
     }
     if [
-        models::DECIDER_INT8,
-        models::DECIDER_INT4,
-        models::DECIDER_MMPROJ,
         models::DECIDER_2B,
         models::DECIDER_2B_MMPROJ,
         models::DECIDER_RUNTIME,
@@ -294,11 +291,17 @@ pub fn vision_row() -> Value {
     } else {
         "Vision model (built-in)"
     };
+    let vram_bytes = if weights == models::SPOTTER {
+        crate::vram_fit::SPOTTER_BYTES
+    } else {
+        crate::vram_fit::VISION_BYTES
+    };
     json!({
         "id": "builtin-vision", "name": name, "file": weights,
         "ready": downloaded, "downloaded": downloaded, "optional": true,
         "available": available, "detail": detail,
         "assets": [weights, mmproj], "bytes": missing_bytes, "total_bytes": total_bytes,
+        "vramBytes": vram_bytes,
     })
 }
 
@@ -809,39 +812,37 @@ mod tests {
     #[test]
     fn the_decision_model_is_opt_in_and_never_part_of_install_everything() {
         let manifest = assets::manifest();
-        let decider_ids = [
-            models::DECIDER_INT8,
-            models::DECIDER_INT4,
-            models::DECIDER_MMPROJ,
-            models::DECIDER_RUNTIME,
-        ];
-        // Weights, vision projector, and the llama.cpp runtime (int4 is made locally).
+        // Weights, vision projector, and the llama.cpp runtime.
         let decider: Vec<_> = manifest
             .iter()
-            .filter(|a| a.optional && decider_ids.contains(&a.id()))
+            .filter(|a| {
+                [
+                    models::DECIDER_2B,
+                    models::DECIDER_2B_MMPROJ,
+                    models::DECIDER_RUNTIME,
+                ]
+                .contains(&a.id())
+            })
             .collect();
         assert_eq!(decider.len(), 3, "{decider:?}");
-        assert!(decider
-            .iter()
-            .any(|a| a.id() == models::DECIDER_INT8 && a.size > 5_000_000_000));
-        assert!(decider.iter().any(|a| a.id() == models::DECIDER_MMPROJ));
-        assert!(decider
-            .iter()
-            .any(|a| a.id() == models::DECIDER_RUNTIME && a.extract));
-        // The distilled 2B student: pinned, opt-in, with its own projector. It is
+        assert!(decider.iter().all(|a| a.optional));
+        // The two Conrod Decider files are pinned, with their own projector. They are
         // hosted on Hugging Face, public under Apache-2.0.
-        let student: Vec<_> = manifest
+        let student: Vec<_> = decider
             .iter()
             .filter(|a| [models::DECIDER_2B, models::DECIDER_2B_MMPROJ].contains(&a.id()))
             .collect();
         assert_eq!(student.len(), 2, "{student:?}");
-        assert!(student.iter().all(|a| a.optional && a.sha256.len() == 64));
+        assert!(student.iter().all(|a| a.sha256.len() == 64));
         assert!(student
             .iter()
             .any(|a| a.id() == models::DECIDER_2B && a.size == 2_165_040_512));
         assert!(student
             .iter()
             .any(|a| a.id() == models::DECIDER_2B_MMPROJ && a.size == 819_394_816));
+        assert!(decider
+            .iter()
+            .any(|a| a.id() == models::DECIDER_RUNTIME && a.extract));
         // The built-in vision pair is opt-in too, and never fetched by default.
         let vision: Vec<_> = manifest
             .iter()
@@ -849,7 +850,7 @@ mod tests {
             .collect();
         assert_eq!(vision.len(), 2, "{vision:?}");
         let everything = everything();
-        for a in decider.iter().chain(vision.iter()).chain(student.iter()) {
+        for a in decider.iter().chain(vision.iter()) {
             assert!(
                 !everything.iter().any(|id| id == a.id()),
                 "{} would be fetched by default",

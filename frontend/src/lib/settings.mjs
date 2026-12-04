@@ -159,7 +159,7 @@ export const FIELDS = {
     hint: 'Local uses this PC’s graphics card, with no account or internet. OpenCode sends each question to JEV, its decision model, in the cloud, charged per use to your OpenCode credits. OpenRouter sends them to a smaller decision model.',
     options: [{ id: 'auto', name: 'Auto' }, { id: 'in_process', name: 'Local (this PC)' }, { id: 'opencode', name: 'OpenCode (JEV)' }, { id: 'openrouter', name: 'OpenRouter' }],
   },
-  moments_openrouter_model: { label: 'OpenRouter model', kind: 'text', hint: 'Model id used for the decision model through OpenRouter, e.g. perplexity/pplx-decider-flash-v1.3:free.' },
+  moments_openrouter_model: { label: 'OpenRouter model', kind: 'text', hint: 'Model id used for the decision model through OpenRouter.' },
   moments_openrouter_key: { label: 'OpenRouter key', kind: 'text', hint: 'Shared with an OpenRouter vision service if you add one. Stored in your settings file; never written to logs.' },
   moments_opencode_model: {
     label: 'JEV model', kind: 'segmented',
@@ -225,11 +225,6 @@ export const FIELDS = {
     label: 'Break ties by quality', kind: 'toggle',
     hint: 'Scores each subject for quality, only to break a tie between equally sharp photos. Needs its own small download.',
   },
-  decider_quant: {
-    label: 'Precision', kind: 'segmented',
-    hint: 'Auto picks the largest that fits your free video memory: int8 is closest to the reference, int4 needs about 2 GB less. 2B is the small distilled model: a little faster and about 2 GB lighter than int8, but less sure about which frame peaks.',
-    options: [{ id: 'auto', name: 'Auto' }, { id: 'int8', name: 'int8' }, { id: 'int4', name: 'int4' }, { id: '2b', name: '2B' }],
-  },
   vlm_timeout: { label: 'Timeout', kind: 'number', unit: 's', hint: 'Give up on one request after this long.' },
   vlm_max_retries: { label: 'Retries', kind: 'number', hint: 'How many times to retry a failed request.' },
   vlm_input_edge: {
@@ -255,7 +250,7 @@ export const FIELDS = {
   },
   decider_override_model: {
     label: 'Decider model', kind: 'text',
-    hint: 'Local GGUF path for the in-process decision model. Empty uses the default quant.',
+    hint: 'Local GGUF path for the in-process decision model. Empty uses the built-in Conrod Decider.',
   },
   decider_override_mmproj: {
     label: 'Decider mmproj', kind: 'text',
@@ -336,7 +331,7 @@ export const SECTIONS = [
       'include_cars', 'include_bikes', 'include_trucks',
       'read_plates', 'read_numbers', 'read_text', 'include_people',
       'use_quality_score', 'use_vlm', 'vlm_reasoning', 'read_action', 'vlm_strategy',
-      'use_decider', 'decider_quant', 'moments_transport', 'moments_strategy', 'moments_vlm_fallback',
+      'use_decider', 'moments_transport', 'moments_strategy', 'moments_vlm_fallback',
       'moments_openrouter_model', 'moments_openrouter_key',
       'moments_opencode_model', 'moments_opencode_key',
     ],

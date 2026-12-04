@@ -35,7 +35,7 @@ Each model row shows its job, where it runs, its state, and a switch:
 | **Vision model** | Reads make, model, colour, team, and race number from a crop | This PC (Ollama), or the cloud (OpenRouter, OpenCode Go) |
 | **Decision model** | Answers calibrated yes/no moment questions and picks a burst peak | This PC's graphics card |
 
-The vision row takes **+ Add server** (Ollama, OpenRouter, or OpenCode Go), a model name, and a switch. **Use a vision model** is the global on/off. The decision row takes **Use the decision model**, a precision choice (8-bit or 4-bit), and, for the OpenRouter transport, a key and model.
+The vision row takes **+ Add server** (Ollama, OpenRouter, or OpenCode Go), a model name, and a switch. **Use a vision model** is the global on/off. The decision row takes **Use the decision model** and, for the OpenRouter transport, a key and model.
 
 See [AI models in Conrod](../user/ai-models.md) for provider setup, prices, and privacy.
 

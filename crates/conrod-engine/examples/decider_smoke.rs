@@ -1,7 +1,7 @@
 //! Smoke test and timing for the in-process decision model through the real
 //! engine service (gating, VRAM query, load, the slot):
 //!
-//!   decider_smoke <auto|int8|int4|2b> <image>...
+//!   decider_smoke <image>...
 //!
 //! Per image it asks the motorsport moment vocabulary plus strength, then a
 //! shoot-type choice, and prints the answers, the latency and the card's used
@@ -18,12 +18,9 @@ fn used_mib() -> u64 {
 }
 
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let quant = args.first().expect("quant: auto|int8|int4|2b").clone();
-    let images = &args[1..];
+    let images: Vec<String> = std::env::args().skip(1).collect();
     let settings = Settings {
         use_decider: true,
-        decider_quant: quant,
         ..Settings::default()
     };
     service().configure(&settings);

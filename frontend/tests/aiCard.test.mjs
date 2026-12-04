@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { FIELDS } from '../src/lib/settings.mjs';
+import { readFileSync } from 'node:fs';
 import {
-  ADD_ORDER, BUILTIN, DECIDER_QUANTS, HELPERS, IN_TOK, ONLINE_CHOICE, OUT_TOK, PC_CHOICE, SERVICE_TYPES, SHARING,
+  ADD_DESC, ADD_ORDER, BUILTIN, BUILTIN_ROW_ID, HELPERS, LOCAL_MODEL_FACTS, localModelNeeds, needsLine, vramWords, IN_TOK, ONLINE_CHOICE, OUT_TOK, PC_CHOICE, SERVICE_TYPES, SHARING,
   SIMPLE_CONTROLS, THINK_HINT,
   addService, builtinRowStates, builtinVisionEnabled, cardsFromDraft, checkOutcome, choiceLine, choiceState, costLine,
   decisionCandidates, decisionModels, defaultThinking, downloadProgress, fmtUsd, helperView, isPicked, makeCard,
@@ -24,14 +26,14 @@ test('the card is exactly seven helpers, with plain names, no model words at res
   assert.deepEqual(HELPERS.filter((h) => h.capability).map((h) => h.capability), ['vision', 'decision']);
 });
 
-test('service definitions: six addable services, built-in rows, vision-only Ollama, real decider quants', () => {
+test('service definitions: six addable services, built-in rows, vision-only Ollama, one local decision model', () => {
   assert.equal(ADD_ORDER.length, 6);
   assert.equal(BUILTIN.models.length, 2);
   assert.equal(SERVICE_TYPES.ollama.decisions, false);
   assert.ok(THINK_HINT.length > 0);
   assert.equal(providerToType('opencode-go'), 'opencode');
   assert.equal(providerToType('in_process'), null); // built-in, not a service card
-  assert.deepEqual(DECIDER_QUANTS.map((q) => q.id), ['auto', 'int8', 'int4', '2b']);
+  assert.deepEqual(BUILTIN.models.map((m) => m.name), ['Conrod Spotter', 'Conrod Decider']);
   assert.ok(decisionModels('opencode').length > 0);
   assert.ok(decisionModels('openrouter').length > 0);
   assert.deepEqual(decisionModels('ollama'), []);
@@ -97,13 +99,13 @@ test('per-card Thinking defaults off, is persisted as reasoning on both service 
 
 test('helper serving: non-AI helpers use bundled models, AI helpers use the pool', () => {
   const ctx = {
-    builtinVision: [], builtinDecisions: ['pplx-decider-local'],
+    builtinVision: [], builtinDecisions: ['conrod-decider-local'],
     bundled: { 'cars-people': [{ id: 'Vehicle detector (YOLO)', ready: true }, { id: 'Person detector', ready: true }] },
     cards: [{ type: 'opencode', enabled: true, visionSel: 'glm-5.3-flash', decisionSel: 'jev-1.13', apiKey: 'k' }],
   };
   assert.deepEqual(servingFor('cars-people', ctx).map((x) => x.id), ['Vehicle detector (YOLO)', 'Person detector']);
   assert.deepEqual(servingFor('reads-cars', ctx).map((x) => x.id), ['glm-5.3-flash']);
-  assert.deepEqual(servingFor('moments', ctx).map((x) => x.id), ['pplx-decider-local', 'jev-1.13']);
+  assert.deepEqual(servingFor('moments', ctx).map((x) => x.id), ['conrod-decider-local', 'jev-1.13']);
 });
 
 const BANNED = /not installed|install|model|engine|error|\u2014|!/i;
@@ -196,10 +198,10 @@ test('helper view: video memory is a per-model warning with the real numbers', (
   assert.equal(vision.reason, 'Needs 3.4 GB of video memory, has 2.0 GB.');
   assert.equal(vision.note, true, 'the reason is small text on the row, not hover only');
   const decision = helperView('moments', {
-    on: true, pcJudge: true, vram: { fits: false, bytes: 4 * GIB, card: 2 * GIB },
+    on: true, pcJudge: true, vram: { fits: false, bytes: 4.25 * GIB, card: 2 * GIB },
   });
   assert.deepEqual([decision.word, decision.tone, decision.reason],
-    ['Needs more memory', 'warn', 'Needs 4.0 GB of video memory, has 2.0 GB.']);
+    ['Needs more memory', 'warn', 'Needs 4.3 GB of video memory, has 2.0 GB.']);
   // A model that fits keeps today's answer.
   const fits = helperView('reads-cars', {
     on: true, pc: { state: 'ready' }, vram: { fits: true, bytes: 3.4 * GIB, card: 12 * GIB },
@@ -313,7 +315,7 @@ test('moments status: local-only shows the local install state', () => {
   assert.equal(installed.path, 'local');
   assert.equal(installed.status, 'Ready');
   assert.equal(installed.ready, true);
-  assert.equal(installed.model, 'pplx-decider-local');
+  assert.equal(installed.model, 'conrod-decider-local');
 });
 
 test('moments status: a cloud service with no key is named but not ready', () => {
@@ -343,7 +345,7 @@ test('moments status: every serving cloud service is named, first is the head', 
 
 test('pool + summary strip follow enabled services and routing', () => {
   const ctx = {
-    builtinVision: [], builtinDecisions: ['pplx-decider-local'], routing: 'round_robin',
+    builtinVision: [], builtinDecisions: ['conrod-decider-local'], routing: 'round_robin',
     cards: [{ enabled: true, visionSel: 'glm-5.3-flash', decisionSel: 'none' }],
   };
   assert.deepEqual(poolCount(ctx), { n: 2, svc: 2 });
@@ -384,10 +386,10 @@ test('built-in rows: downloaded is disk truth, on follows the setting, matched b
   const missing = builtinRowStates([
     { id: 'detector', name: 'Detector', file: 'yolo26m-960.onnx', ready: true, downloaded: true },
     { id: 'builtin-vision', name: 'Vision model (built-in)', file: 'Qwen3VL-8B-Instruct-Q4_K_M.gguf', ready: false, downloaded: false },
-    { id: 'decider', name: 'Decision model', file: 'decider-flash-v1.2-q8_0.gguf', ready: false, downloaded: false, optional: true },
+    { id: 'decider', name: 'Decision model', file: 'conrod-decider-2b-v4-q8_0.gguf', ready: false, downloaded: false, optional: true },
   ], false);
   assert.deepEqual(missing['conrod-spotter-2b'], { downloaded: false, on: false, available: true });
-  assert.deepEqual(missing['pplx-decider-local'], { downloaded: false, on: false, available: true });
+  assert.deepEqual(missing['conrod-decider-local'], { downloaded: false, on: false, available: true });
 
   // The decider IS on disk but switched off: ready=false, downloaded=true.
   // The row must show its switch (off), never a "not downloaded" Download.
@@ -395,7 +397,7 @@ test('built-in rows: downloaded is disk truth, on follows the setting, matched b
     { id: 'builtin-vision', name: 'Vision model (built-in)', ready: true, downloaded: true },
     { id: 'decider', name: 'Decision model', ready: false, downloaded: true, optional: true },
   ], false);
-  assert.deepEqual(installedOff['pplx-decider-local'], { downloaded: true, on: false, available: true });
+  assert.deepEqual(installedOff['conrod-decider-local'], { downloaded: true, on: false, available: true });
   assert.deepEqual(installedOff['conrod-spotter-2b'], { downloaded: true, on: true, available: true });
 
   // Installed AND active: the switch is on.
@@ -403,7 +405,7 @@ test('built-in rows: downloaded is disk truth, on follows the setting, matched b
     { id: 'builtin-vision', ready: true, downloaded: true },
     { id: 'decider', ready: true, downloaded: true, optional: true },
   ], true);
-  assert.deepEqual(installedOn['pplx-decider-local'], { downloaded: true, on: true, available: true });
+  assert.deepEqual(installedOn['conrod-decider-local'], { downloaded: true, on: true, available: true });
   assert.equal(builtinRowStates([], false)['conrod-spotter-2b'].downloaded, false);
 });
 
@@ -416,7 +418,7 @@ test('a cloud "Vision model" health row is never the built-in vision model', () 
     { name: 'Vision model', file: 'vlm', ready: true },
   ];
   assert.equal(builtinRowStates(rows, false)['conrod-spotter-2b'].downloaded, false);
-  assert.equal(builtinRowStates(rows, false)['pplx-decider-local'].downloaded, false);
+  assert.equal(builtinRowStates(rows, false)['conrod-decider-local'].downloaded, false);
   // With the real local row present, only IT decides the state.
   const withLocal = [...rows, { id: 'builtin-vision', ready: false, downloaded: false }];
   assert.equal(builtinRowStates(withLocal, false)['conrod-spotter-2b'].downloaded, false);
@@ -424,9 +426,9 @@ test('a cloud "Vision model" health row is never the built-in vision model', () 
 
 test('legacy rows without ids still match locally, and unavailable is honest', () => {
   const legacy = builtinRowStates([
-    { name: 'Decision model', file: 'decider-flash-v1.2-q8_0.gguf', ready: true },
+    { name: 'Decision model', file: 'conrod-decider-2b-v4-q8_0.gguf', ready: true },
   ], true);
-  assert.equal(legacy['pplx-decider-local'].downloaded, true);
+  assert.equal(legacy['conrod-decider-local'].downloaded, true);
   // No pinned source: the row says not available, with no Download to offer.
   const na = builtinRowStates([
     { id: 'builtin-vision', ready: false, downloaded: false, available: false },
@@ -463,7 +465,7 @@ test('a download completes only when the row flips to downloaded (verified on di
     { id: 'decider', ready: false, downloaded: false },
   ];
   assert.equal(builtinRowStates(before, false)['conrod-spotter-2b'].downloaded, false);
-  assert.equal(builtinRowStates(before, false)['pplx-decider-local'].downloaded, false);
+  assert.equal(builtinRowStates(before, false)['conrod-decider-local'].downloaded, false);
   // A serving "ready" without downloaded (a cloud row) still never completes it.
   assert.equal(builtinRowStates([{ id: 'vlm-x', name: 'Vision model', file: 'vlm', ready: true }], false)['conrod-spotter-2b'].downloaded, false);
   // Once the installer verifies the hashes and the row flips, only then does
@@ -473,7 +475,7 @@ test('a download completes only when the row flips to downloaded (verified on di
     { id: 'decider', ready: false, downloaded: true },
   ];
   assert.equal(builtinRowStates(after, true)['conrod-spotter-2b'].downloaded, true);
-  assert.equal(builtinRowStates(after, true)['pplx-decider-local'].downloaded, true);
+  assert.equal(builtinRowStates(after, true)['conrod-decider-local'].downloaded, true);
 });
 
 /* ── download progress is real bytes, indeterminate only when unknown ────── */
@@ -600,4 +602,72 @@ test('the Online helper card lists services by name with the existing cost line'
 
   // Nothing set up: no rows, no active helper, and no invented cost.
   assert.deepEqual(onlineChoice([]), { services: [], active: false });
+});
+
+test('the built-in card never names the old teacher model, and offers no precision choice', () => {
+  const seen = [];
+  const walk = (v) => {
+    if (typeof v === 'string') seen.push(v);
+    else if (v && typeof v === 'object') Object.values(v).forEach(walk);
+  };
+  walk(BUILTIN);
+  walk(BUILTIN_ROW_ID);
+  walk(ADD_DESC);
+  walk(HELPERS);
+  walk(SERVICE_TYPES);
+  walk(Object.values(FIELDS).map((f) => [f.label, f.hint]));
+  assert.ok(seen.length > 10);
+  for (const text of seen) assert.doesNotMatch(text, /pplx|perplexity|teacher|int8|int4|8-bit|4-bit|Fast \(2B\)/i, text);
+  const decider = BUILTIN.models.find((m) => m.role === 'decisions');
+  assert.equal(decider.name, 'Conrod Decider');
+  assert.equal(decider.dl, null, 'the size comes from the engine row or LOCAL_MODEL_FACTS, never a hand-typed string');
+  assert.ok(LOCAL_MODEL_FACTS['conrod-decider-local'].download > 2.9e9);
+});
+
+test('both local models say their size the same plain way: one download, one video-memory figure', () => {
+  assert.equal(needsLine('conrod-spotter-2b'), 'About 2.7 GB download · needs about 3.5 GB of video memory');
+  assert.equal(needsLine('conrod-decider-local'), 'About 3.0 GB download · needs about 4.3 GB of video memory');
+  // Once installed the download half goes; the memory half stays.
+  assert.equal(needsLine('conrod-spotter-2b', null, { installed: true }), 'Needs about 3.5 GB of video memory');
+  assert.equal(needsLine('conrod-decider-local', null, { installed: true }), 'Needs about 4.3 GB of video memory');
+  // The engine's own figures win over the built-in ones.
+  const GIB = 2 ** 30;
+  assert.equal(needsLine('conrod-decider-local', { total_bytes: 1_500_000_000, vramBytes: 5.01 * GIB }),
+    'About 1.5 GB download · needs about 5.1 GB of video memory');
+  assert.deepEqual(localModelNeeds('conrod-decider-local', { total_bytes: 0, vramBytes: 0 }), LOCAL_MODEL_FACTS['conrod-decider-local']);
+  // Rounded up to one decimal, never down; an exact figure stays exact.
+  assert.equal(vramWords(4.25 * GIB), '4.3 GB');
+  assert.equal(vramWords(3.5 * GIB), '3.5 GB');
+  assert.equal(vramWords(3.4 * GIB), '3.4 GB');
+  for (const line of [needsLine('conrod-spotter-2b'), needsLine('conrod-decider-local'), needsLine('conrod-decider-local', null, { installed: true })]) {
+    assert.doesNotMatch(line, /q8|quant|int8|int4|gguf|vram|bit/i, line);
+  }
+});
+
+test('the plain card and the memory warning carry the same figures', () => {
+  const missing = pcChoice({ size: '2.7 GB', vram: vramWords(LOCAL_MODEL_FACTS['conrod-spotter-2b'].vram) });
+  assert.equal(missing.detail, 'About 2.7 GB download · needs about 3.5 GB of video memory');
+  assert.equal(pcChoice({ downloaded: true, on: true, vram: '3.5 GB' }).detail, 'needs about 3.5 GB of video memory');
+  assert.equal(pcChoice({ size: '2.7 GB' }).detail, 'About 2.7 GB download', 'no figure, no claim');
+  const GIB = 2 ** 30;
+  const both = vramNotice({ visionFits: false, decisionFits: false, cardBytes: 2 * GIB });
+  assert.equal(both.detail,
+    'The photo helper needs about 3.5 GB of video memory; this PC has 2.0 GB. The moment judge needs about 4.3 GB of video memory; this PC has 2.0 GB.');
+  assert.equal(vramNotice({ visionFits: true, decisionFits: false, cardBytes: 0 }).detail,
+    'The moment judge needs about 4.3 GB of video memory; this PC has no usable graphics card.');
+});
+
+test('the wizard and the settings card show both models through the same wording helper', () => {
+  const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
+  const wizard = read('../src/components/SetupWizard.tsx');
+  const card = read('../src/screens/AiSettingsCard.tsx');
+  for (const [name, source] of [['wizard', wizard], ['settings card', card]]) {
+    assert.match(source, /needsLine\(/, name);
+    assert.match(source, /localModelNeeds\(/, name);
+    assert.doesNotMatch(source, /\bQ8|quant|int8|int4|\b3\.4 GB/i, `${name} has no jargon or hard-coded size`);
+  }
+  assert.match(wizard, /needsLine\('conrod-spotter-2b'/);
+  assert.match(wizard, /needsLine\('conrod-decider-local'/);
+  assert.match(wizard, /installDecider\(\)/, 'the wizard can download the decider too');
+  assert.match(card, /needsLine\(m\.id/, 'the Advanced rows for both models');
 });

@@ -1,12 +1,12 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { engine, mocked } from '../lib/api';
 import {
-  ADD_DESC, ADD_ORDER, BUILTIN, BUILTIN_ROW_ID, DECIDER_QUANTS, DECISION_HELPER,
+  ADD_DESC, ADD_ORDER, BUILTIN, BUILTIN_ROW_ID, DECISION_HELPER,
   HELPERS, ONLINE_CHOICE, PC_CHOICE, SERVICE_TYPES, SHARING, SHARING_HINT, SIMPLE_CONTROLS, THINK_HINT,
   addService, builtinRowStates, builtinVisionEnabled, cardsFromDraft, checkOutcome, choiceLine, choiceState,
   costLine, decisionCandidates, decisionFlag, decisionMeta, decisionServices, downloadProgress, helperView, isPicked, localJudgeEnabled, modelLine,
-  momentsStatus, onlineChoice, patchService, pcChoice, plainSize, poolCount, removeService, servingFor,
-  setBuiltinVision, setSharing, sharingValue, summaryText, visionCandidates, visionServices, vramNotice,
+  localModelNeeds, momentsStatus, needsLine, onlineChoice, patchService, pcChoice, plainSize, poolCount, removeService, servingFor,
+  setBuiltinVision, setSharing, sharingValue, summaryText, visionCandidates, visionServices, vramNotice, vramWords,
   type AiHelper, type HelperFacts, type BuiltinModel, type Opt, type ServiceCard,
 } from '../lib/aiCard.mjs';
 import type { IdentifyVram, ModelInfo, ModelsStatus, SettingValue, Settings as SettingsMap, Toaster } from '../lib/types';
@@ -149,8 +149,8 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
   const ctx = useMemo(() => {
     const v = builtinRows['conrod-spotter-2b'];
     const builtinVision = v && v.on && v.downloaded ? ['conrod-spotter-2b'] : [];
-    const d = builtinRows['pplx-decider-local'];
-    const builtinDecisions = d && d.on && d.downloaded ? ['pplx-decider-local'] : [];
+    const d = builtinRows['conrod-decider-local'];
+    const builtinDecisions = d && d.on && d.downloaded ? ['conrod-decider-local'] : [];
     const cardsCtx = cards.map((c) => ({
       type: c.type, enabled: c.enabled, visionSel: c.visionSel, decisionSel: c.decisionSel,
       apiKey: c.apiKey, tested: Boolean(tested[c.key]),
@@ -163,7 +163,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
   const summary = summaryText(ctx);
   // One source of truth for "who is judging moments". `draft` is the live settings
   // wire; `localInstalled` is the built-in local decider's own install state.
-  const momentSt = momentsStatus(draft, Boolean(builtinRows['pplx-decider-local']?.downloaded));
+  const momentSt = momentsStatus(draft, Boolean(builtinRows['conrod-decider-local']?.downloaded));
 
   /* Fill each card's Vision/Decisions dropdowns from the engine's live model
      lists. Unknown/failed lists fall back to the known capable models; an
@@ -389,7 +389,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
     sawInstallRef.current = false;
     startedAtRef.current = Date.now();
     // Exactly the clicked model's assets (vision), or the decider's own
-    // installer (weights + projector + runtime, VRAM-gated quant).
+    // installer (weights + projector + runtime, VRAM-gated).
     const engineRow = rowSource.find((m) => m.id === BUILTIN_ROW_ID[id]);
     const assets = row.assets ?? engineRow?.assets ?? [];
     const cmd = row.role === 'decisions'
@@ -486,7 +486,8 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
       ? downloadProgress(installInfo.done, installInfo.total)
       : null;
     const engineRow = rowSource.find((r) => r.id === BUILTIN_ROW_ID[m.id]);
-    const size = m.dl ?? (engineRow?.bytes ? sizeWords(engineRow.bytes) : null);
+    const needs = localModelNeeds(m.id, engineRow);
+    const size = m.dl ?? (needs.download > 0 ? sizeWords(needs.download) : null);
     const meta = st.available === false ? 'not out yet'
       : running ? (prog ? prog.label : 'Downloading…')
         : missing ? (size ? `${size} · not downloaded` : 'not downloaded')
@@ -509,21 +510,6 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
     } else {
       ctl = <Switch mini on={st.on} ariaLabel={m.id} onChange={(v) => onChange('use_decider', v)} />;
     }
-    let quant = null;
-    if (m.role === 'decisions' && st.on && st.downloaded) {
-      const curQuant = String(draft.decider_quant || 'auto');
-      quant = (
-        <div className="mo-opts"><label>Precision
-          <select
-            aria-label={`Precision for ${m.name}`}
-            value={DECIDER_QUANTS.some((q) => q.id === curQuant) ? curQuant : 'auto'}
-            onChange={(e) => onChange('decider_quant', e.target.value)}
-          >
-            {DECIDER_QUANTS.map((q) => <option key={q.id} value={q.id}>{q.name}</option>)}
-          </select>
-        </label></div>
-      );
-    }
     return (
       <div className={`mo${st.on && st.downloaded ? '' : ' off'}`} key={m.id}>
         <div className="mo-line">{ctl}<div className="mo-name"><span className="mono">{m.name}</span><span className="mo-meta">{meta}</span></div></div>
@@ -532,8 +518,8 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
             <span style={{ width: `${prog.pct}%` }} />
           </div>
         )}
+        {st.available !== false && <p className="mo-needs">{needsLine(m.id, engineRow, { installed: !missing })}</p>}
         {failed && <p className="mo-fail" role="status">{dlError[m.id]}</p>}
-        {quant}
       </div>
     );
   };
@@ -713,7 +699,8 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
   const helperFacts = (h: AiHelper, on: boolean): HelperFacts => {
     if (h.id === 'reads-cars') return { on, pc: pcVisionState(), online: visionServices(ctx.cards), vram: vramFacts(identifyVram?.visionFits, identifyVram?.visionBytes) };
     if (h.id === DECISION_HELPER) {
-      const decider = builtinRows['pplx-decider-local'];
+      const decider = builtinRows['conrod-decider-local'];
+      const deciderEngineRow = rowSource.find((r) => r.id === BUILTIN_ROW_ID['conrod-decider-local']);
       const readsCars = HELPERS.find((x) => x.id === 'reads-cars');
       const pcVision = pcVisionState()?.state === 'ready';
       const onlineVision = visionServices(ctx.cards).some((s) => s.ready);
@@ -724,7 +711,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
         // The engine's last resort (moments_vlm_fallback): the photo reader judges, when it can read.
         carReader: draft.moments_vlm_fallback !== false && Boolean(readsCars && isHelperOn(readsCars)) && (pcVision || onlineVision),
         unreleased: decider?.available === false && !decider?.downloaded,
-        vram: vramFacts(identifyVram?.decisionFits, identifyVram?.decisionBytes),
+        vram: vramFacts(identifyVram?.decisionFits, localModelNeeds('conrod-decider-local', deciderEngineRow).vram),
       };
     }
     const list = servingFor(h.id, ctx);
@@ -818,7 +805,8 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
     ? downloadProgress(installInfo.done, installInfo.total)
     : null;
   const pcEngineRow = pcEngineId ? rowSource.find((r) => r.id === pcEngineId) : undefined;
-  const pcSize = pcEngineRow?.bytes ? plainSize(pcEngineRow.bytes) : (pcModel?.dl ?? null);
+  const pcNeeds = pcModel ? localModelNeeds(pcModel.id, pcEngineRow) : { download: 0, vram: 0 };
+  const pcSize = pcNeeds.download > 0 ? plainSize(pcNeeds.download) : (pcModel?.dl ?? null);
   const pcView = pcChoice({
     downloaded: pcRow.downloaded,
     on: pcRow.on,
@@ -827,6 +815,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
     failed: pcModel ? dlError[pcModel.id] : null,
     size: pcSize,
     progress: pcProg?.known && pcProg.pct != null ? `${pcProg.pct}% downloaded` : null,
+    vram: pcNeeds.vram > 0 ? vramWords(pcNeeds.vram) : '',
   });
   const anyInstall = downloading !== null || Boolean(installInfo && !installInfo.error);
   const online = onlineChoice(cards);
@@ -905,7 +894,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
         <p className="ai-plain-state">{choiceLine(choice, { pcInstalled: pcRow.downloaded })}</p>
         {vram && (
           <p className="ai-vram-note" role="status">
-            <span>{vram.text}</span>
+            <span>{vram.text}{vram.detail ? ` ${vram.detail}` : ''}</span>
           </p>
         )}
         <div className="ai-choices">

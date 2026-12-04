@@ -667,11 +667,12 @@ pub struct Settings {
     /// a burst tiebreak after sharpness. Opt-in: off until the model is
     /// installed and a photographer turns it on.
     pub use_quality_score: bool,
-    /// Run Perplexity's decision model (in-process, on the GPU) where a scan asks it
+    /// Run the Conrod Decider decision model (in-process, on the GPU) where a scan asks it
     /// questions. Opt-in: the model is a multi-GB download. Off means every scan
     /// behaves as without it.
     pub use_decider: bool,
-    /// uto (by free video memory), int8 or int4.
+    /// Deprecated and ignored: there is one local decision model, so there is no
+    /// precision to pick. Kept so settings saved by earlier versions still load.
     pub decider_quant: String,
     /// How many workers the Vision stage uses when both the decision model and
     /// a local vision model run on this card (0 follows `analysis_workers`).
