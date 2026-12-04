@@ -1,14 +1,22 @@
 /* Conrod: dark desktop UI. Quiet graphite chrome; the photographs carry the colour.
-   One accent (china-pencil amber) for the keeper mark, the selection ring, set star ratings and the key progress. */
+   Blue (--keeper) means exactly one thing: a keeper, the Blue colour label Conrod writes. Interactive chrome
+   (--accent) is neutral off-white. Amber survives only as --brand (the logo mark) and --warn (warnings). */
 
 :root {
   --bg: #0f0f10; --surface: #141415; --surface-2: #19191b; --surface-3: #232325;
   --line: rgba(237, 237, 237, .10); --line-soft: rgba(237, 237, 237, .06); --line-hover: rgba(237, 237, 237, .20);
   --text: #ededed; --text-dim: #a1a1a6; --text-mute: #85858b;
-  /* amber on the dark surfaces: 8.5:1 on --surface, 7.4:1 on --surface-3; --accent-ink is the darker shade for amber text on light (6.9:1 on white) */
-  --accent: #e3a83a; --accent-hover: #efbb58; --accent-ink: #7a5200; --on-accent: #1a1407;
+  /* Neutral interactive: primary buttons, focus, links, tab underline, progress fill, set stars, selection ring. 15.7:1 on --surface. */
+  --accent: #ededed; --accent-hover: #ffffff; --on-accent: #141415;
   --primary: #ededed; --primary-hover: #ffffff; --on-primary: #141415;
-  --good: #4cc38a; --scan: #6dc9a4; --warn2: #cfae5a; --bad: #e5575c;
+  /* Keeper / Blue label, nothing else. 6.09:1 on --surface, 5.19:1 on --surface-3. */
+  --keeper: #4f93ff; --keeper-hover: #6aa5ff; --on-keeper: #0f0f10;
+  --keeper-soft: color-mix(in srgb, #4f93ff 16%, transparent);
+  /* Logo mark only. */
+  --brand: #e3a83a;
+  --good: #4cc38a; --scan: #6dc9a4; --warn: #cfae5a; --warn2: var(--warn); --bad: #e5575c;
+  /* Colour-label swatches: the pick_label picker and the export summary only. */
+  --label-red: #e5575c; --label-yellow: #e8c547; --label-green: #4cc38a; --label-blue: var(--keeper); --label-purple: #a77ee0;
   --radius: 10px; --radius-lg: 14px; --shadow: 0 8px 24px rgba(0, 0, 0, .4);
   --ease: cubic-bezier(.22, 1, .36, 1);
   --mono: "Cascadia Mono", "JetBrains Mono", Consolas, "Courier New", monospace;
@@ -23,20 +31,25 @@
   /* Overlays sit on photographs, so they stay dark in both themes. */
   --overlay-surface: rgba(20, 20, 21, .92); --overlay-line: rgba(255, 255, 255, .14);
   --overlay-text: #f2f2f2; --overlay-text-dim: #b9b9be; --overlay-bad: #f0787c;
-  --overlay-good: #4cc38a; --overlay-warn: #cfae5a; --overlay-accent: #e3a83a;
+  --overlay-good: #4cc38a; --overlay-warn: #cfae5a; --overlay-keeper: #4f93ff;
+  --overlay-neutral: #d4d4d8; --overlay-neutral-dim: #b8b8bd;
   --overlay-active-bg: #ededed; --on-overlay-active: #141415;
   color-scheme: dark;
 }
 
-/* Deliberate light theme: warm paper and graphite ink, the same china-pencil amber
+/* Deliberate light theme: warm paper and graphite ink; keeper blue and the brand amber
    darkened to stay legible on the light surfaces. */
 :root[data-theme="light"] {
   --bg: #f4f2ec; --surface: #fbfaf6; --surface-2: #f0ede5; --surface-3: #e4e0d5;
   --line: rgba(32, 30, 25, .16); --line-soft: rgba(32, 30, 25, .09); --line-hover: rgba(32, 30, 25, .30);
   --text: #201e1a; --text-dim: #555149; --text-mute: #726d63;
-  --accent: #a86c0c; --accent-hover: #8a5607; --accent-ink: #7a5200; --on-accent: #fffaf0;
+  --accent: #24221d; --accent-hover: #0a0908; --on-accent: #f8f6ef;
   --primary: #24221d; --primary-hover: #0a0908; --on-primary: #f8f6ef;
-  --good: #1d7a4c; --scan: #1f8560; --warn2: #8a6414; --bad: #b22229;
+  --keeper: #1d5bc8; --keeper-hover: #174ea8; --on-keeper: #ffffff;
+  --keeper-soft: color-mix(in srgb, #1d5bc8 12%, transparent);
+  --brand: #a86c0c;
+  --good: #1d7a4c; --scan: #1f8560; --warn: #8a6414; --bad: #b22229;
+  --label-red: #b22229; --label-yellow: #8a6414; --label-green: #1d7a4c; --label-purple: #7a52c7;
   --shadow: 0 8px 24px rgba(48, 42, 30, .16);
   --fill-1: rgba(32, 30, 25, .03); --fill-2: rgba(32, 30, 25, .05);
   --fill-3: rgba(32, 30, 25, .08); --fill-4: rgba(32, 30, 25, .12);
@@ -118,7 +131,7 @@ button.small { padding: 4px 12px; font-size: 12px; }
 .tag.manual { color: var(--good); border-color: rgba(76, 195, 138, .3); }
 /* Composition labels: green for a good call, amber for one worth a second look, default for the middle. */
 .tag.good { color: var(--good); border-color: color-mix(in srgb, var(--good) 32%, transparent); }
-.tag.warn { color: var(--warn2); border-color: color-mix(in srgb, var(--warn2) 36%, transparent); }
+.tag.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 36%, transparent); }
 .tag.suggested { color: var(--text-mute); border-style: dashed; }
 .det-model-suggested { opacity: .78; }
 .fact.team { color: var(--text-dim); max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
@@ -127,7 +140,7 @@ button.small { padding: 4px 12px; font-size: 12px; }
 .swatch { display: inline-block; width: .85em; height: .85em; border-radius: 3px; border: 1px solid var(--line-hover); box-shadow: 0 0 0 1px rgba(0, 0, 0, .25); background: var(--surface-3); }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-mute); flex: none; display: inline-block; }
 .dot.ok { background: var(--good); }
-.dot.no { background: var(--warn2); }
+.dot.no { background: var(--warn); }
 .pill { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 500; letter-spacing: .01em; padding: 4px 12px; border-radius: 8px; border: 1px solid var(--line); color: var(--text-dim); background: transparent; }
 .pill:hover { background: var(--surface-3); border-color: var(--line-hover); color: var(--text); }
 
@@ -140,7 +153,7 @@ button.small { padding: 4px 12px; font-size: 12px; }
 .topbar-progress { position: absolute; left: 0; bottom: -1px; height: 2px; background: var(--accent); transition: width .4s var(--ease); }
 .brand { display: flex; align-items: center; gap: 8px; }
 .brand > *, .stats > * { pointer-events: none; }
-.brand-mark { height: 26px; color: var(--accent); display: flex; position: relative; }
+.brand-mark { height: 26px; color: var(--brand); display: flex; position: relative; }
 .brand h1 { font-size: 16px; margin: 0; font-weight: 500; }
 .mark { height: 100%; width: auto; display: block; }
 .tabs { display: flex; gap: 4px; }
@@ -163,8 +176,8 @@ button.small { padding: 4px 12px; font-size: 12px; }
 .health .light { width: 8px; height: 8px; border-radius: 50%; background: var(--text-mute); flex: none; }
 .health.ok .light { background: var(--good); }
 .health.busy .light { background: var(--scan); animation: pulse 1.4s var(--ease) infinite; }
-.health.warn { color: var(--warn2); border-color: rgba(207, 174, 90, .4); }
-.health.warn .light { background: var(--warn2); }
+.health.warn { color: var(--warn); border-color: rgba(207, 174, 90, .4); }
+.health.warn .light { background: var(--warn); }
 .health.error { color: var(--bad); border-color: rgba(229, 87, 92, .4); }
 .health.error .light { background: var(--bad); }
 @keyframes pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .45; transform: scale(.8); } }
@@ -191,7 +204,7 @@ button.small { padding: 4px 12px; font-size: 12px; }
 .act-tab-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--text-mute); }
 .act-tab-dot.busy { background: var(--scan); animation: pulse 1.4s var(--ease) infinite; }
 .act-tab-dot.ok { background: var(--good); }
-.act-tab-dot.warn { background: var(--warn2); }
+.act-tab-dot.warn { background: var(--warn); }
 .act-tab-count { font-size: 11px; color: var(--text-mute); font-variant-numeric: tabular-nums; }
 .act-pill { font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 140px; }
 .act-body { display: grid; gap: 12px; padding-top: 12px; }
@@ -230,7 +243,7 @@ button.small { padding: 4px 12px; font-size: 12px; }
 .task-row b { font-weight: 500; font-size: 12px; }
 .task small { font-size: 11px; }
 .state { font-size: 12px; font-weight: 500; letter-spacing: .01em; color: var(--text-mute); }
-.state.running { color: var(--scan); } .state.done { color: var(--good); } .state.failed { color: var(--bad); } .state.cancelled { color: var(--warn2); } .state.paused { color: var(--warn2); }
+.state.running { color: var(--scan); } .state.done { color: var(--good); } .state.failed { color: var(--bad); } .state.cancelled { color: var(--warn); } .state.paused { color: var(--warn); }
 .popover-actions { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 0 4px; border-top: 1px solid var(--line-soft); }
 .popover details { margin-top: 8px; font-size: 12px; color: var(--text-dim); }
 .popover summary { cursor: pointer; padding: 2px 0; }
@@ -368,7 +381,7 @@ button.small { padding: 4px 12px; font-size: 12px; }
 .readout .lbl { flex: none; width: 4.4em; color: var(--text-mute); font-size: 12px; letter-spacing: .01em; }
 .readout .val { color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .readout .val.strong { color: var(--text); font-weight: 500; }
-.readout .val.unverified { color: var(--warn2); }
+.readout .val.unverified { color: var(--warn); }
 .readout input { flex: 1; min-width: 0; padding: 2px 8px; font-size: 12px; background: var(--fill-2); border-color: transparent; border-radius: 6px; }
 .readout input:hover { border-color: var(--line-hover); }
 .readout input:focus { border-color: var(--text-dim); }
@@ -403,13 +416,13 @@ dialog[open] { animation: dialog-in .18s var(--ease); }
 .splash { position: fixed; inset: 0; z-index: 200; background: var(--bg); display: grid; place-items: center; transition: opacity .35s var(--ease); }
 .splash.gone { opacity: 0; pointer-events: none; }
 .splash-card { width: 440px; max-width: calc(100vw - 32px); padding: 24px 28px 20px; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; display: grid; grid-template-columns: auto 1fr; gap: 0 20px; align-items: center; }
-.splash-mark { height: 56px; color: var(--accent); }
+.splash-mark { height: 56px; color: var(--brand); }
 .splash-name { font-size: 28px; font-weight: 400; margin: 0; }
 .splash-name b { font-weight: 500; }
 .splash-ver { color: var(--text-mute); font-size: 12px; font-weight: 400; margin: 2px 0 0; }
 .splash-now { grid-column: 1 / -1; margin: 20px 0 12px; min-height: 40px; }
 .splash-msg { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; color: var(--text-dim); font-size: 13px; margin: 0; }
-.splash-msg.warn { color: var(--warn2); }
+.splash-msg.warn { color: var(--warn); }
 .splash-count { color: var(--text-mute); font-size: 11px; flex: none; }
 .splash-model { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; color: var(--text-mute); font-size: 12px; margin: 4px 0 0; }
 .splash-model code { color: var(--text-dim); font-size: 12px; }
@@ -420,7 +433,7 @@ dialog[open] { animation: dialog-in .18s var(--ease); }
 .splash-steps li { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12px; line-height: 16px; color: var(--text-dim); animation: splash-tick .3s var(--ease) both; }
 .splash-steps li svg { color: var(--good); flex: none; }
 .splash-steps li b { flex: none; width: 12px; text-align: center; font-size: 11px; font-weight: 500; }
-.splash-steps li.warn { color: var(--warn2); }
+.splash-steps li.warn { color: var(--warn); }
 .splash-step-label { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .splash-step-detail { flex: 1 1 0; min-width: 0; margin-left: 4px; text-align: right; color: var(--text-mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .splash-steps li.warn .splash-step-detail { color: inherit; }
@@ -439,7 +452,7 @@ dialog[open] { animation: dialog-in .18s var(--ease); }
 
 /* dev mode — the brand's china-pencil amber worn as chrome, and only as chrome.
    Every rule is gated on [data-dev]/the dev flag, so normal mode is pixel-identical.
-   No new tokens: --accent/--on-accent and --good/--scan/--warn2 flip per theme. */
+   No new tokens: --accent/--on-accent and --good/--scan/--warn flip per theme. */
 .dev-flag { flex: none; font-family: var(--mono); font-size: 11px; line-height: 1; font-weight: 500;
   letter-spacing: .04em; padding: 4px 8px 4px; border-radius: 4px;
   background: var(--accent); color: var(--on-accent); }
@@ -451,8 +464,8 @@ dialog[open] { animation: dialog-in .18s var(--ease); }
 .dev-live:hover { border-color: var(--line-hover); color: var(--text); }
 .dev-live .light { width: 6px; height: 6px; border-radius: 50%; background: var(--good); flex: none; }
 .dev-live.busy .light { background: var(--scan); animation: pulse 1.4s var(--ease) infinite; }
-.dev-live.warn { color: var(--warn2); border-color: rgba(207, 174, 90, .4); }
-.dev-live.warn .light { background: var(--warn2); }
+.dev-live.warn { color: var(--warn); border-color: rgba(207, 174, 90, .4); }
+.dev-live.warn .light { background: var(--warn); }
 .topbar[data-dev]::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px;
   background: var(--accent); border-radius: 8px 8px 0 0; }
 .splash[data-dev]::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px;
@@ -503,7 +516,7 @@ dialog[open] { animation: dialog-in .18s var(--ease); }
 .jobs-chip { flex: none; font-size: 11px; letter-spacing: .04em; padding: 1.5px 8px; border-radius: 6px;
   border: 1px solid var(--line); color: var(--text-mute); background: var(--surface-2); }
 .jobs-chip.running { color: var(--scan); border-color: color-mix(in srgb, var(--scan) 40%, transparent); }
-.jobs-chip.paused, .jobs-chip.queued { color: var(--warn2); border-color: color-mix(in srgb, var(--warn2) 40%, transparent); }
+.jobs-chip.paused, .jobs-chip.queued { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, transparent); }
 .jobs-chip.error, .jobs-chip.failed { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, transparent); }
 .jobs-chip.done { color: var(--good); border-color: color-mix(in srgb, var(--good) 40%, transparent); }
 .jobs-chip.stopped { color: var(--text-dim); }
@@ -511,13 +524,13 @@ dialog[open] { animation: dialog-in .18s var(--ease); }
 .jobs-bar.thin { height: 3px; }
 .jobs-bar-fill { display: block; height: 100%; background: var(--text-mute); transition: width .4s var(--ease); }
 .jobs-bar-fill.running { background: var(--scan); }
-.jobs-bar-fill.paused, .jobs-bar-fill.queued { background: var(--warn2); }
+.jobs-bar-fill.paused, .jobs-bar-fill.queued { background: var(--warn); }
 .jobs-bar-fill.error, .jobs-bar-fill.failed { background: var(--bad); }
 .jobs-bar-fill.done { background: var(--good); }
 
 /* ---- Stalled worker lane states ----------------------------------------------- */
-.id-lane.stalled { border-color: color-mix(in srgb, var(--warn2) 35%, transparent); }
-.id-lane-stage.ing-stage.stalled, .ing-lane-text.stalled { color: var(--warn2); border-color: color-mix(in srgb, var(--warn2) 40%, transparent); }
+.id-lane.stalled { border-color: color-mix(in srgb, var(--warn) 35%, transparent); }
+.id-lane-stage.ing-stage.stalled, .ing-lane-text.stalled { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, transparent); }
 
 /* ---- Failed stage node and retry banner --------------------------------------- */
 .id-node.failed { border-color: color-mix(in srgb, var(--bad) 50%, transparent); color: var(--bad); }

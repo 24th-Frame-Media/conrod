@@ -9,7 +9,7 @@ export function StarPill({ frame }: { frame: Frame }) {
   return <span className={`focus stars ${verdictOf(stars)}${byHand ? ' by-hand' : ''}`} title={title}>{stars ? '★'.repeat(stars) : '—'}</span>;
 }
 
-/** The china-pencil keeper tick: the burst's best frame, in amber. Used for "Best" and nowhere else. */
+/** The china-pencil keeper tick: the burst's best frame, in keeper blue. Used for "Best" and nowhere else. */
 export function KeeperMark({ inline = false, label = 'Best of the burst' }: { inline?: boolean; label?: string }) {
   return (
     <span className={`keeper-mark${inline ? ' inline' : ''}`} role="img" aria-label={label} title={label}>

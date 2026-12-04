@@ -76,7 +76,7 @@
 }
 .lib-chip::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
 .lib-chip--ready { color: var(--overlay-text-dim); }
-.lib-chip--busy { color: #8ab4f8; }
+.lib-chip--busy { color: var(--text-dim); }
 .lib-chip--warn { color: var(--overlay-warn); }
 .lib-chip--bad { color: var(--overlay-bad); }
 

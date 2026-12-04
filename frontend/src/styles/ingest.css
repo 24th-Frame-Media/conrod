@@ -2,7 +2,7 @@
    Builds on the identify screen's `id-*` classes (flow nodes, HUD frame, lanes, cards); everything here is `ing-*`.
    Colours come from the theme variables only, so both themes work; boxes drawn over a picture use the overlay colours. ── */
 
-.ing-head .id-state.stopped i { background: var(--warn2); }
+.ing-head .id-state.stopped i { background: var(--warn); }
 .ing-statusline { display: flex; align-items: center; gap: 4px 16px; flex-wrap: wrap; }
 .ing-sub-text { font-size: 13px; }
 .id-stats dd.ing-eta { color: var(--text-dim); font-family: inherit; font-size: 14px; line-height: 24px; font-weight: 400; }
@@ -86,14 +86,14 @@
 /* a scan lane */
 .ing-lane.idle { opacity: .5; }
 .ing-lane.idle .id-view { filter: grayscale(.7) brightness(.8); }
-.ing-lane.waiting { border-color: color-mix(in srgb, var(--warn2) 50%, transparent); }
-.ing-lane.paused { border-style: dashed; border-color: color-mix(in srgb, var(--warn2) 50%, transparent); }
+.ing-lane.waiting { border-color: color-mix(in srgb, var(--warn) 50%, transparent); }
+.ing-lane.paused { border-style: dashed; border-color: color-mix(in srgb, var(--warn) 50%, transparent); }
 .ing-lane.paused .id-view { filter: saturate(.5) brightness(.85); }
-.id-lane-stage.ing-stage.waiting, .id-lane-stage.ing-stage.paused { color: var(--warn2); border-color: color-mix(in srgb, var(--warn2) 40%, transparent); }
+.id-lane-stage.ing-stage.waiting, .id-lane-stage.ing-stage.paused { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, transparent); }
 .id-lane-stage.ing-stage.idle { color: var(--text-mute); }
 .id-lane-stage.ing-stage.busy { color: var(--scan); border-color: color-mix(in srgb, var(--scan) 40%, transparent); }
 .ing-lane-text { margin-left: auto; font-size: 11px; color: var(--text-mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ing-lane-text.waiting, .ing-lane-text.paused { color: var(--warn2); }
+.ing-lane-text.waiting, .ing-lane-text.paused { color: var(--warn); }
 .ing-empty { display: grid; gap: 8px; justify-items: center; align-content: center; }
 .ing-ph { width: 54px; height: 36px; border: 1px dashed var(--text-mute); border-radius: 4px; opacity: .6; }
 .ing-result { align-items: center; }
@@ -110,20 +110,20 @@
 .id-view .ing-frame-box img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; }
 .ing-box, .ing-af { position: absolute; box-sizing: border-box; pointer-events: none; animation: ing-pop .38s var(--ease) backwards; transform-origin: center; }
 .ing-box { border: 1.5px solid var(--overlay-good); background: rgba(76, 195, 138, .1); border-radius: 2px; box-shadow: 0 0 0 1px rgba(0, 0, 0, .35); }
-/* The judged car is solid amber; every other car is a thin dashed grey box the eye can skip. */
-.ing-box.main { border: 2px solid var(--overlay-accent); background: rgba(227, 168, 58, .08); }
+/* The judged car is a solid light box; every other car is a thin dashed grey box the eye can skip. */
+.ing-box.main { border: 2px solid var(--overlay-text); background: rgba(255, 255, 255, .06); }
 .ing-box.background { border: 1px dashed var(--overlay-text-dim); background: transparent; opacity: .75; box-shadow: none; }
-.ing-af { border: 1.5px dashed var(--overlay-accent); background: rgba(227, 168, 58, .08); border-radius: 2px; box-shadow: 0 0 0 1px rgba(0, 0, 0, .35); }
+.ing-af { border: 1.5px dashed var(--overlay-text-dim); background: rgba(255, 255, 255, .04); border-radius: 2px; box-shadow: 0 0 0 1px rgba(0, 0, 0, .35); }
 .ing-box-tag {
   position: absolute; left: 0; top: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-size: 11px; line-height: 1.5; padding: 0 4px; color: var(--overlay-text); background: rgba(0, 0, 0, .72);
   border-bottom-right-radius: 3px;
 }
 .ing-box .ing-box-tag { color: var(--overlay-good); }
-.ing-box.main .ing-box-tag { color: var(--overlay-accent); letter-spacing: .04em; }
+.ing-box.main .ing-box-tag { color: var(--overlay-text); letter-spacing: .04em; }
 .ing-box.background .ing-box-tag { color: var(--overlay-text-dim); }
-.ing-af .ing-box-tag { color: var(--overlay-accent); letter-spacing: .04em; }
-.ing-role.main { color: var(--accent); font-weight: 500; }
+.ing-af .ing-box-tag { color: var(--overlay-text-dim); letter-spacing: .04em; }
+.ing-role.main { color: var(--text); font-weight: 500; }
 .ing-role.background { color: var(--text-mute); font-weight: 400; }
 .ing-af.grid { border-style: dotted; }
 /* The AF tag starts at the bottom-left; the picture's script (afTagSpot) moves it to the corner, or just outside the box, that no detection label covers. */
@@ -142,7 +142,7 @@
 .ing-steps li { flex: 1; min-width: 0; height: 4px; border-radius: 2px; background: var(--line); }
 .ing-steps li.done { background: color-mix(in srgb, var(--good) 60%, transparent); }
 .ing-steps li.cur { background: var(--scan); }
-.ing-lane.paused .ing-steps li.cur, .ing-lane.waiting .ing-steps li.cur { background: var(--warn2); }
+.ing-lane.paused .ing-steps li.cur, .ing-lane.waiting .ing-steps li.cur { background: var(--warn); }
 .ing-steps-label { font-size: 11px; letter-spacing: .02em; color: var(--text-dim); white-space: nowrap; }
 /* the photo's file name: under the picture, never on it */
 .ing-file { display: block; min-width: 0; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -150,8 +150,8 @@
 .ing-legend { display: flex; flex-wrap: wrap; gap: 2px 10px; }
 .id-lane-facts .ing-legend .ing-legend-item { display: inline-flex; align-items: center; gap: 5px; overflow: visible; font-size: 11px; color: var(--text-mute); }
 .ing-swatch { display: inline-block; width: 12px; height: 8px; box-sizing: border-box; border-radius: 1px; }
-.ing-swatch.main { border: 2px solid var(--accent); }
-.ing-swatch.af { border: 1.5px dashed var(--accent); }
+.ing-swatch.main { border: 2px solid var(--text); }
+.ing-swatch.af { border: 1.5px dashed var(--text-mute); }
 .ing-swatch.other { border: 1px dashed var(--text-mute); }
 /* a tile's right column is narrow: stars sit above the verdict rather than beside it, so the verdict gets the full width */
 .id-lane.tile .ing-result { flex-direction: column; align-items: flex-start; gap: 4px; }
@@ -167,8 +167,8 @@
 .ing-strip-row .id-card { animation: thumb-in .18s var(--ease) backwards; }
 .ing-card.frame .id-card-num { font-size: 11px; }
 .ing-card.frame.sharp .id-card-num { color: var(--good); }
-.ing-card.frame.soft { border-color: color-mix(in srgb, var(--warn2) 45%, transparent); }
-.ing-card.frame.soft .id-card-num { color: var(--warn2); }
+.ing-card.frame.soft { border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
+.ing-card.frame.soft .id-card-num { color: var(--warn); }
 .ing-card.frame.blurred { border-color: color-mix(in srgb, var(--bad) 45%, transparent); }
 .ing-card.frame.blurred .id-card-num { color: var(--bad); }
 .ing-card.frame .id-card-conf { color: var(--accent); letter-spacing: .04em; }
@@ -178,7 +178,7 @@
 /* detail page for a culled frame */
 .ing-verdict { font-family: var(--mono); font-size: 11px; letter-spacing: .01em; text-transform: capitalize; padding: 2px 8px; border-radius: 5px; border: 1px solid var(--line); color: var(--text-dim); }
 .ing-verdict.sharp { color: var(--good); border-color: color-mix(in srgb, var(--good) 40%, transparent); }
-.ing-verdict.soft { color: var(--warn2); border-color: color-mix(in srgb, var(--warn2) 40%, transparent); }
+.ing-verdict.soft { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, transparent); }
 .ing-verdict.blurred { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 40%, transparent); }
 .ing-facts { display: grid; gap: 8px; margin: 0; }
 .ing-facts div { display: flex; justify-content: space-between; gap: 12px; font-size: 12px; }
@@ -306,14 +306,14 @@
 .dec-q { font-size: 12px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dec-pick { font-size: 11px; white-space: nowrap; color: var(--text-dim); }
 .dec-pick b { font-weight: 500; color: var(--text); }
-.dec-pick.good b { color: var(--good, #4cc38a); }
-.dec-pick.warn b { color: var(--warn2, #cfae5a); }
+.dec-pick.good b { color: var(--keeper); }
+.dec-pick.warn b { color: var(--warn, #cfae5a); }
 .dec-bars { grid-column: 1 / -1; display: flex; gap: 4px; height: 4px; }
 .dec-bar { flex: 1; background: var(--surface-3); border-radius: 2px; overflow: hidden; }
 .dec-bar i { display: block; height: 100%; background: var(--text-mute); transition: width .5s var(--ease); }
 .dec-bar i.top { background: var(--text-dim); }
-.dec-bar i.top.good { background: var(--good, #4cc38a); }
-.dec-bar i.top.warn { background: var(--warn2, #cfae5a); }
+.dec-bar i.top.good { background: var(--keeper); }
+.dec-bar i.top.warn { background: var(--warn, #cfae5a); }
 .dec-answers.stale { opacity: .45; transition: opacity .2s var(--ease); }
 .dec-foot { margin: 0; font-size: 11px; }
 @media (prefers-reduced-motion: reduce) { .dec-answer { animation: none; } .dec-bar i { transition: none; } }

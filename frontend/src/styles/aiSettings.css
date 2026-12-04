@@ -28,7 +28,7 @@
 .ai-settings .strip-text { color: var(--text); }
 .ai-settings .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--text-mute); flex: none; display: inline-block; }
 .ai-settings .dot.ok { background: var(--good); box-shadow: 0 0 0 3px color-mix(in srgb, var(--good) 15%, transparent); }
-.ai-settings .dot.amber { background: var(--warn2); }
+.ai-settings .dot.amber { background: var(--warn); }
 .ai-settings .dot.off { background: var(--text-mute); opacity: .55; }
 .ai-settings .spacer { flex: 1; }
 .ai-settings .link {
@@ -303,7 +303,7 @@
 .ai-settings .hm-pop span { font-family: var(--mono); font-size: 11px; color: var(--text-dim); white-space: nowrap; }
 .ai-settings .hm-pop .hm-pop-title { font-family: inherit; font-size: 11px; color: var(--text-mute); }
 .ai-settings .helper-status { flex: none; display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--text-dim); margin-top: 4px; }
-.ai-settings .ph-status.locked { color: var(--warn2); }
+.ai-settings .ph-status.locked { color: var(--warn); }
 .ai-settings .ph-status.off { color: var(--text-mute); }
 
 @media (max-width: 900px) { .ai-settings .helper-list { grid-template-columns: 1fr; } }

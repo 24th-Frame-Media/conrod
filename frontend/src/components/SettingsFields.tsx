@@ -12,10 +12,11 @@ type SegmentedProps = {
   labelId?: string;
   label?: string;
   describedBy?: string;
+  swatches?: boolean;
 };
 
 /** Arrow-key aware radio group, used for strictness and the provider strategy. */
-export function Segmented({ options, value, onChange, labelId, label, describedBy }: SegmentedProps) {
+export function Segmented({ options, value, onChange, labelId, label, describedBy, swatches }: SegmentedProps) {
   const index = options.findIndex((option) => option.id === value);
   const known = index >= 0;
 
@@ -49,6 +50,7 @@ export function Segmented({ options, value, onChange, labelId, label, describedB
             className={`segmented-btn${active ? ' active' : ''}`}
             onClick={() => onChange(option.id)}
           >
+            {swatches && option.id !== 'None' && <span className={`label-dot label-${option.id.toLowerCase()}`} aria-hidden="true" />}
             {option.name}
           </button>
         );
@@ -115,6 +117,7 @@ export function SettingRow({ field, value, changed, onChange }: SettingRowProps)
         onChange={onChange}
         labelId={labelId}
         describedBy={hintId}
+        swatches={field.key === 'pick_label'}
       />
     );
   } else if (field.kind === 'profile') {

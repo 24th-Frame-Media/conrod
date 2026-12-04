@@ -6,12 +6,12 @@
   font-size: 12px; line-height: 1.45; color: var(--text-dim);
 }
 .wf-hw-note.ok { border-color: color-mix(in srgb, var(--good) 35%, transparent); }
-.wf-hw-note.warn { border-color: color-mix(in srgb, var(--warn2) 40%, transparent); }
+.wf-hw-note.warn { border-color: color-mix(in srgb, var(--warn) 40%, transparent); }
 .wf-hw-dot {
   flex: none; width: 7px; height: 7px; margin-top: 4px; border-radius: 50%;
   background: var(--good);
 }
-.wf-hw-note.warn .wf-hw-dot { background: var(--warn2); }
+.wf-hw-note.warn .wf-hw-dot { background: var(--warn); }
 
 .wf-order-block { display: grid; gap: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
 .wf-order-block.is-dirty { border-top-color: color-mix(in srgb, var(--accent) 45%, transparent); }
