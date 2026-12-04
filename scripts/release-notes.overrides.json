@@ -197,16 +197,7 @@
       "section": "Fixed",
       "text": "Model downloads check free disk space before they start and say plainly when there is not enough. A download that fails or is interrupted keeps its reason and its partial file so the next try resumes, and a model with no published source yet reads not available yet instead of offering a Download that cannot work."
     },
-    "b00c2f3": [
-      {
-        "section": "Fixed",
-        "text": "The AI settings card tells the truth about what is on your PC the moment you open it: an installed decision model shows its switch even while it is turned off, the built-in vision model only reads as installed after its files download and pass their checksum, and a failed install keeps its plain reason with a Retry."
-      },
-      {
-        "section": "New",
-        "text": "The built-in vision model (Qwen3-VL 8B, the winner of our November benchmark) downloads from Settings with real gigabyte progress, and Download fetches just the model you clicked instead of everything."
-      }
-    ],
+    "b00c2f3": "skip",
     "56e94f7": {
       "section": "Fixed",
       "text": "Your own picks can't be overwritten any more. If you pick, star or reject a frame in Review while Conrod is still writing metadata for that album, your choice stays and that frame is left out of that write instead of being marked as a reject."
@@ -217,7 +208,7 @@
       "The built-in model rows read the real list of models on your PC and the decision-model setting, so a model that is installed and active shows its switch on instead of a Download button.",
       "Choosing None - skip for a model now leaves it out of the pool and its estimated cost, instead of still counting and charging for it."
     ],
-    "755c8c4": "Dev mode is unmistakable: an amber hairline, a solid DEV chip and a live-reload light in the title bar, a badged app and tray icon, and a clear isolated data home on the splash, popover and Settings. A normal launch stays exactly as it was.",
+    "755c8c4": "skip",
     "1c36879": "Open any album and see what Conrod is doing with it — the work screen is always there: scanning, waiting its turn, stopped, or finished with its summary.",
     "44e0d40": "Open any album and see what Conrod is doing with it — the work screen is always there: scanning, waiting its turn, stopped, or finished with its summary.",
     "2156244": [
@@ -1105,6 +1096,10 @@
     "d91c48fe": "skip",
     "b86f93b2": "skip",
     "27dd7e16": "skip",
-    "b05d92df": "skip"
+    "b05d92df": "skip",
+    "4cf3bec": "skip",
+    "c05d03f": "skip",
+    "89ca091": "skip",
+    "4e1aad7": "skip"
   }
 }

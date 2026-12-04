@@ -5,115 +5,57 @@ What changed in Conrod, release by release, in plain language. Generated from th
 
 Installers and checksums are on the [releases page](https://github.com/24th-Frame-Media/conrod/releases).
 
-## Unreleased
+## 1.0.0 - 2026-12-04
 
-Culling works with the camera's own focus point, Conrod talks to Lightroom, ingest is one live screen, a crash no longer loses your place, and model downloads are real: verified, resumable, and honest about what is on your PC.
+A new Conrod: one shell with a sidebar, a full-size photo and a filmstrip, blue keepers, and two trained AI models that read and judge your photos on this PC.
 
 ### New
 
-- Read Canon AF areas natively from MakerNotes.
-- One live ingest screen with scan and vision workers.
-- The camera's focus area decides the subject when the detector misses it.
-- Join look-alike bursts a few seconds apart.
-- Conrod Bridge plugin (flags out, verdicts in).
-- Send verdicts to Lightroom and import its flags.
-- Destructive reset back to the imported state.
-- The new mark - conrod with the low kink on slate.
-- Read the focus grid when the detector only found something small.
-- Export verdicts and import flags through the bridge.
-- Live per-worker frames and honest stage counters.
-- Forged con-rod mark v2 - filleted eyes, split big end, clearer kink; header uses the real mark.
-- In-app What's new sheet, opens once per new version.
-- Per-type policy table, Lanes, per-album detector/reader overrides.
-- Wire lanes end to end; set_feature, preset_policy, per-album overrides.
-- 'what Conrod will do' list with per-type switches in import and album settings.
-- Per-type moment vocabulary, judge backends, burst peak, rank lift with guards.
-- Moment tags, maybes, lift note and facet in review; moment switches and threshold in the shoot-type list and settings.
-- Judge moments with the on-device decision model, gated against the scan's GPU stages.
-- Faces are your choice at motorsport, jersey numbers at field and court sport, your defaults per shoot type.
-- First-run setup that tunes Conrod to what you shoot.
-- The engine reports its start-up steps and answers startup_status.
-- Show what the engine is doing while it starts.
-- Add albums while a scan runs; they wait in line.
+- Scanning and identifying share one live screen, with the frames Conrod is reading.
+- A new con-rod mark for the app and its downloads.
+- Moments have their own questions for each shoot type, and ranking only lifts when the moment is clear.
 - OpenRouter is available as a vision provider, so a cloud model can read your cars, and its key has a test button that does not use up a request.
 - Settings has one AI models page that lists every model in plain words, says where each one runs and whether it is ready, with a switch for each. The decision model can run on your graphics card or through OpenRouter, with a key test, and OpenRouter can also read cars for you.
-- The decision model works from the start of identify.
 - Conrod installs and updates the Lightroom Classic plug-in for you from Settings, with its own status line.
 - Review says which car a frame is about and why it was kept or set aside, queued albums show in the scan screen and activity popover, and the export sheet explains what happens to undecided frames.
-- Name why a scan stopped in plain words, not a raw error.
-- One readiness model for the badge, its popover and Setup.
-- Keep a failed scan in view, open Review mid-scan, show one health status.
-- A compact live view, a whole-album time left, and plain model names.
-- File-based metadata is the main path.
-- Read Nikon, Sony, Olympus and Panasonic AF areas.
-- Judge moments with OpenCode's decision model JEV.
-- Rebuild the Library as a grouped cover wall.
 - New scans group photos shot together into bursts before any photo is read, so a stopped album still shows sensible stacks.
 - Bursts appear as finished units rather than the whole album flipping at once, and the time-left estimate now covers every remaining step.
-- Rerun one pipeline stage on demand.
-- Run again controls for each stage.
-- Recommend qwen3-vl 8B as the local vision default.
-- Add moments services, strategy and fallback.
-- Fail over across every enabled moment service.
-- Yolo26m is the default car and person detector.
-- Enumerate decision models by service metadata.
-- Model thinking is off by default for car reading.
+- Moments can run through an online helper, with a fallback if one is busy.
 - The AI services page is rebuilt: add the services you use, pick each model, and see what each photo costs.
 - Each AI service in Settings has its own thinking switch, so one service can reason before it answers while another replies straight away.
 - Open any album and see what Conrod is doing with it — the work screen is always there: scanning, waiting its turn, stopped, or finished with its summary.
-- Show the bursts pass as its own phase on the identify screen.
-- Dev mode is unmistakable: an amber hairline, a solid DEV chip and a live-reload light in the title bar, a badged app and tray icon, and a clear isolated data home on the splash, popover and Settings. A normal launch stays exactly as it was.
-- The built-in vision model (Qwen3-VL 8B, the winner of our November benchmark) downloads from Settings with real gigabyte progress, and Download fetches just the model you clicked instead of everything.
-- An optional decision model, switched on in Settings, answers yes/no questions about your frames on your own graphics card. It is a large one-time download and stays off until you choose it; with it off, or on a card without enough video memory, nothing changes.
+- A new layout: albums and filters in a left sidebar, the photo large in the middle, details on the right and a filmstrip underneath. Every panel folds away and is remembered.
+- Keepers are blue, matching the Blue label your photos get in Lightroom.
+- Two AI models that run on this PC: one reads the photo (cars, bikes, trucks and buses, plates, race numbers and captions), one judges moments and shoot types. Both download from inside Conrod.
+- Compare one, two or four photos at once, with a shared zoom and a keeper mark.
+- Settings is one tidy list. AI models, culling, imports, Lightroom and maintenance each have one place.
+- A simpler import: what will happen is one line, with the switches behind Change, and Cancel and Import always in reach.
 
 ### Improved
 
-- Select the percentile instead of sorting the plane.
-- Bigger page cache, in-memory temp store and mmap on every connection.
-- Pool face and expression sessions across worker lanes.
-- Read each RAW's AF header in parallel.
-- Group on the reader connection, lock the writer only to store.
-- Free the encoded preview once it is decoded.
-- Confine DescribeImage and map_path, Gemini key in header, ProviderModels host/timeouts, CSP, drop dead update.rs.
+- Hardening: image paths and provider calls are confined, keys travel in a header, and the app talks only to hosts it should.
+- The con-rod mark is sharper and reads at small sizes.
+- A failed scan stays in view, Review opens while a scan runs, and the readiness badge says one thing.
+- Scanning shows one sentence with the count and the time left for the whole album.
+- The car and person detector is faster and finds distant cars more reliably.
 - A cloud moments service now lists its decision models to pick from instead of asking you to type one, and every cloud model shows its price so you can estimate what a shoot costs.
-- Each service gets its own card with a key or host field, a Test button and a cost estimate per photo. Vision and Decisions dropdowns are filled from that service's models, and a per-service Thinking switch keeps reads fast by default. One control shares work across every enabled service; switching a card off leaves the pool. Photo helpers are compact rows showing the model in use, with a small popup when several models serve one, and the built-in models download with one click.
+- On a graphics card that can hold only one of the two reading models, Conrod finishes every photo with the decision model before the vision model loads, instead of running out of video memory. If your card holds both, they stay loaded together and the album's own worker counts decide how much runs at once.
+- Scanning and identifying show one plain sentence with the count and time left; the technical detail is in Details if you want it.
+- Conrod warns before you turn on a model this computer cannot hold in its video memory.
+- Shoot types each explain themselves, and a wrong or old shoot type no longer gets rewritten.
+- The camera's focus point decides the subject when the detector misses it.
+- Look-alike bursts a few seconds apart are joined into one.
+- Hardening: damaged RAW files, retried requests and interrupted writes no longer leave a scan stuck.
 
 ### Fixed
 
-- Harden CR3 parsing, Retry-After, poisoned locks and swallowed DB writes.
-- Single-frame stacks render and open as plain frames.
-- Forward the join look-alike bursts setting.
-- Use the camera's in-focus point when a grid record names one.
-- The reset album is indexed, not scanning.
-- The focus area rescues a frame and never demotes one.
-- Reconcile crashed scans, report frame errors, resume at the stored stage, guard re-imports.
-- Place the AF label where no detection label sits.
-- Worker frames fill their card instead of hugging the left.
-- Stable list keys and a readable new-imports badge.
-- Call interrupted scans unfinished, not crash leftovers.
-- Scroll the ingest worker list and the review detections list in place.
-- Albums follow the Settings vision switch, and an off run says why.
 - A sharp frame the detector found no car in is kept and marked as kept for its sharp focus, instead of being shown as culled.
 - On motorsport shoots a car the detector labels a truck or bus is still treated as a car and never dropped.
-- The decision model sees the whole frame, then the car crop.
 - A car close enough to fill the frame is found even when the detector is unsure, and a sharp car that touches the edge is kept instead of being culled.
-- Trust the vision model number and let OCR fill gaps only.
-- A disabled service no longer shows up as qwen2.5vl.
 - Only the car the camera focused on counts now. Other cars in the picture are shown dimmed as background cars and never change the rating, the pick or what gets identified.
-- An identified album stays identified; new cars are read on their own, or skipped.
 - Conrod now applies its suggested stars and picks to your photos and to Lightroom automatically when an album finishes.
 - A car detail you corrected by hand is no longer overwritten when Conrod tidies the album.
-- Zoom a tall photo inside its own frame.
-- An identified album is not asked to identify again.
-- Bill OpenCode services to pay-as-you-go credits, never the Go subscription.
 - An album sitting alone in a group no longer stretches into one giant card.
-- Lay out the identified-album banner as one row.
-- Clean a damaged character in the jobs list.
-- Use real example photos instead of drawn placeholder covers.
-- Fixed-height service cards clipped the model, effort and variant option rows.
-- Anchored menus stay on screen.
-- Activity popover normalises health rows and stays on screen.
-- Action menus flip and clamp to the viewport.
 - Car reading no longer trips over the moments job's own entry: a settings file that picked the built-in reader as a vision service is cleaned on load, and the two AI service lists can no longer mix.
 - The moments job says who is actually doing the work: when a cloud service like OpenCode JEV judges your photos, the AI services card and the live DECIDER step name that service and its model, instead of claiming the local decision model is not installed.
 - Conrod refuses to send your key to anything but a secure or local address. A service on your own machine or network keeps working; a plain-http address on the internet is turned away with a note saying which setting to change, and the Ollama model list shows that note instead of an answer.
@@ -127,7 +69,12 @@ Culling works with the camera's own focus point, Conrod talks to Lightroom, inge
 - Choosing None - skip for a model now leaves it out of the pool and its estimated cost, instead of still counting and charging for it.
 - Your own picks can't be overwritten any more. If you pick, star or reject a frame in Review while Conrod is still writing metadata for that album, your choice stays and that frame is left out of that write instead of being marked as a reject.
 - Model downloads check free disk space before they start and say plainly when there is not enough. A download that fails or is interrupted keeps its reason and its partial file so the next try resumes, and a model with no published source yet reads not available yet instead of offering a Download that cannot work.
-- The AI settings card tells the truth about what is on your PC the moment you open it: an installed decision model shows its switch even while it is turned off, the built-in vision model only reads as installed after its files download and pass their checksum, and a failed install keeps its plain reason with a Retry.
+- A stopped scan picks up where it left off: identification continues with the subjects nobody has read and the frames nobody has decided, and the live screen shows only that remaining work.
+- A stopped scan picks up where it left off: the identification screen offers Continue, and the decision model's step shows only the frames still left.
+- A rodeo shoot is judged on the rider and the bull, not on cars: the live identification strip and the ingest screen now name the subjects that shoot actually reads, and say they are judging moments when there is nothing to read. No lane claims vehicles for a shoot with none.
+- A bull, a horse or any other animal in the photo is listed under Animals in the viewer instead of being counted as a vehicle.
+- The live scan header counts only the steps that are actually running: an album with OCR, Decision and Vision switched off no longer says it is on stage 8 of 6 while it groups and picks.
+- Plates are read again on meet albums, and race numbers keep their class letters (C151, 103F).
 
 ## 1.0.0-beta.8 - 2026-11-19
 
