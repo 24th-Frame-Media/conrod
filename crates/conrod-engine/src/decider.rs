@@ -129,7 +129,10 @@ pub fn plan(
         message: message.to_string(),
     };
     let Some(gpu) = gpu else {
-        return make(State::NoGpu, "No graphics card was found for the decision model.");
+        return make(
+            State::NoGpu,
+            "No graphics card was found for the decision model.",
+        );
     };
     if !gating::fits(gpu.free) {
         return make(
@@ -850,23 +853,35 @@ mod tests {
         assert!(p.message.contains("3.0 GB free"), "{}", p.message);
         assert!(p.message.contains("needs 4.3 GB"), "{}", p.message);
         // Even when turned off, a machine that cannot run it says so.
-        assert_eq!(plan(false, all(), Some(&gpu(3.0)), false).state, State::NoVram);
+        assert_eq!(
+            plan(false, all(), Some(&gpu(3.0)), false).state,
+            State::NoVram
+        );
         assert_eq!(plan(true, all(), None, false).state, State::NoGpu);
     }
 
     #[test]
     fn the_single_model_is_ready_not_installed_or_short_of_memory() {
         // Room, files on disk: ready.
-        assert_eq!(plan(true, all(), Some(&gpu(8.0)), false).state, State::Ready);
+        assert_eq!(
+            plan(true, all(), Some(&gpu(8.0)), false).state,
+            State::Ready
+        );
         // Room, but nothing downloaded yet.
         assert_eq!(
             plan(true, Installed::default(), Some(&gpu(8.0)), false).state,
             State::NotInstalled
         );
         // Not enough video memory wins over everything on disk.
-        assert_eq!(plan(true, all(), Some(&gpu(4.0)), false).state, State::NoVram);
+        assert_eq!(
+            plan(true, all(), Some(&gpu(4.0)), false).state,
+            State::NoVram
+        );
         // The fit is the model's own measured requirement, nothing larger.
-        assert_eq!(plan(true, all(), Some(&gpu(4.3)), false).state, State::Ready);
+        assert_eq!(
+            plan(true, all(), Some(&gpu(4.3)), false).state,
+            State::Ready
+        );
     }
 
     #[test]
@@ -909,14 +924,23 @@ mod tests {
     fn the_user_can_turn_it_off_even_with_room() {
         let p = plan(false, all(), Some(&gpu(12.0)), false);
         assert_eq!(p.state, State::Off);
-        assert_eq!(plan(true, all(), Some(&gpu(12.0)), false).state, State::Ready);
+        assert_eq!(
+            plan(true, all(), Some(&gpu(12.0)), false).state,
+            State::Ready
+        );
     }
 
     #[test]
     fn installing_and_missing_files_are_told_apart() {
         let none = Installed::default();
-        assert_eq!(plan(true, none, Some(&gpu(8.0)), false).state, State::NotInstalled);
-        assert_eq!(plan(true, none, Some(&gpu(8.0)), true).state, State::Installing);
+        assert_eq!(
+            plan(true, none, Some(&gpu(8.0)), false).state,
+            State::NotInstalled
+        );
+        assert_eq!(
+            plan(true, none, Some(&gpu(8.0)), true).state,
+            State::Installing
+        );
     }
 
     #[test]

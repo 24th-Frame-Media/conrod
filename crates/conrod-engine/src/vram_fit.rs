@@ -127,9 +127,85 @@ pub fn decider_bytes() -> u64 {
         };
         total = total.saturating_add(meta.len());
     }
-    total.saturating_add(CONTEXT_ALLOWANCE).max(DECIDER_2B_BYTES)
+    total
+        .saturating_add(CONTEXT_ALLOWANCE)
+        .max(DECIDER_2B_BYTES)
 }
 
+/// The vision service identify would call when it runs on this machine.
+/// `None` for cloud, a remote or LAN Ollama server, or vision turned off: those
+/// never compete for this card.
+pub fn local_vision(settings: &Settings) -> Option<(String, String)> {
+    if !settings.use_vlm {
+        return None;
+    }
+    let local = |provider: &str, host: &str, model: &str| {
+        if provider.eq_ignore_ascii_case("builtin") {
+            let label = if model.trim().is_empty() {
+                "conrod-spotter-2b"
+            } else {
+                model.trim()
+            };
+            return Some(("builtin".to_string(), label.to_string()));
+        }
+        let host = if host.trim().is_empty() {
+            conrod_core::settings::DEFAULT_VLM_HOST
+        } else {
+            host.trim()
+        };
+        (provider.eq_ignore_ascii_case("ollama") && conrod_io::vlm::is_loopback_host(host))
+            .then(|| (host.trim_end_matches('/').to_string(), model.to_string()))
+    };
+    if !settings.vlm_services.is_empty() {
+        // Every enabled service can receive calls (failover / round-robin), so
+        // any enabled loopback Ollama counts toward this card's VRAM even when
+        // placed behind a cloud service. Every configured service off means
+        // nothing is asked (no fallback to legacy single-provider fields).
+        settings
+            .vlm_services
+            .iter()
+            .filter(|s| s.enabled)
+            .find_map(|s| local(&s.provider, &s.host, &s.model))
+    } else {
+        local(
+            &settings.vlm_provider,
+            &settings.vlm_host,
+            &settings.vlm_model,
+        )
+    }
+}
+
+/// What the built-in vision server holds for `pack`: a developer override's
+/// real file size when set, else the pack's measured footprint.
+pub fn builtin_vision_bytes_for(pack: &VisionPack) -> u64 {
+    if let Some(model) = models::vlm_override().and_then(|o| o.model) {
+        let mmproj = models::vlm_override().and_then(|o| o.mmproj);
+        let weights = std::fs::metadata(&model).map(|m| m.len()).unwrap_or(0);
+        let projector = mmproj
+            .and_then(|p| std::fs::metadata(p).ok())
+            .map(|m| m.len())
+            .unwrap_or(0);
+        return weights + projector;
+    }
+    pack.vram_bytes
+}
+
+/// What the built-in vision server holds for today's default pack (the shim's
+/// choice: vehicles when installed, else stock). Call sites with an album must
+/// use [`plan_for`].
+pub fn builtin_vision_bytes() -> u64 {
+    let pack = packs::default_for_with("auto", models::pack_installed);
+    builtin_vision_bytes_for(pack)
+}
+
+/// The live fit check for these settings, with the reader this album's shoot
+/// type resolves to.
+pub fn plan(settings: &Settings) -> Fit {
+    plan_for(settings, ShootPreset::parse(&settings.scan_profile))
+}
+
+/// [`plan`] for an explicit shoot preset: reserve the pack the next run will
+/// actually read with, not always the vehicles reader.
 pub fn plan_for(settings: &Settings, preset: ShootPreset) -> Fit {
     plan_for_with(
         settings,
@@ -253,7 +329,7 @@ mod tests {
     fn the_decider_footprint_clears_the_gate_requirement() {
         // Without its files on disk the documented size stands, and it clears
         // the gate's own requirement (no model is chosen that cannot load).
-        assert!(DECIDER_2B_BYTES <= conrod_decider::gating::VRAM_NEEDED);
+        const { assert!(DECIDER_2B_BYTES <= conrod_decider::gating::VRAM_NEEDED) };
         let bytes = decider_bytes();
         assert!(bytes >= DECIDER_2B_BYTES);
     }
@@ -264,7 +340,7 @@ mod tests {
         // Spotter + the 2B decider is what was measured co-resident (9.0 GiB peak
         // with ~1.7 GiB already used by the desktop); it fits a 12 GiB card.
         assert!(fit(12 * GIB, DECIDER_2B_BYTES, SPOTTER_BYTES).fits_both);
-            }
+    }
 
     #[test]
     fn only_one_local_model_is_never_a_fit_both_failure() {
@@ -278,7 +354,10 @@ mod tests {
         assert!(!fits.both_local());
         let cloud_only = fit(4 * GIB, BIG_DECIDER_BYTES, 0);
         assert!(cloud_only.fits_both);
-        assert!(!cloud_only.decision_fits, "a 4.8 GB footprint does not fit 4 GiB");
+        assert!(
+            !cloud_only.decision_fits,
+            "a 4.8 GB footprint does not fit 4 GiB"
+        );
         assert_eq!(cloud_only.mode, Mode::Concurrent);
     }
 
