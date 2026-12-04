@@ -1,8 +1,11 @@
 use conrod_io::settings::Settings;
 use conrod_io::vlm::{
     anthropic_auth, build_request, build_request_with_system, parse_anthropic_response,
-    parse_gemini_response, parse_ollama_response, parse_openai_response, schema, vehicle_prompt,
-    VlmHints, OLLAMA_MULTI_IMAGE_NUM_CTX, OLLAMA_NUM_BATCH, OLLAMA_NUM_CTX, VEHICLE_USER_PROMPT,
+    parse_gemini_response, parse_ollama_response, parse_openai_response, prompt_for, schema,
+    vehicle_prompt, SubjectKind, VlmHints, AIRCRAFT_PROMPT, BIKE_PROMPT, CAR_PROMPT,
+    CYCLIST_PROMPT, GENERAL_PROMPT, HEAVY_VEHICLE_PROMPT, OLLAMA_MULTI_IMAGE_NUM_CTX,
+    OLLAMA_NUM_BATCH, OLLAMA_NUM_CTX, PLAYER_PROMPT, SHIP_PROMPT, TRAIN_PROMPT,
+    VEHICLE_USER_PROMPT,
 };
 use serde_json::{json, Value};
 
@@ -346,6 +349,7 @@ fn schema_is_stable() {
 #[test]
 fn vehicle_prompt_is_the_v4_file_itself() {
     let mut settings = Settings::default();
+    settings.vlm_pack = "vehicles".into();
     let hints = VlmHints::default();
     let baseline = vehicle_prompt(&settings, false, &hints);
     // The built-in prompt is the trainer's file: no v3 tail, no dropped plate.
@@ -369,9 +373,66 @@ fn vehicle_prompt_is_the_v4_file_itself() {
 }
 
 #[test]
+fn every_prompt_named_by_a_published_pack_is_compiled_in() {
+    let known: std::collections::HashMap<&str, &str> = [
+        ("car.txt", CAR_PROMPT),
+        ("bike.txt", BIKE_PROMPT),
+        ("heavy_vehicle.txt", HEAVY_VEHICLE_PROMPT),
+        ("cyclist.txt", CYCLIST_PROMPT),
+        ("train.txt", TRAIN_PROMPT),
+        ("ship.txt", SHIP_PROMPT),
+        ("aircraft.txt", AIRCRAFT_PROMPT),
+        ("player.txt", PLAYER_PROMPT),
+        ("general.txt", GENERAL_PROMPT),
+    ]
+    .into_iter()
+    .collect();
+    for pack in conrod_core::packs::PACKS.iter().filter(|pack| pack.published) {
+        for name in pack.prompts {
+            assert!(
+                known.contains_key(name),
+                "the {} pack names {name}, which is not compiled in",
+                pack.id
+            );
+        }
+    }
+    // The vehicles pack keeps today's file per subject, byte for byte.
+    let vehicles = conrod_core::packs::pack_for_id("vehicles").unwrap();
+    assert_eq!(prompt_for(vehicles, SubjectKind::Road), CAR_PROMPT);
+    assert_eq!(prompt_for(vehicles, SubjectKind::Aircraft), AIRCRAFT_PROMPT);
+    assert_eq!(prompt_for(vehicles, SubjectKind::Player), PLAYER_PROMPT);
+    assert_eq!(prompt_for(vehicles, SubjectKind::Cyclist), CYCLIST_PROMPT);
+    assert_eq!(prompt_for(vehicles, SubjectKind::Train), TRAIN_PROMPT);
+    assert_eq!(prompt_for(vehicles, SubjectKind::Ship), SHIP_PROMPT);
+    assert_eq!(
+        prompt_for(vehicles, SubjectKind::HeavyVehicle),
+        HEAVY_VEHICLE_PROMPT
+    );
+    // A motorcycle is still the bike prompt; the stock pair and every
+    // unpublished reader use the general prompt.
+    let bike = vehicle_prompt(
+        &Settings {
+            vlm_pack: "vehicles".into(),
+            ..Settings::default()
+        },
+        true,
+        &VlmHints::default(),
+    );
+    assert!(
+        bike.contains("motorcycle and its rider"),
+        "a motorcycle still uses the bike prompt"
+    );
+    let stock = conrod_core::packs::pack_for_id("stock").unwrap();
+    assert_eq!(prompt_for(stock, SubjectKind::Road), GENERAL_PROMPT);
+    let people = conrod_core::packs::pack_for_id("people").unwrap();
+    assert_eq!(prompt_for(people, SubjectKind::Road), GENERAL_PROMPT);
+}
+
+#[test]
 fn racing_hints_drop_the_plate_from_the_schema_but_not_the_prompt() {
     let settings = Settings {
         vlm_input_edge: 1024,
+        vlm_pack: "vehicles".into(),
         ..Settings::default()
     };
     let racing = VlmHints {

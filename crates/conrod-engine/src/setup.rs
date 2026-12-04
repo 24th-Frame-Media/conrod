@@ -6,9 +6,11 @@
 use crate::desktop::Desktop;
 use crate::lock;
 use conrod_core::models;
+use conrod_core::packs::{self, VisionPack};
 use conrod_core::tasks::TaskHub;
 use conrod_io::assets::{self, Asset};
 use serde_json::{json, Value};
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -32,6 +34,11 @@ pub const VISION: &[&str] = &[models::VISION, models::VISION_MMPROJ];
 /// The v4 spotter pair: what the built-in vision server loads when both files are
 /// on disk, so a Download of "the built-in vision model" fetches these.
 pub const SPOTTER: &[&str] = &[models::SPOTTER, models::SPOTTER_MMPROJ];
+
+/// The two manifest files a reader pack installs.
+pub fn pack_assets(pack: &VisionPack) -> [&'static str; 2] {
+    [pack.weights, pack.mmproj]
+}
 
 /// The rows of the Setup card: what a person would name it, and the assets it needs.
 const GROUPS: [(&str, &[&str]); 6] = [
@@ -57,8 +64,17 @@ pub fn group_id(name: &str) -> &'static str {
 }
 
 /// Which manifest row an asset belongs to, for install progress the card can
-/// attribute to the button that was clicked.
+/// attribute to the button that was clicked. A file tagged with a pack, or one
+/// of the reader pack's own files, reads as `pack:<id>`.
 pub fn row_id_for(asset_id: &str) -> String {
+    if let Some(rest) = asset_id.strip_prefix("pack:") {
+        if packs::pack_for_id(rest).is_some() {
+            return format!("pack:{rest}");
+        }
+    }
+    if let Some(pack) = asset_pack(asset_id) {
+        return format!("pack:{}", pack.id);
+    }
     for (name, ids) in GROUPS {
         if ids.contains(&asset_id) {
             return group_id(name).to_string();
@@ -83,6 +99,21 @@ pub fn row_id_for(asset_id: &str) -> String {
         return "quality".into();
     }
     asset_id.to_string()
+}
+
+/// The reader pack an asset belongs to: the manifest's `pack` join key first,
+/// then the table's own file names. The stock pair keeps the old
+/// `builtin-vision` row so the wizard and the old AI card do not break.
+fn asset_pack(asset_id: &str) -> Option<&'static VisionPack> {
+    let tagged = assets::manifest()
+        .into_iter()
+        .find(|a| a.id() == asset_id)
+        .and_then(|a| a.pack().and_then(packs::pack_for_id));
+    tagged.or_else(|| {
+        packs::PACKS
+            .iter()
+            .find(|pack| !pack.is_stock() && (pack.weights == asset_id || pack.mmproj == asset_id))
+    })
 }
 
 /// One install in flight (or the last one's failure), in real bytes. The card
@@ -269,6 +300,68 @@ pub fn vision_row() -> Value {
     })
 }
 
+/// One reader pack row: disk truth from the manifest, with the pack's own name,
+/// size, licence and source. Unpublished packs read as "not trained yet".
+pub fn pack_row(pack: &VisionPack) -> Value {
+    let [weights, mmproj] = pack_assets(pack);
+    let manifest = assets::manifest();
+    let have_weights = models::find(weights).is_some();
+    let have_mmproj = models::find(mmproj).is_some();
+    let downloaded = have_weights && have_mmproj;
+    let available = [weights, mmproj]
+        .iter()
+        .all(|id| manifest.iter().find(|a| a.id() == *id).is_some_and(|a| a.pinned()));
+    let (missing_bytes, total_bytes) = [weights, mmproj].iter().fold(
+        (0u64, 0u64),
+        |(missing, total), id| match manifest.iter().find(|a| a.id() == *id) {
+            Some(a) if !present(a) => (missing + a.size, total + a.size),
+            Some(a) => (missing, total + a.size),
+            None => (missing, total),
+        },
+    );
+    let detail = if !pack.published {
+        "Not trained yet.".to_string()
+    } else if downloaded {
+        if crate::builtin_vlm::service().running() {
+            "Running on this PC.".to_string()
+        } else {
+            "On this PC.".to_string()
+        }
+    } else if !available {
+        "Not available yet: no pinned source to download it from.".to_string()
+    } else {
+        format!(
+            "Not downloaded yet ({:.1} GB).",
+            missing_bytes as f64 / (1u64 << 30) as f64
+        )
+    };
+    json!({
+        "id": format!("pack:{}", pack.id), "name": pack.name, "file": weights,
+        "ready": downloaded, "downloaded": downloaded, "optional": true,
+        "available": available, "detail": detail,
+        "assets": [weights, mmproj], "bytes": missing_bytes, "total_bytes": total_bytes,
+        // The fields a pack card needs; none of them is a file name in the
+        // primary view.
+        "pack": pack.id, "reads": pack.reads, "presets": pack.presets.iter().map(|p| p.name()).collect::<Vec<_>>(),
+        "licence": pack.licence, "source": pack.source, "version": pack.version,
+        "published": pack.published, "vramBytes": pack.vram_bytes,
+        "progressId": format!("pack:{}", pack.id),
+        "isStock": pack.is_stock(),
+    })
+}
+
+/// Every published reader pack a photographer may choose. The stock model is
+/// deliberately absent: it is the safety net, not a reader.
+pub fn pack_rows() -> Value {
+    Value::Array(
+        packs::PACKS
+            .iter()
+            .filter(|pack| pack.published && !pack.is_stock())
+            .map(pack_row)
+            .collect(),
+    )
+}
+
 /// The opt-in quality model: honest about its placeholder pin (not available).
 pub fn quality_row() -> Value {
     let manifest = assets::manifest();
@@ -298,12 +391,27 @@ pub fn ensure_from(
     ids: &[&str],
     manifest: &[Asset],
 ) -> Result<(), String> {
+    ensure_rows(hub, stop, ids, manifest, None)
+}
+
+/// Install `ids` and report every byte against one row id (a pack job), or
+/// against each asset's own row. `row` carries the whole job's total bytes, so
+/// a two-file pack ticks once instead of restarting at the second file.
+fn ensure_rows(
+    hub: &TaskHub,
+    stop: &AtomicBool,
+    ids: &[&str],
+    manifest: &[Asset],
+    row: Option<(&str, u64)>,
+) -> Result<(), String> {
     let mut failures = Vec::new();
+    let mut offset = 0u64;
     for id in ids {
         let Some(asset) = manifest.iter().find(|a| a.id() == *id) else {
             continue;
         };
         if present(asset) {
+            offset = offset.saturating_add(asset.size);
             continue;
         }
         if !asset.pinned() {
@@ -311,24 +419,31 @@ pub fn ensure_from(
                 "{} is not available yet: no pinned source to download it from.",
                 asset.name
             ));
+            offset = offset.saturating_add(asset.size);
             continue;
         }
-        let row = row_id_for(id);
+        let row_id = row
+            .map(|(id, _)| id.to_string())
+            .unwrap_or_else(|| row_id_for(id));
         let task = hub.start(format!("Installing {}", name_of(id)), 100);
         let mut report = |done: u64, total: u64| {
             task.progress(done * 100 / total.max(1), 100);
-            progress_note(&row, done, total);
+            match row {
+                Some((_, all)) => progress_note(&row_id, offset.saturating_add(done), all),
+                None => progress_note(&row_id, done, total),
+            }
         };
         match assets::install(asset, &asset.folder(), stop, &mut report) {
             Ok(_) => task.finish(),
             Err(e) => {
                 task.fail(e.clone());
-                progress_error(&row, &e);
+                progress_error(&row_id, &e);
                 if !OPTIONAL.contains(id) {
                     failures.push(e);
                 }
             }
         }
+        offset = offset.saturating_add(asset.size);
         if stop.load(Ordering::Relaxed) {
             return Err("stopped".into());
         }
@@ -338,6 +453,14 @@ pub fn ensure_from(
     } else {
         Err(failures.join("; "))
     }
+}
+
+/// The total bytes of a job, for a per-pack progress bar.
+fn job_total(ids: &[String], manifest: &[Asset]) -> u64 {
+    ids.iter()
+        .filter_map(|id| manifest.iter().find(|a| a.id() == id))
+        .map(|asset| asset.size)
+        .sum()
 }
 
 /// Every asset the manifest lists, for "install what is missing", minus the opt-in ones
@@ -356,48 +479,216 @@ pub fn install_missing(d: &Arc<Desktop>) -> Result<Value, String> {
     install_ids(d, everything())
 }
 
-/// Install exactly the named assets in the background (the card's per-model
-/// Download), or everything missing when `ids` is empty. One install at a time.
-pub fn install_ids(d: &Arc<Desktop>, ids: Vec<String>) -> Result<Value, String> {
-    let mut ids = if ids.is_empty() { everything() } else { ids };
-    // Installing the built-in Qwen3-VL pair also ensures the bundled llama.cpp
-    // runtime (`llama-server.exe`) is present so it can run without Ollama.
-    if ids
+/// One queued install: the files, the row progress is reported against (a
+/// `pack:<id>` when the install came from the Reader packs card), and the app
+/// it runs in.
+struct PackJob {
+    ids: Vec<String>,
+    row: Option<String>,
+    desktop: Arc<Desktop>,
+}
+
+#[derive(Default)]
+struct InstallQueue {
+    waiting: VecDeque<PackJob>,
+    active: bool,
+}
+
+fn queue_cell() -> &'static Mutex<InstallQueue> {
+    static QUEUE: OnceLock<Mutex<InstallQueue>> = OnceLock::new();
+    QUEUE.get_or_init(|| Mutex::new(InstallQueue::default()))
+}
+
+/// The jobs waiting their turn, as the card's row ids ("pack:vehicles"). The
+/// active job is not in here; `install_progress` reports it.
+pub fn queue() -> Vec<String> {
+    lock(queue_cell())
+        .waiting
         .iter()
-        .any(|id| VISION.contains(&id.as_str()) || SPOTTER.contains(&id.as_str()))
+        .filter_map(|job| job.row.clone().or_else(|| job.ids.first().map(|id| row_id_for(id))))
+        .collect()
+}
+
+/// Drop a job that has not started yet. An active download cannot be stopped.
+pub fn dequeue(row: &str) -> bool {
+    let mut queue = lock(queue_cell());
+    let before = queue.waiting.len();
+    queue
+        .waiting
+        .retain(|job| job.row.as_deref() != Some(row));
+    queue.waiting.len() != before
+}
+
+/// Expand the ids a row asks for into manifest ids, and name the progress row.
+/// `pack:vehicles` becomes its two files; a download of either built-in pair
+/// also ensures the bundled llama.cpp runtime is present.
+fn expand_ids(ids: Vec<String>) -> (Vec<String>, Option<String>) {
+    let mut files = Vec::with_capacity(ids.len() + 1);
+    let mut row = None;
+    for id in ids {
+        if let Some(rest) = id.strip_prefix("pack:") {
+            if let Some(pack) = packs::pack_for_id(rest) {
+                files.extend(pack_assets(pack).iter().map(|id| id.to_string()));
+                if row.is_none() {
+                    row = Some(format!("pack:{}", pack.id));
+                }
+                continue;
+            }
+        }
+        files.push(id);
+    }
+    let builtin = files.iter().any(|id| {
+        VISION.contains(&id.as_str())
+            || SPOTTER.contains(&id.as_str())
+            || packs::PACKS
+                .iter()
+                .any(|pack| pack.weights == id.as_str() || pack.mmproj == id.as_str())
+    });
+    if builtin
         && models::vision_server().is_none()
-        && !ids.iter().any(|id| id == models::DECIDER_RUNTIME)
+        && !files.iter().any(|id| id == models::DECIDER_RUNTIME)
     {
-        ids.push(models::DECIDER_RUNTIME.to_string());
+        files.push(models::DECIDER_RUNTIME.to_string());
     }
-    let key = "Installing models".to_string();
-    let flag = Arc::new(AtomicBool::new(false));
-    {
+    // One install per file: a pack id and a file id can name the same asset.
+    let mut seen = std::collections::HashSet::new();
+    files.retain(|id| seen.insert(id.clone()));
+    (files, row)
+}
+
+/// Install exactly the named assets in the background (the card's per-model
+/// Download), or everything missing when `ids` is empty. Downloads are serial:
+/// a second press queues and starts when the active one lands.
+pub fn install_ids(d: &Arc<Desktop>, ids: Vec<String>) -> Result<Value, String> {
+    let ids = if ids.is_empty() { everything() } else { ids };
+    let (ids, row) = expand_ids(ids);
+    if ids.is_empty() {
+        return Err("Nothing to install".into());
+    }
+    let job = PackJob {
+        ids,
+        row,
+        desktop: d.clone(),
+    };
+    let (queued, start) = {
+        let mut queue = lock(queue_cell());
+        let queued = queue.active;
+        queue.waiting.push_back(job);
+        if !queued {
+            queue.active = true;
+        }
+        (queued, !queued)
+    };
+    if start {
+        // One operation key for the whole drain: the card's busy state.
         let mut ops = lock(&d.operations);
-        if ops.contains_key(&key) {
-            return Err("Models are already being installed".into());
-        }
-        ops.insert(key.clone(), flag.clone());
+        ops.entry("Installing models".to_string())
+            .or_insert_with(|| Arc::new(AtomicBool::new(false)));
     }
-    let desktop = d.clone();
-    let operation = key.clone();
-    std::thread::spawn(move || {
-        let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
-        // Clear any previous failure so the card never reads a stale reason
-        // as this install's outcome.
-        if let Some(first) = ids.first() {
-            progress_begin(&row_id_for(first), 0);
+    if start {
+        std::thread::spawn(drain);
+    }
+    Ok(json!({"operation": "Installing models", "queued": queued}))
+}
+
+/// Run queued jobs one at a time until the queue is empty. A failure marks that
+/// job and the next one still starts. A stop request clears what is waiting.
+fn drain() {
+    let mut desktop: Option<Arc<Desktop>> = None;
+    loop {
+        let job = {
+            let mut queue = lock(queue_cell());
+            match queue.waiting.pop_front() {
+                Some(job) => job,
+                None => {
+                    queue.active = false;
+                    break;
+                }
+            }
+        };
+        let flag = {
+            let ops = lock(&job.desktop.operations);
+            ops.get("Installing models").cloned()
         }
-        let result = ensure(&desktop.hub, &flag, &ids);
-        match result {
+        .unwrap_or_else(|| Arc::new(AtomicBool::new(false)));
+        desktop = Some(job.desktop.clone());
+        let manifest = assets::manifest();
+        let total = job_total(&job.ids, &manifest);
+        let row = job
+            .row
+            .clone()
+            .unwrap_or_else(|| row_id_for(job.ids.first().map(String::as_str).unwrap_or("")));
+        // A new job clears the previous failure so the card never reads a stale
+        // reason as this job's outcome.
+        progress_begin(&row, total);
+        let ids: Vec<&str> = job.ids.iter().map(String::as_str).collect();
+        match ensure_rows(
+            &job.desktop.hub,
+            &flag,
+            &ids,
+            &manifest,
+            Some((row.as_str(), total)),
+        ) {
             Ok(()) => progress_done(),
-            // A failure keeps its plain reason in the tracker for the card.
             Err(e) if e == "stopped" => progress_done(),
+            // A failure keeps its plain reason in the tracker for the card.
             Err(_) => {}
         }
-        lock(&desktop.operations).remove(&operation);
-    });
-    Ok(json!({"operation": key}))
+        if flag.load(Ordering::Relaxed) {
+            lock(queue_cell()).waiting.clear();
+        }
+    }
+    if let Some(desktop) = desktop {
+        lock(&desktop.operations).remove("Installing models");
+    }
+}
+
+/// Remove one reader pack from this PC. Refused while the settings override or
+/// the resolved default names it; otherwise deletes exactly its two files and
+/// their parts. The stock pair, the runtime, prompts and settings are untouched.
+pub fn remove_pack(d: &Arc<Desktop>, pack: &VisionPack) -> Result<Value, String> {
+    let settings = lock(&d.settings).clone();
+    remove_pack_with(&settings, pack, || crate::builtin_vlm::service().unload())
+}
+
+fn remove_pack_with(
+    settings: &conrod_core::settings::Settings,
+    pack: &VisionPack,
+    release: impl FnOnce(),
+) -> Result<Value, String> {
+    if pack.is_stock() {
+        return Err("The built-in general model cannot be removed.".into());
+    }
+    let word = settings.vlm_pack.trim();
+    let chosen = !word.is_empty()
+        && !word.eq_ignore_ascii_case(packs::PACK_AUTO)
+        && packs::pack_for_id(word).is_some_and(|chosen| chosen.id == pack.id);
+    let is_default = packs::default_for(settings).id == pack.id;
+    if chosen || is_default {
+        return Err(format!(
+            "The {} reader is in use. Choose another reader or finish the run before removing it.",
+            pack.name
+        ));
+    }
+    release();
+    let manifest = assets::manifest();
+    let mut removed = Vec::new();
+    for id in pack_assets(pack) {
+        match manifest.iter().find(|asset| asset.id() == id) {
+            Some(asset) => assets::remove_asset(asset)?,
+            None => remove_loose_model(id),
+        }
+        removed.push(id);
+    }
+    Ok(json!({"pack": pack.id, "removed": removed}))
+}
+
+/// A model file the manifest does not list (an unpublished pack): delete the
+/// data-root copy and any part beside it, never anywhere else.
+fn remove_loose_model(id: &str) {
+    let dir = conrod_core::settings::data_root().join("models");
+    let _ = std::fs::remove_file(dir.join(id));
+    let _ = std::fs::remove_file(dir.join(format!("{id}.part")));
 }
 
 #[cfg(test)]
@@ -501,6 +792,7 @@ mod tests {
             sources: vec![],
             strip: 0,
             os: None,
+            pack: None,
             optional: false,
         }
     }
@@ -667,6 +959,39 @@ mod tests {
     }
 
     #[test]
+    fn reader_pack_rows_and_progress_ids_use_the_pack_and_hide_stock() {
+        let _guard = HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let home = Home::new("pack-rows");
+        let rows = pack_rows();
+        let list = rows.as_array().unwrap();
+        assert_eq!(list.len(), 1, "only the vehicles reader is published");
+        let row = &list[0];
+        assert_eq!(row["id"], "pack:vehicles");
+        assert_eq!(row["name"], "Cars and bikes");
+        assert_eq!(row["pack"], "vehicles");
+        assert_eq!(row["downloaded"], false);
+        assert_eq!(row["available"], true);
+        assert_eq!(row["vramBytes"], 35u64 * (1 << 30) / 10);
+        // No stock row: it is the safety net, not a reader.
+        assert!(list.iter().all(|row| row["pack"] != "stock"));
+        std::fs::write(home.dir.join("models").join(models::SPOTTER), b"x").unwrap();
+        assert_eq!(pack_rows()[0]["downloaded"], false, "both files are needed");
+        std::fs::write(
+            home.dir.join("models").join(models::SPOTTER_MMPROJ),
+            b"x",
+        )
+        .unwrap();
+        assert_eq!(pack_rows()[0]["downloaded"], true);
+        assert_eq!(pack_rows()[0]["detail"], "On this PC.");
+        // Progress is keyed by the pack, and the stock pair keeps the old row.
+        assert_eq!(row_id_for(models::SPOTTER), "pack:vehicles");
+        assert_eq!(row_id_for(models::SPOTTER_MMPROJ), "pack:vehicles");
+        assert_eq!(row_id_for("pack:vehicles"), "pack:vehicles");
+        assert_eq!(row_id_for(models::VISION), "builtin-vision");
+        assert_eq!(row_id_for(models::VISION_MMPROJ), "builtin-vision");
+    }
+
+    #[test]
     fn the_vision_and_quality_rows_tell_disk_truth_and_availability() {
         let _guard = HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let home = Home::new("rows");
@@ -696,6 +1021,116 @@ mod tests {
         assert_eq!(q["available"], false);
         assert_eq!(q["downloaded"], false);
         assert!(q["detail"].as_str().unwrap().contains("Not available yet"));
+    }
+
+    #[test]
+    fn a_pack_id_expands_to_its_two_files_and_the_runtime_only_once() {
+        let _guard = HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _home = Home::new("expand");
+        let (ids, row) = expand_ids(vec!["pack:vehicles".into()]);
+        assert_eq!(row.as_deref(), Some("pack:vehicles"));
+        assert_eq!(ids[0], models::SPOTTER);
+        assert_eq!(ids[1], models::SPOTTER_MMPROJ);
+        assert_eq!(
+            ids.iter()
+                .filter(|id| id.as_str() == models::DECIDER_RUNTIME)
+                .count(),
+            1,
+            "the runtime is added once"
+        );
+        // Asking for the files as well as the pack id does not duplicate anything.
+        let (again, _) = expand_ids(vec![
+            "pack:vehicles".into(),
+            models::SPOTTER.into(),
+            models::SPOTTER_MMPROJ.into(),
+        ]);
+        assert_eq!(
+            again
+                .iter()
+                .filter(|id| id.as_str() == models::DECIDER_RUNTIME)
+                .count(),
+            1
+        );
+        assert_eq!(
+            again.iter().filter(|id| id.as_str() == models::SPOTTER).count(),
+            1,
+            "an id named twice is only installed once"
+        );
+        // An unpublished pack still expands to its table pair.
+        let (people, row) = expand_ids(vec!["pack:people".into()]);
+        assert_eq!(row.as_deref(), Some("pack:people"));
+        assert_eq!(
+            people[0],
+            conrod_core::packs::pack_for_id("people").unwrap().weights
+        );
+    }
+
+    #[test]
+    fn queued_jobs_wait_and_a_queued_one_can_be_dropped() {
+        let lib = crate::testkit::Lib::new("install-queue");
+        let job = |row: &str| PackJob {
+            ids: vec!["not-a-real-file".into()],
+            row: Some(row.into()),
+            desktop: lib.d().clone(),
+        };
+        {
+            let mut queue = lock(queue_cell());
+            queue.waiting.clear();
+            // Pretend a worker is already running so nothing starts here.
+            queue.active = true;
+            queue.waiting.push_back(job("pack:vehicles"));
+            queue.waiting.push_back(job("pack:people"));
+        }
+        assert_eq!(
+            queue(),
+            vec!["pack:vehicles".to_string(), "pack:people".to_string()]
+        );
+        assert!(dequeue("pack:people"), "a waiting job can be dropped");
+        assert_eq!(queue(), vec!["pack:vehicles".to_string()]);
+        assert!(!dequeue("pack:people"), "it is gone");
+        {
+            let mut queue = lock(queue_cell());
+            queue.waiting.clear();
+            queue.active = false;
+        }
+    }
+
+    #[test]
+    fn removing_a_pack_deletes_its_pair_and_refuses_while_it_is_the_default() {
+        let _guard = HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let home = Home::new("remove-pack");
+        let models_dir = home.dir.join("models");
+        for name in [
+            models::SPOTTER,
+            models::SPOTTER_MMPROJ,
+            models::VISION,
+            models::VISION_MMPROJ,
+        ] {
+            std::fs::write(models_dir.join(name), b"x").unwrap();
+        }
+        std::fs::write(models_dir.join(format!("{}.part", models::SPOTTER)), b"x").unwrap();
+        let vehicles = conrod_core::packs::pack_for_id("vehicles").unwrap();
+        // With only the vehicles pair on disk it is the resolved default.
+        let settings = conrod_core::settings::Settings::default();
+        let err = remove_pack_with(&settings, vehicles, || {}).unwrap_err();
+        assert!(err.contains("in use"), "{err}");
+        assert!(models_dir.join(models::SPOTTER).is_file());
+
+        // Choosing the stock model explicitly frees the vehicles reader.
+        let settings = conrod_core::settings::Settings {
+            vlm_pack: "stock".into(),
+            ..conrod_core::settings::Settings::default()
+        };
+        let out = remove_pack_with(&settings, vehicles, || {}).unwrap();
+        assert_eq!(out["pack"], "vehicles");
+        assert!(!models_dir.join(models::SPOTTER).exists());
+        assert!(!models_dir.join(models::SPOTTER_MMPROJ).exists());
+        assert!(!models_dir
+            .join(format!("{}.part", models::SPOTTER))
+            .exists());
+        // The stock pair and everything else are untouched.
+        assert!(models_dir.join(models::VISION).is_file());
+        assert!(models_dir.join(models::VISION_MMPROJ).is_file());
     }
 
     #[test]

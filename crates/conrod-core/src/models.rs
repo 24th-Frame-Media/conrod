@@ -227,13 +227,31 @@ fn archive_tool_in(
     })
 }
 
-/// The (weights, projector) pair the built-in vision server loads: the
-/// spotter when both its files are installed, else the stock Qwen3-VL-8B.
+/// The (weights, projector) pair a pack loads.
+pub fn vision_pair(pack: &crate::packs::VisionPack) -> (&'static str, &'static str) {
+    (pack.weights, pack.mmproj)
+}
+
+/// Whether both of a pack's files are on disk. A weights file without its
+/// projector is not a reader and must never be selected.
+pub fn pack_installed(pack: &crate::packs::VisionPack) -> bool {
+    find(pack.weights).is_some() && find(pack.mmproj).is_some()
+}
+
+/// The (weights, projector) pair the built-in vision server loads when no pack
+/// is resolved: the vehicles reader when both its files are installed, else the
+/// stock Qwen3-VL-8B.
+///
+/// Migration shim for call sites with no album context. New code must resolve a
+/// pack (see [`crate::packs`]) and call [`vision_pair`]; health, VRAM and
+/// selection must never use this, or a portraits album is reserved and reported
+/// as if the vehicles reader were reading it.
 pub fn builtin_vision() -> (&'static str, &'static str) {
-    if find(SPOTTER).is_some() && find(SPOTTER_MMPROJ).is_some() {
-        (SPOTTER, SPOTTER_MMPROJ)
+    let vehicles = crate::packs::pack_for_id("vehicles").expect("the vehicles pack is in the table");
+    if pack_installed(vehicles) {
+        vision_pair(vehicles)
     } else {
-        (VISION, VISION_MMPROJ)
+        vision_pair(crate::packs::pack_for_id("stock").expect("the stock pack is in the table"))
     }
 }
 
@@ -533,6 +551,13 @@ mod tests {
         assert_eq!(builtin_vision(), (VISION, VISION_MMPROJ));
         std::fs::write(dir.join("models").join(SPOTTER_MMPROJ), b"x").unwrap();
         assert_eq!(builtin_vision(), (SPOTTER, SPOTTER_MMPROJ));
+        // The pair is a pack lookup, and both files are needed for "installed".
+        let vehicles = crate::packs::pack_for_id("vehicles").unwrap();
+        assert_eq!(vision_pair(vehicles), (SPOTTER, SPOTTER_MMPROJ));
+        assert!(pack_installed(vehicles));
+        let stock = crate::packs::pack_for_id("stock").unwrap();
+        assert_eq!(vision_pair(stock), (VISION, VISION_MMPROJ));
+        assert!(!pack_installed(stock));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

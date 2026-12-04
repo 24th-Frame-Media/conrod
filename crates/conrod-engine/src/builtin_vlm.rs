@@ -26,6 +26,7 @@
 
 use crate::lock;
 use conrod_core::models;
+use conrod_core::packs::{self, VisionPack};
 use std::collections::VecDeque;
 use std::io::{BufRead, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -79,16 +80,17 @@ pub struct BuiltinPaths {
 }
 
 impl BuiltinPaths {
-    /// Discover the bundled runtime and Qwen3-VL GGUF pair on disk. A developer
-    /// model override wins over the hardcoded spotter/stock pair.
-    pub fn probe() -> Result<Self, String> {
+    /// Discover the bundled runtime and the pack's GGUF pair on disk. A
+    /// developer model override wins over the pack's files.
+    pub fn probe(pack: &VisionPack) -> Result<Self, String> {
         let over = models::vlm_override();
-        let (model_name, mmproj_name) = models::builtin_vision();
+        let (model_name, mmproj_name) = models::vision_pair(pack);
         let model = match over.as_ref().and_then(|o| o.model.clone()) {
             Some(path) => path,
             None => models::find(model_name).ok_or_else(|| {
                 format!(
-                    "Built-in vision weights ({model_name}) are not downloaded. Install them in Settings → AI models."
+                    "The {} reader is not downloaded. Download it in Settings, Reader packs.",
+                    pack.name
                 )
             })?,
         };
@@ -96,13 +98,16 @@ impl BuiltinPaths {
             Some(path) => path,
             None => models::find(mmproj_name).ok_or_else(|| {
                 format!(
-                    "Built-in vision projector ({mmproj_name}) is not downloaded. Install it in Settings → AI models."
+                    "The {} reader is not downloaded. Download it in Settings, Reader packs.",
+                    pack.name
                 )
             })?,
         };
         let server = models::vision_server().ok_or_else(|| {
-            "Built-in llama.cpp runtime is not installed. Re-download the built-in vision model in Settings → AI models."
-                .to_string()
+            format!(
+                "The built-in llama.cpp runtime is not installed. Download the {} reader in Settings, Reader packs.",
+                pack.name
+            )
         })?;
         let runtime_dir = server
             .parent()
@@ -115,6 +120,62 @@ impl BuiltinPaths {
             mmproj,
         })
     }
+
+    /// [`probe`](Self::probe) for the process-wide desired pack, falling back
+    /// to today's choice (vehicles when installed, else stock) before the first
+    /// `use_pack`.
+    pub fn probe_default() -> Result<Self, String> {
+        Self::probe(current_pack())
+    }
+}
+
+/// The pack the next server start should load, if a run has asked for one.
+static DESIRED: Mutex<Option<&'static str>> = Mutex::new(None);
+
+/// The pack `use_pack` last asked for.
+pub fn desired_pack() -> Option<&'static VisionPack> {
+    (*lock(&DESIRED)).and_then(packs::pack_for_id)
+}
+
+/// The pack a start would load now: the desired one, else the migration
+/// default (vehicles when both files are installed, else stock).
+fn current_pack() -> &'static VisionPack {
+    if let Some(pack) = desired_pack() {
+        return pack;
+    }
+    let vehicles = packs::pack_for_id("vehicles").expect("the vehicles pack is in the table");
+    if models::pack_installed(vehicles) {
+        vehicles
+    } else {
+        packs::pack_for_id("stock").expect("the stock pack is in the table")
+    }
+}
+
+/// Ask the next server start to load `pack`, releasing the old server first so
+/// two readers are never resident at once. The same pack keeps a warm server.
+pub fn use_pack(pack: &'static VisionPack) -> Result<(), String> {
+    use_pack_with(pack, service(), &DESIRED)
+}
+
+fn use_pack_with(
+    pack: &'static VisionPack,
+    service: &Service,
+    desired: &Mutex<Option<&'static str>>,
+) -> Result<(), String> {
+    let current = *lock(desired);
+    // No desired pack yet: the migration default may already be this pack, and
+    // a warm server must not be reloaded for a no-op.
+    let same = current == Some(pack.id)
+        || (current.is_none() && current_pack().id == pack.id);
+    if same && service.running() {
+        *lock(desired) = Some(pack.id);
+        return Ok(());
+    }
+    // Release BEFORE the desired id changes: the next read starts the new pair
+    // on a card the old one has already given back.
+    service.unload();
+    *lock(desired) = Some(pack.id);
+    Ok(())
 }
 
 /// Command-line arguments passed to `llama-server`. Pure so unit tests can pin them.
@@ -425,9 +486,10 @@ impl Service {
         }
     }
 
-    /// Whether the model weights, projector, and bundled `llama-server` are all on disk.
+    /// Whether the resolved pack's weights, projector, and bundled
+    /// `llama-server` are all on disk.
     pub fn installed() -> bool {
-        BuiltinPaths::probe().is_ok()
+        BuiltinPaths::probe_default().is_ok()
     }
 
     /// Whether the built-in server child process is currently alive. Never
@@ -640,7 +702,7 @@ fn spawn_server(mut cmd: Command) -> std::io::Result<std::process::Child> {
 
 /// Spawn `llama-server`, put it under the app's job, and wait for `/health`.
 fn start_process(cancel: &StartCancel) -> Result<Started, String> {
-    let paths = BuiltinPaths::probe()?;
+    let paths = BuiltinPaths::probe_default()?;
     let port = pick_ephemeral_port()?;
     let base_url = format!("http://127.0.0.1:{port}");
     let args = server_args(&paths, port);
@@ -955,16 +1017,21 @@ mod tests {
         std::fs::create_dir_all(dir.join("models")).unwrap();
         let old = std::env::var_os("CONROD_HOME");
         std::env::set_var("CONROD_HOME", &dir);
+        let vehicles = packs::pack_for_id("vehicles").unwrap();
+        let stock = packs::pack_for_id("stock").unwrap();
 
-        let err = BuiltinPaths::probe().unwrap_err();
-        assert!(err.contains(models::VISION), "{err}");
+        // Each pack names itself in the error, never a bare file name.
+        let err = BuiltinPaths::probe(vehicles).unwrap_err();
+        assert!(err.contains("Cars and bikes"), "{err}");
+        let err = BuiltinPaths::probe(stock).unwrap_err();
+        assert!(err.contains("Built-in general model"), "{err}");
 
         std::fs::write(dir.join("models").join(models::VISION), b"x").unwrap();
-        let err = BuiltinPaths::probe().unwrap_err();
-        assert!(err.contains(models::VISION_MMPROJ), "{err}");
+        let err = BuiltinPaths::probe(stock).unwrap_err();
+        assert!(err.contains("not downloaded"), "{err}");
 
         std::fs::write(dir.join("models").join(models::VISION_MMPROJ), b"x").unwrap();
-        let err = BuiltinPaths::probe().unwrap_err();
+        let err = BuiltinPaths::probe(stock).unwrap_err();
         assert!(err.contains("runtime"), "{err}");
 
         let rt = dir.join("tools").join(models::DECIDER_RUNTIME);
@@ -977,13 +1044,73 @@ mod tests {
         std::fs::write(rt.join("llama-server.exe"), b"x").unwrap();
         #[cfg(not(windows))]
         std::fs::write(rt.join("llama-server"), b"x").unwrap();
-        assert!(BuiltinPaths::probe().is_ok());
+        assert!(BuiltinPaths::probe(stock).is_ok());
+        assert!(
+            BuiltinPaths::probe(vehicles).is_err(),
+            "the runtime alone is not a vehicles reader"
+        );
+
+        std::fs::write(dir.join("models").join(models::SPOTTER), b"x").unwrap();
+        std::fs::write(dir.join("models").join(models::SPOTTER_MMPROJ), b"x").unwrap();
+        assert!(BuiltinPaths::probe(vehicles).is_ok());
 
         match old {
             Some(v) => std::env::set_var("CONROD_HOME", v),
             None => std::env::remove_var("CONROD_HOME"),
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn use_pack_keeps_a_warm_server_and_releases_before_a_new_pack() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let n = calls.clone();
+        let flags = Arc::new(Mutex::new(Vec::<Arc<AtomicBool>>::new()));
+        let seen = flags.clone();
+        let svc = Service::with_starter(
+            Arc::new(move |_| {
+                n.fetch_add(1, Ordering::SeqCst);
+                let alive = Arc::new(AtomicBool::new(true));
+                lock(&seen).push(alive.clone());
+                Ok(Started {
+                    proc: Box::new(FakeProc {
+                        alive,
+                        stopped: Arc::new(AtomicBool::new(false)),
+                    }),
+                    base_url: "http://127.0.0.1:1".into(),
+                })
+            }),
+            Duration::from_secs(30),
+        );
+        let desired = Mutex::new(None);
+        let vehicles = packs::pack_for_id("vehicles").unwrap();
+        let people = packs::pack_for_id("people").unwrap();
+
+        use_pack_with(vehicles, &svc, &desired).unwrap();
+        assert_eq!(*lock(&desired), Some("vehicles"));
+        svc.endpoint().unwrap();
+        assert!(svc.running());
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        // The same pack keeps the warm server: no unload and no second start.
+        use_pack_with(vehicles, &svc, &desired).unwrap();
+        assert!(svc.running());
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        // A different pack releases the old reader before the desired id
+        // changes, so two servers are never resident at the same time.
+        use_pack_with(people, &svc, &desired).unwrap();
+        assert!(!svc.running(), "the old server is released");
+        assert!(
+            !lock(&flags)[0].load(Ordering::Acquire),
+            "the old child was stopped before the swap"
+        );
+        assert_eq!(*lock(&desired), Some("people"));
+
+        // The next read starts exactly one new server for the new pack.
+        assert_eq!(svc.endpoint().unwrap(), "http://127.0.0.1:1");
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert_eq!(lock(&flags).len(), 2, "never a second server at once");
     }
 
     // ── stderr drain ─────────────────────────────────────────────────────

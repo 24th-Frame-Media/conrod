@@ -508,6 +508,9 @@ pub struct Settings {
     pub text_min_length: i64,
     pub max_text_items: i64,
     pub use_vlm: bool,
+    /// The reader every album uses: [`crate::packs::PACK_AUTO`] ("auto") lets
+    /// the album's shoot type decide, or a pack id (for example "people").
+    pub vlm_pack: String,
     /// Developer override: a local GGUF path or catalogue file name for the
     /// built-in spotter. Empty uses the hardcoded default (or `CONROD_VLM_MODEL`).
     pub vlm_override_model: String,
@@ -772,6 +775,7 @@ impl Default for Settings {
             text_min_length: 2,
             max_text_items: 12,
             use_vlm: true,
+            vlm_pack: crate::packs::PACK_AUTO.into(),
             vlm_override_model: String::new(),
             vlm_override_mmproj: String::new(),
             vlm_override_prompt: String::new(),
@@ -1484,6 +1488,29 @@ mod tests {
     fn settings_without_blur_strictness_load_as_moderate() {
         let settings: Settings = serde_json::from_str(r#"{"scan_profile":"motorsport"}"#).unwrap();
         assert_eq!(settings.blur_strictness, "moderate");
+    }
+
+    #[test]
+    fn a_settings_file_without_a_reader_pack_reads_auto() {
+        let settings: Settings = serde_json::from_str(r#"{"scan_profile":"motorsport"}"#).unwrap();
+        assert_eq!(settings.vlm_pack, "auto", "the default is auto");
+        let root = std::env::temp_dir().join(format!("conrod-pack-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("settings.json");
+        std::fs::write(&path, r#"{"scan_profile":"motorsport","focus_scale":3}"#).unwrap();
+        let loaded = Settings::load(&path);
+        assert_eq!(
+            loaded.vlm_pack, "auto",
+            "a file from before the key lets the shoot type decide"
+        );
+        std::fs::write(
+            &path,
+            r#"{"scan_profile":"motorsport","focus_scale":3,"vlm_pack":" people "}"#,
+        )
+        .unwrap();
+        assert_eq!(Settings::load(&path).vlm_pack.trim(), "people");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

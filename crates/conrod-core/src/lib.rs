@@ -17,6 +17,7 @@ pub mod marques;
 pub mod models;
 pub mod moments;
 pub mod normalise;
+pub mod packs;
 pub mod profile;
 pub mod progress;
 pub mod race_number;
