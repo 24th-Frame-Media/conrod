@@ -72,7 +72,7 @@ export function Identifications({ visible, jobId, albumLabel, identifying, onClo
 
   return (
     <Sheet label="Identifications" className="identified-sheet" onClose={onClose}>
-        <button className="ghost icon import-close" aria-label="Close" onClick={onClose}><Icon name="x" /></button>
+        <button className="close-x" aria-label="Close" onClick={onClose}><Icon name="x" /></button>
         <h2>Identifications</h2>
         <p className="lede">
           What Conrod read on “{albumLabel}”{identifying ? ' · still identifying, this list updates itself' : ''}.

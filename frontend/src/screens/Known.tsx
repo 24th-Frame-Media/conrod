@@ -90,7 +90,7 @@ function MergeDialog({
             Merging <b>{carA.plate}</b> and <b>{carB.plate}</b>. Pick which values to keep or edit them directly.
           </p>
         </div>
-        <button type="button" className="ghost small" onClick={onCancel} aria-label="Close"><Icon name="x" size={14} /></button>
+        <button type="button" className="close-x" onClick={onCancel} aria-label="Close"><Icon name="x" /></button>
       </div>
 
       <form onSubmit={handleConfirm} className="merge-form">

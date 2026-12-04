@@ -61,11 +61,6 @@
 }
 .import-dialog h2 { margin: 0 0 var(--space-1); }
 .import-dialog .lede { margin: 0 0 var(--space-5); color: var(--text-mute); }
-.import-close {
-  position: absolute;
-  top: 16px;
-  right: 16px;
-}
 .auto-identify {
   display: flex;
   align-items: center;
@@ -194,8 +189,8 @@
 .shoot-toggle-row .toggle-text span { font-size: var(--fs-xs); color: var(--text-dim); line-height: 1.35; }
 
 /* shoot statistics dialog: a 760 px sheet of hero tiles, then gear, exposure and quality rows */
-.shoot-stats-dialog { width: min(760px, 94vw); }
-.shoot-stats-body { display: flex; flex-direction: column; gap: var(--space-4); margin: var(--space-4) 0 var(--space-1); text-align: left; }
+.shoot-stats-dialog { width: min(760px, 94vw); overflow: hidden; display: flex; flex-direction: column; }
+.shoot-stats-body { display: flex; flex-direction: column; gap: var(--space-4); margin: var(--space-4) 0 var(--space-1); text-align: left; flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-right: var(--space-1); }
 .shoot-stats-section { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
 .shoot-stats-section + .shoot-stats-section { padding-top: var(--space-3); border-top: 1px solid var(--line-soft); }
 .shoot-stats-section > h3 { margin: 0; font-size: var(--fs-xs); font-weight: 500; letter-spacing: .01em; text-transform: none; color: var(--text-mute); }
@@ -2053,7 +2048,6 @@
 .import-sheet-body { padding: 28px 32px 12px; overflow-y: auto; min-height: 0; }
 .import-sheet-body > h2 { margin: 0 0 4px; }
 .import-sheet-body > .lede { margin: 0 0 20px; color: var(--text-mute); }
-.import-sheet .import-close { z-index: 1; }
 .import-foot {
   flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 8px;
   padding: 14px 32px; border-top: 1px solid var(--line-soft); background: var(--surface);

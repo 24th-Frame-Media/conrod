@@ -43,7 +43,7 @@ export function WhatsNewSheet({ visible, fresh, earlier, onClose }: Props) {
   if (!visible) return null;
   return (
     <Sheet label="What's new" className="whatsnew-sheet" onClose={onClose}>
-          <button type="button" className="ghost icon import-close" aria-label="Close" onClick={onClose}><Icon name="x" /></button>
+          <button type="button" className="close-x" aria-label="Close" onClick={onClose}><Icon name="x" /></button>
           <h2 className="selectable">What's new</h2>
           <p className="lede selectable">The highlights since you last opened Conrod.</p>
 

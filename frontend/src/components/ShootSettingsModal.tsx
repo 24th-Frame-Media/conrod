@@ -156,7 +156,7 @@ export function ShootSettingsModal({
 
   return (
     <Sheet label="Shoot settings" className="shoot-settings-modal" style={{ maxWidth: 540 }} onClose={onClose}>
-        <button className="ghost icon import-close" aria-label="Close" onClick={onClose}>
+        <button className="close-x" aria-label="Close" onClick={onClose}>
           <Icon name="x" />
         </button>
         <h2>Shoot Settings</h2>

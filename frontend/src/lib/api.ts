@@ -32,7 +32,9 @@ export const call = async <T = unknown>(action: string, args: unknown = {}): Pro
 };
 
 export const chooseFolder = async (): Promise<string | null> => {
-  if (import.meta.env.DEV && mocked) return 'D:\\Photos\\2026\\10\\Challenge Bathurst';
+  // The mock pretends the picker was left in this machine's pictures folder;
+  // the real answer is the engine's own folder, rendered verbatim.
+  if (import.meta.env.DEV && mocked) return (await import('./mockPaths.mjs')).mockChooserFolder();
   return invoke<string | null>('choose_folder');
 };
 

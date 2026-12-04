@@ -8,6 +8,14 @@ import { profileDefaults } from './wizard.mjs';
 import type { Bootstrap, DeciderLive, Detection, Frame, GlobalStats, IdentifyItem, IdentifyLive, IdentifyStage, IdentifyVram, Job, KnownVehicle, Page, PipelineWorker, ScanProgress, ScanStatus, Settings, Status, WorkerLimits } from './types';
 import * as aiCard from './aiCard.mjs';
 import { nineStages, resolvedSettings, bothLocalSettings, VRAM_SERIAL, VRAM_FITS } from './mockSeeds.mjs';
+import { mockHome, mockJoin, mockOS, mockPictures } from './mockPaths.mjs';
+
+/** The mock library is spelled for the machine the dev server runs on. Real
+ *  builds render the engine's paths, never one invented here. */
+const OS = mockOS();
+const PICTURES = mockPictures(OS);
+const albumPath = (year: string, month: string, name: string, file?: string) =>
+  mockJoin(OS, PICTURES, year, month, name, ...(file ? [file] : []));
 
 /** `?mock=1&page=ingest&surface=<state>` paints a static grouped-run snapshot
  *  from mockSeeds: sub-nodes, paused, skipped, greyed, serial VRAM, a type
@@ -149,7 +157,7 @@ function makeDb(): Db {
     // Composition: frame 0 opens with a busy background on a pan, frame 3 is the clean pan the strip marks.
     const clutter = i === 3 ? 0.18 : i % 3 === 0 ? 0.85 + ((i * 11) % 9) / 100 : 0.4 + ((i * 17) % 24) / 100;
     frames.push({
-      id, path: `D:\\Photos\\2026\\10\\Challenge Bathurst\\IMG_${4200 + i}.CR3`, status: i > count - 4 ? 'pending' : 'done',
+      id, path: albumPath('2026', '10', 'Challenge Bathurst', `IMG_${4200 + i}.CR3`), status: i > count - 4 ? 'pending' : 'done',
       thumb_path: photo(i), preview_path: null, width: fw, height: fh, rating,
       manual_stars: soft ? null : i % 9 === 4 ? 5 : i % 11 === 6 ? 2 : null, rejected: i % 13 === 8 ? 1 : 0, picked: i % 17 === 5 ? 1 : 0, burst_key: Math.floor(i / 5), error: null, catalog_label: i % 7 === 3 ? 'green' : i % 11 === 2 ? 'red' : null,
       moments: i % 7 === 3 ? JSON.stringify({ backend: 'decider', strength: 0.9, readings: [{ tag: 'tyre_smoke', p: 0.93, calibrated: true }, { tag: 'flames', p: 0.62, calibrated: true }] }) : null,
@@ -167,10 +175,10 @@ function makeDb(): Db {
     });
   }
   const jobs: Job[] = [
-    { id: 1, label: 'Challenge Bathurst', root: 'D:\\Photos\\2026\\10\\Challenge Bathurst', status: 'done', total: 1284, done: 1284, created_at: 1789000000 },
-    { id: 2, label: 'Island Classic', root: 'D:\\Photos\\2026\\08\\Island Classic', status: 'done', total: 612, done: 612, created_at: 1786000000 },
-    { id: 3, label: 'Hillclimb Sprint Day', root: 'D:\\Photos\\2026\\09\\Hillclimb Sprint', status: 'scanning', total: 120, done: 62, created_at: 1789900000 },
-    { id: 4, label: 'Summer Twilight Meet', root: 'D:\\Photos\\2026\\07\\Twilight Meet', status: 'stopped', total: 340, done: 118, created_at: 1783000000 },
+    { id: 1, label: 'Challenge Bathurst', root: albumPath('2026', '10', 'Challenge Bathurst'), status: 'done', total: 1284, done: 1284, created_at: 1789000000 },
+    { id: 2, label: 'Island Classic', root: albumPath('2026', '08', 'Island Classic'), status: 'done', total: 612, done: 612, created_at: 1786000000 },
+    { id: 3, label: 'Hillclimb Sprint Day', root: albumPath('2026', '09', 'Hillclimb Sprint'), status: 'scanning', total: 120, done: 62, created_at: 1789900000 },
+    { id: 4, label: 'Summer Twilight Meet', root: albumPath('2026', '07', 'Twilight Meet'), status: 'stopped', total: 340, done: 118, created_at: 1783000000 },
   ];
   // QA only: ?mock=1&empty seeds no albums so the empty state can be screenshotted.
   if (params().has('empty')) jobs.length = 0;
@@ -276,7 +284,7 @@ const mockThumb = (k: number): string => photo(k);
 function identifyItem(k: number, stage: IdentifyStage, startedAt: number): IdentifyItem {
   const [make, model, colour, team, no, plate] = CARS[k % CARS.length];
   return {
-    detection_id: 9000 + k, image_id: 1000 + k, path: `D:\\Photos\\2026\\10\\Challenge Bathurst\\IMG_${4200 + k}.CR3`,
+    detection_id: 9000 + k, image_id: 1000 + k, path: albumPath('2026', '10', 'Challenge Bathurst', `IMG_${4200 + k}.CR3`),
     thumb_path: mockThumb(k), preview_path: null, crop_path: mockThumb(k + 2), stage,
     prompt: 'You are reading one subject. Read the race number from the windscreen or side window first, then the door board. Take the make and model from badges or the body shape, and the team from the livery.',
     reply: { number: no, make, model, colour, team, plate: null },
@@ -561,7 +569,7 @@ export async function mockCall<T>(action: string, args: unknown): Promise<T> {
       return out({
         package: name,
         photos: db.frames.length,
-        path: `C:\\Users\\you\\.conrod\\bridge\\out\\${name}.json`,
+        path: mockJoin(OS, mockHome(OS), '.conrod', 'bridge', 'out', `${name}.json`),
       });
     }
     case 'lightroom_pending': {

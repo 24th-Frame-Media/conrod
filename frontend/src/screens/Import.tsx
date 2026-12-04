@@ -90,7 +90,7 @@ export function ImportDialog({ draft, setDraft, profile, setProfile, settings, s
   const blocked = importBlockedReason({ root: draft.root, busy, gapOk });
   return (
     <Sheet label="Import photos" className="import-sheet" onClose={onClose}>
-        <button className="ghost icon import-close" aria-label="Close" onClick={onClose}><Icon name="x" /></button>
+        <button className="close-x" aria-label="Close" onClick={onClose}><Icon name="x" /></button>
         <div className="import-sheet-body">
           <h2>Import photos</h2>
           <p className="lede">Choose a folder and what you shot. Conrod reads, sorts and picks keepers in one go.</p>
@@ -98,7 +98,7 @@ export function ImportDialog({ draft, setDraft, profile, setProfile, settings, s
           <div className="import-field">
             <label htmlFor="import-folder">Folder</label>
             <div className="field-row">
-              <input id="import-folder" value={draft.root} spellCheck={false} placeholder="D:\Photos\2026\09\01" onChange={(e) => setRoot(e.target.value)} />
+              <input id="import-folder" value={draft.root} spellCheck={false} placeholder="Choose a folder" onChange={(e) => setRoot(e.target.value)} />
               <button className="ghost" onClick={browse}>Browse…</button>
             </div>
             <small className="muted">Or drop a folder anywhere on the window.</small>

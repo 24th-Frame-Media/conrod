@@ -91,7 +91,7 @@ export function ShootStatsModal({ visible, jobId, jobLabel, onClose, onStatsLoad
 
   return (
     <Sheet label="Shoot statistics" className="shoot-stats-dialog" onClose={onClose}>
-        <button className="ghost icon import-close" aria-label="Close" onClick={onClose}>
+        <button className="close-x" aria-label="Close" onClick={onClose}>
           <Icon name="x" />
         </button>
         <h2>Shoot statistics</h2>
