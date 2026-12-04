@@ -121,6 +121,17 @@
 .toolbar .split-button > .split-main { padding: 0 var(--space-3); font-size: var(--fs-sm); }
 .toolbar .split-button > .split-toggle { padding: 0 var(--space-2); }
 .toolbar-actions { display: flex; align-items: center; gap: var(--space-2); flex: none; }
+/* The compact decision strip stays under the toolbar at every width, so a keeper, a reject and the stars
+   are always visible even when the inspector is hidden. The inspector toggle opens the rest. */
+.decide-strip { flex: none; display: flex; align-items: center; gap: var(--space-2); min-height: 36px; padding: 0 var(--space-4); border-bottom: 1px solid var(--line-soft); background: var(--bg); }
+.decide-who { flex: 0 1 auto; min-width: 0; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim); font-size: var(--fs-xs); }
+.decide-mini { height: 26px; padding: 0 var(--space-2); display: inline-flex; align-items: center; gap: var(--space-1); font-size: var(--fs-xs); background: var(--surface-2); }
+.decide-mini.keep.on { background: var(--keeper); border-color: var(--keeper); color: var(--on-keeper); }
+.decide-mini.reject.on { background: color-mix(in srgb, var(--bad) 16%, var(--surface-2)); border-color: var(--bad); color: var(--bad); }
+.decide-strip .stars-control .star, .insp-stars .stars-control .star { min-width: 24px; min-height: 24px; }
+.decide-panel { display: inline-flex; align-items: center; gap: var(--space-1); }
+.grid-hint { flex: none; display: flex; align-items: center; gap: var(--space-1); height: 28px; padding: 0 var(--space-4); border-top: 1px solid var(--line-soft); background: var(--bg); color: var(--text-dim); font-size: var(--fs-xs); }
+.grid-hint kbd { font-size: 11px; }
 .bar-link { display: inline; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; border-radius: var(--radius-sm); }
 .bar-link:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; background: transparent; border: 0; }
 .toolbar .reviewed-count { font: inherit; font-size: var(--fs-xs); white-space: nowrap; color: inherit; }
@@ -266,11 +277,14 @@
 .card:hover { border-color: var(--line-hover); }
 .card.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .card.selected.picked { border-color: var(--keeper); box-shadow: 0 0 0 1px var(--keeper); }
-.card.rejected { opacity: .4; }
-.card.rated-good { border-left: 3px solid var(--good); }
-.card.rated-poor { border-left: 3px solid var(--bad); }
-.card.culled { opacity: 1; border-left: 3px solid var(--bad); }
-.card.culled .thumb { opacity: .82; }
+/* One state class wins: a rejection or an engine cull dims the frame and owns the red edge; a keeper owns blue.
+   Star ratings never colour an edge: the stars already say how good the frame is. */
+.card.rejected, .card.culled { opacity: .55; border-left: 3px solid var(--bad); }
+.card.rejected .thumb, .card.culled .thumb { opacity: .45; filter: grayscale(.8) brightness(.85); }
+.card.picked { border-left: 3px solid var(--keeper); }
+/* A decision just moved here: one short, quiet pulse, gone in under 300 ms. */
+.card.flash { animation: decide-flash 260ms var(--ease); }
+@keyframes decide-flash { 0% { outline: 2px solid var(--accent); outline-offset: 2px; } 100% { outline: 2px solid transparent; outline-offset: 2px; } }
 .frame-box { position: relative; flex: none; }
 .card .thumb-wrap { aspect-ratio: 3 / 2; }
 .card .thumb { width: 100%; height: 100%; object-fit: cover; object-position: center; background: #08080a; display: block; }
@@ -279,7 +293,6 @@
 .focus.rank { top: 56px; }
 .card:not(:has(.focus.panning)) .focus.rank { top: 32px; }
 .burst-strip .focus.rank { top: 32px; right: 8px; z-index: 2; }
-.focus.picked { top: 8px; left: 8px; right: auto; color: var(--overlay-keeper); }
 .focus.stars.by-hand { color: var(--overlay-text); }
 /* The keep/cull pill takes the top-right corner; the star pill moves over so both stay readable. */
 .decision-pill { position: absolute; top: 8px; right: 8px; z-index: 4; display: inline-flex; height: 22px; border: 1px solid var(--overlay-line); border-radius: var(--radius-sm); overflow: hidden; background: rgba(0, 0, 0, .55); backdrop-filter: blur(4px); }
@@ -293,6 +306,10 @@
 .low-stars { position: absolute; top: 32px; right: 8px; z-index: 2; padding: 2px var(--space-2); border-radius: var(--radius-sm); background: rgba(0, 0, 0, .55); backdrop-filter: blur(4px); color: var(--overlay-text-dim); font: var(--fs-xs)/15px var(--ui); white-space: nowrap; }
 .low-stars.inline { position: static; padding: 0; background: none; color: var(--text-mute); }
 .keeper-mark { position: absolute; left: 8px; bottom: 8px; z-index: 2; display: grid; place-items: center; width: 24px; height: 24px; border-radius: var(--radius-sm); background: rgba(0, 0, 0, .55); color: var(--overlay-keeper); pointer-events: none; }
+/* The one state mark on a frame set aside: small, red, legible over a busy photo; the frame is dimmed too. */
+.state-mark { position: absolute; left: 8px; bottom: 8px; z-index: 3; display: inline-flex; align-items: center; gap: var(--space-1); height: 22px; padding: 0 var(--space-2); border-radius: var(--radius-sm); background: rgba(0, 0, 0, .66); backdrop-filter: blur(4px); font: var(--fs-xs)/1 var(--ui); }
+.state-mark.rejected { color: var(--overlay-bad); border: 1px solid color-mix(in srgb, var(--bad) 55%, transparent); }
+.state-mark.culled { color: var(--overlay-text-dim); border: 1px solid var(--overlay-line); }
 .burst-strip .keeper-mark { left: 8px; bottom: 8px; }
 .keeper-mark.inline { position: static; width: 14px; height: 14px; border-radius: 0; background: none; color: var(--keeper); }
 /* "Suggested" / "Close call": one click keeps the frame the engine picked. Sits where the keeper tick sits. */
@@ -304,7 +321,6 @@
 .icon-btn { position: absolute; top: 8px; left: 8px; z-index: 2; width: 24px; height: 24px; padding: 0; display: grid; place-items: center; background: rgba(0, 0, 0, .6); backdrop-filter: blur(4px); border: 1px solid var(--overlay-line); border-radius: var(--radius-sm); color: var(--overlay-text-dim); font-size: var(--fs-xs); line-height: 1; opacity: 0; transition: opacity .14s var(--ease), color .14s var(--ease), border-color .14s var(--ease); }
 .card:hover .icon-btn, .card.rejected .icon-btn, .card.culled .icon-btn { opacity: 1; }
 .icon-btn:hover, .card.rejected .icon-btn { color: var(--overlay-bad); border-color: rgba(229, 87, 92, .3); }
-.culled-note { position: absolute; left: 0; right: 0; bottom: 0; padding: var(--space-3) var(--space-2) var(--space-1); font-size: var(--fs-xs); line-height: 1.35; color: var(--overlay-text); background: linear-gradient(0deg, rgba(0, 0, 0, .85), rgba(0, 0, 0, 0)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .stack-count { position: absolute; right: 8px; bottom: 8px; background: rgba(0, 0, 0, .55); backdrop-filter: blur(4px); border-radius: var(--radius-sm); padding: 2px var(--space-2); font: var(--fs-xs)/16px var(--ui); font-variant-numeric: tabular-nums; color: var(--overlay-text-dim); }
 .card .body { flex: 1; min-height: 0; padding: var(--space-2) var(--space-2) var(--space-2); overflow: hidden; }
 .card .cap { font-size: var(--fs-xs); color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -320,7 +336,7 @@
 .insp-head .tag { align-self: flex-start; margin-top: var(--space-1); }
 .insp-decide { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); }
 .decide-btn { height: 36px; padding: 0 var(--space-2); white-space: nowrap; display: flex; align-items: center; justify-content: center; gap: var(--space-2); font-weight: 500; background: var(--surface-2); }
-.decide-btn kbd { font-size: 10px; padding: 0 5px; margin-left: 2px; border-color: var(--line-soft); }
+.decide-btn kbd { font-size: 11px; padding: 0 5px; margin-left: 2px; border-color: var(--line-soft); }
 .decide-btn.keep.on { background: var(--keeper); border-color: var(--keeper); color: var(--on-keeper); }
 .decide-btn.keep.on kbd { color: var(--on-keeper); border-color: color-mix(in srgb, var(--on-keeper) 40%, transparent); }
 .decide-btn.reject.on { background: rgba(229, 87, 92, .14); border-color: var(--bad); color: var(--bad); }
@@ -328,7 +344,7 @@
 .insp-measured { margin-left: auto; font-size: var(--fs-xs); color: var(--text-mute); }
 .link-btn { display: inline-flex; align-items: center; gap: var(--space-1); padding: 0; background: transparent; border: 0; color: var(--text-dim); font-size: var(--fs-xs); text-decoration: underline; text-underline-offset: 3px; }
 .link-btn:hover { background: transparent; border: 0; color: var(--text); }
-.link-btn kbd { font-size: 10px; padding: 0 4px; text-decoration: none; }
+.link-btn kbd { font-size: 11px; padding: 0 4px; text-decoration: none; }
 .insp-tabs { display: flex; gap: var(--space-1); border-bottom: 1px solid var(--line-soft); margin: 0 calc(var(--space-4) * -1); padding: 0 var(--space-4); }
 .insp-tabs button { background: transparent; border: 0; border-bottom: 2px solid transparent; border-radius: 0; padding: var(--space-2) var(--space-3); margin-bottom: -1px; color: var(--text-dim); font-size: var(--fs-sm); }
 .insp-tabs button:hover { color: var(--text); border-color: transparent; }
@@ -341,7 +357,7 @@
 .insp-ident { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
 .insp-burst-head { margin: 0; display: flex; align-items: center; gap: var(--space-2); font-size: var(--fs-sm); color: var(--text-dim); }
 .insp-burst-actions { display: flex; gap: var(--space-2); flex-wrap: wrap; }
-.insp-burst-actions kbd { margin-left: var(--space-1); font-size: 10px; padding: 0 4px; }
+.insp-burst-actions kbd { margin-left: var(--space-1); font-size: 11px; padding: 0 4px; }
 .insp-frames { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .insp-frame { width: 100%; display: flex; align-items: center; gap: var(--space-2); padding: var(--space-1); background: transparent; border: 1px solid transparent; border-radius: var(--radius-sm); text-align: left; }
 .insp-frame:hover { background: var(--fill-2); border-color: transparent; }
@@ -424,7 +440,14 @@
 .frame-step.previous { left: 12px; } .frame-step.following { right: 12px; }
 .frame-stage-big:hover .frame-step { opacity: .9; }
 .frame-step:hover { border-color: var(--line-hover); opacity: 1 !important; }
-.loupe-caption { position: absolute; left: 12px; bottom: 10px; z-index: 6; margin: 0; max-width: calc(100% - 24px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-xs); color: var(--overlay-text-dim); text-shadow: 0 1px 3px rgba(0, 0, 0, .8); pointer-events: none; }
+.loupe-caption { position: absolute; left: 0; right: 0; bottom: 0; z-index: 6; margin: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: var(--space-2) var(--space-3) var(--space-1); font-size: var(--fs-xs); color: var(--overlay-text-dim); background: linear-gradient(0deg, rgba(0, 0, 0, .66), rgba(0, 0, 0, 0)); text-shadow: 0 1px 3px rgba(0, 0, 0, .8); pointer-events: none; }
+/* What the frame is, on the photo: one pill, the same word and colour as the grid tile. */
+.loupe-state { position: absolute; top: var(--space-3); left: var(--space-3); z-index: 6; display: inline-flex; align-items: center; gap: var(--space-1); height: 24px; padding: 0 var(--space-3); border-radius: 999px; background: rgba(0, 0, 0, .62); backdrop-filter: blur(6px); font: 500 var(--fs-xs)/1 var(--ui); pointer-events: none; }
+.loupe-state.rejected { color: var(--overlay-bad); border: 1px solid color-mix(in srgb, var(--bad) 55%, transparent); }
+.loupe-state.keeper { color: var(--overlay-keeper); border: 1px solid color-mix(in srgb, var(--keeper) 55%, transparent); }
+/* The photo itself reads rejected too: one red edge at the frame, and a quiet desaturation so it never matches a live frame. */
+.loupe.rejected .frame-stage-big::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--bad); z-index: 7; }
+.loupe.rejected .frame-stage-big img { filter: grayscale(.45) brightness(.9); }
 .loupe .zoom-tools, .loupe .viewer-stage-controls { transition: opacity .4s var(--ease); }
 .loupe.idle .zoom-tools, .loupe.idle .viewer-stage-controls { opacity: .7; }
 .loupe.idle .frame-step { opacity: 0 !important; }
@@ -476,20 +499,24 @@
 .compare-pane:last-child { border-right: none; }
 .compare-view.panes-3, .compare-view.panes-4 { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
 .compare-view.panes-3 .compare-pane, .compare-view.panes-4 .compare-pane { border-bottom: 1px solid var(--line-soft); }
-/* The focused pane has the frame: off-white, or keeper blue when its photo is a keeper. */
-.compare-pane.active { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* The focused pane has the frame: off-white, or keeper blue when its photo is a keeper. The ring sits inside
+   the pane so the neighbour's border cannot shrink it to a hairline. */
+.compare-pane.active { z-index: 2; outline: 2px solid var(--accent); outline-offset: -4px; }
 .compare-pane.active.keeper { outline-color: var(--keeper); }
+.compare-pane.active .compare-pane-foot { background: var(--surface-3); }
 .compare-tools { top: 12px; }
 .compare-linked { padding: 0 var(--space-2); font-size: var(--fs-xs); color: var(--overlay-text-dim); }
 .pane-state { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-xs); color: var(--overlay-text-dim); }
 .pane-state.keeper { color: var(--overlay-keeper); }
 .pane-state.rejected { color: var(--overlay-bad); }
 .compare-pane .frame-stage-big { flex: 1 1 auto; min-height: 0; }
+.compare-pane.rejected .frame-stage-big img { filter: grayscale(.45) brightness(.9); }
+.compare-pane.rejected { border-left: 3px solid var(--bad); }
 .compare-pane .empty { display: flex; align-items: center; justify-content: center; height: 100%; }
-.compare-pane-foot { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-1) var(--space-3); background: #0b0b0c; }
+.compare-pane-foot { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-1) var(--space-3) var(--space-5); background: #0b0b0c; }
 .compare-pane-foot .mono { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .compare-close { position: absolute; top: 12px; right: 12px; z-index: 9; height: 32px; background: var(--overlay-surface); border-color: var(--overlay-line); color: var(--overlay-text); }
-.compare-close kbd { margin-left: var(--space-1); font-size: 10px; padding: 0 4px; }
+.compare-close kbd { margin-left: var(--space-1); font-size: 11px; padding: 0 4px; }
 
 /* ── detections table in sidebar ── */
 .detections-panel {
@@ -982,12 +1009,17 @@
 .burst-layers { position: relative; aspect-ratio: 3 / 2; margin: 0 var(--space-2) var(--space-2) 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: 3px 3px 0 var(--surface-2), 6px 6px 0 var(--surface-3), 9px 9px 0 var(--surface); overflow: hidden; }
 .burst-stack:hover .burst-layers, .burst-stack.open .burst-layers { border-color: var(--line-hover); }
 .burst-stack.selected .burst-layers { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent), 3px 3px 0 var(--surface-2), 6px 6px 0 var(--surface-3), 9px 9px 0 var(--surface); }
+/* The open drawer is the current place: the tile drops its ring so only one white ring shows at a time. */
+.burst-stack.open.selected .burst-layers { border-color: var(--line-hover); box-shadow: 3px 3px 0 var(--surface-2), 6px 6px 0 var(--surface-3), 9px 9px 0 var(--surface); }
 .burst-stack.selected .burst-caption b { color: var(--accent); }
 /* A stack of one is the frame itself: no stacked-paper shadow and no stack-wide edges, just the frame's chrome. */
 .burst-stack.singleton .burst-layers { margin-right: 0; box-shadow: none; }
 .burst-stack.singleton .focus.stars { right: 60px; }
 .burst-stack.singleton .burst-caption .chips { display: flex; align-items: center; gap: var(--space-1); min-height: 15px; overflow: hidden; }
 .burst-stack.singleton.selected .burst-layers { box-shadow: 0 0 0 2px var(--accent); }
+.burst-stack.singleton.rejected .burst-layers, .burst-stack.singleton.culled .burst-layers { border-left: 3px solid var(--bad); }
+.burst-stack.singleton.rejected .burst-layers img, .burst-stack.singleton.culled .burst-layers img { opacity: .45; filter: grayscale(.8) brightness(.85); }
+.burst-stack.flash .burst-layers { animation: decide-flash 260ms var(--ease); }
 /* A burst whose lead is the engine's unaccepted suggestion. */
 .burst-stack.suggested .burst-layers { border-color: color-mix(in srgb, var(--keeper) 55%, transparent); }
 .burst-stack.suggested .burst-caption b { color: var(--text); }
@@ -999,14 +1031,15 @@
 .burst-caption { display: grid; gap: 2px; padding: 0 var(--space-1); }
 .burst-caption b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-sm); }
 .burst-caption span { min-height: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-mute); font-size: var(--fs-xs); }
-.burst-expanded { position: absolute; left: 0; right: 0; box-sizing: border-box; overflow: hidden; min-width: 0; padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-2); }
-.burst-expanded-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--space-2); }
+.burst-expanded { position: absolute; left: 0; right: 0; box-sizing: border-box; overflow: visible; min-width: 0; padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-2); }
+.burst-expanded-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin-bottom: var(--space-2); }
+.stack-hint { margin-left: var(--space-2); color: var(--text-dim); font-size: var(--fs-xs); white-space: nowrap; }
 /* One row above the strip: how the whole stack stands, then its two bulk decisions. */
 .stack-actions { display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-2); }
 .stack-actions .ghost.small { padding: var(--space-1) var(--space-2); font-size: var(--fs-xs); }
 .stack-kept { font: var(--fs-xs)/16px var(--ui); font-variant-numeric: tabular-nums; color: var(--text-mute); }
 .stack-kept.has { color: var(--keeper); }
-.stack-kept.none { color: var(--bad); }
+.stack-kept.none { color: var(--text-mute); }
 .reviewed-count { align-self: center; color: var(--text-mute); font: var(--fs-xs)/16px var(--ui); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .burst-strip { display: flex; gap: var(--space-2); overflow-x: auto; padding: 2px 2px var(--space-2); }
 .burst-strip-item { position: relative; flex: 0 0 190px; }
@@ -2696,7 +2729,7 @@
 /* Bottom filmstrip: head line, then thumbs in burst order with a gap between bursts. */
 .film { position: relative; flex: none; min-height: 0; display: flex; flex-direction: column; background: #0b0b0c; border-top: 1px solid var(--line-soft); }
 .film .panel-resizer.top { top: -3px; left: 0; right: 0; height: 6px; cursor: row-resize; }
-.film-collapse, .film-reopen { position: absolute; z-index: 8; left: 50%; width: 40px; height: 14px; margin-left: -20px; padding: 0; display: grid; place-items: center; background: var(--surface-2); border: 1px solid var(--line); color: var(--text-mute); }
+.film-collapse, .film-reopen { position: absolute; z-index: 8; right: var(--space-3); width: 32px; height: 14px; padding: 0; display: grid; place-items: center; background: var(--surface-2); border: 1px solid var(--line); color: var(--text-mute); }
 .film-collapse { top: -14px; border-bottom: 0; border-radius: var(--radius-sm) var(--radius-sm) 0 0; }
 .film-reopen { bottom: 0; border-bottom: 0; border-radius: var(--radius-sm) var(--radius-sm) 0 0; }
 .film-collapse:hover, .film-reopen:hover { color: var(--text); }

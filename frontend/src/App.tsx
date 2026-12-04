@@ -477,7 +477,7 @@ export function App() {
         {view === 'Review' && (
           <ReviewScreen rv={rv} jobs={eng.jobs} jobId={jobId} scanning={status.activeJob === jobId && jobId !== null} status={status} settings={eng.settings}
             showBoxes={showBoxes} onToggleBoxes={() => setShowBoxes((v) => !v)} verbs={reviewVerbs} onViewChange={(v) => { setReviewView(v); setViewer(v === 'loupe'); }}
-            onJobsChanged={eng.refreshJobs} cell={burstCell} onCell={setBurstCell} onCull={() => jobId != null && void startScan({ jobId })} onIdentify={(scope, onlyNew) => jobId != null && identify(jobId, scope, onlyNew)} onOpenViewer={() => setViewer(true)}
+            onJobsChanged={eng.refreshJobs} cell={burstCell} onCell={setBurstCell} onCull={() => jobId != null && void startScan({ jobId })} onIdentify={(scope, onlyNew) => jobId != null && identify(jobId, scope, onlyNew)} onOpenViewer={() => setViewer(true)} onInspector={() => layout.toggle('insp')} inspectorOpen={!layout.inspHidden} onHelp={() => setHelp(true)}
               onLibrary={() => setPage('Library')} onWatchIdentify={() => jobId != null && setPage('Identify')} onWatchScan={() => setPage('Scan')}
               openShootSettings={shootSettingsNonce}
               onAcceptAll={() => void run(async () => {

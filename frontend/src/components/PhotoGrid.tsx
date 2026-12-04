@@ -1,6 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { asset } from '../lib/api';
-import { filename, frameStars, verdictOf, type FrameFacts } from '../lib/review';
+import { filename, type FrameFacts } from '../lib/review';
 import type { Frame, MarkValues } from '../lib/types';
 import { KeeperMark, RankBadge, StarPill } from './Stars';
 import { LoadableImage } from './Media';
@@ -18,16 +18,19 @@ type CardProps = {
   /** Frames in the burst when this frame is the engine's unaccepted suggestion. */
   suggestion?: number;
   left: number; top: number; width: number; height: number;
+  /** Just moved here by a decision: a brief highlight, never a permanent mark. */
+  flash?: boolean;
   onSelect: (id: number) => void; onOpen: () => void; onReject: (id: number, rejected: boolean) => void;
   onPick?: (id: number) => void;
   onDecide?: (id: number, values: MarkValues) => void;
 };
 
 /** A card's keeper, its suggestion, and the green "Suggested" pill that accepts it in one click. */
-const Card = memo(function Card({ frame, facts, rank, selected, keeper, single, suggestion, left, top, width, height, onSelect, onOpen, onReject, onPick, onDecide, checked, onToggle }: CardProps) {
-  const verdict = verdictOf(frameStars(frame));
+const Card = memo(function Card({ frame, facts, rank, selected, keeper, single, suggestion, left, top, width, height, flash, onSelect, onOpen, onReject, onPick, onDecide, checked, onToggle }: CardProps) {
   const suggested = !single && keeper && !frame.picked && !frame.rejected && !facts?.cull;
-  const cls = ['card', selected && 'selected current', frame.rejected && 'rejected', frame.picked && 'picked', suggested && 'suggested', facts?.cull && 'culled', verdict !== 'none' && `rated-${verdict}`]
+  const out = Boolean(frame.rejected || facts?.cull);
+  // One state class, never both: a rejection wins over the engine's cull, and neither stacks with the other.
+  const cls = ['card', selected && 'selected current', frame.rejected ? 'rejected' : facts?.cull && 'culled', frame.picked && !out && 'picked', suggested && 'suggested', flash && 'flash']
     .filter(Boolean).join(' ');
   return (
     <div className={cls} style={{ left, top, width, height }} role="option" aria-selected={selected}
@@ -46,14 +49,17 @@ const Card = memo(function Card({ frame, facts, rank, selected, keeper, single, 
             onClick={(e) => { e.stopPropagation(); onPick?.(frame.id); }}>
             <KeeperMark inline /><span>Suggested</span>
           </button>
-        ) : keeper && !single ? (
+        ) : keeper && !single && !frame.picked && !out ? (
           <KeeperMark label={frame.picked ? 'Keeper, picked by you' : 'Keeper, the engine\u2019s best of the burst'} />
         ) : null}
         {rank != null && !keeper && !single && <RankBadge rank={rank} />}
-        {Boolean(frame.picked) && <span className="focus picked" title="Picked (P)">picked</span>}
+        {out && (
+          <span className={`state-mark ${frame.rejected ? 'rejected' : 'culled'}`} title={facts?.cullDetail ?? facts?.cull ?? undefined}>
+            <Icon name={frame.rejected ? 'x' : 'eye'} size={11} />{frame.rejected ? 'Rejected' : 'Culled'}
+          </span>
+        )}
         <button className="icon-btn" aria-label={facts?.cull ? 'Undo reject' : 'Reject'} title={facts?.cull ? 'Undo reject (U)' : 'Reject (X)'}
           onClick={(e) => { e.stopPropagation(); onReject(frame.id, !facts?.cull); }}><Icon name={facts?.cull ? 'undo' : 'x'} size={14} /></button>
-        {facts?.cull && <div className="culled-note selectable" title={facts.cullDetail ?? facts.cull}>{facts.cull}</div>}
         {frame.status !== 'done' && <span className="stack-count">{frame.status}</span>}
       </div>
       <div className="body">
@@ -72,6 +78,8 @@ type Props = {
   /** Burst size behind each suggested keeper, by frame id (`suggestionSizes`). */
   suggestions?: Map<number, number>;
   selected: number | null; empty: ReactNode;
+  /** The frame a decision just moved to: a brief highlight. */
+  flashId?: number | null;
   onSelect: (id: number) => void; onOpen: () => void; onReject: (id: number, rejected: boolean) => void;
   /** Accept a suggested keeper (same as pressing P on it). */
   onPick?: (id: number) => void;
@@ -84,7 +92,7 @@ type Props = {
 };
 
 /** Windowed grid: only the rows in view are mounted, so a 5 000-frame album scrolls like a 50-frame one. */
-export function PhotoGrid({ frames, facts, ranks, keepers, singletons, suggestions, selected, empty, onSelect, onOpen, onReject, onPick, onDecide, checked, onToggle, onCols, minW = MIN_W }: Props) {
+export function PhotoGrid({ frames, facts, ranks, keepers, singletons, suggestions, selected, flashId, empty, onSelect, onOpen, onReject, onPick, onDecide, checked, onToggle, onCols, minW = MIN_W }: Props) {
   const wrap = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 900, h: 600 });
@@ -140,7 +148,7 @@ export function PhotoGrid({ frames, facts, ranks, keepers, singletons, suggestio
         {frames.slice(first * cols, last * cols).map((f, n) => {
           const i = first * cols + n;
           return (
-            <Card checked={checked?.has(f.id)} onToggle={onToggle} key={f.id} frame={f} facts={facts.get(f.id)} rank={ranks?.get(f.id)} keeper={Boolean(keepers?.has(f.id))} single={singletons?.has(f.id)} suggestion={suggestions?.get(f.id)} selected={selected === f.id}
+            <Card checked={checked?.has(f.id)} onToggle={onToggle} key={f.id} frame={f} facts={facts.get(f.id)} rank={ranks?.get(f.id)} keeper={Boolean(keepers?.has(f.id))} single={singletons?.has(f.id)} suggestion={suggestions?.get(f.id)} selected={selected === f.id} flash={flashId === f.id}
               left={(i % cols) * (width + GAP)} top={Math.floor(i / cols) * rowH} width={width} height={height}
               onSelect={onSelect} onOpen={onOpen} onReject={onReject} onPick={onPick} onDecide={onDecide} />
           );

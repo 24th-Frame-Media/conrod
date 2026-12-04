@@ -33,7 +33,7 @@ function Pane({ frame, run, rv, showBoxes, onToggleBoxes, active, onActivate, zo
   const stars = frame ? frameStars(frame) : 0;
   const state = paneState(frame, frame ? frameExcluded(frame, dets) : false);
   return (
-    <div className={`compare-pane${active ? ' active' : ''}${frame?.picked ? ' keeper' : ''}`} onClick={onActivate}>
+    <div className={`compare-pane${active ? ' active' : ''}${frame?.picked ? ' keeper' : ''}${frame && state === 'Rejected' ? ' rejected' : ''}`} onClick={onActivate}>
       {frame ? (
         <>
           <div className="frame-stage-big">
