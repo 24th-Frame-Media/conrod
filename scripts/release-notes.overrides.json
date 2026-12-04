@@ -67,55 +67,6 @@
         "A light theme, and cars named live while Conrod works."
       ]
     },
-    "Unreleased": {
-      "highlights": "Culling works with the camera's own focus point, Conrod talks to Lightroom, ingest is one live screen, a crash no longer loses your place, and model downloads are real: verified, resumable, and honest about what is on your PC.",
-      "add": [
-        {
-          "section": "New",
-          "text": "Accept the shoot type Conrod suggests for a mixed album with one click. Only the vision reads still to come use it, and a type you set yourself still wins until you accept."
-        },
-        {
-          "section": "New",
-          "text": "An optional decision model, switched on in Settings, answers yes/no questions about your frames on your own graphics card. It is a large one-time download and stays off until you choose it; with it off, or on a card without enough video memory, nothing changes."
-        },
-        {
-          "section": "Improved",
-          "text": "Each service gets its own card with a key or host field, a Test button and a cost estimate per photo. Vision and Decisions dropdowns are filled from that service's models, and a per-service Thinking switch keeps reads fast by default. One control shares work across every enabled service; switching a card off leaves the pool. Photo helpers are compact rows showing the model in use, with a small popup when several models serve one, and the built-in models download with one click."
-        },
-        {
-          "section": "Fixed",
-          "text": "The moments job says who is actually doing the work: when a cloud service like OpenCode JEV judges your photos, the AI services card and the live DECIDER step name that service and its model, instead of claiming the local decision model is not installed."
-        },
-        {
-          "section": "Improved",
-          "text": "Identify is three honest steps you can watch in order: read the plates and numbers, ask the decision model what matters in this shoot and which frame is the peak, then read each subject with the vision model. Each step has its own progress, and skipping one shows plainly what was skipped instead of pretending it ran."
-        },
-        {
-          "section": "New",
-          "text": "An album can now be set to decide its own shoot type. The decision model looks at a spread of frames, suggests a type with a confidence, and waits for you to accept it: your chosen type always wins, and accepting only changes the vision reads that have not run yet."
-        },
-        {
-          "section": "New",
-          "text": "Each of the three identify steps can be paused, skipped or run again from its own node, and the whole run has one Stop button. A pause takes effect between photos, so a read already in flight finishes rather than being cut off. Skipping a step spells out what that means before you confirm, and a paused or skipped step says so instead of looking busy. The app keeps your pause and skip choices after a crash or a restart."
-        },
-        {
-          "section": "Improved",
-          "text": "A step you switched off for an album is shown greyed out with a plain reason and a shortcut to turn it back on, instead of quietly disappearing or pretending to work. Only the steps that are actually working take part in the progress count."
-        },
-        {
-          "section": "New",
-          "text": "When the decision and vision models both run on this PC, Settings lets you set how many workers each uses. If the card can only hold one model at a time, Settings says so with the real memory figures and Conrod finishes every frame with the first model before loading the second."
-        },
-        {
-          "section": "Fixed",
-          "text": "The screens now call a shoot by its own subjects, not by hardcoded car words. A rodeo reads animals and riders, a wedding reads people, and a test stops any of those words creeping back into the on-screen wording."
-        },
-        {
-          "section": "Improved",
-          "text": "Each step of a scan can be run again by itself, and a re-run only does the work not already done: cars already read and bursts already judged are left alone, and your own picks, stars and edits are never overwritten."
-        }
-      ]
-    },
     "1.0.0": {
       "highlights": "A new Conrod: one shell with a sidebar, a full-size photo and a filmstrip, blue keepers, and two trained AI models that read and judge your photos on this PC.",
       "add": [
@@ -172,6 +123,9 @@
           "text": "Hardening: damaged RAW files, retried requests and interrupted writes no longer leave a scan stuck."
         }
       ]
+    },
+    "1.0.1": {
+      "highlights": "Tidier Library with a single album, and the built-in AI models shown by their real names."
     }
   },
   "commits": {
@@ -1100,6 +1054,15 @@
     "4cf3bec": "skip",
     "c05d03f": "skip",
     "89ca091": "skip",
-    "4e1aad7": "skip"
+    "4e1aad7": "skip",
+    "277e4a7": {
+      "section": "Fixed",
+      "text": "A single album no longer stretches across the whole window, and an album whose cover cannot be read shows the folder mark instead of an empty card."
+    },
+    "458533f": "skip",
+    "92f686a": {
+      "section": "Fixed",
+      "text": "Settings shows the built-in models by name, Conrod Spotter and Conrod Decider, instead of internal file names."
+    }
   }
 }
