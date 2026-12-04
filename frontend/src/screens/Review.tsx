@@ -4,9 +4,11 @@ import { Facets } from '../components/Facets';
 import { ReviewSidebar } from '../components/ReviewSidebar';
 import { LABELS, STAR_STEPS, countOptions, labelCounts as labelCountsOf, showOptions } from '../lib/sideFilters.mjs';
 import { Inspector } from '../components/Inspector';
+import { InInspector } from '../components/ShellSlots';
+import type { CategoryFilter } from '../components/DetectionsTable';
 import { PhotoGrid } from '../components/PhotoGrid';
 import { StackGrid, type StackView } from '../components/StackGrid';
-import { burstRankMap, decisionOf, defaultFilters, filename, vehicleGroups, visibleFrames, type FrameFacts } from '../lib/review';
+import { burstRankMap, decisionOf, defaultFilters, filename, frameExcluded, vehicleGroups, visibleFrames, type FrameFacts } from '../lib/review';
 import { buildStacks, groupKeyOf, isSingleton, makeStack, nextUndecided, singletonIds, softBursts as softBurstMapOf, stepFlat, stepInStack as stepWithinStack, stepRow, stepStack, suggestionSizes, type Stack } from '../lib/stacks.mjs';
 import { edgeFrameId, stepInStack } from '../lib/navigation.mjs';
 import { reviewedStacks, stackDecision } from '../lib/decisions.mjs';
@@ -307,6 +309,12 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
   }, [frame, compareRightId, frames, stackOf]);
   useEffect(() => { setCompareRightId(null); setComparePane('left'); }, [frame?.id]);
   const activeCompareFrame = comparePane === 'left' ? frame : compareRight;
+  // The inspector follows the frame being worked on: the selected frame, or the focused pane in compare.
+  const inspFrame = view === 'compare' ? activeCompareFrame ?? frame : frame;
+  const [detSelected, setDetSelected] = useState<number | null>(null);
+  const [detHovered, setDetHovered] = useState<number | null>(null);
+  const [detFilter, setDetFilter] = useState<CategoryFilter>('all');
+  useEffect(() => { setDetSelected(null); setDetHovered(null); }, [inspFrame?.id]);
 
   const openViewer = () => { setView('loupe'); onOpenViewer(); };
   /** Show a stack's strip, except on a one-frame stack: that is just a frame, and gets no strip. */
@@ -1100,11 +1108,21 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
               empty={emptyState} />
           : <PhotoGrid frames={frames} facts={facts} ranks={ranks} keepers={keepers} singletons={singletons} suggestions={suggestions} selected={selected} onSelect={rv.setSelected} onOpen={openViewer} onCols={setCols} minW={Math.round(cell * 0.75)}
               onReject={(id, rejected) => void rv.mark({ rejected }, id)} onPick={acceptSuggestion} onDecide={(id, values) => void rv.mark(values, id)} empty={emptyState} />}
-        <Inspector frame={frame} detections={frame ? facts.get(frame.id)?.dets ?? [] : []} allDetections={review.detections} allFrames={review.frames} known={known} scanning={scanning} kind={kind}
-          why={frame ? facts.get(frame.id)?.why ?? null : null}
-          moments={{ vocabulary: policy.moments.vocabulary, threshold: thresholdOf(albumSetting(currentJob, 'moments_threshold', settings)), rankOn: isOn(policy, 'moments_rank'), detectOn: isOn(policy, 'moments_detect') }}
-          onMark={(values) => void rv.mark(values)} onOpen={openViewer} onEdit={onEdit} />
       </div>
+      <InInspector>
+        <Inspector frame={inspFrame} detections={inspFrame ? facts.get(inspFrame.id)?.dets ?? [] : []} allDetections={review.detections} allFrames={review.frames} known={known} scanning={scanning} kind={kind}
+          why={inspFrame ? facts.get(inspFrame.id)?.why ?? null : null}
+          facts={inspFrame ? facts.get(inspFrame.id) ?? null : null}
+          stack={inspFrame ? stackOf.get(inspFrame.id) ?? null : null}
+          burstAt={{ burst: inspFrame && stackOf.get(inspFrame.id) ? navStacks.indexOf(stackOf.get(inspFrame.id)!) + 1 : 0, bursts: navStacks.length }}
+          keeperIds={keepers} culled={(f) => frameExcluded(f, facts.get(f.id)?.dets ?? [])}
+          detection={{ selectedId: detSelected, hoveredId: detHovered, categoryFilter: detFilter, onSelect: setDetSelected, onHover: setDetHovered, onFilterChange: setDetFilter }}
+          moments={{ vocabulary: policy.moments.vocabulary, threshold: thresholdOf(albumSetting(currentJob, 'moments_threshold', settings)), rankOn: isOn(policy, 'moments_rank'), detectOn: isOn(policy, 'moments_detect') }}
+          onMark={(values) => { if (inspFrame) void rv.mark(values, inspFrame.id); }}
+          onStackAction={(mode) => stackAction(mode)}
+          onSelectFrame={(id) => { if (view === 'compare') setCompareRightId(id); else rv.setSelected(id); }}
+          onEdit={onEdit} />
+      </InInspector>
       {view === 'loupe' && frame && (
         <Viewer rv={rv} run={run} showBoxes={showBoxes} onToggleBoxes={onToggleBoxes} onClose={() => setView('grid')}
           stack={viewerStack} keeperIds={keepers} onStep={(d) => verbs.current.stepFrame(d)} position={viewerPosition} />

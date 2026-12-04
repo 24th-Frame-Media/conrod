@@ -8,7 +8,7 @@ const TYPING = 'input, textarea, select, [contenteditable=""], [contenteditable=
 /** Chrome around the grid whose buttons must keep Enter and Space: the toolbar, dialogs,
  *  the Inspector and the viewer side panel, zoom tools and the stage pills. A button inside
  *  the photo grid itself is not chrome: Enter there still opens the burst. */
-const CHROME = '.toolbar, dialog, .inspector, .frame-side, .zoom-tools, .stage-pill-btn, .facets';
+const CHROME = '.toolbar, dialog, .sidebar, .inspector, .frame-side, .zoom-tools, .stage-pill-btn, .facets';
 
 const closest = (target, selector) => Boolean(target && typeof target.closest === 'function' && target.closest(selector));
 

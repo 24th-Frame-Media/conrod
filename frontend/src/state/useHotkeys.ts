@@ -70,7 +70,7 @@ export function useHotkeys(keys: Hotkeys) {
       if (k === 'f8') { e.preventDefault(); h.togglePanel('insp'); return; }
       if (k === '\\' && !document.querySelector('dialog[open]')) { e.preventDefault(); h.toggleAllPanels(); return; }
       if (h.page !== 'Review') return;
-      if (k === 'tab' && !target?.closest?.('.toolbar')) { e.preventDefault(); h.nextBurst(e.shiftKey ? -1 : 1); return; }
+      if (k === 'tab' && !target?.closest?.('.toolbar, .sidebar, .inspector')) { e.preventDefault(); h.nextBurst(e.shiftKey ? -1 : 1); return; }
       if (k === 'arrowright' || k === 'j') { e.preventDefault(); h.stepFrame(1, e.repeat); }
       else if (k === 'arrowleft' || k === 'k') { e.preventDefault(); h.stepFrame(-1, e.repeat); }
       else if (k === 'arrowdown') { e.preventDefault(); h.stepBurst(1); }

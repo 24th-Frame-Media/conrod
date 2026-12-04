@@ -73,7 +73,7 @@ export function App() {
   const [burstCell, setBurstCell] = useCellSize('bursts');
   const [sideTopEl, setSideTopEl] = useState<HTMLElement | null>(null);
   const [sideEl, setSideEl] = useState<HTMLElement | null>(null);
-  const [inspEl] = useState<HTMLElement | null>(null);
+  const [inspEl, setInspEl] = useState<HTMLElement | null>(null);
   const slots = useMemo(() => ({ sideTop: sideTopEl, side: sideEl, insp: inspEl }), [sideTopEl, sideEl, inspEl]);
   const [help, setHelp] = useState(false);
   const [showBoxes, setShowBoxes] = useLocalFlag('conrod.boxes', true);
@@ -418,7 +418,7 @@ export function App() {
     <SlotsContext.Provider value={slots}>
     <div className="app" style={layout.vars}>
       <TitleBar crumbs={crumbs} jobs={eng.jobs} status={status} dev={devInfo} reloadState={reloadState} />
-      <div className={`shell${layout.sideHidden ? ' side-off' : ''}`} data-mode={layout.mode}>
+      <div className={`shell${layout.sideHidden ? ' side-off' : ''}${page === 'Review' ? ' has-insp' : ''}${layout.overlay ? ' insp-overlay' : ''}${layout.inspHidden ? ' insp-off' : ''}`} data-mode={layout.mode}>
       <Sidebar page={view} jobs={eng.jobs} jobId={jobId} activeJob={status.activeJob} queue={status.queue ?? []} onLibrary={() => setPage('Library')} onOpenJob={openJob} topRef={setSideTopEl} slotRef={setSideEl}
         activity={<ActivityBlock status={status} jobs={eng.jobs} models={eng.models} health={health} actions={actions} defaultOpen={dev?.popover ?? false}
           scanRows={runSnapshot.jobs} activeJobId={runSnapshot.activeJob ?? status.activeJob} onOpenJob={openJob} scanPaused={runSnapshot.paused} parkedStages={runSnapshot.parkedStages} />}
@@ -509,6 +509,16 @@ export function App() {
             onOpenWhatsNew={whatsNew.openManually} onOpenWizard={wizard.openManually} openTab={settingsTab} dev={devInfo} />
         )}
       </main>
+      {page === 'Review' && (
+        <>
+          <aside className="insp" ref={setInspEl} aria-label="Photo details" />
+          {!layout.inspHidden && <PanelResizer edge="left" size={layout.inspW} onSize={layout.setInspW} onReset={layout.resetInspW} label="Resize the inspector" />}
+          <button type="button" className={`edge-btn insp${layout.inspHidden ? ' off' : ''}`} onClick={() => layout.toggle('insp')}
+            title={layout.inspHidden ? 'Show the inspector (F8)' : 'Hide the inspector (F8)'} aria-label={layout.inspHidden ? 'Show the inspector' : 'Hide the inspector'}>
+            <Icon name={layout.inspHidden ? 'chevLeft' : 'chevRight'} size={12} />
+          </button>
+        </>
+      )}
       </div>
       <ImportDialog draft={draft} setDraft={setDraft} profile={profile} setProfile={setProfile} settings={eng.settings} status={status} busy={starting}
         onStart={(args, defaults) => void startScan(args, defaults)} visible={showImport} onClose={() => setShowImport(false)} />

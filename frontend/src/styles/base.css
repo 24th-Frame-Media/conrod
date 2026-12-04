@@ -423,7 +423,12 @@ button.crumb:hover { color: var(--text); background: var(--fill-2); }
 /* The one shell: sidebar and centre side by side under the title bar. The widths are CSS variables on .app, set by useLayout. */
 .shell { position: relative; flex: 1; min-height: 0; display: grid; grid-template-columns: var(--side-w) minmax(0, 1fr); background: var(--bg); }
 .sidebar { min-width: 0; min-height: 0; overflow: hidden; display: flex; flex-direction: column; background: var(--surface); border-right: 1px solid var(--line-soft); }
+.shell.has-insp { grid-template-columns: var(--side-w) minmax(0, 1fr) var(--insp-w); }
 .shell.side-off .sidebar { visibility: hidden; border-right: 0; }
+.insp { min-width: 0; min-height: 0; overflow: hidden; background: var(--surface); border-left: 1px solid var(--line-soft); }
+.shell.insp-off .insp { border-left: 0; }
+.shell.insp-overlay.has-insp { grid-template-columns: var(--side-w) minmax(0, 1fr); }
+.shell.insp-overlay .insp { position: absolute; right: 0; top: 0; bottom: 0; width: var(--insp-w); z-index: 25; box-shadow: var(--shadow); }
 .side-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: var(--space-2); display: flex; flex-direction: column; gap: 2px; }
 .side-foot { flex: none; padding: var(--space-2); border-top: 1px solid var(--line-soft); display: flex; flex-direction: column; gap: 2px; }
 .side-row { display: flex; align-items: center; gap: var(--space-2); width: 100%; min-height: 32px; padding: 0 var(--space-2); background: transparent; border: 0; border-radius: var(--radius-sm); color: var(--text-dim); text-align: left; font-size: var(--fs-sm); }
@@ -432,12 +437,16 @@ button.crumb:hover { color: var(--text); background: var(--fill-2); }
 .side-row-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .side-row kbd { flex: none; font-size: 11px; padding: 0 var(--space-1); }
 .panel-resizer { position: absolute; z-index: 30; background: transparent; touch-action: none; }
+.panel-resizer.left { top: 0; bottom: 0; right: calc(var(--insp-w) - 2px); width: 4px; cursor: col-resize; }
 .panel-resizer.right { top: 0; bottom: 0; left: calc(var(--side-w) - 2px); width: 4px; cursor: col-resize; }
 .panel-resizer:hover, .panel-resizer:active { background: var(--line-hover); }
 .edge-btn { position: absolute; z-index: 31; top: 50%; width: 14px; height: 40px; margin-top: -20px; padding: 0; display: grid; place-items: center; border-radius: var(--radius-sm); background: var(--surface-2); border: 1px solid var(--line); color: var(--text-mute); opacity: 0; transition: opacity .14s var(--ease); }
 .edge-btn.side { left: max(0px, calc(var(--side-w) - 7px)); }
 .edge-btn.side.off { left: 0; border-left: 0; border-radius: 0 var(--radius-sm) var(--radius-sm) 0; }
+.edge-btn.insp { right: max(0px, calc(var(--insp-w) - 7px)); }
+.edge-btn.insp.off { right: 0; border-right: 0; border-radius: var(--radius-sm) 0 0 var(--radius-sm); }
 .shell:hover .edge-btn, .edge-btn:focus-visible { opacity: .7; }
+.edge-btn.off { opacity: .55; }
 .edge-btn:hover { opacity: 1 !important; color: var(--text); }
 @keyframes stage-in { from { opacity: 0; transform: translateY(4px); } }
 .screen { flex: 1; min-height: 0; overflow-y: auto; }
