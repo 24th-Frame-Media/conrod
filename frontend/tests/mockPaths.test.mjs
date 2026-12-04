@@ -13,7 +13,8 @@ test('mockOS prefers the explicit platform fields, then the user agent', () => {
   assert.equal(mockOS({ platform: 'MacIntel' }), 'unix');
   assert.equal(mockOS({ userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' }), 'windows');
   assert.equal(mockOS({ userAgent: 'Mozilla/5.0 (X11; Linux x86_64)' }), 'unix');
-  assert.equal(mockOS(undefined), 'unix');
+  // No navigator: the running platform answers (Node reports one on Windows).
+  assert.equal(mockOS(undefined), process.platform === 'win32' ? 'windows' : 'unix');
 });
 
 test('the mock pictures folder keeps the running platform shape', () => {
