@@ -49,9 +49,5 @@
 .wf-preview-label { font-size: 11px; letter-spacing: .04em; color: var(--text-mute); }
 .wf-preview-seq, .wf-preview-parallel { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .wf-preview-seg { display: inline-flex; align-items: center; gap: 8px; }
-.wf-pill {
-  font-size: 11px; padding: 4px 8px; border-radius: 999px;
-  border: 1px solid var(--line); background: var(--surface); color: var(--text);
-}
 .wf-arrow, .wf-parallel-plus { font-size: 11px; color: var(--text-mute); }
 .wf-inline-order { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }

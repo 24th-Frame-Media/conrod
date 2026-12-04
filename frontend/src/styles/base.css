@@ -123,16 +123,29 @@ button.small { padding: 4px 12px; font-size: 12px; }
 .actions-row.end { justify-content: flex-end; }
 
 /* chips, tags, dots */
-.tag, .fact {
+/* One tag: 20px tall, 6px radius, quiet fill, dim 12px text. Meaning comes from an optional leading dot
+   (.tag-dot--good|warn|bad|live), never from a coloured border or fill. The older chip classes share this base.
+   :where() keeps it at zero specificity, so a component's own layout rules (position, padding) always win. */
+:where(.tag, .pill, .lib-chip, .ing-chip, .det-pill, .wf-pill, .pill-badge, .id-src-chip, .flow-word, .id-lane-stage, .id-src) {
+  display: inline-flex; align-items: center; gap: 6px; flex: none; box-sizing: border-box; height: 20px; padding: 0 8px;
+  border: 0; border-radius: 6px; background: var(--fill-2); color: var(--text-dim);
+  font-size: 12px; font-weight: 400; line-height: 20px; letter-spacing: 0; white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.tag-dot--good, .tag.good, .tag.manual { --dot: var(--good); }
+.tag-dot--warn, .tag.warn { --dot: var(--warn); }
+.tag-dot--bad { --dot: var(--bad); }
+.tag-dot--live { --dot: var(--scan); }
+.flow-word, .id-lane-stage { --dot: var(--text-mute); }
+.tag-dot--good::before, .tag-dot--warn::before, .tag-dot--bad::before, .tag-dot--live::before,
+.tag.good::before, .tag.manual::before, .tag.warn::before, .flow-word::before, .id-lane-stage::before {
+  content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--dot); flex: none;
+}
+.fact {
   display: inline-flex; align-items: center; gap: 4px; flex: none; font-size: 11px; line-height: 1.4; white-space: nowrap;
   padding: 2px 8px; border-radius: 6px; border: 1px solid var(--line); color: var(--text-mute);
 }
 .tag.vlm { color: var(--text-dim); }
-.tag.manual { color: var(--good); border-color: rgba(76, 195, 138, .3); }
-/* Composition labels: green for a good call, amber for one worth a second look, default for the middle. */
-.tag.good { color: var(--good); border-color: color-mix(in srgb, var(--good) 32%, transparent); }
-.tag.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 36%, transparent); }
-.tag.suggested { color: var(--text-mute); border-style: dashed; }
+.tag.suggested { color: var(--text-mute); border: 1px dashed var(--line-hover); background: transparent; }
 .det-model-suggested { opacity: .78; }
 .fact.team { color: var(--text-dim); max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .fact.number { font-weight: 600; font-size: 13px; color: var(--text); font-variant-numeric: tabular-nums; letter-spacing: .01em; border-width: 0; padding-inline: 2px; }
@@ -141,8 +154,8 @@ button.small { padding: 4px 12px; font-size: 12px; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-mute); flex: none; display: inline-block; }
 .dot.ok { background: var(--good); }
 .dot.no { background: var(--warn); }
-.pill { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 500; letter-spacing: .01em; padding: 4px 12px; border-radius: 8px; border: 1px solid var(--line); color: var(--text-dim); background: transparent; }
-.pill:hover { background: var(--surface-3); border-color: var(--line-hover); color: var(--text); }
+.pill { padding: 0 8px; border: 0; border-radius: 6px; background: var(--fill-2); color: var(--text-dim); font-weight: 400; }
+.pill:hover { background: var(--fill-3); color: var(--text); }
 
 /* shell */
 .app { display: flex; flex-direction: column; height: 100vh; }

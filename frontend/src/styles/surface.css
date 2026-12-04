@@ -6,15 +6,12 @@
 .ing-flow .id-flow-cell { min-width: 138px; }
 .id-flow .id-node.flow-node { gap: 4px; align-content: start; }
 /* Six status words share one tone vocabulary. */
-.flow-word {
-  font-family: var(--mono); font-size: 11px; letter-spacing: .01em; text-transform: none;
-  padding: 1px 4px; border-radius: 5px; border: 1px solid var(--line); color: var(--text-mute); white-space: nowrap;
-}
-.flow-word.tone-running { color: var(--scan); border-color: color-mix(in srgb, var(--scan) 40%, transparent); }
-.flow-word.tone-paused { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
-.flow-word.tone-done { color: var(--good); border-color: color-mix(in srgb, var(--good) 40%, transparent); }
-.flow-word.tone-error { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, transparent); }
-.flow-word.tone-stopped { color: var(--text-mute); }
+.flow-word { text-transform: none; }
+.flow-word.tone-running { --dot: var(--scan); }
+.flow-word.tone-paused { --dot: var(--warn); }
+.flow-word.tone-done { --dot: var(--good); }
+.flow-word.tone-error { --dot: var(--bad); }
+.flow-word.tone-stopped { --dot: var(--text-mute); }
 .id-flow .id-node.paused { border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
 .id-flow .id-node.skipped { border-style: dashed; opacity: .7; }
 .id-flow .id-node.failed { border-color: color-mix(in srgb, var(--bad) 55%, transparent); background: color-mix(in srgb, var(--bad) 8%, var(--surface)); }
