@@ -9,7 +9,7 @@ use crate::desktop::{rows, Desktop, Result};
 use crate::identify_live::{IdentifyLive, MOMENTS_PHASE, PEAKS_PHASE};
 use crate::{err, lock};
 use conrod_core::decision::{peak_frame, InProcess};
-use conrod_core::moments::{Moment, MomentVerdict};
+use conrod_core::moments::MomentVerdict;
 use conrod_core::profile::{Lanes, ShootPreset};
 use conrod_core::progress::IDENTIFY_DECISION;
 use conrod_core::settings::{self, Settings};
@@ -950,7 +950,7 @@ fn peaks(
 mod tests {
     use super::*;
     use conrod_core::decision::{DecisionTransport, Request};
-    use conrod_core::moments::vocabulary;
+    use conrod_core::moments::{vocabulary, Moment};
     use conrod_core::profile::ShootPreset;
 
     fn leaked_service() -> &'static crate::decider::Service {

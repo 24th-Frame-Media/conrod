@@ -415,10 +415,8 @@ fn pick_override_file(
     let (value, source) = if !setting.is_empty() {
         (setting.to_string(), "setting")
     } else {
-        match env(env_name).filter(|v| !v.is_empty()) {
-            Some(value) => (value.to_string_lossy().trim().to_string(), "environment"),
-            None => return None,
-        }
+        let value = env(env_name).filter(|v| !v.is_empty())?;
+        (value.to_string_lossy().trim().to_string(), "environment")
     };
     match locate_override(&value) {
         Some(path) => Some(path),
