@@ -105,7 +105,9 @@
 
 /* ── review ── */
 .review { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.toolbar { display: flex; align-items: center; flex-wrap: wrap; row-gap: var(--space-2); gap: var(--space-2); padding: var(--space-3) var(--space-5); flex: none; background: var(--surface); border-bottom: 1px solid var(--line-soft); }
+/* One 48px bar: album, search and filters on the left, the workflow state in the middle, actions on the right. */
+.toolbar { display: flex; align-items: center; flex-wrap: nowrap; gap: var(--space-2); height: 48px; padding: 0 var(--space-4); flex: none; background: var(--surface); border-bottom: 1px solid var(--line-soft); }
+.toolbar > * { flex: none; }
 .toolbar .tabs.sub button { padding: var(--space-2) var(--space-3); font-size: var(--fs-sm); white-space: nowrap; }
 /* One control height for every box in the bar, so the row reads as a single line. */
 .toolbar select,
@@ -119,7 +121,9 @@
   box-sizing: border-box;
 }
 .toolbar select { padding: 0 var(--space-2); font-size: var(--fs-xs); max-width: 200px; cursor: pointer; }
-.toolbar #search { width: 200px; padding: 0 var(--space-3); }
+.toolbar > select, .toolbar > .scan-type { min-width: 0; flex: 0 1 auto; }
+.toolbar > select[aria-label="Album"] { width: 168px; }
+.toolbar #search { width: 200px; flex: 0 1 200px; min-width: 110px; padding: 0 var(--space-3); }
 .toolbar .pill.scan-type { display: inline-flex; font-size: var(--fs-xs); padding: 0 var(--space-3); border: 1px solid var(--line); background: transparent; }
 .toolbar .menu-trigger { padding: 0 var(--space-3); }
 .toolbar .split-button > .split-main { padding: 0 var(--space-3); font-size: var(--fs-sm); }
@@ -128,6 +132,21 @@
 /* The actions keep together when the bar has to wrap, so the help icon never
    drops onto a row of its own, and sit at the right edge on a wide window. */
 .toolbar-actions { display: flex; align-items: center; gap: var(--space-2); margin-left: auto; flex: none; }
+.toolbar .reviewed-count { font: inherit; font-size: var(--fs-xs); white-space: nowrap; }
+.toolbar .pipeline { flex: none; }
+.toolbar .pipeline-rerun-running { font-size: var(--fs-xs); white-space: nowrap; }
+.toolbar .pipeline-watch { margin-left: 0; white-space: nowrap; }
+.identify-note { display: flex; align-items: center; gap: var(--space-2); flex: 0 1 auto; min-width: 0; margin-left: var(--space-2); padding-left: var(--space-3); border-left: 1px solid var(--line); }
+.identify-note-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-xs); color: var(--text-dim); }
+.identify-note button { height: 28px; white-space: nowrap; }
+.identify-note .icon-only { width: 28px; padding: 0; display: grid; place-items: center; }
+@media (max-width: 1500px) {
+  .toolbar .scan-type-name { display: none; }
+  .toolbar .pipeline-label { display: none; }
+  .toolbar .pipeline-step.active .pipeline-label { display: inline; }
+  .toolbar .reviewed-count { display: none; }
+  .toolbar .pipeline-step + .pipeline-step::before { width: 14px; margin: 0 var(--space-1); }
+}
 
 /* split button */
 .split-button { display: inline-flex; align-items: stretch; border-radius: var(--radius); overflow: hidden; vertical-align: middle; }
@@ -254,7 +273,7 @@
 .facet-list .c { color: var(--text-mute); font-variant-numeric: tabular-nums; }
 .facet-empty { font-size: var(--fs-xs); padding: var(--space-3) 2px; }
 
-.grid-wrap { flex: 1; min-width: 0; padding: var(--space-5); overflow-y: auto; }
+.grid-wrap { flex: 1; min-width: 0; padding: var(--space-3) var(--space-4) var(--space-4); overflow-y: auto; }
 .grid-inner { position: relative; }
 .card { position: absolute; display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--line-soft); border-radius: var(--radius); overflow: hidden; cursor: pointer; transition: border-color .14s var(--ease), opacity .14s var(--ease); }
 .card:hover { border-color: var(--line-hover); }
@@ -1183,32 +1202,7 @@ dialog.viewer {
 .album-tools .actions-row { margin-top: var(--space-3); }
 .review > .actions-row { margin: var(--space-2) var(--space-5) 0; }
 
-/* Pipeline stepper */
-/* The workflow picker and the stepper share one row; the picker's choice decides which steps exist. */
-.pipeline-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-5);
-  flex: none;
-  padding: var(--space-2) var(--space-4);
-  border-bottom: 1px solid var(--line);
-  background: var(--surface);
-}
-.pipeline-workflow {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex: none;
-  color: var(--text-mute);
-  font-size: var(--fs-xs);
-}
-.pipeline-workflow select {
-  height: 30px;
-  padding: 0 var(--space-2);
-  font-size: var(--fs-xs);
-  border-radius: var(--radius);
-  cursor: pointer;
-}
+/* Pipeline stepper: three small steps inside the toolbar. */
 .pipeline {
   display: flex;
   align-items: center;
@@ -1232,7 +1226,7 @@ dialog.viewer {
   background: var(--line);
   margin: 0 var(--space-2);
 }
-.pipeline-step.done { color: var(--good); }
+.pipeline-step.done { color: var(--text-dim); }
 .pipeline-step.active { color: var(--text); }
 .pipeline-dot {
   display: inline-flex;
@@ -1246,11 +1240,9 @@ dialog.viewer {
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
 }
-.pipeline-step.done .pipeline-dot { background: var(--good); border-color: var(--good); color: var(--bg); }
+.pipeline-step.done .pipeline-dot { background: var(--fill-3); border-color: transparent; color: var(--text); }
 .pipeline-step.active .pipeline-dot { border-color: var(--text); }
 .pipeline-label { font-weight: 500; }
-.pipeline-rerun { flex: none; }
-.pipeline-rerun .menu-trigger { height: 30px; padding: 0 var(--space-3); font-size: var(--fs-xs); gap: var(--space-2); }
 .pipeline-rerun-running { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--text); }
 .pipeline-rerun-running .work-spinner { width: 13px; height: 13px; border-width: 2px; }
 
@@ -1574,13 +1566,9 @@ dialog.viewer {
 .setting-scope {
   display: inline-block;
   margin-left: var(--space-2);
-  padding: 0 var(--space-2);
-  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
-  border-radius: var(--radius-sm);
-  color: var(--accent);
+  color: var(--text-mute);
   font-size: var(--fs-xs);
-  font-weight: 500;
-  letter-spacing: .03em;
+  font-weight: 400;
   vertical-align: 1px;
 }
 .setting-control {
@@ -2161,6 +2149,7 @@ dialog.viewer {
 .import-check b { font-weight: 500; }
 .import-check small { color: var(--text-mute); font-size: var(--fs-xs); line-height: 1.4; }
 .import-note { font-size: var(--fs-xs); }
+.export-rule { margin: 0 0 var(--space-4); }
 .export-counts { margin: 0 0 var(--space-4); padding: var(--space-3) var(--space-3); border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-2); font-size: var(--fs-xs); color: var(--text-dim); }
 .export-dest { display: flex; gap: var(--space-3); align-items: flex-start; padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius); margin-bottom: var(--space-4); }
 .export-dest-icon { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: var(--radius-sm); background: var(--surface-3); color: var(--text-dim); }
@@ -2270,7 +2259,7 @@ dialog.viewer {
 .pipe-node:hover:not(:disabled) { border-color: var(--line-hover); background: var(--surface-3); }
 .pipe-node:disabled { opacity: .45; cursor: default; }
 .pipe-node.pending { color: var(--text-mute); }
-.pipe-node.active { border-color: rgba(109, 201, 164, .4); }
+.pipe-node.active { border-color: var(--line-hover); }
 .pipe-node.open { background: var(--surface-3); border-color: var(--text-dim); }
 .pipe-node.jam { border-color: var(--accent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent); }
 .pn-head { display: flex; align-items: center; gap: var(--space-2); width: 100%; }
@@ -2383,15 +2372,15 @@ dialog.viewer {
 .id-link.flow::after { border-left-color: var(--scan); }
 
 .id-node { position: relative; flex: 1; min-width: 0; display: grid; gap: 2px; padding: var(--space-3) var(--space-3); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); transition: border-color .2s var(--ease), background .2s var(--ease); }
-.id-node-top { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); color: var(--good); min-height: 14px; }
+.id-node-top { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); color: var(--text-mute); min-height: 14px; }
 .id-node-num { font-size: var(--fs-xs); letter-spacing: .04em; color: var(--text-mute); }
 .id-node b { font-weight: 500; font-size: var(--fs-xs); letter-spacing: .04em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .id-node small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-xs); color: var(--text-mute); }
-.id-node.active { border-color: rgba(109, 201, 164, .55); background: var(--surface-2); }
-.id-node.active .id-node-num { color: var(--scan); }
+.id-node.active { border-color: var(--line-hover); background: var(--surface-3); }
+.id-node.active .id-node-num { color: var(--text); }
 .id-node.active small { color: var(--text-dim); }
-.id-node.done { border-color: rgba(76, 195, 138, .3); }
-.id-node.done .id-node-num { color: var(--good); }
+.id-node.done { border-color: var(--line); }
+.id-node.done .id-node-num { color: var(--text-dim); }
 .id-node.done b { color: var(--text-dim); }
 .id-node.pending { opacity: .55; }
 .id-node-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--scan); }
@@ -2402,7 +2391,7 @@ dialog.viewer {
 .id-lanes { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: var(--space-4); align-items: start; }
 .id-lanes-empty { margin: 0; font-size: var(--fs-xs); }
 .id-lane { display: grid; gap: var(--space-3); padding: var(--space-3); background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius-lg); min-width: 0; }
-.id-lane.live { border-color: rgba(109, 201, 164, .35); }
+.id-lane.live { border-color: var(--line-hover); }
 .id-lane-head { display: flex; align-items: center; gap: var(--space-2); }
 .id-lane-name { font-size: var(--fs-xs); letter-spacing: .04em; color: var(--text-mute); }
 .id-lane-stage { text-transform: capitalize; }
@@ -2529,7 +2518,6 @@ dialog.viewer {
 .id-summary { margin: 0; }
 .id-summary.error .ss-mark { color: var(--bad); border-color: rgba(229, 87, 92, .35); }
 .id-summary.stopped .ss-mark { color: var(--warn); border-color: rgba(207, 174, 90, .35); }
-.pipeline-watch { margin-left: auto; }
 @media (max-width: 1000px) {
   .id-main { grid-template-columns: 1fr; }
   .id-lanes { grid-template-columns: 1fr; }
@@ -2547,8 +2535,10 @@ dialog.viewer {
 /* ── settings page shell: header, two columns, fixed save bar ── */
 .settings-screen { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }
 .settings-page {
+  flex: 1 0 auto;
+  align-content: start;
   width: 100%;
-  max-width: 1560px;
+  max-width: 1104px;
   margin: 0 auto;
   box-sizing: border-box;
   display: grid;
@@ -2722,8 +2712,8 @@ dialog.viewer {
   .settings-title h2 { font-size: 18px; }
 }
 /* On a window wider than the page the bar is full-bleed, but its buttons follow the page edges. */
-@media (min-width: 1561px) {
-  .settings-savebar { padding-inline: calc((100% - 1560px) / 2 + var(--space-8)); }
+@media (min-width: 1105px) {
+  .settings-savebar { padding-inline: calc((100% - 1104px) / 2 + var(--space-8)); }
 }
 
 /* ── what's new ── */
@@ -2733,6 +2723,11 @@ dialog.viewer {
 .whatsnew-entry-head { display: flex; align-items: baseline; gap: var(--space-3); }
 .whatsnew-entry-head h3 { margin: 0; font-size: var(--fs-md); font-weight: 500; color: var(--text); }
 .whatsnew-highlights { margin: var(--space-1) 0 var(--space-4); }
+.whatsnew-points { margin: var(--space-2) 0 var(--space-3); padding-left: var(--space-5); display: grid; gap: var(--space-2); }
+.whatsnew-points li { font-size: var(--fs-md); line-height: 1.5; color: var(--text); }
+.whatsnew-full { margin-top: var(--space-2); }
+.whatsnew-full > summary { cursor: pointer; width: fit-content; color: var(--text-dim); font-size: var(--fs-sm); padding: 2px 0; }
+.whatsnew-full[open] > summary { margin-bottom: var(--space-3); }
 .whatsnew-section { margin-bottom: var(--space-3); }
 .whatsnew-section:last-child { margin-bottom: 0; }
 .whatsnew-section h4 {
@@ -2773,8 +2768,11 @@ dialog.viewer {
 .policy-moments { margin: 2px 0 0; font-size: var(--fs-xs); line-height: 1.4; }
 
 /* ── first-run setup wizard ── */
-.wizard-sheet { width: min(640px, 92vw); max-height: 88vh; display: flex; flex-direction: column; gap: 0; }
-.wizard-sheet > section { overflow-y: auto; min-height: 0; padding-right: var(--space-1); }
+/* Fixed height, top-anchored: the footer never moves between steps, so Next stays under the pointer. */
+.wizard-overlay { align-items: flex-start; padding-top: 8vh; box-sizing: border-box; }
+.wizard-sheet { width: min(640px, 92vw); height: min(660px, 84vh); max-height: none; overflow: hidden; display: flex; flex-direction: column; gap: 0; }
+.wizard-sheet > section { flex: 1 1 0; overflow-y: auto; min-height: 0; padding-right: var(--space-1); }
+@media (min-width: 1920px) { .wizard-sheet { width: min(720px, 92vw); } }
 .wizard-step { margin: 0 0 var(--space-2); font-size: var(--fs-xs); }
 .wizard-dots { list-style: none; display: flex; gap: var(--space-2); margin: 0 0 var(--space-4); padding: 0; }
 .wizard-dots li { width: 28px; height: 3px; border-radius: var(--radius-sm); background: var(--line); }
@@ -2811,5 +2809,5 @@ dialog.viewer {
 .wizard-summary b { font-weight: 500; color: var(--text); }
 .wizard-summary p { margin: var(--space-1) 0 0; font-size: var(--fs-xs); line-height: 1.5; color: var(--text-dim); }
 .wizard-tag { margin-left: var(--space-2); font-size: var(--fs-xs); color: var(--accent); }
-.wizard-actions { display: flex; align-items: center; gap: var(--space-3); margin-top: var(--space-5); padding-top: var(--space-4); border-top: 1px solid var(--line-soft); }
+.wizard-actions { flex: none; display: flex; align-items: center; gap: var(--space-3); margin-top: var(--space-4); padding-top: var(--space-4); border-top: 1px solid var(--line-soft); }
 .wizard-spacer { flex: 1; }

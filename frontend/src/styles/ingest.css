@@ -145,8 +145,8 @@
 /* a scan lane */
 .ing-lane.idle { opacity: .5; }
 .ing-lane.idle .id-view { filter: grayscale(.7) brightness(.8); }
-.ing-lane.waiting { border-color: color-mix(in srgb, var(--warn) 50%, transparent); }
-.ing-lane.paused { border-style: dashed; border-color: color-mix(in srgb, var(--warn) 50%, transparent); }
+.ing-lane.waiting { border-color: var(--line-hover); }
+.ing-lane.paused { border-style: dashed; border-color: var(--line-hover); }
 .ing-lane.paused .id-view { filter: saturate(.5) brightness(.85); }
 .id-lane-stage.ing-stage.waiting, .id-lane-stage.ing-stage.paused { --dot: var(--warn); }
 .id-lane-stage.ing-stage.idle { color: var(--text-mute); }

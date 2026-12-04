@@ -109,6 +109,7 @@ export function buildEntry({ version, date, commits, overrides = {} }) {
   const day = extra.date ?? date;
   if (day) entry.date = day;
   if (extra.highlights) entry.highlights = extra.highlights.trim();
+  if (Array.isArray(extra.points) && extra.points.length) entry.points = extra.points.map((line) => String(line).trim()).filter(Boolean);
   entry.sections = SECTION_TITLES.map((title) => ({ title, items: bySection.get(title) })).filter((s) => s.items.length);
   return entry;
 }

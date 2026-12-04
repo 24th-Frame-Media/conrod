@@ -3,6 +3,13 @@
     "version": "1.0.0-beta.8",
     "date": "2026-11-19",
     "highlights": "A much smarter cull: sharpness measured on the subject itself, better pans and bursts, top-three picks, undo, a light theme and live identification.",
+    "points": [
+      "Sharper picks: Conrod now judges sharpness on the car, not the background.",
+      "Panned shots are kept, and bursts split where the action changes.",
+      "See the best three frames of every burst, and filter to them.",
+      "Undo your last keep, reject or star rating.",
+      "A light theme, and cars named live while Conrod works."
+    ],
     "sections": [
       {
         "title": "New",

@@ -102,11 +102,11 @@ function IdentificationBanner({ task, settings, title, onSkip }: { task: Task; s
 }
 
 /** The steps the album's workflow actually runs: the mode decides which exist, the data decides what is done. */
-function PipelineStepper({ steps }: { steps: PipelineStep[] }) {
+function PipelineStepper({ steps, title }: { steps: PipelineStep[]; title?: string }) {
   return (
-    <nav className="pipeline" aria-label="Processing pipeline">
+    <nav className="pipeline" aria-label="Processing pipeline" title={title}>
       {steps.map((step, i) => (
-        <span key={step.key} className={`pipeline-step${step.done ? ' done' : ''}${step.active ? ' active' : ''}`}>
+        <span key={step.key} className={`pipeline-step${step.done ? ' done' : ''}${step.active ? ' active' : ''}`} title={step.label}>
           <span className="pipeline-dot">{step.done ? <Icon name="check" size={12} /> : i + 1}</span>
           <span className="pipeline-label">{step.label}</span>
         </span>
@@ -717,7 +717,31 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
     },
   ];
 
+  const groupChoices = [
+    { id: 'bursts', label: 'Burst stacks' },
+    ...(vehicleBrowse ? [{ id: 'vehicles', label: 'By vehicle' }] : []),
+    { id: 'dupes', label: 'Duplicates' },
+    { id: 'flat', label: 'Individual photos' },
+  ];
+  const orderNow = !review.tasteHead && filters.sort === 'taste' ? 'frame' : filters.sort;
+  const orderChoices = [
+    { id: 'frame', label: 'Filename order' }, { id: 'best', label: 'Highest rated first' },
+    { id: 'worst', label: 'Lowest rated first' }, { id: 'pick', label: 'Keepers first' },
+    ...(review.tasteHead ? [{ id: 'taste', label: 'Taste (learned)' }] : []),
+  ];
+  const viewItems: MenuItem[] = [
+    { type: 'header', label: 'Group' },
+    ...groupChoices.map((o) => ({ type: 'checkbox' as const, radio: true, id: `group_${o.id}`, label: o.label, checked: groupingNow === o.id, onChange: () => rv.setGrouping(o.id as typeof grouping) })),
+    { type: 'divider' },
+    { type: 'header', label: 'Order' },
+    ...orderChoices.map((o) => ({ type: 'checkbox' as const, radio: true, id: `order_${o.id}`, label: o.label, checked: orderNow === o.id, onChange: () => patchFilters({ sort: o.id as typeof filters.sort }) })),
+  ];
+
   const manageItems: MenuItem[] = [
+    { type: 'header', label: 'Workflow' },
+    ...WORKFLOW_OPTIONS.map((option) => ({ type: 'checkbox' as const, radio: true, id: `workflow_${option.id}`, label: option.label, checked: workflow === option.id, onChange: () => pickWorkflow(option.id) })),
+    ...(rerunItems.length > 0 ? [{ type: 'divider' as const }, { type: 'header' as const, label: 'Run again' }, ...rerunItems] : []),
+    { type: 'divider' },
     {
       id: 'shoot_settings',
       label: 'Shoot settings & preset…',
@@ -815,7 +839,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
             title={`Preset: ${profileLabel(currentProfile)} (Click to change shoot preset or detection options)`}
             onClick={() => setShootSettingsOpen(true)}
           >
-            {profileLabel(currentProfile)}<Icon name="sliders" />
+            <span className="scan-type-name">{profileLabel(currentProfile)}</span><Icon name="sliders" />
           </button>
         )}
         <input id="search" type="search" aria-label="Search photos" placeholder="Search" spellCheck={false}
@@ -823,20 +847,47 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
         <select aria-label="Photo filter" value={filters.view} onChange={(e) => patchFilters({ view: e.target.value as typeof filters.view })}>
           <option value="all">All photos</option><option value="keepers">Keepers</option><option value="undecided">Undecided</option><option value="rejected">Rejected</option><option value="top3">Top 3 per burst</option><option value="review">Needs review</option>{(vehicleBrowse || filters.view === 'needsLook') && <option value="needsLook">Needs a look</option>}
         </select>
+        <MenuDropdown className="view-menu" label="View" variant="ghost" title="Group and order the photos" align="left" items={viewItems} />
         {stacked && workflow !== 'identify' && (
           <span className="reviewed-count" title="Bursts where every frame is kept or culled, over the whole album">
-            reviewed {progress.reviewed.toLocaleString()} / {progress.total.toLocaleString()} bursts
+            {progress.reviewed.toLocaleString()} of {progress.total.toLocaleString()} bursts reviewed
           </span>
         )}
-        <select aria-label="Group photos" value={groupingNow} onChange={(e) => rv.setGrouping(e.target.value as typeof grouping)}>
-          <option value="bursts">Group: Burst stacks</option>{vehicleBrowse && <option value="vehicles">Group: By vehicle</option>}<option value="dupes">Group: Duplicates</option><option value="flat">Group: Individual photos</option>
-        </select>
-        <select aria-label="Photo order" value={!review.tasteHead && filters.sort === 'taste' ? 'frame' : filters.sort} onChange={(e) => patchFilters({ sort: e.target.value as typeof filters.sort })}>
-          <option value="frame">Filename order</option><option value="best">Highest rated first</option><option value="worst">Lowest rated first</option><option value="pick">Keepers first</option>{review.tasteHead && <option value="taste">Taste (learned)</option>}
-        </select>
+        <PipelineStepper
+          steps={steps}
+          title={applyLine({ autoApply: settings.auto_apply !== false, status: currentJob?.status, pickLabel: typeof settings.pick_label === 'string' ? settings.pick_label : null })}
+        />
+        {running && (
+          <span className="pipeline-rerun-running"><span className="work-spinner" />{rerunLabel(running, { vehicles: vehicleBrowse })}…</span>
+        )}
+        {identifying && (
+          <button type="button" className="ghost small pipeline-watch" onClick={onWatchIdentify}
+            title="Open the live identification trace">
+            <Icon name="eye" size={13} /> Watch identification
+          </button>
+        )}
+        {hasRead && !identifying && (scopeEligible > 0 || identifyStale) && (
+          <div
+            className="identify-note"
+            role="status"
+            title={`This album is identified. What is on disk stays as it is unless you ask to read it again.${identifyStale ? ' The reader settings changed since it was read.' : ''}`}
+          >
+            <span className="identify-note-text">
+              {[
+                scopeEligible > 0 ? `${scopeEligible.toLocaleString()} new ${scopeEligible === 1 ? subject.one : subject.many} to read` : null,
+                identifyStale ? 'reader settings changed' : null,
+              ].filter(Boolean).join(' · ')}
+            </span>
+            {scopeEligible > 0 && (
+              <button type="button" className="ghost small" onClick={() => onIdentify(identifyScope, true)}>Identify new only</button>
+            )}
+            <button type="button" className="ghost small icon-only" aria-label="Skip" title="Skip" onClick={onSkipAlbumIdentify}><Icon name="x" size={13} /></button>
+          </div>
+        )}
         <div className="toolbar-actions">
           <MenuDropdown
             splitAction={primaryStep}
+            primary={primaryStep.label === 'Export'}
             items={actionItems}
             title="Workflow actions"
             align="right"
@@ -849,39 +900,6 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
           />
           <button className="ghost icon" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts" onClick={onHelp}><Icon name="keyboard" /></button>
         </div>
-      </div>
-      <div className="pipeline-row">
-        <label className="pipeline-workflow" title="What this album runs: culling, identification, or both">
-          <span>Workflow</span>
-          <select aria-label="Workflow" value={workflow} onChange={(e) => pickWorkflow(e.target.value)}>
-            {WORKFLOW_OPTIONS.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
-          </select>
-        </label>
-        <PipelineStepper steps={steps} />
-        {(rerunItems.length > 0 || running) && (
-          <MenuDropdown
-            className="pipeline-rerun"
-            variant="ghost"
-            align="left"
-            title="Run one step again on this album, without redoing the whole thing"
-            label={running
-              ? <span className="pipeline-rerun-running"><span className="work-spinner" />{rerunLabel(running, { vehicles: vehicleBrowse })}…</span>
-              : 'Run again'}
-            items={rerunItems}
-          />
-        )}
-        <span
-          className="apply-note"
-          title="Conrod's stars and suggested picks reach the files, and the Lightroom plug-in, without a separate command."
-        >
-          {applyLine({ autoApply: settings.auto_apply !== false, status: currentJob?.status, pickLabel: typeof settings.pick_label === 'string' ? settings.pick_label : null })}
-        </span>
-        {identifying && (
-          <button type="button" className="ghost small pipeline-watch" onClick={onWatchIdentify}
-            title="Open the live identification trace">
-            <Icon name="eye" size={13} /> Watch identification
-          </button>
-        )}
       </div>
       <ShootSettingsModal
         jobLabel={currentJob?.label ?? ''}
@@ -1053,35 +1071,6 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
         </section>
       )}
       {identifyTask && <IdentificationBanner task={identifyTask} settings={albumSettings} title={identifyBannerTitle(policy)} onSkip={onSkipIdentify} />}
-      {hasRead && !identifying && (scopeEligible > 0 || identifyStale) && (
-        <section className="identify-banner identify-again" aria-live="polite">
-          <div className="identify-copy">
-            <div className="identify-title">
-              <Icon name="check" size={16} />
-              <div>
-                <b>This album is identified</b>
-                <span>
-                  {[
-                    scopeEligible > 0 ? `${scopeEligible.toLocaleString()} new ${scopeEligible === 1 ? subject.one : subject.many} to read` : null,
-                    identifyStale ? 'the reader settings changed since it was read' : null,
-                  ].filter(Boolean).join(' · ')}
-                </span>
-              </div>
-            </div>
-            <p className="muted">
-              What is on disk stays as it is unless you ask to read it again.
-            </p>
-          </div>
-          <div className="identify-actions">
-            {scopeEligible > 0 && (
-              <button type="button" className="primary" onClick={() => onIdentify(identifyScope, true)}>
-                Identify new only
-              </button>
-            )}
-            <button type="button" className="ghost" onClick={onSkipAlbumIdentify}>Skip</button>
-          </div>
-        </section>
-      )}
       <div className="review-main">
         <Facets preset={currentProfile} overrides={{ ...userDefaults, ...albumOverrides }} facets={rv.facets} facet={filters.facet} onPick={(facet) => patchFilters({ facet })} />
         {stacked
