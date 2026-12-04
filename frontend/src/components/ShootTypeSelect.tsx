@@ -9,7 +9,8 @@ export function ShootTypeSelect({ value, onChange, id, label = 'Shoot type' }: P
   const current = KNOWN.has(value) ? value : profileParent(value);
   const group = PROFILE_GROUPS.find((g) => g.id === profileParent(current));
   const chosen = PROFILE_GROUPS.flatMap((g) => g.children).find((child) => child.id === current);
-  const hint = chosen?.hint ?? group?.hint;
+  // A chosen type never borrows its group's hint: "Meet (Bikes)" under Vehicles is not about trucks.
+  const hint = chosen ? chosen.hint : group?.hint;
   return (
     <div className="shoot-type">
       <select id={id} aria-label={label} value={current} onChange={(e) => onChange(e.target.value)}>

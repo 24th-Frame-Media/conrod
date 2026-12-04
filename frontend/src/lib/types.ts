@@ -364,7 +364,7 @@ export const PROFILE_GROUPS: readonly ProfileGroup[] = [
   {
     id: 'heavy-vehicle', title: 'Vehicles', hint: 'Trucks, buses and heavy gear', generalTitle: 'Heavy vehicles', children: [
       { id: 'motorsport-meet', title: 'Meet (Cars)', hint: 'Parked cars or bikes, owners and badges' },
-      { id: 'motorsport-bike-meet', title: 'Meet (Bikes)' },
+      { id: 'motorsport-bike-meet', title: 'Meet (Bikes)', hint: 'Parked bikes, owners and badges' },
       { id: 'auto-dealer', title: 'Dealership stock', hint: 'One car at a time, clean and sharp' },
       { id: 'rail', title: 'Trains' },
       { id: 'maritime', title: 'Boats' },
