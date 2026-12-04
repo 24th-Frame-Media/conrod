@@ -165,8 +165,7 @@ fn use_pack_with(
     let current = *lock(desired);
     // No desired pack yet: the migration default may already be this pack, and
     // a warm server must not be reloaded for a no-op.
-    let same = current == Some(pack.id)
-        || (current.is_none() && current_pack().id == pack.id);
+    let same = current == Some(pack.id) || (current.is_none() && current_pack().id == pack.id);
     if same && service.running() {
         *lock(desired) = Some(pack.id);
         return Ok(());

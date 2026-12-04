@@ -968,7 +968,8 @@ pub(crate) fn identify_stage(
     let finds_faces = lanes.names;
     // The album's resolved shoot type decides which reader reads. Resolve it
     // before the fit check, so VRAM reserves the pack the run will use.
-    let run_preset = ShootPreset::parse(&resolved_vision_settings(d, job, &settings).0.scan_profile);
+    let run_preset =
+        ShootPreset::parse(&resolved_vision_settings(d, job, &settings).0.scan_profile);
     let vision_choice = conrod_core::packs::choose(&settings, run_preset);
     // The card: whether the decision model and a local vision model can be
     // resident at once (plan §5). The fit check never blocks: a card that holds

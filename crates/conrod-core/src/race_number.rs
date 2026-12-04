@@ -147,7 +147,11 @@ pub fn typed(raw: &str) -> Option<String> {
     let token = compact(raw);
     let first = token.find(|c: char| c.is_ascii_digit())?;
     let prefix = &token[..first];
-    let rest = if prefix.len() > 1 { &token[first..] } else { &token[..] };
+    let rest = if prefix.len() > 1 {
+        &token[first..]
+    } else {
+        &token[..]
+    };
     normalise(rest, 1, 8).or_else(|| {
         let digits = digits(rest);
         // A letter *inside* the number is not a label to drop: `1A51` would
@@ -176,7 +180,11 @@ mod tests {
 
     #[test]
     fn refuses_non_numbers() {
-        assert_eq!(normalise("A", 1, 6), None, "a class label alone is not a number");
+        assert_eq!(
+            normalise("A", 1, 6),
+            None,
+            "a class label alone is not a number"
+        );
         assert_eq!(normalise("GT3", 1, 6), None);
         assert_eq!(normalise("1998", 1, 6), None, "a year is not a race number");
         assert_eq!(normalise("", 1, 6), None);

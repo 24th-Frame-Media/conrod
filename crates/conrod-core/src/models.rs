@@ -247,7 +247,8 @@ pub fn pack_installed(pack: &crate::packs::VisionPack) -> bool {
 /// selection must never use this, or a portraits album is reserved and reported
 /// as if the vehicles reader were reading it.
 pub fn builtin_vision() -> (&'static str, &'static str) {
-    let vehicles = crate::packs::pack_for_id("vehicles").expect("the vehicles pack is in the table");
+    let vehicles =
+        crate::packs::pack_for_id("vehicles").expect("the vehicles pack is in the table");
     if pack_installed(vehicles) {
         vision_pair(vehicles)
     } else {
@@ -707,9 +708,8 @@ mod tests {
         let missing = root.join("missing.gguf");
         let settings = settings_with(&[("vlm_override_model", &missing.to_string_lossy())]);
         // The environment must not rescue a present-but-broken setting.
-        let env = |name: &str| {
-            (name == "CONROD_VLM_MODEL").then(|| env_model.clone().into_os_string())
-        };
+        let env =
+            |name: &str| (name == "CONROD_VLM_MODEL").then(|| env_model.clone().into_os_string());
         let (over, warnings) = resolve_vlm_override_with(env, &settings);
         assert!(over.is_none());
         assert!(

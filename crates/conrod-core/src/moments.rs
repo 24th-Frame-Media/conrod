@@ -386,12 +386,8 @@ mod tests {
             ask: "Custom?",
             weight: 0.1,
         }];
-        let l = lift(
-            &verdict(&[("golden_hour", 0.95)], Some(1.0)),
-            &custom,
-            0.85,
-        )
-        .expect("the vocabulary entry lifts");
+        let l = lift(&verdict(&[("golden_hour", 0.95)], Some(1.0)), &custom, 0.85)
+            .expect("the vocabulary entry lifts");
         assert_eq!(l.label, "Custom light");
         assert!((l.amount - 0.1).abs() < 1e-9);
     }

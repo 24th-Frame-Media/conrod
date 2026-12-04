@@ -24,7 +24,11 @@ type Cand = (usize, f32, [f64; 4]);
 fn main() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let db_path = args.first().ok_or("db")?;
-    let job: i64 = args.get(1).ok_or("job")?.parse().map_err(|e| format!("{e}"))?;
+    let job: i64 = args
+        .get(1)
+        .ok_or("job")?
+        .parse()
+        .map_err(|e| format!("{e}"))?;
     let mode = args.get(2).ok_or("mode")?.as_str();
     let db = Connection::open_with_flags(
         format!("file:{db_path}?mode=ro"),
@@ -63,7 +67,11 @@ fn main() -> Result<(), String> {
             }
         }
         "sample" => {
-            let n: usize = args.get(3).ok_or("n")?.parse().map_err(|e| format!("{e}"))?;
+            let n: usize = args
+                .get(3)
+                .ok_or("n")?
+                .parse()
+                .map_err(|e| format!("{e}"))?;
             let out = args.get(4).ok_or("outdir")?;
             let big: usize = args
                 .get(5)
@@ -166,7 +174,10 @@ fn frame_detail(
     let img = load(path)?;
     let (iid, dbw, dbh, stored) = stored_for(db, path)?;
     println!("\n=== {path}");
-    println!("image {}x{} (db {}x{}) image_id {iid}", img.width, img.height, dbw, dbh);
+    println!(
+        "image {}x{} (db {}x{}) image_id {iid}",
+        img.width, img.height, dbw, dbh
+    );
     for s in &stored {
         println!(
             "  STORED det {} {} conf {:.3} bystander {:?} {}",
@@ -182,25 +193,52 @@ fn frame_detail(
         let cands = detector.candidates(&img, &options.classes, 0.25, imgsz)?;
         println!("pre-NMS candidates >0.25: {}", cands.len());
         for c in cands.iter().take(12) {
-            println!("  cand {} {:.3} {}", detect::class_name(c.0), c.1, fmt(&c.2));
+            println!(
+                "  cand {} {:.3} {}",
+                detect::class_name(c.0),
+                c.1,
+                fmt(&c.2)
+            );
         }
         let strong: Vec<&Cand> = cands.iter().filter(|c| c.1 >= 0.5).collect();
         if !strong.is_empty() {
             let x1 = strong.iter().map(|c| c.2[0]).fold(f64::MAX, f64::min);
             let x2 = strong.iter().map(|c| c.2[2]).fold(0.0, f64::max);
-            println!("  extent of >=0.5 candidates: x {x1:.0}..{x2:.0} ({} cands)", strong.len());
+            println!(
+                "  extent of >=0.5 candidates: x {x1:.0}..{x2:.0} ({} cands)",
+                strong.len()
+            );
         }
-        let above: Vec<Cand> = cands.iter().copied().filter(|c| c.1 > options.conf).collect();
+        let above: Vec<Cand> = cands
+            .iter()
+            .copied()
+            .filter(|c| c.1 > options.conf)
+            .collect();
         for c in nms(&above, f64::from(options.iou)).iter().take(6) {
-            println!("  nms  {} {:.3} {}", detect::class_name(c.0), c.1, fmt(&c.2));
+            println!(
+                "  nms  {} {:.3} {}",
+                detect::class_name(c.0),
+                c.1,
+                fmt(&c.2)
+            );
         }
         let ruled = detector.detect_letterboxed(detect::letterbox_at(&img, imgsz), options)?;
         for d in &ruled {
-            println!("  rule {} {:.3} {}", detect::class_name(d.class_id), d.conf, fmt(&d.bbox));
+            println!(
+                "  rule {} {:.3} {}",
+                detect::class_name(d.class_id),
+                d.conf,
+                fmt(&d.bbox)
+            );
         }
         if imgsz == detect::IMGSZ {
             for c in detector.raw(&img, options)?.iter().take(6) {
-                println!("  raw()  {} {:.3} {}", detect::class_name(c.0), c.1, fmt(&c.2));
+                println!(
+                    "  raw()  {} {:.3} {}",
+                    detect::class_name(c.0),
+                    c.1,
+                    fmt(&c.2)
+                );
             }
         }
     }
@@ -230,7 +268,12 @@ fn sample(
         .map_err(|e| e.to_string())?;
     let rows: Vec<(String, i64, [f64; 4], f64)> = st
         .query_map([job], |r| {
-            Ok((r.get(0)?, r.get(1)?, [r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?], r.get(6)?))
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                [r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?],
+                r.get(6)?,
+            ))
         })
         .map_err(|e| e.to_string())?
         .collect::<Result<_, _>>()
@@ -278,10 +321,14 @@ fn sample(
                 })
             });
         let ext = |b: &Option<[f64; 4]>| -> (f64, f64) {
-            b.map_or((f64::NAN, f64::NAN), |b| ((sb[0] - b[0]) / sw, (b[2] - sb[2]) / sw))
+            b.map_or((f64::NAN, f64::NAN), |b| {
+                ((sb[0] - b[0]) / sw, (b[2] - sb[2]) / sw)
+            })
         };
         let (el, er) = ext(&bbig);
-        let (xl, xr) = env.map_or((f64::NAN, f64::NAN), |e| ((sb[0] - e[0]) / sw, (e[1] - sb[2]) / sw));
+        let (xl, xr) = env.map_or((f64::NAN, f64::NAN), |e| {
+            ((sb[0] - e[0]) / sw, (e[1] - sb[2]) / sw)
+        });
         println!(
             "{},{id},{},{},{:.3},{:.0},{:.0},{},{},{:.2},{},{},{:.2},{},{},{:.3},{:.3},{:.3},{:.3},{:.0},{},{},{:.3},{:.3}",
             Path::new(path).file_name().unwrap().to_string_lossy(),
@@ -308,18 +355,19 @@ fn sample(
             nl,
             nr
         );
-        let worst = [el, er, xl, xr].into_iter().filter(|v| v.is_finite()).fold(0.0, f64::max);
-        results.push((
-            worst,
-            path.clone(),
-            *sb,
-            bnew,
-            bbig,
-        ));
+        let worst = [el, er, xl, xr]
+            .into_iter()
+            .filter(|v| v.is_finite())
+            .fold(0.0, f64::max);
+        results.push((worst, path.clone(), *sb, bnew, bbig));
     }
     results.sort_by(|a, b| b.0.total_cmp(&a.0));
     for (worst, path, sb, bbig, env) in results.into_iter().take(12) {
-        let name = Path::new(&path).file_stem().unwrap().to_string_lossy().into_owned();
+        let name = Path::new(&path)
+            .file_stem()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
         let img = load(&path)?;
         let file = format!("{out}/{name}_ext{:.0}.jpg", worst * 100.0);
         overlay(&img, &sb, bbig.as_ref(), env.as_ref(), &file)?;
@@ -369,8 +417,13 @@ fn overlay(
     let file = std::fs::File::create(file).map_err(|e| e.to_string())?;
     let mut enc =
         image::codecs::jpeg::JpegEncoder::new_with_quality(std::io::BufWriter::new(file), 82);
-    enc.encode(&small.data, w as u32, h as u32, image::ExtendedColorType::Rgb8)
-        .map_err(|e| e.to_string())
+    enc.encode(
+        &small.data,
+        w as u32,
+        h as u32,
+        image::ExtendedColorType::Rgb8,
+    )
+    .map_err(|e| e.to_string())
 }
 /// Old (960 only, as stored) against new (big-box second look) for named
 /// frames: every kept box of both, the main stored box, per-pass timing, and
@@ -396,7 +449,9 @@ fn compare(
         let img = load(&path)?;
         let (_, _, _, stored) = stored_for(db, &path)?;
         // Time each twice (first run warms the session) and keep the second.
-        let time = |detector: &mut Detector, refine: bool| -> Result<(Vec<detect::Detection>, f64), String> {
+        let time = |detector: &mut Detector,
+                    refine: bool|
+         -> Result<(Vec<detect::Detection>, f64), String> {
             detector.refine_big_boxes = refine;
             let mut last = (Vec::new(), 0.0);
             for _ in 0..2 {
@@ -410,11 +465,22 @@ fn compare(
         let (new, new_ms) = time(detector, true)?;
         detector.refine_big_boxes = true;
         let vehicles = |d: &[detect::Detection]| -> Vec<detect::Detection> {
-            d.iter().filter(|x| detect::VEHICLES.contains(&x.class_id)).cloned().collect()
+            d.iter()
+                .filter(|x| detect::VEHICLES.contains(&x.class_id))
+                .cloned()
+                .collect()
         };
         let (old_v, new_v) = (vehicles(&old), vehicles(&new));
-        println!("# {name} {}x{} stored: {}", img.width, img.height,
-            stored.iter().map(|s| format!("det{} bys{:?} {}", s.id, s.bystander, fmt(&s.bbox))).collect::<Vec<_>>().join(" | "));
+        println!(
+            "# {name} {}x{} stored: {}",
+            img.width,
+            img.height,
+            stored
+                .iter()
+                .map(|s| format!("det{} bys{:?} {}", s.id, s.bystander, fmt(&s.bbox)))
+                .collect::<Vec<_>>()
+                .join(" | ")
+        );
         for (k, o) in old_v.iter().enumerate() {
             // the new box that stands where this old one stood
             let n = new_v
@@ -427,15 +493,41 @@ fn compare(
                     let nw = n.bbox[2] - n.bbox[0];
                     println!(
                         "{name}#{k},{:.0},{:.0},{:.0},{:.0},{:.0},{:.0},{:.0},{:.1},{:.0},{:.0},{}",
-                        o.bbox[0], o.bbox[2], n.bbox[0], n.bbox[2], ow, nw, nw - ow, 100.0 * (nw - ow) / ow,
-                        old_ms, new_ms, (nw - ow).abs() > 1.0 || (n.bbox[1] - o.bbox[1]).abs() > 1.0
+                        o.bbox[0],
+                        o.bbox[2],
+                        n.bbox[0],
+                        n.bbox[2],
+                        ow,
+                        nw,
+                        nw - ow,
+                        100.0 * (nw - ow) / ow,
+                        old_ms,
+                        new_ms,
+                        (nw - ow).abs() > 1.0 || (n.bbox[1] - o.bbox[1]).abs() > 1.0
                     );
-                    if k == 0 || stored.iter().any(|s| iou(&s.bbox, &o.bbox) > 0.9 && s.bystander.unwrap_or(0) == 0) {
-                        let stem = Path::new(&path).file_stem().unwrap().to_string_lossy().into_owned();
-                        overlay(&img, &o.bbox, Some(&n.bbox), None, &format!("{out}/{stem}_k{k}.jpg"))?;
+                    if k == 0
+                        || stored
+                            .iter()
+                            .any(|s| iou(&s.bbox, &o.bbox) > 0.9 && s.bystander.unwrap_or(0) == 0)
+                    {
+                        let stem = Path::new(&path)
+                            .file_stem()
+                            .unwrap()
+                            .to_string_lossy()
+                            .into_owned();
+                        overlay(
+                            &img,
+                            &o.bbox,
+                            Some(&n.bbox),
+                            None,
+                            &format!("{out}/{stem}_k{k}.jpg"),
+                        )?;
                     }
                 }
-                None => println!("{name}#{k},{:.0},{:.0},LOST,,{:.0},,,,{:.0},{:.0},", o.bbox[0], o.bbox[2], ow, old_ms, new_ms),
+                None => println!(
+                    "{name}#{k},{:.0},{:.0},LOST,,{:.0},,,,{:.0},{:.0},",
+                    o.bbox[0], o.bbox[2], ow, old_ms, new_ms
+                ),
             }
         }
         for n in &new_v {

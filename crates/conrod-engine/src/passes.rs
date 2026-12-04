@@ -4119,15 +4119,23 @@ mod tests {
         lib.sql("UPDATE images SET burst_key=1", params![]);
         lib.run("pick_keepers", json!({"jobId": lib.job})).unwrap();
         assert_eq!(picks(&lib), vec![late]);
-        let (number, read_at, group): (Option<String>, Option<f64>, Option<i64>) = lock(&lib.d().reader)
-            .query_row(
-                "SELECT number, read_at, group_key FROM detections WHERE id=?",
-                [late],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .unwrap();
-        assert_eq!(number.as_deref(), Some("27"), "the car's number follows the keeper");
-        assert!(read_at.is_some(), "and the burst is not a new car to Identify");
+        let (number, read_at, group): (Option<String>, Option<f64>, Option<i64>) =
+            lock(&lib.d().reader)
+                .query_row(
+                    "SELECT number, read_at, group_key FROM detections WHERE id=?",
+                    [late],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .unwrap();
+        assert_eq!(
+            number.as_deref(),
+            Some("27"),
+            "the car's number follows the keeper"
+        );
+        assert!(
+            read_at.is_some(),
+            "and the burst is not a new car to Identify"
+        );
         assert_eq!(group, Some(7));
     }
 
@@ -4151,7 +4159,10 @@ mod tests {
                 r.get(0)
             })
             .unwrap();
-        assert!(read_at.is_none(), "two read cars: the moved keeper stays unread");
+        assert!(
+            read_at.is_none(),
+            "two read cars: the moved keeper stays unread"
+        );
     }
 
     #[test]

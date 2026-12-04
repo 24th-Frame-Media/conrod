@@ -68,7 +68,10 @@ mod tests {
     fn a_forced_choice_must_still_fit() {
         assert_eq!(choose(12 * GIB, Some(Quant::Int4)), Some(Quant::Int4));
         assert_eq!(choose(5 * GIB, Some(Quant::Int8)), None);
-        assert_eq!(choose(12 * GIB, Some(Quant::Student2b)), Some(Quant::Student2b));
+        assert_eq!(
+            choose(12 * GIB, Some(Quant::Student2b)),
+            Some(Quant::Student2b)
+        );
         assert_eq!(choose(4 * GIB, Some(Quant::Student2b)), None);
     }
 }

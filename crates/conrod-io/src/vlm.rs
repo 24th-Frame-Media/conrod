@@ -2423,8 +2423,7 @@ impl SubjectKind {
 }
 
 /// The heading the v4 spotter pack trains the entry list with.
-const CANDIDATE_HEADING: &str =
-    "Known entries at this event (pick only if visually confirmed): ";
+const CANDIDATE_HEADING: &str = "Known entries at this event (pick only if visually confirmed): ";
 
 fn candidate_line(hints: &VlmHints) -> String {
     if hints.candidates.is_empty() {
@@ -2549,8 +2548,7 @@ fn fit_hints(settings: &Settings, base_tokens: usize, hints: &VlmHints) -> Fitte
         }
     }
     if !fitted.candidates.is_empty() {
-        let overhead = (CANDIDATE_HEADING.len() + 1)
-            .div_ceil(CHARS_PER_TOKEN);
+        let overhead = (CANDIDATE_HEADING.len() + 1).div_ceil(CHARS_PER_TOKEN);
         let mut chars = left.saturating_sub(overhead) * CHARS_PER_TOKEN;
         let total = fitted.candidates.len();
         let mut kept = Vec::new();
@@ -4281,7 +4279,14 @@ mod tests {
             "confidence": 0.8,
             "description": "White and blue Transit Systems bus with its marker lights lit at dusk.",
         });
-        let d = map_vehicle_as(&reply, &settings, true, true, false, SubjectKind::HeavyVehicle);
+        let d = map_vehicle_as(
+            &reply,
+            &settings,
+            true,
+            true,
+            false,
+            SubjectKind::HeavyVehicle,
+        );
         assert_eq!(d.race_number.as_deref(), Some("421"));
         assert_eq!(d.plate.as_deref(), Some("XQ99AB"));
         assert_eq!(d.body_type.as_deref(), Some("transit_bus"));
@@ -4308,12 +4313,25 @@ mod tests {
             d.action,
             vec!["exhaust_stack", "night_marker_lights", "working_machinery"]
         );
-        assert!(!d.is_competition, "the heavy prompt never claims a competition");
+        assert!(
+            !d.is_competition,
+            "the heavy prompt never claims a competition"
+        );
         // The answer's own panel is checked against the heavy set too.
         let wrong = json!({"number": "5", "number_location": "door", "confidence": 0.9});
-        let d = map_vehicle_as(&wrong, &settings, true, false, false, SubjectKind::HeavyVehicle);
+        let d = map_vehicle_as(
+            &wrong,
+            &settings,
+            true,
+            false,
+            false,
+            SubjectKind::HeavyVehicle,
+        );
         assert_eq!(d.numbers[0].location, "other");
-        assert_eq!(d.number_confidence, 0.9, "only a car's nose board is a weak spot");
+        assert_eq!(
+            d.number_confidence, 0.9,
+            "only a car's nose board is a weak spot"
+        );
     }
 
     #[test]
@@ -4419,7 +4437,10 @@ mod tests {
         }
         // The same reply may carry several; order is kept and duplicates dropped.
         let all = json!({"action": VEHICLE_ACTION_TAGS.to_vec()});
-        assert_eq!(action_list(all.get("action")).len(), VEHICLE_ACTION_TAGS.len());
+        assert_eq!(
+            action_list(all.get("action")).len(),
+            VEHICLE_ACTION_TAGS.len()
+        );
         assert!(action_list(Some(&json!(["not_a_tag"]))).is_empty());
     }
 
@@ -4428,7 +4449,10 @@ mod tests {
         prompt
             .lines()
             .filter_map(|line| line.strip_prefix("- "))
-            .filter_map(|line| line.split_once(':').map(|(field, _)| field.trim().to_string()))
+            .filter_map(|line| {
+                line.split_once(':')
+                    .map(|(field, _)| field.trim().to_string())
+            })
             .collect()
     }
 

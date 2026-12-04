@@ -148,8 +148,7 @@ impl TasteModel {
         let open = |gpu: bool| -> Result<Session, String> {
             let builder = Session::builder().map_err(|e| e.to_string())?;
             let builder = if gpu {
-                builder
-                    .with_execution_providers([crate::detect::gpu_ep()?])
+                builder.with_execution_providers([crate::detect::gpu_ep()?])
             } else {
                 builder
                     .with_intra_threads(threads)

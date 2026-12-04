@@ -44,22 +44,34 @@ fn main() -> Result<(), String> {
         let mut last: Option<(String, conrod_vision::imageops::Gray)> = None;
         for (path, w, h, det, b, rating) in rows {
             if last.as_ref().map(|(p, _)| p != &path).unwrap_or(true) {
-                let Ok(frame) = conrod_io::raw::read(Path::new(&path)) else { continue };
-                let Ok(image) = Rgb::decode_jpeg(&frame.preview, 1) else { continue };
+                let Ok(frame) = conrod_io::raw::read(Path::new(&path)) else {
+                    continue;
+                };
+                let Ok(image) = Rgb::decode_jpeg(&frame.preview, 1) else {
+                    continue;
+                };
                 last = Some((path.clone(), image.orient(frame.orientation).to_gray()));
             }
             let grey = &last.as_ref().unwrap().1;
-            let (sx, sy) = (grey.width as f64 / w.max(1.0), grey.height as f64 / h.max(1.0));
+            let (sx, sy) = (
+                grey.width as f64 / w.max(1.0),
+                grey.height as f64 / h.max(1.0),
+            );
             let bbox = [b[0] * sx, b[1] * sy, b[2] * sx, b[3] * sy];
             let blur = conrod_engine::subject_blur(grey, bbox, grey.width.max(grey.height));
             let cap = blur.contrast >= conrod_vision::edgeblur::MIN_CONTRAST
                 && blur.contrast < conrod_engine::SMEARED_CONTRAST;
             seen += 1;
             capped += cap as usize;
-            *hist.entry((blur.contrast / 4.0).floor() as i64 * 4).or_default() += 1;
+            *hist
+                .entry((blur.contrast / 4.0).floor() as i64 * 4)
+                .or_default() += 1;
             println!(
                 "{job},{},{det},{rating:.3},{:.1},{:.2},{}",
-                Path::new(&path).file_name().and_then(|n| n.to_str()).unwrap_or(&path),
+                Path::new(&path)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or(&path),
                 blur.contrast,
                 blur.worst,
                 cap as u8

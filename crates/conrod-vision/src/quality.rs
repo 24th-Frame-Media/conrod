@@ -28,8 +28,7 @@ impl QualityModel {
         let open = |gpu: bool| -> Result<Session, String> {
             let builder = Session::builder().map_err(|e| e.to_string())?;
             let builder = if gpu {
-                builder
-                    .with_execution_providers([crate::detect::gpu_ep()?])
+                builder.with_execution_providers([crate::detect::gpu_ep()?])
             } else {
                 builder
                     .with_intra_threads(1)
@@ -44,7 +43,11 @@ impl QualityModel {
         match open(gpu) {
             Ok(session) => Ok(QualityModel {
                 session,
-                device: if gpu { crate::detect::GPU_EP_NAME } else { "CPU" },
+                device: if gpu {
+                    crate::detect::GPU_EP_NAME
+                } else {
+                    "CPU"
+                },
             }),
             Err(_) if gpu => Ok(QualityModel {
                 session: open(false)?,

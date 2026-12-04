@@ -389,7 +389,10 @@ fn every_prompt_named_by_a_published_pack_is_compiled_in() {
     ]
     .into_iter()
     .collect();
-    for pack in conrod_core::packs::PACKS.iter().filter(|pack| pack.published) {
+    for pack in conrod_core::packs::PACKS
+        .iter()
+        .filter(|pack| pack.published)
+    {
         for name in pack.prompts {
             assert!(
                 known.contains_key(name),

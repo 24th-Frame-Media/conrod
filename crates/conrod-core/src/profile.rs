@@ -485,7 +485,9 @@ impl ShootPreset {
     /// unknown vehicle keeps `self`. Every other preset is its own answer.
     pub fn resolve(self, vehicle: VehicleKind) -> ShootPreset {
         match (self, vehicle) {
-            (ShootPreset::MotorsportMeet, VehicleKind::Motorcycle) => ShootPreset::MotorsportBikeMeet,
+            (ShootPreset::MotorsportMeet, VehicleKind::Motorcycle) => {
+                ShootPreset::MotorsportBikeMeet
+            }
             (ShootPreset::MotorsportBikeMeet, VehicleKind::Car) => ShootPreset::MotorsportMeet,
             _ => self,
         }
@@ -852,20 +854,24 @@ impl ShootPreset {
                 .vlm(none.with_plates().with_make_model().with_sponsors()),
             // Drift and drag are circuit-style comps: the car decides, numbers
             // and livery identify it, the crowd is part of the picture.
-            ShootPreset::MotorsportDrift | ShootPreset::MotorsportDrag => PresetPolicy::new(Motorsport)
-                .vehicles()
-                .no_faces()
-                .pan()
-                .blur("critical")
-                .vlm(none.with_numbers().with_plates().with_make_model()),
+            ShootPreset::MotorsportDrift | ShootPreset::MotorsportDrag => {
+                PresetPolicy::new(Motorsport)
+                    .vehicles()
+                    .no_faces()
+                    .pan()
+                    .blur("critical")
+                    .vlm(none.with_numbers().with_plates().with_make_model())
+            }
             // Bike racing and motocross: the bike decides, the rider sits behind
             // a helmet, numbers and livery identify the entry.
-            ShootPreset::MotorsportBikeRoad | ShootPreset::MotorsportBikeDirt => PresetPolicy::new(Motorsport)
-                .vehicles()
-                .no_faces()
-                .pan()
-                .blur("critical")
-                .vlm(VlmTargets::RACE),
+            ShootPreset::MotorsportBikeRoad | ShootPreset::MotorsportBikeDirt => {
+                PresetPolicy::new(Motorsport)
+                    .vehicles()
+                    .no_faces()
+                    .pan()
+                    .blur("critical")
+                    .vlm(VlmTargets::RACE)
+            }
             // Bike stunts: a stunt paddock, so a lenient blur like burnouts.
             ShootPreset::MotorsportBikeStunt => PresetPolicy::new(Motorsport)
                 .vehicles()
@@ -889,11 +895,12 @@ impl ShootPreset {
                 // The heavy prompt asks for a fleet/route number as well as the
                 // plate, so the reader is on: the number is stored when the model
                 // finds one.
-                .vlm(none
-                    .with_numbers()
-                    .with_plates()
-                    .with_make_model()
-                    .with_sponsors()),
+                .vlm(
+                    none.with_numbers()
+                        .with_plates()
+                        .with_make_model()
+                        .with_sponsors(),
+                ),
             // Trains and boats are scenes and subjects, not panning races.
             ShootPreset::Rail => PresetPolicy::new(Mix)
                 .vehicles()
@@ -2031,16 +2038,13 @@ mod tests {
         assert_eq!(a["detects"][0]["label"], "Aircraft");
         assert_eq!(a["reads"][1]["label"], "Registrations");
         assert_eq!(a["detects"][1]["default"], true, "the cockpit is crewed");
-        assert_eq!(a["detects"][2]["default"], false, "an aircraft is not a portrait");
+        assert_eq!(
+            a["detects"][2]["default"], false,
+            "an aircraft is not a portrait"
+        );
         // Trains and boats name their own vehicle lane.
-        assert_eq!(
-            lanes(Rail).summary()["detects"][0]["label"],
-            "Trains"
-        );
-        assert_eq!(
-            lanes(Maritime).summary()["detects"][0]["label"],
-            "Boats"
-        );
+        assert_eq!(lanes(Rail).summary()["detects"][0]["label"], "Trains");
+        assert_eq!(lanes(Maritime).summary()["detects"][0]["label"], "Boats");
     }
 
     /// The frontend's copy of every preset's default summary (browser mock,

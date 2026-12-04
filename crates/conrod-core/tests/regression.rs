@@ -1317,8 +1317,8 @@ fn settings_match_snapshot() {
         ] {
             m.remove(key);
         }
-                                   // Rust-only: the shipped detector is YOLO26m; the Python app's
-                                   // snapshot still names yolo11s.
+        // Rust-only: the shipped detector is YOLO26m; the Python app's
+        // snapshot still names yolo11s.
         m.remove("detect_model");
         v
     };

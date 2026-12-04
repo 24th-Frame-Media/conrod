@@ -44,7 +44,11 @@ fn main() {
     let schema = vlm::schema_for(true, shape);
     println!("vram used before: {} MiB", used_mib());
     for (n, path) in args[1..].iter().enumerate() {
-        let b64 = Command::new("base64").args(["-w0", path]).output().unwrap().stdout;
+        let b64 = Command::new("base64")
+            .args(["-w0", path])
+            .output()
+            .unwrap()
+            .stdout;
         let image = String::from_utf8(b64).unwrap();
         let t = Instant::now();
         let reply = client.call(&io_settings, prompt, &[image], &schema, 600);

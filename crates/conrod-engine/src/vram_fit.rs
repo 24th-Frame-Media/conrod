@@ -366,7 +366,10 @@ mod tests {
     fn only_one_local_model_is_never_a_fit_both_failure() {
         let fits = fit(0, 0, VISION_BYTES);
         assert!(fits.fits_both, "nothing competes with vision");
-        assert!(!fits.vision_fits, "but with no usable card the reader still needs more memory");
+        assert!(
+            !fits.vision_fits,
+            "but with no usable card the reader still needs more memory"
+        );
         assert_eq!(fits.mode, Mode::Concurrent);
         assert!(!fits.both_local());
         let cloud_only = fit(4 * GIB, DECIDER_INT8_BYTES, 0);
@@ -419,7 +422,10 @@ mod tests {
     fn no_card_fails_both_per_model_fits_when_the_models_are_wanted() {
         let fits = fit(0, DECIDER_2B_BYTES, SPOTTER_BYTES);
         assert!(!fits.vision_fits, "a wanted reader needs a usable card");
-        assert!(!fits.decision_fits, "a wanted decision model needs a usable card");
+        assert!(
+            !fits.decision_fits,
+            "a wanted decision model needs a usable card"
+        );
         assert!(!fits.fits_both);
         assert_eq!(fits.mode, Mode::Serial);
     }

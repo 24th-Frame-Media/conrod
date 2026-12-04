@@ -1361,8 +1361,8 @@ mod tests {
             Some(ShootPreset::MotorsportMeet)
         );
         for (group, _) in TYPE_CHOICES {
-            let preset = suggested_preset(group)
-                .unwrap_or_else(|| panic!("{group} maps to no preset"));
+            let preset =
+                suggested_preset(group).unwrap_or_else(|| panic!("{group} maps to no preset"));
             assert_eq!(
                 ShootPreset::from_name(preset.name()),
                 Some(preset),
@@ -1429,8 +1429,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(got, Some(("motorsport".into(), 0.9)));
-        let suggested: String =
-            lib.one("SELECT shoot_type_suggested FROM jobs WHERE id=?", [lib.job]);
+        let suggested: String = lib.one(
+            "SELECT shoot_type_suggested FROM jobs WHERE id=?",
+            [lib.job],
+        );
         assert_eq!(
             suggested, "motorsport",
             "the job stores the preset the album would open with, not the group"
@@ -1489,8 +1491,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(got, None, "a name the album never offered is refused");
-        let suggested: Option<String> =
-            lib.one("SELECT shoot_type_suggested FROM jobs WHERE id=?", [lib.job]);
+        let suggested: Option<String> = lib.one(
+            "SELECT shoot_type_suggested FROM jobs WHERE id=?",
+            [lib.job],
+        );
         assert_eq!(suggested, None, "nothing is stored on a refusal");
     }
 

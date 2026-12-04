@@ -261,14 +261,16 @@ pub fn vision_row() -> Value {
             .find(|a| a.id() == *id)
             .is_some_and(|a| a.pinned())
     });
-    let (missing_bytes, total_bytes) = [weights, mmproj].iter().fold(
-        (0u64, 0u64),
-        |(missing, total), id| match manifest.iter().find(|a| a.id() == *id) {
-            Some(a) if !present(a) => (missing + a.size, total + a.size),
-            Some(a) => (missing, total + a.size),
-            None => (missing, total),
-        },
-    );
+    let (missing_bytes, total_bytes) =
+        [weights, mmproj]
+            .iter()
+            .fold((0u64, 0u64), |(missing, total), id| {
+                match manifest.iter().find(|a| a.id() == *id) {
+                    Some(a) if !present(a) => (missing + a.size, total + a.size),
+                    Some(a) => (missing, total + a.size),
+                    None => (missing, total),
+                }
+            });
     let detail = if downloaded {
         if crate::builtin_vlm::service().running() {
             "Running on this PC (built-in).".to_string()
@@ -308,17 +310,22 @@ pub fn pack_row(pack: &VisionPack) -> Value {
     let have_weights = models::find(weights).is_some();
     let have_mmproj = models::find(mmproj).is_some();
     let downloaded = have_weights && have_mmproj;
-    let available = [weights, mmproj]
-        .iter()
-        .all(|id| manifest.iter().find(|a| a.id() == *id).is_some_and(|a| a.pinned()));
-    let (missing_bytes, total_bytes) = [weights, mmproj].iter().fold(
-        (0u64, 0u64),
-        |(missing, total), id| match manifest.iter().find(|a| a.id() == *id) {
-            Some(a) if !present(a) => (missing + a.size, total + a.size),
-            Some(a) => (missing, total + a.size),
-            None => (missing, total),
-        },
-    );
+    let available = [weights, mmproj].iter().all(|id| {
+        manifest
+            .iter()
+            .find(|a| a.id() == *id)
+            .is_some_and(|a| a.pinned())
+    });
+    let (missing_bytes, total_bytes) =
+        [weights, mmproj]
+            .iter()
+            .fold((0u64, 0u64), |(missing, total), id| {
+                match manifest.iter().find(|a| a.id() == *id) {
+                    Some(a) if !present(a) => (missing + a.size, total + a.size),
+                    Some(a) => (missing, total + a.size),
+                    None => (missing, total),
+                }
+            });
     let detail = if !pack.published {
         "Not trained yet.".to_string()
     } else if downloaded {
@@ -505,7 +512,11 @@ pub fn queue() -> Vec<String> {
     lock(queue_cell())
         .waiting
         .iter()
-        .filter_map(|job| job.row.clone().or_else(|| job.ids.first().map(|id| row_id_for(id))))
+        .filter_map(|job| {
+            job.row
+                .clone()
+                .or_else(|| job.ids.first().map(|id| row_id_for(id)))
+        })
         .collect()
 }
 
@@ -513,9 +524,7 @@ pub fn queue() -> Vec<String> {
 pub fn dequeue(row: &str) -> bool {
     let mut queue = lock(queue_cell());
     let before = queue.waiting.len();
-    queue
-        .waiting
-        .retain(|job| job.row.as_deref() != Some(row));
+    queue.waiting.retain(|job| job.row.as_deref() != Some(row));
     queue.waiting.len() != before
 }
 
@@ -976,11 +985,7 @@ mod tests {
         assert!(list.iter().all(|row| row["pack"] != "stock"));
         std::fs::write(home.dir.join("models").join(models::SPOTTER), b"x").unwrap();
         assert_eq!(pack_rows()[0]["downloaded"], false, "both files are needed");
-        std::fs::write(
-            home.dir.join("models").join(models::SPOTTER_MMPROJ),
-            b"x",
-        )
-        .unwrap();
+        std::fs::write(home.dir.join("models").join(models::SPOTTER_MMPROJ), b"x").unwrap();
         assert_eq!(pack_rows()[0]["downloaded"], true);
         assert_eq!(pack_rows()[0]["detail"], "On this PC.");
         // Progress is keyed by the pack, and the stock pair keeps the old row.
@@ -1005,7 +1010,10 @@ mod tests {
             .contains("Not downloaded yet"));
         // A Download fetches exactly the pair the server would load, with the
         // bytes still missing (the stock pair, since no spotter is on disk).
-        assert_eq!(row["assets"], json!([models::VISION, models::VISION_MMPROJ]));
+        assert_eq!(
+            row["assets"],
+            json!([models::VISION, models::VISION_MMPROJ])
+        );
         assert_eq!(row["file"], models::VISION);
         assert!(row["bytes"].as_u64().unwrap() > 1_000_000);
         // Only one of the two files is NOT downloaded.
@@ -1052,7 +1060,10 @@ mod tests {
             1
         );
         assert_eq!(
-            again.iter().filter(|id| id.as_str() == models::SPOTTER).count(),
+            again
+                .iter()
+                .filter(|id| id.as_str() == models::SPOTTER)
+                .count(),
             1,
             "an id named twice is only installed once"
         );

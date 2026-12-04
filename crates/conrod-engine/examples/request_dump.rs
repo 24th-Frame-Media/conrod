@@ -21,11 +21,7 @@ fn main() {
         if vocab.is_empty() {
             continue;
         }
-        let request = decision::moment_request(
-            preset.prompt_context(),
-            vocab,
-            vec![image.clone()],
-        );
+        let request = decision::moment_request(preset.prompt_context(), vocab, vec![image.clone()]);
         lines.push(
             serde_json::json!({
                 "preset": preset.name(),

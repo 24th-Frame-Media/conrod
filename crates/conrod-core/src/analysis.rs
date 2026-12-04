@@ -282,13 +282,18 @@ pub fn choose_race_number(
         let best_seen = pool
             .iter()
             .map(|(number, _)| {
-                seen.get(&crate::race_number::key(number)).copied().unwrap_or(0)
+                seen.get(&crate::race_number::key(number))
+                    .copied()
+                    .unwrap_or(0)
             })
             .max()
             .unwrap_or(0);
         if best_seen > 0 {
             pool.retain(|(number, _)| {
-                seen.get(&crate::race_number::key(number)).copied().unwrap_or(0) == best_seen
+                seen.get(&crate::race_number::key(number))
+                    .copied()
+                    .unwrap_or(0)
+                    == best_seen
             });
         }
     }

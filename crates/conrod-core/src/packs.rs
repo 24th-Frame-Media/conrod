@@ -103,7 +103,8 @@ const SPORT_PRESETS: &[ShootPreset] = &[
     ShootPreset::SportEquestrian,
 ];
 
-const WILDLIFE_PRESETS: &[ShootPreset] = &[ShootPreset::WildlifeBirds, ShootPreset::WildlifeMammals];
+const WILDLIFE_PRESETS: &[ShootPreset] =
+    &[ShootPreset::WildlifeBirds, ShootPreset::WildlifeMammals];
 
 const ARCHITECTURE_PRESETS: &[ShootPreset] =
     &[ShootPreset::PropertyListing, ShootPreset::PropertyReport];
@@ -378,9 +379,7 @@ fn fallback(
     installed: &impl Fn(&VisionPack) -> bool,
 ) -> Choice {
     let reason = |normal: ChoiceReason| {
-        if override_missing
-            && matches!(normal, ChoiceReason::GeneralReader | ChoiceReason::Stock)
-        {
+        if override_missing && matches!(normal, ChoiceReason::GeneralReader | ChoiceReason::Stock) {
             ChoiceReason::OverrideMissing
         } else {
             normal
@@ -585,7 +584,11 @@ mod tests {
         assert_eq!(counts.get("stock").copied().unwrap_or(0), 0);
         // The three vehicle-adjacent presets deliberately do not borrow the
         // vehicles reader: it was not trained on them.
-        for preset in [ShootPreset::Rail, ShootPreset::Maritime, ShootPreset::Aviation] {
+        for preset in [
+            ShootPreset::Rail,
+            ShootPreset::Maritime,
+            ShootPreset::Aviation,
+        ] {
             assert_eq!(pack_for_preset(preset).id, "general");
         }
     }
@@ -684,7 +687,11 @@ mod tests {
         assert!(missing.overridden);
 
         // The general reader is preferred over the stock pair when it exists.
-        let general = choose_with(&settings_with_pack("people"), preset, stub(&["general", "stock"]));
+        let general = choose_with(
+            &settings_with_pack("people"),
+            preset,
+            stub(&["general", "stock"]),
+        );
         assert_eq!(general.reason, ChoiceReason::OverrideMissing);
         assert_eq!(general.pack.id, "general");
 

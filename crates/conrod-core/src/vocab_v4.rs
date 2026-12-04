@@ -614,8 +614,7 @@ const MOMENTS_MOTORSPORTMEET: &[Moment] = &[
     },
 ];
 
-const MOMENTS_AUTODEALER: &[Moment] = &[
-];
+const MOMENTS_AUTODEALER: &[Moment] = &[];
 
 const MOMENTS_MOTORSPORTBIKEROAD: &[Moment] = &[
     Moment {
@@ -888,7 +887,8 @@ const MOMENTS_MOTORSPORTBIKEMEET: &[Moment] = &[
     Moment {
         key: "bike_detail",
         label: "Bike detail",
-        ask: "Is a motorcycle engine, exhaust, tank badge, wheel or brake detail the clear subject?",
+        ask:
+            "Is a motorcycle engine, exhaust, tank badge, wheel or brake detail the clear subject?",
         weight: 0.4,
     },
     Moment {
@@ -1194,7 +1194,8 @@ const MOMENTS_HEAVYVEHICLE: &[Moment] = &[
     Moment {
         key: "badge_or_chrome_detail",
         label: "Badge or chrome detail",
-        ask: "Is a truck grille, chrome stack, manufacturer badge or wheel detail the clear subject?",
+        ask:
+            "Is a truck grille, chrome stack, manufacturer badge or wheel detail the clear subject?",
         weight: 0.4,
     },
 ];
@@ -1782,7 +1783,8 @@ const MOMENTS_CONCERT: &[Moment] = &[
     Moment {
         key: "dramatic_stage_beams",
         label: "Stage light beams",
-        ask: "Are dramatic spotlights or laser beams cutting through stage haze around a performer?",
+        ask:
+            "Are dramatic spotlights or laser beams cutting through stage haze around a performer?",
         weight: 0.7,
     },
     Moment {
@@ -1794,7 +1796,8 @@ const MOMENTS_CONCERT: &[Moment] = &[
     Moment {
         key: "drum_or_instrument_action",
         label: "Instrument peak action",
-        ask: "Is a drummer or instrumentalist mid-strike with sticks, hair or bow in dynamic motion?",
+        ask:
+            "Is a drummer or instrumentalist mid-strike with sticks, hair or bow in dynamic motion?",
         weight: 0.6,
     },
 ];
@@ -2138,11 +2141,9 @@ const MOMENTS_NATUREMACRO: &[Moment] = &[
     },
 ];
 
-const MOMENTS_PROPERTYLISTING: &[Moment] = &[
-];
+const MOMENTS_PROPERTYLISTING: &[Moment] = &[];
 
-const MOMENTS_PROPERTYREPORT: &[Moment] = &[
-];
+const MOMENTS_PROPERTYREPORT: &[Moment] = &[];
 
 const MOMENTS_MIX: &[Moment] = &[
     Moment {
@@ -2231,7 +2232,8 @@ const MOMENTS_MOTORSPORTMEET_RANKING: &[Moment] = &[
     Moment {
         key: "bike_detail",
         label: "Bike detail",
-        ask: "Is a motorcycle engine, exhaust, tank badge, wheel or brake detail the clear subject?",
+        ask:
+            "Is a motorcycle engine, exhaust, tank badge, wheel or brake detail the clear subject?",
         weight: 0.4,
     },
     Moment {

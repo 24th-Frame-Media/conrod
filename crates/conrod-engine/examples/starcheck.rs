@@ -116,14 +116,26 @@ fn main() -> Result<(), String> {
             result.size.1,
         );
         for s in &result.subjects {
-            let b = [s.bbox[0] * sx, s.bbox[1] * sy, s.bbox[2] * sx, s.bbox[3] * sy];
+            let b = [
+                s.bbox[0] * sx,
+                s.bbox[1] * sy,
+                s.bbox[2] * sx,
+                s.bbox[3] * sy,
+            ];
             let blur = conrod_engine::subject_blur(&grey, b, long);
             let px = |v: f64, e: usize| (v.max(0.0) as usize).min(e);
             let e = conrod_vision::edgeblur::measure(
                 &grey,
-                Some([px(b[0], grey.width), px(b[1], grey.height), px(b[2], grey.width), px(b[3], grey.height)]),
+                Some([
+                    px(b[0], grey.width),
+                    px(b[1], grey.height),
+                    px(b[2], grey.width),
+                    px(b[3], grey.height),
+                ]),
             );
-            let dirs = e.dirs.map(|d| conrod_vision::edgeblur::at_reference(d, long));
+            let dirs = e
+                .dirs
+                .map(|d| conrod_vision::edgeblur::at_reference(d, long));
             println!(
                 "    dirs 0/45/90/135 deg: {:.2} {:.2} {:.2} {:.2} · edges {} · contrast {:.1} noise {:.2}",
                 dirs[0], dirs[1], dirs[2], dirs[3], e.edges, e.contrast, e.noise

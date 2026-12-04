@@ -14,8 +14,14 @@ fn main() {
     let mut det = Detector::load(std::path::Path::new(&a[1]), device).expect("load");
     println!("device: {}", det.device);
     let (w, h) = (3000, 2000);
-    let data = (0..w * h * 3).map(|i| ((i * 7 + i / 3000) % 251) as u8).collect();
-    let frame = Rgb { width: w, height: h, data };
+    let data = (0..w * h * 3)
+        .map(|i| ((i * 7 + i / 3000) % 251) as u8)
+        .collect();
+    let frame = Rgb {
+        width: w,
+        height: h,
+        data,
+    };
     let opts = DetectOptions::default();
     det.detect(&frame, &opts).expect("warm-up");
     let t = Instant::now();

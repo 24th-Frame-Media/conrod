@@ -287,8 +287,13 @@ impl Detector {
         let dims = [1usize, 3, input.height, input.width];
         let tensor = Tensor::from_array((dims, std::mem::take(&mut input.tensor)))
             .map_err(|e| e.to_string())?;
-        let outputs = self.session.run(ort::inputs![tensor]).map_err(|e| e.to_string())?;
-        let (shape, raw) = outputs[0].try_extract_tensor::<f32>().map_err(|e| e.to_string())?;
+        let outputs = self
+            .session
+            .run(ort::inputs![tensor])
+            .map_err(|e| e.to_string())?;
+        let (shape, raw) = outputs[0]
+            .try_extract_tensor::<f32>()
+            .map_err(|e| e.to_string())?;
         let anchors = shape[2] as usize;
         let (fw, fh) = (input.frame.0 as f64, input.frame.1 as f64);
         let mut out = Vec::new();
@@ -304,7 +309,12 @@ impl Detector {
             if best <= conf || !classes.contains(&cls) {
                 continue;
             }
-            let (cx, cy, w, h) = (raw[a], raw[anchors + a], raw[2 * anchors + a], raw[3 * anchors + a]);
+            let (cx, cy, w, h) = (
+                raw[a],
+                raw[anchors + a],
+                raw[2 * anchors + a],
+                raw[3 * anchors + a],
+            );
             let mut b = [cx - w / 2.0, cy - h / 2.0, cx + w / 2.0, cy + h / 2.0].map(f64::from);
             b[0] = ((b[0] - input.pad.0) / input.gain).clamp(0.0, fw);
             b[2] = ((b[2] - input.pad.0) / input.gain).clamp(0.0, fw);
@@ -662,7 +672,10 @@ mod tests {
         assert!(!box_saturated(&distant.2, 4096, 2720));
         assert!(any_box_saturated(&[clipped, distant], 4096, 2720));
         let merged = merge_fallback_boxes(vec![clipped, distant], vec![full], 4096, 2720);
-        assert_eq!(merged[0].2, full.2, "the saturated box adopts the whole car");
+        assert_eq!(
+            merged[0].2, full.2,
+            "the saturated box adopts the whole car"
+        );
         assert_eq!(merged[1].2, distant.2, "the distant box is untouched");
     }
 
@@ -723,7 +736,11 @@ mod tests {
         assert!(!any_box_saturated(&first[..1], W, H), "a person never is");
         let merged = merge_fallback_boxes(first, second, W, H);
         assert_eq!(merged[0].2, [0.0, 0.0, 4000.0, 1700.0], "person untouched");
-        assert_eq!(merged[1].2, [0.0, 2000.0, 4000.0, 3700.0], "no vehicle partner");
+        assert_eq!(
+            merged[1].2,
+            [0.0, 2000.0, 4000.0, 3700.0],
+            "no vehicle partner"
+        );
     }
 
     #[test]
@@ -746,8 +763,14 @@ mod tests {
         let big: Vec<B> = vec![(2, 0.9, [0.0, 0.0, 40.0, 40.0])];
         let small: Vec<B> = vec![(2, 0.9, [0.0, 0.0, 2.0, 2.0])];
         let panics = |_| -> Result<Vec<B>, String> { panic!("no second look wanted") };
-        assert_eq!(refine_with_fallback(big.clone(), &frame, false, panics), big);
-        assert_eq!(refine_with_fallback(small.clone(), &frame, true, panics), small);
+        assert_eq!(
+            refine_with_fallback(big.clone(), &frame, false, panics),
+            big
+        );
+        assert_eq!(
+            refine_with_fallback(small.clone(), &frame, true, panics),
+            small
+        );
         let fails = |_| Err("session".to_string());
         assert_eq!(refine_with_fallback(big.clone(), &frame, true, fails), big);
         let wider = |_| Ok(vec![(2usize, 0.9f32, [0.0, 0.0, 60.0, 40.0])]);

@@ -167,7 +167,11 @@ mod tests {
                 ("device", "0x73df\n"),
             ],
         );
-        card(&root, "card1-DP-1", &[("mem_info_vram_total", "99999999999999")]);
+        card(
+            &root,
+            "card1-DP-1",
+            &[("mem_info_vram_total", "99999999999999")],
+        );
         card(&root, "card2", &[("vendor", "0x8086")]);
         let gpu = query_sysfs(&root).unwrap();
         assert_eq!(gpu.total, 12868124672);

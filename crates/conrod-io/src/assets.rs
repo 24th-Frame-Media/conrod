@@ -400,14 +400,14 @@ fn hf_token() -> Option<String> {
     if let Some(t) = std::env::var("HF_TOKEN").ok().and_then(clean) {
         return Some(t);
     }
-    let home = std::env::var_os("HF_HOME")
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("HOME")
-                .or_else(|| std::env::var_os("USERPROFILE"))
-                .map(|h| PathBuf::from(h).join(".cache").join("huggingface"))
-        })?;
-    std::fs::read_to_string(home.join("token")).ok().and_then(clean)
+    let home = std::env::var_os("HF_HOME").map(PathBuf::from).or_else(|| {
+        std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .map(|h| PathBuf::from(h).join(".cache").join("huggingface"))
+    })?;
+    std::fs::read_to_string(home.join("token"))
+        .ok()
+        .and_then(clean)
 }
 
 fn is_huggingface(url: &str) -> bool {
@@ -506,8 +506,9 @@ fn archive_tool() -> Result<PathBuf, String> {
     }
     #[cfg(not(windows))]
     {
-        conrod_core::models::archive_tool()
-            .ok_or_else(|| "neither bsdtar nor tar found; cannot unpack downloaded asset".to_string())
+        conrod_core::models::archive_tool().ok_or_else(|| {
+            "neither bsdtar nor tar found; cannot unpack downloaded asset".to_string()
+        })
     }
 }
 
@@ -592,8 +593,7 @@ fn remove_file_retry(path: &Path) -> Result<(), String> {
         Ok(()) => Ok(()),
         Err(first) => {
             std::thread::sleep(Duration::from_millis(100));
-            std::fs::remove_file(path)
-                .map_err(|_| format!("{}: {first}", path.display()))
+            std::fs::remove_file(path).map_err(|_| format!("{}: {first}", path.display()))
         }
     }
 }
@@ -687,13 +687,18 @@ mod tests {
                 .map(|a| a.name.clone())
                 .collect::<Vec<_>>()
         };
-        assert_eq!(runtime(&linux), ["llama-b12359-bin-ubuntu-vulkan-x64.tar.gz"]);
+        assert_eq!(
+            runtime(&linux),
+            ["llama-b12359-bin-ubuntu-vulkan-x64.tar.gz"]
+        );
         assert_eq!(runtime(&windows), ["llama-b12359-bin-win-vulkan-x64.zip"]);
         for list in [&linux, &windows] {
             let tools: Vec<_> = list.iter().filter(|a| a.dest == "exiftool").collect();
             assert_eq!(tools.len(), 1);
         }
-        assert!(linux.iter().any(|a| a.name.ends_with(".tar.gz") && a.strip == 1));
+        assert!(linux
+            .iter()
+            .any(|a| a.name.ends_with(".tar.gz") && a.strip == 1));
         for name in [
             "conrod-decider-2b-v4-q8_0.gguf",
             "mmproj-conrod-decider-2b-v4-f16.gguf",
@@ -726,7 +731,10 @@ mod tests {
         assert_eq!(hf_token(), None);
         let url = "https://huggingface.co/kapsikkum/conrod-spotter-2b/resolve/main/f";
         let said = describe(url, ureq::Error::StatusCode(404));
-        assert!(said.contains("HF_TOKEN") && said.contains("private"), "{said}");
+        assert!(
+            said.contains("HF_TOKEN") && said.contains("private"),
+            "{said}"
+        );
         std::fs::write(dir.join("token"), "hf_file\n").unwrap();
         assert_eq!(hf_token().as_deref(), Some("hf_file"));
         std::env::set_var("HF_TOKEN", "hf_env");
@@ -1081,9 +1089,22 @@ mod resume_tests {
         )
         .unwrap();
         let libs: &[&str] = if cfg!(windows) {
-            &["llama.dll", "mtmd.dll", "ggml.dll", "ggml-base.dll", "ggml-vulkan.dll"]
+            &[
+                "llama.dll",
+                "mtmd.dll",
+                "ggml.dll",
+                "ggml-base.dll",
+                "ggml-vulkan.dll",
+            ]
         } else {
-            &["libllama.so", "libmtmd.so", "libggml.so", "libggml-base.so", "libggml-vulkan.so", "llama-server"]
+            &[
+                "libllama.so",
+                "libmtmd.so",
+                "libggml.so",
+                "libggml-base.so",
+                "libggml-vulkan.so",
+                "llama-server",
+            ]
         };
         for dll in libs {
             assert!(into.join(dll).is_file(), "{dll}");

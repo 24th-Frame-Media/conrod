@@ -111,17 +111,15 @@ impl UserProfile {
                 }
             }
         }
-        let (default_preset, unknown_default_preset) = match map
-            .get("default_preset")
-            .and_then(Value::as_str)
-        {
-            Some(name) => match preset_of(name) {
-                Some(preset) => (Some(preset), None),
-                None if !name.is_empty() => (None, Some(name.to_string())),
+        let (default_preset, unknown_default_preset) =
+            match map.get("default_preset").and_then(Value::as_str) {
+                Some(name) => match preset_of(name) {
+                    Some(preset) => (Some(preset), None),
+                    None if !name.is_empty() => (None, Some(name.to_string())),
+                    None => (None, None),
+                },
                 None => (None, None),
-            },
-            None => (None, None),
-        };
+            };
         UserProfile {
             done: map.get("done").and_then(Value::as_bool).unwrap_or(false),
             default_preset,
@@ -272,7 +270,9 @@ mod tests {
         // none left and is dropped, as before.
         assert_eq!(p.presets.len(), 1);
         assert_eq!(
-            p.presets.get("wedding").and_then(|set| set.get(Feature::Names)),
+            p.presets
+                .get("wedding")
+                .and_then(|set| set.get(Feature::Names)),
             Some(false)
         );
 
