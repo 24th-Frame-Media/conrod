@@ -16,6 +16,8 @@ const APPLICABLE = {
 };
 
 export const SIDE_MIN = 200;
+/** The sidebar is the same width on every screen and every window size unless the person drags it. */
+export const SIDE_DEFAULT = 248;
 export const INSP_MIN = 280;
 export const STRIP_MIN = 88;
 /** Below this window width the layout is compact; from LARGE_WIDTH up it steps up once. */
@@ -43,7 +45,7 @@ export function defaultsFor(mode, vw, vh) {
     sideHidden: viewing,
     inspHidden: !panels.includes('insp') || (mode === 'grid' && compact),
     stripHidden: !panels.includes('strip'),
-    sideW: clampSide(large ? 272 : 248, vw),
+    sideW: clampSide(SIDE_DEFAULT, vw),
     inspW: clampInsp(large ? 360 : compact && viewing ? 288 : 320, vw),
     stripH: clampStrip(large ? 140 : compact ? 96 : 120, vh),
   };

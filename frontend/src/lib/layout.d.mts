@@ -4,6 +4,7 @@ export type LayoutStored = Partial<{ sideHidden: boolean; inspHidden: boolean; s
 export type LayoutState = { sideHidden: boolean; inspHidden: boolean; stripHidden: boolean; sideW: number; inspW: number; stripH: number };
 export const LAYOUT_MODES: readonly LayoutMode[];
 export const PANELS: readonly Panel[];
+export const SIDE_DEFAULT: number;
 export const SIDE_MIN: number;
 export const INSP_MIN: number;
 export const STRIP_MIN: number;

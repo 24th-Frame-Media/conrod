@@ -5,11 +5,28 @@ import {
   type LayoutMode, type LayoutState, type LayoutStored, type Panel,
 } from '../lib/layout.mjs';
 
+// The sidebar's width is one choice for the whole app, not one per screen; a width saved per screen is ignored.
+const SIDE_KEY = 'conrod.layout.sideW';
+const readSide = (): number | undefined => {
+  try {
+    const n = Number(localStorage.getItem(SIDE_KEY));
+    return localStorage.getItem(SIDE_KEY) !== null && Number.isFinite(n) ? n : undefined;
+  } catch { return undefined; }
+};
+const writeSide = (w: number | undefined) => {
+  try { if (w === undefined) localStorage.removeItem(SIDE_KEY); else localStorage.setItem(SIDE_KEY, String(w)); } catch { /* not persisted */ }
+};
 const read = (mode: LayoutMode): LayoutStored => {
-  try { return parseLayout(localStorage.getItem(layoutKey(mode))); } catch { return {}; }
+  try {
+    const { sideW: _ignored, ...rest } = parseLayout(localStorage.getItem(layoutKey(mode)));
+    return rest;
+  } catch { return {}; }
 };
 const write = (mode: LayoutMode, stored: LayoutStored) => {
-  try { localStorage.setItem(layoutKey(mode), JSON.stringify(stored)); } catch { /* not persisted */ }
+  try {
+    const { sideW: _ignored, ...rest } = stored;
+    localStorage.setItem(layoutKey(mode), JSON.stringify(rest));
+  } catch { /* not persisted */ }
 };
 
 const useViewport = () => {
@@ -37,7 +54,8 @@ export function useLayout(mode: LayoutMode): Layout {
   // A mode change reads that mode's own choices; until the state catches up, read them directly.
   const value = stored.mode === mode ? stored.value : read(mode);
   const away = useRef<Panel[] | null>(null);
-  const resolved = useMemo(() => resolveLayout(mode, vw, vh, value), [mode, vw, vh, value]);
+  const [sideStored, setSideStored] = useState<number | undefined>(readSide);
+  const resolved = useMemo(() => resolveLayout(mode, vw, vh, { ...value, sideW: sideStored }), [mode, vw, vh, value, sideStored]);
   const latest = useRef({ resolved, value });
   latest.current = { resolved, value };
   const patch = useCallback((change: LayoutStored) => {
@@ -67,10 +85,10 @@ export function useLayout(mode: LayoutMode): Layout {
       patch(out.patch);
     },
     show: (panel) => patch({ [`${panel}Hidden`]: false }),
-    setSideW: (w) => patch({ sideW: clampSide(w, vw) }),
+    setSideW: (w) => { const next = clampSide(w, vw); writeSide(next); setSideStored(next); },
     setInspW: (w) => patch({ inspW: clampInsp(w, vw) }),
     setStripH: (h) => patch({ stripH: clampStrip(h, vh) }),
-    resetSideW: () => unset('sideW'),
+    resetSideW: () => { writeSide(undefined); setSideStored(undefined); },
     resetInspW: () => unset('inspW'),
     resetStripH: () => unset('stripH'),
   };

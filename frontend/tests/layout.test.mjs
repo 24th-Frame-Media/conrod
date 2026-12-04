@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  LAYOUT_MODES,
   clampInsp, clampSide, parseSectionOpen, sectionKey, clampStrip, defaultsFor, inspectorOverlays, layoutMode, parseLayout, resolveLayout, toggleAll, togglePanel,
 } from '../src/lib/layout.mjs';
 
@@ -13,7 +14,7 @@ test('defaults follow the window: the sidebar is away in the loupe, the inspecto
   const small = defaultsFor('loupe', 1366, 768);
   assert.deepEqual([small.inspW, small.stripH], [288, 96]);
   const big = defaultsFor('grid', 2560, 1440);
-  assert.deepEqual([big.sideW, big.inspW], [272, 360]);
+  assert.deepEqual([big.sideW, big.inspW], [248, 360]);
   assert.equal(defaultsFor('compare', 2560, 1440).stripH, 140);
 });
 
@@ -92,4 +93,10 @@ test('the size slider has five steps, + and - move one and hold at the ends', as
   assert.equal(parseCell('999', 280), 420);
   assert.equal(parseCell(null, 280), 280);
   assert.equal(parseCell('abc', 340), 340);
+});
+
+test('the sidebar is the same width on every screen and window size', () => {
+  const widths = new Set();
+  for (const mode of LAYOUT_MODES) for (const [w, h] of [[1366, 768], [1920, 1080], [2560, 1440]]) widths.add(defaultsFor(mode, w, h).sideW);
+  assert.deepEqual([...widths], [248]);
 });
