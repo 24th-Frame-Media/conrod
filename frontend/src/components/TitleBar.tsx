@@ -38,7 +38,7 @@ const TABS: [Page, string, string][] = [
 ];
 
 /** One tab for a whole ingest: the scan and the identification that follows it (or a standalone identify run) share it. The Identify page key stays for callers. */
-const INGEST_TAB: [Page, string, string] = ['Scan', 'Ingest', 'Watch the scan and the identification'];
+const INGEST_TAB: [Page, string, string] = ['Scan', 'Import', 'Watch the import and the identification'];
 
 export type StatusActions = { pause: () => void; resume: () => void; /** Resume one parked stage: the stage control, not the scan's. */ resumeStage: (stage: string) => void; stop: () => void; cancel: (key: string) => void; unqueue: (job: Job) => void };
 
