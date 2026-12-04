@@ -574,6 +574,9 @@ mod tests {
 
     #[test]
     fn the_runtime_is_found_env_then_bundled_then_downloaded() {
+        // The lookup asks for the platform's own library name, and the test
+        // runs on Windows CI as well as on Linux.
+        let marker = if cfg!(windows) { "llama.dll" } else { "libllama.so" };
         let root = scratch("runtime");
         let (bin, data) = (root.join("opt/bin"), root.join("data"));
         std::fs::create_dir_all(&bin).unwrap();
@@ -585,26 +588,27 @@ mod tests {
                 .map(|p| p.canonicalize().unwrap())
         };
         assert_eq!(pick(true), None);
-        touch(&downloaded.join("libllama.so"));
+        touch(&downloaded.join(marker));
         assert_eq!(pick(false), Some(downloaded.canonicalize().unwrap()));
-        touch(&bundled.join("libllama.so"));
+        touch(&bundled.join(marker));
         assert_eq!(pick(false), Some(bundled.canonicalize().unwrap()));
-        touch(&env.join("libllama.so"));
+        touch(&env.join(marker));
         assert_eq!(pick(true), Some(env.canonicalize().unwrap()));
         // An env folder without the library does not shadow the rest.
-        std::fs::remove_file(env.join("libllama.so")).unwrap();
+        std::fs::remove_file(env.join(marker)).unwrap();
         assert_eq!(pick(true), Some(bundled.canonicalize().unwrap()));
         std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
     fn exiftool_is_found_env_then_bundled_then_downloaded() {
+        let name = if cfg!(windows) { "exiftool.exe" } else { "exiftool" };
         let root = scratch("exiftool");
         let (bin, data) = (root.join("opt/bin"), root.join("data"));
         std::fs::create_dir_all(&bin).unwrap();
-        let env = root.join("custom/exiftool");
-        let bundled = root.join("opt/lib/conrod/exiftool/exiftool");
-        let downloaded = data.join("tools/exiftool/exiftool");
+        let env = root.join("custom").join(name);
+        let bundled = root.join("opt/lib/conrod/exiftool").join(name);
+        let downloaded = data.join("tools/exiftool").join(name);
         let pick = |env: Option<&PathBuf>| exiftool_in(env.cloned(), Some(&bin), &data);
         assert_eq!(pick(None), None);
         touch(&downloaded);
