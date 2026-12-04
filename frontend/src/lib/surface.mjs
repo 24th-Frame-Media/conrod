@@ -73,7 +73,7 @@ export function stageFailureReason(stage) {
   if (!stage) return '';
   const raw = String(stage.status ?? stage.state ?? '').toLowerCase();
   if (raw === 'failed' || stage.failed === true) {
-    return String(stage.reason ?? stage.error ?? 'This stage stopped with an error.').trim() || 'This stage stopped with an error.';
+    return String(stage.reason ?? stage.error ?? 'This step stopped. The activity list says why.').trim() || 'This step stopped. The activity list says why.';
   }
   return '';
 }

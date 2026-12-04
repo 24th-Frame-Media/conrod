@@ -10,7 +10,7 @@ export function featureLabel(key) {
   return words ? words.charAt(0).toUpperCase() + words.slice(1) : 'Setting';
 }
 
-const reasonOf = (error) => String((error && error.message) || error || 'Unknown error').replace(/^Error:\s*/, '').trim();
+const reasonOf = (error) => String((error && error.message) || error || 'No reason given').replace(/^Error:\s*/, '').trim();
 
 /**
  * Run `steps` ([{ label, run }]) in order and stop at the first failure.

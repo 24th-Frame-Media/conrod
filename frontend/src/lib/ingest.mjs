@@ -55,7 +55,7 @@ function stagePurpose(id, subject) {
 /** Stages that have no per-item progress: they run once over the whole album. */
 const PHASES = new Set(['group', 'pick']);
 
-const n = (v) => Math.max(0, Math.round(Number(v) || 0)).toLocaleString('en-US');
+const n = (v) => Math.max(0, Math.round(Number(v) || 0)).toLocaleString('en-GB');
 const two = (i) => String(i + 1).padStart(2, '0');
 
 /** Is a vision phase part of this run: the identify run reports in, or the scan lists an identify stage that is on. */
@@ -69,7 +69,7 @@ export function visionExpected(stages, identify) {
 /** "2 failed" for the frames that came to nothing inside a stage; '' for none (and for engines that do not count them). */
 export function failedWords(errors) {
   const count = Math.max(0, Math.round(Number(errors) || 0));
-  return count > 0 ? `${count.toLocaleString('en-US')} failed` : '';
+  return count > 0 ? `${count.toLocaleString('en-GB')} failed` : '';
 }
 
 function scanNode(id, stage, finished, subject, failures = {}) {

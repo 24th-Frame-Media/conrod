@@ -77,14 +77,14 @@ export function Inspector({
       const v = await call<Record<string, string | null>>('describe_image', { path });
       setGuess([v.make, v.model, v.colour, v.number && `#${v.number}`].filter(Boolean).join(' · ') || 'Nothing recognised');
     } catch (e) {
-      setGuess(`Failed: ${e}`);
+      setGuess(`Could not ask: ${e}`);
     }
   };
 
   if (!frame) {
     return (
       <div className="inspector" aria-label="Selected photograph">
-        <p className="muted">{scanning ? 'Results appear here while the scan runs' : 'Select a photograph'}</p>
+        <p className="muted">{scanning ? 'Results appear here while the scan runs' : 'Select a photo'}</p>
       </div>
     );
   }
@@ -159,8 +159,8 @@ export function Inspector({
                 <h3>Moments</h3>
                 <div className="moment-tags">
                   {seen.sure.map((m) => <span key={m.tag} className="tag moment sure" title={describe(m)}>{m.label}</span>)}
-                  {seen.maybe.map((m) => <span key={m.tag} className="tag moment maybe" title={`${describe(m)}. Below the confidence bar, so it never changes ranking.`}>Maybe: {m.label}</span>)}
-                  {seen.peak && <span className="tag moment sure" title="The decision model picked this frame as the peak of its burst">Peak of burst</span>}
+                  {seen.maybe.map((m) => <span key={m.tag} className="tag moment maybe" title={`${describe(m)}. Not sure enough to change the order.`}>Maybe: {m.label}</span>)}
+                  {seen.peak && <span className="tag moment sure" title="Conrod judged this the peak of its burst">Peak of burst</span>}
                   {lifted && <small className="moment-lift muted">{lifted}</small>}
                 </div>
               </section>
@@ -191,7 +191,7 @@ export function Inspector({
             {kind !== 'portrait' && (
               <div className="insp-ident">
                 <button className="ghost small" disabled={guess === 'Asking…'} onClick={() => void identify(frame.path)}
-                  title="Ask the vision model in Settings about this frame. Nothing is saved.">Identify</button>
+                  title="Ask about this photo. Nothing is saved.">Identify</button>
                 {guess && <span className="mono" style={{ fontSize: 12 }}>{guess}</span>}
               </div>
             )}
@@ -208,7 +208,7 @@ export function Inspector({
               allFrames={allFrames}
               known={known}
               frameBurstKey={frame.burst_key}
-              emptyMessage={frame.status === 'done' ? 'No subjects found in this frame' : undefined}
+              emptyMessage={frame.status === 'done' ? 'No subjects found in this photo' : undefined}
             />
           </>
         )}

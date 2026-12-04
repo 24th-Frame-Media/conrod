@@ -36,7 +36,7 @@ export const SIMPLE_CONTROLS = {
     { key: 'read_numbers', label: 'Read race numbers' },
     { key: 'read_text', label: 'Also read signs and sponsor boards' },
   ],
-  'reads-cars': [{ key: 'use_vlm', label: 'Use a vision model' }],
+  'reads-cars': [{ key: 'use_vlm', label: 'Read cars' }],
   moments: [{ key: 'identify_decision', label: 'Judge moments' }],
 };
 
@@ -122,8 +122,8 @@ export const THINK_HINT = 'Models reason step by step before answering. Off keep
  *  `assets` names the manifest files a Download installs (exactly those, never
  *  the whole set); the decision model has its own engine installer instead. */
 export const BUILTIN = {
-  name: 'Built-in models (This PC)', tag: 'Own PC',
-  note: 'Ready on this PC. Nothing is uploaded.',
+  name: 'On this PC', tag: 'Own PC',
+  note: 'Runs on this PC. Nothing is uploaded.',
   models: [
     {
       id: 'conrod-spotter-2b', role: 'vision', group: 'Reads photos', on: true,
@@ -154,7 +154,7 @@ export const BUILTIN_ROW_ID = {
  *  round_robin / least_busy / random and is written to BOTH strategy keys. */
 export const SHARING = [
   { id: 'round_robin', name: 'Round robin' },
-  { id: 'least_busy', name: 'Load balance' },
+  { id: 'least_busy', name: 'Least busy' },
   { id: 'random', name: 'Random' },
 ];
 export const SHARING_HINT = 'Across every enabled service and picked model. Switched-off cards sit out.';
@@ -189,22 +189,22 @@ export function photoCost(id) {
   if (m.pM < 0 || m.cM < 0) return { varies: true };
   return { usd: (IN_TOK * m.pM + OUT_TOK * m.cM) / 1e6 };
 }
-/** A "None — skip" (or a cleared free-text row) is not a picked model: it must
+/** A cleared "None" (or an empty free-text row) is not a picked model: it must
  *  never be billed or counted in the pool. */
 export function isPicked(sel) {
   return Boolean(sel) && String(sel).trim() !== '' && sel !== 'none';
 }
 
 /** Card cost line: per photo AND per 1,000, always "est." unless free.
- *  `picked` = [{ id, local }]. A "None — skip" is filtered out first. */
+ *  `picked` = [{ id, local }]. A "None" is filtered out first. */
 export function costLine(picked = []) {
   const chosen = picked.filter((p) => p && isPicked(p.id));
-  if (!chosen.length) return 'No models picked yet: no cost.';
-  if (chosen.every((p) => p.local)) return 'Free. Runs on your own hardware.';
+  if (!chosen.length) return 'Nothing picked yet, so no cost.';
+  if (chosen.every((p) => p.local)) return 'Free. Runs on your own computer.';
   const costs = chosen.filter((p) => !p.local).map((p) => photoCost(p.id));
-  if (costs.some((c) => c && c.varies)) return 'est. varies per photo · varies per 1,000 photos. The router’s pick sets the price.';
+  if (costs.some((c) => c && c.varies)) return 'Price varies: the service picks the model for each photo.';
   const usd = costs.reduce((s, c) => s + (c && c.usd ? c.usd : 0), 0);
-  if (usd === 0) return 'est. $0 per photo · $0 per 1,000 photos (free tier).';
+  if (usd === 0) return 'Free tier: $0 per photo.';
   return 'est. $' + fmtUsd(usd, true) + ' per photo · $' + fmtUsd(usd * 1000, false) + ' per 1,000 photos';
 }
 
@@ -730,7 +730,7 @@ export function choiceLine(state, { pcInstalled = false } = {}) {
     case 'online': return 'Cars are named by your online helper.';
     case 'both': return 'Cars are named on this PC and by your online helper.';
     default: return pcInstalled
-      ? 'The helper on this PC is installed but switched off.'
+      ? 'The helper on this PC is downloaded but switched off.'
       : 'Nothing is set up yet. Pick one of the two below.';
   }
 }
@@ -751,8 +751,8 @@ export function pcChoice({ downloaded = false, on = false, available = true, run
     detail: [size ? `About ${size}` : '', progress].filter(Boolean).join(' · ') || 'Keep Conrod open.',
     action: 'none',
   };
-  if (downloaded) return { state: 'ready', status: on ? 'Ready on this PC' : 'Installed, switched off', detail: '', action: 'switch' };
-  if (available === false) return { state: 'unavailable', status: 'Not available yet', detail: 'The online helper does this job for now.', action: 'none' };
+  if (downloaded) return { state: 'ready', status: on ? 'Ready on this PC' : 'Downloaded, switched off', detail: '', action: 'switch' };
+  if (available === false) return { state: 'unavailable', status: 'Not out yet', detail: 'The online helper does this job for now.', action: 'none' };
   if (failed) return { state: 'failed', status: 'Download failed', detail: String(failed), action: 'retry' };
   return { state: 'missing', status: 'Not downloaded', detail: sizeLine, action: 'download' };
 }
@@ -772,7 +772,7 @@ export function onlineChoice(cards = []) {
       return {
         key: c.key,
         name: def.name,
-        cost: picks.length ? costLine(picks) : 'No models picked yet: no cost.',
+        cost: picks.length ? costLine(picks) : 'Nothing picked yet, so no cost.',
         needsKey: !setUp,
         active: c.enabled !== false && picks.length > 0 && setUp,
       };

@@ -144,7 +144,7 @@ export function Splash({ gone, status, version, dev }: { gone: boolean; status?:
         {dev && (
           <div className="splash-dev">
             <span className="dev-flag">DEV</span>
-            <span>Isolated instance: data stays in <code className="mono">{dev.home}</code></span>
+            <span>Separate copy: its data is in <code className="mono">{dev.home}</code></span>
           </div>
         )}
         <div className="splash-now" role="status">
@@ -165,7 +165,7 @@ export function Splash({ gone, status, version, dev }: { gone: boolean; status?:
         <ul className="splash-steps" aria-label="Finished start-up steps">
           {steps.map((s) => (
             <li key={s.key} className={s.tone === 'warn' ? 'warn' : undefined} title={s.detail ? `${s.label}: ${s.detail}` : s.label}>
-              {s.tone === 'warn' ? <b aria-label="Problem">!</b> : <Icon name="check" size={12} />}
+              {s.tone === 'warn' ? <b aria-label="Did not finish">!</b> : <Icon name="check" size={12} />}
               <span className="splash-step-label">{s.label}</span>
               {s.detail && <span className="splash-step-detail">{s.detail}</span>}
             </li>
@@ -189,15 +189,15 @@ export function Modal({ label, className, onClose, children }: { label: string; 
 }
 
 const KEYS: [string, string][] = [
-  ['←  /  →', 'previous / next photo in the burst, and on into the next stack (flat view: previous / next photo)'],
-  ['↑  /  ↓', 'previous / next burst (flat view: one row up / down)'],
-  ['Tab  /  Shift+Tab', 'done with this burst: next / previous burst'],
-  ['N', 'next undecided burst or photo'],
-  ['Enter', 'open the burst in place; Enter again opens the full frame'],
-  ['Esc', 'close the full frame, then collapse the burst'],
-  ['P', 'keep this photo (click the keep segment again to clear it)'],
-  ['X  /  Del', 'cull this photo'],
-  ['U', 'clear stars, reject and keeper on this photo'],
+  ['←  /  →', 'Previous or next photo in the burst, and on into the next stack (flat view: previous or next photo)'],
+  ['↑  /  ↓', 'Previous or next burst (flat view: one row up or down)'],
+  ['Tab  /  Shift+Tab', 'Done with this burst: next or previous burst'],
+  ['N', 'Next undecided burst or photo'],
+  ['Enter', 'Open the burst in place; Enter again opens the full frame'],
+  ['Esc', 'Close the full frame, then collapse the burst'],
+  ['P', 'Keep this photo (click the keep segment again to clear it)'],
+  ['X  /  Del', 'Cull this photo'],
+  ['U', 'Clear stars, reject and keeper on this photo'],
   ['B  /  Shift+B', 'keep this photo and cull its stack / cull the whole stack'],
   ['1 – 5', 'give it that many stars'],
   ['0', 'clear the stars, back to the measured rating'],

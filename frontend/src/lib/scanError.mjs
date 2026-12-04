@@ -6,7 +6,7 @@ const KIND_TITLES = {
   disk_full: 'The disk is full',
   folder_missing: 'Conrod lost the folder',
   nas_unreachable: 'The network drive is offline',
-  model_failed: 'A model could not be loaded',
+  model_failed: 'Conrod could not start reading',
   unknown: 'The scan did not finish',
 };
 
@@ -48,7 +48,7 @@ export function classifyScanError(raw = '', { root = '', label = '' } = {}) {
     disk_full: 'Conrod ran out of room for its cache, so it stopped safely. Clear some space or use Settings → System → Clear cache, then press Resume. Nothing already measured is lost.',
     folder_missing: `The folder ${label ? `“${label}”` : `“${folder}”`} is not there any more. Reconnect the drive and press Resume. Nothing already measured is lost.`,
     nas_unreachable: `Conrod cannot reach ${label ? `“${label}”` : `“${folder}”`}. Check the NAS or the network, then press Resume. Nothing already measured is lost.`,
-    model_failed: 'Conrod could not load what it needs to read frames. Check the models in Library → Setup, then press Resume. Nothing already measured is lost.',
+    model_failed: 'Conrod could not load what it needs to read frames. Check the downloads in Library, Setup, then press Resume. Nothing already measured is lost.',
     unknown: 'Conrod stopped safely. Check the activity log in the top bar, then press Resume. Nothing already measured is lost.',
   }[kind];
   return { kind, title, message, detail: String(raw ?? ''), resumable: true };

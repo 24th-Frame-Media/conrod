@@ -30,17 +30,17 @@ test('health badge says Setup needed for a missing required model, not for optio
   assert.equal(optionalOnly.tone, 'ok');
 });
 
-test('a configured vision service that is off is amber Ready · vision off', () => {
+test('a configured vision service that is off is amber Ready · cars not read', () => {
   const status = healthStatus({ models: [models[0], models[3]] });
-  assert.equal(status.label, 'Ready · vision off');
+  assert.equal(status.label, 'Ready · cars not read');
   assert.equal(status.tone, 'warn');
-  assert.match(status.detail, /Vision is unavailable/);
+  assert.match(status.detail, /Car reading is not working/);
   assert.equal(modelWord(models[3]), 'Unavailable');
 });
 
-test('vision disabled in Settings is the same amber state, worded as off', () => {
+test('vision disabled in Settings is the same amber state, worded as not read', () => {
   const status = healthStatus({ models: [models[0], { name: 'Vision model', file: 'vlm', ready: true, detail: 'Disabled in settings' }] });
-  assert.equal(status.label, 'Ready · vision off');
+  assert.equal(status.label, 'Ready · cars not read');
   assert.equal(modelWord({ name: 'Vision model', file: 'vlm', ready: true, detail: 'Disabled in settings' }), 'Off in Settings');
 });
 
@@ -52,7 +52,7 @@ test('running and paused tasks win over model setup; a failed task is Error', ()
   assert.equal(paused.label, 'Paused');
   assert.equal(paused.tone, 'warn');
   const failed = healthStatus({ tasks: [{ id: 2, label: 'Grouping', state: 'failed', error: 'disk full' }], models });
-  assert.equal(failed.label, 'Error');
+  assert.equal(failed.label, 'Failed');
   assert.equal(failed.tone, 'error');
 });
 

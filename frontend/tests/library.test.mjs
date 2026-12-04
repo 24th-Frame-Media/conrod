@@ -31,7 +31,7 @@ test('the small formatters keep the wording the cover and filter row use', () =>
 });
 
 test('the status and sort selects carry their exact labels', () => {
-  assert.deepEqual(STATUS_OPTIONS.map((o) => o.label), ['All statuses', 'Ready to review', 'Scanning', 'Queued', 'Stopped', 'Needs a retry']);
+  assert.deepEqual(STATUS_OPTIONS.map((o) => o.label), ['All statuses', 'Ready to review', 'Scanning', 'Queued', 'Stopped', 'Some photos failed']);
   assert.deepEqual(SORT_OPTIONS.map((o) => o.label), ['Newest first', 'Oldest first', 'Name A–Z', 'Most photos']);
 });
 
@@ -110,7 +110,7 @@ test('cardView gives every state the same six parts, with one primary action', (
   assert.equal(ready.bar, false);
 
   const idx = cardView(indexed);
-  assert.deepEqual(idx.chip, { text: 'Indexed · ready to cull', tone: 'ready' });
+  assert.deepEqual(idx.chip, { text: 'Ready to cull', tone: 'ready' });
   assert.equal(idx.primary.label, 'Suggest culls');
   assert.equal(idx.primary.action, 'resume');
 
@@ -136,10 +136,10 @@ test('cardView gives every state the same six parts, with one primary action', (
 
   const r = cardView(retry);
   assert.deepEqual(r.chip, { text: '3 photos could not be read', tone: 'bad' });
-  assert.equal(r.primary.label, 'Retry failed photos');
+  assert.equal(r.primary.label, 'Try the failed photos again');
 
   const e = cardView({ ...done, status: 'error' });
-  assert.deepEqual(e.chip, { text: 'Folder unreachable', tone: 'bad' });
+  assert.deepEqual(e.chip, { text: 'Folder not reachable', tone: 'bad' });
   assert.equal(e.primary.label, 'Resume scan');
   assert.equal(e.meta, 'Nothing already measured is lost.');
 
@@ -159,15 +159,15 @@ test('the strip work line covers idle, queue, scanning, elsewhere and error', ()
   assert.equal(stripWork({ scan, elsewhere: true }).text, 'A scan is running on Sunday hillclimb. Other albums can be added to the queue.');
   const err = stripWork({ error: { label: 'Wakefield twilight', kind: 'folder_unreachable' }, scan });
   assert.equal(err.tone, 'bad');
-  assert.match(err.text, /Reconnect the drive/);
+  assert.match(err.text, /Is its drive connected/);
 });
 
 test('setup and error banners use plain language', () => {
-  assert.equal(setupLine({ needed: true, ready: 1, total: 2 }), 'Setup needed: 1 of 2 models ready');
+  assert.equal(setupLine({ needed: true, ready: 1, total: 2 }), 'Setup needed: 1 of 2 downloads ready');
   assert.equal(setupLine({ needed: false, ready: 2, total: 2 }), null);
   assert.equal(setupLine(null), null);
   assert.match(errorBanner('Wakefield twilight', 'folder_unreachable'), /Nothing already measured is lost/);
-  assert.match(errorBanner('X', 'disk_full'), /Clear cache/);
+  assert.match(errorBanner('X', 'disk_full'), /Clear them in Settings, System/);
   assert.match(errorBanner('X', 'exiftool_missing'), /focus points/);
-  assert.match(errorBanner('X', 'no_gpu'), /CPU/);
+  assert.match(errorBanner('X', 'no_gpu'), /processor/);
 });

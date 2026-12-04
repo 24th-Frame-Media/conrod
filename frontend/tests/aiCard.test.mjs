@@ -38,7 +38,7 @@ test('service definitions: six addable services, built-in rows, vision-only Olla
 
 test('sharing control: one global value writes both strategy keys together', () => {
   assert.deepEqual(SHARING.map((s) => s.id), ['round_robin', 'least_busy', 'random']);
-  assert.deepEqual(SHARING.map((s) => s.name), ['Round robin', 'Load balance', 'Random']);
+  assert.deepEqual(SHARING.map((s) => s.name), ['Round robin', 'Least busy', 'Random']);
   assert.deepEqual(setSharing('least_busy'), { vlm_strategy: 'least_busy', moments_strategy: 'least_busy' });
   assert.deepEqual(setSharing('random'), { vlm_strategy: 'random', moments_strategy: 'random' });
   assert.deepEqual(setSharing('bogus'), { vlm_strategy: 'round_robin', moments_strategy: 'round_robin' });
@@ -58,10 +58,10 @@ test('cost line: est. $X per photo · $Y per 1,000, free / varies honestly', () 
   assert.match(line, /^est\. \$/);
   assert.match(line, /per photo · \$/);
   assert.match(line, /per 1,000 photos$/);
-  assert.equal(costLine([]), 'No models picked yet: no cost.');
-  assert.match(costLine([{ id: 'qwen3-vl:8b', local: true }]), /Free\. Runs on your own hardware/);
-  assert.match(costLine([{ id: 'openrouter/auto', local: false }]), /varies per photo/);
-  assert.match(costLine([{ id: 'jev-1.13-free', local: false }]), /free tier/);
+  assert.equal(costLine([]), 'Nothing picked yet, so no cost.');
+  assert.match(costLine([{ id: 'qwen3-vl:8b', local: true }]), /Free\. Runs on your own computer/);
+  assert.match(costLine([{ id: 'openrouter/auto', local: false }]), /^Price varies: the service picks the model for each photo\.$/);
+  assert.match(costLine([{ id: 'jev-1.13-free', local: false }]), /^Free tier: \$0 per photo\.$/);
 });
 
 test('popup data: the model line lists every serving model behind +N more', () => {
@@ -399,13 +399,13 @@ test('legacy rows without ids still match locally, and unavailable is honest', (
 });
 
 /* ── "None — skip" is excluded from cost and pool counts ────────────────── */
-test('"None (skip)" is never billed or counted in the pool or cost', () => {
+test('"None" is never billed or counted in the pool or cost', () => {
   assert.equal(isPicked('none'), false);
   assert.equal(isPicked(''), false);
   assert.equal(isPicked('glm-5.3-flash'), true);
   // A stray "none" in picked is not a model (it used to be billed as "varies").
-  assert.equal(costLine([{ id: 'none', local: false }]), 'No models picked yet: no cost.');
-  assert.equal(costLine([{ id: '', local: false }]), 'No models picked yet: no cost.');
+  assert.equal(costLine([{ id: 'none', local: false }]), 'Nothing picked yet, so no cost.');
+  assert.equal(costLine([{ id: '', local: false }]), 'Nothing picked yet, so no cost.');
   assert.equal(
     costLine([{ id: 'none', local: false }, { id: 'glm-5.3-flash', local: false }]),
     costLine([{ id: 'glm-5.3-flash', local: false }]),
@@ -500,7 +500,7 @@ test('which choice is active: pc / online / both / none, with one plain line', (
     assert.doesNotMatch(choiceLine(state), /model|provider|quant|round robin/i);
   }
   // Installed but switched off is not "nothing is set up".
-  assert.equal(choiceLine('none', { pcInstalled: true }), 'The helper on this PC is installed but switched off.');
+  assert.equal(choiceLine('none', { pcInstalled: true }), 'The helper on this PC is downloaded but switched off.');
   assert.equal(choiceLine('none', { pcInstalled: false }), 'Nothing is set up yet. Pick one of the two below.');
 });
 
@@ -525,11 +525,11 @@ test('the On this PC card shows one plain state and one action', () => {
   assert.equal(pcChoice({ running: true, size: '2.6 GB', progress: '12% downloaded' }).detail, 'About 2.6 GB · 12% downloaded');
   // Installed: the switch, and it says when it is switched off.
   assert.equal(pcChoice({ downloaded: true, on: true }).status, 'Ready on this PC');
-  assert.equal(pcChoice({ downloaded: true, on: false }).status, 'Installed, switched off');
+  assert.equal(pcChoice({ downloaded: true, on: false }).status, 'Downloaded, switched off');
   assert.equal(pcChoice({ downloaded: true, on: true }).action, 'switch');
   // The old local decision model is not offered by the default view.
   assert.equal(pcChoice({ available: false }).action, 'none');
-  assert.equal(pcChoice({ available: false }).status, 'Not available yet');
+  assert.equal(pcChoice({ available: false }).status, 'Not out yet');
   // A failed install keeps the engine's plain reason and offers Retry.
   const failed = pcChoice({ failed: 'Not enough disk space.' });
   assert.equal(failed.action, 'retry');

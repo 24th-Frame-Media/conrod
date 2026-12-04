@@ -46,13 +46,13 @@ const visionDetail = (rows) => {
   const off = rows.find((row) => /disabled in settings/i.test(row.detail ?? ''));
   if (off) return 'Vision is switched off in Settings; Conrod reads plates and numbers only.';
   const missing = rows.find((row) => !row.ready);
-  return missing?.detail ? `Vision is unavailable: ${missing.detail}` : 'No vision service is available.';
+  return missing?.detail ? `Car reading is not working: ${missing.detail}` : 'Nothing is set up to read cars.';
 };
 
 /**
  * `{ tone, label, detail }`: task state first (Running, Paused, Error), then setup. Missing
  * required models are "Setup needed"; a vision service that is off or down is the amber
- * "Ready · vision off". Optional models never change the badge.
+ * "Ready · cars not read". Optional models never change the badge.
  */
 export function healthStatus({ tasks = [], models = [] } = {}) {
   const active = (tasks ?? []).find((task) => task.state === 'running' || task.state === 'paused');
@@ -64,7 +64,7 @@ export function healthStatus({ tasks = [], models = [] } = {}) {
     };
   }
   const failed = (tasks ?? []).find((task) => task.state === 'failed');
-  if (failed) return { tone: 'error', label: 'Error', detail: failed.error || failed.label || '' };
+  if (failed) return { tone: 'error', label: 'Failed', detail: failed.error || failed.label || '' };
 
   const groups = modelGroups(models);
   const missing = groups.local.filter((model) => !model.ready);
@@ -76,6 +76,6 @@ export function healthStatus({ tasks = [], models = [] } = {}) {
     };
   }
   const visionOff = groups.vision.length > 0 && !groups.vision.some((model) => model.ready && !/disabled in settings/i.test(model.detail ?? ''));
-  if (visionOff) return { tone: 'warn', label: 'Ready · vision off', detail: visionDetail(groups.vision) };
+  if (visionOff) return { tone: 'warn', label: 'Ready · cars not read', detail: visionDetail(groups.vision) };
   return { tone: 'ok', label: 'Ready', detail: '' };
 }

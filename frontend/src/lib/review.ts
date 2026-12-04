@@ -109,7 +109,7 @@ function whyNote(frame: Frame, dets: Detection[], burstSize: number): string | n
     if (det?.cull_reason) return cullWords(det.cull_reason, subjectName(det), det, frame);
     return main ? `No sharp photo of ${subjectName(main)} in this frame.` : 'Nothing in this frame is sharp enough.';
   }
-  if (!main) return dets.length ? 'No car found: kept because focus is sharp' : null;
+  if (!main) return dets.length ? 'Kept: no car found, but the focus is sharp.' : null;
   const name = subjectName(main);
   const panned = dets.some((d) => d.panning);
   const verdict = main.rating_verdict ?? '';
@@ -165,10 +165,10 @@ function factsFor(frame: Frame, dets: Detection[], burstSize: number): FrameFact
     colourCss: first(attrs.map((a) => a.colour_hex)) ?? colour, team,
     panned: dets.some((d) => d.panning), pick: dets.some((d) => Boolean(d.burst_pick)) || Boolean(frame.burst_pick),
     reviewed: active.length > 0 && active.every((d) => Boolean(d.reviewed)),
-    cull: frameExcluded(frame, dets) ? (frame.rejected ? 'Rejected · excluded from ML' : 'Culled · excluded from ML') : null,
+    cull: frameExcluded(frame, dets) ? (frame.rejected ? 'Rejected · not used to learn your taste' : 'Culled · not used to learn your taste') : null,
     cullDetail: cullDetail(frame, dets),
     sharpEnd: sharpEndOf(frame, dets),
-    keepNote: keptByFocus ? 'No car found: kept because focus is sharp' : null,
+    keepNote: keptByFocus ? 'Kept: no car found, but the focus is sharp.' : null,
     why: whyNote(frame, dets, burstSize),
     text: [frame.path, ...plates, ...numbers, vehicle, colour, team, ...attrs.map((a) => a.driver), ...attrs.map((a) => a.country), ...attrs.map((a) => a.person_name)].join(' ').toLowerCase(),
   };
@@ -331,8 +331,8 @@ export function vehicleGroups(review: Review, visible: Set<number>, identifying:
     const processing = identifying && key.startsWith('processing-');
     const title = processing ? 'Being identified' : [attrs.make, attrs.model].filter(Boolean).join(' ') || (attrs.plate || (attrs.race_number && `#${attrs.race_number}`) || 'Unidentified vehicle');
     const subtitle = processing
-      ? `Analysing ${all.length} photos`
-      : `${all.length} shot${all.length === 1 ? '' : 's'}${attrs.plate ? ` · ${attrs.plate}` : ''}${attrs.race_number ? ` · #${attrs.race_number}` : ''}${attrs.team ? ` · ${attrs.team}` : ''}`;
+      ? `Reading ${all.length} photos`
+      : `${all.length} photo${all.length === 1 ? '' : 's'}${attrs.plate ? ` · ${attrs.plate}` : ''}${attrs.race_number ? ` · #${attrs.race_number}` : ''}${attrs.team ? ` · ${attrs.team}` : ''}`;
     out.push({ key, frames, total: all.length, title, subtitle });
   }
   return out;
