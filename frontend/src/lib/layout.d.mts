@@ -26,3 +26,8 @@ export function layoutMode(page: string, view?: string): LayoutMode;
 export function inspectorOverlays(mode: LayoutMode, vw: number): boolean;
 export function sectionKey(mode: LayoutMode, id: string): string;
 export function parseSectionOpen(raw: string | null | undefined, fallback: boolean): boolean;
+export const CELL_STEPS: readonly number[];
+export const DEFAULT_CELL: { albums: number; bursts: number };
+export function cellIndex(width: number): number;
+export function stepCell(width: number, delta: number): number;
+export function parseCell(raw: string | null | undefined, fallback: number): number;

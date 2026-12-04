@@ -78,3 +78,18 @@ test('sidebar sections remember open or closed per mode', () => {
   assert.equal(parseSectionOpen(null, true), true);
   assert.equal(parseSectionOpen('junk', false), false);
 });
+
+test('the size slider has five steps, + and - move one and hold at the ends', async () => {
+  const { CELL_STEPS, DEFAULT_CELL, cellIndex, stepCell, parseCell } = await import('../src/lib/layout.mjs');
+  assert.deepEqual(CELL_STEPS, [200, 240, 280, 340, 420]);
+  assert.equal(DEFAULT_CELL.albums, 340);
+  assert.equal(DEFAULT_CELL.bursts, 280);
+  assert.equal(stepCell(340, 1), 420);
+  assert.equal(stepCell(420, 1), 420);
+  assert.equal(stepCell(200, -1), 200);
+  assert.equal(stepCell(280, -1), 240);
+  assert.equal(cellIndex(300), 2);
+  assert.equal(parseCell('999', 280), 420);
+  assert.equal(parseCell(null, 280), 280);
+  assert.equal(parseCell('abc', 340), 340);
+});

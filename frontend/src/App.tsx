@@ -10,7 +10,7 @@ import { WhatsNewSheet } from './components/WhatsNewSheet';
 import { call, engine, inTauri, mocked } from './lib/api';
 import { filename } from './lib/review';
 import { queueLabel } from './lib/format';
-import { healthStatus, modelGroups } from './lib/health.mjs';
+import { healthStatus } from './lib/health.mjs';
 import { openJobPage } from './lib/navigation.mjs';
 import { classifyScanError, type ScanFailure } from './lib/scanError.mjs';
 import { buildRunSnapshot } from './lib/runSnapshot.mjs';
@@ -37,8 +37,10 @@ import { useToast } from './state/toast';
 import { useEngine } from './state/useEngine';
 import { useHotkeys } from './state/useHotkeys';
 import { useIdentifyProgress } from './state/useIdentifyProgress';
-import { useLayout } from './state/useLayout';
-import { layoutMode } from './lib/layout.mjs';
+import { useCellSize, useLayout } from './state/useLayout';
+import { SlotsContext } from './components/ShellSlots';
+import { SideModeContext } from './components/SideSection';
+import { layoutMode, stepCell } from './lib/layout.mjs';
 import { useReview } from './state/useReview';
 import { useScanProgress } from './state/useScanProgress';
 import { useScanStatus } from './state/useScanStatus';
@@ -67,6 +69,12 @@ export function App() {
   const [reviewView, setReviewView] = useState<ReviewView>('grid');
   useEffect(() => { if (page !== 'Review') setReviewView('grid'); }, [page]);
   const layout = useLayout(layoutMode(page, reviewView));
+  const [libCell, setLibCell] = useCellSize('albums');
+  const [burstCell, setBurstCell] = useCellSize('bursts');
+  const [sideTopEl, setSideTopEl] = useState<HTMLElement | null>(null);
+  const [sideEl, setSideEl] = useState<HTMLElement | null>(null);
+  const [inspEl] = useState<HTMLElement | null>(null);
+  const slots = useMemo(() => ({ sideTop: sideTopEl, side: sideEl, insp: inspEl }), [sideTopEl, sideEl, inspEl]);
   const [help, setHelp] = useState(false);
   const [showBoxes, setShowBoxes] = useLocalFlag('conrod.boxes', true);
   const [dev, setDev] = useState<DevStart | null>(null);
@@ -146,24 +154,6 @@ export function App() {
   const view: Page = page;
   const running = jobId != null && status.activeJob === jobId && (scanLive[jobId]?.progress.state ?? 'running') === 'running';
   const health = healthStatus({ tasks: status.tasks, models: eng.models });
-  // The Library strip's "Setup needed" line: model readiness, computed here so the
-  // screen itself no longer needs the models / health props the old rail used.
-  const { local: libraryLocal } = modelGroups(eng.models);
-  const librarySetup = {
-    needed: libraryLocal.some((m) => !m.ready),
-    ready: libraryLocal.filter((m) => m.ready).length,
-    total: libraryLocal.length,
-  };
-  const goPage = (next: Page) => {
-    if (next === 'Scan' && status.activeJob != null) setJobId(status.activeJob);
-    if (next === 'Identify') {
-      // The tab is live for whichever album is identifying: open that album, not the last one browsed.
-      const key = status.operations.find((k) => k === `Identifying:${jobId}`) ?? status.operations.find((k) => k.startsWith('Identifying:'));
-      const id = key ? Number(key.slice('Identifying:'.length)) : NaN;
-      if (Number.isFinite(id)) setJobId(id);
-    }
-    setPage(next);
-  };
   // The request is for one visit: leaving Settings forgets it, so the next visit opens on the first tab.
   useEffect(() => { if (page !== 'Settings') setSettingsTab(undefined); }, [page]);
   // The Vision off card's button: switch vision on for this album alone, or go and set a service up.
@@ -406,6 +396,11 @@ export function App() {
     togglePanel: (panel) => layout.toggle(panel),
     toggleAllPanels: layout.toggleAll,
     openImport: () => setShowImport(true),
+    stepSize: (delta) => {
+      if (page === 'Library') { setLibCell(stepCell(libCell, delta)); return true; }
+      if (page === 'Review' && reviewVerbs.current.view === 'grid') { setBurstCell(stepCell(burstCell, delta)); return true; }
+      return false;
+    },
   });
   const crumbs: Crumb[] = (() => {
     const library: Crumb = { label: 'Library', onClick: () => setPage('Library') };
@@ -416,10 +411,12 @@ export function App() {
   })();
 
   return (
+    <SideModeContext.Provider value={layout.mode}>
+    <SlotsContext.Provider value={slots}>
     <div className="app" style={layout.vars}>
       <TitleBar crumbs={crumbs} jobs={eng.jobs} status={status} dev={devInfo} reloadState={reloadState} />
       <div className={`shell${layout.sideHidden ? ' side-off' : ''}`} data-mode={layout.mode}>
-      <Sidebar page={view} mode={layout.mode} jobs={eng.jobs} jobId={jobId} activeJob={status.activeJob} queue={status.queue ?? []} onLibrary={() => setPage('Library')} onOpenJob={openJob}
+      <Sidebar page={view} jobs={eng.jobs} jobId={jobId} activeJob={status.activeJob} queue={status.queue ?? []} onLibrary={() => setPage('Library')} onOpenJob={openJob} topRef={setSideTopEl} slotRef={setSideEl}
         activity={<ActivityBlock status={status} jobs={eng.jobs} models={eng.models} health={health} actions={actions} defaultOpen={dev?.popover ?? false}
           scanRows={runSnapshot.jobs} activeJobId={runSnapshot.activeJob ?? status.activeJob} onOpenJob={openJob} scanPaused={runSnapshot.paused} parkedStages={runSnapshot.parkedStages} />}
         onImport={() => setShowImport(true)} onSettings={() => setPage('Settings')} onHelp={() => setHelp(true)} />
@@ -431,9 +428,8 @@ export function App() {
       <main className="stage" key={view}>
         {view === 'Library' && (
           <Library jobs={eng.jobs} scanning={scanning} live={scanLive} activeJob={status.activeJob} queue={status.queue ?? []}
-            setup={librarySetup} onOpen={(j) => openJob(j.id)} onNewScan={() => setShowImport(true)}
+            cell={libCell} onCell={setLibCell} onSetup={wizard.openManually} onOpen={(j) => openJob(j.id)} onNewScan={() => setShowImport(true)}
             onResume={(j) => void startScan({ jobId: j.id })} onUnqueue={actions.unqueue}
-            onOpenSettings={() => visionAction('service')}
             onDelete={(j) => void run(async () => {
               await engine.deleteJob(j.id);
               await eng.refreshJobs();
@@ -521,5 +517,7 @@ export function App() {
       <WhatsNewSheet visible={whatsNew.open && wizard.decided && !wizard.open} fresh={whatsNew.fresh} earlier={whatsNew.earlier} onClose={whatsNew.close} />
       <Splash gone={eng.ready && startup.settled} status={startup.status} version={appVersion ?? (import.meta.env.DEV && mocked ? '0.0.0-mock' : null)} dev={devInfo} />
     </div>
+    </SlotsContext.Provider>
+    </SideModeContext.Provider>
   );
 }

@@ -36,6 +36,8 @@ export type Hotkeys = {
   toggleAllPanels: () => void;
   /** Ctrl+I: the import sheet. */
   openImport: () => void;
+  /** + and -: the thumbnail size in a grid. Returns true when it took the key (the loupe keeps + and - for zoom). */
+  stepSize: (delta: 1 | -1) => boolean;
 };
 
 /** One window-level key handler; it always sees the latest props and never fires from a text field. */
@@ -62,6 +64,7 @@ export function useHotkeys(keys: Hotkeys) {
       const inChrome = ownsActivationKeys(target);
       if (k === 'escape') { h.closeOverlays(); return; }
       if (k === '?') { e.preventDefault(); h.toggleHelp(); return; }
+      if ((k === '+' || k === '=' || k === '-' || k === '_') && !document.querySelector('dialog[open]') && h.stepSize(k === '+' || k === '=' ? 1 : -1)) { e.preventDefault(); return; }
       if (k === 'f6') { e.preventDefault(); h.togglePanel('strip'); return; }
       if (k === 'f7') { e.preventDefault(); h.togglePanel('side'); return; }
       if (k === 'f8') { e.preventDefault(); h.togglePanel('insp'); return; }

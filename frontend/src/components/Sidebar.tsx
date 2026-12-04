@@ -1,20 +1,17 @@
 import type { ReactNode } from 'react';
 import { Icon } from './basics';
-import { SideModeContext, SideSection } from './SideSection';
+import { SideSection } from './SideSection';
 import { statusBucket } from '../lib/library.mjs';
 import type { Job, Page } from '../lib/types';
-import type { LayoutMode } from '../lib/layout.mjs';
 import { COMPACT_WIDTH } from '../lib/layout.mjs';
 
 type Props = {
-  page: Page; mode: LayoutMode;
+  page: Page;
   jobs: Job[]; jobId: number | null; activeJob: number | null; queue: number[];
   onLibrary: () => void; onOpenJob: (id: number) => void;
   onImport: () => void; onSettings: () => void; onHelp: () => void;
-  /** The sections above the album list that belong to the open album: modes and filters. */
-  top?: ReactNode;
-  /** Sections after the album list: the filters. */
-  children?: ReactNode;
+  /** Where a screen puts the mode tabs (above the album list) and its filter sections (below it). */
+  topRef: (el: HTMLElement | null) => void; slotRef: (el: HTMLElement | null) => void;
   /** The activity block, pinned above the footer. */
   activity?: ReactNode;
 };
@@ -24,14 +21,13 @@ const DOT: Record<string, string> = { scanning: 'running', queued: 'queued', err
 const dotOf = (job: Job, activeJob: number | null, queue: number[]) => DOT[statusBucket(job, { activeJob, queue }) as string] ?? '';
 
 /** The left column: where you are going (albums, the activity block), what filters the open album (sections), and a pinned footer. */
-export function Sidebar({ page, mode, jobs, jobId, activeJob, queue, onLibrary, onOpenJob, onImport, onSettings, onHelp, top, children, activity }: Props) {
+export function Sidebar({ page, jobs, jobId, activeJob, queue, onLibrary, onOpenJob, onImport, onSettings, onHelp, topRef, slotRef, activity }: Props) {
   const inAlbum = page === 'Review' || page === 'Scan' || page === 'Identify';
   const ordered = [...jobs].sort((a, b) => b.created_at - a.created_at);
   return (
-    <SideModeContext.Provider value={mode}>
       <nav className="sidebar" aria-label="Albums and filters">
         <div className="side-scroll">
-          {top}
+          <div className="side-slot" ref={topRef} />
           <button type="button" className={`side-row${page === 'Library' ? ' on' : ''}`} aria-current={page === 'Library' ? 'page' : undefined} onClick={onLibrary}>
             <Icon name="images" size={15} />
             <span className="side-row-label">All albums</span>
@@ -54,7 +50,7 @@ export function Sidebar({ page, mode, jobs, jobId, activeJob, queue, onLibrary, 
               {jobs.length === 0 && <li className="side-empty">No albums yet</li>}
             </ul>
           </SideSection>
-          {children}
+          <div className="side-slot" ref={slotRef} />
         </div>
         {activity}
         <div className="side-foot">
@@ -74,6 +70,5 @@ export function Sidebar({ page, mode, jobs, jobId, activeJob, queue, onLibrary, 
           </button>
         </div>
       </nav>
-    </SideModeContext.Provider>
   );
 }

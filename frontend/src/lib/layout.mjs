@@ -115,3 +115,25 @@ export const inspectorOverlays = (mode, vw) => mode === 'grid' && vw < COMPACT_W
 /** Sidebar sections remember open or closed per mode: Library and Loupe keep their own. */
 export const sectionKey = (mode, id) => `conrod.side.${mode}.${id}`;
 export const parseSectionOpen = (raw, fallback) => (raw === '1' ? true : raw === '0' ? false : fallback);
+
+/** Thumbnail width steps for the size slider, in px. Albums open on 340, bursts on 280. */
+export const CELL_STEPS = [200, 240, 280, 340, 420];
+export const DEFAULT_CELL = { albums: 340, bursts: 280 };
+
+/** The step nearest a stored width, so an old or odd value still lands on the slider. */
+export function cellIndex(width) {
+  let best = 0;
+  for (let i = 1; i < CELL_STEPS.length; i++) if (Math.abs(CELL_STEPS[i] - width) < Math.abs(CELL_STEPS[best] - width)) best = i;
+  return best;
+}
+
+/** One + or - press: the next width up or down, held at the ends. */
+export function stepCell(width, delta) {
+  const i = Math.min(CELL_STEPS.length - 1, Math.max(0, cellIndex(width) + Math.sign(delta)));
+  return CELL_STEPS[i];
+}
+
+export const parseCell = (raw, fallback) => {
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? CELL_STEPS[cellIndex(n)] : fallback;
+};

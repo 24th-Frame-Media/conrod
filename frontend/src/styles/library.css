@@ -3,59 +3,30 @@
    collides with the shared screens.css that other screens / branches edit.
    Only global theme tokens from base.css are used. */
 
-/* The .screen scroll container owns the sticky strip; each zone pads itself. */
-.lib { padding: 0; }
-
-/* 1. Start zone — a page header, not a card. */
-.lib-start {
-  display: flex; align-items: center; gap: var(--space-5);
-  padding: var(--space-6) 28px var(--space-5);
-}
-.lib-start-text { flex: 1; min-width: 0; }
-.lib-start h1 { margin: 0; font-size: var(--fs-2xl); font-weight: 500; letter-spacing: -.015em; }
-.lib-helper { margin: var(--space-1) 0 0; color: var(--text-mute); font-size: var(--fs-sm); }
+.lib { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.lib-scroll { flex: 1; min-height: 0; overflow-y: auto; }
 .lib-import { flex: none; display: inline-flex; align-items: center; gap: var(--space-2); }
-
-/* 2. Status strip — one full-width 40px row, sticky at the top of .screen. */
-.lib-strip {
-  position: sticky; top: 0; z-index: 5;
-  display: flex; align-items: center; gap: var(--space-4);
-  min-height: 40px; padding: 0 28px;
-  background: var(--surface-2);
-  border-top: 1px solid var(--line-soft);
-  border-bottom: 1px solid var(--line-soft);
-  font-size: var(--fs-xs);
-}
-.lib-work { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--space-3); color: var(--text-dim); }
-.lib-work-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lib-work .lib-link { flex: none; }
-.lib-work--busy { color: var(--text); }
-.lib-work--bad { color: var(--bad); }
-.lib-strip-right { display: flex; align-items: center; gap: var(--space-3); flex: none; white-space: nowrap; color: var(--text-mute); }
+.lib-search { width: 220px; }
+.lib-bar-sel, .screen-bar select { width: auto; cursor: pointer; }
+.lib-alert { flex: none; padding: var(--space-2) var(--space-4); background: var(--surface-2); border-bottom: 1px solid var(--line-soft); color: var(--bad); font-size: var(--fs-sm); }
 .lib-link { font: inherit; font-size: var(--fs-xs); font-weight: 500; color: var(--primary); background: none; border: 0; padding: 0; border-radius: 0; cursor: pointer; text-decoration: none; }
 .lib-link:hover { text-decoration: underline; text-underline-offset: 3px; border: 0; }
-.lib-sep { color: var(--text-mute); }
 
-/* 3. Albums zone — one filter row above two labelled groups. */
-.lib-zone { padding: var(--space-5) 28px 44px; }
-.lib-filters { display: flex; align-items: center; gap: var(--space-3); margin-bottom: var(--space-6); flex-wrap: wrap; }
-.lib-search { width: 220px; }
-.lib-filters select { width: 168px; cursor: pointer; }
-.lib-count { margin-left: auto; color: var(--text-mute); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
-.lib-group + .lib-group { margin-top: 28px; }
-.lib-group-head { margin: 0 0 var(--space-3); font-size: var(--fs-sm); font-weight: 500; color: var(--text); letter-spacing: .01em; }
+.lib-zone { padding: var(--space-4) var(--space-4) 44px; }
+.lib-group + .lib-group { margin-top: var(--space-6); }
+.lib-group-head { margin: 0 0 var(--space-3); font-size: var(--fs-md); font-weight: 500; color: var(--text); letter-spacing: .01em; }
 .lib-group-head .lib-group-count { color: var(--text-mute); font-weight: 500; font-variant-numeric: tabular-nums; }
 
 /* The cover wall: 3:2 native RAW ratio, capped at 300px tall.
    auto-fill (not auto-fit) keeps the empty tracks on a partial row, so a lone
    album stays the same width as a full row instead of stretching into one
    giant card. The card max-width is a hard ceiling for any very wide track. */
-.lib-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: var(--space-5); }
-.lib-card { cursor: pointer; position: relative; min-width: 0; max-width: 420px; border-radius: var(--radius); animation: stage-in .22s var(--ease) backwards; }
+.lib-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--cell, 340px), 1fr)); gap: var(--space-4); }
+.lib-card { cursor: pointer; position: relative; min-width: 0; border-radius: var(--radius); animation: stage-in .22s var(--ease) backwards; }
 .lib-card:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; }
 .lib-shot {
   position: relative; width: 100%;
-  aspect-ratio: 3 / 2; max-height: 300px;
+  aspect-ratio: 3 / 2;
   border-radius: var(--radius); border: 1px solid var(--line-soft);
   overflow: hidden; transition: border-color .12s var(--ease);
 }
@@ -99,9 +70,13 @@
 
 .lib-name { margin: var(--space-3) 2px 2px; font-weight: 500; font-size: var(--fs-md); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lib-meta { margin: 0 2px; color: var(--text-mute); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: 18px; }
-.lib-primary { display: block; width: 100%; margin-top: var(--space-3); padding: var(--space-2) var(--space-3); font-size: var(--fs-sm); font-weight: 500; border-radius: var(--radius); background: var(--surface-2); border: 1px solid var(--line); color: var(--text); }
-.lib-primary:hover { background: var(--surface-3); border-color: var(--line-hover); color: var(--text); }
+.lib-primary { display: inline-block; margin: var(--space-1) 2px 0; padding: 0; font-size: var(--fs-sm); font-weight: 500; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-dim); }
+.lib-primary:hover { background: transparent; border: 0; color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+.lib-primary::after { content: " \203A"; }
 .lib-hint { margin: var(--space-2) 2px 0; color: var(--text-mute); font-size: var(--fs-xs); }
 
 .lib-no-match { padding: 40px var(--space-4) 64px; }
 .lib-clear { margin-top: var(--space-1); }
+
+.lib-status-select { display: none; }
+@media (min-width: 1700px) { .lib-status-select { display: block; } }

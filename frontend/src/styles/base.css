@@ -214,6 +214,16 @@ button.crumb:hover { color: var(--text); background: var(--fill-2); }
 .act-bar i { display: block; height: 100%; background: var(--accent); transition: width .3s var(--ease); }
 .act-bar i.paused { background: var(--warn); }
 
+/* The 48px bar at the top of a centre screen: title and status line on the left, controls on the right. */
+.screen-bar { flex: none; height: var(--bar-h); display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-4); background: var(--bg); border-bottom: 1px solid var(--line-soft); min-width: 0; }
+.screen-bar-title { display: flex; flex-direction: column; justify-content: center; min-width: 0; line-height: 1.25; }
+.screen-bar-title h1 { margin: 0; font-size: var(--fs-md); font-weight: 600; }
+.screen-bar-sub { font-size: var(--fs-xs); color: var(--text-mute); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.screen-bar > input, .screen-bar > select, .screen-bar > button { height: 32px; padding-top: 0; padding-bottom: 0; flex: none; }
+.size-slider { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--text-mute); flex: none; }
+.size-slider input[type="range"] { width: 96px; height: auto; padding: 0; border: 0; background: transparent; }
+.side-slot:empty { display: none; }
+
 /* Sidebar sections: sentence-case title, a count, a caret. */
 .side-section { display: flex; flex-direction: column; margin-top: var(--space-2); }
 .side-head { display: flex; align-items: center; gap: var(--space-1); }

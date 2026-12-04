@@ -6,20 +6,25 @@ import { coverTint, etaText, pct } from '../lib/format';
 import { overallEta, overallFraction } from '../lib/scan.mjs';
 import {
   STATUS_OPTIONS, SORT_OPTIONS, albumCount, cardView, groupAlbums, groupTitle,
-  setupLine, stripWork, visibleJobs,
+  matchesStatus, stripWork, visibleJobs,
 } from '../lib/library.mjs';
+import { CELL_STEPS, cellIndex } from '../lib/layout.mjs';
+import { InSide } from '../components/ShellSlots';
+import { SideSection } from '../components/SideSection';
 import type { ScanLive } from '../state/useScanProgress';
 import type { Job } from '../lib/types';
 import '../styles/library.css';
 
-/** Model readiness for the strip's "Set up" line, computed once in App. */
-type Setup = { needed: boolean; ready: number; total: number };
 type Props = {
   jobs: Job[]; scanning: boolean; live: Record<number, ScanLive>; activeJob: number | null;
   /** Albums waiting their turn, first to run first. */
-  queue: number[]; setup: Setup;
+  queue: number[];
+  /** Thumbnail width in px (one of the five slider steps) and its setter; App owns it so + and - can step it. */
+  cell: number; onCell: (px: number) => void;
   onOpen: (job: Job) => void; onNewScan: () => void; onResume: (job: Job) => void;
-  onDelete: (job: Job) => void; onUnqueue: (job: Job) => void; onOpenSettings: () => void;
+  onDelete: (job: Job) => void; onUnqueue: (job: Job) => void;
+  /** Open the setup wizard again (the empty state offers it). */
+  onSetup: () => void;
 };
 
 /** One album cover card. The same six parts in every state: chip, overflow,
@@ -93,10 +98,9 @@ function JobCard({ job, active, live, queue, scanningElsewhere, onOpen, onResume
   );
 }
 
-/** Home: one column, no rail. Start zone → sticky status strip → filter row and
- *  two labelled groups of cover cards. Setup and lifetime totals live in
- *  Settings / the health popover and the GlobalStatsModal. */
-export function Library({ jobs, scanning, live, activeJob, queue, setup, onOpen, onNewScan, onResume, onDelete, onUnqueue, onOpenSettings }: Props) {
+/** Home: a 48px top bar (title, search, sort, size, statistics, import) over two labelled groups of cover cards.
+ *  The status filter lives in the sidebar; what is running lives in its activity block. */
+export function Library({ jobs, scanning, live, activeJob, queue, cell, onCell, onOpen, onNewScan, onResume, onDelete, onUnqueue, onSetup }: Props) {
   const [doomed, setDoomed] = useState<Job | null>(null);
   const [statsOpen, setStatsOpen] = useState(false);
   const [search, setSearch] = useState('');
@@ -120,53 +124,68 @@ export function Library({ jobs, scanning, live, activeJob, queue, setup, onOpen,
     error: errorJob ? { label: errorJob.label, kind: 'folder_unreachable' } : null,
     elsewhere: aScanIsRunning && otherUnfinished,
   });
-  const setupText = setupLine(setup);
+  const photos = jobs.reduce((n, j) => n + j.total, 0);
+  const ctx = { activeJob, queue };
 
   const visible = visibleJobs(jobs, { search, status, activeJob, queue });
   const groups = groupAlbums(visible, { activeJob, queue, sort });
   const clearFilters = () => { setSearch(''); setStatus('all'); setSort('newest'); };
 
   return (
-    <div className="screen lib">
-      <header className="lib-start">
-        <div className="lib-start-text">
-          <h1>Your albums</h1>
-          <p className="lib-helper">Import a shoot: Conrod measures sharpness, groups bursts and suggests keepers.</p>
+    <div className="lib">
+      <header className="screen-bar">
+        <div className="screen-bar-title">
+          <h1>Albums</h1>
+          <span className="screen-bar-sub">{albumCount(jobs.length)} · {photos.toLocaleString()} photos</span>
         </div>
-        <button className="primary lib-import" onClick={onNewScan}><Icon name="plus" size={15} /> Import photos</button>
-      </header>
-
-      <div className="lib-strip">
-        <span className={`lib-work lib-work--${work.tone}`}>
-          <span className="lib-work-text">{work.text}</span>
-          {work.watch && scanJob && <button className="lib-link" onClick={() => onOpen(scanJob)}>Watch scan</button>}
-        </span>
-        <div className="lib-strip-right">
-          {setupText && <span>{setupText} ·</span>}
-          <button className="lib-link" onClick={onOpenSettings}>Set up</button>
-          <span className="lib-sep">·</span>
-          <button className="lib-link" onClick={() => setStatsOpen(true)}>View statistics</button>
-        </div>
-      </div>
-
-      {jobs.length === 0 ? (
-        <Empty icon="folder" title="No albums yet">
-          <p>Drop a folder with photos anywhere on this window, or press <b>Import photos</b>. Conrod measures sharpness, groups bursts and suggests keepers.</p>
-        </Empty>
-      ) : (
-        <div className="lib-zone">
-          <div className="lib-filters">
+        <div className="spacer" />
+        {jobs.length > 0 && (
+          <>
             <input className="lib-search" type="search" placeholder="Search albums" aria-label="Search albums"
               value={search} onChange={(e) => setSearch(e.target.value)} />
-            <select value={status} aria-label="Filter by status" onChange={(e) => setStatus(e.target.value)}>
+            <select className="lib-status-select" value={status} aria-label="Filter by status" onChange={(e) => setStatus(e.target.value)}>
               {STATUS_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
             </select>
             <select value={sort} aria-label="Sort albums" onChange={(e) => setSort(e.target.value)}>
               {SORT_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
             </select>
-            <span className="lib-count">{albumCount(visible.length)}</span>
-          </div>
+            <label className="size-slider" title="Thumbnail size (+ and -)">
+              <Icon name="images" size={14} />
+              <input type="range" min={0} max={CELL_STEPS.length - 1} step={1} value={cellIndex(cell)} aria-label="Thumbnail size"
+                onChange={(e) => onCell(CELL_STEPS[Number(e.target.value)])} />
+            </label>
+          </>
+        )}
+        <button className="ghost bar-stats" title="Totals across every album" onClick={() => setStatsOpen(true)}>Statistics</button>
+        <button className="primary lib-import" onClick={onNewScan}><Icon name="plus" size={15} /> Import photos</button>
+      </header>
 
+      {work.tone === 'bad' && <div className="lib-alert" role="alert">{work.text}</div>}
+
+      {jobs.length > 0 && (
+        <InSide>
+          <SideSection id="status" title="Status">
+            {STATUS_OPTIONS.map((o) => (
+              <button key={o.value} type="button" className={`side-row${status === o.value ? ' on' : ''}`} aria-pressed={status === o.value} onClick={() => setStatus(o.value)}>
+                <span className="side-row-label">{o.label}</span>
+                <span className="side-count">{jobs.filter((j) => matchesStatus(j, o.value, ctx)).length}</span>
+              </button>
+            ))}
+          </SideSection>
+        </InSide>
+      )}
+
+      <div className="lib-scroll">
+      {jobs.length === 0 ? (
+        <Empty icon="folder" title="No albums yet">
+          <p>Drop a folder with photos anywhere on this window, or press <b>Import photos</b>. Conrod measures sharpness, groups bursts and suggests keepers.</p>
+          <div className="actions-row end" style={{ justifyContent: 'center' }}>
+            <button className="primary" onClick={onNewScan}><Icon name="plus" size={15} /> Import photos</button>
+            <button className="ghost" onClick={onSetup}>Set up Conrod</button>
+          </div>
+        </Empty>
+      ) : (
+        <div className="lib-zone">
           {visible.length === 0 ? (
             <Empty icon="images" title="No albums match these filters">
               <button className="ghost" onClick={clearFilters}>Clear filters</button>
@@ -180,7 +199,7 @@ export function Library({ jobs, scanning, live, activeJob, queue, setup, onOpen,
                 <h2 className="lib-group-head" aria-label={groupTitle(label, items.length)}>
                   {label} <span className="lib-group-count">· {items.length}</span>
                 </h2>
-                <div className="lib-cards">
+                <div className="lib-cards" style={{ '--cell': `${cell}px` } as React.CSSProperties}>
                   {items.map((job) => (
                     <JobCard key={job.id} job={job} active={job.id === activeJob} live={live[job.id]} queue={queue}
                       scanningElsewhere={aScanIsRunning}
@@ -193,6 +212,7 @@ export function Library({ jobs, scanning, live, activeJob, queue, setup, onOpen,
           )}
         </div>
       )}
+      </div>
 
       {doomed && (
         <Confirm title="Forget this album?" action="Forget album" onCancel={() => setDoomed(null)}

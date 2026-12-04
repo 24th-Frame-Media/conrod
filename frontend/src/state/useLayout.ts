@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
+  DEFAULT_CELL, parseCell,
   clampInsp, clampSide, clampStrip, defaultsFor, inspectorOverlays, layoutKey, parseLayout, resolveLayout, toggleAll, togglePanel,
   type LayoutMode, type LayoutState, type LayoutStored, type Panel,
 } from '../lib/layout.mjs';
@@ -76,3 +77,16 @@ export function useLayout(mode: LayoutMode): Layout {
 }
 
 export { defaultsFor };
+
+/** The thumbnail width for one grid ("albums" or "bursts"), one of the five slider steps, remembered. */
+export function useCellSize(kind: 'albums' | 'bursts'): [number, (px: number) => void] {
+  const key = `conrod.cell.${kind}`;
+  const [cell, setCell] = useState(() => {
+    try { return parseCell(localStorage.getItem(key), DEFAULT_CELL[kind]); } catch { return DEFAULT_CELL[kind]; }
+  });
+  const set = useCallback((px: number) => {
+    setCell(px);
+    try { localStorage.setItem(key, String(px)); } catch { /* not persisted */ }
+  }, [key]);
+  return [cell, set];
+}
