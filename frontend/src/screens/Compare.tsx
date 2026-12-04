@@ -40,7 +40,7 @@ function Pane({ frame, run, rv, showBoxes, onToggleBoxes, active, onActivate, zo
             <span className="mono muted" title={frame.path}>{filename(frame.path)}</span>
             <StarControl value={stars} onChange={(n) => void rv.mark({ stars: n }, frame.id)} />
             <button className={`ghost danger cut${frameExcluded(frame, dets) ? ' on' : ''}`} onClick={(e) => { e.stopPropagation(); void rv.mark({ rejected: !frameExcluded(frame, dets) }, frame.id); }}>
-              {frameExcluded(frame, dets) ? 'Restore for ML' : 'Reject'}
+              {frameExcluded(frame, dets) ? 'Undo reject' : 'Reject'}
             </button>
           </div>
         </>

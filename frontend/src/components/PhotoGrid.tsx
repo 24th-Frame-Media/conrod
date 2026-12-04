@@ -51,7 +51,7 @@ const Card = memo(function Card({ frame, facts, rank, selected, keeper, single, 
         ) : null}
         {rank != null && !keeper && !single && <RankBadge rank={rank} />}
         {Boolean(frame.picked) && <span className="focus picked" title="Picked (P)">picked</span>}
-        <button className="icon-btn" aria-label={facts?.cull ? 'Restore for ML' : 'Reject'} title={facts?.cull ? 'Restore for ML (U)' : 'Reject (X)'}
+        <button className="icon-btn" aria-label={facts?.cull ? 'Undo reject' : 'Reject'} title={facts?.cull ? 'Undo reject (U)' : 'Reject (X)'}
           onClick={(e) => { e.stopPropagation(); onReject(frame.id, !facts?.cull); }}><Icon name={facts?.cull ? 'undo' : 'x'} size={14} /></button>
         {facts?.cull && <div className="culled-note" title={facts.cullDetail ?? facts.cull}>{facts.cull}</div>}
         {frame.status !== 'done' && <span className="stack-count">{frame.status}</span>}

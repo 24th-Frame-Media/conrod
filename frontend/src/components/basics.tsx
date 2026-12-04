@@ -149,7 +149,6 @@ export function Splash({ gone, status, version, dev }: { gone: boolean; status?:
           {model && (
             <p className="splash-model">
               {model.name && <span>{model.name}</span>}
-              <code className="mono">{model.file}</code>
               {model.size && <span className="splash-size">{model.size}</span>}
             </p>
           )}

@@ -253,7 +253,7 @@ export function Viewer({ rv, run, showBoxes, onToggleBoxes, onClose, stack, keep
               className={`ghost danger cut${frameExcluded(frame, dets) ? ' on' : ''}`}
               onClick={() => void mark({ rejected: !frameExcluded(frame, dets) })}
             >
-              {frameExcluded(frame, dets) ? 'Restore for ML' : 'Reject'}
+              {frameExcluded(frame, dets) ? 'Undo reject' : 'Reject'}
             </button>
           </div>
 

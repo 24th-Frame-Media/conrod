@@ -298,7 +298,6 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
                         <span><b>Use the decision model</b><small>Already installed on this computer.</small></span>
                       </label>
                     )}
-                    <p className="muted">The v4 decision model is still training. Until it ships, moments are judged by the vision model.</p>
                   </>
                 )}
               </div>

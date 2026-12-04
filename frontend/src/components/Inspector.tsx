@@ -187,7 +187,7 @@ export function Inspector({
           className={`ghost danger cut${frameExcluded(frame, detections) ? ' on' : ''}`}
           onClick={() => onMark({ rejected: !frameExcluded(frame, detections) })}
         >
-          {frameExcluded(frame, detections) ? 'Restore for ML' : 'Reject'}
+          {frameExcluded(frame, detections) ? 'Undo reject' : 'Reject'}
         </button>
       </div>
 

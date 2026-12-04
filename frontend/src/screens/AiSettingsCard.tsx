@@ -536,7 +536,6 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
         <h3 className="mo-group">Reads photos</h3>
         {BUILTIN.models.filter((m) => m.role === 'vision').map(builtinRow)}
         <h3 className="mo-group">Makes decisions</h3>
-        <p className="note">The v4 decision model is still training. Until it ships, moments are judged by the vision model.</p>
         {momentSt.path === 'cloud' && (
           <p className="mo-served">Moments are judged by {momentSt.label}. The download below is only for this PC's local model.</p>
         )}
