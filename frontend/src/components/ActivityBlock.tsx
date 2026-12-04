@@ -165,7 +165,7 @@ export function ActivityBlock({
         >
           <span className="light" aria-hidden="true" />
           <span className="act-text">
-            <b className="act-title">{running ? (activeJob?.label ?? health.label) : health.label}</b>
+            <b className="act-title">{running ? (jobs.find((j) => j.id === (status.activeJob ?? identifyingId))?.label ?? health.label) : health.label}</b>
             {running && <span className="act-step">{summaryTask ? stepWord(summaryTask.label) : 'Working'}</span>}
             {!running && waiting.length > 0 && <span className="act-step">{plural(waiting.length, 'album')} waiting</span>}
             {running && runMeta && <span className="act-step num">{runMeta}</span>}

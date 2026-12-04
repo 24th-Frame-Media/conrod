@@ -359,32 +359,8 @@
 .insp-frame-stars { font-size: 10px; color: var(--text-dim); letter-spacing: 1px; }
 .insp-keeper { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 4px; background: var(--keeper-soft); color: var(--keeper); }
 .insp-keeper.picked { background: var(--keeper); color: var(--on-keeper); }
-.frame-side {
-  width: 380px;
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  padding: var(--space-4) var(--space-4);
-  gap: var(--space-2);
-  background: var(--surface);
-  border-left: 1px solid var(--line-soft);
-  border-radius: 0;
-  height: 100vh;
-  max-height: 100vh;
-  overflow: hidden;
-  box-sizing: border-box;
-}
-.frame-side-head { display: flex; align-items: flex-start; gap: var(--space-3); flex-shrink: 0; justify-content: space-between; }
-.frame-title-wrap { flex: 1; min-width: 0; }
-.frame-side-head h3 { flex: 1; margin: 0; font-size: var(--fs-md); font-weight: 500; color: var(--text); text-transform: none; letter-spacing: 0; line-height: 1.35; word-break: break-all; }
 .inspector-why { margin: 0; font-size: var(--fs-xs); line-height: 1.45; color: var(--text); flex-shrink: 0; }
 .warn-note { color: var(--warn); }
-.frame-side-foot { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) 0; border-top: 1px solid var(--line-soft); border-bottom: 1px solid var(--line-soft); flex-shrink: 0; margin-top: auto; }
-.frame-side-bottom-info { display: flex; align-items: center; justify-content: space-between; flex-shrink: 0; }
-.inspect-image { padding: 0; border: 1px solid var(--line-soft); border-radius: var(--radius); overflow: hidden; background: #08080a; line-height: 0; }
-.inspect-image:hover { border-color: var(--line-hover); }
-.inspect-image .image-load { aspect-ratio: 3 / 2; }
-.inspect-image img { width: 100%; height: 100%; object-fit: cover; }
 .cut { font-size: var(--fs-xs); padding: var(--space-1) var(--space-3); } .cut.on { background: rgba(229, 87, 92, .12); }
 .meta { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: var(--space-1) var(--space-4); font-size: var(--fs-xs); }
 .meta dt { color: var(--text-mute); } .meta dd { margin: 0; text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; }
@@ -457,10 +433,8 @@
 .loupe .zoom-tools, .loupe .viewer-stage-controls { transition: opacity .4s var(--ease); }
 .loupe.idle .zoom-tools, .loupe.idle .viewer-stage-controls { opacity: .7; }
 .loupe.idle .frame-step { opacity: 0 !important; }
-.viewer-subject { display: grid; gap: var(--space-1); padding-top: var(--space-2); margin-top: var(--space-2); border-top: 1px solid var(--line-soft); }
 #frame-caption { font-size: var(--fs-xs); line-height: 1.45; word-break: break-all; margin: 0; }
 .frame-pos { margin: 0; font-size: var(--fs-xs); text-align: center; font-variant-numeric: tabular-nums; }
-.viewer-meta-sub { font-size: var(--fs-xs); color: var(--text-mute); margin-top: 2px; }
 /* the frame's shot data: one compact line per field, ellipsised rather than allowed to widen the panel */
 .side-shot { flex-shrink: 0; margin: 0; padding: var(--space-2) 0 2px; border-top: 1px solid var(--line-soft); font-size: var(--fs-xs); gap: 1px var(--space-3); }
 .side-shot dt { white-space: nowrap; }
@@ -1051,11 +1025,6 @@
 /* Composition chips: under a frame in the expanded stack strip, and the selected frame's full set in the inspector. */
 /* The viewer's sidebar carries the same signals as Review's inspector, plus what the car was read as. */
 .viewer-vehicle { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-3); background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius); }
-.viewer-vehicle-number { font-size: var(--fs-2xl); font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; }
-.viewer-vehicle-facts { display: grid; gap: 2px; min-width: 0; }
-.viewer-vehicle-facts b { font-size: var(--fs-sm); font-weight: 500; }
-.viewer-vehicle-facts .muted { font-size: var(--fs-xs); }
-.viewer-vehicle .tag { justify-self: start; }
 .id-action-tags { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-top: var(--space-2); }
 .comp-labels { display: flex; flex-wrap: wrap; gap: var(--space-1); }.burst-strip .comp-labels { padding: 0 var(--space-2) var(--space-2); }
 /* The cleanest-background marker compares frames; it is not a measured label, so it reads as a note. */

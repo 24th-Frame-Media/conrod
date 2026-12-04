@@ -410,7 +410,8 @@ export function App() {
     if (page === 'Library') return [{ label: 'Library' }];
     if (page === 'Settings') return [library, { label: 'Settings' }];
     const album = { label: currentAlbum?.label ?? 'Album', onClick: () => setPage('Review') };
-    return page === 'Review' && rv.frame ? [library, album, { label: filename(rv.frame.path), mono: true }] : [library, album];
+    if (page === 'Review') return rv.frame ? [library, album, { label: filename(rv.frame.path), mono: true }] : [library, album];
+    return [library, { ...album, onClick: () => setPage('Review') }, { label: page === 'Scan' ? 'Import' : 'Identify' }];
   })();
 
   return (
