@@ -110,7 +110,7 @@ export function Identifications({ visible, jobId, albumLabel, identifying, onClo
                   <b>{r.frame_path?.split(/[\\/]/).pop() ?? `Photo ${r.image_id}`}</b>
                   <span className="muted">{summaryOf(r)}</span>
                 </div>
-                <span className="identified-conf mono">{read.confidence ? `${Math.round(read.confidence * 100)}%` : '—'}</span>
+                <span className="identified-conf mono">{read.confidence ? `${Math.round(read.confidence * 100)}%` : '-'}</span>
                 <span className={`identified-state ${read.reviewed ? 'done' : 'new'}`}>{read.reviewed ? 'Accepted' : 'New'}</span>
                 <button type="button" className="ghost small" disabled={busy || read.reviewed} onClick={() => void accept([r.id])}>Accept</button>
               </div>

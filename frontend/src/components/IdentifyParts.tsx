@@ -25,7 +25,7 @@ function VisionWhy({ reason, onAction }: { reason: VisionOffReason; onAction?: (
 /** The photo the subject was read from, by file name; a crop's own file name says nothing. */
 const caption = (item: IdentifyItem) => item.path?.split(/[\\/]/).pop() || fileName(item);
 
-export const hash = (number: string | null | undefined) => (number ? (number.startsWith('#') ? number : `#${number}`) : '—');
+export const hash = (number: string | null | undefined) => (number ? (number.startsWith('#') ? number : `#${number}`) : 'None');
 
 /** A field chip under the model's reply, only when the engine read something. */
 export function Chips({ item }: { item: IdentifyItem }) {
@@ -54,7 +54,7 @@ function FieldCell({ label, value, pending = false, muted = false }: {
       ) : pending ? (
         <span className="id-field-pending mono">reading…</span>
       ) : (
-        <span className="id-field-val empty mono">—</span>
+        <span className="id-field-val empty mono">None</span>
       )}
     </div>
   );
@@ -146,7 +146,7 @@ export function IdentifyLane({ worker, item, live, name = 'Worker', ocrOnly = fa
         {source && <span className="id-src-chip mono">{source}</span>}
         {layout === 'tile' && (conf != null
           ? <span className={`id-lane-conf id-lane-head-right mono ${tone}`}>{conf}%</span>
-          : <span className="id-lane-conf id-lane-head-right muted">—</span>)}
+          : <span className="id-lane-conf id-lane-head-right muted">None</span>)}
         {live && <i className={`id-lane-dot${layout === 'tile' ? ' compact' : ''}`} aria-hidden="true" />}
       </header>
 
@@ -170,11 +170,11 @@ export function IdentifyLane({ worker, item, live, name = 'Worker', ocrOnly = fa
             <span className="id-lane-number mono">{hash(item?.number)}</span>
             <div className="id-lane-facts">
               <b>{title}</b>
-              <span className="muted">{[item?.colour, item?.plate].filter(Boolean).join(' · ') || source || '—'}</span>
+              <span className="muted">{[item?.colour, item?.plate].filter(Boolean).join(' · ') || source || 'None'}</span>
             </div>
             {conf != null
               ? <span className={`id-lane-conf mono ${tone}`}>{conf}%</span>
-              : <span className="id-lane-conf muted">—</span>}
+              : <span className="id-lane-conf muted">None</span>}
           </div>
           {fields}
         </>
@@ -227,7 +227,7 @@ export function IdentifyDetail({ detail, prompt, live, visionOff, onVisionAction
                 <span className="id-conf-bar"><i className={tone} style={{ width: `${conf}%` }} /></span>
                 <span className={`id-conf-pct mono ${tone}`}>{conf}%</span>
               </>
-            ) : <span className="muted">—</span>}
+            ) : <span className="muted">None</span>}
           </div>
         </div>
       </section>

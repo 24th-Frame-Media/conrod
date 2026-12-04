@@ -58,8 +58,8 @@ test('cost line: est. $X per photo · $Y per 1,000, free / varies honestly', () 
   assert.match(line, /^est\. \$/);
   assert.match(line, /per photo · \$/);
   assert.match(line, /per 1,000 photos$/);
-  assert.equal(costLine([]), 'No models picked yet — no cost.');
-  assert.match(costLine([{ id: 'qwen3-vl:8b', local: true }]), /Free — runs on your own hardware/);
+  assert.equal(costLine([]), 'No models picked yet: no cost.');
+  assert.match(costLine([{ id: 'qwen3-vl:8b', local: true }]), /Free\. Runs on your own hardware/);
   assert.match(costLine([{ id: 'openrouter/auto', local: false }]), /varies per photo/);
   assert.match(costLine([{ id: 'jev-1.13-free', local: false }]), /free tier/);
 });
@@ -300,13 +300,13 @@ test('legacy rows without ids still match locally, and unavailable is honest', (
 });
 
 /* ── "None — skip" is excluded from cost and pool counts ────────────────── */
-test('"None — skip" is never billed or counted in the pool or cost', () => {
+test('"None (skip)" is never billed or counted in the pool or cost', () => {
   assert.equal(isPicked('none'), false);
   assert.equal(isPicked(''), false);
   assert.equal(isPicked('glm-5.3-flash'), true);
   // A stray "none" in picked is not a model (it used to be billed as "varies").
-  assert.equal(costLine([{ id: 'none', local: false }]), 'No models picked yet — no cost.');
-  assert.equal(costLine([{ id: '', local: false }]), 'No models picked yet — no cost.');
+  assert.equal(costLine([{ id: 'none', local: false }]), 'No models picked yet: no cost.');
+  assert.equal(costLine([{ id: '', local: false }]), 'No models picked yet: no cost.');
   assert.equal(
     costLine([{ id: 'none', local: false }, { id: 'glm-5.3-flash', local: false }]),
     costLine([{ id: 'glm-5.3-flash', local: false }]),

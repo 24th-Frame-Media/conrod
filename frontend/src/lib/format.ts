@@ -14,7 +14,7 @@ export const hiddenCopies = (copies?: number): string => (copies ? ` · ${plural
 export function jobState(job: Job): string {
   if (job.status === 'done') return 'Ready to review';
   if (job.status === 'done_errors') return `Ready to review · ${plural(job.errors ?? 0, 'photo')} could not be read`;
-  if (job.status === 'indexed') return 'Indexed — ready to cull';
+  if (job.status === 'indexed') return 'Indexed · ready to cull';
   if (job.status === 'scanning') return `Scanning ${pct(job.done, job.total)}%`;
   // Waiting its turn, or left waiting by a restart: the scan starts by hand.
   if (job.status === 'queued') return 'Not started';

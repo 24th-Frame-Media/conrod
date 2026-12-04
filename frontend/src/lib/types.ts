@@ -347,7 +347,7 @@ export const PROFILE_GROUPS: readonly ProfileGroup[] = [
     // stage samples the frames and suggests one of the 24 groups; accepting it
     // stores a normal preset. It comes first because an import that has not
     // been classified starts here.
-    id: 'auto', title: 'Auto', hint: 'No shoot type yet — the decision model suggests one after the scan', children: [],
+    id: 'auto', title: 'Auto', hint: 'No shoot type yet. The decision model suggests one after the scan', children: [],
   },
   {
     id: 'motorsport', title: 'Motorsport', hint: 'Numbers, pans and moments', children: [
@@ -380,7 +380,7 @@ export const PROFILE_GROUPS: readonly ProfileGroup[] = [
   },
   {
     id: 'event', title: 'Events & sport', hint: 'Crowds, action, stage and arenas', children: [
-      { id: 'event-shows', title: 'Live shows (performers)', hint: 'Performers, animals and prizes — not car shows' },
+      { id: 'event-shows', title: 'Live shows (performers)', hint: 'Performers, animals and prizes, not car shows' },
       { id: 'event-parties', title: 'Parties', hint: 'Candids and celebrations' },
       { id: 'wedding', title: 'Weddings', hint: 'Couple, guests, expressions' },
       { id: 'concert', title: 'Concerts', hint: 'Stage light, dark frames are fine' },

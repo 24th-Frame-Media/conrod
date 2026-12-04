@@ -57,9 +57,9 @@ test('only one rerun at a time: any rerun anywhere blocks the next', () => {
 test('the done toast carries the engine counts, and identify gets a short line', () => {
   assert.equal(rerunDoneText('moments', 'Judged 214 frames · 3 moments found · 12 keepers'), 'Judged 214 frames · 3 moments found · 12 keepers');
   assert.equal(rerunDoneText('pick', 'Picked 40 keepers from 214 frames across 60 passes'), 'Picked 40 keepers from 214 frames across 60 passes');
-  assert.equal(rerunDoneText('identify', 'Picking keepers'), 'Read cars again — done.');
-  assert.equal(rerunDoneText('rate', ''), 'Check sharpness again — done.');
-  assert.equal(rerunDoneText('detect', null), 'Find cars again — done.');
+  assert.equal(rerunDoneText('identify', 'Picking keepers'), 'Read cars again: done.');
+  assert.equal(rerunDoneText('rate', ''), 'Check sharpness again: done.');
+  assert.equal(rerunDoneText('detect', null), 'Find cars again: done.');
 });
 
 test('the started toast names the stage and points at Activity', () => {

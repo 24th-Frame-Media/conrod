@@ -108,7 +108,7 @@ function whyNote(frame: Frame, dets: Detection[], burstSize: number): string | n
     if (det?.cull_reason) return cullWords(det.cull_reason, subjectName(det), det, frame);
     return main ? `No sharp photo of ${subjectName(main)} in this frame.` : 'Nothing in this frame is sharp enough.';
   }
-  if (!main) return dets.length ? 'No car found — kept because focus is sharp' : null;
+  if (!main) return dets.length ? 'No car found: kept because focus is sharp' : null;
   const name = subjectName(main);
   const panned = dets.some((d) => d.panning);
   const verdict = main.rating_verdict ?? '';
@@ -167,7 +167,7 @@ function factsFor(frame: Frame, dets: Detection[], burstSize: number): FrameFact
     cull: frameExcluded(frame, dets) ? (frame.rejected ? 'Rejected · excluded from ML' : 'Culled · excluded from ML') : null,
     cullDetail: cullDetail(frame, dets),
     sharpEnd: sharpEndOf(frame, dets),
-    keepNote: keptByFocus ? 'No car found — kept because focus is sharp' : null,
+    keepNote: keptByFocus ? 'No car found: kept because focus is sharp' : null,
     why: whyNote(frame, dets, burstSize),
     text: [frame.path, ...plates, ...numbers, vehicle, colour, team, ...attrs.map((a) => a.driver), ...attrs.map((a) => a.country), ...attrs.map((a) => a.person_name)].join(' ').toLowerCase(),
   };

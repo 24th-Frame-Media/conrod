@@ -20,7 +20,7 @@ test('only a reason the engine knows counts as vision being off', () => {
 });
 
 test('the header says why vision is off, in the photographer\'s words', () => {
-  assert.equal(visionHeader('album'), 'Reading plates and numbers \u2014 vision model off for this album');
+  assert.equal(visionHeader('album'), 'Reading plates and numbers: vision model off for this album');
   assert.match(visionHeader('settings'), /off in Settings/);
   assert.match(visionHeader('no_service'), /no vision service set up/);
   assert.match(visionHeader('lanes'), /does not ask the vision model/);
@@ -64,7 +64,7 @@ test('the flow row and the ingest flowchart show the reason where the model name
   assert.doesNotMatch(node.meta, /qwen|off/, 'no model name, and "off" is never one');
   assert.match(node.meta, /3 workers/);
   const on = ingestNodes({ stages, identify: { ...live, model: 'glm-5.3-flash', vision_off_reason: null }, model: 'x', subject: SUBJECT_WORDS.vehicles }).find((n) => n.id === 'vision');
-  assert.equal(on.sub, 'Reading vehicles — glm-5.3-flash');
+  assert.equal(on.sub, 'Reading vehicles: glm-5.3-flash');
   assert.equal(on.off, false);
   assert.match(on.meta, /3 \/ 12 vehicles/);
 

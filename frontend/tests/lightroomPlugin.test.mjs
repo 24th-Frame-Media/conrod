@@ -8,7 +8,7 @@ test('an installed plug-in says which version, and asks for a restart only while
   assert.equal(pluginStatusLine({ installed: true, version: '1.0.0' }), 'Installed v1.0.0');
   assert.equal(
     pluginStatusLine({ installed: true, version: '1.0.0', running: true }),
-    'Installed v1.0.0 — restart Lightroom to load it',
+    'Installed v1.0.0: restart Lightroom to load it',
   );
   assert.equal(
     pluginStatusLine({ installed: true, version: '1.0.0', running: true, needsUpdate: true }),

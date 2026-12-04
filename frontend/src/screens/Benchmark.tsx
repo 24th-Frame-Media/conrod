@@ -244,7 +244,7 @@ export function Benchmark({ run, toast, settings, status }: Props) {
                                 {FIELDS.map((f) => {
                                   const got = isAnswer(ans) ? (ans[f] || '') : `error: ${ans}`;
                                   const mismatch = isAnswer(ans) && (t[f] || '').trim() && got.trim().toLowerCase() !== (t[f] || '').trim().toLowerCase();
-                                  return <td key={f} style={mismatch ? { color: 'var(--danger, #e0605a)' } : undefined}>{got || '—'}</td>;
+                                  return <td key={f} style={mismatch ? { color: 'var(--danger, #e0605a)' } : undefined}>{got || '-'}</td>;
                                 })}
                               </tr>
                             );

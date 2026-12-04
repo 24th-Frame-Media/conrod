@@ -112,7 +112,7 @@ function MergeDialog({
                     title={valA ? `Keep ${carA.plate}'s value` : 'No value'}
                   >
                     <span className="choice-source">A</span>
-                    <span className="choice-text">{valA || '—'}</span>
+                    <span className="choice-text">{valA || 'None'}</span>
                   </button>
 
                   <button
@@ -123,7 +123,7 @@ function MergeDialog({
                     title={valB ? `Keep ${carB.plate}'s value` : 'No value'}
                   >
                     <span className="choice-source">B</span>
-                    <span className="choice-text">{valB || '—'}</span>
+                    <span className="choice-text">{valB || 'None'}</span>
                   </button>
                 </div>
 

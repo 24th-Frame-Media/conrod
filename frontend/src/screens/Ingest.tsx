@@ -109,7 +109,7 @@ export function ScanFailureBanner({ failure, onRetry, onLibrary }: { failure: Sc
     <section className="scan-summary scan-failure" role="alert">
       <div className="ss-mark"><Icon name="x" size={20} /></div>
       <div className="ss-text">
-        <b>{failure.title}{failure.label ? ` — ${failure.label}` : ''}</b>
+        <b>{failure.title}{failure.label ? ` · ${failure.label}` : ''}</b>
         <span className="muted" title={failure.detail || undefined}>{failure.message}</span>
       </div>
       <div className="ss-actions">

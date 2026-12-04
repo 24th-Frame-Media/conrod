@@ -44,7 +44,7 @@ export const WIZARD_GROUPS = [
   ] },
   { id: 'event', title: 'Events & sport', hint: 'Crowds, action, stage and arenas', choices: [
     { id: 'event', title: 'Events & sport', hint: 'Crowds, action, stage and arenas' },
-    { id: 'event-shows', title: 'Live shows (performers)', hint: 'Performers, animals and prizes — not car shows' },
+    { id: 'event-shows', title: 'Live shows (performers)', hint: 'Performers, animals and prizes, not car shows' },
     { id: 'event-parties', title: 'Parties', hint: 'Candids and celebrations' },
     { id: 'wedding', title: 'Weddings', hint: 'Couple, guests, expressions' },
     { id: 'concert', title: 'Concerts', hint: 'Stage light, dark frames are fine' },

@@ -18,7 +18,7 @@ export function pluginStatusLine(status) {
   if (status.running && status.needsUpdate) {
     return 'Lightroom is open: restart it to pick up the update';
   }
-  if (status.running) return `${installed} — restart Lightroom to load it`;
+  if (status.running) return `${installed}: restart Lightroom to load it`;
   return installed;
 }
 

@@ -106,7 +106,7 @@ export function catalogTile(stats) {
   return {
     key: 'catalog',
     label: 'Matched LR picks',
-    value: percent == null ? '—' : `${percent}%`,
+    value: percent == null ? 'None' : `${percent}%`,
     sub: `${count(match.matched)} / ${count(compared)}`,
   };
 }

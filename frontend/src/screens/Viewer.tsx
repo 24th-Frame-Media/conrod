@@ -147,7 +147,7 @@ export function Viewer({ rv, run, showBoxes, onToggleBoxes, onClose, stack, keep
             <div className="frame-title-wrap">
               <h3 title={frame.path}>{filename(frame.path)}</h3>
               <p className="frame-meta-sub">
-                {frame.width ? `${frame.width} × ${frame.height}` : '—'}
+                {frame.width ? `${frame.width} × ${frame.height}` : 'None'}
                 {frame.rating != null ? ` · Focus ${frame.rating.toFixed(3)}` : ''}
                 {frame.burst_key != null ? ` · Burst #${frame.burst_key}` : ''}
               </p>
@@ -170,7 +170,7 @@ export function Viewer({ rv, run, showBoxes, onToggleBoxes, onClose, stack, keep
 
           {attrs && (
             <section className="viewer-vehicle" aria-label="Subject identification">
-              <span className="viewer-vehicle-number mono">{attrs.race_number ? `#${attrs.race_number}` : (attrs.plate ?? '—')}</span>
+              <span className="viewer-vehicle-number mono">{attrs.race_number ? `#${attrs.race_number}` : (attrs.plate ?? 'None')}</span>
               <div className="viewer-vehicle-facts">
                 <b>{vehicleName || (attrs.plate ? 'Plate read' : 'Unidentified subject')}</b>
                 <span className="muted">

@@ -30,7 +30,7 @@ test('flow nodes mark done, active and pending; vision lights both AI nodes', ()
   assert.deepEqual(nodes.map((node) => node.state), ['done', 'done', 'active', 'active', 'pending', 'pending']);
   assert.equal(nodes[2].label, 'Read');
   assert.equal(nodes[3].label, 'Vision');
-  assert.equal(flowNodes({ stage: 'vision' }, 'qwen2.5vl:7b', null, vehicles)[3].sub, 'Reading vehicles — Qwen2.5-VL', 'the VISION node says what it does and names the model plainly');
+  assert.equal(flowNodes({ stage: 'vision' }, 'qwen2.5vl:7b', null, vehicles)[3].sub, 'Reading vehicles: Qwen2.5-VL', 'the VISION node says what it does and names the model plainly');
   assert.equal(flowNodes({ stage: 'vision' }, 'qwen2.5vl:7b')[2].sub, 'plate + OCR', 'the other sublines stay put');
   // During the OCR phase, only READ lights up while VISION stays pending.
   const ocrNodes = flowNodes({ stage: 'vision', state: 'running', phase: { name: 'ocr', done: 10, total: 50, state: 'running' } }, 'qwen3-vl:8b-instruct-q4_K_M', null, vehicles);
