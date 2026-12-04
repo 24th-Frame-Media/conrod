@@ -201,11 +201,11 @@ export function Inspector({
 
       <dl className="meta">
         <dt>Size</dt>
-        <dd>{frame.width ? `${frame.width} × ${frame.height}` : '—'}</dd>
+        <dd>{frame.width ? `${frame.width} × ${frame.height}` : 'None'}</dd>
         <dt>Focus</dt>
-        <dd>{frame.rating != null ? frame.rating.toFixed(3) : '—'}</dd>
+        <dd>{frame.rating != null ? frame.rating.toFixed(3) : 'None'}</dd>
         <dt>Burst</dt>
-        <dd>{frame.burst_key == null || (allFrames.length > 0 && allFrames.filter((f) => f.burst_key === frame.burst_key).length < 2) ? '—' : frame.burst_key}</dd>
+        <dd>{frame.burst_key == null || (allFrames.length > 0 && allFrames.filter((f) => f.burst_key === frame.burst_key).length < 2) ? 'None' : frame.burst_key}</dd>
         {af && (
           <>
             <dt title="Camera's autofocus area">AF box</dt>

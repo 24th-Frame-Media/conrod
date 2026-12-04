@@ -110,7 +110,7 @@ function visionNode(identify, identifyStage, model, finished, subject) {
   const done = identify ? identify.done : identifyStage?.done ?? 0;
   const workers = identify?.workers ?? identifyStage?.workers_total ?? 0;
   const service = visionModelWords(shownModel);
-  const sub = reason ? visionNodeSub(reason) : service ? `Reading ${subject.many} — ${service}` : `Reading ${subject.many}`;
+  const sub = reason ? visionNodeSub(reason) : service ? `Reading ${subject.many}: ${service}` : `Reading ${subject.many}`;
   const count = !reason && total > 0 ? `${n(done)} / ${n(total)} ${subject.many}` : '';
   const meta = [count, !reason && state === 'pending' && total === 0 ? 'waiting' : '', workers > 0 ? `${workers} ${workers === 1 ? 'worker' : 'workers'}` : ''].filter(Boolean).join(' · ');
   return { id: 'vision', number: '', label: 'Vision', sub, meta, title: [sub, shownModel, meta].filter(Boolean).join(' · '), state, off: Boolean(reason), filter: 'vision' };

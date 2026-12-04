@@ -138,7 +138,7 @@ export function Splash({ gone, status, version, dev }: { gone: boolean; status?:
         {dev && (
           <div className="splash-dev">
             <span className="dev-flag">DEV</span>
-            <span>Isolated instance — data stays in <code className="mono">{dev.home}</code></span>
+            <span>Isolated instance: data stays in <code className="mono">{dev.home}</code></span>
           </div>
         )}
         <div className="splash-now" role="status">

@@ -110,7 +110,7 @@ test('cardView gives every state the same six parts, with one primary action', (
   assert.equal(ready.bar, false);
 
   const idx = cardView(indexed);
-  assert.deepEqual(idx.chip, { text: 'Indexed — ready to cull', tone: 'ready' });
+  assert.deepEqual(idx.chip, { text: 'Indexed · ready to cull', tone: 'ready' });
   assert.equal(idx.primary.label, 'Suggest culls');
   assert.equal(idx.primary.action, 'resume');
 

@@ -59,7 +59,7 @@ test('chip state "ok" = green steady Live reload', () => {
   assert.equal(RELOAD.ok.label, 'Live reload');
   assert.equal(RELOAD.ok.state, 'Live reload');
   assert.equal(RELOAD.ok.stateCls, 'done');
-  assert.equal(RELOAD.ok.tooltip(URL), 'Vite dev server connected at http://localhost:1420 — edits reload automatically.');
+  assert.equal(RELOAD.ok.tooltip(URL), 'Vite dev server connected at http://localhost:1420. Edits reload automatically.');
   assert.equal(RELOAD.ok.ui(URL), 'Live reload · http://localhost:1420');
 });
 
@@ -67,7 +67,7 @@ test('chip state "busy" = teal breathing Reconnecting…', () => {
   assert.equal(RELOAD.busy.cls, 'busy');
   assert.equal(RELOAD.busy.label, 'Reconnecting…');
   assert.equal(RELOAD.busy.stateCls, 'running');
-  assert.equal(RELOAD.busy.tooltip(URL), 'Lost the dev server at http://localhost:1420 — retrying. The UI keeps working meanwhile.');
+  assert.equal(RELOAD.busy.tooltip(URL), 'Lost the dev server at http://localhost:1420. Retrying. The UI keeps working meanwhile.');
   assert.equal(RELOAD.busy.ui(URL), 'Reconnecting · http://localhost:1420');
 });
 
@@ -75,7 +75,7 @@ test('chip state "warn" = amber steady Bundled UI', () => {
   assert.equal(RELOAD.warn.cls, 'warn');
   assert.equal(RELOAD.warn.label, 'Bundled UI');
   assert.equal(RELOAD.warn.stateCls, 'paused');
-  assert.equal(RELOAD.warn.tooltip(URL), 'Dev server not running at http://localhost:1420 — showing the bundled UI. Start it: npm --prefix frontend run dev');
+  assert.equal(RELOAD.warn.tooltip(URL), 'Dev server not running at http://localhost:1420. Showing the bundled UI. Start it: npm --prefix frontend run dev');
   assert.equal(RELOAD.warn.ui(), 'Bundled UI (frontend/dist)');
 });
 
@@ -87,19 +87,19 @@ test('the Development popover reads Build, UI source, Data home and its note', (
   assert.equal(POPOVER_NOTE, 'Started with --dev. Production Conrod keeps its library in ~/.conrod; this instance never reads or writes it.');
   assert.equal(RELOAD_UI_LABEL, 'Reload UI');
   assert.equal(FOLDER_LABEL, 'Open data folder');
-  assert.equal(DEV_CHIP_TOOLTIP('~/.conrod-dev'), 'Development build (--dev). Data home: ~/.conrod-dev — separate from production.');
+  assert.equal(DEV_CHIP_TOOLTIP('~/.conrod-dev'), 'Development build (--dev). Data home: ~/.conrod-dev (separate from production).');
 });
 
 test('the splash gains · dev and the isolated data-home strip only in dev', () => {
   assert.equal(SPLASH_VERSION('1.0.0-beta.8', true), 'v1.0.0-beta.8 · dev');
   assert.equal(SPLASH_VERSION('1.0.0-beta.8', false), 'v1.0.0-beta.8');
-  assert.equal(SPLASH_STRIP('~/.conrod-dev'), 'Isolated instance — data stays in ~/.conrod-dev');
+  assert.equal(SPLASH_STRIP('~/.conrod-dev'), 'Isolated instance: data stays in ~/.conrod-dev');
 });
 
 test('the Settings banner names the dev home and reassures about production', () => {
   assert.equal(
     SETTINGS_BANNER('~/.conrod-dev'),
-    'Development instance — albums, settings and cache live in ~/.conrod-dev. Your production library (~/.conrod) is untouched.',
+    'Development instance: albums, settings and cache live in ~/.conrod-dev. Your production library (~/.conrod) is untouched.',
   );
 });
 
@@ -120,11 +120,11 @@ test('boot state is ok under Vite and Bundled UI when serving frontend/dist', ()
 });
 
 test('one plain 6500 ms fallback toast at boot and one ok toast on reconnect', () => {
-  assert.deepEqual(bootToast('warn', URL), { message: 'Dev server not running at http://localhost:1420 — showing the bundled UI.', ms: 6500 });
+  assert.deepEqual(bootToast('warn', URL), { message: 'Dev server not running at http://localhost:1420. Showing the bundled UI.', ms: 6500 });
   assert.equal(bootToast('ok', URL), null);
   assert.deepEqual(transitionToast('busy', 'ok', URL), { message: 'Live reload reconnected to http://localhost:1420.', tone: 'ok' });
   assert.equal(transitionToast('ok', 'busy', URL), null);
-  assert.equal(FALLBACK_TOAST(URL), 'Dev server not running at http://localhost:1420 — showing the bundled UI.');
+  assert.equal(FALLBACK_TOAST(URL), 'Dev server not running at http://localhost:1420. Showing the bundled UI.');
   assert.equal(RECONNECT_TOAST(URL), 'Live reload reconnected to http://localhost:1420.');
 });
 

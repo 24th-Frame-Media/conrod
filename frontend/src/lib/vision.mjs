@@ -33,7 +33,7 @@ const HEADER = {
 
 /** The header's line while a run goes on without vision. */
 export function visionHeader(reason) {
-  return `Reading plates and numbers \u2014 ${HEADER[reason] ?? HEADER.album}`;
+  return `Reading plates and numbers: ${HEADER[reason] ?? HEADER.album}`;
 }
 
 const NODE = { album: 'off for this album', settings: 'off in Settings', no_service: 'no service set up', lanes: 'not used here' };

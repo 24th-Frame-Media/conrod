@@ -199,10 +199,10 @@ export function isPicked(sel) {
  *  `picked` = [{ id, local }]. A "None — skip" is filtered out first. */
 export function costLine(picked = []) {
   const chosen = picked.filter((p) => p && isPicked(p.id));
-  if (!chosen.length) return 'No models picked yet — no cost.';
-  if (chosen.every((p) => p.local)) return 'Free — runs on your own hardware.';
+  if (!chosen.length) return 'No models picked yet: no cost.';
+  if (chosen.every((p) => p.local)) return 'Free. Runs on your own hardware.';
   const costs = chosen.filter((p) => !p.local).map((p) => photoCost(p.id));
-  if (costs.some((c) => c && c.varies)) return 'est. varies per photo · varies per 1,000 photos — the router’s pick sets the price.';
+  if (costs.some((c) => c && c.varies)) return 'est. varies per photo · varies per 1,000 photos. The router’s pick sets the price.';
   const usd = costs.reduce((s, c) => s + (c && c.usd ? c.usd : 0), 0);
   if (usd === 0) return 'est. $0 per photo · $0 per 1,000 photos (free tier).';
   return 'est. $' + fmtUsd(usd, true) + ' per photo · $' + fmtUsd(usd * 1000, false) + ' per 1,000 photos';
@@ -668,7 +668,7 @@ export function onlineChoice(cards = []) {
       return {
         key: c.key,
         name: def.name,
-        cost: picks.length ? costLine(picks) : 'No models picked yet — no cost.',
+        cost: picks.length ? costLine(picks) : 'No models picked yet: no cost.',
         needsKey: !setUp,
         active: c.enabled !== false && picks.length > 0 && setUp,
       };

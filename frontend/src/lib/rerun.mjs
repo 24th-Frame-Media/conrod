@@ -66,7 +66,7 @@ export function rerunDoneText(stage, detail) {
   const label = rerunLabel(stage);
   const text = typeof detail === 'string' ? detail.trim() : '';
   if (text && rerunStageOf(stage) !== 'identify') return text;
-  return `${label} — done.`;
+  return `${label}: done.`;
 }
 
 /** The toast when a rerun starts (the work runs in the background). */

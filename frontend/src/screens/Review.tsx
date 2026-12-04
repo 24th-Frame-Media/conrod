@@ -1044,7 +1044,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
             <div className="identify-title">
               <Icon name="eye" size={16} />
               <div>
-                <b>Scan in progress{scanTask && scanTask.total > 0 ? ` — ${pct(scanTask.done, scanTask.total)}% of this stage` : ''}</b>
+                <b>Scan in progress{scanTask && scanTask.total > 0 ? ` · ${pct(scanTask.done, scanTask.total)}% of this stage` : ''}</b>
                 <span>Review is showing the frames already measured. Verdicts on finished bursts can still change; more frames arrive as the scan runs.{scanTask?.eta != null ? ` About ${etaText(scanTask.eta)} left in this stage.` : ''}</span>
               </div>
               <button className="ghost small" onClick={onWatchScan}>Watch scan</button>

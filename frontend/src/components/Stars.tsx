@@ -6,7 +6,7 @@ export function StarPill({ frame }: { frame: Frame }) {
   const stars = frameStars(frame);
   const byHand = frame.manual_stars != null;
   const title = byHand ? `${stars} stars, given by you. This is what Write XMP will use` : stars ? `${stars} stars, measured on the subject` : 'Not rated yet';
-  return <span className={`focus stars ${verdictOf(stars)}${byHand ? ' by-hand' : ''}`} title={title}>{stars ? '★'.repeat(stars) : '—'}</span>;
+  return <span className={`focus stars ${verdictOf(stars)}${byHand ? ' by-hand' : ''}`} title={title}>{stars ? '★'.repeat(stars) : '-'}</span>;
 }
 
 /** The china-pencil keeper tick: the burst's best frame, in keeper blue. Used for "Best" and nowhere else. */

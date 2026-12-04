@@ -45,7 +45,7 @@ export function flowNodes(live, model, stage, subject = SUBJECT_WORDS.subjects) 
   const reason = visionOffReason(live);
   return FLOW_NODES.map((node, i) => ({
     ...node,
-    sub: node.label !== 'Vision' ? node.sub : reason ? visionNodeSub(reason) : visionModelWords(model) ? `Reading ${subject.many} — ${visionModelWords(model)}` : node.sub,
+    sub: node.label !== 'Vision' ? node.sub : reason ? visionNodeSub(reason) : visionModelWords(model) ? `Reading ${subject.many}: ${visionModelWords(model)}` : node.sub,
     off: node.label === 'Vision' && Boolean(reason),
     state: deciderRunning
       ? (i < 3 ? 'done' : 'pending')

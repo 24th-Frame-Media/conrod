@@ -276,7 +276,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
       stopPolling();
       setDownloading(null);
       setDlError((s) => ({ ...s, [downloading]: reason }));
-      toast(`Install failed — ${reason}`, { tone: 'error' });
+      toast(`Install failed: ${reason}`, { tone: 'error' });
     };
     if (installInfo && installInfo.id === engineId && installInfo.error) {
       fail(String(installInfo.error));
@@ -340,7 +340,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
       // A bad key / offline host is never "tested": name the engine's plain reason.
       setTested((s) => { const n = { ...s }; delete n[key]; return n; });
       setTestErrors((s) => ({ ...s, [key]: outcome.reason }));
-      toast(`Not ready — ${outcome.reason}`, { tone: 'error' });
+      toast(`Not ready: ${outcome.reason}`, { tone: 'error' });
     }
     const t = window.setTimeout(() => {
       timeoutsRef.current.delete(t);
@@ -409,7 +409,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
           setDownloading(null);
           const { reason } = checkOutcome(null, err);
           setDlError((s) => ({ ...s, [id]: reason }));
-          toast(`Install failed — ${reason}`, { tone: 'error' });
+          toast(`Install failed: ${reason}`, { tone: 'error' });
         }
       },
     );
@@ -452,7 +452,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
     } else {
       control = (
         <select aria-label={`${label} model`} value={isPicked(sel) ? sel : 'none'} onChange={(e) => setSel(e.target.value)}>
-          <option value="none">None — skip</option>
+          <option value="none">None (skip)</option>
           {/* A saved model the list does not carry stays visible and in use, never shown as None. */}
           {isPicked(sel) && !o.options.some((x) => x.id === sel) && <option value={sel}>{sel} (not in the list)</option>}
           {o.options.map((x) => <option key={x.id} value={x.id}>{x.id}{role === 'decisions' ? decisionFlag(x) : ''}</option>)}
@@ -537,7 +537,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
     <section className="service" data-card="builtin">
       <div className="c-head"><span className="dot ok" /><h4>{BUILTIN.name}</h4><span className="tag own">{BUILTIN.tag}</span></div>
       <p className="note">{BUILTIN.note}</p>
-      <p className="cost-line">Free — runs on this PC. Nothing is uploaded.</p>
+      <p className="cost-line">Free. Runs on this PC. Nothing is uploaded.</p>
       <div className="mo-scroll">
         <h3 className="mo-group">Reads photos</h3>
         {BUILTIN.models.filter((m) => m.role === 'vision').map(builtinRow)}
@@ -555,7 +555,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
 
   const serviceCard = (card: ServiceCard) => {
     const def = SERVICE_TYPES[card.type];
-    const title = card.type === 'ollama' ? `${def.name} — ${hostShort(card.host)}` : def.name;
+    const title = card.type === 'ollama' ? `${def.name} · ${hostShort(card.host)}` : def.name;
     const picked: { id: string; local: boolean }[] = [];
     if (isPicked(card.visionSel)) picked.push({ id: card.visionSel, local: card.type === 'ollama' });
     if (def.decisions && isPicked(card.decisionSel)) picked.push({ id: card.decisionSel, local: false });
@@ -578,7 +578,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
               aria-label="Ollama host address" onChange={(e) => patchCard(card.key, { host: e.target.value })} />}
         <p className="cost-line" title="Estimate at about 900 tokens in and 250 out per photo, summed over the picked models.">{cost}</p>
         {testErrors[card.key]
-          ? <p className="test-reason" role="status">Not ready — {testErrors[card.key]}</p>
+          ? <p className="test-reason" role="status">Not ready: {testErrors[card.key]}</p>
           : null}
         <div className="mo-scroll">
           <h3 className="mo-group">Reads photos</h3>

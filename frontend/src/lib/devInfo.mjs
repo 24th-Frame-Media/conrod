@@ -19,27 +19,27 @@ export const FOLDER_LABEL = 'Open data folder';
 export const RELOAD = {
   ok: {
     cls: 'ok', label: 'Live reload', state: 'Live reload', stateCls: 'done',
-    tooltip: (url) => `Vite dev server connected at ${url} — edits reload automatically.`,
+    tooltip: (url) => `Vite dev server connected at ${url}. Edits reload automatically.`,
     ui: (url) => `Live reload · ${url}`,
   },
   busy: {
     cls: 'busy', label: 'Reconnecting…', state: 'Reconnecting…', stateCls: 'running',
-    tooltip: (url) => `Lost the dev server at ${url} — retrying. The UI keeps working meanwhile.`,
+    tooltip: (url) => `Lost the dev server at ${url}. Retrying. The UI keeps working meanwhile.`,
     ui: (url) => `Reconnecting · ${url}`,
   },
   warn: {
     cls: 'warn', label: 'Bundled UI', state: 'Bundled UI', stateCls: 'paused',
-    tooltip: (url) => `Dev server not running at ${url} — showing the bundled UI. Start it: npm --prefix frontend run dev`,
+    tooltip: (url) => `Dev server not running at ${url}. Showing the bundled UI. Start it: npm --prefix frontend run dev`,
     ui: () => 'Bundled UI (frontend/dist)',
   },
 };
 
-export const DEV_CHIP_TOOLTIP = (home) => `Development build (--dev). Data home: ${home} — separate from production.`;
-export const FALLBACK_TOAST = (url) => `Dev server not running at ${url} — showing the bundled UI.`;
+export const DEV_CHIP_TOOLTIP = (home) => `Development build (--dev). Data home: ${home} (separate from production).`;
+export const FALLBACK_TOAST = (url) => `Dev server not running at ${url}. Showing the bundled UI.`;
 export const RECONNECT_TOAST = (url) => `Live reload reconnected to ${url}.`;
-export const SPLASH_STRIP = (home) => `Isolated instance — data stays in ${home}`;
+export const SPLASH_STRIP = (home) => `Isolated instance: data stays in ${home}`;
 export const SPLASH_VERSION = (version, dev) => `v${version}${dev ? ' · dev' : ''}`;
-export const SETTINGS_BANNER = (home) => `Development instance — albums, settings and cache live in ${home}. Your production library (~/.conrod) is untouched.`;
+export const SETTINGS_BANNER = (home) => `Development instance: albums, settings and cache live in ${home}. Your production library (~/.conrod) is untouched.`;
 export const POPOVER_NOTE = 'Started with --dev. Production Conrod keeps its library in ~/.conrod; this instance never reads or writes it.';
 export const BUILD_LABEL = (version, commit) => `v${version}-dev${commit ? `+${commit}` : ''}`;
 

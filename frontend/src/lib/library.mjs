@@ -158,7 +158,7 @@ export function cardView(job, opts = {}) {
       meta = 'Nothing already measured is lost.';
       break;
     case 'indexed':
-      chip = { text: 'Indexed — ready to cull', tone: 'ready' };
+      chip = { text: 'Indexed · ready to cull', tone: 'ready' };
       primary = { label: 'Suggest culls', action: 'resume', hint: '' };
       break;
     case 'done':

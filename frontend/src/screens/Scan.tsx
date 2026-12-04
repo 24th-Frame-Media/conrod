@@ -121,7 +121,7 @@ export function ScanScreen({ job, live, scanStatus, status, paused, queue, onUnq
         ? `${view.errorSamples[0] ?? 'Some files could not be read'}. The rest are ready to review; retry the failed frames from Review.`
         : 'Keepers are suggestions. Nothing is rejected or written until you say so.';
       return (
-        <ScanNotice tone="done" title={`${job.label} — ${photos(total)} read${errors ? ` · ${photos(errors)} could not be read` : ''}`} note={note}>
+        <ScanNotice tone="done" title={`${job.label} · ${photos(total)} read${errors ? ` · ${photos(errors)} could not be read` : ''}`} note={note}>
           {errors > 0 && (onRetryScan ?? onResumeJob) && <button className="ghost" onClick={onRetryScan ?? onResumeJob}>Retry failed photos</button>}
           {onReview && <button className="primary" autoFocus onClick={onReview}>Review</button>}
           {onLibrary && <button className="ghost" onClick={onLibrary}>Library</button>}

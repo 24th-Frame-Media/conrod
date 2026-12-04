@@ -159,7 +159,7 @@ function AboutLibrary({ albumCount, totalPhotos, knownCount, overrides, onOpenWi
           hint="Names Conrod has read before, so it can fill blanks next time."
           control={(
             <div className="settings-control-group">
-              <span className="settings-value">{knownCount === null ? '—' : knownCount.toLocaleString()}</span>
+              <span className="settings-value">{knownCount === null ? 'None' : knownCount.toLocaleString()}</span>
               <button type="button" className="ghost small" onClick={onOpenKnown}>Open known vehicles</button>
             </div>
           )}
@@ -367,7 +367,7 @@ export function Settings({ settings, identifyVram = null, onSaved, run, toast, j
         {dev && (
           <div className="dev-banner">
             <span className="dev-flag">DEV</span>
-            <span>Development instance — albums, settings and cache live in <code className="mono">{dev.home}</code>. Your production library (<code className="mono">~/.conrod</code>) is untouched.</span>
+            <span>Development instance: albums, settings and cache live in <code className="mono">{dev.home}</code>. Your production library (<code className="mono">~/.conrod</code>) is untouched.</span>
             <button type="button" className="ghost small" onClick={() => { if (inTauri) void openPath(dev.path).catch(() => undefined); }}>Open data folder</button>
           </div>
         )}

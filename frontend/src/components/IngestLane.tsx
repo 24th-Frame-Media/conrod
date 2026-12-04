@@ -155,8 +155,8 @@ export function FrameDetail({ frame }: { frame: ScanRecentFrame }) {
   const boxes = frame.boxes ?? [];
   const main = mainVehicle(boxes, frame.af);
   const facts: [string, string][] = [
-    ['File', frame.file ?? '—'], ['Verdict', verdict || '—'], ['Stars', stars ? `${stars} (${frame.stars})` : '—'],
-    ['Panning', frame.panning ? 'Yes' : 'No'], ['Subject', frame.subject || '—'], ['Reads as', frame.label || 'Not identified'],
+    ['File', frame.file ?? 'None'], ['Verdict', verdict || 'None'], ['Stars', stars ? `${stars} (${frame.stars})` : 'None'],
+    ['Panning', frame.panning ? 'Yes' : 'No'], ['Subject', frame.subject || 'None'], ['Reads as', frame.label || 'Not identified'],
   ];
   return (
     <div className="id-main">
