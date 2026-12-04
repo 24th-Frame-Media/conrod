@@ -45,3 +45,6 @@ dist/
 .bench/
 brag-output/
 .flatpak-builder/
+
+# Local tool state (editor and agent helpers never ship)
+.serena/
