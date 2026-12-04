@@ -10,9 +10,11 @@
 //! workers asked, while decoding still runs on every core.
 //!
 //! On Linux the answer comes from `/proc/self/mountinfo` and the block
-//! device's `queue/rotational` flag. Elsewhere only a Windows UNC path is
-//! recognised (as a network share); anything that cannot be told is `Fast`,
-//! which is how every drive was treated before.
+//! device's `queue/rotational` flag. On Windows a local drive letter is asked,
+//! through the storage API, whether its disk reports a seek penalty (the test
+//! the system's own defragmenter uses), and a UNC path or a mapped network
+//! drive is a share. Everything else, and anything that cannot be told, is
+//! `Fast`, which is how every drive was treated before.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -85,7 +87,7 @@ fn volume_of(path: &Path) -> (PathBuf, Box<dyn FnOnce() -> DriveClass>) {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(all(not(target_os = "linux"), not(windows)))]
 fn volume_of(path: &Path) -> (PathBuf, Box<dyn FnOnce() -> DriveClass>) {
     use std::path::{Component, Prefix};
     match path.components().next() {
@@ -103,6 +105,237 @@ fn volume_of(path: &Path) -> (PathBuf, Box<dyn FnOnce() -> DriveClass>) {
             )
         }
         _ => (PathBuf::new(), Box::new(|| DriveClass::Fast)),
+    }
+}
+
+#[cfg(windows)]
+fn volume_of(path: &Path) -> (PathBuf, Box<dyn FnOnce() -> DriveClass>) {
+    if let Some(volume) = unc_volume(path) {
+        return (volume, Box::new(|| DriveClass::Network));
+    }
+    match windows_drive_letter(path) {
+        Some(letter) => (
+            PathBuf::from(volume_root_path(letter)),
+            Box::new(move || windows::class_of(letter)),
+        ),
+        // A device name or any path with no drive letter.
+        None => (PathBuf::new(), Box::new(|| DriveClass::Fast)),
+    }
+}
+
+/// The share a UNC path names (`\\server\share`), or `None` for any other path.
+#[cfg(windows)]
+fn unc_volume(path: &Path) -> Option<PathBuf> {
+    use std::path::{Component, Prefix};
+    match path.components().next() {
+        Some(Component::Prefix(prefix)) => {
+            let network = matches!(prefix.kind(), Prefix::UNC(..) | Prefix::VerbatimUNC(..));
+            network.then(|| PathBuf::from(prefix.as_os_str()))
+        }
+        _ => None,
+    }
+}
+
+// --- Windows: drive letters and the seek penalty test --------------------------
+
+/// The drive letter at the start of a Windows path, uppercase.
+///
+/// `C:\Users\a`, `c:/photos` and the verbatim form `\\?\C:\x` give `Some('C')`.
+/// A UNC share (`\\server\share\x`, `\\?\UNC\server\share\x`) has no drive
+/// letter and gives `None`, as does any other path. It reads the path as text,
+/// so it can be tested on Linux.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn windows_drive_letter(path: &Path) -> Option<char> {
+    let text = path.to_str()?;
+    let rest = text
+        .strip_prefix("\\\\?\\")
+        .or_else(|| text.strip_prefix("\\\\.\\"))
+        .unwrap_or(text);
+    if rest.starts_with("\\\\") {
+        return None;
+    }
+    let bytes = rest.as_bytes();
+    let letter = *bytes.first()?;
+    if !letter.is_ascii_alphabetic() || bytes.get(1) != Some(&b':') {
+        return None;
+    }
+    Some(letter.to_ascii_uppercase() as char)
+}
+
+/// `\\.\C:`: the volume a drive letter names, opened for queries only.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn volume_device_path(letter: char) -> String {
+    format!("\\\\.\\{}:", letter.to_ascii_uppercase())
+}
+
+/// `C:\`: the root directory of the volume a drive letter names.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn volume_root_path(letter: char) -> String {
+    format!("{}:\\", letter.to_ascii_uppercase())
+}
+
+/// The class a seek penalty reading gives: a disk that pays a seek penalty
+/// spins, anything else (an SSD, a card, a missing reading, a failure) is fast.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn seek_penalty_class(incurs: Option<bool>) -> DriveClass {
+    if incurs == Some(true) {
+        DriveClass::Slow
+    } else {
+        DriveClass::Fast
+    }
+}
+
+/// The Windows storage API, declared by hand so the crate needs no binding
+/// crate: four functions from kernel32, and the two structs they exchange.
+#[cfg(windows)]
+mod windows {
+    use super::{seek_penalty_class, volume_device_path, volume_root_path, DriveClass};
+    use core::ffi::c_void;
+    use std::ptr;
+
+    const FILE_SHARE_READ: u32 = 1;
+    const FILE_SHARE_WRITE: u32 = 2;
+    const OPEN_EXISTING: u32 = 3;
+    const IOCTL_STORAGE_QUERY_PROPERTY: u32 = 0x002D_1400;
+    const STORAGE_DEVICE_SEEK_PENALTY_PROPERTY: u32 = 7;
+    const PROPERTY_STANDARD_QUERY: u32 = 0;
+    const DRIVE_REMOVABLE: u32 = 2;
+    const DRIVE_REMOTE: u32 = 4;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateFileW(
+            file_name: *const u16,
+            desired_access: u32,
+            share_mode: u32,
+            security_attributes: *mut c_void,
+            creation_disposition: u32,
+            flags_and_attributes: u32,
+            template_file: *mut c_void,
+        ) -> *mut c_void;
+        fn DeviceIoControl(
+            device: *mut c_void,
+            control_code: u32,
+            in_buffer: *const c_void,
+            in_size: u32,
+            out_buffer: *mut c_void,
+            out_size: u32,
+            returned: *mut u32,
+            overlapped: *mut c_void,
+        ) -> i32;
+        fn CloseHandle(object: *mut c_void) -> i32;
+        fn GetDriveTypeW(root: *const u16) -> u32;
+    }
+
+    /// `STORAGE_PROPERTY_QUERY`, whose last field is a one byte array; the
+    /// structure is padded to a multiple of four. Only the memory layout is
+    /// used, so the fields are never read.
+    #[repr(C)]
+    #[allow(dead_code)]
+    struct StoragePropertyQuery {
+        property_id: u32,
+        query_type: u32,
+        additional_parameters: [u8; 1],
+    }
+
+    /// `DEVICE_SEEK_PENALTY_DESCRIPTOR`; a Windows BOOLEAN is one byte. The
+    /// header fields are part of the layout only.
+    #[repr(C)]
+    #[allow(dead_code)]
+    struct DeviceSeekPenaltyDescriptor {
+        version: u32,
+        size: u32,
+        incurs_seek_penalty: u8,
+    }
+
+    /// A volume handle that closes when it goes out of scope.
+    struct Volume(*mut c_void);
+
+    impl Volume {
+        /// Open `letter`'s volume to ask about it: no access to its files, so
+        /// it works for a mounted or in-use disk too.
+        fn open(letter: char) -> Option<Volume> {
+            let name = wide(&volume_device_path(letter));
+            let handle = unsafe {
+                CreateFileW(
+                    name.as_ptr(),
+                    0,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE,
+                    ptr::null_mut(),
+                    OPEN_EXISTING,
+                    0,
+                    ptr::null_mut(),
+                )
+            };
+            if handle.is_null() || handle as isize == -1 {
+                None
+            } else {
+                Some(Volume(handle))
+            }
+        }
+    }
+
+    impl Drop for Volume {
+        fn drop(&mut self) {
+            unsafe {
+                CloseHandle(self.0);
+            }
+        }
+    }
+
+    /// A UTF-16, null terminated copy of `text`, for the wide API calls.
+    fn wide(text: &str) -> Vec<u16> {
+        text.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    /// What Windows calls the drive: fixed, removable, remote and so on.
+    fn drive_type(letter: char) -> u32 {
+        let root = wide(&volume_root_path(letter));
+        unsafe { GetDriveTypeW(root.as_ptr()) }
+    }
+
+    /// The class of a local drive letter: a mapped network drive is a share,
+    /// removable media is fast, and otherwise the disk is asked whether it
+    /// pays a seek penalty.
+    pub(super) fn class_of(letter: char) -> DriveClass {
+        match drive_type(letter) {
+            DRIVE_REMOTE => DriveClass::Network,
+            DRIVE_REMOVABLE => DriveClass::Fast,
+            _ => seek_penalty_class(seek_penalty(letter)),
+        }
+    }
+
+    /// Whether the disk under `letter` reports a seek penalty. `None` when the
+    /// volume cannot be opened or does not report the property.
+    fn seek_penalty(letter: char) -> Option<bool> {
+        let volume = Volume::open(letter)?;
+        let query = StoragePropertyQuery {
+            property_id: STORAGE_DEVICE_SEEK_PENALTY_PROPERTY,
+            query_type: PROPERTY_STANDARD_QUERY,
+            additional_parameters: [0],
+        };
+        let mut out = DeviceSeekPenaltyDescriptor {
+            version: 0,
+            size: 0,
+            incurs_seek_penalty: 0,
+        };
+        let mut returned = 0u32;
+        let ok = unsafe {
+            DeviceIoControl(
+                volume.0,
+                IOCTL_STORAGE_QUERY_PROPERTY,
+                ptr::addr_of!(query).cast(),
+                std::mem::size_of::<StoragePropertyQuery>() as u32,
+                ptr::addr_of_mut!(out).cast(),
+                std::mem::size_of::<DeviceSeekPenaltyDescriptor>() as u32,
+                &mut returned,
+                ptr::null_mut(),
+            )
+        };
+        if ok == 0 {
+            return None;
+        }
+        Some(out.incurs_seek_penalty != 0)
     }
 }
 
@@ -632,6 +865,32 @@ mod tests {
         assert!(!is_gentle(&file));
         assert!(turn(&file).is_none());
         let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn windows_drive_letters_come_from_plain_verbatim_and_unc_paths() {
+        let letter = |path: &str| windows_drive_letter(Path::new(path));
+        assert_eq!(letter("C:\\Users\\a"), Some('C'));
+        assert_eq!(letter("c:/photos"), Some('C'));
+        assert_eq!(letter("\\\\?\\C:\\x"), Some('C'), "canonicalize form");
+        assert_eq!(letter("\\\\?\\c:\\x"), Some('C'));
+        assert_eq!(letter("\\\\server\\share\\x"), None, "a UNC share");
+        assert_eq!(letter("\\\\?\\UNC\\server\\share\\x"), None);
+        assert_eq!(letter("\\\\?\\Volume{1234}\\x"), None, "a volume GUID");
+        assert_eq!(letter("/photos"), None);
+    }
+
+    #[test]
+    fn a_windows_volume_is_named_by_its_drive_letter() {
+        assert_eq!(volume_device_path('c'), "\\\\.\\C:");
+        assert_eq!(volume_root_path('c'), "C:\\");
+    }
+
+    #[test]
+    fn a_seek_penalty_reading_says_slow_only_for_a_spinning_disk() {
+        assert_eq!(seek_penalty_class(Some(true)), DriveClass::Slow);
+        assert_eq!(seek_penalty_class(Some(false)), DriveClass::Fast);
+        assert_eq!(seek_penalty_class(None), DriveClass::Fast, "unknown is fast");
     }
 
     /// Tickets handed out so far on the queue `path` reads from.
