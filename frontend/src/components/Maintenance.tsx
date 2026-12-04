@@ -46,7 +46,7 @@ export function Maintenance() {
             <div className={`health-item ${h.ready ? 'ready' : 'missing'}`} key={h.name}>
               <span className={`health-dot ${h.ready ? 'dot-ready' : 'dot-missing'}`} aria-hidden="true" />
               <span className="health-name">{h.name}</span>
-              <span className="health-detail muted small">{h.detail ?? (h.ready ? 'Ready' : 'Not installed')}</span>
+              <span className="health-detail muted small">{h.detail ?? (h.ready ? 'Ready' : 'Not downloaded')}</span>
             </div>
           ))}
         </div>

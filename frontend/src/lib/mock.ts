@@ -77,7 +77,9 @@ function localRows() {
     { id: 'exiftool', name: 'ExifTool', file: 'exiftool', ready: true, downloaded: true, available: true },
     {
       id: 'decider', name: 'Decision model', file: 'decider-flash-v1.2-q8_0.gguf',
-      ready: deciderReady, downloaded: decisionInstalled, optional: true, available: true,
+      ready: deciderReady, downloaded: decisionInstalled, optional: true,
+      // `&aidec=unreleased`: no decision model for this PC is out yet (nothing to download).
+      available: params().get('aidec') !== 'unreleased',
       detail: decisionInstalled ? mockDeciderStatus().message : 'Not installed yet.',
     },
     {

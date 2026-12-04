@@ -4,10 +4,10 @@ import {
   ADD_DESC, ADD_ORDER, BUILTIN, BUILTIN_ROW_ID, DECIDER_QUANTS, DECISION_HELPER,
   HELPERS, ONLINE_CHOICE, PC_CHOICE, SERVICE_TYPES, SHARING, SHARING_HINT, SIMPLE_CONTROLS, THINK_HINT,
   addService, builtinRowStates, builtinVisionEnabled, cardsFromDraft, checkOutcome, choiceLine, choiceState,
-  costLine, decisionCandidates, decisionFlag, decisionMeta, downloadProgress, helperStatus, isPicked, modelLine,
+  costLine, decisionCandidates, decisionFlag, decisionMeta, decisionServices, downloadProgress, helperView, isPicked, localJudgeEnabled, modelLine,
   momentsStatus, onlineChoice, patchService, pcChoice, plainSize, poolCount, removeService, servingFor,
-  setBuiltinVision, setSharing, sharingValue, summaryText, visionCandidates,
-  type AiHelper, type BuiltinModel, type Opt, type ServiceCard,
+  setBuiltinVision, setSharing, sharingValue, summaryText, visionCandidates, visionServices,
+  type AiHelper, type HelperFacts, type BuiltinModel, type Opt, type ServiceCard,
 } from '../lib/aiCard.mjs';
 import type { IdentifyVram, ModelInfo, ModelsStatus, SettingValue, Settings as SettingsMap, Toaster } from '../lib/types';
 import { sizeWords } from '../lib/decider.mjs';
@@ -78,6 +78,9 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
   const [liveRows, setLiveRows] = useState<ModelInfo[] | null>(null);
   const [installInfo, setInstallInfo] = useState<ModelsStatus['install']>(null);
   const [dlError, setDlError] = useState<Record<string, string>>({});
+  // A bundled helper's missing files, fetched from its row (one install at a time).
+  const [helperDl, setHelperDl] = useState<string | null>(null);
+  const [helperDlError, setHelperDlError] = useState<Record<string, string>>({});
   const pollRef = useRef<number | null>(null);
   const sawInstallRef = useRef(false);
   const startedAtRef = useRef(0);
@@ -497,7 +500,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
       </button>;
     } else if (missing) {
       ctl = <button className={`btn small primary mo-dl${failed ? ' retry' : ''}`} disabled={anyRunning} onClick={() => downloadBuiltin(m.id)}>
-        {failed ? 'Retry' : 'Download'}
+        {failed ? 'Try again' : 'Download'}
       </button>;
     } else if (m.role === 'vision') {
       ctl = <Switch mini on={st.on} ariaLabel={m.id} onChange={(v) => onChange('vlm_services', setBuiltinVision(draft, v) as unknown as SettingValue)} />;
@@ -638,65 +641,163 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
     for (const k of helperKeys(h)) onChange(k, next);
   };
 
+  /* ---------- helper rows: what is true, and what to do (see helperView) ---------- */
+  const bundledRows: Record<string, string[]> = {
+    'cars-people': ['detector', 'person'], faces: ['face'], plates: ['plate'], 'race-numbers': ['text', 'plate'],
+  };
+  const bundledSize = (id: string) => {
+    const bytes = (bundledRows[id] || [])
+      .map((n) => rowSource.find((m) => m.name.toLowerCase().includes(n)))
+      .filter((m): m is ModelInfo => Boolean(m) && !(m!.downloaded ?? m!.ready))
+      .reduce((sum, m) => sum + (m.bytes ?? 0), 0);
+    return bytes > 0 ? plainSize(bytes) : null;
+  };
+  const builtinEngineIds = Object.values(BUILTIN_ROW_ID) as string[];
+  const bundledInstall = Boolean(installInfo && !installInfo.error && !builtinEngineIds.includes(installInfo.id));
+  const installBundled = (id: string) => {
+    if (downloading || helperDl || (installInfo && !installInfo.error)) return;
+    setHelperDl(id);
+    setHelperDlError((s) => { const n = { ...s }; delete n[id]; return n; });
+    // No ids: the engine fetches every missing required model, the same as Library's Setup.
+    void Promise.resolve(engine.installModels()).then(
+      () => {
+        if (!aliveRef.current) return;
+        stopPolling();
+        pollRef.current = window.setInterval(() => { void refreshLive(); }, 1000);
+        void refreshLive();
+      },
+      (err) => {
+        if (!aliveRef.current) return;
+        setHelperDl(null);
+        setHelperDlError((s) => ({ ...s, [id]: checkOutcome(null, err).reason }));
+      },
+    );
+  };
+  /* A bundled download ends when the helper's files are on disk, or with the engine's reason. */
+  useEffect(() => {
+    if (!helperDl) return;
+    if ((bundled[helperDl] || []).some((m) => m.ready)) {
+      setHelperDl(null);
+      if (!installInfo || installInfo.error) stopPolling();
+      onModelsChanged?.();
+      return;
+    }
+    if (installInfo?.error && !builtinEngineIds.includes(installInfo.id)) {
+      stopPolling();
+      setHelperDlError((s) => ({ ...s, [helperDl]: String(installInfo.error) }));
+      setHelperDl(null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bundled, installInfo, helperDl]);
+
+  const openAdvanced = () => {
+    setAdvanced(true);
+    window.requestAnimationFrame(() => document.querySelector('.ai-settings .ai-adv')?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
+  };
+
+  const pcVisionState = (): HelperFacts['pc'] => {
+    const size = pcSize;
+    if (pcRunning) return { state: 'downloading', pct: pcProg?.known ? pcProg.pct : null };
+    if (pcRow.downloaded) return { state: pcRow.on ? 'ready' : 'off' };
+    if (pcRow.available === false) return { state: 'unavailable' };
+    if (pcModel && dlError[pcModel.id]) return { state: 'failed', error: dlError[pcModel.id] };
+    return { state: 'missing', size };
+  };
+
+  const helperFacts = (h: AiHelper, on: boolean): HelperFacts => {
+    if (h.id === 'reads-cars') return { on, pc: pcVisionState(), online: visionServices(ctx.cards) };
+    if (h.id === DECISION_HELPER) {
+      const decider = builtinRows['pplx-decider-local'];
+      const readsCars = HELPERS.find((x) => x.id === 'reads-cars');
+      const pcVision = pcVisionState()?.state === 'ready';
+      const onlineVision = visionServices(ctx.cards).some((s) => s.ready);
+      return {
+        on,
+        pcJudge: Boolean(decider?.on) && localJudgeEnabled(draft),
+        online: decisionServices(draft),
+        // The engine's last resort (moments_vlm_fallback): the car reader judges, when it can read.
+        carReader: draft.moments_vlm_fallback !== false && Boolean(readsCars && isHelperOn(readsCars)) && (pcVision || onlineVision),
+        unreleased: decider?.available === false && !decider?.downloaded,
+      };
+    }
+    const list = servingFor(h.id, ctx);
+    const quality = rowSource.find((m) => m.id === 'quality');
+    return {
+      on,
+      ready: list.some((x) => x.ready),
+      qualityPending: h.id === 'sharpness' && Boolean(draft.use_quality_score) && quality?.available === false,
+      install: { running: helperDl === h.id || (bundledInstall && !list.some((x) => x.ready)), failed: helperDlError[h.id] || null, size: bundledSize(h.id) },
+    };
+  };
+
+  const runAction = (h: AiHelper, kind: string) => {
+    const vision = h.id === 'reads-cars';
+    if (kind === 'download' || kind === 'retry') {
+      if (vision) { if (pcModel) downloadBuiltin(pcModel.id); } else installBundled(h.id);
+    } else if (kind === 'use-pc') {
+      onChange('vlm_services', setBuiltinVision(draft, true) as unknown as SettingValue);
+    } else {
+      openAdvanced();
+    }
+  };
+
   const helperRow = (h: AiHelper) => {
     const on = isHelperOn(h);
-    // "Spots moments" names the service that is actually judging, not one bare
-    // model id: a cloud service (JEV via OpenCode) needs nothing installed locally.
-    if (h.id === DECISION_HELPER) {
-      const st = !on
-        ? { text: 'Off', cls: 'off', dot: 'off' }
-        : { text: momentSt.status, cls: momentSt.ready ? '' : 'locked', dot: momentSt.ready ? 'ok' : 'amber' };
-      return (
-        <div className="helper" key={h.id} data-h={h.id}>
-          <Switch mini on={on} ariaLabel={h.title} onChange={() => toggleHelper(h)} />
-          <div className="helper-main">
-            <h4 className="helper-title" title={h.desc}>{h.title}</h4>
-            {advanced && (
-              <div className="hm-line">
-                {momentSt.path === 'cloud'
-                  ? <span className="hm-model" title={momentSt.label}>{momentSt.label}{momentSt.others.length ? ` +${momentSt.others.length} more` : ''}</span>
-                  : momentSt.ready
-                    ? <span className="hm-model">pplx-decider-local</span>
-                    : <span className="hm-none">local decision model</span>}
-              </div>
-            )}
-          </div>
-          <div className="helper-status"><span className={`dot ${st.dot}`} /><span className={`ph-status${st.cls ? ' ' + st.cls : ''}`}>{st.text}</span></div>
+    const view = helperView(h.id, helperFacts(h, on));
+    const dot = view.tone === 'ok' ? 'ok' : view.tone === 'warn' ? 'amber' : 'off';
+    const busy = downloading !== null || helperDl !== null || Boolean(installInfo && !installInfo.error);
+    const fetches = view.action && (view.action.kind === 'download' || view.action.kind === 'retry');
+    let modelInfo = null;
+    if (advanced && h.id === DECISION_HELPER) {
+      modelInfo = (
+        <div className="hm-line">
+          {momentSt.path === 'cloud'
+            ? <span className="hm-model" title={momentSt.label}>{momentSt.label}{momentSt.others.length ? ` +${momentSt.others.length} more` : ''}</span>
+            : momentSt.ready
+              ? <span className="hm-model">pplx-decider-local</span>
+              : <span className="hm-none">local decision model</span>}
+        </div>
+      );
+    } else if (advanced) {
+      const line = modelLine(servingFor(h.id, ctx));
+      const open = openPopup === h.id;
+      modelInfo = (
+        <div className="hm-line">
+          {line.noModel ? <span className="hm-none">no model yet</span> : (
+            <>
+              <span className="hm-model">{line.head}</span>
+              {line.rest.length > 0 && (
+                <span className={`hm-more-wrap${open ? ' open' : ''}`}>
+                  <button className="hm-more" aria-expanded={open} aria-haspopup="true"
+                    onClick={(e) => { e.stopPropagation(); setOpenPopup((cur) => cur === h.id ? null : h.id); }}>
+                    +{line.rest.length} more <svg width="9" height="9" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" /></svg>
+                  </button>
+                  {open && <span className="hm-pop" ref={helperPopRef}>
+                    <span className="hm-pop-title">Models in use</span>
+                    {line.all.map((id) => <span key={id}>{id}</span>)}
+                  </span>}
+                </span>
+              )}
+            </>
+          )}
         </div>
       );
     }
-    const list = servingFor(h.id, ctx);
-    const st = helperStatus(on, list);
-    const line = modelLine(list);
-    const open = openPopup === h.id;
     return (
       <div className="helper" key={h.id} data-h={h.id}>
         <Switch mini on={on} ariaLabel={h.title} onChange={() => toggleHelper(h)} />
         <div className="helper-main">
           <h4 className="helper-title" title={h.desc}>{h.title}</h4>
-          {advanced && (
-            <div className="hm-line">
-              {line.noModel ? <span className="hm-none">no model yet</span> : (
-                <>
-                  <span className="hm-model">{line.head}</span>
-                  {line.rest.length > 0 && (
-                    <span className={`hm-more-wrap${open ? ' open' : ''}`}>
-                      <button className="hm-more" aria-expanded={open} aria-haspopup="true"
-                        onClick={(e) => { e.stopPropagation(); setOpenPopup((cur) => cur === h.id ? null : h.id); }}>
-                        +{line.rest.length} more <svg width="9" height="9" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" /></svg>
-                      </button>
-                      {open && <span className="hm-pop" ref={helperPopRef}>
-                        <span className="hm-pop-title">Models in use</span>
-                        {line.all.map((id) => <span key={id}>{id}</span>)}
-                      </span>}
-                    </span>
-                  )}
-                </>
-              )}
-            </div>
+          {view.note && <p className="helper-why">{view.reason}</p>}
+          {modelInfo}
+        </div>
+        <div className="helper-status" title={view.hover}>
+          {view.word && <><span className={`dot ${dot}`} /><span className={`ph-status ${view.tone}${view.word === 'Off' ? ' off' : ''}`}>{view.word}</span></>}
+          {view.action && (
+            <button type="button" className="btn small helper-act" disabled={Boolean(fetches && busy)}
+              onClick={() => runAction(h, view.action!.kind)}>{view.action.label}</button>
           )}
         </div>
-        <div className="helper-status"><span className={`dot ${st.dot}`} /><span className={`ph-status${st.cls ? ' ' + st.cls : ''}`}>{st.text}</span></div>
       </div>
     );
   };
@@ -745,7 +846,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
           ? <button className="btn small primary" disabled><span className="mo-spin" aria-hidden="true" />Installing…</button>
           : pcView.action === 'download' || pcView.action === 'retry'
             ? <button className="btn small primary" disabled={anyInstall} onClick={() => pcModel && downloadBuiltin(pcModel.id)}>
-                {pcView.action === 'retry' ? 'Retry' : 'Download'}
+                {pcView.action === 'retry' ? 'Try again' : 'Download'}
               </button>
             : pcView.action === 'switch'
               ? <>

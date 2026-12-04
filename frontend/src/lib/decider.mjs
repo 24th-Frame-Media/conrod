@@ -5,7 +5,7 @@
 const UNAVAILABLE = new Set(['off', 'not_installed', 'installing', 'no_gpu', 'no_vram']);
 
 const WORDS = {
-  off: 'off', not_installed: 'not installed', installing: 'installing', no_gpu: 'no GPU', no_vram: 'low VRAM',
+  off: 'off', not_installed: 'not downloaded', installing: 'installing', no_gpu: 'no GPU', no_vram: 'low VRAM',
   ready: 'ready', loading: 'loading', running: 'deciding', error: 'error',
 };
 
@@ -114,8 +114,8 @@ export function statusLine(status) {
       const pct = status.install && status.install.total > 0 ? Math.round((status.install.done / status.install.total) * 100) : 0;
       return { tone: 'warn', title: `Installing… ${pct}%`, detail: status.install ? `${sizeWords(status.install.done)} of ${sizeWords(status.install.total)}` : '' };
     }
-    case 'not_installed': return { tone: 'idle', title: 'Not installed', detail: `${sizeWords(status.download_bytes)} to download${status.quant === 'int4' ? ' (then prepared for your GPU)' : ''}` };
-    case 'off': return { tone: 'idle', title: 'Off', detail: status.installed ? 'Installed. Turn it on below.' : 'Install it, then turn it on.' };
+    case 'not_installed': return { tone: 'idle', title: 'Not downloaded', detail: `${sizeWords(status.download_bytes)} to download${status.quant === 'int4' ? ' (then prepared for your GPU)' : ''}` };
+    case 'off': return { tone: 'idle', title: 'Off', detail: status.installed ? 'Installed. Turn it on below.' : 'Download it, then turn it on.' };
     default: return { tone: 'ok', title: status.state === 'running' ? 'Running' : 'Ready', detail: [status.quant, gpu?.name].filter(Boolean).join(' · ') };
   }
 }
