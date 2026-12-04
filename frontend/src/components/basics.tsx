@@ -64,9 +64,9 @@ const PATHS = {
 export type IconName = keyof typeof PATHS;
 
 /** The one icon set: 24px grid, 1.5 stroke, takes the colour of its text. */
-export function Icon({ name, size = 16 }: { name: IconName; size?: number }) {
+export function Icon({ name, size = 16, style }: { name: IconName; size?: number; style?: React.CSSProperties }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" style={style}
       strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d={PATHS[name]} />
     </svg>
@@ -203,6 +203,13 @@ const KEYS: [string, string][] = [
   ['0', 'clear the stars, back to the measured rating'],
   ['Ctrl+Z  /  Ctrl+Shift+Z', 'undo / redo the last decision (a stack action is one step)'],
   ['G  /  E  /  C', 'grid, full frame, compare the burst side by side'],
+  ['O', 'show or hide the outlines on the full frame'],
+  ['L  /  Z  /  F', 'full frame: box labels, 1:1 zoom, zoom to the subject'],
+  ['+  /  -', 'bigger or smaller photos in the grid; zoom in the full frame'],
+  ['Home  /  End', 'full frame: first or last photo of the burst'],
+  ['F6  /  F7  /  F8', 'show or hide the filmstrip, the sidebar, the inspector'],
+  ['\\', 'hide or bring back every panel'],
+  ['Ctrl+I', 'import photos'],
   ['?', 'this list'],
 ];
 

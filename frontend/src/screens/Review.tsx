@@ -5,6 +5,7 @@ import { ReviewSidebar } from '../components/ReviewSidebar';
 import { LABELS, STAR_STEPS, countOptions, labelCounts as labelCountsOf, showOptions } from '../lib/sideFilters.mjs';
 import { Inspector } from '../components/Inspector';
 import { InInspector } from '../components/ShellSlots';
+import { Filmstrip } from '../components/Filmstrip';
 import type { CategoryFilter } from '../components/DetectionsTable';
 import { PhotoGrid } from '../components/PhotoGrid';
 import { StackGrid, type StackView } from '../components/StackGrid';
@@ -292,7 +293,12 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
 
   // Active review layout (grid, loupe viewer, or compare); switched via G/E/C hotkeys through `verbs`.
   const [view, setView] = useState<ReviewView>('grid');
-  useEffect(() => { onViewChange?.(view); }, [view]); // eslint-disable-line react-hooks/exhaustive-deps -- the shell only needs the new view
+  useEffect(() => {
+    onViewChange?.(view);
+    // Keyboard focus goes to the centre on a mode change, so Space and Enter never press a panel button left behind.
+    const held = document.activeElement as HTMLElement | null;
+    if (held?.closest?.('.sidebar, .inspector')) held.blur();
+  }, [view]); // eslint-disable-line react-hooks/exhaustive-deps -- the shell only needs the new view
   const [idsOpen, setIdsOpen] = useState(false);
   const [comparePane, setComparePane] = useState<'left' | 'right'>('left');
   const [compareRightId, setCompareRightId] = useState<number | null>(null);
@@ -315,6 +321,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
   const [detHovered, setDetHovered] = useState<number | null>(null);
   const [detFilter, setDetFilter] = useState<CategoryFilter>('all');
   useEffect(() => { setDetSelected(null); setDetHovered(null); }, [inspFrame?.id]);
+  const detection = { selectedId: detSelected, hoveredId: detHovered, categoryFilter: detFilter, onSelect: setDetSelected, onHover: setDetHovered, onFilterChange: setDetFilter };
 
   const openViewer = () => { setView('loupe'); onOpenViewer(); };
   /** Show a stack's strip, except on a one-frame stack: that is just a frame, and gets no strip. */
@@ -854,6 +861,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
 
   return (
     <div className="review">
+      <div className={`review-under top${view !== 'grid' ? ' away' : ''}`} aria-hidden={view !== 'grid' ? true : undefined}>
       <div className="toolbar">
         <div className="screen-bar-title">
           <h1 title={currentJob?.root}>{currentJob?.label ?? 'Album'}</h1>
@@ -925,6 +933,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
             align="right"
           />
         </div>
+      </div>
       </div>
       <ShootSettingsModal
         jobLabel={currentJob?.label ?? ''}
@@ -1081,6 +1090,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
           }}
         />
       )}
+      <div className={`review-under body${view !== 'grid' ? ' away' : ''}`} aria-hidden={view !== 'grid' ? true : undefined}>
       {scanning && (
         <section className="identify-banner scan-running" aria-live="polite">
           <div className="identify-copy">
@@ -1096,9 +1106,6 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
         </section>
       )}
       {identifyTask && <IdentificationBanner task={identifyTask} settings={albumSettings} title={identifyBannerTitle(policy)} onSkip={onSkipIdentify} />}
-      <ReviewSidebar view={view} onView={(v) => { verbs.current.setView(v); if (v === 'loupe') onOpenViewer(); }} filters={filters} patch={patchFilters}
-        show={showOptions({ vehicleBrowse, current: filters.view })} showCounts={counts.show} starCounts={counts.stars} labelCounts={counts.labels}
-        facets={<Facets preset={currentProfile} overrides={{ ...userDefaults, ...albumOverrides }} facets={rv.facets} facet={filters.facet} onPick={(facet) => patchFilters({ facet })} />} />
       <div className="review-main">
         {stacked
           ? <StackGrid stacks={shown} selectedKey={selectedKey} selectedId={selected} expandedKey={expandedKey} keeperIds={keepers} facts={facts} suggestions={suggestions} softBursts={softBursts}
@@ -1109,6 +1116,10 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
           : <PhotoGrid frames={frames} facts={facts} ranks={ranks} keepers={keepers} singletons={singletons} suggestions={suggestions} selected={selected} onSelect={rv.setSelected} onOpen={openViewer} onCols={setCols} minW={Math.round(cell * 0.75)}
               onReject={(id, rejected) => void rv.mark({ rejected }, id)} onPick={acceptSuggestion} onDecide={(id, values) => void rv.mark(values, id)} empty={emptyState} />}
       </div>
+      </div>
+      <ReviewSidebar view={view} onView={(v) => { verbs.current.setView(v); if (v === 'loupe') onOpenViewer(); }} filters={filters} patch={patchFilters}
+        show={showOptions({ vehicleBrowse, current: filters.view })} showCounts={counts.show} starCounts={counts.stars} labelCounts={counts.labels}
+        facets={<Facets preset={currentProfile} overrides={{ ...userDefaults, ...albumOverrides }} facets={rv.facets} facet={filters.facet} onPick={(facet) => patchFilters({ facet })} />} />
       <InInspector>
         <Inspector frame={inspFrame} detections={inspFrame ? facts.get(inspFrame.id)?.dets ?? [] : []} allDetections={review.detections} allFrames={review.frames} known={known} scanning={scanning} kind={kind}
           why={inspFrame ? facts.get(inspFrame.id)?.why ?? null : null}
@@ -1116,31 +1127,29 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
           stack={inspFrame ? stackOf.get(inspFrame.id) ?? null : null}
           burstAt={{ burst: inspFrame && stackOf.get(inspFrame.id) ? navStacks.indexOf(stackOf.get(inspFrame.id)!) + 1 : 0, bursts: navStacks.length }}
           keeperIds={keepers} culled={(f) => frameExcluded(f, facts.get(f.id)?.dets ?? [])}
-          detection={{ selectedId: detSelected, hoveredId: detHovered, categoryFilter: detFilter, onSelect: setDetSelected, onHover: setDetHovered, onFilterChange: setDetFilter }}
+          detection={detection}
           moments={{ vocabulary: policy.moments.vocabulary, threshold: thresholdOf(albumSetting(currentJob, 'moments_threshold', settings)), rankOn: isOn(policy, 'moments_rank'), detectOn: isOn(policy, 'moments_detect') }}
           onMark={(values) => { if (inspFrame) void rv.mark(values, inspFrame.id); }}
           onStackAction={(mode) => stackAction(mode)}
           onSelectFrame={(id) => { if (view === 'compare') setCompareRightId(id); else rv.setSelected(id); }}
           onEdit={onEdit} />
       </InInspector>
-      {view === 'loupe' && frame && (
-        <Viewer rv={rv} run={run} showBoxes={showBoxes} onToggleBoxes={onToggleBoxes} onClose={() => setView('grid')}
-          stack={viewerStack} keeperIds={keepers} onStep={(d) => verbs.current.stepFrame(d)} position={viewerPosition} />
-      )}
-      {view === 'compare' && frame && (
-        <Compare
-          rv={rv}
-          run={run}
-          showBoxes={showBoxes}
-          onToggleBoxes={onToggleBoxes}
-          right={compareRight}
-          activePane={comparePane}
-          onSetActivePane={setComparePane}
-          onPickFilmstrip={setCompareRightId}
-          onClose={() => setView('grid')}
-          stack={compareStack}
-          keeperIds={keepers}
-        />
+      {view !== 'grid' && frame && (
+        <div className="review-stage">
+          <div className="stage-main">
+            {view === 'loupe' ? (
+              <Viewer rv={rv} run={run} showBoxes={showBoxes} onToggleBoxes={onToggleBoxes} detection={detection}
+                onStep={(d) => verbs.current.stepFrame(d)} position={viewerPosition} />
+            ) : (
+              <Compare rv={rv} run={run} showBoxes={showBoxes} onToggleBoxes={onToggleBoxes} right={compareRight}
+                activePane={comparePane} onSetActivePane={setComparePane} onClose={() => setView('grid')} />
+            )}
+          </div>
+          <Filmstrip stacks={navStacks} index={Math.max(0, navStacks.indexOf(view === 'compare' ? compareStack ?? viewerStack! : viewerStack!))}
+            selectedId={view === 'compare' ? (compareRight ?? frame)?.id ?? null : frame.id} keeperIds={keepers}
+            culled={(f) => frameExcluded(f, facts.get(f.id)?.dets ?? [])}
+            onSelect={(id) => { if (view === 'compare') setCompareRightId(id); else rv.setSelected(id); }} />
+        </div>
       )}
     </div>
   );

@@ -13,3 +13,7 @@ const into = (pick: keyof Slots) => function Into({ children }: { children: Reac
 export const InSideTop = into('sideTop');
 export const InSide = into('side');
 export const InInspector = into('insp');
+
+/** What the filmstrip needs from the shell's layout state. */
+export type ShellLayout = { stripHidden: boolean; stripH: number; toggle: (panel: 'strip' | 'side' | 'insp') => void; setStripH: (h: number) => void; resetStripH: () => void };
+export const ShellLayoutContext = createContext<ShellLayout>({ stripHidden: false, stripH: 120, toggle: () => {}, setStripH: () => {}, resetStripH: () => {} });

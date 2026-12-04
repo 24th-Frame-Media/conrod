@@ -38,7 +38,7 @@ import { useEngine } from './state/useEngine';
 import { useHotkeys } from './state/useHotkeys';
 import { useIdentifyProgress } from './state/useIdentifyProgress';
 import { useCellSize, useLayout } from './state/useLayout';
-import { SlotsContext } from './components/ShellSlots';
+import { ShellLayoutContext, SlotsContext } from './components/ShellSlots';
 import { SideModeContext } from './components/SideSection';
 import { layoutMode, stepCell } from './lib/layout.mjs';
 import { useReview } from './state/useReview';
@@ -388,7 +388,7 @@ export function App() {
     stackAction: (mode) => reviewVerbs.current.stackAction(mode),
     undo: () => reviewVerbs.current.undo(),
     redo: () => reviewVerbs.current.redo(),
-    openViewer: () => { if (rv.frame) { setViewer(true); reviewVerbs.current.setView('loupe'); } },
+    openViewer: () => { if (rv.frame && reviewView === 'grid') { setViewer(true); reviewVerbs.current.setView('loupe'); } },
     closeOverlays: () => {
       if (help || showImport) { setHelp(false); setShowImport(false); return; }
       setViewer(false);
@@ -416,6 +416,7 @@ export function App() {
   return (
     <SideModeContext.Provider value={layout.mode}>
     <SlotsContext.Provider value={slots}>
+    <ShellLayoutContext.Provider value={layout}>
     <div className="app" style={layout.vars}>
       <TitleBar crumbs={crumbs} jobs={eng.jobs} status={status} dev={devInfo} reloadState={reloadState} />
       <div className={`shell${layout.sideHidden ? ' side-off' : ''}${page === 'Review' ? ' has-insp' : ''}${layout.overlay ? ' insp-overlay' : ''}${layout.inspHidden ? ' insp-off' : ''}`} data-mode={layout.mode}>
@@ -530,6 +531,7 @@ export function App() {
       <WhatsNewSheet visible={whatsNew.open && wizard.decided && !wizard.open} fresh={whatsNew.fresh} earlier={whatsNew.earlier} onClose={whatsNew.close} />
       <Splash gone={eng.ready && startup.settled} status={startup.status} version={appVersion ?? (import.meta.env.DEV && mocked ? '0.0.0-mock' : null)} dev={devInfo} />
     </div>
+    </ShellLayoutContext.Provider>
     </SlotsContext.Provider>
     </SideModeContext.Provider>
   );

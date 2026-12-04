@@ -141,8 +141,8 @@ export const ZoomImage = forwardRef<ZoomImageHandle, Props>(function ZoomImage(
       </ZoomPanImage>
 
       <div className="viewer-stage-controls">
-        <button type="button" className={`stage-pill-btn${showBoxes ? ' on' : ''}`} onClick={onToggleBoxes} title="Toggle detection boxes (B)">
-          Outlines <kbd>B</kbd>
+        <button type="button" className={`stage-pill-btn${showBoxes ? ' on' : ''}`} onClick={onToggleBoxes} title="Toggle detection boxes (O)">
+          Outlines <kbd>O</kbd>
         </button>
         {showBoxes && (
           <button type="button" className={`stage-pill-btn${showLabels ? ' on' : ''}`} onClick={() => setShowLabels((v) => !v)} title="Toggle box text labels (L)">
