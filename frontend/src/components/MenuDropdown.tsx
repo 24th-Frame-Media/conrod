@@ -21,6 +21,8 @@ export type CheckboxMenuItem = {
   label: string;
   hint?: string;
   checked: boolean;
+  /** Draw a radio: one choice of a group. */
+  radio?: boolean;
   onChange: (checked: boolean) => void;
 };
 
@@ -41,6 +43,8 @@ type Props = {
   items: MenuItem[];
   align?: 'left' | 'right';
   className?: string;
+  /** A split button is filled by default; pass false for the quiet outlined one. */
+  primary?: boolean;
 };
 
 export function MenuDropdown({
@@ -51,6 +55,7 @@ export function MenuDropdown({
   items,
   align = 'right',
   className = '',
+  primary = true,
 }: Props) {
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -98,7 +103,7 @@ export function MenuDropdown({
         <div className="split-button">
           <button
             type="button"
-            className="primary split-main"
+            className={`${primary ? 'primary' : 'ghost'} split-main`}
             title={splitAction.title}
             disabled={splitAction.disabled}
             onClick={splitAction.onClick}
@@ -107,7 +112,7 @@ export function MenuDropdown({
           </button>
           <button
             type="button"
-            className={`primary split-toggle ${open ? 'active' : ''}`}
+            className={`${primary ? 'primary' : 'ghost'} split-toggle ${open ? 'active' : ''}`}
             aria-haspopup="true"
             aria-expanded={open}
             title={title || 'More actions'}
@@ -148,7 +153,7 @@ export function MenuDropdown({
                 return (
                   <label key={item.id} className="menu-checkbox-item">
                     <input
-                      type="checkbox"
+                      type={item.radio ? 'radio' : 'checkbox'}
                       checked={item.checked}
                       onChange={(e) => item.onChange(e.target.checked)}
                     />
