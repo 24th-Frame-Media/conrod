@@ -674,7 +674,13 @@ impl Progress {
         let overall = self.overall(&nodes, &seed);
         let (stage, done, total, rate, eta) = if seed.done < seed.total {
             // The header pass is the photos being read, before any lane is.
-            ("read".to_string(), seed.done, seed.total, seed.rate, seed.eta)
+            (
+                "read".to_string(),
+                seed.done,
+                seed.total,
+                seed.rate,
+                seed.eta,
+            )
         } else {
             stages.get(phase).or_else(|| stages.first()).map_or(
                 ("read".to_string(), 0, 0, 0.0, None),

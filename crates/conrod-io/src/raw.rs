@@ -525,7 +525,10 @@ impl Sidecars {
         };
         for ext in ["xmp", "XMP"] {
             let sidecar = path.with_extension(ext);
-            if sidecar.file_name().is_some_and(|name| listed.contains(name)) {
+            if sidecar
+                .file_name()
+                .is_some_and(|name| listed.contains(name))
+            {
                 if let Ok(text) = std::fs::read_to_string(&sidecar) {
                     return Some(xmp_rating(&text));
                 }
@@ -1631,7 +1634,10 @@ mod bounded_read_tests {
         let mut file = File::open(&path).unwrap();
         let len = bytes.len() as u64;
         let lead = cr3_lead(&mut file, len).unwrap();
-        let before = lead.before.clone().expect("ftyp and moov in the first read");
+        let before = lead
+            .before
+            .clone()
+            .expect("ftyp and moov in the first read");
         assert_eq!(&before[before.len() - 4..], b"moov");
         assert_eq!(cr3_preview(&mut file, &lead.moov, len).unwrap(), jpeg);
         let head = cr3_head(&mut file, lead);
@@ -1645,7 +1651,10 @@ mod bounded_read_tests {
         // And the boxes after moov are one mdat that ends the buffer.
         let tail = &stand_in[before.len() + head.moov.len()..];
         assert_eq!(&tail[4..8], b"mdat");
-        assert_eq!(u32::from_be_bytes(tail[..4].try_into().unwrap()) as usize, tail.len());
+        assert_eq!(
+            u32::from_be_bytes(tail[..4].try_into().unwrap()) as usize,
+            tail.len()
+        );
         let _ = std::fs::remove_file(&path);
     }
 
@@ -1691,11 +1700,20 @@ mod bounded_read_tests {
             Some(4096),
             "never less than what was read"
         );
-        assert_eq!(cr2_meta_end(&cr2_header(9_000_000, 46, 46), 30_000_000), None);
+        assert_eq!(
+            cr2_meta_end(&cr2_header(9_000_000, 46, 46), 30_000_000),
+            None
+        );
         assert_eq!(cr2_meta_end(b"not a tiff", 100), None);
         assert!(cr2_meta_fits(&good));
-        assert!(!cr2_meta_fits(&cr2_header(200_000, 90_000, 46)), "EXIF past the end");
-        assert!(!cr2_meta_fits(&cr2_header(200_000, 46, 90_000)), "RAW IFD past the end");
+        assert!(
+            !cr2_meta_fits(&cr2_header(200_000, 90_000, 46)),
+            "EXIF past the end"
+        );
+        assert!(
+            !cr2_meta_fits(&cr2_header(200_000, 46, 90_000)),
+            "RAW IFD past the end"
+        );
         assert!(!cr2_meta_fits(b"garbage"));
     }
 
@@ -1715,7 +1733,12 @@ mod bounded_read_tests {
         std::fs::write(dir.join("IMG_2.txt"), "not a sidecar").unwrap();
         let sidecars = Sidecars::list(files.iter().map(PathBuf::as_path));
         for file in &files {
-            assert_eq!(sidecars.rating(file), sidecar_rating(file), "{}", file.display());
+            assert_eq!(
+                sidecars.rating(file),
+                sidecar_rating(file),
+                "{}",
+                file.display()
+            );
         }
         assert_eq!(sidecars.rating(&files[0]), Some(Some(4)));
         assert_eq!(sidecars.rating(&files[1]), None);
@@ -1746,10 +1769,14 @@ mod bounded_read_tests {
                 continue;
             }
             let head = read_head(&mut File::open(path).unwrap(), kind).unwrap();
-            let stand_in = head.rawler.as_deref().expect("a stand-in, not the whole file");
+            let stand_in = head
+                .rawler
+                .as_deref()
+                .expect("a stand-in, not the whole file");
             let source = RawSource::new_from_slice(stand_in).with_path(path);
             let bounded = rawler_decode(&source).expect("rawler reads the stand-in");
-            let whole = rawler_decode(&RawSource::new(path).unwrap()).expect("rawler reads the file");
+            let whole =
+                rawler_decode(&RawSource::new(path).unwrap()).expect("rawler reads the file");
             assert_eq!(bounded, whole, "{}", path.display());
             let (mut a, mut b) = (Tags::new(), Tags::new());
             assert_eq!(

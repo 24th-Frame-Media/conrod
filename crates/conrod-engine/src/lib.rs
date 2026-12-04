@@ -1715,9 +1715,10 @@ pub(crate) fn scan_files_with_setup(
         // says so. Every read under the folder, the header pass's included,
         // waits its turn until the cull is over.
         let folder = conrod_io::drive::common_folder(&paths);
-        let drive = folder
-            .as_deref()
-            .map_or(conrod_io::drive::DriveClass::Fast, conrod_io::drive::classify);
+        let drive = folder.as_deref().map_or(
+            conrod_io::drive::DriveClass::Fast,
+            conrod_io::drive::classify,
+        );
         let _gentle = folder
             .as_deref()
             .filter(|_| drive.gentle())
@@ -1732,9 +1733,7 @@ pub(crate) fn scan_files_with_setup(
             }
         }
         let setup_flag = flag.clone();
-        let mut seeding = Setup(Some(std::thread::spawn(move || {
-            before_scan(&setup_flag)
-        })));
+        let mut seeding = Setup(Some(std::thread::spawn(move || before_scan(&setup_flag))));
         if paths.is_empty() || flag.load(Ordering::Relaxed) {
             return;
         }

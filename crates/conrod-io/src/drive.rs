@@ -90,10 +90,7 @@ fn volume_of(path: &Path) -> (PathBuf, Box<dyn FnOnce() -> DriveClass>) {
     use std::path::{Component, Prefix};
     match path.components().next() {
         Some(Component::Prefix(prefix)) => {
-            let network = matches!(
-                prefix.kind(),
-                Prefix::UNC(..) | Prefix::VerbatimUNC(..)
-            );
+            let network = matches!(prefix.kind(), Prefix::UNC(..) | Prefix::VerbatimUNC(..));
             (
                 PathBuf::from(prefix.as_os_str()),
                 Box::new(move || {
@@ -329,9 +326,7 @@ mod linux {
             });
             match octal {
                 Some(digits) => {
-                    let value = digits
-                        .iter()
-                        .fold(0u32, |n, d| n * 8 + u32::from(d - b'0'));
+                    let value = digits.iter().fold(0u32, |n, d| n * 8 + u32::from(d - b'0'));
                     out.push(value as u8);
                     at += 4;
                 }
@@ -357,7 +352,10 @@ mod linux {
                     dev: (major.parse().ok()?, minor.parse().ok()?),
                     point: PathBuf::from(point),
                     fstype: unescape(fields.get(dash + 1)?),
-                    source: fields.get(dash + 2).map(|s| unescape(s)).unwrap_or_default(),
+                    source: fields
+                        .get(dash + 2)
+                        .map(|s| unescape(s))
+                        .unwrap_or_default(),
                 })
             })
             .collect()
@@ -415,8 +413,7 @@ mod linux {
             })
             .unwrap_or_default();
         if !under.is_empty() {
-            let spins: Vec<Option<bool>> =
-                under.iter().map(|d| disk_spins(d, depth + 1)).collect();
+            let spins: Vec<Option<bool>> = under.iter().map(|d| disk_spins(d, depth + 1)).collect();
             return if spins.contains(&Some(true)) {
                 Some(true)
             } else {
@@ -476,7 +473,10 @@ mod tests {
         let point = |path: &str| {
             mount_for(&mounts, Path::new(path)).map(|m| m.point.to_string_lossy().into_owned())
         };
-        assert_eq!(point("/mnt/photo drive/2026/IMG_1.CR3").as_deref(), Some("/mnt/photo drive"));
+        assert_eq!(
+            point("/mnt/photo drive/2026/IMG_1.CR3").as_deref(),
+            Some("/mnt/photo drive")
+        );
         assert_eq!(point("/mnt/photo drivex/IMG_1.CR3").as_deref(), Some("/"));
         assert_eq!(point("/mnt/nas/sub/a.cr3").as_deref(), Some("/mnt/nas/sub"));
         assert_eq!(point("/home/me/a.cr3").as_deref(), Some("/home"));
@@ -488,7 +488,11 @@ mod tests {
         let nowhere = Path::new("/nonexistent-sysfs");
         assert_eq!(class_of(nowhere, &mounts[2]), DriveClass::Network);
         assert_eq!(class_of(nowhere, &mounts[4]), DriveClass::Network);
-        assert_eq!(class_of(nowhere, &mounts[1]), DriveClass::Fast, "unknown is fast");
+        assert_eq!(
+            class_of(nowhere, &mounts[1]),
+            DriveClass::Fast,
+            "unknown is fast"
+        );
     }
 
     /// A small sysfs: a spinning `sda` with a partition, a card reader `sdc`,
@@ -517,7 +521,12 @@ mod tests {
         symlink(&sda1, dm.join("slaves/sda1")).unwrap();
         create_dir_all(root.join("dev/block")).unwrap();
         create_dir_all(root.join("class/block")).unwrap();
-        for (dev, target) in [("8:1", &sda1), ("8:33", &sdc1), ("259:1", &nvme), ("253:0", &dm)] {
+        for (dev, target) in [
+            ("8:1", &sda1),
+            ("8:33", &sdc1),
+            ("259:1", &nvme),
+            ("253:0", &dm),
+        ] {
             symlink(target, root.join("dev/block").join(dev)).unwrap();
         }
         symlink(&dm, root.join("class/block/dm-0")).unwrap();
@@ -536,11 +545,27 @@ mod tests {
             fstype: "ext4".into(),
             source: String::new(),
         };
-        assert_eq!(spinning(&root, &mount(8, 1)), Some(true), "a hard drive partition");
+        assert_eq!(
+            spinning(&root, &mount(8, 1)),
+            Some(true),
+            "a hard drive partition"
+        );
         assert_eq!(spinning(&root, &mount(8, 33)), Some(false), "a card reader");
-        assert_eq!(spinning(&root, &mount(259, 1)), Some(false), "an NVMe partition");
-        assert_eq!(spinning(&root, &mount(253, 0)), Some(true), "LVM over a hard drive");
-        assert_eq!(spinning(&root, &mount(9, 9)), None, "a device sysfs does not know");
+        assert_eq!(
+            spinning(&root, &mount(259, 1)),
+            Some(false),
+            "an NVMe partition"
+        );
+        assert_eq!(
+            spinning(&root, &mount(253, 0)),
+            Some(true),
+            "LVM over a hard drive"
+        );
+        assert_eq!(
+            spinning(&root, &mount(9, 9)),
+            None,
+            "a device sysfs does not know"
+        );
         assert_eq!(class_of(&root, &mount(8, 1)), DriveClass::Slow);
         assert_eq!(class_of(&root, &mount(259, 1)), DriveClass::Fast);
         let _ = std::fs::remove_dir_all(&root);
@@ -567,7 +592,10 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("conrod-gentle-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let file = folder.join("a.cr3");
-        assert!(turn(&file).is_none(), "outside a gentle scope nothing waits");
+        assert!(
+            turn(&file).is_none(),
+            "outside a gentle scope nothing waits"
+        );
         let scope = gentle(&folder);
         assert!(is_gentle(&file));
         let inside = AtomicUsize::new(0);
@@ -576,7 +604,10 @@ mod tests {
         // Hold the first turn while every worker queues up behind it, one at
         // a time, so the order they asked in is known.
         let first = turn(&file).expect("a turn inside the scope");
-        assert!(turn(&file).is_none(), "a thread holding a turn never waits on itself");
+        assert!(
+            turn(&file).is_none(),
+            "a thread holding a turn never waits on itself"
+        );
         std::thread::scope(|s| {
             for n in 0..6 {
                 let (path, inside, most, order) = (&file, &inside, &most, &order);
