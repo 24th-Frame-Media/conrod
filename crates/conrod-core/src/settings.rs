@@ -1864,13 +1864,15 @@ mod tests {
 
     #[test]
     fn an_old_builtin_vision_label_is_renamed_to_the_spotter() {
-        let mut settings = Settings::default();
-        settings.vlm_services = vec![VlmService {
-            id: "vlm-builtin".into(),
-            provider: "builtin".into(),
-            model: "qwen3-vl:8b".into(),
-            ..VlmService::default()
-        }];
+        let mut settings = Settings {
+            vlm_services: vec![VlmService {
+                id: "vlm-builtin".into(),
+                provider: "builtin".into(),
+                model: "qwen3-vl:8b".into(),
+                ..VlmService::default()
+            }],
+            ..Settings::default()
+        };
         assert!(rename_builtin_vision_model(&mut settings));
         assert_eq!(settings.vlm_services[0].model, "conrod-spotter-2b");
         // A label somebody chose is theirs; only the old shipped one changes.

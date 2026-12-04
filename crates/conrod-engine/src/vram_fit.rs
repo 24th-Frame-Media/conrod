@@ -314,7 +314,7 @@ mod tests {
 
     #[test]
     fn the_student_is_the_smallest_decider_footprint() {
-        assert!(DECIDER_2B_BYTES < DECIDER_INT8_BYTES);
+        const { assert!(DECIDER_2B_BYTES < DECIDER_INT8_BYTES) };
         // Without its files on disk the documented size stands, and it clears
         // the gate's own 2B requirement (no model is chosen that cannot load).
         assert!(DECIDER_2B_BYTES <= Quant::Student2b.vram_needed());
@@ -324,7 +324,7 @@ mod tests {
 
     #[test]
     fn the_spotter_is_lighter_than_the_stock_vision_model() {
-        assert!(SPOTTER_BYTES < VISION_BYTES);
+        const { assert!(SPOTTER_BYTES < VISION_BYTES) };
         // Spotter + the 2B decider is what was measured co-resident (9.0 GiB peak
         // with ~1.7 GiB already used by the desktop); it fits a 12 GiB card.
         assert!(fit(12 * GIB, DECIDER_2B_BYTES, SPOTTER_BYTES).fits_both);

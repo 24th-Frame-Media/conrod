@@ -169,10 +169,10 @@ fn main() {
                 obj.insert("teacher_logits".into(), serde_json::json!(logits_vec));
                 writeln!(writer, "{}", Value::Object(obj)).expect("write jsonl");
                 processed += 1;
-                if processed % 10 == 0 {
+                if processed.is_multiple_of(10) {
                     writer.flush().ok();
                 }
-                if processed % 50 == 0 {
+                if processed.is_multiple_of(50) {
                     let dt = t0.elapsed().as_secs_f64();
                     let rate = processed as f64 / dt.max(0.001);
                     let rem = total.saturating_sub(done.len() + processed);
