@@ -8,7 +8,7 @@ import { Icon } from './basics';
 import { DecisionPill } from './DecisionPill';
 import { FrameChips } from './FrameChips';
 
-const GAP = 10, MIN_W = 190, BODY_H = 64, PAD = 18;
+const GAP = 16, MIN_W = 190, BODY_H = 64, PAD = 16;
 
 type CardProps = {
   checked?: boolean; onToggle?: (id: number) => void;
@@ -79,10 +79,12 @@ type Props = {
   onDecide?: (id: number, values: MarkValues) => void;
   /** Cards per row, so up/down can move one row. */
   onCols?: (cols: number) => void;
+  /** The narrowest a card may be, from the size slider. */
+  minW?: number;
 };
 
 /** Windowed grid: only the rows in view are mounted, so a 5 000-frame album scrolls like a 50-frame one. */
-export function PhotoGrid({ frames, facts, ranks, keepers, singletons, suggestions, selected, empty, onSelect, onOpen, onReject, onPick, onDecide, checked, onToggle, onCols }: Props) {
+export function PhotoGrid({ frames, facts, ranks, keepers, singletons, suggestions, selected, empty, onSelect, onOpen, onReject, onPick, onDecide, checked, onToggle, onCols, minW = MIN_W }: Props) {
   const wrap = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 900, h: 600 });
@@ -109,7 +111,7 @@ export function PhotoGrid({ frames, facts, ranks, keepers, singletons, suggestio
     return () => observer.disconnect();
   }, []);
 
-  const cols = Math.max(1, Math.floor((size.w + GAP) / (MIN_W + GAP)));
+  const cols = Math.max(1, Math.floor((size.w + GAP) / (minW + GAP)));
   useEffect(() => { onCols?.(cols); }, [cols, onCols]);
   const width = (size.w - GAP * (cols - 1)) / cols;
   const height = Math.round((width * 2) / 3) + BODY_H + 2;

@@ -15,6 +15,8 @@ export type ActionMenuItem = {
 
 export type DividerMenuItem = { type: 'divider' };
 export type HeaderMenuItem = { type: 'header'; label: string };
+/** A short muted sentence between groups; not pressable. */
+export type NoteMenuItem = { type: 'note'; text: string };
 export type CheckboxMenuItem = {
   type: 'checkbox';
   id: string;
@@ -26,7 +28,7 @@ export type CheckboxMenuItem = {
   onChange: (checked: boolean) => void;
 };
 
-export type MenuItem = ActionMenuItem | DividerMenuItem | HeaderMenuItem | CheckboxMenuItem;
+export type MenuItem = ActionMenuItem | DividerMenuItem | HeaderMenuItem | NoteMenuItem | CheckboxMenuItem;
 
 export type SplitAction = {
   label: string;
@@ -148,6 +150,9 @@ export function MenuDropdown({
                     {item.label}
                   </div>
                 );
+              }
+              if (item.type === 'note') {
+                return <p key={`note-${idx}`} className="menu-note">{item.text}</p>;
               }
               if (item.type === 'checkbox') {
                 return (

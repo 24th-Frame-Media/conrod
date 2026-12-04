@@ -13,7 +13,7 @@ import { KeeperMark, StarPill } from './Stars';
 
 export type StackView = Stack<Frame> & { title: string; subtitle: string; photoWord?: string; ranks?: Map<number, number> };
 
-const PAD = 20, GAP = 18, MIN_W = 230, LAYER_INSET = 8, CAPTION_H = 38;
+const PAD = 16, GAP = 16, MIN_W = 230, LAYER_INSET = 8, CAPTION_H = 38;
 /** Tall enough for the strip's action row, its composition chips (up to three labels plus the cleanest-background marker). */
 const EXPANDED_H = 320;
 
@@ -117,7 +117,7 @@ const StackCard = memo(function StackCard({ stack, selected, open, suggestion, s
  * Shared renderer for grouped-photo grids (burst, duplicate or vehicle stacks). Windowed: only the rows near the
  * viewport are mounted, so a 3 000-frame shoot costs what a 50-frame one does. The open stack's strip sits under its row.
  */
-export function StackGrid({ stacks, selectedKey, selectedId, expandedKey, keeperIds, facts, suggestions, softBursts, culled, onToggle, onSelect, onOpen, onPick, onDecide, onReject, onStackAction, ariaLabel, empty }: {
+export function StackGrid({ stacks, selectedKey, selectedId, expandedKey, keeperIds, facts, suggestions, softBursts, culled, onToggle, onSelect, onOpen, onPick, onDecide, onReject, onStackAction, ariaLabel, empty, minW = MIN_W }: {
   stacks: StackView[]; selectedKey: string | null; selectedId: number | null; expandedKey: string | null; keeperIds: ReadonlySet<number>;
   /** What each card knows about its frames: chips, panning, the cull reason. */
   facts?: Map<number, FrameFacts>;
@@ -131,6 +131,8 @@ export function StackGrid({ stacks, selectedKey, selectedId, expandedKey, keeper
   /** The strip's two bulk buttons: keep the focused frame and cull the rest, or cull the whole stack. */
   onStackAction?: (stack: StackView, mode: 'keep' | 'cull') => void;
   ariaLabel: string; empty: ReactNode;
+  /** The narrowest a card may be, from the size slider. */
+  minW?: number;
 }) {
   const wrap = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
@@ -158,7 +160,7 @@ export function StackGrid({ stacks, selectedKey, selectedId, expandedKey, keeper
     return () => observer.disconnect();
   }, []);
 
-  const cols = Math.max(1, Math.floor((size.w + GAP) / (MIN_W + GAP)));
+  const cols = Math.max(1, Math.floor((size.w + GAP) / (minW + GAP)));
   const width = (size.w - GAP * (cols - 1)) / cols;
   const cardH = Math.round(((width - LAYER_INSET) * 2) / 3) + 9 + CAPTION_H;
   const expandedIndex = useMemo(() => {

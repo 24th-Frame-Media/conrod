@@ -105,48 +105,48 @@
 
 /* ── review ── */
 .review { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-/* One 48px bar: album, search and filters on the left, the workflow state in the middle, actions on the right. */
-.toolbar { display: flex; align-items: center; flex-wrap: nowrap; gap: var(--space-2); height: 48px; padding: 0 var(--space-4); flex: none; background: var(--surface); border-bottom: 1px solid var(--line-soft); }
+/* One 48px bar: title and status line, the steps pill, then search, filters, size and the actions. */
+.toolbar { display: flex; align-items: center; flex-wrap: nowrap; gap: var(--space-2); height: var(--bar-h); padding: 0 var(--space-4); flex: none; background: var(--bg); border-bottom: 1px solid var(--line-soft); min-width: 0; }
 .toolbar > * { flex: none; }
-.toolbar .tabs.sub button { padding: var(--space-2) var(--space-3); font-size: var(--fs-sm); white-space: nowrap; }
+.toolbar > .screen-bar-title { flex: 0 1 auto; max-width: 320px; }
+.toolbar .screen-bar-title h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.toolbar > .spacer { flex: 1 1 0; min-width: 0; }
 /* One control height for every box in the bar, so the row reads as a single line. */
 .toolbar select,
 .toolbar #search,
-.toolbar .pill.scan-type,
 .toolbar .menu-trigger,
 .toolbar .split-main,
-.toolbar .split-toggle,
-.toolbar .icon {
+.toolbar .split-toggle {
   height: 32px;
   box-sizing: border-box;
 }
 .toolbar select { padding: 0 var(--space-2); font-size: var(--fs-xs); max-width: 200px; cursor: pointer; }
-.toolbar > select, .toolbar > .scan-type { min-width: 0; flex: 0 1 auto; }
-.toolbar > select[aria-label="Album"] { width: 168px; }
 .toolbar #search { width: 200px; flex: 0 1 200px; min-width: 110px; padding: 0 var(--space-3); }
-.toolbar .pill.scan-type { display: inline-flex; font-size: var(--fs-xs); padding: 0 var(--space-3); border: 1px solid var(--line); background: transparent; }
 .toolbar .menu-trigger { padding: 0 var(--space-3); }
 .toolbar .split-button > .split-main { padding: 0 var(--space-3); font-size: var(--fs-sm); }
 .toolbar .split-button > .split-toggle { padding: 0 var(--space-2); }
-.toolbar .icon { padding: 0; width: 32px; display: grid; place-items: center; }
-/* The actions keep together when the bar has to wrap, so the help icon never
-   drops onto a row of its own, and sit at the right edge on a wide window. */
-.toolbar-actions { display: flex; align-items: center; gap: var(--space-2); margin-left: auto; flex: none; }
-.toolbar .reviewed-count { font: inherit; font-size: var(--fs-xs); white-space: nowrap; }
-.toolbar .pipeline { flex: none; }
-.toolbar .pipeline-rerun-running { font-size: var(--fs-xs); white-space: nowrap; }
-.toolbar .pipeline-watch { margin-left: 0; white-space: nowrap; }
-.identify-note { display: flex; align-items: center; gap: var(--space-2); flex: 0 1 auto; min-width: 0; margin-left: var(--space-2); padding-left: var(--space-3); border-left: 1px solid var(--line); }
-.identify-note-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-xs); color: var(--text-dim); }
-.identify-note button { height: 28px; white-space: nowrap; }
-.identify-note .icon-only { width: 28px; padding: 0; display: grid; place-items: center; }
-@media (max-width: 1500px) {
-  .toolbar .scan-type-name { display: none; }
-  .toolbar .pipeline-label { display: none; }
-  .toolbar .pipeline-step.active .pipeline-label { display: inline; }
-  .toolbar .reviewed-count { display: none; }
-  .toolbar .pipeline-step + .pipeline-step::before { width: 14px; margin: 0 var(--space-1); }
-}
+.toolbar-actions { display: flex; align-items: center; gap: var(--space-2); flex: none; }
+.bar-link { display: inline; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; border-radius: var(--radius-sm); }
+.bar-link:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; background: transparent; border: 0; }
+.toolbar .reviewed-count { font: inherit; font-size: var(--fs-xs); white-space: nowrap; color: inherit; }
+.bar-narrow { display: inline-block; }
+.toolbar select.bar-wide { display: none; }
+@media (min-width: 1400px) { .toolbar select.bar-wide { display: block; } .bar-narrow { display: none; } }
+
+/* The steps pill: what has been done to this album, and the menu behind it (workflow, run a step again, new cars to name). */
+.steps-pill > .menu-trigger { height: 32px; gap: var(--space-2); background: var(--fill-2); border-color: var(--line-soft); border-radius: 999px; padding: 0 var(--space-3); font-size: var(--fs-xs); color: var(--text-dim); }
+.steps-pill > .menu-trigger:hover { background: var(--fill-3); color: var(--text); }
+.steps-line { display: inline-flex; align-items: center; gap: var(--space-2); white-space: nowrap; }
+.steps-seg { display: inline-flex; align-items: center; gap: 5px; color: var(--text-mute); }
+.steps-seg + .steps-seg::before { content: "\00B7"; margin-right: 3px; color: var(--text-mute); }
+.steps-seg.done { color: var(--text-dim); }
+.steps-seg.done svg { color: var(--text); }
+.steps-seg.active { color: var(--text); }
+.steps-seg.new { color: var(--text); font-weight: 500; }
+.steps-seg .work-spinner { width: 12px; height: 12px; border-width: 2px; }
+.steps-open { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid var(--text-mute); }
+.menu-note { margin: 0; padding: var(--space-2) var(--space-3); font-size: var(--fs-xs); color: var(--text-mute); max-width: 36ch; line-height: 1.4; }
+@media (max-width: 1500px) { .toolbar .reviewed-count, .toolbar .size-slider { display: none; } }
 
 /* split button */
 .split-button { display: inline-flex; align-items: stretch; border-radius: var(--radius); overflow: hidden; vertical-align: middle; }
@@ -180,9 +180,6 @@
 .menu-divider { height: 1px; background: var(--line-soft); margin: var(--space-1) 0; }
 .menu-header { font-size: var(--fs-xs); letter-spacing: 0.01em; color: var(--text-mute); padding: var(--space-2) var(--space-3) var(--space-1); font-weight: 500; }
 
-/* clickable scan-type pill */
-.pill.scan-type.clickable { cursor: pointer; pointer-events: auto !important; }
-.pill.scan-type.clickable:hover { border-color: var(--line-hover); background: var(--surface-3); color: var(--text); }
 
 /* shoot settings modal */
 .shoot-settings-body { display: flex; flex-direction: column; gap: var(--space-4); margin: var(--space-4) 0; text-align: left; }
@@ -1201,50 +1198,6 @@ dialog.viewer {
 .album-tools summary { cursor: pointer; color: var(--text-dim); }
 .album-tools .actions-row { margin-top: var(--space-3); }
 .review > .actions-row { margin: var(--space-2) var(--space-5) 0; }
-
-/* Pipeline stepper: three small steps inside the toolbar. */
-.pipeline {
-  display: flex;
-  align-items: center;
-  gap: 0;
-  padding: 0;
-  background: transparent;
-  font-size: var(--fs-xs);
-}
-.pipeline-step {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  color: var(--text-mute);
-  white-space: nowrap;
-}
-.pipeline-step + .pipeline-step::before {
-  content: '';
-  display: block;
-  width: 32px;
-  height: 1px;
-  background: var(--line);
-  margin: 0 var(--space-2);
-}
-.pipeline-step.done { color: var(--text-dim); }
-.pipeline-step.active { color: var(--text); }
-.pipeline-dot {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  border: 1.5px solid currentColor;
-  font-size: var(--fs-xs);
-  font-variant-numeric: tabular-nums;
-  flex-shrink: 0;
-}
-.pipeline-step.done .pipeline-dot { background: var(--fill-3); border-color: transparent; color: var(--text); }
-.pipeline-step.active .pipeline-dot { border-color: var(--text); }
-.pipeline-label { font-weight: 500; }
-.pipeline-rerun-running { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--text); }
-.pipeline-rerun-running .work-spinner { width: 13px; height: 13px; border-width: 2px; }
 
 /* Settings Makeover & App Updates Hero Card */
 .update-hero-card {
