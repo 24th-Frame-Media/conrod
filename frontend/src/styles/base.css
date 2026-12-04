@@ -13,7 +13,7 @@
   --keeper: #4f93ff; --keeper-hover: #6aa5ff; --on-keeper: #0f0f10;
   --keeper-soft: color-mix(in srgb, #4f93ff 16%, transparent);
   /* Logo mark only. */
-  --brand: #e3a83a;
+  --brand: #e3a83a; --on-brand: #1a1407;
   --good: #4cc38a; --scan: #6dc9a4; --warn: #cfae5a; --warn2: var(--warn); --bad: #e5575c;
   /* Colour-label swatches: the pick_label picker and the export summary only. */
   --label-red: #e5575c; --label-yellow: #e8c547; --label-green: #4cc38a; --label-blue: var(--keeper); --label-purple: #a77ee0;
@@ -56,7 +56,7 @@
   --primary: #24221d; --primary-hover: #0a0908; --on-primary: #f8f6ef;
   --keeper: #1d5bc8; --keeper-hover: #174ea8; --on-keeper: #ffffff;
   --keeper-soft: color-mix(in srgb, #1d5bc8 12%, transparent);
-  --brand: #a86c0c;
+  --brand: #a86c0c; --on-brand: #fffaf0;
   --good: #1d7a4c; --scan: #1f8560; --warn: #8a6414; --bad: #b22229;
   --label-red: #b22229; --label-yellow: #8a6414; --label-green: #1d7a4c; --label-purple: #7a52c7;
   --shadow: 0 8px 24px rgba(48, 42, 30, .16);
@@ -477,10 +477,10 @@ dialog[open] { animation: dialog-in .18s var(--ease); }
 
 /* dev mode — the brand's china-pencil amber worn as chrome, and only as chrome.
    Every rule is gated on [data-dev]/the dev flag, so normal mode is pixel-identical.
-   No new tokens: --accent/--on-accent and --good/--scan/--warn flip per theme. */
+   Dev chrome uses --brand (amber) so it never reads as the neutral accent or the keeper blue. */
 .dev-flag { flex: none; font-variant-numeric: tabular-nums; font-size: var(--fs-xs); line-height: 1; font-weight: 500;
   letter-spacing: .04em; padding: var(--space-1) var(--space-2) var(--space-1); border-radius: var(--radius-sm);
-  background: var(--accent); color: var(--on-accent); }
+  background: var(--brand); color: var(--on-brand); }
 .devcluster { display: flex; align-items: center; gap: var(--space-2); margin-left: 2px; }
 .dev-live { display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-2); border-radius: var(--radius-sm);
   border: 1px solid var(--line); background: var(--surface-2); color: var(--text-dim);
@@ -492,20 +492,20 @@ dialog[open] { animation: dialog-in .18s var(--ease); }
 .dev-live.warn { color: var(--warn); border-color: rgba(207, 174, 90, .4); }
 .dev-live.warn .light { background: var(--warn); }
 .topbar[data-dev]::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px;
-  background: var(--accent); border-radius: var(--radius) var(--radius) 0 0; }
+  background: var(--brand); border-radius: var(--radius) var(--radius) 0 0; }
 .splash[data-dev]::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px;
-  background: var(--accent); }
+  background: var(--brand); }
 .splash-dev { grid-column: 1 / -1; display: flex; align-items: center; gap: var(--space-2); margin: var(--space-4) 0 0;
   padding: var(--space-2) var(--space-3); border-radius: var(--radius);
-  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
-  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  background: color-mix(in srgb, var(--brand) 10%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--brand) 35%, transparent);
   color: var(--text-dim); font-size: var(--fs-xs); }
-.splash-dev code { color: var(--accent); font-size: var(--fs-xs); }
+.splash-dev code { color: var(--brand); font-size: var(--fs-xs); }
 .dev-banner { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-3); margin-bottom: var(--space-4);
-  border-radius: var(--radius); background: color-mix(in srgb, var(--accent) 10%, var(--surface));
-  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  border-radius: var(--radius); background: color-mix(in srgb, var(--brand) 10%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--brand) 35%, transparent);
   color: var(--text-dim); font-size: var(--fs-xs); }
-.dev-banner code { color: var(--accent); font-size: var(--fs-xs); }
+.dev-banner code { color: var(--brand); font-size: var(--fs-xs); }
 .dev-banner .btn, .dev-banner button.ghost { margin-left: auto; flex: none; }
 /* Development popover, anchored with placeAnchoredMenu. */
 .dev-popover { width: 340px; visibility: hidden; }
