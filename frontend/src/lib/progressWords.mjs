@@ -1,0 +1,104 @@
+// Pure wording for the progress page (scan and identify): the photographer's names for each step,
+// the one header sentence, the words under the status dot, and the time-left phrase.
+// No engine or DOM here, so node --test can import it.
+
+/**
+ * Each scan/ingest stage id as the page names it for a photographer. The ids are the engine's
+ * (`read`…`pick`, `identify:*`); the words are the review's glossary. `done` is not a step, but
+ * the header sentence uses it once the run has finished.
+ */
+export const STEP_NAMES = Object.freeze({
+  read: 'Reading photos',
+  detect: 'Finding subjects',
+  sharpness: 'Checking sharpness',
+  faces: 'Finding faces',
+  'identify:ocr': 'Reading numbers',
+  'identify:decision': 'Spotting moments',
+  'identify:vision': 'Naming cars',
+  identify: 'Naming cars',
+  vision: 'Naming cars',
+  decider: 'Spotting moments',
+  group: 'Grouping bursts',
+  pick: 'Picking keepers',
+  done: 'All photos read',
+  starting: 'Getting ready',
+});
+
+/** The identify-only flow row uses its own node ids (identifyFlow's FLOW_NODES), so it gets its own names. */
+export const IDENTIFY_STEP_NAMES = Object.freeze({
+  load: 'Opening photos',
+  crop: 'Cropping each subject',
+  read: 'Reading numbers',
+  vision: 'Naming cars',
+  decider: 'Spotting moments',
+  'entry list': 'Checking entries',
+  result: 'Finished',
+});
+
+const RUNNING = new Set(['scan', 'group', 'pick', 'vision', 'peaks']);
+
+/**
+ * The photographer's name for a stage or flow node, or '' when this page has no name for it.
+ * `mode` is 'identify' for the standalone identification screen, otherwise the import screen.
+ * The other map is the fallback, so the identify header can still name an `identify:*` stage.
+ */
+export function stepName(id, mode = 'import') {
+  if (!id) return '';
+  const key = String(id);
+  const first = mode === 'identify' ? IDENTIFY_STEP_NAMES : STEP_NAMES;
+  const second = mode === 'identify' ? STEP_NAMES : IDENTIFY_STEP_NAMES;
+  return first[key] ?? first[key.toLowerCase()] ?? second[key] ?? second[key.toLowerCase()] ?? '';
+}
+
+/**
+ * The steps strip's rows, from the page's own node list: every node but the trailing DONE card,
+ * each carrying its photographer name and state. `mode` picks the identify-only names.
+ */
+export function photoSteps(nodes, mode = 'import') {
+  return (Array.isArray(nodes) ? nodes : [])
+    .filter((node) => node && node.id !== 'done')
+    .map((node) => ({
+      id: String(node.id),
+      name: stepName(node.id, mode) || String(node.label ?? ''),
+      state: node.state ?? 'pending',
+      off: Boolean(node.off),
+    }));
+}
+
+const num = (v) => Math.max(0, Math.round(Number(v) || 0)).toLocaleString('en-US');
+
+/**
+ * The header sentence: "<step> · <done> of <total> · <time left>", dropping the parts it does not have.
+ * e.g. "Checking sharpness · 40 of 100 · about 2 min left".
+ */
+export function heroSentence({ step = '', done = 0, total = 0, left = '' } = {}) {
+  const parts = [];
+  if (step) parts.push(step);
+  if (Number(total) > 0) parts.push(`${num(done)} of ${num(total)}`);
+  if (left) parts.push(left);
+  return parts.join(' · ');
+}
+
+/** The ETA line in photographer words: "about 2 min left", "almost done", "Working out time left". */
+export function leftWords(label) {
+  const text = String(label ?? '').trim();
+  if (!text) return '';
+  return text === 'estimating…' ? 'Working out time left' : text;
+}
+
+/** The word beside the status dot, in the same voice as the sentence. */
+export function statusWord(phase, paused = false) {
+  if (paused && RUNNING.has(phase) && phase !== 'starting') return 'Paused';
+  switch (phase) {
+    case 'starting': return 'Getting ready';
+    case 'scan': return 'Importing';
+    case 'group':
+    case 'pick':
+    case 'vision':
+    case 'peaks': return 'Working';
+    case 'done': return 'Complete';
+    case 'stopped': return 'Stopped';
+    case 'error': return 'Failed';
+    default: return 'Ready';
+  }
+}

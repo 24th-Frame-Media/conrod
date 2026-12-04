@@ -80,6 +80,68 @@
 .ing-barrier b { font-weight: 500; letter-spacing: .01em; text-transform: none; font-size: var(--fs-xs); }
 .ing-empty-note { margin: 0; font-size: var(--fs-xs); padding: var(--space-5) 0; }
 
+/* ── progress page: one hero, shared step names, technical panel behind Details (step 9) ──
+   Only new class names here; colours come from the theme variables, so the neutral/keeper pass
+   can land without a conflict. */
+.identify-screen.ingest-screen { overflow-y: auto; }
+.identify-page.ingest-page { max-width: 1680px; gap: 14px; }
+
+.ing-hero { display: grid; gap: 14px; padding: 18px 20px 16px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); }
+.ing-hero-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px 24px; flex-wrap: wrap; }
+.ing-hero-title { flex: 1 1 380px; min-width: 0; display: grid; gap: 3px; }
+.ing-hero-eyebrow { font-size: 12px; letter-spacing: 0; color: var(--text-mute); }
+.ing-hero-title h2 { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ing-hero-sentence { margin: 2px 0 0; font-size: 16px; line-height: 1.35; color: var(--text); }
+.ing-hero-note { margin: 2px 0 0; display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-dim); }
+.ing-hero-side { display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }
+.ing-hero-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.ing-hero-bar-row { display: flex; align-items: center; gap: 14px; }
+.bar.ing-hero-bar { flex: 1; height: 10px; margin: 0; border-radius: 999px; }
+.bar.ing-hero-bar .fill { background: var(--scan); }
+.ing-hero-pct { flex: none; min-width: 44px; text-align: right; font-size: 13px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+
+/* "Found so far": the counts the run has, one quiet line under the bar. */
+.ing-found { display: flex; align-items: baseline; gap: 8px 18px; flex-wrap: wrap; padding-top: 12px; border-top: 1px solid var(--line-soft); }
+.ing-found-title { margin: 0; font-size: 12px; font-weight: 400; letter-spacing: 0; color: var(--text-mute); }
+.ing-found-row { display: flex; align-items: baseline; gap: 8px 28px; flex-wrap: wrap; margin: 0; }
+.ing-found-row div { display: flex; align-items: baseline; gap: 8px; }
+.ing-found-row dt { font-size: 12px; color: var(--text-mute); }
+.ing-found-row dd { margin: 0; font-size: 18px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.ing-found-row .zero dd { color: var(--text-mute); }
+
+/* The run's steps, in the same words for scan and identify. */
+.ing-step-strip { list-style: none; display: flex; gap: 4px; margin: 0; padding: 0; overflow-x: auto; }
+.ing-step { flex: 1 0 96px; min-width: 0; display: grid; gap: 4px; padding: 8px 2px 0; border-top: 2px solid var(--line); color: var(--text-mute); }
+.ing-step-num { font-size: 10px; line-height: 1; font-variant-numeric: tabular-nums; opacity: .8; }
+.ing-step-name { font-size: 12px; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ing-step.done { border-top-color: color-mix(in srgb, var(--good) 55%, transparent); color: var(--text-dim); }
+.ing-step.active { border-top-color: var(--scan); color: var(--text); }
+.ing-step.failed { border-top-color: var(--bad); color: var(--bad); }
+.ing-step.off { opacity: .35; }
+
+/* Details: closed by default; the flow, workers and model names live inside. */
+.ing-details { border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); }
+.ing-details > summary { display: flex; align-items: center; gap: 10px; padding: 10px 16px; font-size: 13px; color: var(--text-dim); cursor: pointer; list-style: none; }
+.ing-details > summary::-webkit-details-marker { display: none; }
+.ing-details > summary::before { content: "+"; width: 14px; text-align: center; color: var(--text-mute); }
+.ing-details[open] > summary::before { content: "–"; }
+.ing-details > summary:hover { color: var(--text); }
+.ing-details[open] > summary { border-bottom: 1px solid var(--line); color: var(--text); }
+.ing-details-body { display: grid; gap: 16px; padding: 16px; }
+.ing-details-body .ing-body { overflow: visible; align-items: start; }
+.ing-details-body .ing-main { grid-template-rows: none; gap: 16px; }
+.ing-details-body .ing-workers-shell, .ing-details-body .ing-workers, .ing-details-body .scan-rail { overflow: visible; }
+.ing-details-body .ing-workers-head { position: static; }
+.ing-details-body .ing-overflow-pill { display: none; }
+.ing-strip .id-card { flex-basis: 184px; }
+
+/* The strip as a top band on a short window stays one row and scrolls sideways. */
+@media (max-height: 760px) {
+  .ing-hero { gap: 10px; padding: 14px 16px; }
+  .ing-hero-sentence { font-size: 15px; }
+  .ing-found-row dd { font-size: 16px; }
+}
+
 /* a scan lane */
 .ing-lane.idle { opacity: .5; }
 .ing-lane.idle .id-view { filter: grayscale(.7) brightness(.8); }

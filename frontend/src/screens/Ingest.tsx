@@ -14,17 +14,18 @@ import { albumSetting } from '../lib/album.mjs';
 import { applyOverrides, defaultSummary, overridesOf } from '../lib/presetPolicy.mjs';
 import { readsSubjects, subjectWords } from '../lib/subjects.mjs';
 import {
-  confidencePercent, confidenceTone, displayItem, elapsed, phaseLabel, progressPercent, rateLabel, visibleWorkerLanes, workerGridMode, workerLanes,
+  confidencePercent, confidenceTone, displayItem, elapsed, progressPercent, visibleWorkerLanes, workerGridMode, workerLanes,
   type WorkerDensity,
 } from '../lib/identifyFlow.mjs';
 import {
-  etaLines, frameRate, identifyEta, identifyNodes, ingestFraction, ingestIdentify, ingestNodes, ingestPhase, laneKey, laneState, leftLabel,
-  phaseRunning, phaseTone, phaseWord, stagePlace, starsText, stripItems, verdictText, visionExpected,
+  identifyEta, identifyNodes, ingestFraction, ingestIdentify, ingestNodes, ingestPhase, laneKey, laneState,
+  phaseRunning, phaseTone, starsText, stripItems, verdictText, visionExpected,
 } from '../lib/ingest.mjs';
+import { heroSentence, leftWords, photoSteps, statusWord, stepName } from '../lib/progressWords.mjs';
 import { activeWorkers, scanSeedFor } from '../lib/runSnapshot.mjs';
-import { visionHeader, visionModelWords, visionOffReason, type VisionAction } from '../lib/vision.mjs';
-import { etaLabel, etaRemaining, formatRate, orderStages, overallEta, overallFraction, summaryLine } from '../lib/scan.mjs';
-import type { IdentifyLive, Job, RunSnapshot, ScanFound, ScanRecentFrame, Settings, Status } from '../lib/types';
+import { visionHeader, visionOffReason, type VisionAction } from '../lib/vision.mjs';
+import { etaLabel, etaRemaining, orderStages, overallEta, overallFraction, summaryLine } from '../lib/scan.mjs';
+import type { IdentifyLive, Job, RunSnapshot, ScanRecentFrame, Settings, Status } from '../lib/types';
 import { scanFailureFor, type ScanFailure } from '../lib/scanError.mjs';
 import type { Runner } from '../state/hooks';
 import type { ScanLive } from '../state/useScanProgress';
@@ -89,17 +90,14 @@ export type IngestProps = {
 
 type Pick = { kind: 'car' | 'frame'; id: number };
 
-const FOUND: [keyof ScanFound, string][] = [
-  ['subjects', 'Subjects'], ['soft', 'Soft'], ['closed_eyes', 'Closed eyes'], ['numbers', 'Numbers'], ['plates', 'Plates'], ['bursts', 'Bursts'], ['keepers', 'Keepers'],
-];
-
-function Found({ found, identify }: { found: ScanFound; identify: boolean }) {
+/** "Found so far" as one line of figures under the progress bar: the counts the run already has, nothing else. */
+function Found({ entries }: { entries: [string, number][] }) {
   return (
-    <div className="rail-card found-card">
-      <h4>Found so far</h4>
-      <dl>
-        {FOUND.filter(([k]) => identify || (k !== 'numbers' && k !== 'plates')).map(([k, label]) => (
-          <div key={k} className={found[k] ? '' : 'zero'}><dt>{label}</dt><dd className="mono">{(found[k] ?? 0).toLocaleString()}</dd></div>
+    <div className="ing-found">
+      <h4 className="ing-found-title">Found so far</h4>
+      <dl className="ing-found-row">
+        {entries.map(([label, value]) => (
+          <div key={label} className={value ? '' : 'zero'}><dt>{label}</dt><dd>{value.toLocaleString()}</dd></div>
         ))}
       </dl>
     </div>
@@ -138,6 +136,7 @@ export function IngestScreen({
   const [density, setDensity] = useState<WorkerDensity>('auto');
   const [overflow, setOverflow] = useState({ hasMore: false, hiddenBelow: 0 });
   const workersRef = useRef<HTMLElement | null>(null);
+  const detailsRef = useRef<HTMLDetailsElement | null>(null);
   const decider = useDeciderProgress();
   // Prompts only ride on the cars being read and on the snapshot's active list, not on the
   // finished strip; keep the last one per car so a finished car can still show what was asked.
@@ -299,93 +298,112 @@ export function IngestScreen({
   const total = stages[0]?.total || p?.total || job.total;
   const smoothed = scan ? etaRemaining(scan.history) : null;
   const idProgressLive = idLive && phaseCounts ? { ...idLive, done: shownDone, total: shownTotal } : idLive;
-  // The bar already spans scan + identify; the time left must say both, not only the stage that happens to be running.
-  const timeLeft = mode === 'identify'
-    ? [leftLabel(etaLabel(identifyEta(idProgressLive), shownDone >= 3))]
-    : etaLines({ vision, scanDone: identifying || phase === 'done', scanEta: smoothed ?? (p ? overallEta(stages, p.overall) : null), scanStable: Boolean(scan?.stable), identify: idLive, subject });
-  const rate = identifying ? (idLive ? rateLabel(shownDone, idLive.elapsed_ms, subject) : '') : frameRate(formatRate(p?.rate_per_s));
-  // Disabled steps do not count toward progress; compute "Stage N of M" over
-  // active stages only so the index never exceeds the total.
-  const place = stagePlace(nodes, head?.id ?? p?.stage);
-  const stageTotal = surfaceNodes ? place.total : nodes.filter((node) => node.id !== 'done').length;
-  const stageAt = surfaceNodes ? place.at : nodes.findIndex((node) => node.id === (head?.id ?? p?.stage)) + 1;
-  const sub = phase === 'starting' ? (mode === 'identify' ? (reads ? `Waiting for the first ${subject.one}…` : 'Starting the judge…') : 'Reading the folder…')
-    : phase === 'peaks' ? (phaseLabel(idLive?.phase) || 'Comparing bursts')
-      : phase === 'vision' ? (activePhase ? (phaseLabel(activePhase) || (ocrPhase ? subject.fields.ocrPhase : 'Judging moments'))
-        : !reads ? (phaseLabel(idLive?.phase) || 'Judging moments')
-        : visionOff ? visionHeader(visionOff)
-        : `Reading ${subject.many} with ${visionModelWords(idLive?.model || model) || 'the vision model'}`)
-        : phase === 'scan' || phase === 'group' || phase === 'pick' ? `Stage ${Math.max(1, stageAt)} of ${stageTotal} · ${head?.label ?? p?.stage}`
-          : phase === 'done' ? (mode === 'identify' ? 'Identification complete' : 'Scan complete') : '';
-  const statLabel = activePhase?.name === 'ocr' ? 'OCR'
-    : activePhase?.name === 'peaks' ? 'Bursts'
-      : activePhase?.name === 'moments' || !reads ? 'Moments'
-        : subject.title;
+  // The one header sentence: the step in photographer words, the count it is on, and the time left.
+  // It is the only place the page says what is happening; the old second "then identify" line is gone.
+  const heroStep = phase === 'done' ? 'done'
+    : phase === 'starting' ? 'starting'
+      : identifying
+        ? (activePhase?.name === 'ocr' ? 'identify:ocr'
+          : activePhase?.name === 'moments' || activePhase?.name === 'peaks' || !reads ? 'identify:decision' : 'identify:vision')
+        : (head?.id ?? p?.stage ?? '');
+  const heroDone = identifying ? shownDone : (p?.done ?? 0);
+  const heroTotal = identifying ? shownTotal : (p?.total ?? 0);
+  const heroEta = phase === 'done' || phase === 'stopped' ? null
+    : identifying || mode === 'identify' ? identifyEta(idProgressLive)
+      : smoothed ?? (p ? overallEta(stages, p.overall) : null);
+  const heroStable = identifying || mode === 'identify' ? shownDone >= 3 : Boolean(scan?.stable) || heroDone >= 6;
+  const sentence = phase === 'done'
+    ? heroSentence({ step: mode === 'identify' ? `All ${subject.many} named` : 'All photos read', done: heroDone, total: heroTotal })
+    : heroSentence({ step: stepName(heroStep, mode), done: heroDone, total: heroTotal, left: phase === 'stopped' ? '' : leftWords(etaLabel(heroEta, heroStable)) });
+  // The sentence's muted footnote: only a reason the steps cannot run.
+  const heroNote = visionOff && (phase === 'vision' || phase === 'peaks' || mode === 'identify') ? visionHeader(visionOff) : '';
+  // "Found so far" shows the counts this run already has, never a made-up one.
+  const foundEntries: [string, number][] = p
+    ? [
+      [subject.title, p.found.subjects ?? 0],
+      ['Keepers', p.found.keepers ?? 0],
+      ['Bursts', p.found.bursts ?? 0],
+      ['Soft', p.found.soft ?? 0],
+      ...(vision ? [['Numbers', p.found.numbers ?? 0], ['Plates', p.found.plates ?? 0]] as [string, number][] : []),
+    ]
+    : identifying ? [[`${subject.title} read`, shownDone], ['Still to read', Math.max(0, shownTotal - shownDone)]] : [];
+  const steps = photoSteps(nodes, mode);
   const activeIdentifyStage = !identifying ? null
-    : activePhase?.name === 'ocr' ? { id: 'identify:ocr', label: 'OCR' }
-      : activePhase?.name === 'moments' || activePhase?.name === 'peaks' || !reads ? { id: 'identify:decision', label: 'decider' }
-        : { id: 'identify:vision', label: 'vision' };
+    : activePhase?.name === 'ocr' ? { id: 'identify:ocr', label: stepName('identify:ocr') }
+      : activePhase?.name === 'moments' || activePhase?.name === 'peaks' || !reads ? { id: 'identify:decision', label: stepName('identify:decision') }
+        : { id: 'identify:vision', label: stepName('identify:vision') };
 
   const detailCar = picked?.kind === 'car' ? displayItem(idLive, picked.id) : null;
   const detailFrame = picked?.kind === 'frame' ? p?.recent.find((f) => f.image_id === picked.id) ?? null : null;
   const strip = stripItems({ cars: idLive?.recent ?? [], frames: mode === 'ingest' ? p?.recent ?? [] : [], limit: 40 });
-  const pickCar = (id: number) => { setPicked({ kind: 'car', id }); };
-  const pickFrame = (id: number) => { setPicked({ kind: 'frame', id }); };
+  // Picking a frame or subject opens Details, because that is where its own page now lives.
+  const pickCar = (id: number) => { setPicked({ kind: 'car', id }); if (detailsRef.current) detailsRef.current.open = true; };
+  const pickFrame = (id: number) => { setPicked({ kind: 'frame', id }); if (detailsRef.current) detailsRef.current.open = true; };
 
   return (
     <div className="screen identify-screen ingest-screen">
       <div className="identify-page ingest-page">
-        <header className={`id-head ing-head ${phase}`}>
-          <div className="id-head-main">
-            <span className="id-eyebrow mono">{mode === 'identify' ? 'Identify' : 'Ingest'}{live ? ' · live' : ''}</span>
-            <h2>{job.label}</h2>
-            <span className="ing-statusline">
-              <span className={`id-state ${phaseTone(phase, frozen)}`}><i />{phaseWord(phase, frozen)}</span>
-              {sub && <span className="muted ing-sub-text">{sub}</span>}
+        <header className={`ing-hero ${phase}`}>
+          <div className="ing-hero-head">
+            <div className="ing-hero-title">
+              <span className="ing-hero-eyebrow">Import</span>
+              <h2>{job.label}</h2>
+              <p className="ing-hero-sentence">{sentence}</p>
+              {heroNote && <p className="ing-hero-note">{heroNote}</p>}
               {mode === 'ingest' && (phase === 'starting' || phase === 'scan' || phase === 'group' || phase === 'pick') && (
-                <span className="muted ing-lock-note"><Icon name="eye" size={13} /> Review opens when the scan finishes. Other albums stay open from the Library.</span>
+                <p className="ing-hero-note"><Icon name="eye" size={13} /> Review opens when the scan finishes. Other albums stay open from the Library.</p>
               )}
-            </span>
+            </div>
+            <div className="ing-hero-side">
+              {live && <span className={`id-state ${phaseTone(phase, frozen)}`}><i />{statusWord(phase, frozen)}</span>}
+              {live && (mode === 'identify' || identifying) && (
+                <div className="ing-hero-actions">
+                  {onPauseIdentify && onResumeIdentify && (
+                    <button
+                      className="ghost"
+                      onClick={identifyPaused ? onResumeIdentify : onPauseIdentify}
+                      title={identifyPaused ? 'Continue where it stopped.' : 'Pause after the current item finishes.'}
+                    >
+                      {identifyPaused ? 'Resume' : 'Pause'}
+                    </button>
+                  )}
+                  {onStageControl && activeIdentifyStage && phase !== 'starting' && (
+                    <SkipStageButton stage={activeIdentifyStage.id} label={activeIdentifyStage.label} subject={subject}
+                      remaining={Math.max(0, shownTotal - shownDone)}
+                      onSkip={() => onStageControl('stage_skip', activeIdentifyStage.id, { skip: true })} />
+                  )}
+                  <button className="ghost danger" onClick={() => onCancelOperation(operation ?? `Identifying:${job.id}`)}>Stop identification</button>
+                </div>
+              )}
+              {live && mode === 'ingest' && !identifying && (
+                <div className="ing-hero-actions">
+                  <button className="ghost" onClick={paused ? onResume : onPause}>{paused ? 'Resume' : 'Pause'}</button>
+                  {/* Run-level Stop: stops the run while preserving completed work for resume. */}
+                  <button className="ghost danger" onClick={onCancel} title="Stop this run. Anything already read is kept and can be resumed.">Stop</button>
+                </div>
+              )}
+            </div>
           </div>
-          {live && phase !== 'starting' && (
-            <dl className="id-stats">
-              {identifying
-                ? <div><dt>{statLabel}</dt><dd className="mono">{shownTotal > 0 || idLive
-                  ? `${shownDone.toLocaleString()} / ${shownTotal.toLocaleString()}`
-                  : '–'}</dd></div>
-                : <div><dt>{head?.label ?? p?.stage ?? 'Frames'}</dt><dd className="mono">{p ? `${p.done.toLocaleString()} / ${p.total.toLocaleString()}` : '–'}</dd></div>}
-              <div><dt>Rate</dt><dd className="mono">{rate || '–'}</dd></div>
-              <div><dt>Time left</dt><dd className="mono ing-eta">{timeLeft.map((line, i) => <span key={`${i}:${line}`} className={i > 0 ? 'ing-eta-next' : ''}>{line}</span>)}</dd></div>
-              <div><dt>Workers</dt><dd className="mono">{identifying ? visionLanes.length || '–' : allScan.length ? `${awake} / ${allScan.length}` : '–'}</dd></div>
-            </dl>
-          )}
-          {live && (mode === 'identify' || identifying) && (
-            <div className="id-actions">
-              {onPauseIdentify && onResumeIdentify && (
-                <button
-                  className="ghost"
-                  onClick={identifyPaused ? onResumeIdentify : onPauseIdentify}
-                  title={identifyPaused ? 'Resume OCR, decision model and vision.' : 'Pause after the current item finishes.'}
-                >
-                  {identifyPaused ? 'Resume' : 'Pause'}
-                </button>
-              )}
-              {onStageControl && activeIdentifyStage && phase !== 'starting' && (
-                <SkipStageButton stage={activeIdentifyStage.id} label={activeIdentifyStage.label} subject={subject}
-                  remaining={Math.max(0, shownTotal - shownDone)}
-                  onSkip={() => onStageControl('stage_skip', activeIdentifyStage.id, { skip: true })} />
-              )}
-              <button className="ghost danger" onClick={() => onCancelOperation(operation ?? `Identifying:${job.id}`)}>Stop identification</button>
+          {live && (
+            <div className="ing-hero-bar-row">
+              <div className="bar ing-hero-bar" role="progressbar" aria-valuenow={phase === 'starting' ? undefined : pct} aria-valuemin={0} aria-valuemax={100}
+                aria-label={mode === 'identify' ? 'Identification progress' : 'Import progress'}>
+                {phase === 'starting' ? <div className="fill indeterminate" /> : <div className="fill" style={{ width: `${pct}%` }} />}
+              </div>
+              <span className="ing-hero-pct">{phase === 'starting' ? '' : `${pct}%`}</span>
             </div>
           )}
-          {live && mode === 'ingest' && !identifying && (
-            <div className="id-actions">
-              <button className="ghost" onClick={paused ? onResume : onPause}>{paused ? 'Resume' : 'Pause'}</button>
-              {/* Run-level Stop: stops the run while preserving completed work for resume. */}
-              <button className="ghost danger" onClick={onCancel} title="Stop this run. Anything already read is kept and can be resumed.">Stop</button>
-            </div>
-          )}
+          {foundEntries.length > 0 && <Found entries={foundEntries} />}
         </header>
+
+        <ol className="ing-step-strip" aria-label="Steps">
+          {steps.map((step, i) => (
+            <li key={step.id} className={`ing-step ${step.state}${step.off ? ' off' : ''}`}>
+              <span className="ing-step-num">{String(i + 1).padStart(2, '0')}</span>
+              <span className="ing-step-name">{step.name}</span>
+            </li>
+          ))}
+        </ol>
 
         <StageHolds parked={parkedStages} skipped={skippedStages} onStageControl={onStageControl} />
 
@@ -398,64 +416,6 @@ export function IngestScreen({
                 onClick={() => onUnqueue(q)}>Remove {q.label}</button>
             ))}
           </div>
-        )}
-
-        {(live || mode === 'identify') && (
-          <div className="id-progress">
-            <div className="bar id-bar" role="progressbar" aria-valuenow={phase === 'starting' ? undefined : pct} aria-valuemin={0} aria-valuemax={100}
-              aria-label={mode === 'identify' ? 'Identification progress' : 'Scan progress'}>
-              {phase === 'starting' ? <div className="fill indeterminate" /> : <div className="fill" style={{ width: `${pct}%` }} />}
-            </div>
-            <span className="mono id-progress-count">
-              {phase === 'starting' ? (mode === 'identify' ? (reads ? `Waiting for the first ${subject.one}…` : 'Starting the judge…') : 'Starting…')
-                : mode === 'identify' ? `${pct}% · ${shownDone.toLocaleString()} / ${shownTotal.toLocaleString()}` : `${pct}%`}
-            </span>
-          </div>
-        )}
-
-        <ol className={`id-flow ing-flow${live ? '' : ' still'}`} aria-label={mode === 'identify' ? 'Identification stages' : 'Pipeline stages'}>
-          {surfaceNodes ? (
-            nodes.map((node, i) => (
-              <FlowNode key={node.id} node={node} first={i === 0} filter={filter}
-                onFilter={(f) => { setFilter(f); setShowAll(false); setPicked(null); }}
-                onStageControl={onStageControl} onAcceptTypeSuggestion={onAcceptTypeSuggestion}
-                onOpenShootSettings={onOpenShootSettings} />
-            ))
-          ) : (
-            nodes.map((node, i) => {
-              const inner = (
-                <>
-                  <span className="id-node-top">
-                    <span className="id-node-num mono">{node.number}</span>
-                    {node.state === 'done' && <Icon name="check" size={12} />}
-                    {node.state === 'failed' && <Icon name="x" size={12} />}
-                    {node.state === 'active' && <i className="id-node-dot" aria-hidden="true" />}
-                  </span>
-                  <b>{node.label}</b>
-                  <small className="ing-sub" title={node.title || node.sub}>{node.sub}</small>
-                  {node.meta && <small className="ing-meta" title={node.meta}>{node.meta}</small>}
-                </>
-              );
-              const cls = `id-node ${node.state}${node.off ? ' off' : ''}`;
-              return (
-                <li className="id-flow-cell" key={node.id}>
-                  {i > 0 && <span className={`id-link${node.state === 'active' ? ' flow' : node.state === 'done' ? ' done' : ''}`} aria-hidden="true" />}
-                  {node.filter ? (
-                    <button type="button" className={`${cls} ing-node${filter === node.filter ? ' sel' : ''}`} aria-pressed={filter === node.filter}
-                      title={filter === node.filter ? `Showing ${node.label} workers. Click to show all.` : `Show only the ${node.label} workers`}
-                      onClick={() => { setFilter((f) => (f === node.filter ? null : node.filter)); setShowAll(false); setPicked(null); }}>
-                      {inner}
-                    </button>
-                  ) : <div className={cls}>{inner}</div>}
-                </li>
-              );
-            })
-          )}
-        </ol>
-        {surfaceNodes && surface?.parallel && (
-          <p className="muted ing-parallel-note" role="note">
-            Parallel identify is on: OCR, Decision and Vision run at the same time, so the order drawn here is layout only.
-          </p>
         )}
 
         {/* Surface every failed stage with its plain reason and a retry action,
@@ -512,9 +472,99 @@ export function IngestScreen({
           </section>
         )}
 
-        <div className={`ing-body${mode === 'ingest' && p ? '' : ' solo'}`}>
-          <div className="ing-main">
-            <div className="ing-workers-shell">
+        <section className="id-recent ing-strip" aria-label={mode === 'identify' ? `${subject.title} already read` : `Frames and ${subject.many} as they finish`}>
+          <div className="ing-strip-head">
+            <span className="section-label">{mode === 'identify' ? `Recent ${subject.many}` : 'Just finished'}<span>{strip.length ? 'newest first' : ''}</span></span>
+            {picked != null && (
+              <button type="button" className="id-live-return on" title="Back to the details" onClick={() => setPicked(null)}>
+                <i aria-hidden="true" />Back to details
+              </button>
+            )}
+          </div>
+          {strip.length ? (
+            <div className="ing-strip-row">
+              {strip.map((item) => {
+                if (item.kind === 'car') {
+                  const car = item.car;
+                  const conf = car.number ? confidencePercent(car.number_conf) : null;
+                  const tone = confidenceTone(car.number_conf);
+                  const thumb = asset(car.thumb_path ?? car.preview_path ?? car.path);
+                  return (
+                    <button type="button" className={`id-card ing-card subject${picked?.kind === 'car' && picked.id === car.detection_id ? ' sel' : ''}`} key={item.key}
+                      title={[car.make, car.model, car.team].filter(Boolean).join(' · ') || 'Subject read'} onClick={() => pickCar(car.detection_id)}>
+                      {thumb ? <img src={thumb} alt="" loading="lazy" draggable={false} /> : <span className="id-card-noimg" aria-hidden="true" />}
+                      <span className="id-card-num">{hash(car.number)}</span>
+                      <span className="id-card-make">{[car.make, car.model].filter(Boolean).join(' ') || car.plate || (visionOff ? 'Vision off' : subject.fields.notRead)}</span>
+                      <span className={`id-card-conf ${car.number ? tone : 'none'}`}>{conf != null ? `${conf}%` : car.number ? 'no confidence' : 'no number'}</span>
+                    </button>
+                  );
+                }
+                const f: ScanRecentFrame = item.frame;
+                return (
+                  <button type="button" className={`id-card ing-card frame ${f.verdict}${picked?.kind === 'frame' && picked.id === f.image_id ? ' sel' : ''}`} key={item.key}
+                    title={[f.file, verdictText(f.verdict, f.panning)].filter(Boolean).join(' · ') || 'Frame'} onClick={() => pickFrame(f.image_id)}>
+                    {f.thumb_url ? <img src={asset(f.thumb_url)} alt="" loading="lazy" draggable={false} /> : <span className="id-card-noimg" aria-hidden="true" />}
+                    <span className="id-card-num">{verdictText(f.verdict, f.panning) || 'Frame'}</span>
+                    <span className="id-card-make">{f.label || 'Not identified'}</span>
+                    <span className="id-card-conf">{starsText(f.stars) || ' '}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : <p className="muted id-recent-empty">{mode === 'identify' ? `Finished ${subject.many} appear here, with the number the engine read.` : `Frames and ${subject.many} appear here as they come through.`}</p>}
+        </section>
+
+        <details className="ing-details" ref={detailsRef}>
+          <summary>Details</summary>
+          <div className="ing-details-body">
+            <ol className={`id-flow ing-flow${live ? '' : ' still'}`} aria-label={mode === 'identify' ? 'Identification stages' : 'Pipeline stages'}>
+              {surfaceNodes ? (
+                nodes.map((node, i) => (
+                  <FlowNode key={node.id} node={node} first={i === 0} filter={filter}
+                    onFilter={(f) => { setFilter(f); setShowAll(false); setPicked(null); }}
+                    onStageControl={onStageControl} onAcceptTypeSuggestion={onAcceptTypeSuggestion}
+                    onOpenShootSettings={onOpenShootSettings} />
+                ))
+              ) : (
+                nodes.map((node, i) => {
+                  const inner = (
+                    <>
+                      <span className="id-node-top">
+                        <span className="id-node-num mono">{node.number}</span>
+                        {node.state === 'done' && <Icon name="check" size={12} />}
+                        {node.state === 'failed' && <Icon name="x" size={12} />}
+                        {node.state === 'active' && <i className="id-node-dot" aria-hidden="true" />}
+                      </span>
+                      <b>{node.label}</b>
+                      <small className="ing-sub" title={node.title || node.sub}>{node.sub}</small>
+                      {node.meta && <small className="ing-meta" title={node.meta}>{node.meta}</small>}
+                    </>
+                  );
+                  const cls = `id-node ${node.state}${node.off ? ' off' : ''}`;
+                  return (
+                    <li className="id-flow-cell" key={node.id}>
+                      {i > 0 && <span className={`id-link${node.state === 'active' ? ' flow' : node.state === 'done' ? ' done' : ''}`} aria-hidden="true" />}
+                      {node.filter ? (
+                        <button type="button" className={`${cls} ing-node${filter === node.filter ? ' sel' : ''}`} aria-pressed={filter === node.filter}
+                          title={filter === node.filter ? `Showing ${node.label} workers. Click to show all.` : `Show only the ${node.label} workers`}
+                          onClick={() => { setFilter((f) => (f === node.filter ? null : node.filter)); setShowAll(false); setPicked(null); }}>
+                          {inner}
+                        </button>
+                      ) : <div className={cls}>{inner}</div>}
+                    </li>
+                  );
+                })
+              )}
+            </ol>
+            {surfaceNodes && surface?.parallel && (
+              <p className="muted ing-parallel-note" role="note">
+                Parallel identify is on: OCR, Decision and Vision run at the same time, so the order drawn here is layout only.
+              </p>
+            )}
+
+            <div className={`ing-body${run && onSettingsSaved ? '' : ' solo'}`}>
+              <div className="ing-main">
+                <div className="ing-workers-shell">
               <section aria-label="Workers" className="ing-workers" ref={workersRef}>
                 {!(detailCar || detailFrame) && (
                   <div className="ing-workers-head">
@@ -600,56 +650,16 @@ export function IngestScreen({
                 </>
               )}
             </div>
-
-            <section className="id-recent ing-strip" aria-label={mode === 'identify' ? `${subject.title} already read` : `Frames and ${subject.many} as they finish`}>
-              <div className="ing-strip-head">
-                <span className="section-label">{mode === 'identify' ? `Recent ${subject.many}` : 'Just finished'}<span>{strip.length ? 'newest first' : ''}</span></span>
-                <button type="button" className={`id-live-return${picked == null ? ' on' : ''}`} disabled={picked == null}
-                  title="Back to the workers" onClick={() => setPicked(null)}>
-                  <i aria-hidden="true" />Workers
-                </button>
-              </div>
-              {strip.length ? (
-                <div className="ing-strip-row">
-                  {strip.map((item) => {
-                    if (item.kind === 'car') {
-                      const car = item.car;
-                      const conf = car.number ? confidencePercent(car.number_conf) : null;
-                      const tone = confidenceTone(car.number_conf);
-                      const thumb = asset(car.thumb_path ?? car.preview_path ?? car.path);
-                      return (
-                        <button type="button" className={`id-card ing-card subject${picked?.kind === 'car' && picked.id === car.detection_id ? ' sel' : ''}`} key={item.key}
-                          title={[car.make, car.model, car.team].filter(Boolean).join(' · ') || 'Subject read'} onClick={() => pickCar(car.detection_id)}>
-                          {thumb ? <img src={thumb} alt="" loading="lazy" draggable={false} /> : <span className="id-card-noimg" aria-hidden="true" />}
-                          <span className="id-card-num">{hash(car.number)}</span>
-                          <span className="id-card-make">{[car.make, car.model].filter(Boolean).join(' ') || car.plate || (visionOff ? 'Vision off' : subject.fields.notRead)}</span>
-                          <span className={`id-card-conf ${car.number ? tone : 'none'}`}>{conf != null ? `${conf}%` : car.number ? 'no confidence' : 'no number'}</span>
-                        </button>
-                      );
-                    }
-                    const f: ScanRecentFrame = item.frame;
-                    return (
-                      <button type="button" className={`id-card ing-card frame ${f.verdict}${picked?.kind === 'frame' && picked.id === f.image_id ? ' sel' : ''}`} key={item.key}
-                        title={[f.file, verdictText(f.verdict, f.panning)].filter(Boolean).join(' · ') || 'Frame'} onClick={() => pickFrame(f.image_id)}>
-                        {f.thumb_url ? <img src={asset(f.thumb_url)} alt="" loading="lazy" draggable={false} /> : <span className="id-card-noimg" aria-hidden="true" />}
-                        <span className="id-card-num">{verdictText(f.verdict, f.panning) || 'Frame'}</span>
-                        <span className="id-card-make">{f.label || 'Not identified'}</span>
-                        <span className="id-card-conf">{starsText(f.stars) || ' '}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              ) : <p className="muted id-recent-empty">{mode === 'identify' ? `Finished ${subject.many} appear here, with the number the engine read.` : `Frames and ${subject.many} appear here as they come through.`}</p>}
-            </section>
           </div>
 
-          {mode === 'ingest' && p && (
+          {run && onSettingsSaved && (
             <aside className="scan-rail">
-              <Found found={p.found} identify={vision} />
-              {run && onSettingsSaved && <WorkerPanel run={run} onSaved={onSettingsSaved} scanning={phase === 'scan' || phase === 'starting' || phase === 'group' || phase === 'pick'} concurrency={surface?.concurrency} />}
+              <WorkerPanel run={run} onSaved={onSettingsSaved} scanning={phase === 'scan' || phase === 'starting' || phase === 'group' || phase === 'pick'} concurrency={surface?.concurrency} />
             </aside>
           )}
-        </div>
+            </div>
+          </div>
+        </details>
       </div>
     </div>
   );
