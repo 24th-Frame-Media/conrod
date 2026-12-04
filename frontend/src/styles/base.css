@@ -412,11 +412,13 @@ button.small { padding: var(--space-1) var(--space-3); font-size: var(--fs-xs); 
 .readout input:focus { border-color: var(--text-dim); }
 
 /* toasts */
-.toasts { position: fixed; top: 60px; right: 16px; display: flex; flex-direction: column-reverse; align-items: flex-end; gap: var(--space-2); z-index: 100; pointer-events: none; }
+.toasts { position: fixed; bottom: var(--toast-bottom, var(--space-6)); left: 50%; transform: translateX(-50%); display: flex; flex-direction: column-reverse; align-items: center; gap: var(--space-2); z-index: 200; pointer-events: none; }
+/* Clear of the Settings save bar while it is on screen. */
+body:has(.settings-savebar) { --toast-bottom: 80px; }
 .toast { pointer-events: auto; max-width: min(640px, 90vw); background: var(--surface-3); border: 1px solid var(--line); padding: var(--space-3) var(--space-4); border-radius: var(--radius); box-shadow: var(--shadow); white-space: pre-line; text-align: left; animation: toast-in .2s var(--ease); }
 .toast.ok::before { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 var(--space-2) 1px 0; border-radius: 50%; background: var(--good); }
 .toast.error { background: var(--toast-error-bg); border-color: rgba(229, 87, 92, .4); color: var(--toast-error-text); }
-@keyframes toast-in { from { opacity: 0; transform: translateY(-8px); } }
+@keyframes toast-in { from { opacity: 0; transform: translateY(8px); } }
 
 /* dialogs */
 dialog { background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: var(--space-4); box-shadow: var(--shadow); }

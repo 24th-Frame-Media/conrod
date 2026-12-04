@@ -6,6 +6,8 @@ export type WhatsNewEntry = {
   date?: string;
   /** One sentence for the top of the release. */
   highlights?: string;
+  /** Three to five short lines for a photographer, shown first; the full lists sit behind "Full release notes". */
+  points?: string[];
   sections: WhatsNewSection[];
   unreleased?: boolean;
 };

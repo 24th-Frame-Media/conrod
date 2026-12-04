@@ -58,7 +58,14 @@
       "highlights": "Use several vision servers at once, compare vision models on your own photos, and cull shoots with people in them."
     },
     "1.0.0-beta.8": {
-      "highlights": "A much smarter cull: sharpness measured on the subject itself, better pans and bursts, top-three picks, undo, a light theme and live identification."
+      "highlights": "A much smarter cull: sharpness measured on the subject itself, better pans and bursts, top-three picks, undo, a light theme and live identification.",
+      "points": [
+        "Sharper picks: Conrod now judges sharpness on the car, not the background.",
+        "Panned shots are kept, and bursts split where the action changes.",
+        "See the best three frames of every burst, and filter to them.",
+        "Undo your last keep, reject or star rating.",
+        "A light theme, and cars named live while Conrod works."
+      ]
     },
     "Unreleased": {
       "highlights": "Culling works with the camera's own focus point, Conrod talks to Lightroom, ingest is one live screen, a crash no longer loses your place, and model downloads are real: verified, resumable, and honest about what is on your PC.",

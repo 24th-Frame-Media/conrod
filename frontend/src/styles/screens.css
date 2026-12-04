@@ -2723,6 +2723,11 @@ dialog.viewer {
 .whatsnew-entry-head { display: flex; align-items: baseline; gap: var(--space-3); }
 .whatsnew-entry-head h3 { margin: 0; font-size: var(--fs-md); font-weight: 500; color: var(--text); }
 .whatsnew-highlights { margin: var(--space-1) 0 var(--space-4); }
+.whatsnew-points { margin: var(--space-2) 0 var(--space-3); padding-left: var(--space-5); display: grid; gap: var(--space-2); }
+.whatsnew-points li { font-size: var(--fs-md); line-height: 1.5; color: var(--text); }
+.whatsnew-full { margin-top: var(--space-2); }
+.whatsnew-full > summary { cursor: pointer; width: fit-content; color: var(--text-dim); font-size: var(--fs-sm); padding: 2px 0; }
+.whatsnew-full[open] > summary { margin-bottom: var(--space-3); }
 .whatsnew-section { margin-bottom: var(--space-3); }
 .whatsnew-section:last-child { margin-bottom: 0; }
 .whatsnew-section h4 {
@@ -2763,8 +2768,11 @@ dialog.viewer {
 .policy-moments { margin: 2px 0 0; font-size: var(--fs-xs); line-height: 1.4; }
 
 /* ── first-run setup wizard ── */
-.wizard-sheet { width: min(640px, 92vw); max-height: 88vh; display: flex; flex-direction: column; gap: 0; }
-.wizard-sheet > section { overflow-y: auto; min-height: 0; padding-right: var(--space-1); }
+/* Fixed height, top-anchored: the footer never moves between steps, so Next stays under the pointer. */
+.wizard-overlay { align-items: flex-start; padding-top: 8vh; box-sizing: border-box; }
+.wizard-sheet { width: min(640px, 92vw); height: min(660px, 84vh); max-height: none; overflow: hidden; display: flex; flex-direction: column; gap: 0; }
+.wizard-sheet > section { flex: 1 1 0; overflow-y: auto; min-height: 0; padding-right: var(--space-1); }
+@media (min-width: 1920px) { .wizard-sheet { width: min(720px, 92vw); } }
 .wizard-step { margin: 0 0 var(--space-2); font-size: var(--fs-xs); }
 .wizard-dots { list-style: none; display: flex; gap: var(--space-2); margin: 0 0 var(--space-4); padding: 0; }
 .wizard-dots li { width: 28px; height: 3px; border-radius: var(--radius-sm); background: var(--line); }
@@ -2801,5 +2809,5 @@ dialog.viewer {
 .wizard-summary b { font-weight: 500; color: var(--text); }
 .wizard-summary p { margin: var(--space-1) 0 0; font-size: var(--fs-xs); line-height: 1.5; color: var(--text-dim); }
 .wizard-tag { margin-left: var(--space-2); font-size: var(--fs-xs); color: var(--accent); }
-.wizard-actions { display: flex; align-items: center; gap: var(--space-3); margin-top: var(--space-5); padding-top: var(--space-4); border-top: 1px solid var(--line-soft); }
+.wizard-actions { flex: none; display: flex; align-items: center; gap: var(--space-3); margin-top: var(--space-4); padding-top: var(--space-4); border-top: 1px solid var(--line-soft); }
 .wizard-spacer { flex: 1; }

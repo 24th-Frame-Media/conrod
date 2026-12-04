@@ -14,19 +14,25 @@ const SECTION_ICON: Record<string, IconName> = { New: 'plus', Improved: 'sliders
 
 function EntryBlock({ entry }: { entry: WhatsNewEntry }) {
   const date = formatDate(entry.date);
+  const long = Boolean(entry.points?.length) || entry.sections.reduce((n, section) => n + section.items.length, 0) > 5;
+  const sections = entry.sections.map((section) => (
+    <div className={`whatsnew-section whatsnew-${section.title.toLowerCase()}`} key={section.title}>
+      <h4><Icon name={SECTION_ICON[section.title] ?? 'check'} size={13} />{section.title}</h4>
+      <ul>{section.items.map((item) => <li key={item}>{item}</li>)}</ul>
+    </div>
+  ));
   return (
     <article className="whatsnew-entry">
       <header className="whatsnew-entry-head">
         <h3>v{entry.version}</h3>
         {date && <span className="muted small">{date}</span>}
       </header>
-      {entry.highlights && <p className="lede whatsnew-highlights">{entry.highlights}</p>}
-      {entry.sections.map((section) => (
-        <div className={`whatsnew-section whatsnew-${section.title.toLowerCase()}`} key={section.title}>
-          <h4><Icon name={SECTION_ICON[section.title] ?? 'check'} size={13} />{section.title}</h4>
-          <ul>{section.items.map((item) => <li key={item}>{item}</li>)}</ul>
-        </div>
-      ))}
+      {entry.points && entry.points.length > 0
+        ? <ul className="whatsnew-points">{entry.points.map((line) => <li key={line}>{line}</li>)}</ul>
+        : entry.highlights && <p className="lede whatsnew-highlights">{entry.highlights}</p>}
+      {entry.sections.length > 0 && (long
+        ? <details className="whatsnew-full"><summary>Full release notes</summary>{sections}</details>
+        : sections)}
     </article>
   );
 }

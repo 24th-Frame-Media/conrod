@@ -86,12 +86,13 @@ test('buildEntry groups into New/Improved/Fixed, de-dupes identical wording, and
   ];
   const overrides = {
     commits: { c3333333: 'Shared wording.', c4444444: 'Shared wording.' },
-    versions: { '1.2.3': { highlights: 'The one-line summary.', add: [{ section: 'Fixed', text: 'A fix with no commit of its own' }] } },
+    versions: { '1.2.3': { highlights: 'The one-line summary.', points: ['First short line.', ' Second short line. '], add: [{ section: 'Fixed', text: 'A fix with no commit of its own' }] } },
   };
   const entry = buildEntry({ version: '1.2.3', date: '2026-01-01', commits, overrides });
   assert.equal(entry.version, '1.2.3');
   assert.equal(entry.date, '2026-01-01');
   assert.equal(entry.highlights, 'The one-line summary.');
+  assert.deepEqual(entry.points, ['First short line.', 'Second short line.']);
   const byTitle = Object.fromEntries(entry.sections.map((s) => [s.title, s.items]));
   assert.deepEqual(byTitle.New, ['Add thing one.', 'Shared wording.']);
   assert.deepEqual(byTitle.Fixed, ['Broken thing.', 'A fix with no commit of its own.']);
