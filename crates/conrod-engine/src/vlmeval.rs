@@ -286,6 +286,7 @@ mod tests {
         let s = Settings {
             scan_profile: "heavy-vehicle".into(),
             vlm_provider: "anthropic".into(),
+            vlm_pack: "vehicles".into(),
             ..Settings::default()
         };
         let req = debug_request(&s, &crop(), false, "truck", Some("capture fleet identity"));
@@ -312,7 +313,11 @@ mod tests {
 
     #[test]
     fn the_same_truck_outside_the_heavy_preset_stays_a_car() {
-        let req = debug_request(&Settings::default(), &crop(), false, "truck", None);
+        let settings = Settings {
+            vlm_pack: "vehicles".into(),
+            ..Settings::default()
+        };
+        let req = debug_request(&settings, &crop(), false, "truck", None);
         assert_eq!(req["subject"], json!("Road"));
         assert!(req["prompt"]
             .as_str()

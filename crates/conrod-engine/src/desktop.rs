@@ -952,12 +952,14 @@ impl Desktop {
             Command::Health {} => {
                 let settings = lock(&self.settings).clone();
                 let mut models = self.models();
+                let pack = conrod_core::packs::default_for(&settings);
                 models
                     .as_array_mut()
                     .unwrap()
                     .extend(conrod_io::health::services(
                         &conrod_io::settings::Settings::from_core(&settings),
                         settings.use_vlm,
+                        pack,
                     ));
                 Ok(models)
             }
@@ -1285,6 +1287,11 @@ impl Desktop {
     fn models(&self) -> Value {
         let mut rows = crate::setup::rows();
         if let Some(list) = rows.as_array_mut() {
+            // One row per published reader pack, then the decider, then the
+            // built-in row kept as an alias for the wizard and the old AI card.
+            if let Some(packs) = crate::setup::pack_rows().as_array().cloned() {
+                list.extend(packs);
+            }
             list.push(crate::decider::service().model_row());
             // The built-in vision model: disk truth for its pinned GGUF pair.
             list.push(crate::setup::vision_row());
@@ -1339,6 +1346,10 @@ impl Desktop {
         let identify_vram = crate::vram_fit::snapshot(&lock(&self.settings));
         json!({
             "rows": self.models(),
+            // The same reader-pack rows, for the Reader packs section.
+            "packs": crate::setup::pack_rows(),
+            // Downloads waiting their turn, by row id ("pack:vehicles").
+            "queue": crate::setup::queue(),
             "install": crate::setup::install_progress(),
             // The fit check again with the settings in force: a settings change
             // re-renders the AI card's concurrency warning without a restart.

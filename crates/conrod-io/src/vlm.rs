@@ -2319,6 +2319,39 @@ pub const TRAIN_PROMPT: &str = include_str!("prompts/train.txt");
 pub const SHIP_PROMPT: &str = include_str!("prompts/ship.txt");
 pub const AIRCRAFT_PROMPT: &str = include_str!("prompts/aircraft.txt");
 pub const PLAYER_PROMPT: &str = include_str!("prompts/player.txt");
+pub const GENERAL_PROMPT: &str = include_str!("prompts/general.txt");
+
+/// The prompt file a reader pack uses for this kind of subject. The vehicles
+/// reader keeps the trainer's own files, byte for byte; every other pack falls
+/// back to the general prompt until its own set exists.
+pub fn prompt_for(pack: &conrod_core::packs::VisionPack, kind: SubjectKind) -> &'static str {
+    if pack.id != "vehicles" {
+        return GENERAL_PROMPT;
+    }
+    match kind {
+        SubjectKind::Aircraft => AIRCRAFT_PROMPT,
+        SubjectKind::Player => PLAYER_PROMPT,
+        SubjectKind::Cyclist => CYCLIST_PROMPT,
+        SubjectKind::Train => TRAIN_PROMPT,
+        SubjectKind::Ship => SHIP_PROMPT,
+        SubjectKind::HeavyVehicle => HEAVY_VEHICLE_PROMPT,
+        SubjectKind::Road => CAR_PROMPT,
+    }
+}
+
+/// [`prompt_for`], with the motorcycle branch kept where it lives today: a
+/// motorcycle in a road crop asks the bike prompt.
+fn prompt_for_subject(
+    pack: &conrod_core::packs::VisionPack,
+    kind: SubjectKind,
+    is_bike: bool,
+) -> &'static str {
+    if is_bike && kind == SubjectKind::Road && pack.id == "vehicles" {
+        BIKE_PROMPT
+    } else {
+        prompt_for(pack, kind)
+    }
+}
 
 /// What the caller already knows about the vehicle before asking.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -2582,18 +2615,15 @@ pub fn uses_bike_prompt(is_bike: bool, hints: &VlmHints) -> bool {
     hints.subject == SubjectKind::Road && is_bike
 }
 
-/// The built-in prompt file for this read.
-fn built_in_prompt(is_bike: bool, subject: SubjectKind) -> &'static str {
-    match subject {
-        SubjectKind::Aircraft => AIRCRAFT_PROMPT,
-        SubjectKind::Player => PLAYER_PROMPT,
-        SubjectKind::Cyclist => CYCLIST_PROMPT,
-        SubjectKind::Train => TRAIN_PROMPT,
-        SubjectKind::Ship => SHIP_PROMPT,
-        SubjectKind::HeavyVehicle => HEAVY_VEHICLE_PROMPT,
-        SubjectKind::Road if is_bike => BIKE_PROMPT,
-        SubjectKind::Road => CAR_PROMPT,
-    }
+/// The prompt file for this read, from the pack the shoot type will read with.
+fn built_in_prompt(settings: &Settings, is_bike: bool, subject: SubjectKind) -> &'static str {
+    let preset = conrod_core::profile::ShootPreset::parse(&settings.scan_profile);
+    let pack = conrod_core::packs::reading_pack_with(
+        &settings.vlm_pack,
+        preset,
+        conrod_core::models::pack_installed,
+    );
+    prompt_for_subject(pack, subject, is_bike)
 }
 
 /// [`vehicle_prompt`], with the entry-list candidates and the shoot guidance cut
@@ -2610,7 +2640,7 @@ pub fn vehicle_prompt_fit(settings: &Settings, is_bike: bool, hints: &VlmHints) 
     let with_plate = wants_plate(settings, hints);
     let base: String = match override_prompt {
         Some(prompt) => prompt,
-        None => built_in_prompt(is_bike, hints.subject).to_string(),
+        None => built_in_prompt(settings, is_bike, hints.subject).to_string(),
     };
     // Only a developer override loses the plate line when the album does not
     // read plates; the built-in v4 files always ask exactly as trained.
@@ -4217,7 +4247,10 @@ mod tests {
         let hints = VlmHints::default();
         assert!(uses_bike_prompt(true, &hints));
         assert!(!uses_bike_prompt(false, &hints));
-        let settings = Settings::default();
+        let settings = Settings {
+            vlm_pack: "vehicles".into(),
+            ..Settings::default()
+        };
         let prompt = vehicle_prompt(&settings, true, &hints);
         assert!(prompt.contains("\"knee_down\""), "{prompt}");
         assert!(prompt.contains("\"helmet\""), "{prompt}");
@@ -4446,7 +4479,8 @@ mod tests {
 
     #[test]
     fn the_built_in_prompt_is_the_v4_file_with_the_candidates_filled() {
-        let settings = Settings::default();
+        let mut settings = Settings::default();
+        settings.vlm_pack = "vehicles".into();
         let expected = |file: &str| file.replace("{CANDIDATES}", "").trim().to_string();
         assert_eq!(
             vehicle_prompt(&settings, false, &VlmHints::default()),
@@ -4514,7 +4548,10 @@ mod tests {
 
     #[test]
     fn the_prompt_asks_for_every_number_and_its_panel() {
-        let settings = Settings::default();
+        let settings = Settings {
+            vlm_pack: "vehicles".into(),
+            ..Settings::default()
+        };
         let prompt = vehicle_prompt(&settings, false, &VlmHints::default());
         assert!(prompt.contains("- numbers:"), "{prompt}");
         assert!(prompt.contains("\"bonnet\""), "{prompt}");
@@ -4542,7 +4579,10 @@ mod tests {
 
     #[test]
     fn the_prompt_never_asks_about_a_car_when_the_crop_is_not_one() {
-        let settings = Settings::default();
+        let settings = Settings {
+            vlm_pack: "vehicles".into(),
+            ..Settings::default()
+        };
         let ask = |subject, is_bike| {
             vehicle_prompt(
                 &settings,
@@ -4634,6 +4674,7 @@ mod tests {
             let settings = Settings {
                 vlm_provider: provider.into(),
                 vlm_input_edge: 1024,
+                vlm_pack: "vehicles".into(),
                 ..Settings::default()
             };
             let hints = VlmHints {
@@ -4674,6 +4715,7 @@ mod tests {
         let local = Settings {
             vlm_provider: "ollama".into(),
             vlm_input_edge: 1024,
+            vlm_pack: "vehicles".into(),
             ..Settings::default()
         };
         let fit = vehicle_prompt_fit(&local, false, &short);
@@ -4684,6 +4726,7 @@ mod tests {
 
         let cloud = Settings {
             vlm_provider: "anthropic".into(),
+            vlm_pack: "vehicles".into(),
             ..Settings::default()
         };
         let long = VlmHints {
@@ -4705,6 +4748,7 @@ mod tests {
             let settings = Settings {
                 vlm_provider: "ollama".into(),
                 vlm_input_edge: edge,
+                vlm_pack: "vehicles".into(),
                 ..Settings::default()
             };
             vehicle_prompt_fit(&settings, false, &hints)

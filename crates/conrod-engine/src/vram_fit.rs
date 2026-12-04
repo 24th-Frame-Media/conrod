@@ -16,6 +16,8 @@
 //! serial.
 
 use conrod_core::models;
+use conrod_core::packs::{self, VisionPack};
+use conrod_core::profile::ShootPreset;
 use conrod_core::settings::Settings;
 use conrod_decider::gating::{self, Quant, GIB};
 use conrod_decider::vram;
@@ -189,10 +191,9 @@ pub fn local_vision(settings: &Settings) -> Option<(String, String)> {
     }
 }
 
-/// What the built-in vision server holds: a developer override's real file
-/// size when set, else the spotter's footprint when it is the installed pair,
-/// else the stock 8B's.
-pub fn builtin_vision_bytes() -> u64 {
+/// What the built-in vision server holds for `pack`: a developer override's
+/// real file size when set, else the pack's measured footprint.
+pub fn builtin_vision_bytes_for(pack: &VisionPack) -> u64 {
     if let Some(model) = models::vlm_override().and_then(|o| o.model) {
         let mmproj = models::vlm_override().and_then(|o| o.mmproj);
         let weights = std::fs::metadata(&model).map(|m| m.len()).unwrap_or(0);
@@ -202,17 +203,40 @@ pub fn builtin_vision_bytes() -> u64 {
             .unwrap_or(0);
         return weights + projector;
     }
-    if models::builtin_vision().0 == models::SPOTTER {
-        SPOTTER_BYTES
-    } else {
-        VISION_BYTES
-    }
+    pack.vram_bytes
 }
 
-/// The live fit check for these settings: the card now, the quant the existing
-/// auto gate would choose, and whether vision runs on this machine.
+/// What the built-in vision server holds for today's default pack (the shim's
+/// choice: vehicles when installed, else stock). Call sites with an album must
+/// use [`plan_for`].
+pub fn builtin_vision_bytes() -> u64 {
+    let pack = packs::default_for_with("auto", models::pack_installed);
+    builtin_vision_bytes_for(pack)
+}
+
+/// The live fit check for these settings, with the reader this album's shoot
+/// type resolves to.
 pub fn plan(settings: &Settings) -> Fit {
-    let card_bytes = vram::query().map_or(0, |gpu| gpu.total);
+    plan_for(settings, ShootPreset::parse(&settings.scan_profile))
+}
+
+/// [`plan`] for an explicit shoot preset: reserve the pack the next run will
+/// actually read with, not always the vehicles reader.
+pub fn plan_for(settings: &Settings, preset: ShootPreset) -> Fit {
+    plan_for_with(
+        settings,
+        preset,
+        models::pack_installed,
+        vram::query().map_or(0, |gpu| gpu.total),
+    )
+}
+
+fn plan_for_with(
+    settings: &Settings,
+    preset: ShootPreset,
+    installed: impl Fn(&VisionPack) -> bool,
+    card_bytes: u64,
+) -> Fit {
     let decision_bytes = if !crate::decider::wants_decider(settings) {
         0
     } else {
@@ -223,8 +247,15 @@ pub fn plan(settings: &Settings) -> Fit {
         let quant = gating::choose(card_bytes, forced).unwrap_or(Quant::Student2b);
         decider_bytes(quant)
     };
+    let choice = packs::choose_with(settings, preset, &installed);
     let vision_bytes = match local_vision(settings) {
-        Some((provider, _)) if provider == "builtin" => builtin_vision_bytes(),
+        Some((provider, _)) if provider == "builtin" => {
+            if choice.reads_locally() {
+                builtin_vision_bytes_for(choice.pack)
+            } else {
+                0
+            }
+        }
         Some(_) => VISION_BYTES,
         None => 0,
     };
@@ -687,6 +718,46 @@ mod tests {
         );
         assert_eq!(res, Ok((5, Some(6))));
         assert_eq!(*log.borrow(), ["decision", "handoff", "vision"]);
+    }
+
+    #[test]
+    fn the_fit_reserves_the_pack_the_shoot_type_will_use_at_every_card_size() {
+        let settings = Settings {
+            use_vlm: true,
+            use_decider: false,
+            vlm_services: vec![VlmService {
+                id: "vlm-builtin".into(),
+                provider: "builtin".into(),
+                enabled: true,
+                ..VlmService::default()
+            }],
+            ..Settings::default()
+        };
+        let installed = |pack: &VisionPack| matches!(pack.id, "vehicles" | "stock");
+        let vehicles = packs::pack_for_id("vehicles").unwrap();
+        let stock = packs::pack_for_id("stock").unwrap();
+        for gib in [8u64, 12, 24] {
+            let motorsport =
+                plan_for_with(&settings, ShootPreset::Motorsport, installed, gib * GIB);
+            assert_eq!(
+                motorsport.vision_bytes, SPOTTER_BYTES,
+                "a motorsport album reserves the vehicles reader at {gib} GiB"
+            );
+            assert_eq!(motorsport.vision_bytes, vehicles.vram_bytes);
+            let portrait = plan_for_with(&settings, ShootPreset::Portrait, installed, gib * GIB);
+            assert_eq!(
+                portrait.vision_bytes, VISION_BYTES,
+                "a portraits album falls back to the stock pair at {gib} GiB"
+            );
+            assert_eq!(portrait.vision_bytes, stock.vram_bytes);
+            assert!(
+                motorsport.vision_bytes < portrait.vision_bytes,
+                "the two readers do not share one reservation"
+            );
+        }
+        // Nothing installed and no online helper: no local reader to reserve.
+        let none = plan_for_with(&settings, ShootPreset::Portrait, |_| false, 12 * GIB);
+        assert_eq!(none.vision_bytes, 0);
     }
 
     #[test]

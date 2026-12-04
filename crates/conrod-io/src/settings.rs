@@ -23,6 +23,9 @@ pub struct Settings {
     pub read_numbers: bool,
     pub read_action: bool,
     pub scan_profile: String,
+    /// `auto`, or the pack id the album reads with. Mirrors the core setting so
+    /// prompt selection can resolve the same pack the run will use.
+    pub vlm_pack: String,
 
     pub write_sidecar_for_raw: bool,
     pub overwrite_caption: bool,
@@ -53,6 +56,7 @@ impl Default for Settings {
             read_numbers: true,
             read_action: true,
             scan_profile: "motorsport".into(),
+            vlm_pack: conrod_core::packs::PACK_AUTO.into(),
 
             write_sidecar_for_raw: true,
             overwrite_caption: false,
@@ -102,6 +106,7 @@ impl Settings {
             read_numbers: settings.read_numbers,
             read_action: settings.read_action,
             scan_profile: settings.scan_profile.clone(),
+            vlm_pack: settings.vlm_pack.clone(),
             write_sidecar_for_raw: settings.write_sidecar_for_raw,
             overwrite_caption: settings.overwrite_caption,
             write_rating: settings.write_rating,

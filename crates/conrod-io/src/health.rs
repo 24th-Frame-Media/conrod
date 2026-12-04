@@ -1,14 +1,14 @@
 //! Provider availability, without issuing a paid inference request.
 use crate::settings::Settings;
+use conrod_core::packs::VisionPack;
 use serde_json::{json, Value};
-pub fn vision(settings: &Settings, enabled: bool) -> Value {
+pub fn vision(settings: &Settings, enabled: bool, pack: &VisionPack) -> Value {
     if !enabled {
         return json!({"name": "Vision model", "file": "vlm", "ready": true, "detail": "Disabled in settings"});
     }
     if settings.vlm_provider.eq_ignore_ascii_case("builtin") {
-        // The pair the server would load: the v4 spotter when both its files
-        // are on disk, the stock Qwen3-VL-8B otherwise.
-        let (weights_name, mmproj_name) = conrod_core::models::builtin_vision();
+        // The pair the server would load for the resolved pack.
+        let (weights_name, mmproj_name) = conrod_core::models::vision_pair(pack);
         let weights = conrod_core::models::find(weights_name).is_some();
         let mmproj = conrod_core::models::find(mmproj_name).is_some();
         let server = conrod_core::models::vision_server().is_some();
@@ -20,7 +20,10 @@ pub fn vision(settings: &Settings, enabled: bool) -> Value {
         } else {
             "Built-in runtime missing; reinstall in Settings → AI models".to_string()
         };
-        return json!({"name": "This PC (built-in)", "file": "vlm", "ready": ready, "detail": detail});
+        return json!({
+            "name": "This PC (built-in)", "file": "vlm", "ready": ready,
+            "detail": detail, "pack": pack.id,
+        });
     }
     if settings.vlm_provider != "ollama" {
         return json!({"name": "Vision model", "file": "vlm", "ready": !settings.vlm_api_key.trim().is_empty(), "detail": "API key presence checked; availability is checked during identification"});
@@ -85,18 +88,18 @@ pub fn service_label(provider: &str, host: &str) -> String {
 /// is `VlmService::id`, `name` is `service_label`, and `detail` starts with
 /// the server's selected model ("qwen2.5vl:7b: qwen2.5vl:7b available").
 /// The legacy row has no `id`.
-pub fn services(settings: &Settings, enabled: bool) -> Vec<Value> {
+pub fn services(settings: &Settings, enabled: bool, pack: &VisionPack) -> Vec<Value> {
     let active: Vec<_> = settings
         .vlm_services
         .iter()
         .filter(|s| s.enabled && conrod_core::settings::is_vision_provider(&s.provider))
         .collect();
     if !enabled {
-        return vec![vision(settings, enabled)];
+        return vec![vision(settings, enabled, pack)];
     }
     if active.is_empty() {
         if settings.vlm_services.is_empty() {
-            return vec![vision(settings, enabled)];
+            return vec![vision(settings, enabled, pack)];
         }
         return vec![json!({
             "name": "Vision model",
@@ -117,7 +120,7 @@ pub fn services(settings: &Settings, enabled: bool) -> Vec<Value> {
                         vlm_api_key: service.api_key.clone(),
                         ..settings.clone()
                     };
-                    let mut row = vision(&one, true);
+                    let mut row = vision(&one, true, pack);
                     row["id"] = json!(service.id);
                     row["name"] = json!(service_label(&service.provider, &service.host));
                     // Ollama's detail already names the model; cloud's does not.
@@ -254,6 +257,21 @@ mod tests {
     }
 
     #[test]
+    fn the_builtin_row_names_the_resolved_pack() {
+        let settings = Settings {
+            vlm_provider: "builtin".into(),
+            ..Settings::default()
+        };
+        let row = super::vision(
+            &settings,
+            true,
+            conrod_core::packs::pack_for_id("vehicles").unwrap(),
+        );
+        assert_eq!(row["pack"], "vehicles");
+        assert_eq!(row["file"], "vlm");
+    }
+
+    #[test]
     fn every_service_disabled_says_so_instead_of_naming_the_legacy_model() {
         let settings = Settings {
             vlm_provider: "ollama".into(),
@@ -267,7 +285,11 @@ mod tests {
             }],
             ..Settings::default()
         };
-        let rows = super::services(&settings, true);
+        let rows = super::services(
+            &settings,
+            true,
+            conrod_core::packs::pack_for_id("stock").unwrap(),
+        );
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["detail"], "No vision service enabled");
         assert_eq!(rows[0]["ready"], false);

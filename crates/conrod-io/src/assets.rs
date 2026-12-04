@@ -35,6 +35,9 @@ pub struct Asset {
     /// The only operating system (`std::env::consts::OS`) the entry is for;
     /// `None` is every one.
     pub os: Option<String>,
+    /// The reader pack this file belongs to, from the manifest's `pack` join
+    /// key. Absent on models that are not part of a reader pack.
+    pub pack: Option<String>,
 }
 
 impl Asset {
@@ -56,8 +59,12 @@ impl Asset {
         }
     }
 
-    /// Whether the manifest really pins this file: a full SHA-256 and a real
-    /// size. A placeholder entry (all-zero hash, size 1) is NOT pinned: it has
+    /// The reader pack this file belongs to, when the manifest tags it.
+    pub fn pack(&self) -> Option<&str> {
+        self.pack.as_deref()
+    }
+
+    /// Whether the manifest really pins this file: a full SHA-256 and a real    /// size. A placeholder entry (all-zero hash, size 1) is NOT pinned: it has
     /// no trustworthy source yet and must never be fetched or called ready.
     pub fn pinned(&self) -> bool {
         self.size > 0
@@ -95,6 +102,7 @@ fn parse(text: &str) -> (Vec<Asset>, String) {
                         optional: a["optional"].as_bool().unwrap_or(false),
                         strip: a["strip"].as_u64().unwrap_or(0) as usize,
                         os: a["os"].as_str().map(str::to_string),
+                        pack: a["pack"].as_str().map(str::to_string),
                         sha256: a["sha256"].as_str()?.to_lowercase(),
                         size: a["size"].as_u64().unwrap_or(0),
                         sources: a["sources"]
@@ -546,11 +554,54 @@ fn finish(asset: &Asset, part: &Path, into: &Path) -> Result<PathBuf, String> {
     }
 }
 
+/// Delete an installed model and any partial copy beside it. A file the OS
+/// still holds (Windows) is retried once; a folder is never deleted.
+pub fn remove_asset(asset: &Asset) -> Result<(), String> {
+    let dir = asset.folder();
+    if asset.extract {
+        return Err(format!(
+            "{} is a tool folder; Conrod does not remove tool folders.",
+            asset.dest
+        ));
+    }
+    let mut targets = vec![
+        dir.join(&asset.name),
+        dir.join(format!("{}.part", asset.name)),
+    ];
+    // Parts named for a revision (`<name>.<hash>.part`) belong to this file too.
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        let prefix = format!("{}.", asset.name);
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with(&prefix) && name.ends_with(".part") {
+                targets.push(entry.path());
+            }
+        }
+    }
+    for path in targets {
+        remove_file_retry(&path)?;
+    }
+    Ok(())
+}
+
+fn remove_file_retry(path: &Path) -> Result<(), String> {
+    if !path.exists() {
+        return Ok(());
+    }
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(first) => {
+            std::thread::sleep(Duration::from_millis(100));
+            std::fs::remove_file(path)
+                .map_err(|_| format!("{}: {first}", path.display()))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::net::TcpListener;
-
     /// A tiny HTTP server: answers each request from `routes` (path -> body) or 404,
     /// for exactly `requests` connections.
     fn serve(routes: Vec<(&'static str, Vec<u8>)>, requests: usize) -> String {
@@ -597,6 +648,7 @@ mod tests {
             sources: vec![],
             strip: 0,
             os: None,
+            pack: None,
             optional: false,
         }
     }
@@ -716,6 +768,62 @@ mod tests {
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.parse::<u64>().ok());
         assert_eq!(length, Some(asset.size));
+    }
+
+    #[test]
+    fn the_manifest_carries_the_optional_pack_join_key() {
+        let text = r#"{"release":"r","assets":[
+            {"name":"a.gguf","dest":"models","sha256":"aa","size":10,"pack":"vehicles"},
+            {"name":"b.gguf","dest":"models","sha256":"bb","size":20}
+        ]}"#;
+        let (assets, release) = parse(text);
+        assert_eq!(release, "r");
+        assert_eq!(assets.len(), 2);
+        assert_eq!(assets[0].pack(), Some("vehicles"));
+        assert_eq!(assets[1].pack(), None, "the key is optional");
+        // The committed manifest tags exactly the vehicles pair.
+        let tagged: Vec<_> = manifest()
+            .into_iter()
+            .filter(|a| a.pack() == Some("vehicles"))
+            .collect();
+        assert_eq!(tagged.len(), 2, "{tagged:?}");
+        assert!(tagged
+            .iter()
+            .any(|a| a.name == conrod_core::models::SPOTTER));
+        assert!(tagged
+            .iter()
+            .any(|a| a.name == conrod_core::models::SPOTTER_MMPROJ));
+    }
+
+    #[test]
+    fn every_published_pack_has_its_pinned_pair_and_no_pack_key_is_unknown() {
+        let assets = manifest();
+        for pack in conrod_core::packs::PACKS.iter().filter(|p| p.published) {
+            let pair: Vec<_> = assets
+                .iter()
+                .filter(|a| a.name == pack.weights || a.name == pack.mmproj)
+                .collect();
+            assert_eq!(pair.len(), 2, "{} has no manifest pair", pack.id);
+            for a in pair {
+                assert!(a.pinned(), "{} is not pinned", a.name);
+                assert!(a.size > 0, "{} has no size", a.name);
+                if pack.id == "stock" {
+                    // The stock pair is the existing shared Qwen3-VL files; it
+                    // predates the pack key and stays untagged (one release).
+                } else {
+                    assert_eq!(a.pack(), Some(pack.id), "{} is tagged wrong", a.name);
+                }
+            }
+        }
+        for a in &assets {
+            if let Some(id) = a.pack() {
+                assert!(
+                    conrod_core::packs::pack_for_id(id).is_some(),
+                    "{} names an unknown pack {id}",
+                    a.name
+                );
+            }
+        }
     }
 
     #[test]

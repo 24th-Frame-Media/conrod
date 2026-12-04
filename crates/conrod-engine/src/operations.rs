@@ -966,11 +966,15 @@ pub(crate) fn identify_stage(
     let control = d.stage_control(job);
     let lanes = settings.lanes();
     let finds_faces = lanes.names;
+    // The album's resolved shoot type decides which reader reads. Resolve it
+    // before the fit check, so VRAM reserves the pack the run will use.
+    let run_preset = ShootPreset::parse(&resolved_vision_settings(d, job, &settings).0.scan_profile);
+    let vision_choice = conrod_core::packs::choose(&settings, run_preset);
     // The card: whether the decision model and a local vision model can be
     // resident at once (plan §5). The fit check never blocks: a card that holds
     // one runs the stages serially by stage, each model released before the
     // next loads; the album's seats shape the workers within each stage.
-    let card = crate::vram_fit::plan(&settings);
+    let card = crate::vram_fit::plan_for(&settings, run_preset);
     let seats = crate::vram_fit::seats_for(&settings, card.both_local());
     let iosettings = IoSettings::from_core(&settings);
     // Serial card: the Decision stage needs the whole card, so release any
@@ -983,6 +987,17 @@ pub(crate) fn identify_stage(
         && !control.is_skipped(IDENTIFY_DECISION)
     {
         vlm::release_local_models(&iosettings);
+    }
+    // The reader this run resolved: swap the lazy server's pair now, before a
+    // frame is read. The same pack keeps a warm server; a different one is
+    // released first so two readers are never resident.
+    if vlm::uses_builtin_vision(&iosettings)
+        && vision_off.is_none()
+        && vision_choice.reads_locally()
+        && matches!(only_stage, None | Some(IDENTIFY_VISION))
+        && !control.is_skipped(IDENTIFY_VISION)
+    {
+        crate::builtin_vlm::use_pack(vision_choice.pack)?;
     }
     if !lanes.identifies() && !finds_faces && !lanes.moments_detect {
         return Err("There are no identifiable subjects in this shoot preset".into());
@@ -1166,8 +1181,13 @@ pub(crate) fn identify_stage(
         if vision_on && settings.group_vehicles {
             needs.extend(setup::SIMILARITY);
         }
-        if vision_on && vlm::uses_builtin_vision(&iosettings) && models::vision_server().is_none() {
-            needs.push(models::DECIDER_RUNTIME);
+        if vision_on && vlm::uses_builtin_vision(&iosettings) && vision_choice.reads_locally() {
+            // Install what this run's reader needs: the resolved pack's pair
+            // (the stock pair when the choice fell back to it).
+            needs.extend(setup::pack_assets(vision_choice.pack));
+            if models::vision_server().is_none() {
+                needs.push(models::DECIDER_RUNTIME);
+            }
         }
         setup::ensure(&d.hub, stop, &needs)?;
         let ocr_engine = if ocr_on && reads_text {
