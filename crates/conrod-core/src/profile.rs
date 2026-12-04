@@ -274,7 +274,7 @@ pub enum VehicleKind {
 /// A concrete kind of shoot. The parent profile supplies the broad culling
 /// behaviour; a child preset only changes the few defaults that benefit from
 /// more context.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ShootPreset {
     Portrait,
     PortraitGroup,

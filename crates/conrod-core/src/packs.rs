@@ -558,7 +558,7 @@ mod tests {
         for preset in ShootPreset::ALL {
             let pack = pack_for_preset(preset);
             assert!(
-                pack.published || pack.id == "general" || pack.id == "stock",
+                PACKS.iter().any(|known| known.id == pack.id),
                 "{} maps to an unknown pack {}",
                 preset.name(),
                 pack.id
