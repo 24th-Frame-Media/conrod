@@ -156,7 +156,7 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
     <Portal>
       <div className="import-overlay wizard-overlay">
         <div className="import-dialog wizard-sheet" role="dialog" aria-modal="true" aria-labelledby="wizard-title" ref={sheet}>
-          <button type="button" className="ghost icon import-close" aria-label="Skip setup" title="Skip setup (Esc)" onClick={skip} disabled={saving}><Icon name="x" /></button>
+          <button type="button" className="close-x" aria-label="Skip setup" title="Skip setup (Esc)" onClick={skip} disabled={saving}><Icon name="x" /></button>
           <p className="wizard-step muted" aria-live="polite">Step {step + 1} of {STEPS.length}</p>
           <ol className="wizard-dots" aria-hidden="true">
             {STEPS.map((name, i) => <li key={name} className={i === step ? 'on' : i < step ? 'done' : ''} />)}

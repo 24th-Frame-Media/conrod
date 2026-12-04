@@ -84,7 +84,7 @@ export function LightroomImport({ visible, jobId, albumLabel, autoRun = false, o
 
   return (
     <Sheet label="Import from Lightroom" className="lightroom-dialog" style={{ maxWidth: 560 }} onClose={onClose}>
-        <button className="ghost icon import-close" aria-label="Close" onClick={onClose}><Icon name="x" /></button>
+        <button className="close-x" aria-label="Close" onClick={onClose}><Icon name="x" /></button>
         <h2>Import from Lightroom</h2>
         <p className="lede">
           Read the flags, stars and colour labels you gave “{albumLabel}” in Lightroom Classic. Conrod’s own
@@ -121,7 +121,7 @@ export function LightroomImport({ visible, jobId, albumLabel, autoRun = false, o
             id="lr-catalog"
             value={catalog}
             spellCheck={false}
-            placeholder="C:\Users\you\Pictures\Lightroom\Lightroom Catalog.lrcat"
+            placeholder="Lightroom Catalog.lrcat"
             onChange={(e) => setCatalog(e.target.value)}
           />
           <small className="muted">

@@ -51,7 +51,7 @@ export function Sheet({ label, onClose, className = '', style, children }: {
 
     // Move focus in unless something inside (an autoFocus field) already has it. Skip the close button.
     if (!dialog.contains(document.activeElement)) {
-      const first = focusables().find((el) => !el.classList.contains('import-close')) ?? dialog;
+      const first = focusables().find((el) => !el.classList.contains('close-x')) ?? dialog;
       first.focus({ preventScroll: true });
     }
 

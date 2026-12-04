@@ -2,6 +2,11 @@
    one choice, answered with plausible probabilities, so the DECIDER node and lane animate in `vite dev` like the real one.
    `&decider=off|novram|nogpu|install|none` shows the other states. Imported by mock.ts only, so it is not in `dist`. */
 import type { DeciderAsk, DeciderLive, DeciderResult, DeciderSaid, DeciderState, DeciderStatus } from './types';
+import { mockJoin, mockOS, mockPictures } from './mockPaths.mjs';
+
+/** The mocked frame labels, spelled for the machine the dev server runs on. */
+const MOCK_OS = mockOS();
+const MOCK_FRAME_PATH = (file: string) => mockJoin(MOCK_OS, mockPictures(MOCK_OS), '2026', '10', 'Challenge Bathurst', file);
 
 const QUESTIONS: DeciderAsk[] = [
   { id: 'sharp', kind: 'noul', text: 'Is the main subject in sharp focus?', options: 2 },
@@ -73,7 +78,7 @@ export function startDeciderSim(emit: (p: DeciderLive) => void, thumb: (k: numbe
     const t = (Date.now() - started) % 2600;
     const frame = Math.floor((Date.now() - started) / 2600);
     if (frame !== k) { k = frame; }
-    const label = 'D:\\Photos\\2026\\10\\Challenge Bathurst\\IMG_' + (4200 + k) + '.CR3';
+    const label = MOCK_FRAME_PATH('IMG_' + (4200 + k) + '.CR3');
     const live = base('running', 'Answering questions');
     if (t < 1300) {
       emit({ ...live, busy: 1, done, avg_ms: done ? Math.round(total / done) : null, recent: [...recent],
