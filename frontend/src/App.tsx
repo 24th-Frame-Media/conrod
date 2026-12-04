@@ -256,7 +256,7 @@ export function App() {
   const dropping = useFolderDrop((folder) => {
     setDraft({ root: folder, label: filename(folder) });
     setShowImport(true);
-    toast(`Ready to import ${filename(folder)}. Check the options and press Scan.`);
+    toast(`Ready to import ${filename(folder)}. Check the options and press Import.`);
   });
 
   const startScan = async (args: ScanArgs, defaults?: ImportDefaults) => {
