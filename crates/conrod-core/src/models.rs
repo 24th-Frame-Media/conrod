@@ -576,7 +576,11 @@ mod tests {
     fn the_runtime_is_found_env_then_bundled_then_downloaded() {
         // The lookup asks for the platform's own library name, and the test
         // runs on Windows CI as well as on Linux.
-        let marker = if cfg!(windows) { "llama.dll" } else { "libllama.so" };
+        let marker = if cfg!(windows) {
+            "llama.dll"
+        } else {
+            "libllama.so"
+        };
         let root = scratch("runtime");
         let (bin, data) = (root.join("opt/bin"), root.join("data"));
         std::fs::create_dir_all(&bin).unwrap();
@@ -602,7 +606,11 @@ mod tests {
 
     #[test]
     fn exiftool_is_found_env_then_bundled_then_downloaded() {
-        let name = if cfg!(windows) { "exiftool.exe" } else { "exiftool" };
+        let name = if cfg!(windows) {
+            "exiftool.exe"
+        } else {
+            "exiftool"
+        };
         let root = scratch("exiftool");
         let (bin, data) = (root.join("opt/bin"), root.join("data"));
         std::fs::create_dir_all(&bin).unwrap();
