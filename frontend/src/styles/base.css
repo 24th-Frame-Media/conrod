@@ -292,7 +292,7 @@ button.crumb:hover { color: var(--text); background: var(--fill-2); }
 .side-caret { display: grid; place-items: center; transform: rotate(-90deg); transition: transform .14s var(--ease); }
 .side-caret.open { transform: none; }
 .side-title { flex: 1; min-width: 0; }
-.side-count { flex: none; font-size: var(--fs-xs); color: var(--text-mute); font-variant-numeric: tabular-nums; }
+.side-count { flex: none; font-size: var(--fs-xs); color: var(--text-dim); font-variant-numeric: tabular-nums; }
 .side-body { display: flex; flex-direction: column; gap: 1px; padding-top: 2px; }
 .side-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
 .side-empty { padding: var(--space-1) var(--space-2); color: var(--text-mute); font-size: var(--fs-xs); }
@@ -447,6 +447,8 @@ button.crumb:hover { color: var(--text); background: var(--fill-2); }
   color: var(--on-overlay-active);
   font-weight: 500;
 }
+/* A keycap on the photo reads as a letter, so "O" is not mistaken for a zero (the clear-stars key). */
+.zoom-tools kbd { font-family: var(--ui); }
 .zoom-tools .zoom-percent-btn {
   
   font-size: var(--fs-xs);
@@ -482,13 +484,13 @@ button.crumb:hover { color: var(--text); background: var(--fill-2); }
 .panel-resizer.left { top: 0; bottom: 0; right: calc(var(--insp-w) - 2px); width: 4px; cursor: col-resize; }
 .panel-resizer.right { top: 0; bottom: 0; left: calc(var(--side-w) - 2px); width: 4px; cursor: col-resize; }
 .panel-resizer:hover, .panel-resizer:active { background: var(--line-hover); }
-.edge-btn { position: absolute; z-index: 31; top: 50%; width: 14px; height: 40px; margin-top: -20px; padding: 0; display: grid; place-items: center; border-radius: var(--radius-sm); background: var(--surface-2); border: 1px solid var(--line); color: var(--text-mute); opacity: 0; transition: opacity .14s var(--ease); }
+.edge-btn { position: absolute; z-index: 31; top: 50%; width: 16px; height: 40px; margin-top: -20px; padding: 0; display: grid; place-items: center; border-radius: var(--radius-sm); background: var(--surface-2); border: 1px solid var(--line); color: var(--text-mute); opacity: .6; transition: opacity .14s var(--ease); }
 .edge-btn.side { left: max(0px, calc(var(--side-w) - 7px)); }
 .edge-btn.side.off { left: 0; border-left: 0; border-radius: 0 var(--radius-sm) var(--radius-sm) 0; }
 .edge-btn.insp { right: max(0px, calc(var(--insp-w) - 7px)); }
 .edge-btn.insp.off { right: 0; border-right: 0; border-radius: var(--radius-sm) 0 0 var(--radius-sm); }
 .shell:hover .edge-btn, .edge-btn:focus-visible { opacity: .7; }
-.edge-btn.off { opacity: .55; }
+.edge-btn.off { opacity: .6; }
 .edge-btn:hover { opacity: 1 !important; color: var(--text); }
 @keyframes stage-in { from { opacity: 0; transform: translateY(4px); } }
 .screen { flex: 1; min-height: 0; overflow-y: auto; }

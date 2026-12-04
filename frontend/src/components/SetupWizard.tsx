@@ -315,7 +315,7 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
             <section aria-label={STEPS[4]}>
               <h2 id="wizard-title">All set</h2>
               {lines.length === 0 ? (
-                <p className="lede">You did not pick a shoot type, so Conrod keeps its usual choices. You can set it up again from Settings any time.</p>
+                <p className="lede">Conrod keeps its usual choices for new albums. You can set it up again from Settings any time.</p>
               ) : (
                 <>
                   <p className="lede">Here is what Conrod will do. New albums start from this; each album can still change any of it.</p>
@@ -344,7 +344,7 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
             <button type="button" className="ghost" onClick={skip} disabled={saving}>Skip setup</button>
             <span className="wizard-spacer" />
             {step > 0 && <button type="button" className="ghost" onClick={back} disabled={saving}>Back</button>}
-            <button type="button" className="primary" data-wizard-focus={step === 4 ? '' : undefined} onClick={next} disabled={saving}>
+            <button type="button" className={step === 0 && selected.length === 0 && !last ? 'ghost' : 'primary'} data-wizard-focus={step === 4 ? '' : undefined} onClick={next} disabled={saving}>
               {last ? (saving ? 'Saving…' : lines.length ? 'Save and finish' : 'Finish') : step === 0 && selected.length === 0 ? 'Skip this step' : 'Next'}
             </button>
           </div>

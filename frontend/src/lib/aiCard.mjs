@@ -48,7 +48,7 @@ export const IN_TOK = 900, OUT_TOK = 250;
  *  $/million input/output tokens (-1 = varies, 0 = free tier). */
 export const SERVICE_TYPES = {
   opencode: {
-    name: 'OpenCode', tag: '¢ per photo', dot: 'amber', kind: 'key', decisions: true, thinking: true,
+    name: 'OpenCode', tag: 'Pay per photo', dot: 'amber', kind: 'key', decisions: true, thinking: true,
     keyPlaceholder: 'Paste your OpenCode key',
     note: 'Buy credits in the OpenCode Console. Conrod never logs your key.',
     models: [
@@ -60,7 +60,7 @@ export const SERVICE_TYPES = {
     ],
   },
   openrouter: {
-    name: 'OpenRouter', tag: '¢ per photo', dot: 'amber', kind: 'key', decisions: true, thinking: true,
+    name: 'OpenRouter', tag: 'Pay per photo', dot: 'amber', kind: 'key', decisions: true, thinking: true,
     keyPlaceholder: 'Paste your OpenRouter key',
     note: 'One key, many model makers. The decision routers can see photos too.',
     models: [
@@ -82,7 +82,7 @@ export const SERVICE_TYPES = {
     ],
   },
   gemini: {
-    name: 'Gemini', tag: '¢ per photo', dot: 'amber', kind: 'key', decisions: true, thinking: true,
+    name: 'Gemini', tag: 'Pay per photo', dot: 'amber', kind: 'key', decisions: true, thinking: true,
     keyPlaceholder: 'Paste your Google AI key',
     note: "Google's models, billed to your Google AI key. They read photos and decide.",
     models: [
@@ -91,7 +91,7 @@ export const SERVICE_TYPES = {
     ],
   },
   anthropic: {
-    name: 'Anthropic', tag: '¢ per photo', dot: 'amber', kind: 'key', decisions: true, thinking: true,
+    name: 'Anthropic', tag: 'Pay per photo', dot: 'amber', kind: 'key', decisions: true, thinking: true,
     keyPlaceholder: 'Paste your Anthropic key',
     note: 'Claude models, billed to your Anthropic key. They read photos and decide.',
     models: [
@@ -100,7 +100,7 @@ export const SERVICE_TYPES = {
     ],
   },
   openai: {
-    name: 'OpenAI', tag: '¢ per photo', dot: 'amber', kind: 'key', decisions: true, thinking: true,
+    name: 'OpenAI', tag: 'Pay per photo', dot: 'amber', kind: 'key', decisions: true, thinking: true,
     keyPlaceholder: 'Paste your OpenAI key',
     note: 'GPT models, billed to your OpenAI key. They read photos and decide.',
     models: [

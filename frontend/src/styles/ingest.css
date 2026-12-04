@@ -112,7 +112,7 @@
 /* The run's steps, in the same words for scan and identify. */
 .ing-step-strip { list-style: none; display: flex; gap: 4px; margin: 0; padding: 0; overflow-x: auto; }
 .ing-step { flex: 1 0 96px; min-width: 0; display: grid; gap: 4px; padding: 8px 2px 0; border-top: 2px solid var(--line); color: var(--text-mute); }
-.ing-step-num { font-size: 10px; line-height: 1; font-variant-numeric: tabular-nums; opacity: .8; }
+.ing-step-num { font-size: 11px; line-height: 1; font-variant-numeric: tabular-nums; opacity: .9; }
 .ing-step-name { font-size: 12px; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ing-step.done { border-top-color: color-mix(in srgb, var(--good) 55%, transparent); color: var(--text-dim); }
 .ing-step.active { border-top-color: var(--scan); color: var(--text); }

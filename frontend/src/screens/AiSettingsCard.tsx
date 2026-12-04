@@ -542,7 +542,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
     <section className="service" data-card="builtin">
       <div className="c-head"><span className="dot ok" /><h4>{BUILTIN.name}</h4><span className="tag own">{BUILTIN.tag}</span></div>
       <p className="note">{BUILTIN.note}</p>
-      <p className="cost-line">Free. Runs on this PC; nothing is uploaded.</p>
+      <p className="cost-line">Free. Nothing is uploaded.</p>
       <div className="mo-scroll">
         <h3 className="mo-group">Reads photos</h3>
         {BUILTIN.models.filter((m) => m.role === 'vision').map(builtinRow)}
@@ -553,7 +553,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
         {BUILTIN.models.filter((m) => m.role === 'decisions').map(builtinRow)}
       </div>
       <div className="svc-foot">
-        <span className="foot-label">Always available on this PC</span>
+        <span className="foot-label">Always available</span>
       </div>
     </section>
   );

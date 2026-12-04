@@ -124,7 +124,7 @@
 }
 /* When a cloud service judges moments, the local "Makes decisions" row is still
    local-only: this note keeps it from reading as "the decision model isn't installed". */
-.ai-settings .mo-served { color: var(--good); font-size: var(--fs-xs); line-height: 1.4; margin: 0 2px var(--space-2); }
+.ai-settings .mo-served { color: var(--text-dim); font-size: var(--fs-xs); line-height: 1.4; margin: 0 2px var(--space-2); }
 .ai-settings .pick {
   background: var(--fill-1); border: 1px solid var(--line-soft); border-radius: var(--radius);
   padding: var(--space-2) var(--space-3); margin-bottom: var(--space-2);
