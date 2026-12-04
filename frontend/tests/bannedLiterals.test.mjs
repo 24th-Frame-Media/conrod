@@ -52,6 +52,7 @@ const ALLOWED = [
   /\bvehicle identifications\b/i,
   /\bvehicle plates\b/i,
   /^\s*vehicles\s*$/i, // the detector-category tab label
+  /^\s*cars\s*$/i,     // the same tab label in the Inspector (a detector category, not prose)
 ];
 
 /** True for DATA identifiers, not wording: a lowercase single token ('motorsport',
