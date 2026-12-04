@@ -120,6 +120,8 @@ type Props = {
   showBoxes: boolean; onToggleBoxes: () => void; verbs: MutableRefObject<ReviewVerbs>;
   onPickJob: (id: number) => void; onIdentify: (scope?: Scope, onlyNew?: boolean) => void; onCull: () => void;
   onHelp: () => void; onOpenViewer: () => void; onLibrary: () => void;
+  /** The view changed (grid, loupe, compare): the shell follows it to pick the panel layout. */
+  onViewChange?: (view: ReviewView) => void;
   onEdit: (detectionId: number, updates: Record<string, string | string[] | null>) => unknown;
   onAcceptAll: () => void; onSkipIdentify: () => void;
   /** Accept the album's readings as they stand: no model run, Review opens. */
@@ -193,7 +195,7 @@ function ResetAlbumDialog({ onCancel, onConfirm }: { onCancel: () => void; onCon
 }
 
 /** Toolbar (album, view, search, stars, sort, actions), facets, the card grid and the inspector. */
-export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, showBoxes, onToggleBoxes, verbs, onPickJob, onIdentify, onCull, onHelp, onOpenViewer, onLibrary, onEdit, onAcceptAll, onSkipIdentify, onSkipAlbumIdentify, onWrite, onJobsChanged, onWatchIdentify, onWatchScan, lightroomDev, openShootSettings = 0 }: Props) {
+export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, showBoxes, onToggleBoxes, verbs, onPickJob, onIdentify, onCull, onHelp, onOpenViewer, onLibrary, onEdit, onAcceptAll, onSkipIdentify, onSkipAlbumIdentify, onWrite, onJobsChanged, onWatchIdentify, onWatchScan, lightroomDev, openShootSettings = 0, onViewChange }: Props) {
   const [known, setKnown] = useState<KnownVehicle[]>([]);
   const [confirmReset, setConfirmReset] = useState<'reset_ratings' | 'reset_identifications' | 'reset_detections' | 'reset_album' | 'rescan' | null>(null);
   const [shootSettingsOpen, setShootSettingsOpen] = useState(false);
@@ -291,6 +293,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
 
   // Active review layout (grid, loupe viewer, or compare); switched via G/E/C hotkeys through `verbs`.
   const [view, setView] = useState<ReviewView>('grid');
+  useEffect(() => { onViewChange?.(view); }, [view]); // eslint-disable-line react-hooks/exhaustive-deps -- the shell only needs the new view
   const [idsOpen, setIdsOpen] = useState(false);
   const [comparePane, setComparePane] = useState<'left' | 'right'>('left');
   const [compareRightId, setCompareRightId] = useState<number | null>(null);

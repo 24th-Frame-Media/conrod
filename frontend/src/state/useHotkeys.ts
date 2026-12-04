@@ -30,6 +30,12 @@ export type Hotkeys = {
   toggleHelp: () => void;
   /** 1.3: G = grid, E = loupe (Viewer), C = compare. */
   setView: (view: 'grid' | 'loupe' | 'compare') => void;
+  /** F6 filmstrip, F7 sidebar, F8 inspector: each toggles its own panel, on any page. */
+  togglePanel: (panel: 'strip' | 'side' | 'insp') => void;
+  /** Backslash: every panel away, and back. */
+  toggleAllPanels: () => void;
+  /** Ctrl+I: the import sheet. */
+  openImport: () => void;
 };
 
 /** One window-level key handler; it always sees the latest props and never fires from a text field. */
@@ -41,6 +47,7 @@ export function useHotkeys(keys: Hotkeys) {
       const target = e.target as HTMLElement | null;
       if (target?.closest?.('input,textarea,select') || e.altKey) return;
       const h = latest.current;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'i' && !e.shiftKey) { e.preventDefault(); h.openImport(); return; }
       // Undo and redo are the only shortcuts with a modifier.
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         if (h.page !== 'Review') return;
@@ -55,6 +62,10 @@ export function useHotkeys(keys: Hotkeys) {
       const inChrome = ownsActivationKeys(target);
       if (k === 'escape') { h.closeOverlays(); return; }
       if (k === '?') { e.preventDefault(); h.toggleHelp(); return; }
+      if (k === 'f6') { e.preventDefault(); h.togglePanel('strip'); return; }
+      if (k === 'f7') { e.preventDefault(); h.togglePanel('side'); return; }
+      if (k === 'f8') { e.preventDefault(); h.togglePanel('insp'); return; }
+      if (k === '\\' && !document.querySelector('dialog[open]')) { e.preventDefault(); h.toggleAllPanels(); return; }
       if (h.page !== 'Review') return;
       if (k === 'tab' && !target?.closest?.('.toolbar')) { e.preventDefault(); h.nextBurst(e.shiftKey ? -1 : 1); return; }
       if (k === 'arrowright' || k === 'j') { e.preventDefault(); h.stepFrame(1, e.repeat); }

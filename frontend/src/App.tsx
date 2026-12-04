@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getCurrentWindow, UserAttentionType } from '@tauri-apps/api/window';
 import { Icon, KeysDialog, Splash } from './components/basics';
-import { TitleBar, type StatusActions } from './components/TitleBar';
+import { TitleBar, type Crumb, type StatusActions } from './components/TitleBar';
+import { Sidebar } from './components/Sidebar';
+import { PanelResizer } from './components/PanelResizer';
 import { SetupWizard } from './components/SetupWizard';
 import { WhatsNewSheet } from './components/WhatsNewSheet';
 import { call, engine, inTauri, mocked } from './lib/api';
@@ -24,7 +26,7 @@ import type { IdentifyVram, Job, Page, RunSnapshot, ScanArgs, Scope, Settings as
 import type { SettingsTabId } from './lib/settings.mjs';
 import { albumVisionOn, type VisionAction } from './lib/vision.mjs';
 import { Library } from './screens/Library';
-import { noReviewVerbs, ReviewScreen, type ReviewVerbs } from './screens/Review';
+import { noReviewVerbs, ReviewScreen, type ReviewVerbs, type ReviewView } from './screens/Review';
 import { ImportDialog, type ImportDefaults, type ScanDraft } from './screens/Import';
 import { IdentifyScreen } from './screens/Identify';
 import { ScanScreen } from './screens/Scan';
@@ -34,6 +36,8 @@ import { useToast } from './state/toast';
 import { useEngine } from './state/useEngine';
 import { useHotkeys } from './state/useHotkeys';
 import { useIdentifyProgress } from './state/useIdentifyProgress';
+import { useLayout } from './state/useLayout';
+import { layoutMode } from './lib/layout.mjs';
 import { useReview } from './state/useReview';
 import { useScanProgress } from './state/useScanProgress';
 import { useScanStatus } from './state/useScanStatus';
@@ -58,6 +62,10 @@ export function App() {
   // Best-effort mirror of Review's loupe/compare state, only for the Enter-key open-guard and dev-start below;
   // Review.tsx owns the real `view` state and App reaches it through `reviewVerbs` (see useHotkeys wiring).
   const [viewer, setViewer] = useState(false);
+  /** The Review view (grid, loupe, compare), mirrored here so the shell can pick that mode's panel layout. */
+  const [reviewView, setReviewView] = useState<ReviewView>('grid');
+  useEffect(() => { if (page !== 'Review') setReviewView('grid'); }, [page]);
+  const layout = useLayout(layoutMode(page, reviewView));
   const [help, setHelp] = useState(false);
   const [showBoxes, setShowBoxes] = useLocalFlag('conrod.boxes', true);
   const [dev, setDev] = useState<DevStart | null>(null);
@@ -394,11 +402,28 @@ export function App() {
     },
     toggleHelp: () => setHelp((v) => !v),
     setView: (v) => { setViewer(v === 'loupe'); reviewVerbs.current.setView(v); },
+    togglePanel: (panel) => layout.toggle(panel),
+    toggleAllPanels: layout.toggleAll,
+    openImport: () => setShowImport(true),
   });
+  const crumbs: Crumb[] = (() => {
+    const library: Crumb = { label: 'Library', onClick: () => setPage('Library') };
+    if (page === 'Library') return [{ label: 'Library' }];
+    if (page === 'Settings') return [library, { label: 'Settings' }];
+    const album = { label: currentAlbum?.label ?? 'Album', onClick: () => setPage('Review') };
+    return page === 'Review' && rv.frame ? [library, album, { label: filename(rv.frame.path), mono: true }] : [library, album];
+  })();
 
   return (
-    <div className="app">
-      <TitleBar page={view} setPage={goPage} jobs={eng.jobs} models={eng.models} status={status} health={health} actions={actions} popoverOpen={dev?.popover ?? false} dev={devInfo} reloadState={reloadState} runSnapshot={runSnapshot} onOpenJob={openJob} />
+    <div className="app" style={layout.vars}>
+      <TitleBar crumbs={crumbs} jobs={eng.jobs} models={eng.models} status={status} health={health} actions={actions} popoverOpen={dev?.popover ?? false} dev={devInfo} reloadState={reloadState} runSnapshot={runSnapshot} onOpenJob={openJob} />
+      <div className={`shell${layout.sideHidden ? ' side-off' : ''}`} data-mode={layout.mode}>
+      <Sidebar page={view} onLibrary={() => setPage('Library')} onImport={() => setShowImport(true)} onSettings={() => setPage('Settings')} onHelp={() => setHelp(true)} />
+      {!layout.sideHidden && <PanelResizer edge="right" size={layout.sideW} onSize={layout.setSideW} onReset={layout.resetSideW} label="Resize the sidebar" />}
+      <button type="button" className={`edge-btn side${layout.sideHidden ? ' off' : ''}`} onClick={() => layout.toggle('side')}
+        title={layout.sideHidden ? 'Show the sidebar (F7)' : 'Hide the sidebar (F7)'} aria-label={layout.sideHidden ? 'Show the sidebar' : 'Hide the sidebar'}>
+        <Icon name={layout.sideHidden ? 'chevRight' : 'chevLeft'} size={12} />
+      </button>
       <main className="stage" key={view}>
         {view === 'Library' && (
           <Library jobs={eng.jobs} scanning={scanning} live={scanLive} activeJob={status.activeJob} queue={status.queue ?? []}
@@ -446,7 +471,7 @@ export function App() {
         )}
         {view === 'Review' && (
           <ReviewScreen rv={rv} jobs={eng.jobs} jobId={jobId} scanning={status.activeJob === jobId && jobId !== null} status={status} settings={eng.settings}
-            showBoxes={showBoxes} onToggleBoxes={() => setShowBoxes((v) => !v)} verbs={reviewVerbs}
+            showBoxes={showBoxes} onToggleBoxes={() => setShowBoxes((v) => !v)} verbs={reviewVerbs} onViewChange={setReviewView}
             onJobsChanged={eng.refreshJobs} onPickJob={setJobId} onCull={() => jobId != null && void startScan({ jobId })} onIdentify={(scope, onlyNew) => jobId != null && identify(jobId, scope, onlyNew)} onHelp={() => setHelp(true)} onOpenViewer={() => setViewer(true)}
               onLibrary={() => setPage('Library')} onWatchIdentify={() => jobId != null && setPage('Identify')} onWatchScan={() => setPage('Scan')}
               openShootSettings={shootSettingsNonce}
@@ -481,6 +506,7 @@ export function App() {
             onOpenWhatsNew={whatsNew.openManually} onOpenWizard={wizard.openManually} openTab={settingsTab} dev={devInfo} />
         )}
       </main>
+      </div>
       <ImportDialog draft={draft} setDraft={setDraft} profile={profile} setProfile={setProfile} settings={eng.settings} status={status} busy={starting}
         onStart={(args, defaults) => void startScan(args, defaults)} visible={showImport} onClose={() => setShowImport(false)} />
       {help && <KeysDialog onClose={() => setHelp(false)} />}

@@ -174,19 +174,22 @@ button.small { padding: var(--space-1) var(--space-3); font-size: var(--fs-xs); 
 /* shell */
 .app { display: flex; flex-direction: column; height: 100vh; }
 .topbar {
-  position: relative; display: flex; align-items: center; gap: var(--space-4); padding: 0 var(--space-4); height: 52px; flex: none;
+  position: relative; display: flex; align-items: center; gap: var(--space-4); padding: 0 var(--space-4); height: var(--title-h); flex: none;
   background: var(--surface); border-bottom: 1px solid var(--line-soft); user-select: none; cursor: default; z-index: 20;
 }
 .topbar-progress { position: absolute; left: 0; bottom: -1px; height: 2px; background: var(--accent); transition: width .4s var(--ease); }
 .brand { display: flex; align-items: center; gap: var(--space-2); }
 .brand > *, .stats > * { pointer-events: none; }
-.brand-mark { height: 26px; color: var(--brand); display: flex; position: relative; }
+.brand-mark { height: 22px; color: var(--brand); display: flex; position: relative; }
 .brand h1 { font-size: var(--fs-lg); margin: 0; font-weight: 500; }
 .mark { height: 100%; width: auto; display: block; }
-.tabs { display: flex; gap: var(--space-1); }
-.tabs button { background: transparent; border: none; color: var(--text-dim); padding: var(--space-2) var(--space-3); border-radius: var(--radius); display: flex; align-items: center; gap: var(--space-2); }
-.tabs button:hover { background: var(--surface-2); color: var(--text); }
-.tabs button.active { background: var(--surface-3); color: var(--text); }
+.crumbs { display: flex; align-items: center; min-width: 0; margin-left: var(--space-2); font-size: var(--fs-sm); color: var(--text-mute); }
+.crumb-item { display: flex; align-items: center; min-width: 0; }
+.crumb-sep { margin: 0 var(--space-2); color: var(--text-mute); }
+.crumb { background: transparent; border: 0; padding: 0 2px; border-radius: var(--radius-sm); color: var(--text-dim); font: inherit; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 32ch; }
+button.crumb:hover { color: var(--text); background: var(--fill-2); }
+.crumb.here { color: var(--text); }
+.crumb.mono { font-family: var(--mono); font-size: var(--fs-xs); }
 .stats { display: flex; gap: var(--space-4); color: var(--text-mute); font-size: var(--fs-xs); }
 .stats b { color: var(--text); font-weight: 500; font-variant-numeric: tabular-nums; }
 .theme-toggle { width: 30px; height: 30px; flex: none; padding: 0; display: grid; place-items: center; background: transparent; border-color: transparent; color: var(--text-mute); }
@@ -365,7 +368,27 @@ button.small { padding: var(--space-1) var(--space-3); font-size: var(--fs-xs); 
 .winctl button:hover { background: var(--surface-3); color: var(--text); }
 .winctl .close:hover { background: #c42b1c; color: #fff; }
 
-.stage { flex: 1; min-height: 0; display: flex; flex-direction: column; animation: stage-in .24s var(--ease); }
+.stage { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; animation: stage-in .24s var(--ease); }
+
+/* The one shell: sidebar and centre side by side under the title bar. The widths are CSS variables on .app, set by useLayout. */
+.shell { position: relative; flex: 1; min-height: 0; display: grid; grid-template-columns: var(--side-w) minmax(0, 1fr); background: var(--bg); }
+.sidebar { min-width: 0; min-height: 0; overflow: hidden; display: flex; flex-direction: column; background: var(--surface); border-right: 1px solid var(--line-soft); }
+.shell.side-off .sidebar { visibility: hidden; border-right: 0; }
+.side-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: var(--space-2); display: flex; flex-direction: column; gap: 2px; }
+.side-foot { flex: none; padding: var(--space-2); border-top: 1px solid var(--line-soft); display: flex; flex-direction: column; gap: 2px; }
+.side-row { display: flex; align-items: center; gap: var(--space-2); width: 100%; min-height: 32px; padding: 0 var(--space-2); background: transparent; border: 0; border-radius: var(--radius-sm); color: var(--text-dim); text-align: left; font-size: var(--fs-sm); }
+.side-row:hover { background: var(--fill-2); color: var(--text); border-color: transparent; }
+.side-row.on { background: var(--surface-3); color: var(--text); }
+.side-row-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side-row kbd { flex: none; font-size: 11px; padding: 0 var(--space-1); }
+.panel-resizer { position: absolute; z-index: 30; background: transparent; touch-action: none; }
+.panel-resizer.right { top: 0; bottom: 0; left: calc(var(--side-w) - 2px); width: 4px; cursor: col-resize; }
+.panel-resizer:hover, .panel-resizer:active { background: var(--line-hover); }
+.edge-btn { position: absolute; z-index: 31; top: 50%; width: 14px; height: 40px; margin-top: -20px; padding: 0; display: grid; place-items: center; border-radius: var(--radius-sm); background: var(--surface-2); border: 1px solid var(--line); color: var(--text-mute); opacity: 0; transition: opacity .14s var(--ease); }
+.edge-btn.side { left: max(0px, calc(var(--side-w) - 7px)); }
+.edge-btn.side.off { left: 0; border-left: 0; border-radius: 0 var(--radius-sm) var(--radius-sm) 0; }
+.shell:hover .edge-btn, .edge-btn:focus-visible { opacity: .7; }
+.edge-btn:hover { opacity: 1 !important; color: var(--text); }
 @keyframes stage-in { from { opacity: 0; transform: translateY(4px); } }
 .screen { flex: 1; min-height: 0; overflow-y: auto; }
 .pane { padding: 28px var(--space-8); max-width: 780px; }
@@ -473,7 +496,7 @@ dialog[open] { animation: dialog-in .18s var(--ease); }
 .drop-overlay span { color: var(--text-dim); font-size: var(--fs-sm); }
 
 @media (max-width: 1100px) { .stats, .scan-type { display: none; } }
-@media (max-width: 980px) { .brand h1 { display: none; } .tabs button { padding: var(--space-2); } }
+@media (max-width: 980px) { .brand h1 { display: none; } }
 @media (max-width: 700px) { .activity-dashboard { width: min(432px, calc(100vw - 24px)); } }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }

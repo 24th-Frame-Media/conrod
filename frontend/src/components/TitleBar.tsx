@@ -5,7 +5,7 @@ import { etaText, pct, plural } from '../lib/format';
 import { applyTheme, storedTheme } from '../lib/theme.mjs';
 import { modelGroups, modelWord, workLabel, type HealthStatus } from '../lib/health.mjs';
 import { placeAnchoredMenu } from '../lib/anchoredMenu.mjs';
-import type { DevInfo, DropdownJob, Job, ModelInfo, Page, ReloadState, RunSnapshot, Status, Task } from '../lib/types';
+import type { DevInfo, DropdownJob, Job, ModelInfo, ReloadState, RunSnapshot, Status, Task } from '../lib/types';
 import { DevCluster } from './DevStatus';
 import { stageName } from '../lib/stageState.mjs';
 import { Icon, Mark } from './basics';
@@ -30,15 +30,6 @@ const healthState = (m: ModelInfo) => {
   const word = modelWord(m);
   return word === 'Optional' ? 'Not downloaded' : word;
 };
-
-const TABS: [Page, string, string][] = [
-  ['Library', 'Library', 'Your albums'],
-  ['Review', 'Review', 'Cull, identify and export'],
-  ['Settings', 'Settings', 'Settings, models and known entries'],
-];
-
-/** One tab for a whole ingest: the scan and the identification that follows it (or a standalone identify run) share it. The Identify page key stays for callers. */
-const INGEST_TAB: [Page, string, string] = ['Scan', 'Import', 'Watch the import and the identification'];
 
 export type StatusActions = { pause: () => void; resume: () => void; /** Resume one parked stage: the stage control, not the scan's. */ resumeStage: (stage: string) => void; stop: () => void; cancel: (key: string) => void; unqueue: (job: Job) => void };
 
@@ -441,8 +432,10 @@ function StatusPill({
   );
 }
 
+export type Crumb = { label: string; onClick?: () => void; mono?: boolean };
+
 type Props = {
-  page: Page; setPage: (page: Page) => void; jobs: Job[]; models: ModelInfo[]; status: Status;
+  crumbs: Crumb[]; jobs: Job[]; models: ModelInfo[]; status: Status;
   health: HealthStatus; actions: StatusActions; popoverOpen: boolean; dev: DevInfo | null; reloadState: ReloadState;
   /** The single run snapshot: live scan rows in the activity popover read from it. */
   runSnapshot?: RunSnapshot;
@@ -450,20 +443,11 @@ type Props = {
   onOpenJob?: (id: number) => void;
 };
 
-/** Topbar and title bar in one: brand, tabs, stats, status pill, window controls. Drag it to move the window. */
-export function TitleBar({ page, setPage, jobs, models, status, health, actions, popoverOpen, dev, reloadState, runSnapshot, onOpenJob }: Props) {
+/** The 40px title bar: brand, where you are (Library › Album › Photo), library counts, theme and the window controls. Drag it to move the window. */
+export function TitleBar({ crumbs, jobs, models, status, health, actions, popoverOpen, dev, reloadState, runSnapshot, onOpenJob }: Props) {
   const active = status.tasks.find((t) => t.state === 'running' || t.state === 'paused');
   const photos = jobs.reduce((n, j) => n + j.total, 0);
   const [theme, setTheme] = useState(storedTheme);
-  // The Ingest tab exists only while a scan or identification is live, or while either screen is open (to read the summary).
-  const scanning = status.activeJob != null;
-  const identifying = status.operations.some((key) => key.startsWith('Identifying:'));
-  const shown = (id: Page) => page === id || (id === 'Scan' && page === 'Identify');
-  const tabs = [
-    TABS[0],
-    ...(scanning || identifying || page === 'Scan' || page === 'Identify' ? [INGEST_TAB] : []),
-    ...TABS.slice(1),
-  ];
   return (
     <header className="topbar" data-dev={dev ? '' : undefined} data-tauri-drag-region>
       <div className="brand" data-tauri-drag-region>
@@ -471,13 +455,18 @@ export function TitleBar({ page, setPage, jobs, models, status, health, actions,
         <h1>Conrod</h1>
       </div>
       {dev && <DevCluster dev={dev} state={reloadState} />}
-      <nav className="tabs" aria-label="Screens">
-        {tabs.map(([id, label, title]) => (
-          <button key={id} className={shown(id) ? 'active' : ''} title={id === 'Review' && scanning ? 'Cull the frames already measured while the scan finishes' : title} aria-current={shown(id) ? 'page' : undefined} onClick={() => setPage(id === 'Scan' && identifying && !scanning ? 'Identify' : id)}>
-            {label}
-            {id === 'Scan' && (scanning || identifying) && <i className="tab-live" aria-label={identifying ? 'identifying' : 'running'} />}
-          </button>
-        ))}
+      <nav className="crumbs" aria-label="You are here" data-tauri-drag-region>
+        {crumbs.map((c, i) => {
+          const last = i === crumbs.length - 1;
+          return (
+            <span className="crumb-item" key={`${i}-${c.label}`} data-tauri-drag-region>
+              {i > 0 && <span className="crumb-sep" aria-hidden="true">›</span>}
+              {c.onClick && !last
+                ? <button type="button" className="crumb" onClick={c.onClick}>{c.label}</button>
+                : <span className={`crumb${last ? ' here' : ''}${c.mono ? ' mono' : ''}`} aria-current={last ? 'page' : undefined} data-tauri-drag-region>{c.label}</span>}
+            </span>
+          );
+        })}
       </nav>
       <div className="spacer" data-tauri-drag-region />
       <div className="stats" data-tauri-drag-region>
