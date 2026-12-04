@@ -8,49 +8,49 @@
 
 /* 1. Start zone — a page header, not a card. */
 .lib-start {
-  display: flex; align-items: center; gap: 20px;
-  padding: 24px 28px 20px;
+  display: flex; align-items: center; gap: var(--space-5);
+  padding: var(--space-6) 28px var(--space-5);
 }
 .lib-start-text { flex: 1; min-width: 0; }
-.lib-start h1 { margin: 0; font-size: 24px; font-weight: 500; letter-spacing: -.015em; }
-.lib-helper { margin: 4px 0 0; color: var(--text-mute); font-size: 13px; }
-.lib-import { flex: none; display: inline-flex; align-items: center; gap: 8px; }
+.lib-start h1 { margin: 0; font-size: var(--fs-2xl); font-weight: 500; letter-spacing: -.015em; }
+.lib-helper { margin: var(--space-1) 0 0; color: var(--text-mute); font-size: var(--fs-sm); }
+.lib-import { flex: none; display: inline-flex; align-items: center; gap: var(--space-2); }
 
 /* 2. Status strip — one full-width 40px row, sticky at the top of .screen. */
 .lib-strip {
   position: sticky; top: 0; z-index: 5;
-  display: flex; align-items: center; gap: 16px;
+  display: flex; align-items: center; gap: var(--space-4);
   min-height: 40px; padding: 0 28px;
   background: var(--surface-2);
   border-top: 1px solid var(--line-soft);
   border-bottom: 1px solid var(--line-soft);
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
-.lib-work { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; color: var(--text-dim); }
+.lib-work { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--space-3); color: var(--text-dim); }
 .lib-work-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lib-work .lib-link { flex: none; }
 .lib-work--busy { color: var(--text); }
 .lib-work--bad { color: var(--bad); }
-.lib-strip-right { display: flex; align-items: center; gap: 12px; flex: none; white-space: nowrap; color: var(--text-mute); }
-.lib-link { font: inherit; font-size: 12px; font-weight: 500; color: var(--primary); background: none; border: 0; padding: 0; border-radius: 0; cursor: pointer; text-decoration: none; }
+.lib-strip-right { display: flex; align-items: center; gap: var(--space-3); flex: none; white-space: nowrap; color: var(--text-mute); }
+.lib-link { font: inherit; font-size: var(--fs-xs); font-weight: 500; color: var(--primary); background: none; border: 0; padding: 0; border-radius: 0; cursor: pointer; text-decoration: none; }
 .lib-link:hover { text-decoration: underline; text-underline-offset: 3px; border: 0; }
 .lib-sep { color: var(--text-mute); }
 
 /* 3. Albums zone — one filter row above two labelled groups. */
-.lib-zone { padding: 20px 28px 44px; }
-.lib-filters { display: flex; align-items: center; gap: 12px; margin-bottom: 24px; flex-wrap: wrap; }
+.lib-zone { padding: var(--space-5) 28px 44px; }
+.lib-filters { display: flex; align-items: center; gap: var(--space-3); margin-bottom: var(--space-6); flex-wrap: wrap; }
 .lib-search { width: 220px; }
 .lib-filters select { width: 168px; cursor: pointer; }
-.lib-count { margin-left: auto; color: var(--text-mute); font-size: 12px; font-variant-numeric: tabular-nums; }
+.lib-count { margin-left: auto; color: var(--text-mute); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
 .lib-group + .lib-group { margin-top: 28px; }
-.lib-group-head { margin: 0 0 12px; font-size: 13px; font-weight: 500; color: var(--text); letter-spacing: .01em; }
+.lib-group-head { margin: 0 0 var(--space-3); font-size: var(--fs-sm); font-weight: 500; color: var(--text); letter-spacing: .01em; }
 .lib-group-head .lib-group-count { color: var(--text-mute); font-weight: 500; font-variant-numeric: tabular-nums; }
 
 /* The cover wall: 3:2 native RAW ratio, capped at 300px tall.
    auto-fill (not auto-fit) keeps the empty tracks on a partial row, so a lone
    album stays the same width as a full row instead of stretching into one
    giant card. The card max-width is a hard ceiling for any very wide track. */
-.lib-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 20px; }
+.lib-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: var(--space-5); }
 .lib-card { cursor: pointer; position: relative; min-width: 0; max-width: 420px; border-radius: var(--radius); animation: stage-in .22s var(--ease) backwards; }
 .lib-card:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; }
 .lib-shot {
@@ -61,50 +61,47 @@
 }
 .lib-card:hover .lib-shot { border-color: var(--line-hover); }
 .lib-cover { width: 100%; height: 100%; object-fit: cover; object-position: center 55%; display: block; transition: transform .18s var(--ease); }
-.lib-placeholder { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 12px; color: var(--text-mute); font-size: 12px; }
+.lib-placeholder { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: var(--space-3); color: var(--text-mute); font-size: var(--fs-xs); }
 .lib-placeholder .lib-ph { opacity: .7; }
 
 /* Status chip + overflow + badge + cover bar all overlay the cover, always visible. */
 .lib-chip {
   position: absolute; top: 10px; left: 10px; z-index: 2;
-  display: inline-flex; align-items: center; gap: 8px;
   max-width: calc(100% - 58px);
-  font-size: 11px; font-weight: 500; line-height: 1.3;
-  padding: 4px 8px; border-radius: 999px;
-  background: rgba(16, 16, 20, .78); border: 1px solid var(--overlay-line);
-  backdrop-filter: blur(6px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  background: var(--overlay-surface); color: var(--overlay-text-dim);
+  backdrop-filter: blur(6px); overflow: hidden; text-overflow: ellipsis;
 }
-.lib-chip::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
-.lib-chip--ready { color: var(--overlay-text-dim); }
-.lib-chip--busy { color: #8ab4f8; }
-.lib-chip--warn { color: var(--overlay-warn); }
-.lib-chip--bad { color: var(--overlay-bad); }
+.lib-chip::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--dot, currentColor); flex: none; }
+.lib-chip--ready { --dot: var(--good); }
+.lib-chip--busy { --dot: var(--scan); }
+.lib-chip--warn { --dot: var(--warn); }
+.lib-chip--bad { --dot: var(--bad); }
 
 .lib-overflow { position: absolute; top: 10px; right: 10px; z-index: 3; }
 .lib-overflow-btn {
   width: 28px; height: 28px; padding: 0; display: grid; place-items: center;
-  font-size: 16px; line-height: 1;
+  font-size: var(--fs-lg); line-height: 1;
   background: rgba(16, 16, 20, .78); color: var(--overlay-text);
-  border: 1px solid var(--overlay-line); border-radius: 7px; backdrop-filter: blur(6px);
+  border: 1px solid var(--overlay-line); border-radius: var(--radius-sm); backdrop-filter: blur(6px);
 }
 .lib-overflow-btn:hover { border-color: var(--line-hover); color: #fff; }
 .lib-menu {
   position: absolute; top: calc(100% + 6px); right: 0; z-index: 6;
-  min-width: 168px; padding: 4px; display: grid; gap: 2px;
-  background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow);
+  min-width: 168px; padding: var(--space-1); display: grid; gap: 2px;
+  background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow);
 }
-.lib-menu-item { text-align: left; font-size: 12px; padding: 8px 12px; border: 0; border-radius: 6px; background: transparent; color: var(--bad); }
+.lib-menu-item { text-align: left; font-size: var(--fs-xs); padding: var(--space-2) var(--space-3); border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--bad); }
 .lib-menu-item:hover { background: var(--surface-3); }
 
-.lib-badge { position: absolute; left: 10px; bottom: 10px; z-index: 2; background: rgba(0, 0, 0, .62); backdrop-filter: blur(4px); border-radius: 6px; padding: 4px 8px; font-size: 11px; font-weight: 500; color: var(--overlay-text); }
+.lib-badge { position: absolute; left: 10px; bottom: 10px; z-index: 2; background: rgba(0, 0, 0, .62); backdrop-filter: blur(4px); border-radius: var(--radius-sm); padding: var(--space-1) var(--space-2); font-size: var(--fs-xs); font-weight: 500; color: var(--overlay-text); }
 .lib-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; z-index: 2; background: rgba(0, 0, 0, .35); }
 .lib-bar-fill { height: 100%; background: var(--scan); }
 
-.lib-name { margin: 12px 2px 2px; font-weight: 500; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lib-meta { margin: 0 2px; color: var(--text-mute); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: 18px; }
-.lib-primary { display: block; width: 100%; margin-top: 12px; padding: 8px 12px; font-size: 13px; font-weight: 500; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--line); color: var(--text); }
+.lib-name { margin: var(--space-3) 2px 2px; font-weight: 500; font-size: var(--fs-md); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lib-meta { margin: 0 2px; color: var(--text-mute); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: 18px; }
+.lib-primary { display: block; width: 100%; margin-top: var(--space-3); padding: var(--space-2) var(--space-3); font-size: var(--fs-sm); font-weight: 500; border-radius: var(--radius); background: var(--surface-2); border: 1px solid var(--line); color: var(--text); }
 .lib-primary:hover { background: var(--surface-3); border-color: var(--line-hover); color: var(--text); }
-.lib-hint { margin: 8px 2px 0; color: var(--text-mute); font-size: 11px; }
+.lib-hint { margin: var(--space-2) 2px 0; color: var(--text-mute); font-size: var(--fs-xs); }
 
-.lib-no-match { padding: 40px 16px 64px; }
-.lib-clear { margin-top: 4px; }
+.lib-no-match { padding: 40px var(--space-4) 64px; }
+.lib-clear { margin-top: var(--space-1); }
