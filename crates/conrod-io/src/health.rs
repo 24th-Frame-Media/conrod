@@ -6,12 +6,15 @@ pub fn vision(settings: &Settings, enabled: bool) -> Value {
         return json!({"name": "Vision model", "file": "vlm", "ready": true, "detail": "Disabled in settings"});
     }
     if settings.vlm_provider.eq_ignore_ascii_case("builtin") {
-        let weights = conrod_core::models::find(conrod_core::models::VISION).is_some();
-        let mmproj = conrod_core::models::find(conrod_core::models::VISION_MMPROJ).is_some();
+        // The pair the server would load: the v4 spotter when both its files
+        // are on disk, the stock Qwen3-VL-8B otherwise.
+        let (weights_name, mmproj_name) = conrod_core::models::builtin_vision();
+        let weights = conrod_core::models::find(weights_name).is_some();
+        let mmproj = conrod_core::models::find(mmproj_name).is_some();
         let server = conrod_core::models::vision_server().is_some();
         let ready = weights && mmproj && server;
         let detail = if ready {
-            "Qwen3-VL 8B ready on this PC (built-in)".to_string()
+            "Ready on this PC (built-in)".to_string()
         } else if !weights || !mmproj {
             "Download the built-in vision model in Settings → AI models".to_string()
         } else {
