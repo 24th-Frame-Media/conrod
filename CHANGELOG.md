@@ -5,7 +5,16 @@ What changed in Conrod, release by release, in plain language. Generated from th
 
 Installers and checksums are on the [releases page](https://github.com/24th-Frame-Media/conrod/releases).
 
-## 1.0.0 - 2026-12-04
+## 1.0.1 - 2026-12-04
+
+Tidier Library with a single album, and the built-in AI models shown by their real names.
+
+### Fixed
+
+- A single album no longer stretches across the whole window, and an album whose cover cannot be read shows the folder mark instead of an empty card.
+- Settings shows the built-in models by name, Conrod Spotter and Conrod Decider, instead of internal file names.
+
+## 1.0.0 - 2026-12-05
 
 A new Conrod: one shell with a sidebar, a full-size photo and a filmstrip, blue keepers, and two trained AI models that read and judge your photos on this PC.
 
