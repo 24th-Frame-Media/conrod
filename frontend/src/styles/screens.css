@@ -1444,33 +1444,29 @@
 /* ── settings: tabs, sections, rows ── */
 .settings-tabs {
   display: flex;
+  flex-direction: column;
   gap: 2px;
-  align-items: center;
-  border-bottom: 1px solid var(--line);
-  margin: var(--space-3) 0 var(--space-4);
-  overflow-x: auto;
 }
 .settings-tab-btn {
   appearance: none;
-  display: inline-flex;
+  display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: var(--space-2);
-  margin-bottom: -1px;
-  padding: var(--space-2) var(--space-3) var(--space-3);
+  min-height: 34px;
+  padding: 0 var(--space-3);
   background: transparent;
   border: 0;
-  border-bottom: 2px solid transparent;
-  border-radius: 0;
-  color: var(--text-mute);
+  border-radius: var(--radius-sm);
+  color: var(--text-dim);
   font: inherit;
   font-size: var(--fs-sm);
-  font-weight: 500;
+  text-align: left;
   white-space: nowrap;
   cursor: pointer;
-  transition: color .14s var(--ease), border-color .14s var(--ease);
 }
-.settings-tab-btn:hover { color: var(--text-dim); }
-.settings-tab-btn.active { color: var(--text); border-bottom-color: var(--accent); }
+.settings-tab-btn:hover { background: var(--fill-2); color: var(--text); border-color: transparent; }
+.settings-tab-btn.active { background: var(--surface-3); color: var(--text); }
 .tab-dirty-dot {
   width: 6px;
   height: 6px;
@@ -2515,86 +2511,30 @@
   .id-lane-dot { animation: none; }
 }
 
-/* ── settings page shell: header, two columns, fixed save bar ── */
-.settings-screen { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }
+/* ── settings page shell: a section list, one 760px column, a save bar at the bottom ── */
+.settings-screen { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
+.settings-body { flex: 1; min-height: 0; display: flex; }
+.settings-nav { flex: none; width: 240px; padding: var(--space-3); display: flex; flex-direction: column; gap: var(--space-3); overflow-y: auto; border-right: 1px solid var(--line-soft); background: var(--bg); }
+.settings-scroll { flex: 1; min-width: 0; overflow-y: auto; }
 .settings-page {
-  flex: 1 0 auto;
-  align-content: start;
   width: 100%;
-  max-width: 1104px;
-  margin: 0 auto;
+  max-width: calc(760px + var(--space-8) * 2);
   box-sizing: border-box;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  align-items: start;
-  padding: 28px var(--space-8) var(--space-6);
+  padding: var(--space-6) var(--space-8) var(--space-8);
 }
-.settings-tab-content, .settings-search { max-width: 1040px; }
-.settings-head {
-  grid-column: 1 / -1;
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: var(--space-6);
-  flex-wrap: wrap;
-}
-.settings-title h2 { margin: 0 0 var(--space-1); font-size: var(--fs-2xl); }
-.settings-title .lede { margin: 0; max-width: 64ch; font-size: var(--fs-sm); }
-.settings-find { position: relative; flex: none; width: min(300px, 100%); }
-.settings-find input[type="search"] {
-  width: 100%;
-  box-sizing: border-box;
-  padding: var(--space-2) var(--space-8) var(--space-2) var(--space-3);
-  background: var(--surface-2);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  color: var(--text);
-  font-size: var(--fs-sm);
-}
-.settings-find input[type="search"]:focus { border-color: var(--line-hover); outline: none; }
-.settings-find-clear {
-  position: absolute;
-  right: 5px;
-  top: 50%;
-  transform: translateY(-50%);
-  height: 24px;
-  min-height: 0;
-  padding: 0 var(--space-2);
-  font-size: var(--fs-md);
-  line-height: 1;
-  color: var(--text-mute);
-}
-.settings-scope-note {
-  grid-column: 1 / -1;
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-3);
-  margin-top: var(--space-5);
-  padding: var(--space-3) var(--space-4);
-  background: var(--surface-2);
-  border: 1px solid var(--line-soft);
-  border-left: 2px solid var(--accent);
-  border-radius: var(--radius);
-  color: var(--text-dim);
-  font-size: var(--fs-xs);
-  line-height: 1.55;
-}
-.settings-scope-note p { margin: 0; max-width: 96ch; }
-.settings-scope-note b { color: var(--text); font-weight: 500; }
-.settings-scope-icon { flex: none; color: var(--accent); font-size: var(--fs-sm); line-height: 1.4; }
+.settings-tab-content, .settings-search { max-width: 760px; }
+.settings-head { display: block; margin-bottom: var(--space-4); }
 .settings-main { min-width: 0; max-width: none; }
 .settings-sidebar { width: auto; margin-left: 0; padding-top: var(--space-5); top: 20px; }
 
 .settings-savebar {
-  position: sticky;
-  bottom: 0;
+  flex: none;
   z-index: 30;
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  padding: var(--space-3) var(--space-8);
-  background: color-mix(in srgb, var(--bg) 90%, transparent);
-  backdrop-filter: blur(10px);
+  padding: var(--space-3) var(--space-6);
+  background: var(--bg);
   border-top: 1px solid var(--line);
 }
 .settings-savebar .spacer { flex: 1; }
@@ -2681,7 +2621,7 @@
 }
 
 @media (max-width: 1240px) {
-  .settings-page { grid-template-columns: minmax(0, 1fr); padding: var(--space-6) var(--space-6) var(--space-4); }
+  .settings-page { padding: var(--space-6) var(--space-6) var(--space-4); }
   .settings-sidebar { position: static; width: auto; padding-top: var(--space-1); display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: var(--space-4); }
   .settings-savebar { padding: var(--space-3) var(--space-6); }
   .settings-catalog-view { padding: var(--space-3) var(--space-6) 0; }
@@ -2693,10 +2633,6 @@
   .settings-page { padding: var(--space-5) var(--space-4) var(--space-3); }
   .settings-savebar { padding: var(--space-3) var(--space-4); flex-wrap: wrap; }
   .settings-title h2 { font-size: 18px; }
-}
-/* On a window wider than the page the bar is full-bleed, but its buttons follow the page edges. */
-@media (min-width: 1105px) {
-  .settings-savebar { padding-inline: calc((100% - 1104px) / 2 + var(--space-8)); }
 }
 
 /* ── what's new ── */

@@ -17,6 +17,45 @@ export function visibleTabs() {
   return TABS.filter((tab) => !tab.hidden);
 }
 
+/**
+ * The section list on the left of the Settings page. Every old tab id still opens the right section (`aliases`),
+ * so a link or a remembered tab from before keeps working. Section ids are the engine-free names the page shows.
+ */
+export const NAV = [
+  { id: 'culling', label: 'Culling', hint: 'What counts as a keeper', aliases: ['culling'] },
+  { id: 'new-imports', label: 'New imports', hint: 'What a new album starts with', aliases: [] },
+  { id: 'car-names', label: 'Car names', hint: 'Plates, numbers and photo reading', aliases: ['identification'] },
+  { id: 'files', label: 'Files and metadata', hint: 'What is written next to your files', aliases: ['metadata'] },
+  { id: 'lightroom', label: 'Lightroom', hint: 'Stars, picks and labels in your files', aliases: ['lightroom'] },
+  { id: 'maintenance', label: 'Maintenance', hint: 'Models, cache and library data', aliases: ['system'] },
+  { id: 'about', label: 'About Conrod', hint: 'Updates, set up, this library and album overrides', aliases: ['about'] },
+  { id: 'advanced', label: 'Advanced', hint: 'Step order and developer options', aliases: ['workflow'] },
+];
+
+/** A section whose home differs from its old tab's. */
+const SECTION_NAV = { 'new-scans': 'new-imports' };
+
+/** The section list entry for an id: a new id, or an old tab id. Unknown ids fall back to the first. */
+export function resolveNav(id) {
+  return NAV.find((n) => n.id === id) ?? NAV.find((n) => n.aliases.includes(id)) ?? NAV[0];
+}
+
+/** Which section-list entry shows a settings group. */
+export function navOfSection(section) {
+  return resolveNav(SECTION_NAV[section.id] ?? section.tab).id;
+}
+
+/** Unsaved-change counts per section-list entry, so each entry can show its own dot. */
+export function dirtyNav(draft, saved) {
+  const counts = Object.fromEntries(NAV.map((n) => [n.id, 0]));
+  for (const key of dirtyKeys(draft, saved)) {
+    const section = sectionOf.get(key);
+    const nav = section ? navOfSection(section) : EXTRA_KEY_TABS[key] ? resolveNav(EXTRA_KEY_TABS[key]).id : null;
+    if (nav) counts[nav] += 1;
+  }
+  return counts;
+}
+
 /** Default order of the three Identify stages: OCR, then Decision, then Vision. */
 export const DEFAULT_IDENTIFY_ORDER = ['ocr', 'decision', 'vision'];
 

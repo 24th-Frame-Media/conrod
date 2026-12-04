@@ -7,8 +7,8 @@ import { relaunch } from '@tauri-apps/plugin-process';
 import { engine, inTauri } from '../lib/api';
 import { plural } from '../lib/format';
 import {
-  FIELDS, SECTIONS, TABS, albumOverrideCounts, dirtyKeys, dirtyTabs, searchFields, tabById, visibleTabs,
-  type SettingsTabId,
+  FIELDS, NAV, SECTIONS, albumOverrideCounts, dirtyKeys, dirtyNav, navOfSection, resolveNav, searchFields,
+  type SettingsNavId,
 } from '../lib/settings.mjs';
 import { SettingsRow, SettingsSection, SettingRow } from '../components/SettingsFields';
 import { Maintenance } from '../components/Maintenance';
@@ -200,7 +200,7 @@ type Props = {
   onOpenWhatsNew?: () => void;
   onOpenWizard?: () => void;
   /** A tab another screen asked for (the Vision off card opens Identification); a new nonce asks again. */
-  openTab?: { id: SettingsTabId; nonce: number };
+  openTab?: { id: string; nonce: number };
   /** Dev instance info; the amber data-home banner only renders when present. */
   dev?: DevInfo | null;
 };
@@ -210,8 +210,9 @@ export function Settings({ settings, identifyVram = null, onSaved, run, toast, j
   const [draft, setDraft] = useState<SettingsMap>(settings);
   useEffect(() => setDraft(settings), [settings]);
 
-  const [activeTab, setActiveTab] = useState<SettingsTabId>(openTab?.id ?? 'culling');
-  useEffect(() => { if (openTab) setActiveTab(openTab.id); }, [openTab]);
+  // A section id, or an old tab id (`identification`, `system`...): both open the right section.
+  const [activeNav, setActiveNav] = useState<SettingsNavId>(() => resolveNav(openTab?.id ?? 'culling').id);
+  useEffect(() => { if (openTab) setActiveNav(resolveNav(openTab.id).id); }, [openTab]);
   const [query, setQuery] = useState('');
   const [catalogOpen, setCatalogOpen] = useState(false);
   const [knownCount, setKnownCount] = useState<number | null>(null);
@@ -283,9 +284,11 @@ export function Settings({ settings, identifyVram = null, onSaved, run, toast, j
   });
 
   const changed = useMemo(() => dirtyKeys(draft, settings), [draft, settings]);
-  const tabsDirty = useMemo(() => dirtyTabs(draft, settings), [draft, settings]);
+  const navDirty = useMemo(() => dirtyNav(draft, settings), [draft, settings]);
   const changedCount = changed.length;
-  const dirtyTabsNamed = TABS.filter((tab) => tabsDirty[tab.id] > 0).map((tab) => tab.label);
+  const dirtyTabsNamed = NAV.filter((n) => navDirty[n.id] > 0).map((n) => n.label);
+  const nav = resolveNav(activeNav);
+  const sectionsOf = (id: SettingsNavId) => SECTIONS.filter((section) => navOfSection(section) === id);
 
   const searching = query.trim().length > 0;
   const results = useMemo(
@@ -311,17 +314,17 @@ export function Settings({ settings, identifyVram = null, onSaved, run, toast, j
 
   const discard = () => setDraft(settings);
 
-  const pickTab = (id: SettingsTabId) => {
+  const pickTab = (id: SettingsNavId) => {
     setQuery('');
-    setActiveTab(id);
+    setActiveNav(id);
   };
 
   const onTabKey = (e: ReactKeyboardEvent<HTMLElement>) => {
-    const ids = visibleTabs().map((tab) => tab.id);
-    const at = ids.indexOf(activeTab);
+    const ids = NAV.map((n) => n.id);
+    const at = ids.indexOf(activeNav);
     let next = -1;
-    if (e.key === 'ArrowRight') next = (at + 1) % ids.length;
-    else if (e.key === 'ArrowLeft') next = (at - 1 + ids.length) % ids.length;
+    if (e.key === 'ArrowDown') next = (at + 1) % ids.length;
+    else if (e.key === 'ArrowUp') next = (at - 1 + ids.length) % ids.length;
     else if (e.key === 'Home') next = 0;
     else if (e.key === 'End') next = ids.length - 1;
     if (next < 0) return;
@@ -363,19 +366,15 @@ export function Settings({ settings, identifyVram = null, onSaved, run, toast, j
 
   return (
     <div className="screen settings-screen">
-      <div className="settings-page">
-        {dev && (
-          <div className="dev-banner">
-            <span className="dev-flag">DEV</span>
-            <span>Development instance: albums, settings and cache live in <code className="mono">{dev.home}</code>. Your production library (<code className="mono">~/.conrod</code>) is untouched.</span>
-            <button type="button" className="ghost small" onClick={() => { if (inTauri) void openPath(dev.path).catch(() => undefined); }}>Open data folder</button>
-          </div>
-        )}
-        <header className="settings-head">
-          <div className="settings-title">
-            <h2>Settings</h2>
-            <p className="lede settings-scope-line">Defaults for new imports. Albums keep their own choices.</p>
-          </div>
+      {dev && (
+        <div className="dev-banner">
+          <span className="dev-flag">DEV</span>
+          <span>Development instance: albums, settings and cache live in <code className="mono">{dev.home}</code>. Your production library (<code className="mono">~/.conrod</code>) is untouched.</span>
+          <button type="button" className="ghost small" onClick={() => { if (inTauri) void openPath(dev.path).catch(() => undefined); }}>Open data folder</button>
+        </div>
+      )}
+      <div className="settings-body">
+        <aside className="settings-nav">
           <div className="settings-find">
             <input
               type="search"
@@ -390,130 +389,124 @@ export function Settings({ settings, identifyVram = null, onSaved, run, toast, j
               <button type="button" className="ghost small settings-find-clear" aria-label="Clear the search" onClick={() => setQuery('')}><Icon name="x" size={12} /></button>
             )}
           </div>
-        </header>
-
-        <div className="settings-main">
-          <nav className="settings-tabs" role="tablist" aria-label="Settings sections" onKeyDown={onTabKey}>
-            {visibleTabs().map((tab) => {
-              const dirtyCount = tabsDirty[tab.id];
-              const selected = !searching && activeTab === tab.id;
+          <nav className="settings-tabs" role="tablist" aria-orientation="vertical" aria-label="Settings sections" onKeyDown={onTabKey}>
+            {NAV.map((entry) => {
+              const dirtyCount = navDirty[entry.id];
+              const selected = !searching && activeNav === entry.id;
               return (
                 <button
-                  key={tab.id}
+                  key={entry.id}
                   type="button"
                   role="tab"
-                  id={`settings-tab-${tab.id}`}
+                  id={`settings-tab-${entry.id}`}
                   aria-selected={selected}
-                  aria-controls={selected ? `settings-panel-${tab.id}` : undefined}
-                  tabIndex={activeTab === tab.id ? 0 : -1}
+                  aria-controls={selected ? `settings-panel-${entry.id}` : undefined}
+                  tabIndex={activeNav === entry.id ? 0 : -1}
                   className={`settings-tab-btn${selected ? ' active' : ''}`}
-                  onClick={() => pickTab(tab.id)}
+                  title={entry.hint}
+                  onClick={() => pickTab(entry.id)}
                 >
-                  <span>{tab.label}</span>
+                  <span>{entry.label}</span>
                   {dirtyCount > 0 && <span className="tab-dirty-dot" aria-hidden="true" title={`${dirtyCount} unsaved change${dirtyCount === 1 ? '' : 's'}`} />}
                   {dirtyCount > 0 && <span className="sr-only">{dirtyCount} unsaved change{dirtyCount === 1 ? '' : 's'}</span>}
                 </button>
               );
             })}
           </nav>
+        </aside>
 
-          {searching ? (
-            <div className="settings-search" role="region" aria-label={`Settings matching ${query.trim()}`}>
-              <div className="settings-search-head">
-                <h3>{results.length ? `${plural(results.length, 'setting')} matching “${query.trim()}”` : `No settings match “${query.trim()}”`}</h3>
-                <button type="button" className="ghost small" onClick={() => setQuery('')}>Clear search</button>
+        <div className="settings-scroll">
+          <div className="settings-page">
+            <header className="settings-head">
+              <div className="settings-title">
+                <h2>{searching ? 'Settings' : nav.label}</h2>
+                <p className="lede settings-scope-line">Defaults for new imports. Albums keep their own choices.</p>
               </div>
-              {resultGroups.length === 0 ? (
-                <p className="settings-search-empty">Try “burst”, “plate”, “strictness” or “tray”.</p>
-              ) : resultGroups.map(({ section, matches }) => (
-                <section className="settings-section settings-search-group" key={section.id} aria-labelledby={`settings-search-${section.id}`}>
-                  <header className="settings-section-head">
-                    <h3 id={`settings-search-${section.id}`}>{section.title}</h3>
-                    <p className="section-hint">{tabById(section.tab)?.label}</p>
-                  </header>
-                  {matches.map((match) => (
-                    <SettingRow
-                      key={match.key}
-                      field={FIELDS[match.key]}
-                      value={draft[match.key]}
-                      changed={draft[match.key] !== settings[match.key]}
-                      onChange={(value) => setValue(match.key, value)}
-                    />
-                  ))}
-                </section>
-              ))}
-            </div>
-          ) : (
-            <div
-              className="settings-tab-content"
-              role="tabpanel"
-              id={`settings-panel-${activeTab}`}
-              aria-labelledby={`settings-tab-${activeTab}`}
-              tabIndex={0}
-            >
-              {activeTab === 'culling' && SECTIONS.filter((section) => section.tab === 'culling').map((section) => (
-                <SettingsSection key={section.id} section={section} draft={draft} saved={settings} onChange={setValue} />
-              ))}
+            </header>
 
-              {activeTab === 'identification' && (
-                <>
-                  {SECTIONS.filter((section) => section.tab === 'identification').map((section) => (
-                    section.id === 'ai-models' ? (
-                      <AiSettingsCard
-                        key={section.id}
-                        draft={draft}
-                        saved={settings}
-                        models={models}
-                        identifyVram={identifyVram}
-                        onChange={setValue}
-                        toast={toast}
-                        onModelsChanged={onModelsChanged}
+            {searching ? (
+              <div className="settings-search" role="region" aria-label={`Settings matching ${query.trim()}`}>
+                <div className="settings-search-head">
+                  <h3>{results.length ? `${plural(results.length, 'setting')} matching “${query.trim()}”` : `No settings match “${query.trim()}”`}</h3>
+                  <button type="button" className="ghost small" onClick={() => setQuery('')}>Clear search</button>
+                </div>
+                {resultGroups.length === 0 ? (
+                  <p className="settings-search-empty">Try “burst”, “plate”, “strictness” or “tray”.</p>
+                ) : resultGroups.map(({ section, matches }) => (
+                  <section className="settings-section settings-search-group" key={section.id} aria-labelledby={`settings-search-${section.id}`}>
+                    <header className="settings-section-head">
+                      <h3 id={`settings-search-${section.id}`}>{section.title}</h3>
+                      <p className="section-hint">{resolveNav(navOfSection(section)).label}</p>
+                    </header>
+                    {matches.map((match) => (
+                      <SettingRow
+                        key={match.key}
+                        field={FIELDS[match.key]}
+                        value={draft[match.key]}
+                        changed={draft[match.key] !== settings[match.key]}
+                        onChange={(value) => setValue(match.key, value)}
                       />
-                    ) : (
-                      <SettingsSection key={section.id} section={section} draft={draft} saved={settings} onChange={setValue} />
-                    )
-                  ))}
-
-                  <details className="settings-section settings-advanced">
-                    <summary>
-                      <span className="summary-title" role="heading" aria-level={3}>Model benchmark</span>
-                      <span className="summary-hint">Pick a sample, mark the truth and score vision models against it.</span>
-                    </summary>
-                    <div className="settings-advanced-body">
-                      <Benchmark run={run} toast={toast} settings={draft} status={status} />
-                    </div>
-                  </details>
-                </>
-              )}
-
-              {activeTab === 'workflow' && (
-                <WorkflowSettings
-                  draft={draft}
-                  saved={settings}
-                  identifyVram={identifyVram}
-                  onChange={setValue}
-                />
-              )}
-
-              {activeTab === 'metadata' && SECTIONS.filter((section) => section.tab === 'metadata').map((section) => (
-                <SettingsSection key={section.id} section={section} draft={draft} saved={settings} onChange={setValue} />
-              ))}
-
-              {activeTab === 'lightroom' && SECTIONS.filter((section) => section.tab === 'lightroom').map((section) => (
-                section.id === 'lightroom' ? (
-                  <LightroomBridge
-                    key={section.id}
-                    onChange={(value) => setValue('lightroom_bridge', value)}
-                    run={run}
-                    toast={toast}
-                  />
-                ) : (
+                    ))}
+                  </section>
+                ))}
+              </div>
+            ) : (
+              <div
+                className="settings-tab-content"
+                role="tabpanel"
+                id={`settings-panel-${activeNav}`}
+                aria-labelledby={`settings-tab-${activeNav}`}
+                tabIndex={0}
+              >
+                {(activeNav === 'culling' || activeNav === 'new-imports' || activeNav === 'files') && sectionsOf(activeNav).map((section) => (
                   <SettingsSection key={section.id} section={section} draft={draft} saved={settings} onChange={setValue} />
-                )
-              ))}
+                ))}
 
-              {activeTab === 'system' && (
-                <>
+                {activeNav === 'car-names' && (
+                  <>
+                    {sectionsOf('car-names').map((section) => (
+                      section.id === 'ai-models' ? (
+                        <AiSettingsCard
+                          key={section.id}
+                          draft={draft}
+                          saved={settings}
+                          models={models}
+                          identifyVram={identifyVram}
+                          onChange={setValue}
+                          toast={toast}
+                          onModelsChanged={onModelsChanged}
+                        />
+                      ) : (
+                        <SettingsSection key={section.id} section={section} draft={draft} saved={settings} onChange={setValue} />
+                      )
+                    ))}
+
+                    <details className="settings-section settings-advanced">
+                      <summary>
+                        <span className="summary-title" role="heading" aria-level={3}>Model benchmark</span>
+                        <span className="summary-hint">Pick a sample, mark the truth and score vision models against it.</span>
+                      </summary>
+                      <div className="settings-advanced-body">
+                        <Benchmark run={run} toast={toast} settings={draft} status={status} />
+                      </div>
+                    </details>
+                  </>
+                )}
+
+                {activeNav === 'lightroom' && sectionsOf('lightroom').map((section) => (
+                  section.id === 'lightroom' ? (
+                    <LightroomBridge
+                      key={section.id}
+                      onChange={(value) => setValue('lightroom_bridge', value)}
+                      run={run}
+                      toast={toast}
+                    />
+                  ) : (
+                    <SettingsSection key={section.id} section={section} draft={draft} saved={settings} onChange={setValue} />
+                  )
+                ))}
+
+                {activeNav === 'maintenance' && (
                   <section className="settings-section settings-system" aria-labelledby="settings-system-head">
                     <header className="settings-section-head">
                       <h3 id="settings-system-head">Maintenance</h3>
@@ -521,53 +514,47 @@ export function Settings({ settings, identifyVram = null, onSaved, run, toast, j
                     </header>
                     <Maintenance />
                   </section>
+                )}
 
-                  <details className="settings-section settings-advanced">
-                    <summary>
-                      <span className="summary-title" role="heading" aria-level={3}>Step order</span>
-                      <span className="summary-hint">For testing. The order the reading steps run in, and whether they run at once.</span>
-                    </summary>
-                    <div className="settings-advanced-body">
-                      <WorkflowSettings
-                        draft={draft}
-                        saved={settings}
-                        identifyVram={identifyVram}
-                        onChange={setValue}
-                        embedded
-                      />
-                    </div>
-                  </details>
+                {activeNav === 'about' && (
+                  <>
+                    <UpdateSection
+                      info={updateInfo}
+                      upToDate={upToDate}
+                      error={updateError}
+                      checking={checkingUpdate}
+                      installing={installingUpdate}
+                      progress={updateProgress}
+                      version={appVersion}
+                      onCheck={() => void checkForUpdates(true)}
+                      onInstall={handleInstallUpdate}
+                      onOpenWhatsNew={onOpenWhatsNew}
+                    />
+                    <AboutLibrary
+                      albumCount={jobs.length}
+                      totalPhotos={totalPhotos}
+                      knownCount={knownCount}
+                      overrides={overrides}
+                      onOpenWizard={onOpenWizard}
+                      onOpenKnown={() => setCatalogOpen(true)}
+                    />
+                  </>
+                )}
 
-                  <DeveloperModels draft={draft} saved={settings} onChange={setValue} />
-                </>
-              )}
-
-              {activeTab === 'about' && (
-                <>
-                  <UpdateSection
-                    info={updateInfo}
-                    upToDate={upToDate}
-                    error={updateError}
-                    checking={checkingUpdate}
-                    installing={installingUpdate}
-                    progress={updateProgress}
-                    version={appVersion}
-                    onCheck={() => void checkForUpdates(true)}
-                    onInstall={handleInstallUpdate}
-                    onOpenWhatsNew={onOpenWhatsNew}
-                  />
-                  <AboutLibrary
-                    albumCount={jobs.length}
-                    totalPhotos={totalPhotos}
-                    knownCount={knownCount}
-                    overrides={overrides}
-                    onOpenWizard={onOpenWizard}
-                    onOpenKnown={() => setCatalogOpen(true)}
-                  />
-                </>
-              )}
-            </div>
-          )}
+                {activeNav === 'advanced' && (
+                  <>
+                    <WorkflowSettings
+                      draft={draft}
+                      saved={settings}
+                      identifyVram={identifyVram}
+                      onChange={setValue}
+                    />
+                    <DeveloperModels draft={draft} saved={settings} onChange={setValue} />
+                  </>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </div>
       {saveBar}

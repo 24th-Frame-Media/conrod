@@ -128,3 +128,28 @@ test('workflow stage order normalises and reorders cleanly', () => {
   assert.equal(keyTab('identify_parallel'), 'workflow');
   assert.equal(keyTab('identify_order'), 'workflow');
 });
+
+test('the section list: every old tab id opens a section, and every settings group has exactly one home', async () => {
+  const { NAV, resolveNav, navOfSection, dirtyNav } = await import('../src/lib/settings.mjs');
+  assert.deepEqual(NAV.map((n) => n.label), ['Culling', 'New imports', 'Car names', 'Files and metadata', 'Lightroom', 'Maintenance', 'About Conrod', 'Advanced']);
+  assert.equal(new Set(NAV.map((n) => n.id)).size, NAV.length);
+  for (const tab of TABS) assert.ok(NAV.includes(resolveNav(tab.id)), `${tab.id} has no section`);
+  assert.equal(resolveNav('identification').id, 'car-names');
+  assert.equal(resolveNav('system').id, 'maintenance');
+  assert.equal(resolveNav('metadata').id, 'files');
+  assert.equal(resolveNav('workflow').id, 'advanced');
+  assert.equal(resolveNav('car-names').id, 'car-names');
+  assert.equal(resolveNav('nonsense').id, 'culling');
+  for (const section of SECTIONS) assert.ok(NAV.some((n) => n.id === navOfSection(section)), `${section.id} has no home`);
+  assert.equal(navOfSection(SECTIONS.find((s) => s.id === 'new-scans')), 'new-imports');
+  const keys = SECTIONS.flatMap((s) => s.keys);
+  assert.equal(new Set(keys).size, keys.length, 'a setting key is listed in two groups');
+  for (const key of keys) assert.ok(FIELDS[key], `${key} has no field`);
+});
+
+test('unsaved changes count against the section that shows them', async () => {
+  const { dirtyNav } = await import('../src/lib/settings.mjs');
+  const saved = { blur_strictness: 'moderate', scan_profile: 'motorsport', close_to_tray: false, identify_parallel: false };
+  const counts = dirtyNav({ ...saved, blur_strictness: 'strict', scan_profile: 'rodeo', close_to_tray: true, identify_parallel: true }, saved);
+  assert.deepEqual([counts.culling, counts['new-imports'], counts.files, counts.advanced, counts['car-names']], [1, 1, 1, 1, 0]);
+});

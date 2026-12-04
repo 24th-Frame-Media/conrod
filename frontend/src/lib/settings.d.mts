@@ -55,3 +55,10 @@ export function albumOverrideCounts(
   jobs: readonly unknown[],
   settings: Record<string, unknown> | null | undefined,
 ): AlbumOverrideCount[];
+
+export type SettingsNavId = 'culling' | 'new-imports' | 'car-names' | 'files' | 'lightroom' | 'maintenance' | 'about' | 'advanced';
+export type SettingsNav = { id: SettingsNavId; label: string; hint: string; aliases: readonly string[] };
+export const NAV: readonly SettingsNav[];
+export function resolveNav(id: string | null | undefined): SettingsNav;
+export function navOfSection(section: { id: string; tab: string }): SettingsNavId;
+export function dirtyNav(draft: Record<string, unknown> | null | undefined, saved: Record<string, unknown> | null | undefined): Record<SettingsNavId, number>;
