@@ -1,39 +1,50 @@
-import { useEffect, useMemo, useRef, type Ref } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { StarControl } from '../components/Stars';
+import { Icon } from '../components/basics';
 import { asset } from '../lib/api';
 import { zoomKeyIgnored } from '../lib/hotkeyScope.mjs';
+import { PANE_COUNTS, paneState } from '../lib/comparePanes.mjs';
 import { filename, frameStars, frameExcluded } from '../lib/review';
 import type { ReviewModel } from '../state/useReview';
 import { usePreview, type Runner } from '../state/hooks';
 import { ZoomImage, type ZoomImageHandle } from '../components/ZoomImage';
 import type { Frame } from '../lib/types';
 
+type View = { scale: number; x: number; y: number };
+
 type Props = {
   rv: ReviewModel; run: Runner; showBoxes: boolean; onToggleBoxes: () => void;
-  right: Frame | null; activePane: 'left' | 'right'; onSetActivePane: (pane: 'left' | 'right') => void;
+  /** One frame per pane, left to right; null is an empty slot (a two-up with nothing to compare against). */
+  panes: (Frame | null)[];
+  /** The pane the inspector, the keys and the arrows follow. */
+  focus: number; onFocus: (pane: number) => void;
+  /** How many photos to compare: 1, 2 or 4. */
+  count: number; onCount: (count: number) => void;
   onClose: () => void;
 };
 
-function Pane({ frame, run, rv, showBoxes, onToggleBoxes, active, onActivate, zoomRef }: {
+function Pane({ frame, run, rv, showBoxes, onToggleBoxes, active, onActivate, zoomRef, linked, onView }: {
   frame: Frame | null; run: Runner; rv: ReviewModel; showBoxes: boolean; onToggleBoxes: () => void;
-  active: boolean; onActivate: () => void; zoomRef: Ref<ZoomImageHandle>;
+  active: boolean; onActivate: () => void; zoomRef: (handle: ZoomImageHandle | null) => void;
+  linked: View; onView: (view: View) => void;
 }) {
   const preview = usePreview(frame?.id ?? null, run);
   const dets = frame ? rv.facts.get(frame.id)?.dets ?? [] : [];
   const stars = frame ? frameStars(frame) : 0;
+  const state = paneState(frame, frame ? frameExcluded(frame, dets) : false);
   return (
-    <div className={`compare-pane${active ? ' active' : ''}`} onClick={onActivate}>
+    <div className={`compare-pane${active ? ' active' : ''}${frame?.picked ? ' keeper' : ''}`} onClick={onActivate}>
       {frame ? (
         <>
           <div className="frame-stage-big">
-            <ZoomImage ref={zoomRef} frame={frame} dets={dets} src={asset(preview) ?? asset(frame.thumb_path)} alt={filename(frame.path)} showBoxes={showBoxes} onToggleBoxes={onToggleBoxes} />
+            <ZoomImage ref={zoomRef} frame={frame} dets={dets} src={asset(preview) ?? asset(frame.thumb_path)} alt={filename(frame.path)} showBoxes={showBoxes} onToggleBoxes={onToggleBoxes}
+              compact linked={linked} onViewChange={onView} />
           </div>
           <div className="compare-pane-foot">
             <span className="mono muted" title={frame.path}>{filename(frame.path)}</span>
+            <span className={`pane-state ${state.toLowerCase()}`}>{frame.picked ? <Icon name="check" size={12} /> : null}{state}</span>
+            <span className="spacer" />
             <StarControl value={stars} onChange={(n) => void rv.mark({ stars: n }, frame.id)} />
-            <button className={`ghost danger cut${frameExcluded(frame, dets) ? ' on' : ''}`} onClick={(e) => { e.stopPropagation(); void rv.mark({ rejected: !frameExcluded(frame, dets) }, frame.id); }}>
-              {frameExcluded(frame, dets) ? 'Undo reject' : 'Reject'}
-            </button>
           </div>
         </>
       ) : (
@@ -43,37 +54,60 @@ function Pane({ frame, run, rv, showBoxes, onToggleBoxes, active, onActivate, zo
   );
 }
 
-/** 1.3: the selected frame vs. the next frame or its burst pick, side by side. */
-export function Compare({ rv, run, showBoxes, onToggleBoxes, right, activePane, onSetActivePane, onClose }: Props) {
-  const left = rv.frame ?? null;
-  const leftZoom = useRef<ZoomImageHandle>(null);
-  const rightZoom = useRef<ZoomImageHandle>(null);
+/** Compare 1, 2 or 4 photos of a burst with one linked zoom. The focused pane has the frame; the inspector and the keys follow it. */
+export function Compare({ rv, run, showBoxes, onToggleBoxes, panes, focus, onFocus, count, onCount, onClose }: Props) {
+  const zooms = useRef<(ZoomImageHandle | null)[]>([]);
+  const [linked, setLinked] = useState<View>({ scale: 1, x: 0, y: 0 });
+  // Panes report every change; only a real difference moves the others, so two panes never ping-pong.
+  const onView = (view: View) => setLinked((prev) => (prev.scale === view.scale && prev.x === view.x && prev.y === view.y ? prev : view));
+  const focused = () => zooms.current[focus] ?? zooms.current.find(Boolean) ?? null;
+  const labelsOn = useRef(true);
 
-
-  // Zoom, labels and box-focus are replayed on both panes so they stay in sync; arrows/stars/reject
-  // route through Review's `verbs.step`/`verbs.mark`, which already know this is the compare view.
+  // One zoom for all: an action on the focused pane reaches the others through the link. Labels and the box focus replay on every pane.
+  const every = (fn: (z: ZoomImageHandle) => void) => zooms.current.forEach((z) => z && fn(z));
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // A field, a select or a focused button keeps its own keys (Space presses the button).
       if (zoomKeyIgnored(e.target, e.key)) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       const k = e.key.toLowerCase();
-      if (k === 'z' || k === ' ') { e.preventDefault(); leftZoom.current?.toggleZoom(); rightZoom.current?.toggleZoom(); }
-      else if (k === '+' || k === '=') { e.preventDefault(); leftZoom.current?.zoomIn(); rightZoom.current?.zoomIn(); }
-      else if (k === '-' || k === '_') { e.preventDefault(); leftZoom.current?.zoomOut(); rightZoom.current?.zoomOut(); }
-      else if (k === 'l') { e.preventDefault(); leftZoom.current?.toggleLabels(); rightZoom.current?.toggleLabels(); }
+      if (k === 'z' || k === ' ') { e.preventDefault(); focused()?.toggleZoom(); }
+      else if (k === '+' || k === '=') { e.preventDefault(); focused()?.zoomIn(); }
+      else if (k === '-' || k === '_') { e.preventDefault(); focused()?.zoomOut(); }
+      else if (k === 'l') { e.preventDefault(); every((z) => z.toggleLabels()); }
       else if (k === 'o') { e.preventDefault(); onToggleBoxes(); }
-      else if (k === 'f') { e.preventDefault(); leftZoom.current?.cycleBoxFocus(); rightZoom.current?.cycleBoxFocus(); }
+      else if (k === 'f') { e.preventDefault(); every((z) => z.cycleBoxFocus()); }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onToggleBoxes]);
+  });
+  void labelsOn;
 
-  if (!left) return null;
   return (
     <div className="compare">
-      <div className="compare-view">
-        <Pane frame={left} run={run} rv={rv} showBoxes={showBoxes} onToggleBoxes={onToggleBoxes} active={activePane === 'left'} onActivate={() => onSetActivePane('left')} zoomRef={leftZoom} />
-        <Pane frame={right} run={run} rv={rv} showBoxes={showBoxes} onToggleBoxes={onToggleBoxes} active={activePane === 'right'} onActivate={() => onSetActivePane('right')} zoomRef={rightZoom} />
+      <div className={`compare-view panes-${Math.max(1, panes.length)}`}>
+        {panes.map((frame, i) => (
+          <Pane key={i} frame={frame} run={run} rv={rv} showBoxes={showBoxes} onToggleBoxes={onToggleBoxes} active={focus === i} onActivate={() => onFocus(i)}
+            zoomRef={(handle) => { zooms.current[i] = handle; }} linked={linked} onView={onView} />
+        ))}
+      </div>
+      <div className="zoom-tools compare-tools" role="group" aria-label="Compare zoom">
+        <div className="zoom-presets">
+          <button type="button" title="Fit to view (Space / Z)" onClick={() => focused()?.fit()}>Fit</button>
+          <button type="button" title="100% on every photo" onClick={() => focused()?.oneToOne()}>1:1</button>
+        </div>
+        <div className="zoom-divider" />
+        <div className="zoom-stepper">
+          <button type="button" title="Zoom out (−)" aria-label="Zoom out" onClick={() => focused()?.zoomOut()}>−</button>
+          <button type="button" title="Zoom in (+)" aria-label="Zoom in" onClick={() => focused()?.zoomIn()}>+</button>
+        </div>
+        <div className="zoom-divider" />
+        <span className="compare-linked" title="Zoom and pan move every photo together">Linked</span>
+        <div className="zoom-presets" role="group" aria-label="Photos to compare">
+          {PANE_COUNTS.map((n) => (
+            <button key={n} type="button" className={count === n ? 'active' : ''} aria-pressed={count === n} title={n === 1 ? 'One photo' : `${n} photos side by side`} onClick={() => onCount(n)}>{n}</button>
+          ))}
+        </div>
       </div>
       <button className="ghost small compare-close" onClick={onClose}>Close <kbd>Esc</kbd></button>
     </div>

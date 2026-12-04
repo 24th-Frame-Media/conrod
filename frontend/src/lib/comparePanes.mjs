@@ -1,0 +1,38 @@
+/* Compare shows 1, 2 or 4 photos. Two is the default and keeps its old rules: the left pane is the selected frame, the
+   right pane is the one the arrow keys move. Four adds the next frames of the burst. Pure, so node --test can pin it. */
+
+export const PANE_COUNTS = [1, 2, 4];
+export const DEFAULT_PANES = 2;
+export const parsePanes = (raw) => (PANE_COUNTS.includes(Number(raw)) ? Number(raw) : DEFAULT_PANES);
+
+/**
+ * The frame id for each pane, left to right. Pane 0 is the selected frame, pane 1 the right frame. A four-up fills the
+ * other two from the burst in shooting order, skipping frames already shown. A pane with nothing to show is null in a
+ * two-up (it says so), and left out of a four-up.
+ */
+export function paneIds({ stackIds = [], leftId, rightId = null, count = DEFAULT_PANES }) {
+  if (leftId == null) return [];
+  if (count <= 1) return [leftId];
+  const shown = [leftId, rightId];
+  if (count >= 4) {
+    const taken = new Set([leftId, rightId]);
+    const at = stackIds.indexOf(rightId ?? leftId);
+    const order = at < 0 ? stackIds : [...stackIds.slice(at + 1), ...stackIds.slice(0, at)];
+    for (const id of order) {
+      if (shown.length >= 4) break;
+      if (!taken.has(id)) { shown.push(id); taken.add(id); }
+    }
+    while (shown.length > 2 && shown[shown.length - 1] == null) shown.pop();
+  }
+  return shown;
+}
+
+/** The focused pane, kept inside the panes that exist. */
+export const clampFocus = (focus, panes) => Math.min(Math.max(0, focus), Math.max(0, panes - 1));
+
+/** The words for the pane foot's state. */
+export function paneState(frame, excluded) {
+  if (!frame) return '';
+  if (frame.picked) return 'Keeper';
+  return excluded ? 'Rejected' : 'Undecided';
+}

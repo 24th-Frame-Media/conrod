@@ -503,14 +503,24 @@
 
 /* ── compare view (1.3) ── */
 .compare-view { display: flex; flex: 1; min-width: 0; min-height: 0; }
-.compare-pane { position: relative; flex: 1 1 50%; min-width: 0; display: flex; flex-direction: column; border-right: 1px solid var(--line-soft); }
+.compare-pane { position: relative; flex: 1 1 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--line-soft); }
 .compare-pane:last-child { border-right: none; }
+.compare-view.panes-3, .compare-view.panes-4 { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
+.compare-view.panes-3 .compare-pane, .compare-view.panes-4 .compare-pane { border-bottom: 1px solid var(--line-soft); }
+/* The focused pane has the frame: off-white, or keeper blue when its photo is a keeper. */
 .compare-pane.active { outline: 2px solid var(--accent); outline-offset: -2px; }
+.compare-pane.active.keeper { outline-color: var(--keeper); }
+.compare-tools { top: 12px; }
+.compare-linked { padding: 0 var(--space-2); font-size: var(--fs-xs); color: var(--overlay-text-dim); }
+.pane-state { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-xs); color: var(--overlay-text-dim); }
+.pane-state.keeper { color: var(--overlay-keeper); }
+.pane-state.rejected { color: var(--overlay-bad); }
 .compare-pane .frame-stage-big { flex: 1 1 auto; min-height: 0; }
 .compare-pane .empty { display: flex; align-items: center; justify-content: center; height: 100%; }
-.compare-pane-foot { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2) var(--space-3); background: #08080a; }
+.compare-pane-foot { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-1) var(--space-3); background: #0b0b0c; }
 .compare-pane-foot .mono { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.compare-close { position: absolute; top: 10px; right: 10px; z-index: 3; }
+.compare-close { position: absolute; top: 12px; right: 12px; z-index: 9; height: 32px; background: var(--overlay-surface); border-color: var(--overlay-line); color: var(--overlay-text); }
+.compare-close kbd { margin-left: var(--space-1); font-size: 10px; padding: 0 4px; }
 
 /* ── detections table in sidebar ── */
 .detections-panel {

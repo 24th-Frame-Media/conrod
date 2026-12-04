@@ -6,6 +6,7 @@ import { LABELS, STAR_STEPS, countOptions, labelCounts as labelCountsOf, showOpt
 import { Inspector } from '../components/Inspector';
 import { InInspector } from '../components/ShellSlots';
 import { Filmstrip } from '../components/Filmstrip';
+import { DEFAULT_PANES, clampFocus, paneIds, parsePanes } from '../lib/comparePanes.mjs';
 import type { CategoryFilter } from '../components/DetectionsTable';
 import { PhotoGrid } from '../components/PhotoGrid';
 import { StackGrid, type StackView } from '../components/StackGrid';
@@ -300,7 +301,10 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
     if (held?.closest?.('.sidebar, .inspector')) held.blur();
   }, [view]); // eslint-disable-line react-hooks/exhaustive-deps -- the shell only needs the new view
   const [idsOpen, setIdsOpen] = useState(false);
-  const [comparePane, setComparePane] = useState<'left' | 'right'>('left');
+  /** The focused pane is remembered by its frame, so a decision that reshuffles the panes keeps the focus on the same photo. */
+  const [comparePaneId, setComparePaneId] = useState<number | null>(null);
+  const [comparePanes, setComparePanes] = useState(() => { try { return parsePanes(localStorage.getItem('conrod.comparePanes')); } catch { return DEFAULT_PANES; } });
+  const pickPanes = (n: number) => { setComparePanes(n); try { localStorage.setItem('conrod.comparePanes', String(n)); } catch { /* not persisted */ } };
   const [compareRightId, setCompareRightId] = useState<number | null>(null);
   const compareRight = useMemo(() => {
     if (!frame) return null;
@@ -313,8 +317,17 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
     const index = stack.frames.findIndex((f) => f.id === frame.id);
     return stack.frames[index + 1] ?? stack.frames[index - 1] ?? null;
   }, [frame, compareRightId, frames, stackOf]);
-  useEffect(() => { setCompareRightId(null); setComparePane('left'); }, [frame?.id]);
-  const activeCompareFrame = comparePane === 'left' ? frame : compareRight;
+  useEffect(() => { setCompareRightId(null); setComparePaneId(null); }, [frame?.id]);
+  // Pane 0 is the selected frame and pane 1 the right frame; a four-up adds the next frames of the burst.
+  const paneFrames = useMemo(() => {
+    const byId = new Map(frames.map((f) => [f.id, f]));
+    const ids = paneIds({ stackIds: (frame ? stackOf.get(frame.id)?.frames : undefined)?.map((f) => f.id) ?? [], leftId: frame?.id, rightId: compareRight?.id ?? null, count: comparePanes });
+    return ids.map((id) => (id == null ? null : byId.get(id) ?? null));
+  }, [frame, compareRight, comparePanes, frames, stackOf]);
+  const focusPane = clampFocus(Math.max(0, paneFrames.findIndex((f) => f != null && f.id === comparePaneId)), paneFrames.length);
+  const activeCompareFrame = paneFrames[focusPane] ?? frame;
+  /** Compare moves its right frame with the arrow keys only when there is a pair to compare. */
+  const compareTwo = view === 'compare' && comparePanes > 1;
   // The inspector follows the frame being worked on: the selected frame, or the focused pane in compare.
   const inspFrame = view === 'compare' ? activeCompareFrame ?? frame : frame;
   const [detSelected, setDetSelected] = useState<number | null>(null);
@@ -338,18 +351,18 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
   const undecided = (f: Frame) => decisionOf(f, facts.get(f.id)) === 'undecided';
   const stackUndecided = (s: Stack<Frame>) => !s.frames.some((f) => f.picked) && s.frames.some(undecided);
   const jumpStack = (delta: number) => {
-    const base = view === 'compare' ? compareRight ?? frame : frame;
+    const base = compareTwo ? compareRight ?? frame : frame;
     const next = stepStack(navStacks, base?.id ?? null, delta);
-    if (view === 'compare') { if (next != null) setCompareRightId(next); } else goTo(next);
+    if (compareTwo) { if (next != null) setCompareRightId(next); } else goTo(next);
   };
   const jumpUndecided = () => {
-    const base = view === 'compare' ? compareRight ?? frame : frame;
+    const base = compareTwo ? compareRight ?? frame : frame;
     if (!stacked && view === 'grid') { goTo(nextUndecided(frames, base?.id ?? null, undecided)); return; }
     const leads = navStacks.map((s) => s.lead);
     const current = base ? stackOf.get(base.id)?.lead.id ?? null : null;
     const byLead = new Map(navStacks.map((s) => [s.lead.id, s]));
     const next = nextUndecided(leads, current, (f) => stackUndecided(byLead.get(f.id)!));
-    if (view === 'compare') { if (next != null) setCompareRightId(next); } else goTo(next);
+    if (compareTwo) { if (next != null) setCompareRightId(next); } else goTo(next);
   };
   /** After P or X: X moves to the next undecided frame of the burst (then the next burst), P to the next burst. */
   const advanceFrom = (id: number, values: MarkValues): number | null => {
@@ -398,7 +411,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
     view,
     setView,
     stepFrame: (delta, repeat = false) => {
-      if (view === 'compare') { const next = stepWithinStack(navStacks, (compareRight ?? frame)?.id ?? null, delta); if (next != null) setCompareRightId(next); return; }
+      if (compareTwo) { const next = stepWithinStack(navStacks, (compareRight ?? frame)?.id ?? null, delta); if (next != null) setCompareRightId(next); return; }
       if (view === 'grid' && !stacked) { goTo(stepFlat(frames, selected, delta)); return; }
       const list = view === 'grid' ? shown : navStacks;
       const byFrame = view === 'grid' ? shownOf : stackOf;
@@ -444,7 +457,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
       goTo(id, true);
     },
     stepBurst: (delta) => {
-      if (view === 'compare') { const next = stepStack(navStacks, (compareRight ?? frame)?.id ?? null, delta); if (next != null) setCompareRightId(next); return; }
+      if (compareTwo) { const next = stepStack(navStacks, (compareRight ?? frame)?.id ?? null, delta); if (next != null) setCompareRightId(next); return; }
       if (view === 'grid' && !stacked) { goTo(stepRow(frames, selected, delta, cols)); return; }
       goTo(stepStack(view === 'grid' ? shown : navStacks, selected, delta));
     },
@@ -463,7 +476,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
     mark: (values) => {
       const target = view === 'compare' ? activeCompareFrame : frame;
       if (!target) return;
-      const next = autoAdvance && view !== 'compare' && (values.picked === true || values.rejected === true) ? advanceFrom(target.id, values) : null;
+      const next = autoAdvance && !compareTwo && (values.picked === true || values.rejected === true) ? advanceFrom(target.id, values) : null;
       void rv.mark(values, target.id);
       goTo(next);
     },
@@ -1131,7 +1144,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
           moments={{ vocabulary: policy.moments.vocabulary, threshold: thresholdOf(albumSetting(currentJob, 'moments_threshold', settings)), rankOn: isOn(policy, 'moments_rank'), detectOn: isOn(policy, 'moments_detect') }}
           onMark={(values) => { if (inspFrame) void rv.mark(values, inspFrame.id); }}
           onStackAction={(mode) => stackAction(mode)}
-          onSelectFrame={(id) => { if (view === 'compare') setCompareRightId(id); else rv.setSelected(id); }}
+          onSelectFrame={(id) => { if (compareTwo) setCompareRightId(id); else rv.setSelected(id); }}
           onEdit={onEdit} />
       </InInspector>
       {view !== 'grid' && frame && (
@@ -1141,14 +1154,14 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
               <Viewer rv={rv} run={run} showBoxes={showBoxes} onToggleBoxes={onToggleBoxes} detection={detection}
                 onStep={(d) => verbs.current.stepFrame(d)} position={viewerPosition} />
             ) : (
-              <Compare rv={rv} run={run} showBoxes={showBoxes} onToggleBoxes={onToggleBoxes} right={compareRight}
-                activePane={comparePane} onSetActivePane={setComparePane} onClose={() => setView('grid')} />
+              <Compare rv={rv} run={run} showBoxes={showBoxes} onToggleBoxes={onToggleBoxes} panes={paneFrames}
+                focus={focusPane} onFocus={(i) => setComparePaneId(paneFrames[i]?.id ?? null)} count={comparePanes} onCount={pickPanes} onClose={() => setView('grid')} />
             )}
           </div>
-          <Filmstrip stacks={navStacks} index={Math.max(0, navStacks.indexOf(view === 'compare' ? compareStack ?? viewerStack! : viewerStack!))}
-            selectedId={view === 'compare' ? (compareRight ?? frame)?.id ?? null : frame.id} keeperIds={keepers}
+          <Filmstrip stacks={navStacks} index={Math.max(0, navStacks.indexOf(compareTwo ? compareStack ?? viewerStack! : viewerStack!))}
+            selectedId={compareTwo ? (compareRight ?? frame)?.id ?? null : frame.id} keeperIds={keepers}
             culled={(f) => frameExcluded(f, facts.get(f.id)?.dets ?? [])}
-            onSelect={(id) => { if (view === 'compare') setCompareRightId(id); else rv.setSelected(id); }} />
+            onSelect={(id) => { if (compareTwo) setCompareRightId(id); else rv.setSelected(id); }} />
         </div>
       )}
     </div>

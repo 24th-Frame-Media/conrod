@@ -63,14 +63,22 @@ type ZoomProps = {
    * stage). When set, the owner handles the click-to-zoom toggle itself instead of the default one.
    */
   onSurfaceClick?: (clientX: number, clientY: number, target: HTMLElement | null) => void;
+  /** Compare: one shared zoom bar replaces each pane's own, and the panes follow one another's zoom and pan. */
+  hideTools?: boolean;
+  linked?: { scale: number; x: number; y: number } | null;
+  onViewChange?: (view: { scale: number; x: number; y: number }) => void;
 };
 
 /** Lightroom-inspired zoom & pan: single-click toggle, true 1:1 resolution, bounded panning, presets. */
 export const ZoomPanImage = forwardRef<ZoomPanRef, ZoomProps>(function ZoomPanImage(
-  { src, alt, children, className = '', zoomed, onZoomChange, focusBox, onAspect, onSurfaceClick },
+  { src, alt, children, className = '', zoomed, onZoomChange, focusBox, onAspect, onSurfaceClick, hideTools, linked, onViewChange },
   ref,
 ) {
   const [view, setView] = useState({ scale: 1, x: 0, y: 0 });
+  useEffect(() => {
+    if (linked && (linked.scale !== view.scale || linked.x !== view.x || linked.y !== view.y)) setView(linked);
+  }, [linked]); // eslint-disable-line react-hooks/exhaustive-deps -- only a change from the other panes moves this one
+  useEffect(() => { onViewChange?.(view); }, [view]); // eslint-disable-line react-hooks/exhaustive-deps -- report every change; the owner drops repeats
   const [isDragging, setIsDragging] = useState(false);
   const [isWheeling, setIsWheeling] = useState(false);
   const [naturalSize, setNaturalSize] = useState<{ width: number; height: number } | null>(null);
@@ -306,7 +314,7 @@ export const ZoomPanImage = forwardRef<ZoomPanRef, ZoomProps>(function ZoomPanIm
         {children}
       </div>
 
-      <div className="zoom-tools" role="group" aria-label="Image zoom controls">
+      {!hideTools && <div className="zoom-tools" role="group" aria-label="Image zoom controls">
         <div className="zoom-presets">
           <button
             type="button"
@@ -387,7 +395,7 @@ export const ZoomPanImage = forwardRef<ZoomPanRef, ZoomProps>(function ZoomPanIm
             +
           </button>
         </div>
-      </div>
+      </div>}
     </div>
   );
 });

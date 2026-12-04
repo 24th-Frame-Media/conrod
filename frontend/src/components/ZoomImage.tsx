@@ -11,6 +11,8 @@ export type ZoomImageHandle = {
   zoomIn: () => void;
   zoomOut: () => void;
   toggleLabels: () => void;
+  fit: () => void;
+  oneToOne: () => void;
   /** Zoom to the detected subject box; repeat calls cycle vehicle -> plate -> face -> fit. */
   cycleBoxFocus: () => void;
 };
@@ -27,11 +29,15 @@ type Props = {
   onSelectDet?: (id: number | null) => void;
   onHoverDet?: (id: number | null) => void;
   categoryFilter?: CategoryFilter;
+  /** Compare: hide this stage's own zoom bar and outline pills, and follow the other panes' zoom. */
+  compact?: boolean;
+  linked?: { scale: number; x: number; y: number } | null;
+  onViewChange?: (view: { scale: number; x: number; y: number }) => void;
 };
 
 /** One zoomable/pannable photo stage with the detection-box overlay; shared by Viewer and Compare. */
 export const ZoomImage = forwardRef<ZoomImageHandle, Props>(function ZoomImage(
-  { frame, dets, src, alt, showBoxes, onToggleBoxes, selectedDetId = null, hoveredDetId = null, onSelectDet, onHoverDet, categoryFilter = 'all' },
+  { frame, dets, src, alt, showBoxes, onToggleBoxes, selectedDetId = null, hoveredDetId = null, onSelectDet, onHoverDet, categoryFilter = 'all', compact = false, linked, onViewChange },
   ref,
 ) {
   const zoomRef = useRef<ZoomPanRef>(null);
@@ -70,6 +76,8 @@ export const ZoomImage = forwardRef<ZoomImageHandle, Props>(function ZoomImage(
     zoomIn: () => zoomRef.current?.zoomIn(),
     zoomOut: () => zoomRef.current?.zoomOut(),
     toggleLabels: () => setShowLabels((v) => !v),
+    fit: () => { setFocusIndex(null); zoomRef.current?.reset(); },
+    oneToOne: () => { setFocusIndex(null); zoomRef.current?.zoom1to1(); },
     cycleBoxFocus: () => {
       if (!focusBoxes.length) return;
       const next = focusIndex == null ? 0 : focusIndex + 1 >= focusBoxes.length ? null : focusIndex + 1;
@@ -94,7 +102,7 @@ export const ZoomImage = forwardRef<ZoomImageHandle, Props>(function ZoomImage(
 
   return (
     <div className="stage-inner" style={{ '--ar': ratio } as CSSProperties}>
-      <ZoomPanImage ref={zoomRef} src={src} alt={alt} onAspect={onAspect} onSurfaceClick={surfaceClick}>
+      <ZoomPanImage ref={zoomRef} src={src} alt={alt} onAspect={onAspect} onSurfaceClick={surfaceClick} hideTools={compact} linked={linked} onViewChange={onViewChange}>
         {showBoxes && (
           <div className="overlay">
             {af && (
@@ -140,7 +148,7 @@ export const ZoomImage = forwardRef<ZoomImageHandle, Props>(function ZoomImage(
         )}
       </ZoomPanImage>
 
-      <div className="viewer-stage-controls">
+      {!compact && <div className="viewer-stage-controls">
         <button type="button" className={`stage-pill-btn${showBoxes ? ' on' : ''}`} onClick={onToggleBoxes} title="Toggle detection boxes (O)">
           Outlines <kbd>O</kbd>
         </button>
@@ -149,7 +157,7 @@ export const ZoomImage = forwardRef<ZoomImageHandle, Props>(function ZoomImage(
             Labels <kbd>L</kbd>
           </button>
         )}
-      </div>
+      </div>}
     </div>
   );
 });
