@@ -131,7 +131,7 @@ test('workflow stage order normalises and reorders cleanly', () => {
 
 test('the section list: every old tab id opens a section, and every settings group has exactly one home', async () => {
   const { NAV, resolveNav, navOfSection, dirtyNav } = await import('../src/lib/settings.mjs');
-  assert.deepEqual(NAV.map((n) => n.label), ['Culling', 'New imports', 'Photo reading', 'Files and metadata', 'Lightroom', 'Maintenance', 'About Conrod', 'Advanced']);
+  assert.deepEqual(NAV.map((n) => n.label), ['Culling', 'New imports', 'AI models', 'Files and metadata', 'Lightroom', 'Maintenance', 'About Conrod', 'Advanced']);
   assert.equal(new Set(NAV.map((n) => n.id)).size, NAV.length);
   for (const tab of TABS) assert.ok(NAV.includes(resolveNav(tab.id)), `${tab.id} has no section`);
   assert.equal(resolveNav('identification').id, 'photo-reading');

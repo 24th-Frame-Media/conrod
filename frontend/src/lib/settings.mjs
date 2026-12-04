@@ -24,7 +24,7 @@ export function visibleTabs() {
 export const NAV = [
   { id: 'culling', label: 'Culling', hint: 'What counts as a keeper', aliases: ['culling'] },
   { id: 'new-imports', label: 'New imports', hint: 'What a new album starts with', aliases: [] },
-  { id: 'photo-reading', label: 'Photo reading', hint: 'Plates, race numbers, names and what the photo shows', aliases: ['car-names', 'identification'] },
+  { id: 'photo-reading', label: 'AI models', hint: 'What reads your photos, and what it reads', aliases: ['car-names', 'photo-reading', 'identification'] },
   { id: 'files', label: 'Files and metadata', hint: 'What is written next to your files', aliases: ['metadata'] },
   { id: 'lightroom', label: 'Lightroom', hint: 'Stars, picks and labels in your files', aliases: ['lightroom'] },
   { id: 'maintenance', label: 'Maintenance', hint: 'Downloads, saved previews and library data', aliases: ['system'] },
