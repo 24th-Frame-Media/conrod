@@ -2,18 +2,27 @@
 //! it goes, and the tags that say which body took it and when.
 //!
 //! Replaces exiftool's preview extraction and tag read (`conrod/exif.py`).
-//! Only the preview's byte range is read, not the whole RAW: on a slow card
-//! that is a few MB a frame instead of thirty. Serial and capture time come
-//! from rawler, which decodes the Canon makernotes; verified against exiftool.
+//! Only the byte ranges that matter are read, never the whole RAW: the header
+//! (a CR3's `moov` box, a CR2's IFDs), the preview, and for a CR3 the few KB of
+//! Canon timed metadata. On a slow card or a hard drive that is a few MB a
+//! frame instead of thirty. Serial, capture time and the lens come from rawler,
+//! which decodes the Canon makernotes (verified against exiftool); it is handed
+//! a stand-in built from those ranges, not the file.
 
 use crate::af::{self, AfArea};
 use crate::canon_af::{self, CanonAf};
+use crate::drive;
 use crate::tiff::{self, Tiff};
 use conrod_core::bursts::{self, Tags};
+use rawler::rawsource::RawSource;
 use serde_json::Value;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ffi::OsString;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::SystemTime;
 
 pub struct Frame {
     pub path: PathBuf,
@@ -136,7 +145,8 @@ pub fn af_header(path: &Path) -> Result<AfHeader> {
         .and_then(|e| e.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    let mut file = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let _turn = drive::turn(path);
+    let mut file = open(path)?;
     let (header, af) = match ext.as_str() {
         "cr3" => {
             let moov = cr3_moov(&mut file)?;
@@ -164,24 +174,174 @@ fn orientation_of(header: &[u8]) -> u16 {
 
 pub type Result<T> = std::result::Result<T, String>;
 
+fn open(path: &Path) -> Result<File> {
+    File::open(path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// The file types the cull reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Cr3,
+    Cr2,
+    Jpeg,
+}
+
+impl Kind {
+    fn of(path: &Path) -> Result<Kind> {
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        match ext.as_str() {
+            "cr3" => Ok(Kind::Cr3),
+            "cr2" => Ok(Kind::Cr2),
+            "jpg" | "jpeg" => Ok(Kind::Jpeg),
+            other => Err(format!("{}: .{other} is not read yet", path.display())),
+        }
+    }
+}
+
+/// The parts of a file its metadata lives in, read once.
+struct Head {
+    kind: Kind,
+    /// The TIFF the header walk reads: the first 64 KB of a CR2, a CR3's CMT1
+    /// box, a JPEG's EXIF segment.
+    tiff: Vec<u8>,
+    /// A CR3's moov box: its tracks and its AF record. Empty for the others.
+    moov: Vec<u8>,
+    /// What rawler decodes in place of the file, built from the ranges above;
+    /// `None` when only the whole file will do.
+    rawler: Option<Vec<u8>>,
+}
+
+impl Head {
+    fn jpeg(bytes: &[u8]) -> Head {
+        Head {
+            kind: Kind::Jpeg,
+            tiff: jpeg_exif(bytes).map(<[u8]>::to_vec).unwrap_or_default(),
+            moov: Vec::new(),
+            rawler: None,
+        }
+    }
+
+    fn size(&self) -> usize {
+        self.tiff.len() + self.moov.len() + self.rawler.as_ref().map_or(0, Vec::len)
+    }
+
+    fn af(&self) -> Option<CanonAf> {
+        match self.kind {
+            Kind::Cr3 => cr3_af(&self.moov),
+            Kind::Cr2 => cr2_af(&self.tiff),
+            Kind::Jpeg => None,
+        }
+    }
+
+    fn rating(&self) -> Option<i64> {
+        rating_of(&self.tiff)
+    }
+
+    /// The exposure settings, with rawler's reading laid over the header
+    /// walk's for a RAW; `tags`, when offered, gets rawler's identity tags.
+    fn exposure(&self, path: &Path, tags: Option<&mut Tags>) -> Exposure {
+        let mut exposure = exposure_from_tiff(&self.tiff);
+        if self.kind != Kind::Jpeg {
+            exposure.overlay(rawler_metadata(path, self.rawler.as_deref(), tags));
+        }
+        exposure
+    }
+}
+
+/// A file's size and modification time: what tells a kept header from a stale
+/// one.
+type Stamp = (u64, Option<SystemTime>);
+
+fn stamp(file: &File) -> Result<Stamp> {
+    let meta = file.metadata().map_err(|e| e.to_string())?;
+    Ok((meta.len(), meta.modified().ok()))
+}
+
+/// The header of every file the seed pass read on a slow drive, for the cull's
+/// [`read`] of the same file a moment later: a few hundred KB a frame that the
+/// drive does not have to find again. Each is taken (and dropped) when read.
+struct Kept {
+    bytes: usize,
+    heads: BTreeMap<PathBuf, (Stamp, Head)>,
+}
+
+/// The most the kept headers hold; past it the rest are read again.
+const KEEP_BUDGET: usize = 256 * 1024 * 1024;
+
+static KEPT: Mutex<Kept> = Mutex::new(Kept {
+    bytes: 0,
+    heads: BTreeMap::new(),
+});
+
+fn kept() -> MutexGuard<'static, Kept> {
+    KEPT.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn keep(path: &Path, stamp: Stamp, head: Head) {
+    let mut kept = kept();
+    let size = head.size();
+    if kept.bytes + size > KEEP_BUDGET {
+        return;
+    }
+    kept.bytes += size;
+    if let Some((_, old)) = kept.heads.insert(path.to_path_buf(), (stamp, head)) {
+        kept.bytes -= old.size();
+    }
+}
+
+fn take_kept(path: &Path, stamp: Stamp) -> Option<Head> {
+    let mut kept = kept();
+    let (was, head) = kept.heads.remove(path)?;
+    kept.bytes -= head.size();
+    (was == stamp).then_some(head)
+}
+
+/// Drop every kept header under `folder`: its gentle scan is over.
+pub(crate) fn forget_kept(folder: &Path) {
+    let mut kept = kept();
+    kept.heads.retain(|path, _| !path.starts_with(folder));
+    kept.bytes = kept.heads.values().map(|(_, head)| head.size()).sum();
+}
+
 pub fn read(path: &Path) -> Result<Frame> {
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    let mut file = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let (preview, header, af) = match ext.as_str() {
-        "cr3" => cr3(&mut file)?,
-        "cr2" => cr2(&mut file)?,
-        "jpg" | "jpeg" => {
+    let kind = Kind::of(path)?;
+    let turn = drive::turn(path);
+    let mut file = open(path)?;
+    let (preview, head) = match kind {
+        Kind::Jpeg => {
             let mut all = Vec::new();
             file.read_to_end(&mut all).map_err(|e| e.to_string())?;
-            let exif = jpeg_exif(&all).map(<[u8]>::to_vec).unwrap_or_default();
-            (all, exif, None)
+            let head = Head::jpeg(&all);
+            (all, head)
         }
-        other => return Err(format!("{}: .{other} is not read yet", path.display())),
+        Kind::Cr2 => {
+            let stamp = stamp(&file)?;
+            let head = match turn.as_ref().and_then(|_| take_kept(path, stamp)) {
+                Some(head) => head,
+                None => cr2_head(&mut file, stamp.0)?,
+            };
+            (cr2_preview(&mut file, &head.tiff)?, head)
+        }
+        Kind::Cr3 => {
+            let stamp = stamp(&file)?;
+            match turn.as_ref().and_then(|_| take_kept(path, stamp)) {
+                Some(head) => (cr3_preview(&mut file, &head.moov, stamp.0)?, head),
+                None => {
+                    // The preview sits near the start and the timed metadata
+                    // at the end: read them in that order.
+                    let lead = cr3_lead(&mut file, stamp.0)?;
+                    let preview = cr3_preview(&mut file, &lead.moov, stamp.0)?;
+                    (preview, cr3_head(&mut file, lead))
+                }
+            }
+        }
     };
+    // Everything below works from memory: the next file can be read meanwhile.
+    drop(turn);
     if !preview.starts_with(&[0xFF, 0xD8]) {
         return Err(format!("{}: no JPEG preview found", path.display()));
     }
@@ -192,7 +352,7 @@ pub fn read(path: &Path) -> Result<Frame> {
         Value::String(path.display().to_string()),
     );
     let mut orientation = 1;
-    if let Some(t) = Tiff::new(&header) {
+    if let Some(t) = Tiff::new(&head.tiff) {
         let ifd0 = t.first_ifd().map(|o| t.ifd(o)).unwrap_or_default();
         if let Some(model) = ifd0.get(&tiff::MODEL).and_then(tiff::Value::text) {
             tags.insert("Model".into(), Value::String(model.to_string()));
@@ -224,17 +384,14 @@ pub fn read(path: &Path) -> Result<Frame> {
             }
         }
     }
-    let mut exposure = exposure_from_tiff(&header);
-    if ext == "cr3" || ext == "cr2" {
-        exposure.overlay(rawler_metadata(path, Some(&mut tags)));
-    }
+    let exposure = head.exposure(path, Some(&mut tags));
     Ok(Frame {
         path: path.to_path_buf(),
         preview,
         orientation,
         tags,
         exposure,
-        af,
+        af: head.af(),
     })
 }
 
@@ -242,25 +399,66 @@ pub fn read(path: &Path) -> Result<Frame> {
 /// preview walk touches: no decode and no image data, so it is cheap enough to
 /// call across a whole scan (or a backfill of an old album).
 pub fn exposure_meta(path: &Path) -> Result<Exposure> {
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    let mut file = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let header = match ext.as_str() {
-        "cr3" => cr3_header(&mut file)?,
-        "cr2" => header_prefix(&mut file)?,
-        // The TIFF inside the JPEG's APP1 segment is what the EXIF walk wants.
-        "jpg" | "jpeg" => header_prefix(&mut file)
-            .map(|head| jpeg_exif(&head).map(<[u8]>::to_vec).unwrap_or_default())?,
-        other => return Err(format!("{}: .{other} is not read yet", path.display())),
+    let kind = Kind::of(path)?;
+    let head = {
+        let _turn = drive::turn(path);
+        read_head(&mut open(path)?, kind)?
     };
-    let mut exposure = exposure_from_tiff(&header);
-    if ext == "cr3" || ext == "cr2" {
-        exposure.overlay(rawler_metadata(path, None));
+    Ok(head.exposure(path, None))
+}
+
+/// What the seed pass keeps of a file.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Scanned {
+    pub exposure: Exposure,
+    /// The star the file already carries, as [`file_rating`] reads it; `None`
+    /// as well when no rating was asked for.
+    pub rating: Option<i64>,
+    /// The file's size in bytes.
+    pub len: u64,
+}
+
+/// [`exposure_meta`], [`file_rating`] and the file's size from one open and
+/// one read of its header. The rating is read only when `sidecars` is given:
+/// the XMP files beside the album's frames, listed once per folder. On a slow
+/// drive the header is kept for the [`read`] that follows, so the cull does
+/// not have to read it again.
+pub fn scan_header(path: &Path, sidecars: Option<&Sidecars>) -> Result<Scanned> {
+    let kind = Kind::of(path)?;
+    let turn = drive::turn(path);
+    let mut file = open(path)?;
+    let stamp = stamp(&file)?;
+    let head = read_head(&mut file, kind)?;
+    let rating = sidecars.and_then(|s| s.rating(path).unwrap_or_else(|| head.rating()));
+    let gentle = turn.is_some();
+    drop(turn);
+    let exposure = head.exposure(path, None);
+    if gentle && kind != Kind::Jpeg {
+        keep(path, stamp, head);
     }
-    Ok(exposure)
+    Ok(Scanned {
+        exposure,
+        rating,
+        len: stamp.0,
+    })
+}
+
+/// The header of a file of `kind`, as [`exposure_meta`] reads it.
+fn read_head(file: &mut File, kind: Kind) -> Result<Head> {
+    let len = file_len(file)?;
+    match kind {
+        Kind::Cr3 => {
+            let lead = cr3_lead(file, len)?;
+            Ok(cr3_head(file, lead))
+        }
+        Kind::Cr2 => cr2_head(file, len),
+        // The TIFF inside the JPEG's APP1 segment is what the EXIF walk wants.
+        Kind::Jpeg => Ok(Head::jpeg(&read_at(file, 0, len.min(PREFIX) as usize)?)),
+    }
+}
+
+fn file_len(file: &File) -> Result<u64> {
+    Ok(file.metadata().map_err(|e| e.to_string())?.len())
 }
 
 /// The star rating (1 to 5) a file already carries: its sidecar XMP's
@@ -269,12 +467,82 @@ pub fn exposure_meta(path: &Path) -> Result<Exposure> {
 /// (-1) is not a star, so each reads as `None`. A file that cannot be read has
 /// no rating either: this never fails a scan.
 pub fn file_rating(path: &Path) -> Option<i64> {
+    sidecar_rating(path).unwrap_or_else(|| embedded_rating(path))
+}
+
+/// The rating of `path`'s sidecar, by trying to open it: `Some` when there is
+/// one (holding its rating, if it has one), `None` when there is none.
+fn sidecar_rating(path: &Path) -> Option<Option<i64>> {
     for ext in ["xmp", "XMP"] {
         if let Ok(text) = std::fs::read_to_string(path.with_extension(ext)) {
-            return xmp_rating(&text);
+            return Some(xmp_rating(&text));
         }
     }
-    embedded_rating(path)
+    None
+}
+
+/// The XMP sidecars in the folders of a set of files, from one listing of each
+/// folder instead of two opens per file.
+#[derive(Debug, Default)]
+pub struct Sidecars {
+    /// Each folder's `.xmp` names; `None` when the folder could not be listed.
+    folders: HashMap<PathBuf, Option<HashSet<OsString>>>,
+}
+
+impl Sidecars {
+    pub fn list<'a>(paths: impl IntoIterator<Item = &'a Path>) -> Sidecars {
+        let mut folders: HashMap<PathBuf, Option<HashSet<OsString>>> = HashMap::new();
+        for path in paths {
+            let Some(dir) = path.parent() else {
+                continue;
+            };
+            if folders.contains_key(dir) {
+                continue;
+            }
+            let names = std::fs::read_dir(dir).ok().map(|entries| {
+                entries
+                    .filter_map(|entry| Some(entry.ok()?.file_name()))
+                    .filter(|name| {
+                        Path::new(name)
+                            .extension()
+                            .is_some_and(|ext| ext.eq_ignore_ascii_case("xmp"))
+                    })
+                    .collect()
+            });
+            folders.insert(dir.to_path_buf(), names);
+        }
+        Sidecars { folders }
+    }
+
+    /// As [`sidecar_rating`], answered from the listing where it can be.
+    fn rating(&self, path: &Path) -> Option<Option<i64>> {
+        let listed = path
+            .parent()
+            .and_then(|dir| self.folders.get(dir))
+            .and_then(Option::as_ref);
+        let Some(listed) = listed else {
+            return sidecar_rating(path);
+        };
+        for ext in ["xmp", "XMP"] {
+            let sidecar = path.with_extension(ext);
+            if sidecar.file_name().is_some_and(|name| listed.contains(name)) {
+                if let Ok(text) = std::fs::read_to_string(&sidecar) {
+                    return Some(xmp_rating(&text));
+                }
+            }
+        }
+        // A sidecar named in another case is found by the drive itself when it
+        // ignores case, as opening it always did; ask it the same way.
+        let wanted = path.with_extension("xmp");
+        let wanted = wanted.file_name()?.to_string_lossy().to_lowercase();
+        if listed
+            .iter()
+            .any(|name| name.to_string_lossy().to_lowercase() == wanted)
+        {
+            return sidecar_rating(path);
+        }
+        None
+    }
 }
 
 /// `xmp:Rating` from an XMP packet, as an attribute or as an element.
@@ -292,17 +560,22 @@ fn xmp_rating(text: &str) -> Option<i64> {
 
 /// The EXIF `Rating` tag of the file's own header.
 fn embedded_rating(path: &Path) -> Option<i64> {
-    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    let kind = Kind::of(path).ok()?;
+    let _turn = drive::turn(path);
     let mut file = File::open(path).ok()?;
-    let header = match ext.as_str() {
-        "cr3" => cr3_header(&mut file).ok()?,
-        "cr2" => header_prefix(&mut file).ok()?,
-        "jpg" | "jpeg" => header_prefix(&mut file)
+    let header = match kind {
+        Kind::Cr3 => cr3_header(&mut file).ok()?,
+        Kind::Cr2 => header_prefix(&mut file).ok()?,
+        Kind::Jpeg => header_prefix(&mut file)
             .ok()
             .map(|head| jpeg_exif(&head).map(<[u8]>::to_vec).unwrap_or_default())?,
-        _ => return None,
     };
-    let t = Tiff::new(&header)?;
+    rating_of(&header)
+}
+
+/// The EXIF `Rating` of a header TIFF, when it is a star.
+fn rating_of(header: &[u8]) -> Option<i64> {
+    let t = Tiff::new(header)?;
     let ifd0 = t.first_ifd().map(|o| t.ifd(o))?;
     ifd0.get(&tiff::RATING)
         .and_then(tiff::Value::first)
@@ -310,10 +583,14 @@ fn embedded_rating(path: &Path) -> Option<i64> {
         .filter(|r| (1..=5).contains(r))
 }
 
+/// How much of a file's start the header walk reads: a CR2's IFD0 and the
+/// strings it points at, or a JPEG's APP1 segment, sit inside it.
+const PREFIX: u64 = 65_536;
+
 /// The first 64 KB of the file: IFD0 and the strings it points at sit inside.
 fn header_prefix(file: &mut File) -> Result<Vec<u8>> {
-    let len = file.metadata().map_err(|e| e.to_string())?.len();
-    read_at(file, 0, len.min(65_536) as usize)
+    let len = file_len(file)?;
+    read_at(file, 0, len.min(PREFIX) as usize)
 }
 
 /// Shutter, aperture, ISO and the rest from the EXIF IFD of a TIFF header --
@@ -394,20 +671,13 @@ fn exposure_from_tiff(header: &[u8]) -> Exposure {
 }
 
 /// Everything rawler decodes: the identity tags when a `tags` map is offered,
-/// and the exposure settings either way. One decode, whichever the caller needs.
-fn rawler_metadata(path: &Path, tags: Option<&mut Tags>) -> Exposure {
+/// and the exposure settings either way. One decode, whichever the caller
+/// needs, from `bounded` (the stand-in built from the header) when given.
+fn rawler_metadata(path: &Path, bounded: Option<&[u8]>, tags: Option<&mut Tags>) -> Exposure {
     let mut out = Exposure::default();
-    let Ok(source) = rawler::rawsource::RawSource::new(path) else {
+    let Some(exif) = rawler_exif(path, bounded) else {
         return out;
     };
-    let Ok(decoder) = rawler::get_decoder(&source) else {
-        return out;
-    };
-    let Ok(meta) = decoder.raw_metadata(&source, &rawler::decoders::RawDecodeParams::default())
-    else {
-        return out;
-    };
-    let exif = meta.exif;
     let mut identity = Tags::new();
     for (name, value) in [
         ("SerialNumber", exif.serial_number.clone()),
@@ -455,10 +725,39 @@ fn rawler_metadata(path: &Path, tags: Option<&mut Tags>) -> Exposure {
     out
 }
 
-/// `len` bytes at `offset`. The range is checked against the file first, so a
-/// size read out of a damaged header cannot ask for a huge allocation.
+/// rawler's EXIF for the file at `path`: from `bounded` when rawler can read
+/// it there, else from the whole file, as it always was. A body rawler does
+/// not support is not helped by more bytes and is not read again.
+fn rawler_exif(path: &Path, bounded: Option<&[u8]>) -> Option<rawler::exif::Exif> {
+    if let Some(bytes) = bounded {
+        let source = RawSource::new_from_slice(bytes).with_path(path);
+        // A stand-in rawler did not expect must cost a full read, not a scan.
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| rawler_decode(&source))) {
+            Ok(Ok(exif)) => return Some(exif),
+            Ok(Err(true)) => return None,
+            _ => {}
+        }
+    }
+    let _turn = drive::turn(path);
+    let source = RawSource::new(path).ok()?;
+    rawler_decode(&source).ok()
+}
+
+/// One rawler metadata decode; `Err(true)` when rawler does not know the body.
+fn rawler_decode(source: &RawSource) -> std::result::Result<rawler::exif::Exif, bool> {
+    let decoder = rawler::get_decoder(source)
+        .map_err(|e| matches!(e, rawler::RawlerError::Unsupported { .. }))?;
+    decoder
+        .raw_metadata(source, &rawler::decoders::RawDecodeParams::default())
+        .map(|meta| meta.exif)
+        .map_err(|_| false)
+}
+
+/// `len` bytes at `offset`, in one read. The range is checked against the
+/// file first, so a size read out of a damaged header cannot ask for a huge
+/// allocation.
 fn read_at(file: &mut File, offset: u64, len: usize) -> Result<Vec<u8>> {
-    let file_len = file.metadata().map_err(|e| e.to_string())?.len();
+    let file_len = file_len(file)?;
     if !offset
         .checked_add(len as u64)
         .is_some_and(|end| end <= file_len)
@@ -476,8 +775,9 @@ fn read_at(file: &mut File, offset: u64, len: usize) -> Result<Vec<u8>> {
 
 // --- CR2: a TIFF whose first IFD is the full-size JPEG --------------------------
 
-/// A frame's preview JPEG, its header TIFF and its Canon AF record.
-type Parts = (Vec<u8>, Vec<u8>, Option<CanonAf>);
+/// The furthest into a CR2 its metadata is looked for. The IFDs, the EXIF
+/// block and the makernote sit before the first image, well inside this.
+const CR2_META_MAX: u64 = 4 * 1024 * 1024;
 
 /// The Canon makernote's AF record in a CR2's header: the makernote is a blob
 /// in the EXIF IFD whose own IFD uses the file's offsets.
@@ -489,10 +789,92 @@ fn cr2_af(header: &[u8]) -> Option<CanonAf> {
     canon_af::from_makernote(&t, makernote)
 }
 
-fn cr2(file: &mut File) -> Result<Parts> {
-    // IFD0 and the strings it points at sit well inside the first 64 KB.
-    let header = header_prefix(file)?;
-    let t = Tiff::new(&header).ok_or("CR2: not a TIFF")?;
+/// A CR2's header: its first 64 KB for the header walk, and for rawler the
+/// whole run of metadata before the first image, when it all fits there.
+fn cr2_head(file: &mut File, len: u64) -> Result<Head> {
+    let prefix = read_at(file, 0, len.min(PREFIX) as usize)?;
+    let rawler = cr2_meta_end(&prefix, len).and_then(|end| {
+        let mut region = prefix.clone();
+        let have = region.len() as u64;
+        if end > have {
+            region.extend_from_slice(&read_at(file, have, (end - have) as usize).ok()?);
+        }
+        cr2_meta_fits(&region).then_some(region)
+    });
+    Ok(Head {
+        kind: Kind::Cr2,
+        tiff: prefix,
+        moov: Vec::new(),
+        rawler,
+    })
+}
+
+/// Where a CR2's metadata ends at the latest: the full-size JPEG's offset, the
+/// first image data in the file. At least the whole `prefix`.
+fn cr2_meta_end(prefix: &[u8], len: u64) -> Option<u64> {
+    let t = Tiff::new(prefix)?;
+    let ifd0 = t.ifd(t.first_ifd()?);
+    let image = ifd0
+        .get(&tiff::STRIP_OFFSETS)
+        .and_then(tiff::Value::first)?;
+    (16..=CR2_META_MAX.min(len))
+        .contains(&image)
+        .then_some(image.max(prefix.len() as u64))
+}
+
+/// Whether every IFD rawler walks lies inside `region`: the chain from IFD0,
+/// the RAW IFD a CR2's own header points at, the EXIF and GPS IFDs and the
+/// makernote. When one does not, rawler is handed the whole file instead.
+fn cr2_meta_fits(region: &[u8]) -> bool {
+    let Some(t) = Tiff::new(region) else {
+        return false;
+    };
+    let inside = |ifd: usize| t.next_ifd(ifd).is_some();
+    let mut chain = Vec::new();
+    let mut next = t.first_ifd();
+    while let Some(ifd) = next.filter(|&ifd| ifd != 0) {
+        if chain.len() >= 8 || !inside(ifd) {
+            return false;
+        }
+        chain.push(ifd);
+        next = t.next_ifd(ifd);
+    }
+    let Some(&ifd0) = chain.first() else {
+        return false;
+    };
+    // "CR" at byte 8, then the RAW IFD's offset at byte 12.
+    if region.get(8..10) == Some(b"CR".as_slice())
+        && t.long_at(12)
+            .is_some_and(|raw| raw != 0 && !inside(raw as usize))
+    {
+        return false;
+    }
+    let pointer = |ifd: usize, tag: u16| {
+        t.ifd(ifd)
+            .get(&tag)
+            .and_then(tiff::Value::first)
+            .map(|offset| offset as usize)
+    };
+    const GPS_IFD: u16 = 0x8825;
+    if pointer(ifd0, GPS_IFD).is_some_and(|gps| !inside(gps)) {
+        return false;
+    }
+    let Some(exif) = pointer(ifd0, tiff::EXIF_IFD) else {
+        return true;
+    };
+    if !inside(exif) {
+        return false;
+    }
+    if !t.has_entry(exif, tiff::MAKER_NOTE) {
+        return true;
+    }
+    t.entry_span(exif, tiff::MAKER_NOTE)
+        .is_some_and(|(makernote, _)| inside(makernote))
+}
+
+/// The full-size JPEG of a CR2, from where its header says it is.
+fn cr2_preview(file: &mut File, header: &[u8]) -> Result<Vec<u8>> {
+    let t = Tiff::new(header).ok_or("CR2: not a TIFF")?;
     let ifd0 = t.ifd(t.first_ifd().ok_or("CR2: no IFD")?);
     let offset = ifd0
         .get(&tiff::STRIP_OFFSETS)
@@ -503,9 +885,7 @@ fn cr2(file: &mut File) -> Result<Parts> {
         .and_then(tiff::Value::first)
         .ok_or("CR2: no preview size")?;
     let size = usize::try_from(size).map_err(|_| "CR2: preview size out of range")?;
-    let preview = read_at(file, offset, size)?;
-    let af = cr2_af(&header);
-    Ok((preview, header, af))
+    read_at(file, offset, size)
 }
 
 // --- CR3: ISO base media, previews as track samples -----------------------------
@@ -549,9 +929,13 @@ fn child<'a>(buf: &'a [u8], kind: &[u8; 4]) -> Option<&'a [u8]> {
         .map(|(_, b)| b)
 }
 
-/// The first sample of a track: (file offset, size).
-fn first_sample(trak: &[u8]) -> Option<(u64, u64)> {
-    let stbl = child(child(child(trak, b"mdia")?, b"minf")?, b"stbl")?;
+/// A track's sample table.
+fn sample_table(trak: &[u8]) -> Option<&[u8]> {
+    child(child(child(trak, b"mdia")?, b"minf")?, b"stbl")
+}
+
+/// The size of a sample table's first sample.
+fn first_size(stbl: &[u8]) -> Option<u64> {
     let stsz = child(stbl, b"stsz")?;
     let fixed = u32::from_be_bytes(stsz.get(4..8)?.try_into().ok()?);
     let size = if fixed != 0 {
@@ -559,6 +943,13 @@ fn first_sample(trak: &[u8]) -> Option<(u64, u64)> {
     } else {
         u32::from_be_bytes(stsz.get(12..16)?.try_into().ok()?)
     };
+    Some(u64::from(size))
+}
+
+/// The first sample of a track: (file offset, size).
+fn first_sample(trak: &[u8]) -> Option<(u64, u64)> {
+    let stbl = sample_table(trak)?;
+    let size = first_size(stbl)?;
     let offset = if let Some(co64) = child(stbl, b"co64") {
         u64::from_be_bytes(co64.get(8..16)?.try_into().ok()?)
     } else {
@@ -566,24 +957,38 @@ fn first_sample(trak: &[u8]) -> Option<(u64, u64)> {
             child(stbl, b"stco")?.get(8..12)?.try_into().ok()?,
         ))
     };
-    Some((offset, u64::from(size)))
+    Some((offset, size))
 }
 
 /// The most of a moov box that is read; real ones are tens of KB.
 const MAX_MOOV: u64 = 64 * 1024 * 1024;
 
-/// The moov box, read whole: it holds every track's sample table and the EXIF
-/// blocks, and is tens of KB rather than the file's megabytes.
-fn cr3_moov(file: &mut File) -> Result<Vec<u8>> {
-    let len = file.metadata().map_err(|e| e.to_string())?.len();
-    // Walk the top level by headers alone, so nothing but moov is read.
+/// How much of a CR3's start is read in one go: ftyp and moov together are
+/// tens of KB, so one read nearly always holds both.
+const CR3_LEAD: u64 = 256 * 1024;
+
+/// The start of a CR3: its moov box, and the bytes before moov's body (ftyp
+/// and moov's own box header) when the first read held them all.
+struct Cr3Lead {
+    before: Option<Vec<u8>>,
+    moov: Vec<u8>,
+}
+
+/// Read a CR3's start in one go and find moov in it, walking the top level by
+/// box headers alone; a moov larger than the first read is read on its own.
+fn cr3_lead(file: &mut File, len: u64) -> Result<Cr3Lead> {
+    let first = read_at(file, 0, len.min(CR3_LEAD) as usize)?;
     let mut at = 0u64;
     loop {
         let left = len.saturating_sub(at);
         if left < 8 {
             return Err("CR3: no moov box".into());
         }
-        let head = read_at(file, at, left.min(16) as usize)?;
+        let want = left.min(16) as usize;
+        let head = match first.get(at as usize..).and_then(|rest| rest.get(..want)) {
+            Some(head) => head.to_vec(),
+            None => read_at(file, at, want)?,
+        };
         let size32 = u32::from_be_bytes(head[0..4].try_into().unwrap());
         let (header, size) = match size32 {
             0 => (8, left),
@@ -604,10 +1009,25 @@ fn cr3_moov(file: &mut File) -> Result<Vec<u8>> {
             if body > MAX_MOOV {
                 return Err(format!("CR3: moov box is {body} bytes, too large to read"));
             }
-            return read_at(file, at + header, body as usize);
+            let (start, end) = ((at + header) as usize, (at + size) as usize);
+            let moov = match first.get(start..end) {
+                Some(moov) => moov.to_vec(),
+                None => read_at(file, at + header, body as usize)?,
+            };
+            return Ok(Cr3Lead {
+                before: first.get(..start).map(<[u8]>::to_vec),
+                moov,
+            });
         }
         at += size;
     }
+}
+
+/// The moov box, read whole: it holds every track's sample table and the EXIF
+/// blocks, and is tens of KB rather than the file's megabytes.
+fn cr3_moov(file: &mut File) -> Result<Vec<u8>> {
+    let len = file_len(file)?;
+    Ok(cr3_lead(file, len)?.moov)
 }
 
 /// Canon's metadata lives in a uuid box inside moov; CMT1 is IFD0.
@@ -639,15 +1059,73 @@ fn cr3_header(file: &mut File) -> Result<Vec<u8>> {
     Ok(cmt1(&cr3_moov(file)?))
 }
 
-fn cr3(file: &mut File) -> Result<Parts> {
-    let len = file.metadata().map_err(|e| e.to_string())?.len();
-    let moov = cr3_moov(file)?;
-    let header = cmt1(&moov);
-    let af = cr3_af(&moov);
+/// The largest the CTMD sample is believed to be; real ones are a few KB.
+const MAX_CTMD: u64 = 4 * 1024 * 1024;
 
-    // The full-size JPEG is the largest track whose sample is a JPEG.
+/// Canon's timed metadata (CTMD) track, which rawler reads for the lens: where
+/// in `moov` its 64-bit chunk offset sits, and its first sample's (offset,
+/// size) in the file. rawler takes the first track whose sample description
+/// is a CTMD box, and reads only a `co64` offset; so does this.
+fn ctmd_sample(moov: &[u8]) -> Option<(usize, u64, u64)> {
+    let stbl = boxes(moov)
+        .into_iter()
+        .filter(|(kind, _)| kind == b"trak")
+        .filter_map(|(_, trak)| sample_table(trak))
+        .find(|stbl| {
+            child(stbl, b"stsd")
+                .and_then(|stsd| stsd.get(8..))
+                .is_some_and(|entries| boxes(entries).iter().any(|(kind, _)| kind == b"CTMD"))
+        })?;
+    let entry = child(stbl, b"co64")?.get(8..16)?;
+    let offset = u64::from_be_bytes(entry.try_into().ok()?);
+    // `entry` is a slice of `moov`: its distance from the start is its place.
+    let at = entry.as_ptr() as usize - moov.as_ptr() as usize;
+    Some((at, offset, first_size(stbl)?))
+}
+
+/// A CR3's header with the CTMD sample rawler wants, read from the file.
+fn cr3_head(file: &mut File, lead: Cr3Lead) -> Head {
+    let ctmd = ctmd_sample(&lead.moov)
+        .filter(|&(_, _, size)| size <= MAX_CTMD)
+        .and_then(|(at, offset, size)| Some((at, read_at(file, offset, size as usize).ok()?)));
+    let rawler = lead
+        .before
+        .as_deref()
+        .map(|before| cr3_stand_in(before, &lead.moov, ctmd.as_ref()));
+    Head {
+        kind: Kind::Cr3,
+        tiff: cmt1(&lead.moov),
+        moov: lead.moov,
+        rawler,
+    }
+}
+
+/// A CR3 as rawler's metadata decode needs it, in a few hundred KB instead of
+/// the file: the file's own ftyp and moov, then an mdat holding only the CTMD
+/// sample, with the CTMD track's chunk offset moved to point at it. Without the
+/// sample the offset is left as it was, so rawler fails where it would have
+/// failed on the file, and the file is read instead.
+fn cr3_stand_in(before: &[u8], moov: &[u8], ctmd: Option<&(usize, Vec<u8>)>) -> Vec<u8> {
+    let sample = ctmd.map_or(&[][..], |(_, bytes)| bytes.as_slice());
+    let mut out = Vec::with_capacity(before.len() + moov.len() + 8 + sample.len());
+    out.extend_from_slice(before);
+    let moov_at = out.len();
+    out.extend_from_slice(moov);
+    out.extend_from_slice(&((8 + sample.len()) as u32).to_be_bytes());
+    out.extend_from_slice(b"mdat");
+    if let Some((entry, _)) = ctmd {
+        let at = moov_at + entry;
+        let data_at = out.len() as u64;
+        out[at..at + 8].copy_from_slice(&data_at.to_be_bytes());
+    }
+    out.extend_from_slice(sample);
+    out
+}
+
+/// The full-size JPEG of a CR3: the largest track whose sample is a JPEG.
+fn cr3_preview(file: &mut File, moov: &[u8], len: u64) -> Result<Vec<u8>> {
     let mut best: Option<(u64, u64)> = None;
-    for (kind, body) in boxes(&moov) {
+    for (kind, body) in boxes(moov) {
         if &kind != b"trak" {
             continue;
         }
@@ -665,7 +1143,7 @@ fn cr3(file: &mut File) -> Result<Parts> {
     }
     let (offset, size) = best.ok_or("CR3: no JPEG track")?;
     let size = usize::try_from(size).map_err(|_| "CR3: preview size out of range")?;
-    Ok((read_at(file, offset, size)?, header, af))
+    read_at(file, offset, size)
 }
 
 // --- JPEG ---------------------------------------------------------------------
@@ -1068,5 +1546,219 @@ mod damaged_file_tests {
         assert!(read_at(&mut file, 4, 13).is_err());
         assert!(read_at(&mut file, u64::MAX, 16).is_err());
         assert!(read_at(&mut file, 0, usize::MAX).is_err());
+    }
+}
+
+#[cfg(test)]
+mod bounded_read_tests {
+    use super::*;
+
+    fn boxed(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        let mut out = ((body.len() + 8) as u32).to_be_bytes().to_vec();
+        out.extend_from_slice(kind);
+        out.extend_from_slice(body);
+        out
+    }
+
+    /// A full box: version and flags, then `body`.
+    fn full(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        let mut inner = vec![0u8; 4];
+        inner.extend_from_slice(body);
+        boxed(kind, &inner)
+    }
+
+    /// A trak whose one sample is `size` bytes at `offset`, described as `entry`.
+    fn trak(entry: &[u8; 4], offset: u64, size: u32) -> Vec<u8> {
+        let mut stsd = 1u32.to_be_bytes().to_vec();
+        stsd.extend_from_slice(&boxed(entry, &[0; 8]));
+        let mut stsz = size.to_be_bytes().to_vec();
+        stsz.extend_from_slice(&1u32.to_be_bytes());
+        let mut co64 = 1u32.to_be_bytes().to_vec();
+        co64.extend_from_slice(&offset.to_be_bytes());
+        let stbl = [
+            full(b"stsd", &stsd),
+            full(b"stsz", &stsz),
+            full(b"co64", &co64),
+        ]
+        .concat();
+        boxed(
+            b"trak",
+            &boxed(b"mdia", &boxed(b"minf", &boxed(b"stbl", &stbl))),
+        )
+    }
+
+    /// A CR3-shaped file: ftyp, moov with a JPEG track and a CTMD track, a
+    /// big preview box, then mdat with the JPEG and the CTMD sample last.
+    fn cr3_file() -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+        let jpeg = [vec![0xFF, 0xD8], vec![7u8; 3000]].concat();
+        let ctmd = b"CTMD sample: exposure and focal length".to_vec();
+        let ftyp = boxed(b"ftyp", b"crx \0\0\0\x01crx isom");
+        // Offsets depend on moov's size, which does not depend on them.
+        let moov_len = boxed(
+            b"moov",
+            &[trak(b"CRAW", 0, 0), trak(b"CTMD", 0, 0)].concat(),
+        )
+        .len();
+        let filler = boxed(b"free", &vec![0u8; 300 * 1024]);
+        let mdat_at = (ftyp.len() + moov_len + filler.len()) as u64;
+        let jpeg_at = mdat_at + 8;
+        let ctmd_at = jpeg_at + jpeg.len() as u64;
+        let moov = boxed(
+            b"moov",
+            &[
+                trak(b"CRAW", jpeg_at, jpeg.len() as u32),
+                trak(b"CTMD", ctmd_at, ctmd.len() as u32),
+            ]
+            .concat(),
+        );
+        assert_eq!(moov.len(), moov_len);
+        let mdat = boxed(b"mdat", &[jpeg.clone(), ctmd.clone()].concat());
+        ([ftyp, moov, filler, mdat].concat(), jpeg, ctmd)
+    }
+
+    fn scratch(name: &str, bytes: &[u8]) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("conrod-bounded-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(name);
+        std::fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    #[test]
+    fn a_cr3_stand_in_carries_the_ctmd_sample_where_its_track_now_points() {
+        let (bytes, jpeg, ctmd) = cr3_file();
+        let path = scratch("stand-in.CR3", &bytes);
+        let mut file = File::open(&path).unwrap();
+        let len = bytes.len() as u64;
+        let lead = cr3_lead(&mut file, len).unwrap();
+        let before = lead.before.clone().expect("ftyp and moov in the first read");
+        assert_eq!(&before[before.len() - 4..], b"moov");
+        assert_eq!(cr3_preview(&mut file, &lead.moov, len).unwrap(), jpeg);
+        let head = cr3_head(&mut file, lead);
+        let stand_in = head.rawler.expect("a stand-in");
+        assert!(stand_in.len() < 4096, "a few KB, not the {len}-byte file");
+        // The stand-in's own moov says where the sample is, and it is there.
+        let moov_body = &stand_in[before.len()..];
+        let (_, offset, size) = ctmd_sample(moov_body).expect("the CTMD track");
+        let at = usize::try_from(offset).unwrap();
+        assert_eq!(&stand_in[at..at + size as usize], ctmd.as_slice());
+        // And the boxes after moov are one mdat that ends the buffer.
+        let tail = &stand_in[before.len() + head.moov.len()..];
+        assert_eq!(&tail[4..8], b"mdat");
+        assert_eq!(u32::from_be_bytes(tail[..4].try_into().unwrap()) as usize, tail.len());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_cr3_without_a_ctmd_track_still_gets_an_mdat() {
+        let moov = boxed(b"moov", &trak(b"CRAW", 99, 10));
+        let stand_in = cr3_stand_in(&moov[..8], &moov[8..], None);
+        assert_eq!(&stand_in[stand_in.len() - 4..], b"mdat");
+        assert_eq!(ctmd_sample(&moov[8..]), None);
+    }
+
+    /// A CR2-shaped header: "II*", IFD0 at 16 with a strip offset (the
+    /// preview) and an EXIF pointer, "CR" at 8 and the RAW IFD at 12.
+    fn cr2_header(preview: u32, exif: u32, raw: u32) -> Vec<u8> {
+        let mut out = b"II".to_vec();
+        out.extend_from_slice(&42u16.to_le_bytes());
+        out.extend_from_slice(&16u32.to_le_bytes());
+        out.extend_from_slice(b"CR\x02\x00");
+        out.extend_from_slice(&raw.to_le_bytes());
+        out.extend_from_slice(&2u16.to_le_bytes());
+        for (tag, value) in [(tiff::STRIP_OFFSETS, preview), (tiff::EXIF_IFD, exif)] {
+            out.extend_from_slice(&tag.to_le_bytes());
+            out.extend_from_slice(&4u16.to_le_bytes());
+            out.extend_from_slice(&1u32.to_le_bytes());
+            out.extend_from_slice(&value.to_le_bytes());
+        }
+        out.extend_from_slice(&0u32.to_le_bytes());
+        // An empty IFD for EXIF and RAW to point at.
+        let empty = out.len() as u32;
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        assert_eq!(empty, 46);
+        out.resize(4096, 0);
+        out
+    }
+
+    #[test]
+    fn a_cr2s_metadata_runs_to_its_preview_and_must_all_be_inside() {
+        let good = cr2_header(200_000, 46, 46);
+        assert_eq!(cr2_meta_end(&good, 30_000_000), Some(200_000));
+        assert_eq!(
+            cr2_meta_end(&cr2_header(1000, 46, 46), 30_000_000),
+            Some(4096),
+            "never less than what was read"
+        );
+        assert_eq!(cr2_meta_end(&cr2_header(9_000_000, 46, 46), 30_000_000), None);
+        assert_eq!(cr2_meta_end(b"not a tiff", 100), None);
+        assert!(cr2_meta_fits(&good));
+        assert!(!cr2_meta_fits(&cr2_header(200_000, 90_000, 46)), "EXIF past the end");
+        assert!(!cr2_meta_fits(&cr2_header(200_000, 46, 90_000)), "RAW IFD past the end");
+        assert!(!cr2_meta_fits(b"garbage"));
+    }
+
+    #[test]
+    fn the_seed_read_gives_what_the_separate_reads_gave() {
+        let dir = std::env::temp_dir().join(format!("conrod-sidecars-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let files: Vec<PathBuf> = ["IMG_1.CR3", "IMG_2.CR3", "IMG_3.CR3", "IMG_4.JPG"]
+            .iter()
+            .map(|name| dir.join(name))
+            .collect();
+        for file in &files {
+            std::fs::write(file, b"not a raw").unwrap();
+        }
+        std::fs::write(dir.join("IMG_1.XMP"), r#"<x xmp:Rating="4"/>"#).unwrap();
+        std::fs::write(dir.join("img_3.xmp"), r#"<x xmp:Rating="2"/>"#).unwrap();
+        std::fs::write(dir.join("IMG_2.txt"), "not a sidecar").unwrap();
+        let sidecars = Sidecars::list(files.iter().map(PathBuf::as_path));
+        for file in &files {
+            assert_eq!(sidecars.rating(file), sidecar_rating(file), "{}", file.display());
+        }
+        assert_eq!(sidecars.rating(&files[0]), Some(Some(4)));
+        assert_eq!(sidecars.rating(&files[1]), None);
+        // A JPEG with an EXIF segment: its size and rating come from one read.
+        std::fs::write(&files[3], [0xFF, 0xD8, 0xFF, 0xD9]).unwrap();
+        let scanned = scan_header(&files[3], Some(&sidecars)).unwrap();
+        assert_eq!(scanned.len, 4);
+        assert_eq!(scanned.rating, file_rating(&files[3]));
+        assert_eq!(scanned.exposure, exposure_meta(&files[3]).unwrap());
+        assert_eq!(scan_header(&files[3], None).unwrap().rating, None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The stand-in must decode to exactly what the whole file gives, on every
+    /// real CR2 and CR3 in `fixtures/raw_local.json` (see tests/real_files.rs).
+    #[test]
+    fn rawler_reads_the_same_from_the_stand_in_as_from_the_file() {
+        let list = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/raw_local.json");
+        let Ok(text) = std::fs::read_to_string(&list) else {
+            eprintln!("no local RAW fixture; run tools/gen_golden.py --raw");
+            return;
+        };
+        let fixture: Value = serde_json::from_str(&text).unwrap();
+        for case in fixture["cases"].as_array().into_iter().flatten() {
+            let path = Path::new(case["path"].as_str().unwrap_or_default());
+            let Ok(kind) = Kind::of(path) else { continue };
+            if kind == Kind::Jpeg || !path.exists() {
+                continue;
+            }
+            let head = read_head(&mut File::open(path).unwrap(), kind).unwrap();
+            let stand_in = head.rawler.as_deref().expect("a stand-in, not the whole file");
+            let source = RawSource::new_from_slice(stand_in).with_path(path);
+            let bounded = rawler_decode(&source).expect("rawler reads the stand-in");
+            let whole = rawler_decode(&RawSource::new(path).unwrap()).expect("rawler reads the file");
+            assert_eq!(bounded, whole, "{}", path.display());
+            let (mut a, mut b) = (Tags::new(), Tags::new());
+            assert_eq!(
+                rawler_metadata(path, Some(stand_in), Some(&mut a)),
+                rawler_metadata(path, None, Some(&mut b)),
+                "{}",
+                path.display()
+            );
+            assert_eq!(a, b, "{}", path.display());
+        }
     }
 }

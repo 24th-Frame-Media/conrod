@@ -2045,6 +2045,7 @@ impl Desktop {
             progress.skip_stage(stage);
         }
         let run_seed = from == Tail::Scan && !paths.is_empty();
+        let seed_progress = progress.clone();
         let scan = Arc::new(crate::scan_files_with_setup(
             paths,
             settings.clone(),
@@ -2059,7 +2060,13 @@ impl Desktop {
                 // (never holding `Desktop.active` during IPC!), stopping early
                 // if the user cancels while EXIF headers are read.
                 let seeding = seeder.hub.start("Reading capture times", 0);
-                match crate::seed::seed_cancellable(&seeder, job, Some(stop)) {
+                // A count from the first file, in the activity list and as the
+                // scan's "Reading photos" step.
+                let tick = |done: u64, total: u64| {
+                    seeding.progress(done, total);
+                    seed_progress.seed(done, total);
+                };
+                match crate::seed::seed_cancellable(&seeder, job, Some(stop), &tick) {
                     Ok(_units) if stop.load(Ordering::Relaxed) => {
                         seeding.cancel();
                     }

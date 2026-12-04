@@ -3,7 +3,7 @@
    and three vision workers, then done. The same code plays an identify-only run. It fills the optional fields of
    docs/plans/ingest-live-contract.md, so it is also the living example of that contract. */
 import { SCAN_STEPS, stageOfStep } from './ingest.mjs';
-import type { AfKind, IdentifyItem, IdentifyLive, IdentifyStage, LaneBox, LaneFrame, LaneStep, PipelineStage, PipelineWorker, ScanProgress, ScanRecentFrame } from './types';
+import type { AfKind, IdentifyItem, IdentifyLive, IdentifyStage, LaneBox, LaneFrame, LaneStep, PipelineStage, PipelineWorker, ScanDrive, ScanProgress, ScanRecentFrame } from './types';
 
 export type IngestDeps = {
   thumb: (k: number) => string;
@@ -15,7 +15,7 @@ export type IngestDeps = {
   onEnd: (how: 'done' | 'stopped') => void;
   speed: () => number;
 };
-export type IngestOptions = { jobId: number; mode: 'ingest' | 'identify'; total: number; cars: number; at: number; paused: boolean; /** Send only what today's engine sends: no lane frames, no lane ids, no per-frame details. */ legacy?: boolean; /** Play the run with the vision model off, for this reason (?vision=off). */ visionOff?: 'album' | 'settings' | 'no_service' | 'lanes' };
+export type IngestOptions = { jobId: number; mode: 'ingest' | 'identify'; total: number; cars: number; at: number; paused: boolean; /** Send only what today's engine sends: no lane frames, no lane ids, no per-frame details. */ legacy?: boolean; /** Play the run with the vision model off, for this reason (?vision=off). */ visionOff?: 'album' | 'settings' | 'no_service' | 'lanes'; /** The drive the photos are on (?drive=slow|network); fast when absent. */ drive?: ScanDrive };
 export type IngestInfo = { phase: 'scan' | 'group' | 'pick' | 'vision' | 'done' | 'stopped'; done: number; total: number; paused: boolean; detail: string; eta: number | null };
 export type IngestSim = {
   jobId: number; mode: 'ingest' | 'identify'; finished: boolean;
@@ -199,6 +199,7 @@ export function startIngestSim(deps: IngestDeps, opts: IngestOptions): IngestSim
       job_id: jobId, state, stage: head.id, stage_index: headAt, stage_count: 9, done: head.done, total: head.total, rate_per_s: head.rate_per_s,
       eta_s: state === 'running' ? head.eta_s : null, recent: [...recent], found, pipeline: { stages, workers },
       overall: { done: Math.floor(scanFrac * total), total, fraction: state === 'done' ? 1 : scanFrac, rate_per_s: rate, eta_s: state === 'running' ? eta : null, eta_confident: finished >= 8 },
+      drive: opts.drive ?? 'fast',
     };
   };
 

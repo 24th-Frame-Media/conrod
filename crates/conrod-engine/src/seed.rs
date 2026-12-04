@@ -21,11 +21,13 @@ pub(crate) const SEED_KEY_BASE: i64 = 2_000_000;
 
 /// Read the headers of the album's frames and cut its units, stopping early
 /// between files when `stop` is raised. Best-effort per file: an unreadable or
-/// moved header is skipped, never a failed scan.
+/// moved header is skipped, never a failed scan. `tick` hears how many files
+/// have been read of how many, first with none read.
 pub(crate) fn seed_cancellable(
     d: &Desktop,
     job: i64,
     stop: Option<&AtomicBool>,
+    tick: &(dyn Fn(u64, u64) + Sync),
 ) -> Result<usize, String> {
     let todo = rows(
         &lock(&d.reader),
@@ -35,17 +37,30 @@ pub(crate) fn seed_cancellable(
           ORDER BY id",
         [job],
     )?;
+    tick(0, todo.len() as u64);
     if !todo.is_empty() {
         // `import_existing_ratings` (on by default): a star already in the file
         // is read into `rating_in_file` and counts as a hand star in the pick.
         let import = crate::operations::settings(d, job).is_ok_and(|s| s.import_existing_ratings);
-        read_headers(d, &todo, stop, import)?;
+        read_headers(d, &todo, stop, import, tick)?;
     }
     if stop.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
         return Ok(0);
     }
     assign_units(&lock(&d.db), job)
 }
+
+/// The columns one header read fills: id, camera, taken_at, lens, iso,
+/// file_size and rating_in_file, each `None` where the row already had it.
+type Update = (
+    i64,
+    Option<String>,
+    Option<f64>,
+    Option<String>,
+    Option<u32>,
+    Option<i64>,
+    Option<i64>,
+);
 
 /// The EXIF-only part, in a small disk-bound pool: each row writes only the
 /// columns it actually filled, so a re-seed costs no more than a header read.
@@ -54,16 +69,28 @@ fn read_headers(
     todo: &[serde_json::Value],
     stop: Option<&AtomicBool>,
     import_ratings: bool,
+    tick: &(dyn Fn(u64, u64) + Sync),
 ) -> Result<(), String> {
     let workers = std::thread::available_parallelism()
         .map_or(4, |n| n.get() * 4 / 5)
         .clamp(2, 16)
         .min(todo.len().max(1));
+    // The sidecars beside the frames whose star is still to be read, from one
+    // listing of each folder rather than two opens per frame.
+    let sidecars = import_ratings.then(|| {
+        conrod_io::raw::Sidecars::list(
+            todo.iter()
+                .filter(|row| row["rating_in_file"].is_null())
+                .filter_map(|row| row["path"].as_str().map(Path::new)),
+        )
+    });
+    let total = todo.len() as u64;
     let next = AtomicUsize::new(0);
+    let read = AtomicUsize::new(0);
     let updates = Mutex::new(Vec::new());
     std::thread::scope(|scope| {
         for _ in 0..workers {
-            let (todo, next, updates) = (todo, &next, &updates);
+            let (todo, next, read, updates, sidecars) = (todo, &next, &read, &updates, &sidecars);
             scope.spawn(move || {
                 let mut mine = Vec::new();
                 loop {
@@ -72,42 +99,10 @@ fn read_headers(
                     }
                     let n = next.fetch_add(1, Ordering::Relaxed);
                     let Some(row) = todo.get(n) else { break };
-                    let Some(id) = row["id"].as_i64() else {
-                        continue;
-                    };
-                    let Some(path) = row["path"].as_str().map(Path::new) else {
-                        continue;
-                    };
-                    let Ok(meta) = std::fs::metadata(path) else {
-                        continue;
-                    };
-                    let Ok(exposure) = conrod_io::raw::exposure_meta(path) else {
-                        continue;
-                    };
-                    let camera = row["camera"].is_null().then_some(exposure.camera).flatten();
-                    let taken = row["taken_at"]
-                        .is_null()
-                        .then_some(exposure.taken)
-                        .flatten();
-                    let lens = row["lens"].is_null().then_some(exposure.lens).flatten();
-                    let iso = row["iso"].is_null().then_some(exposure.iso).flatten();
-                    let size = row["file_size"].is_null().then_some(meta.len() as i64);
-                    // The star a RAW or its sidecar already carries, when the
-                    // album asks for it: the photographer's own word.
-                    let rating = if import_ratings && row["rating_in_file"].is_null() {
-                        conrod_io::raw::file_rating(path)
-                    } else {
-                        None
-                    };
-                    if camera.is_some()
-                        || taken.is_some()
-                        || lens.is_some()
-                        || iso.is_some()
-                        || size.is_some()
-                        || rating.is_some()
-                    {
-                        mine.push((id, camera, taken, lens, iso, size, rating));
+                    if let Some(update) = read_header(row, sidecars.as_ref()) {
+                        mine.push(update);
                     }
+                    tick(read.fetch_add(1, Ordering::Relaxed) as u64 + 1, total);
                 }
                 lock(updates).extend(mine);
             });
@@ -132,6 +127,37 @@ fn read_headers(
         tx.commit().map_err(crate::err)?;
     }
     Ok(())
+}
+
+/// One frame's header: one open and one read for the exposure, the size and,
+/// when the album imports ratings and the row has none yet, the star the RAW
+/// or its sidecar already carries (the photographer's own word). `None` when
+/// the file cannot be read or fills nothing new.
+fn read_header(
+    row: &serde_json::Value,
+    sidecars: Option<&conrod_io::raw::Sidecars>,
+) -> Option<Update> {
+    let id = row["id"].as_i64()?;
+    let path = Path::new(row["path"].as_str()?);
+    let sidecars = sidecars.filter(|_| row["rating_in_file"].is_null());
+    let scanned = conrod_io::raw::scan_header(path, sidecars).ok()?;
+    let exposure = scanned.exposure;
+    let camera = row["camera"].is_null().then_some(exposure.camera).flatten();
+    let taken = row["taken_at"]
+        .is_null()
+        .then_some(exposure.taken)
+        .flatten();
+    let lens = row["lens"].is_null().then_some(exposure.lens).flatten();
+    let iso = row["iso"].is_null().then_some(exposure.iso).flatten();
+    let size = row["file_size"].is_null().then_some(scanned.len as i64);
+    let rating = scanned.rating;
+    (camera.is_some()
+        || taken.is_some()
+        || lens.is_some()
+        || iso.is_some()
+        || size.is_some()
+        || rating.is_some())
+    .then_some((id, camera, taken, lens, iso, size, rating))
 }
 
 /// Cut and store the units for every frame of the album, hiding them until the

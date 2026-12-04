@@ -565,7 +565,12 @@ export type ScanProgress = {
   pipeline: { stages: PipelineStage[]; workers: PipelineWorker[] };
   /** The whole scan, weighted across stages; prefer it over deriving one. */
   overall: ScanOverall;
+  /** The drive the photos are on; a slow or network drive is read one photo at a time. Absent from older engines. */
+  drive?: ScanDrive | null;
 };
+
+/** `scan-progress.drive`: an SSD or card, a spinning hard drive, or a network share. */
+export type ScanDrive = 'fast' | 'slow' | 'network';
 
 /** One subject the identify pass is reading, or has just finished reading. */
 export type IdentifyStage = 'read' | 'crop' | 'vision' | 'merge' | 'done';
