@@ -890,7 +890,11 @@ mod tests {
     fn a_seek_penalty_reading_says_slow_only_for_a_spinning_disk() {
         assert_eq!(seek_penalty_class(Some(true)), DriveClass::Slow);
         assert_eq!(seek_penalty_class(Some(false)), DriveClass::Fast);
-        assert_eq!(seek_penalty_class(None), DriveClass::Fast, "unknown is fast");
+        assert_eq!(
+            seek_penalty_class(None),
+            DriveClass::Fast,
+            "unknown is fast"
+        );
     }
 
     /// Tickets handed out so far on the queue `path` reads from.
