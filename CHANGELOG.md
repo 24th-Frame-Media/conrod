@@ -5,7 +5,20 @@ What changed in Conrod, release by release, in plain language. Generated from th
 
 Installers and checksums are on the [releases page](https://github.com/24th-Frame-Media/conrod/releases).
 
-## 1.0.1 - 2026-12-04
+## 1.0.2 - 2026-12-04
+
+Much faster scans from slow hard drives with live progress, one Conrod Decider model, and a steady sidebar.
+
+### Improved
+
+- The decision model is now Conrod Decider only, the one we trained for this job: one download of about 3 GB, no precision menu to puzzle over. Settings and the setup wizard say how much video memory the Spotter and the Decider each need, in plain words.
+- Scanning from a slow hard drive is much quicker and steadier. Conrod reads about a fifth of the data per photo (about 4 MB instead of 17 MB for a Canon CR3), reads from a hard drive or a network share one photo at a time, and reuses what it already read instead of opening each photo again.
+
+### Fixed
+
+- The sidebar is the same width on every screen and every window size, until you drag it yourself.
+
+## 1.0.1 - 2026-12-05
 
 Tidier Library with a single album, and the built-in AI models shown by their real names.
 
