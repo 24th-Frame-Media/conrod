@@ -138,7 +138,7 @@ button.small { padding: var(--space-1) var(--space-3); font-size: var(--fs-xs); 
 /* One tag: 20px tall, 6px radius, quiet fill, dim 12px text. Meaning comes from an optional leading dot
    (.tag-dot--good|warn|bad|live), never from a coloured border or fill. The older chip classes share this base.
    :where() keeps it at zero specificity, so a component's own layout rules (position, padding) always win. */
-:where(.tag, .pill, .lib-chip, .ing-chip, .det-pill, .wf-pill, .pill-badge, .id-src-chip, .flow-word, .id-lane-stage, .id-src) {
+:where(.tag, .pill, .lib-chip, .ing-chip, .det-pill, .wf-pill, .pill-badge, .id-src-chip, .jobs-chip, .flow-word, .id-lane-stage, .id-src) {
   display: inline-flex; align-items: center; gap: 6px; flex: none; box-sizing: border-box; height: 20px; padding: 0 var(--space-2);
   border: 0; border-radius: var(--radius-sm); background: var(--fill-2); color: var(--text-dim);
   font-size: var(--fs-xs); font-weight: 400; line-height: 20px; letter-spacing: 0; white-space: nowrap; font-variant-numeric: tabular-nums;
@@ -525,9 +525,9 @@ dialog[open] { animation: dialog-in .18s var(--ease); }
   border: 1px solid transparent; border-radius: var(--radius); }
 .jobs-row.is-done { padding: var(--space-1) var(--space-2); }
 .jobs-row:hover { background: var(--surface-2); border-color: var(--line); }
-.jobs-row.active { background: color-mix(in srgb, var(--scan) 8%, var(--surface-2)); border-color: color-mix(in srgb, var(--scan) 30%, transparent); }
+.jobs-row.active { background: var(--surface-3); border-color: var(--line); }
 .jobs-row-card { padding: var(--space-2) var(--space-3); gap: var(--space-2); }
-.jobs-row-card.active:hover { background: color-mix(in srgb, var(--scan) 11%, var(--surface-2)); border-color: color-mix(in srgb, var(--scan) 42%, transparent); }
+.jobs-row-card.active:hover { background: var(--surface-3); border-color: var(--line-hover); }
 .jobs-row-card.queued { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-2); }
 .jobs-row-main { display: grid; gap: var(--space-1); flex: 1; min-width: 0; width: 100%; padding: 0; margin: 0;
   text-align: left; background: transparent; border: 0; border-radius: var(--radius-sm); color: inherit; }
@@ -538,13 +538,13 @@ dialog[open] { animation: dialog-in .18s var(--ease); }
 .jobs-row-top { display: flex; align-items: center; gap: var(--space-2); }
 .jobs-row-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; font-size: var(--fs-xs); }
 .jobs-row-pct { flex: none; font-size: var(--fs-xs); color: var(--text-mute); font-variant-numeric: tabular-nums; }
-.jobs-chip { flex: none; font-size: var(--fs-xs); letter-spacing: .04em; padding: 1.5px var(--space-2); border-radius: var(--radius-sm);
-  border: 1px solid var(--line); color: var(--text-mute); background: var(--surface-2); }
-.jobs-chip.running { color: var(--scan); border-color: color-mix(in srgb, var(--scan) 40%, transparent); }
-.jobs-chip.paused, .jobs-chip.queued { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, transparent); }
-.jobs-chip.error, .jobs-chip.failed { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, transparent); }
-.jobs-chip.done { color: var(--good); border-color: color-mix(in srgb, var(--good) 40%, transparent); }
-.jobs-chip.stopped { color: var(--text-dim); }
+.jobs-chip { --dot: var(--text-mute); letter-spacing: 0; }
+.jobs-chip::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--dot); flex: none; }
+.jobs-chip.running { --dot: var(--scan); }
+.jobs-chip.paused, .jobs-chip.queued { --dot: var(--warn); }
+.jobs-chip.error, .jobs-chip.failed { --dot: var(--bad); }
+.jobs-chip.done { --dot: var(--good); }
+.jobs-chip.stopped { --dot: var(--text-dim); }
 .jobs-bar { display: block; height: 4px; border-radius: var(--radius-sm); background: var(--surface-3); overflow: hidden; }
 .jobs-bar.thin { height: 3px; }
 .jobs-bar-fill { display: block; height: 100%; background: var(--text-mute); transition: width .4s var(--ease); }
