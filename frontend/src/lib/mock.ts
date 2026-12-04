@@ -34,7 +34,7 @@ let visionInstalled = aidl === 'installed';
 let decisionInstalled = aidl === 'installed' || mockDeciderStatus().state === 'ready';
 
 /** The engine's real pinned sizes (scripts/assets.json), so mock progress is honest. */
-const VISION_TOTAL = 5027784800 + 1159029824;
+const VISION_TOTAL = 2_653_821_304;
 const DECIDER_TOTAL = 5157837472 + 672423040 + 38090643;
 type MockInstall = { id: string; done: number; total: number; error: string | null };
 let mockInstall: MockInstall | null = null;
@@ -471,9 +471,10 @@ export async function mockCall<T>(action: string, args: unknown): Promise<T> {
     case 'install_models': {
       const ids = (a.ids as string[]) ?? [];
       // Exactly the clicked model's assets; the Setup card's empty list means
-      // everything missing (here: the built-in vision pair).
-      if (!ids.length || ids.includes('Qwen3VL-8B-Instruct-Q4_K_M.gguf')) {
-        startMockInstall('builtin-vision', { fail: aidl === 'failed' });
+      // everything missing (here: the built-in vision pair). The current
+      // spotter pair and the older Qwen name both start the same mock install.
+      if (!ids.length || ids.some((id) => /spotter|mmproj|Qwen3VL/i.test(id))) {
+        startMockInstall('builtin-vision', { fail: aidl === 'failed', slow: params().has('aidownload') });
       }
       return out({ operation: 'Installing models' });
     }
