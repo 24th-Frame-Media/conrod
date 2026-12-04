@@ -348,8 +348,10 @@ fn schema_is_stable() {
 
 #[test]
 fn vehicle_prompt_is_the_v4_file_itself() {
-    let mut settings = Settings::default();
-    settings.vlm_pack = "vehicles".into();
+    let mut settings = Settings {
+        vlm_pack: "vehicles".into(),
+        ..Settings::default()
+    };
     let hints = VlmHints::default();
     let baseline = vehicle_prompt(&settings, false, &hints);
     // The built-in prompt is the trainer's file: no v3 tail, no dropped plate.

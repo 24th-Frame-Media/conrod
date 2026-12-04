@@ -4479,8 +4479,10 @@ mod tests {
 
     #[test]
     fn the_built_in_prompt_is_the_v4_file_with_the_candidates_filled() {
-        let mut settings = Settings::default();
-        settings.vlm_pack = "vehicles".into();
+        let settings = Settings {
+            vlm_pack: "vehicles".into(),
+            ..Settings::default()
+        };
         let expected = |file: &str| file.replace("{CANDIDATES}", "").trim().to_string();
         assert_eq!(
             vehicle_prompt(&settings, false, &VlmHints::default()),

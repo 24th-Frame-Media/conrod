@@ -603,8 +603,8 @@ mod tests {
             .map(|pack| pack.id)
             .collect();
         assert_eq!(published, ["vehicles", "stock"]);
-        assert!(VEHICLES.published && STOCK.published);
-        assert!(!PEOPLE.published && !GENERAL.published);
+        const { assert!(VEHICLES.published && STOCK.published) };
+        const { assert!(!PEOPLE.published && !GENERAL.published) };
         assert_eq!(pack_for_id("nope"), None);
     }
 
@@ -630,14 +630,16 @@ mod tests {
         assert_eq!(step3.pack.id, "stock");
         assert!(step3.reads_locally());
 
-        let mut online = Settings::default();
-        online.vlm_services = vec![crate::settings::VlmService {
-            id: "cloud".into(),
-            provider: "openrouter".into(),
-            model: "qwen/qwen3-vl".into(),
-            enabled: true,
-            ..crate::settings::VlmService::default()
-        }];
+        let online = Settings {
+            vlm_services: vec![crate::settings::VlmService {
+                id: "cloud".into(),
+                provider: "openrouter".into(),
+                model: "qwen/qwen3-vl".into(),
+                enabled: true,
+                ..crate::settings::VlmService::default()
+            }],
+            ..Settings::default()
+        };
         let step4 = choose_with(&online, preset, stub(&[]));
         assert_eq!(step4.reason, ChoiceReason::Online);
         assert!(!step4.reads_locally());

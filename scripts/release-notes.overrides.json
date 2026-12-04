@@ -158,6 +158,18 @@
         {
           "section": "Fixed",
           "text": "Plates are read again on meet albums, and race numbers keep their class letters (C151, 103F)."
+        },
+        {
+          "section": "Improved",
+          "text": "The camera's focus point decides the subject when the detector misses it."
+        },
+        {
+          "section": "Improved",
+          "text": "Look-alike bursts a few seconds apart are joined into one."
+        },
+        {
+          "section": "Improved",
+          "text": "Hardening: damaged RAW files, retried requests and interrupted writes no longer leave a scan stuck."
         }
       ]
     }
@@ -966,6 +978,133 @@
     "6bfd10f": {
       "section": "Fixed",
       "text": "Conrod refuses to send your key to anything but a secure or local address. A service on your own machine or network keeps working; a plain-http address on the internet is turned away with a note saying which setting to change, and the Ollama model list shows that note instead of an answer."
-    }
+    },
+    "dcfb9110": "skip",
+    "45e7ec47": "skip",
+    "804978c4": "skip",
+    "29f95278": "skip",
+    "1857cb43": "skip",
+    "c2cced77": "skip",
+    "a75c06e8": "skip",
+    "9af52168": "skip",
+    "23368858": "skip",
+    "c764421d": "skip",
+    "418f5da7": "skip",
+    "6bc7ffec": "skip",
+    "ea05812b": "skip",
+    "129feaf6": "skip",
+    "d4c19886": "skip",
+    "df4db08b": "skip",
+    "ccfddda0": "skip",
+    "71ed5da9": "skip",
+    "f4447ced": "skip",
+    "d1a443c1": "skip",
+    "e67e909c": "skip",
+    "b9488361": "skip",
+    "ec68d0e0": "skip",
+    "9b23d152": "skip",
+    "c9668859": "skip",
+    "c0c20d8b": "skip",
+    "ecb9afcc": "skip",
+    "f150481a": "skip",
+    "2eea062a": "skip",
+    "9f031733": {
+      "section": "New",
+      "text": "Scanning and identifying share one live screen, with the frames Conrod is reading."
+    },
+    "dd5853a3": {
+      "section": "Improved",
+      "text": "Hardening: image paths and provider calls are confined, keys travel in a header, and the app talks only to hosts it should."
+    },
+    "3ac27105": {
+      "section": "Improved",
+      "text": "The con-rod mark is sharper and reads at small sizes."
+    },
+    "08c9e8ee": {
+      "section": "New",
+      "text": "A new con-rod mark for the app and its downloads."
+    },
+    "818d5625": {
+      "section": "Improved",
+      "text": "Scanning shows one sentence with the count and the time left for the whole album."
+    },
+    "3f484953": {
+      "section": "Improved",
+      "text": "A failed scan stays in view, Review opens while a scan runs, and the readiness badge says one thing."
+    },
+    "2da0c6d0": {
+      "section": "Improved",
+      "text": "The car and person detector is faster and finds distant cars more reliably."
+    },
+    "8371681": {
+      "section": "Fixed",
+      "text": "Hardening: damaged RAW files, retried requests and interrupted database writes no longer leave a scan stuck."
+    },
+    "1e1a43f0": {
+      "section": "New",
+      "text": "Moments have their own questions for each shoot type, and ranking only lifts when the moment is clear."
+    },
+    "4cf674b4": {
+      "section": "New",
+      "text": "Moments can run through an online helper, with a fallback if one is busy."
+    },
+    "83871681": "skip",
+    "17939273": "skip",
+    "3deb6cd5": "skip",
+    "8933ebfd": "skip",
+    "82e75596": "skip",
+    "ab05c5c3": "skip",
+    "e2ed4ebd": "skip",
+    "64eeb293": "skip",
+    "611cf7bd": "skip",
+    "5edc9ffb": "skip",
+    "b0c8e07b": "skip",
+    "ea528918": "skip",
+    "d0712139": "skip",
+    "7d9ba3fd": "skip",
+    "aa030120": "skip",
+    "c26efbb8": "skip",
+    "b9bad662": "skip",
+    "058635c8": "skip",
+    "8a20df76": "skip",
+    "aad3bfe0": "skip",
+    "96dfa646": "skip",
+    "cb840820": "skip",
+    "35d9c0ed": "skip",
+    "b963ebef": "skip",
+    "68afa801": "skip",
+    "28bd3521": "skip",
+    "fe9331bc": "skip",
+    "1b159430": "skip",
+    "2c398815": "skip",
+    "1449563a": "skip",
+    "0e0eac1b": "skip",
+    "c1653d61": "skip",
+    "a87166fb": "skip",
+    "51d00435": "skip",
+    "14963270": "skip",
+    "31feeac8": "skip",
+    "4d70ef30": "skip",
+    "da47fcd2": "skip",
+    "530c9c5c": "skip",
+    "49c2b235": "skip",
+    "88e9ca26": "skip",
+    "97b15a8e": "skip",
+    "8bd99066": "skip",
+    "17321df2": "skip",
+    "45b4d14f": "skip",
+    "d560e661": "skip",
+    "2a268a68": "skip",
+    "04469701": "skip",
+    "af21b02b": "skip",
+    "a0481c70": "skip",
+    "7a943e92": "skip",
+    "1eecc443": "skip",
+    "bc729b6f": "skip",
+    "a8f148db": "skip",
+    "d91c48fe": "skip",
+    "b86f93b2": "skip",
+    "27dd7e16": "skip",
+    "b05d92df": "skip"
   }
 }
