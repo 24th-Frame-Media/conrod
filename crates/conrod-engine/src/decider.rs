@@ -490,6 +490,10 @@ impl Service {
         let installed = Installed::probe();
         let downloaded = installed.any();
         let ready = matches!(state, State::Ready | State::Loading | State::Running);
+        // The v4 decision model is not released: nothing is offered for download
+        // until it ships. A machine that already has one (or a developer override)
+        // keeps working and keeps the row.
+        let over = lock(&self.cfg).over.is_some();
         let detail = if ready || downloaded {
             format!(
                 "{} ({})",
@@ -506,7 +510,7 @@ impl Service {
             "ready": ready,
             "downloaded": downloaded,
             "optional": true,
-            "available": true,
+            "available": downloaded || ready || over,
             "detail": detail,
         })
     }
