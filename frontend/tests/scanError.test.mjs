@@ -29,7 +29,7 @@ test('model load and install failures get the model line', () => {
   assert.equal(scanErrorKind('could not load the detector: invalid onnx'), 'model_failed');
   assert.equal(scanErrorKind('could not install the models: download failed'), 'model_failed');
   const words = classifyScanError('could not load the detector');
-  assert.equal(words.title, 'A model could not be loaded');
+  assert.equal(words.title, 'Conrod could not start reading');
 });
 
 test('anything else is the safe unknown line, never the raw engine text', () => {

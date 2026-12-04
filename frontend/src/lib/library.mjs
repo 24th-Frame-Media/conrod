@@ -9,7 +9,7 @@ export const STATUS_OPTIONS = [
   { value: 'scanning', label: 'Scanning' },
   { value: 'queued', label: 'Queued' },
   { value: 'stopped', label: 'Stopped' },
-  { value: 'retry', label: 'Needs a retry' },
+  { value: 'retry', label: 'Some photos failed' },
 ];
 
 export const SORT_OPTIONS = [
@@ -20,7 +20,7 @@ export const SORT_OPTIONS = [
 ];
 
 // ── tiny formatters (mirrors of format.ts) ──
-export const plural = (n, one, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
+export const plural = (n, one, many = `${one}s`) => `${n.toLocaleString('en-GB')} ${n === 1 ? one : many}`;
 export const pct = (done, total) => (total > 0 ? Math.min(100, Math.round((done * 100) / total)) : 0);
 export const shortDate = (unix) => new Date(unix * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 export const hiddenCopies = (copies) => (copies ? ` · ${plural(copies, 'copy', 'copies')} hidden` : '');
@@ -150,15 +150,15 @@ export function cardView(job, opts = {}) {
       break;
     case 'retry':
       chip = { text: `${plural(job.errors ?? 0, 'photo')} could not be read`, tone: 'bad' };
-      primary = { label: 'Retry failed photos', action: 'resume', hint: '' };
+      primary = { label: 'Try the failed photos again', action: 'resume', hint: '' };
       break;
     case 'error':
-      chip = { text: 'Folder unreachable', tone: 'bad' };
+      chip = { text: 'Folder not reachable', tone: 'bad' };
       primary = { label: 'Resume scan', action: 'resume', hint: '' };
       meta = 'Nothing already measured is lost.';
       break;
     case 'indexed':
-      chip = { text: 'Indexed · ready to cull', tone: 'ready' };
+      chip = { text: 'Ready to cull', tone: 'ready' };
       primary = { label: 'Suggest culls', action: 'resume', hint: '' };
       break;
     case 'done':
@@ -172,10 +172,10 @@ export function cardView(job, opts = {}) {
 
 // ── the sticky status strip ──
 const ERROR_COPY = {
-  folder_unreachable: (label) => `Conrod lost the folder for ${label}. Reconnect the drive, then press Resume scan. Nothing already measured is lost.`,
-  disk_full: () => `The disk holding Conrod's cache is full. Clear cache in Settings → System, then Resume. Nothing already measured is lost.`,
+  folder_unreachable: (label) => `${label} is not reachable. Is its drive connected? Then press Resume scan. Nothing already measured is lost.`,
+  disk_full: () => `The drive with Conrod's saved previews is full. Clear them in Settings, System, then press Resume. Nothing already measured is lost.`,
   exiftool_missing: () => `ExifTool was not found, so focus points cannot be read. Cull will use the sharpest car instead.`,
-  no_gpu: () => `No graphics card found. Detection runs on the CPU and will be slower.`,
+  no_gpu: () => `No graphics card found. Conrod finds subjects on the processor instead, more slowly.`,
 };
 export function errorBanner(label, kind = 'folder_unreachable') {
   return (ERROR_COPY[kind] ?? ERROR_COPY.folder_unreachable)(label);
@@ -184,7 +184,7 @@ export function errorBanner(label, kind = 'folder_unreachable') {
 /** Right-hand setup wording; null when every model is ready. */
 export function setupLine(setup) {
   if (!setup || !setup.needed) return null;
-  return `Setup needed: ${setup.ready} of ${setup.total} models ready`;
+  return `Setup needed: ${setup.ready} of ${setup.total} downloads ready`;
 }
 
 /**

@@ -145,7 +145,7 @@ test('a failed stage yields a plain reason; a healthy stage does not', () => {
   assert.equal(stageFailed({ state: 'failed', reason: 'x' }), true);
   assert.equal(stageFailed({ state: 'running' }), false);
   assert.equal(failedStages([]).length, 0);
-  assert.match(stageFailureReason({ state: 'failed' }), /stopped with an error/);
+  assert.match(stageFailureReason({ state: 'failed' }), /This step stopped\. The activity list says why\./);
 });
 
 // ---- One status vocabulary + dropdown live update (§6.7) ----

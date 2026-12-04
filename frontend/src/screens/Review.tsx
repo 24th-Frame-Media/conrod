@@ -67,7 +67,7 @@ export const noReviewVerbs: ReviewVerbs = {
 
 function currentItem(task: Task): string {
   const detail = task.detail?.trim();
-  if (!detail) return 'Preparing the next photograph…';
+  if (!detail) return 'Opening the next photo…';
   return detail.split(/[\\/]/).at(-1) ?? detail;
 }
 
@@ -96,7 +96,7 @@ function IdentificationBanner({ task, settings, title, onSkip }: { task: Task; s
           <button
             type="button"
             className="ghost small identify-strip-skip"
-            title="Stop reading identity details, keep current results, and continue to the album."
+            title="Stop reading, keep what is read, and go to the album."
             onClick={onSkip}
           >
             Skip
@@ -141,8 +141,8 @@ function describe(stack: Stack<Frame>, facts: Map<number, FrameFacts>, ranks: Ma
   const x = facts.get(stack.lead.id);
   const title = x?.vehicle || x?.plate || (x?.number && `#${x.number}`) || filename(stack.lead.path);
   const n = stack.frames.length;
-  const shots = n === stack.total ? `${n} shot${n === 1 ? '' : 's'}` : `${n} of ${stack.total} shots`;
-  return { ...stack, title, subtitle: `${shots}${x?.plate ? ` · ${x.plate}` : ''}${x?.number ? ` · #${x.number}` : ''}${x?.team ? ` · ${x.team}` : ''}`, ranks };
+  const photos = n === stack.total ? `${n} photo${n === 1 ? '' : 's'}` : `${n} of ${stack.total} photos`;
+  return { ...stack, title, subtitle: `${photos}${x?.plate ? ` · ${x.plate}` : ''}${x?.number ? ` · #${x.number}` : ''}${x?.team ? ` · ${x.team}` : ''}`, ranks };
 }
 
 const byFrame = (stacks: StackView[]) => {
@@ -506,8 +506,8 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
   if (jobId == null) {
     return (
       <div className="screen">
-        <Empty icon="folder" title="Choose a shoot to get started">
-          <p>Open an album from the library to review it here.</p>
+        <Empty icon="folder" title="No album open">
+          <p>Open one from the Library to review it here.</p>
           <button className="primary" onClick={onLibrary}>Open library</button>
         </Empty>
       </div>
@@ -515,7 +515,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
   }
   const filtered = filters.search !== '' || filters.facet !== null || filters.view !== 'all' || filters.minStars > 0 || filters.label !== null;
   const emptyState = (
-    <Empty icon="images" title={review.frames.length ? 'Nothing matches these filters' : rv.loading ? 'Loading this album…' : scanning ? 'Waiting for the first frames…' : 'No photographs to show yet'}>
+    <Empty icon="images" title={review.frames.length ? 'Nothing matches these filters' : rv.loading ? 'Loading this album…' : scanning ? 'Waiting for the first frames…' : 'No photos yet'}>
       {filtered && <button className="ghost" onClick={() => patchFilters({ ...defaultFilters })}>Clear filters</button>}
     </Empty>
   );
@@ -601,8 +601,8 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
     ...(rerunStageItems.length > 0 ? [{ type: 'divider' as const }] : []),
     {
       id: 'group',
-      label: `Re-group ${subject.many}`,
-      hint: `Cluster matching ${subject.many} across different passes and bursts`,
+      label: `Regroup ${subject.many}`,
+      hint: `Group the same ${subject.many} across bursts`,
       disabled: rerunBusy,
       onClick: () => {
         void run(async () => {
@@ -653,7 +653,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
     ? {
         label: `Suggest culls (${pending.toLocaleString()})`,
         onClick: onCull,
-        title: 'Run AI sharpness scoring and keeper selection on unculled photos',
+        title: 'Check sharpness and suggest keepers for the photos not yet decided',
       }
     : identifying
     ? {
@@ -674,19 +674,19 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
     ? {
         label: 'Accept all',
         onClick: onAcceptAll,
-        title: 'Accept all pending detections and identifications',
+        title: 'Accept everything Conrod found and read',
       }
     : {
         label: 'Export',
         onClick: () => setExportOpen(true),
-        title: 'Export: write ratings, tags, and vehicle metadata to XMP sidecars',
+        title: `Write stars, labels and ${subject.one} details to XMP sidecars`,
       };
 
   const actionItems: MenuItem[] = [
     ...(workflowIncludesCull(workflow) ? [{
       id: 'cull',
       label: 'Suggest culls',
-      hint: 'Re-evaluate sharpness and keepers for unculled photos',
+      hint: 'Check sharpness and keepers again for the photos not yet decided',
       badge: pending > 0 ? pending : undefined,
       disabled: busy || pending === 0,
       onClick: onCull,
@@ -695,7 +695,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
       {
         id: 'identify_keepers',
         label: identifyLabels.keepers,
-        hint: 'Read plates, numbers, and VLM on your keeper, or the suggested one',
+        hint: `Read plates, numbers and the ${subject.one} on your keeper, or the suggested one`,
         badge: keeperEligible > 0 ? keeperEligible.toLocaleString() : undefined,
         disabled: busy || identifying || keeperEligible === 0,
         onClick: () => onIdentify('keepers', true),
@@ -726,7 +726,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
       {
         id: 'accept_all',
         label: 'Accept all identifications',
-        hint: 'Mark all unreviewed detections in this shoot as accepted',
+        hint: 'Accept everything found in this album that you have not checked',
         disabled: !review.detections.some((d) => !d.reviewed),
         onClick: onAcceptAll,
       },
@@ -739,7 +739,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
     },
     {
       id: 'dry_run',
-      label: 'Dry run (preview XMP)',
+      label: 'Preview what would be written',
       hint: 'List what would be written without touching files on disk',
       onClick: () => onWrite(true),
     },
@@ -755,7 +755,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
   const orderChoices = [
     { id: 'frame', label: 'Filename order' }, { id: 'best', label: 'Highest rated first' },
     { id: 'worst', label: 'Lowest rated first' }, { id: 'pick', label: 'Keepers first' },
-    ...(review.tasteHead ? [{ id: 'taste', label: 'Taste (learned)' }] : []),
+    ...(review.tasteHead ? [{ id: 'taste', label: 'Your taste' }] : []),
   ];
   const viewItems: MenuItem[] = [
     { type: 'header', label: 'Group' },
@@ -770,7 +770,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
     { type: 'note', text: applyLine({ autoApply: settings.auto_apply !== false, status: currentJob?.status, pickLabel: typeof settings.pick_label === 'string' ? settings.pick_label : null }) },
     ...(identifying ? [
       { type: 'divider' as const },
-      { id: 'watch_identify', label: 'Watch identification', hint: 'Open the live identification trace', onClick: onWatchIdentify },
+      { id: 'watch_identify', label: 'Watch identification', hint: 'Watch Conrod read this album', onClick: onWatchIdentify },
     ] : []),
     ...(hasRead && !identifying && (newToRead > 0 || identifyStale) ? [
       { type: 'divider' as const },
@@ -790,8 +790,8 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
   const manageItems: MenuItem[] = [
     {
       id: 'shoot_settings',
-      label: 'Shoot settings & preset…',
-      hint: `Preset: ${profileLabel(currentProfile)}`,
+      label: 'Shoot type and settings…',
+      hint: `Shoot type: ${profileLabel(currentProfile)}`,
       onClick: () => setShootSettingsOpen(true),
     },
     { type: 'divider' },
@@ -817,7 +817,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
     {
       id: 'reset_ratings',
       label: 'Remove all ratings…',
-      hint: 'Clears manual stars and restores automated ratings',
+      hint: "Clears the stars you gave and puts back Conrod's",
       danger: true,
       onClick: () => setConfirmReset('reset_ratings'),
     },
@@ -831,7 +831,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
     {
       id: 'reset_detections',
       label: 'Reset detections & crops…',
-      hint: 'Removes bounding boxes and cached crop files',
+      hint: 'Removes the boxes and saved crops',
       danger: true,
       onClick: () => setConfirmReset('reset_detections'),
     },
@@ -845,7 +845,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
     { type: 'divider' },
     {
       id: 'rename',
-      label: 'Rename shoot…',
+      label: 'Rename album…',
       onClick: () => {
         const currentName = currentJob?.label ?? '';
         const next = window.prompt('Rename album to:', currentName);
@@ -860,7 +860,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
     },
     {
       id: 'stats',
-      label: 'Shoot statistics…',
+      label: 'Album statistics…',
       hint: 'Frames, gear, exposure and quality',
       onClick: () => setStatsOpen(true),
     },
@@ -1035,7 +1035,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
             setConfirmReset(null);
           }}
         >
-          <p>This removes all manual star ratings and rejection flags for this album, restoring original automated ratings. Original photograph files remain untouched.</p>
+          <p>This clears the stars and rejects you set in this album and puts back Conrod's ratings. Your photos are not touched.</p>
         </Confirm>
       )}
       {confirmReset === 'reset_identifications' && (
@@ -1069,7 +1069,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
             setConfirmReset(null);
           }}
         >
-          <p>This removes all detections, bounding boxes, and cached crop images for this album. Original photograph files stay untouched.</p>
+          <p>This clears the subjects found, their boxes and the saved crops for this album. Your photos are not touched.</p>
         </Confirm>
       )}
       {confirmReset === 'rescan' && (
@@ -1110,7 +1110,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
             <div className="identify-title">
               <Icon name="eye" size={16} />
               <div>
-                <b>Scan in progress{scanTask && scanTask.total > 0 ? ` · ${pct(scanTask.done, scanTask.total)}% of this stage` : ''}</b>
+                <b>Scan in progress{scanTask && scanTask.total > 0 ? ` · ${pct(scanTask.done, scanTask.total)}% of this step` : ''}</b>
                 <span>Review is showing the frames already measured. Verdicts on finished bursts can still change; more frames arrive as the scan runs.{scanTask?.eta != null ? ` About ${etaText(scanTask.eta)} left in this stage.` : ''}</span>
               </div>
               <button className="ghost small" onClick={onWatchScan}>Watch scan</button>

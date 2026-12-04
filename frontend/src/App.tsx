@@ -170,7 +170,7 @@ export function App() {
     void run(async () => {
       await engine.updateJobSettings(jobId, { use_vlm: true });
       await eng.refreshJobs();
-      toast('Vision is on for this album. Run Identify again to use it.', { tone: 'ok' });
+      toast('Reading is on for this album. Run Identify again to use it.', { tone: 'ok' });
     });
   };
 
@@ -215,7 +215,7 @@ export function App() {
     }
     eng.setStatus(await engine.status());
     await eng.refreshJobs();
-    toast(paused ? 'Identification paused. Anything in flight will finish, then hold.' : 'Resuming identification.');
+    toast(paused ? 'Reading paused after the photos in hand.' : 'Reading again.');
   });
   /** Accept a shoot-type suggestion: one click, never silent; only un-run Vision prompts change. */
   const acceptTypeSuggestion = (type: string) => void run(async () => {
@@ -223,9 +223,9 @@ export function App() {
     const res = await engine.acceptTypeSuggestion(jobId, type);
     await eng.refreshJobs();
     if (res && res.accepted === false) {
-      toast(res.note || 'The vision stage has already run; nothing left to change.');
+      toast(res.note || 'Reading has already run for this album; nothing to change.');
     } else {
-      toast('Shoot type accepted. Only the vision reads still to come will use it.', { tone: 'ok' });
+      toast('Shoot type changed. Only the reading still to come will use it.', { tone: 'ok' });
     }
   });
   const handleSettingsSaved = (saved: SettingsMap) => {
@@ -342,7 +342,7 @@ export function App() {
     const kept = skippedStageIds({ album: eng.jobs.find((j) => j.id === id) ?? null }).filter((s) => s.startsWith('identify:'));
     toast(kept.length
       ? `Identification started. ${kept.map(stageName).join(' and ')} stays skipped from an earlier run; undo it on this page.`
-      : 'Identification started. The live trace is open.');
+      : 'Reading started.');
   });
   const write = (id: number, dryRun: boolean) => void run(async () => {
     await engine.write(id, dryRun);
@@ -358,13 +358,13 @@ export function App() {
   };
 
   const actions: StatusActions = {
-    pause: () => void run(async () => { await engine.pause(); toast('Paused. Anything mid-analysis will still finish.'); }),
+    pause: () => void run(async () => { await engine.pause(); toast('Pausing after the photos in hand.'); }),
     resume: () => void run(async () => { await engine.resumeScan(); toast('Resuming'); }),
     resumeStage,
     stop: () => void run(async () => {
       const s = await engine.stop();
       eng.setStatus(s as Status);
-      toast('Stopping scan. Progress on current photos is saved.');
+      toast('Stopping after the photos in hand. Everything read so far is kept.');
     }),
     cancel: (key) => void run(() => engine.cancelOperation(key)),
     unqueue: (j: Job) => void run(async () => {
@@ -439,7 +439,7 @@ export function App() {
               await engine.deleteJob(j.id);
               await eng.refreshJobs();
               if (jobId === j.id) setJobId(null);
-              toast('Album deleted');
+              toast('Album forgotten. Your photos are not touched.');
             })} />
         )}
         {view === 'Scan' && (
@@ -485,7 +485,7 @@ export function App() {
                 if (ids.length) await call('bulk_edit', { ids, reviewed: true });
                 await call('seed_known', { jobId });
                 await rv.refresh();
-                toast(`${ids.length.toLocaleString()} detections confirmed. Write XMP when you're ready.`, { tone: 'ok' });
+                toast(`${ids.length.toLocaleString()} subjects accepted. Write XMP when you're ready.`, { tone: 'ok' });
               })}
               onSkipIdentify={() => void run(async () => {
                 if (jobId == null) return;

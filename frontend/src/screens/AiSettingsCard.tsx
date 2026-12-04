@@ -271,7 +271,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
       stopPolling();
       setDownloading(null);
       setDlError((s) => { const n = { ...s }; delete n[downloading]; return n; });
-      toast('The built-in model is ready on this PC.', { tone: 'ok' });
+      toast('The helper is ready on this PC.', { tone: 'ok' });
       onModelsChanged?.();
       return;
     }
@@ -279,7 +279,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
       stopPolling();
       setDownloading(null);
       setDlError((s) => ({ ...s, [downloading]: reason }));
-      toast(`Install failed: ${reason}`, { tone: 'error' });
+      toast(`Download failed: ${reason}`, { tone: 'error' });
     };
     if (installInfo && installInfo.id === engineId && installInfo.error) {
       fail(String(installInfo.error));
@@ -288,11 +288,11 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
     // The install ended (tracker cleared) without the model appearing: it was
     // stopped or died. Only conclude this once we actually saw it running.
     if (!installInfo && sawInstallRef.current) {
-      fail('The install stopped before the model was verified. Check disk space and try again.');
+      fail('The download stopped before it could be checked. Check the free disk space, then try again.');
       return;
     }
     if (!installInfo && !sawInstallRef.current && Date.now() - startedAtRef.current > 15000) {
-      fail('The install did not start. Check the activity list and try again.');
+      fail('The download did not start. The activity list says why.');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [liveRows, installInfo, downloading, draft.use_decider]);
@@ -330,7 +330,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
   /* ---------- Test buttons: the REAL engine check commands ---------- */
   const testLabel = (key: string) => testing[key] === 'testing' ? 'Testing…'
     : testing[key] === 'ok' ? 'Ready'
-      : testing[key] === 'fail' ? 'Retry' : 'Test';
+      : testing[key] === 'fail' ? 'Try again' : 'Test';
   const finishTest = (key: string, res: unknown, err?: unknown) => {
     if (!aliveRef.current) return;
     const outcome = checkOutcome(res, err);
@@ -343,7 +343,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
       // A bad key / offline host is never "tested": name the engine's plain reason.
       setTested((s) => { const n = { ...s }; delete n[key]; return n; });
       setTestErrors((s) => ({ ...s, [key]: outcome.reason }));
-      toast(`Not ready: ${outcome.reason}`, { tone: 'error' });
+      toast(`Not connected: ${outcome.reason}`, { tone: 'error' });
     }
     const t = window.setTimeout(() => {
       timeoutsRef.current.delete(t);
@@ -412,7 +412,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
           setDownloading(null);
           const { reason } = checkOutcome(null, err);
           setDlError((s) => ({ ...s, [id]: reason }));
-          toast(`Install failed: ${reason}`, { tone: 'error' });
+          toast(`Download failed: ${reason}`, { tone: 'error' });
         }
       },
     );
@@ -455,7 +455,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
     } else {
       control = (
         <select aria-label={`${label} model`} value={isPicked(sel) ? sel : 'none'} onChange={(e) => setSel(e.target.value)}>
-          <option value="none">None (skip)</option>
+          <option value="none">None</option>
           {/* A saved model the list does not carry stays visible and in use, never shown as None. */}
           {isPicked(sel) && !o.options.some((x) => x.id === sel) && <option value={sel}>{sel} (not in the list)</option>}
           {o.options.map((x) => <option key={x.id} value={x.id}>{x.id}{role === 'decisions' ? decisionFlag(x) : ''}</option>)}
@@ -485,7 +485,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
       : null;
     const engineRow = rowSource.find((r) => r.id === BUILTIN_ROW_ID[m.id]);
     const size = m.dl ?? (engineRow?.bytes ? sizeWords(engineRow.bytes) : null);
-    const meta = st.available === false ? 'not available yet'
+    const meta = st.available === false ? 'not out yet'
       : running ? (prog ? prog.label : 'Downloading…')
         : missing ? (size ? `${size} · not downloaded` : 'not downloaded')
           : m.role === 'vision' ? 'on this PC · built-in'
@@ -493,10 +493,10 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
     let ctl;
     if (st.available === false) {
       // No pinned source exists: never offer a Download that cannot work.
-      ctl = <span className="mo-na">Not available yet</span>;
+      ctl = <span className="mo-na">Not out yet</span>;
     } else if (running) {
       ctl = <button className="btn small primary mo-dl running" disabled>
-        <span className="mo-spin" aria-hidden="true" />Installing…
+        <span className="mo-spin" aria-hidden="true" />Downloading…
       </button>;
     } else if (missing) {
       ctl = <button className={`btn small primary mo-dl${failed ? ' retry' : ''}`} disabled={anyRunning} onClick={() => downloadBuiltin(m.id)}>
@@ -540,7 +540,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
     <section className="service" data-card="builtin">
       <div className="c-head"><span className="dot ok" /><h4>{BUILTIN.name}</h4><span className="tag own">{BUILTIN.tag}</span></div>
       <p className="note">{BUILTIN.note}</p>
-      <p className="cost-line">Free. Runs on this PC. Nothing is uploaded.</p>
+      <p className="cost-line">Free. Runs on this PC; nothing is uploaded.</p>
       <div className="mo-scroll">
         <h3 className="mo-group">Reads photos</h3>
         {BUILTIN.models.filter((m) => m.role === 'vision').map(builtinRow)}
@@ -581,7 +581,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
               aria-label="Ollama host address" onChange={(e) => patchCard(card.key, { host: e.target.value })} />}
         <p className="cost-line" title="Estimate at about 900 tokens in and 250 out per photo, summed over the picked models.">{cost}</p>
         {testErrors[card.key]
-          ? <p className="test-reason" role="status">Not ready: {testErrors[card.key]}</p>
+          ? <p className="test-reason" role="status">Not connected: {testErrors[card.key]}</p>
           : null}
         <div className="mo-scroll">
           <h3 className="mo-group">Reads photos</h3>
@@ -843,7 +843,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
       )}
       <div className="ai-choice-act">
         {pcRunning
-          ? <button className="btn small primary" disabled><span className="mo-spin" aria-hidden="true" />Installing…</button>
+          ? <button className="btn small primary" disabled><span className="mo-spin" aria-hidden="true" />Downloading…</button>
           : pcView.action === 'download' || pcView.action === 'retry'
             ? <button className="btn small primary" disabled={anyInstall} onClick={() => pcModel && downloadBuiltin(pcModel.id)}>
                 {pcView.action === 'retry' ? 'Try again' : 'Download'}
@@ -892,7 +892,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
   return (
     <section className="ai-settings">
       <div className="ai-plain">
-        <h2>How Conrod Reads Photos</h2>
+        <h2>How Conrod reads photos</h2>
         <p className="ai-plain-state">{choiceLine(choice, { pcInstalled: pcRow.downloaded })}</p>
         <div className="ai-choices">
           {pcPlainCard()}
@@ -918,7 +918,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
           <hr className="divider" />
 
           <div className="svc-head"><h2>AI services</h2></div>
-          <p className="sub">The models on this PC are always here. Add a service for more help, pick its models from the dropdowns. Cloud prices are estimates per photo.</p>
+          <p className="sub">The helpers on this PC are always here. Add a service for more help and pick its models. Online prices are estimates per photo.</p>
 
           <div className="share-bar">
             <h3>How work is shared</h3>

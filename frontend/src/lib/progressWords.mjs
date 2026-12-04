@@ -65,7 +65,7 @@ export function photoSteps(nodes, mode = 'import') {
     }));
 }
 
-const num = (v) => Math.max(0, Math.round(Number(v) || 0)).toLocaleString('en-US');
+const num = (v) => Math.max(0, Math.round(Number(v) || 0)).toLocaleString('en-GB');
 
 /**
  * The header sentence: "<step> · <done> of <total> · <time left>", dropping the parts it does not have.

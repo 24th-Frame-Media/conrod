@@ -70,9 +70,9 @@ export function deciderNode(live, serving = null, phase = null) {
   const answered = live?.done ?? 0;
   const off = !cloud && UNAVAILABLE.has(state) && !busy && answered === 0;
   // The box says what the model is for; the file, precision and speed live in the meta line and the tooltip.
-  const sub = cloud ? serving : off ? `Decision model · ${deciderWord(state)}` : 'Decision model';
-  const frames = answered > 0 || busy ? `${answered.toLocaleString('en-US')} frames` : '';
-  const failed = live?.errors > 0 ? `${live.errors.toLocaleString('en-US')} failed` : '';
+  const sub = cloud ? serving : off ? `Moments · ${deciderWord(state)}` : 'Moments';
+  const frames = answered > 0 || busy ? `${answered.toLocaleString('en-GB')} frames` : '';
+  const failed = live?.errors > 0 ? `${live.errors.toLocaleString('en-GB')} failed` : '';
   const meta = off ? '' : [frames, failed, live?.quant, live?.avg_ms ? msWords(live.avg_ms) : ''].filter(Boolean).join(' · ');
   const title = cloud ? serving : [sub, live?.message, live?.device, live?.model].filter(Boolean).join(' · ');
   const run = phase && typeof phase === 'object' && (phase.name === 'moments' || phase.name === 'peaks') ? phase : null;
@@ -107,8 +107,8 @@ export function statusLine(status) {
   if (!status) return { tone: 'idle', title: 'Checking…', detail: '' };
   const gpu = status.gpu;
   switch (status.state) {
-    case 'no_gpu': return { tone: 'bad', title: 'Not available', detail: status.message };
-    case 'no_vram': return { tone: 'bad', title: 'Not enough video memory', detail: status.message };
+    case 'no_gpu': return { tone: 'bad', title: 'Not on this PC', detail: status.message };
+    case 'no_vram': return { tone: 'bad', title: 'Not enough graphics memory', detail: status.message };
     case 'error': return { tone: 'bad', title: 'Failed', detail: status.message };
     case 'installing': {
       const pct = status.install && status.install.total > 0 ? Math.round((status.install.done / status.install.total) * 100) : 0;

@@ -2,7 +2,7 @@
   {
     "version": "1.0.0-beta.8",
     "date": "2026-11-19",
-    "highlights": "A much smarter cull: sharpness measured on the subject itself, better pans and bursts, top-three picks, undo, a light theme and live identification.",
+    "highlights": "Sharpness measured on the subject itself, better pans and bursts, a top three for each burst, undo, a light theme and live reading.",
     "points": [
       "Sharper picks: Conrod now judges sharpness on the car, not the background.",
       "Panned shots are kept, and bursts split where the action changes.",
@@ -113,7 +113,7 @@
   {
     "version": "1.0.0-beta.7",
     "date": "2026-09-25",
-    "highlights": "Use several vision servers at once, compare vision models on your own photos, and cull shoots with people in them.",
+    "highlights": "Use several online helpers at once, compare car readers on your own photos, and cull shoots with people in them.",
     "sections": [
       {
         "title": "New",
