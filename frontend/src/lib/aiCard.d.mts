@@ -162,9 +162,15 @@ export type HelperFacts = {
   pcJudge?: boolean;
   carReader?: boolean;
   unreleased?: boolean;
+  /** The engine's per-model fit for this row: how much it needs and what the card has. */
+  vram?: { fits?: boolean; bytes?: number; card?: number } | null;
 };
 export function briefReason(message: unknown): string;
 export function helperView(helperId: string, facts?: HelperFacts): HelperView;
+export function vramNeedReason(bytes?: number, cardBytes?: number): string;
+export function vramConsequence(input?: { visionFits?: boolean; decisionFits?: boolean }): string;
+export type VramNotice = { visionFits: boolean; decisionFits: boolean; text: string };
+export function vramNotice(vram?: { visionFits?: boolean; decisionFits?: boolean } | null): VramNotice | null;
 export function decisionServices(settings?: Record<string, unknown>): ServiceState[];
 export function localJudgeEnabled(settings?: Record<string, unknown>): boolean;
 export function visionServices(cards?: readonly unknown[]): ServiceState[];

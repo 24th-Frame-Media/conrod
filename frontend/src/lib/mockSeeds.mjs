@@ -54,9 +54,11 @@ export function resolvedSettings(over = {}) {
   };
 }
 
-/** VRAM fit fixtures: both models fit concurrently, or only one fits (serial fallback). */
-export const VRAM_FITS = () => ({ cardBytes: 12 * 2 ** 30, decisionBytes: 4.8 * 2 ** 30, visionBytes: 6 * 2 ** 30, fitsBoth: true, mode: 'concurrent' });
-export const VRAM_SERIAL = () => ({ cardBytes: 8 * 2 ** 30, decisionBytes: 4.8 * 2 ** 30, visionBytes: 6 * 2 ** 30, fitsBoth: false, mode: 'serial' });
+/** VRAM fit fixtures: both models fit concurrently, only one fits (serial fallback), or a small card. */
+export const VRAM_FITS = () => ({ cardBytes: 12 * 2 ** 30, decisionBytes: 4.8 * 2 ** 30, visionBytes: 6 * 2 ** 30, fitsBoth: true, visionFits: true, decisionFits: true, mode: 'concurrent' });
+export const VRAM_SERIAL = () => ({ cardBytes: 8 * 2 ** 30, decisionBytes: 4.8 * 2 ** 30, visionBytes: 6 * 2 ** 30, fitsBoth: false, visionFits: true, decisionFits: true, mode: 'serial' });
+/** A 2 GB card: neither built-in model fits, so both per-model warnings show. */
+export const VRAM_SMALL = () => ({ cardBytes: 2 * 2 ** 30, decisionBytes: 4 * 2 ** 30, visionBytes: 3.4 * 2 ** 30, fitsBoth: false, visionFits: false, decisionFits: false, mode: 'serial' });
 
 /** Settings where both decision and vision models run locally. */
 export function bothLocalSettings(over = {}) {

@@ -446,6 +446,42 @@ const dlLabel = (size) => (size ? `Download ${size}` : 'Download');
 const joinNames = (names) => names.length <= 1 ? (names[0] || '')
   : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 
+/* ── video memory: the numbers on a row, and what Conrod does instead ─────
+   The engine reports a per-model fit; a wanted model with no room gets one
+   small line. Plain numbers only, never a model or file name. */
+const VRAM_GIB = 2 ** 30;
+const vramGb = (bytes) => `${((Number(bytes) || 0) / VRAM_GIB).toFixed(1)} GB`;
+
+/** "Needs 3.4 GB of video memory, has 2.0 GB." One visual line on a helper row. */
+export function vramNeedReason(bytes, cardBytes) {
+  const need = Number(bytes) || 0;
+  const card = Number(cardBytes) || 0;
+  const needLine = need > 0 ? `Needs ${vramGb(need)} of video memory,` : 'Needs more video memory,';
+  const cardLine = card > 0 ? `has ${vramGb(card)}.` : 'no usable graphics card.';
+  return `${needLine} ${cardLine}`;
+}
+
+/** The one-sentence consequence when a built-in model does not fit. */
+export function vramConsequence({ visionFits = true, decisionFits = true } = {}) {
+  if (visionFits && decisionFits) return '';
+  if (!visionFits && !decisionFits) {
+    return 'Conrod may not run both helpers here, so it can use an online helper or read photos on the processor.';
+  }
+  if (!visionFits) {
+    return 'Conrod may not read photos here, so it can use an online helper or the processor.';
+  }
+  return 'Conrod may not be able to judge moments here, so it will use an online helper if one is set up.';
+}
+
+/** The AI card's quiet warning line, or null when both built-in models fit. */
+export function vramNotice(vram) {
+  if (!vram) return null;
+  const visionFits = vram.visionFits !== false;
+  const decisionFits = vram.decisionFits !== false;
+  if (visionFits && decisionFits) return null;
+  return { visionFits, decisionFits, text: vramConsequence({ visionFits, decisionFits }) };
+}
+
 /**
  * The status of one helper row. `f` carries only facts the card already has:
  *  - all: `on` (the row's switch);
@@ -465,9 +501,15 @@ export function helperView(helperId, f = {}) {
   const keyless = online.find((s) => !s.ready);
   const view = (word, tone, reason, action = null, note = true, hover = reason) => ({ word, tone, reason, hover, action, note });
   const failedView = (error) => view('Download failed', 'warn', briefReason(error), { kind: 'retry', label: 'Try again' }, true, String(error || '').trim() || briefReason(error));
+  // A wanted model that the card cannot hold gets the real numbers, in the
+  // amber warn tone. It is not a failed download, and its switch still works.
+  const memoryWarn = f.vram && f.vram.fits === false && Number(f.vram.bytes) > 0
+    ? view('Needs more memory', 'warn', vramNeedReason(f.vram.bytes, f.vram.card))
+    : null;
 
   if (helperId === DECISION_HELPER) {
     const later = f.unreleased ? NOT_OUT : '';
+    if (f.pcJudge && memoryWarn) return memoryWarn;
     if (f.pcJudge && readyOnline.length) return view('Ready', 'ok', `Judged on this PC, with ${joinNames(readyOnline)} as backup.`, null, false);
     if (f.pcJudge) return view('Ready', 'ok', 'Judged on this PC.', null, false);
     if (readyOnline.length) return view('Ready', 'ok', `Judged by ${joinNames(readyOnline)}.`, null, false);
@@ -482,6 +524,7 @@ export function helperView(helperId, f = {}) {
   if (helperId === VISION_HELPER) {
     const pc = f.pc || { state: 'missing' };
     const pcReady = pc.state === 'ready';
+    if (pcReady && memoryWarn) return memoryWarn;
     if (pcReady && readyOnline.length) return view('Ready', 'ok', `Reads cars on this PC and through ${joinNames(readyOnline)}.`, null, false);
     if (pcReady) return view('Ready', 'ok', 'Reads cars on this PC.', null, false);
     if (readyOnline.length) return view('Ready', 'ok', `Reads cars through ${joinNames(readyOnline)}.`, null, false);

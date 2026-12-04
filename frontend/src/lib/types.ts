@@ -148,6 +148,10 @@ export type IdentifyVram = {
   decisionBytes: number;
   visionBytes: number;
   fitsBoth: boolean;
+  /** The card can hold the local reader; true when no built-in reader is wanted. */
+  visionFits: boolean;
+  /** The card can hold the on-PC decision model; true when it is not wanted. */
+  decisionFits: boolean;
   mode: 'concurrent' | 'serial';
 };
 
