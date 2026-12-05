@@ -21,5 +21,6 @@ export function t(text: string, vars?: Vars, context?: string): string;
 export function tn(one: string, other: string, n: number, vars?: Vars, context?: string): string;
 export function fmtNumber(n: number, options?: Intl.NumberFormatOptions): string;
 export function fmtDate(value: Date | number, options?: Intl.DateTimeFormatOptions): string;
+export function listFormat(items: readonly string[]): string;
 export function fmtDuration(seconds: number): string;
 export function __setCatalogForTests(code: LocaleCode, catalogValue: Record<string, unknown>): void;

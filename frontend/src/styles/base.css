@@ -269,12 +269,12 @@ button.crumb:hover { color: var(--text); background: var(--fill-2); }
 .size-slider input[type="range"]::-moz-range-track { height: 6px; border-radius: 3px; background: var(--fill-2); }
 .size-slider input[type="range"]::-moz-range-thumb { width: 24px; height: 24px; border: 0; border-radius: 50%; background: var(--text-dim); }
 /* Mode tabs: the three views of an open album. The selected tab is a neutral surface step, never blue. */
-.mode-tabs { display: flex; gap: 2px; padding: 2px; margin-bottom: var(--space-1); background: var(--surface-2); border: 1px solid var(--line-soft); border-radius: var(--radius); }
-.mode-tab { flex: 1; min-width: 0; height: 28px; padding: 0 var(--space-1); display: flex; align-items: center; justify-content: center; gap: var(--space-1); background: transparent; border: 0; border-radius: var(--radius-sm); color: var(--text-dim); font-size: var(--fs-sm); }
+.mode-tabs { display: flex; justify-content: space-between; gap: 2px; padding: 2px; margin-bottom: var(--space-1); background: var(--surface-2); border: 1px solid var(--line-soft); border-radius: var(--radius); }
+.mode-tab { flex: 0 1 auto; min-width: fit-content; height: 28px; padding: 0 var(--space-1); display: flex; align-items: center; justify-content: center; gap: var(--space-1); white-space: nowrap; background: transparent; border: 0; border-radius: var(--radius-sm); color: var(--text-dim); font-size: var(--fs-sm); }
 .mode-tab:hover { color: var(--text); border-color: transparent; }
 .mode-tab.on { background: var(--surface-3); color: var(--text); }
 .mode-tab kbd { font-size: 11px; padding: 0 4px; border-color: var(--line-soft); }
-@media (max-width: 1500px) { .mode-tab kbd { display: none; } }
+@media (max-width: 1600px) { .mode-tab kbd { display: none; } }
 .side-slot:empty { display: none; }
 .side-row.keepers .side-row-label::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: var(--space-2); border-radius: 50%; background: var(--keeper); vertical-align: 1px; }
 .side-row:disabled { opacity: .45; cursor: default; }
@@ -594,8 +594,9 @@ dialog[open] { animation: dialog-in .18s var(--ease); }
 .splash-name { font-size: var(--fs-fig); font-weight: 400; margin: 0; }
 .splash-name b { font-weight: 500; }
 .splash-ver { color: var(--text-mute); font-size: var(--fs-xs); font-weight: 400; margin: 2px 0 0; }
-.splash-now { grid-column: 1 / -1; margin: var(--space-5) 0 var(--space-3); min-height: 40px; }
-.splash-msg { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-3); color: var(--text-dim); font-size: var(--fs-sm); margin: 0; }
+.splash-now { grid-column: 1 / -1; margin: var(--space-5) 0 var(--space-3); min-height: 40px; min-width: 0; }
+.splash-msg { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-3); min-width: 0; color: var(--text-dim); font-size: var(--fs-sm); margin: 0; }
+.splash-msg > span:first-child { flex: 1 1 auto; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .splash-msg.warn { color: var(--warn); }
 .splash-count { color: var(--text-mute); font-size: var(--fs-xs); flex: none; }
 .splash-model { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px var(--space-2); color: var(--text-mute); font-size: var(--fs-xs); margin: var(--space-1) 0 0; }

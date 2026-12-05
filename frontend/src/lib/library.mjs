@@ -39,7 +39,7 @@ export const queueLabel = (position) => {
   return t('Queued · {position} in line', { position: `${n}${s}` });
 };
 export const albumCount = (n) => plural(n, 'album');
-export const groupTitle = (name, count) => t('{group} · {count}', { group: name, count });
+export const groupTitle = (name, count) => t('{group} · {count}', { group: name, count: fmtNumber(count) });
 
 // ── the album wall's scale ──
 /** Cover cards never get narrower than this, whatever the thumbnail slider says. */

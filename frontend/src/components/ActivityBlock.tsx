@@ -8,7 +8,7 @@ import { estimateEta, etaLabel, overallCount } from '../lib/scan.mjs';
 import { leftWords, stepName } from '../lib/progressWords.mjs';
 import { stageName } from '../lib/stageState.mjs';
 import { Icon } from './basics';
-import { t, tx } from '../lib/i18n.mjs';
+import { fmtNumber, t, tx } from '../lib/i18n.mjs';
 import { engineText } from '../lib/engineText.mjs';
 import { splitWriteFailure, folderOf, jobIdOfTask } from '../lib/activityError.mjs';
 import { openPath } from '@tauri-apps/plugin-opener';
@@ -78,6 +78,16 @@ export function ActivityBlock({
   const setupHealth = healthStatus({ tasks: [], models });
   const failedWrites = finishedTasks.filter(isFileWriteFailure);
   const failedForJob = (id: number) => failedWrites.find((task) => jobIdOfTask(task) === id);
+  /** An album's own unreadable frames: the count and the engine's first
+   *  `<file>: <reason>` sample, never a made-up name. */
+  const readFailuresFor = (id: number | null) => {
+    if (id == null) return null;
+    const job = jobs.find((item) => item.id === id);
+    const count = Number(job?.errors ?? 0);
+    if (!(count > 0)) return null;
+    const sample = job?.error_samples?.[0] ?? (status.scan?.job === id ? status.scan.error_samples?.[0] : '');
+    return { count, sample: sample ?? '' };
+  };
   const writeFailure = (task: Task) => splitWriteFailure(task.error || task.detail);
   const showFile = (path: string) => {
     const folder = folderOf(path);
@@ -168,6 +178,10 @@ export function ActivityBlock({
   })();
   const running = activeTasks.length > 0 || status.activeJob != null || identifyingId != null;
   const openId = activeJobId ?? status.activeJob ?? identifyingId;
+  /** A failed task names its album: show how many of its frames could not be read,
+   *  so the badge never sits on a bare "Failed". */
+  const failedTask = status.tasks.find((task) => task.state === 'failed' && !isFileWriteFailure(task));
+  const headerFailures = !running && failedTask ? readFailuresFor(jobIdOfTask(failedTask) ?? null) : null;
   // One source of truth with the Scan screen: its stage word and its overall counter, never the
   // engine task's operation label or its keeper count.
   const scanHead = scan?.progress ? (() => {
@@ -201,7 +215,12 @@ export function ActivityBlock({
         >
           <span className="light" aria-hidden="true" />
           <span className="act-text">
-            <b className="act-title">{running ? (jobs.find((j) => j.id === (status.activeJob ?? identifyingId))?.label ?? engineText(health.label)) : engineText(health.label)}</b>
+            <b className="act-title">{running ? (jobs.find((j) => j.id === (status.activeJob ?? identifyingId))?.label ?? t(health.label)) : t(health.label)}</b>
+            {!running && headerFailures && (
+              <span className="act-step" title={headerFailures.sample ? engineText(headerFailures.sample) : undefined}>
+                {t('{count} files could not be read', { count: fmtNumber(headerFailures.count) })}
+              </span>
+            )}
             {running && <span className="act-step">{scanHead?.step || (summaryTask ? stepWord(summaryTask.label) : t('Working'))}</span>}
             {!running && waiting.length > 0 && <span className="act-step">{t('{count} waiting', { count: plural(waiting.length, 'album') })}</span>}
             {running && runMeta && <span className="act-step num">{runMeta}</span>}
@@ -241,7 +260,7 @@ export function ActivityBlock({
               </button>
             </div>
             <span className={`act-pill state ${pill.tone === 'busy' ? 'running' : pill.tone === 'error' ? 'failed' : pill.tone === 'warn' ? 'paused' : 'done'}`}>
-              {engineText(pill.label)}
+              {t(pill.label)}
             </span>
           </div>
 
@@ -400,6 +419,7 @@ export function ActivityBlock({
                         const showPartialBar = !isDone && progressPct != null && progressPct > 0 && progressPct < 100;
                         const reason = failedWrite ? writeFailure(failedWrite).reason : '';
                         const reasonTitle = failedWrite ? engineText(failedWrite.error || failedWrite.detail) : undefined;
+                        const readFailures = readFailuresFor(row.id);
                         return (
                           <button
                             type="button"
@@ -415,6 +435,12 @@ export function ActivityBlock({
                             </span>
                             {showFailedWrite && reason && (
                               <span className="jobs-row-meta muted selectable" title={reasonTitle}>{engineText(reason)}</span>
+                            )}
+                            {readFailures && (
+                              <span className="jobs-row-meta muted selectable" title={readFailures.sample ? engineText(readFailures.sample) : undefined}>
+                                {t('{count} files could not be read', { count: fmtNumber(readFailures.count) })}
+                                {readFailures.sample ? ` · ${engineText(readFailures.sample)}` : ''}
+                              </span>
                             )}
                             {showPartialBar && (
                               <span className="jobs-bar thin" aria-label={t('{percent} percent', { percent: progressPct })}>
@@ -434,11 +460,22 @@ export function ActivityBlock({
                 <div className="activity-history-list">
                   {finishedTasks.map((task) => {
                     const file = task.state === 'failed' ? writeFailure(task) : { path: '', reason: '' };
+                    // A failed album task can carry no reason of its own. Its job still
+                    // knows how many frames could not be read, and samples a few.
+                    const failedReads = task.state === 'failed' && !task.error && !task.detail
+                      ? readFailuresFor(jobIdOfTask(task) ?? null)
+                      : null;
                     return (
                       <div className="task" key={task.id}>
                         <div className="task-row"><b>{engineText(task.label)}</b><span className={`state ${task.state}`}>{task.state}</span></div>
                         {(task.error || task.detail || task.total > 0) && (
                           <small className="muted selectable" title={task.error ? engineText(task.error) : undefined}>{engineText(task.error || task.detail) || t('{done} of {total}', { done: task.done.toLocaleString(), total: task.total.toLocaleString() })}</small>
+                        )}
+                        {failedReads && (
+                          <small className="muted selectable" title={failedReads.sample ? engineText(failedReads.sample) : undefined}>
+                            {t('{count} files could not be read', { count: fmtNumber(failedReads.count) })}
+                            {failedReads.sample ? ` · ${engineText(failedReads.sample)}` : ''}
+                          </small>
                         )}
                         {file.path && (
                           <button type="button" className="act-inline-btn" onClick={() => showFile(file.path)}>{t('Show the 1 file')}</button>
