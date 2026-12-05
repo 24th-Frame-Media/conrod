@@ -1,5 +1,5 @@
 export type WizardChoice = { id: string; title: string; hint?: string };
-export type WizardGroup = { id: string; title: string; hint: string; choices: WizardChoice[] };
+export type WizardGroup = { id: string; title: string; category: string; hint: string; choices: WizardChoice[] };
 export type PeopleAnswer = 'none' | 'around' | 'faces';
 /** The profile the wizard saves, as the engine stores it in the global `user_profile` setting. */
 export type UserProfile = {
@@ -24,6 +24,11 @@ export type SummaryLine = { preset: string; title: string; looks: string[]; read
 
 export const WIZARD_GROUPS: WizardGroup[];
 export const WIZARD_PRESETS: string[];
+export const WIZARD_STEPS: readonly string[];
+export const WIZARD_SCREENS: readonly string[];
+export function wizardStepName(index: number): string;
+export function wizardScreenTitle(index: number): string;
+export function wizardLanguageOptions(): { code: string; name: string }[];
 export const PEOPLE_PRESETS: string[];
 export const PEOPLE_ANSWERS: { id: PeopleAnswer; title: string; hint: string }[];
 export const READ_LABELS: Record<string, string>;

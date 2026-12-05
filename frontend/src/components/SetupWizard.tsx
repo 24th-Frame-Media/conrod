@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { call, engine, mocked } from '../lib/api';
 import { builtinVisionEnabled, localModelNeeds, needsLine, setBuiltinVision, vramConsequence, vramWords } from '../lib/aiCard.mjs';
-import { sizeWords } from '../lib/decider.mjs';
 import {
-  PEOPLE_ANSWERS, PEOPLE_PRESETS, READ_KEYS, READ_LABELS, WIZARD_GROUPS, answersFromProfile, buildProfile, choiceTitle, listWords,
-  orderSelected, prefilledReads, profileOf, readerApplies, summaryLines, type PeopleAnswer,
+  PEOPLE_ANSWERS, PEOPLE_PRESETS, READ_KEYS, READ_LABELS, WIZARD_GROUPS, WIZARD_STEPS, answersFromProfile, buildProfile, choiceTitle, listWords,
+  orderSelected, prefilledReads, profileOf, readerApplies, summaryLines, type PeopleAnswer, wizardLanguageOptions, wizardScreenTitle,
+  wizardStepName,
 } from '../lib/wizard.mjs';
-import { sizeChoice, sizeDownloadIds, sizeOption, sizeToInstall, wizardSizeOptions } from '../lib/modelSize.mjs';
+import { sizeChoice, sizeDownloadBytes, sizeDownloadIds, sizeOption, sizeToInstall, wizardSizeChoice, wizardSizeOptions } from '../lib/modelSize.mjs';
 import type { DeciderStatus, ModelInfo, ModelSizes, Settings } from '../lib/types';
 import { Icon, Portal } from './basics';
 import { StrictnessSlider } from './StrictnessSlider';
-import { t, tx } from '../lib/i18n.mjs';
+import { getLocaleChoice, setLocale, t } from '../lib/i18n.mjs';
+import { useLocale } from '../state/useLocale';
 
 type Props = {
   visible: boolean;
@@ -23,10 +24,9 @@ type Props = {
   toast: (message: string, options?: { tone?: 'ok' | 'error' }) => void;
 };
 
-const STEPS = [tx('What you shoot'), tx('People and reading'), tx('How picky'), tx('This computer'), tx('All set')] as const;
 const gb = (bytes: number) => (bytes / 2 ** 30).toFixed(1) + ' GB';
 /** Dev mock only: `&wizstep=3` opens the wizard on that screen for screenshots. */
-const devStep = () => (import.meta.env.DEV && mocked ? Math.min(STEPS.length - 1, Math.max(0, Number(new URLSearchParams(location.search).get('wizstep')) || 0)) : 0);
+const devStep = () => (import.meta.env.DEV && mocked ? Math.min(WIZARD_STEPS.length - 1, Math.max(0, Number(new URLSearchParams(location.search).get('wizstep')) || 0)) : 0);
 
 /**
  * First-run setup: five short screens that tune Conrod to the photographer. Every answer is optional (Enter or Next
@@ -50,7 +50,7 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
   const [visionRow, setVisionRow] = useState<ModelInfo | null>(null);
   const [useVision, setUseVision] = useState<boolean | null>(null);
   const [deciderRow, setDeciderRow] = useState<ModelInfo | null>(null);
-  // Best quality, Smaller and faster, or Automatic: the engine's facts and the answer.
+  // Best quality or Smaller and faster: the engine's facts and the answer.
   const [sizes, setSizes] = useState<ModelSizes | null>(null);
   const [size, setSizeWord] = useState<string>(() => sizeChoice(settings));
   const [saving, setSaving] = useState(false);
@@ -91,17 +91,18 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
   const wantDecider = useDecider ?? (installed ? status.enabled : false);
   // One size per model: the engine's own download and video-memory figures, with
   // the same wording for both (see needsLine). Below the video-memory figure the
-  // model cannot be held.
-  // The size chosen below decides what is downloaded and what it needs.
+  // model cannot be held. The wizard preselects the size this card holds, so the
+  // recommendation and the selected radio are always the same one.
   const freeBytes = status?.gpu ? status.gpu.free : sizes?.freeBytes ?? null;
-  const visionSize = sizeOption(sizes?.spotter, sizeToInstall(size, sizes?.spotter, freeBytes) ?? 'small');
-  const deciderSize = sizeOption(sizes?.decider, sizeToInstall(size, sizes?.decider, freeBytes) ?? 'small');
-  const sizeChoices = sizes ? wizardSizeOptions([sizes.spotter, sizes.decider], freeBytes, size) : [];
+  const chosenSize = wizardSizeChoice(size, sizes ? [sizes.spotter, sizes.decider] : [], freeBytes);
+  const visionSize = sizeOption(sizes?.spotter, sizeToInstall(chosenSize, sizes?.spotter, freeBytes) ?? 'small');
+  const deciderSize = sizeOption(sizes?.decider, sizeToInstall(chosenSize, sizes?.decider, freeBytes) ?? 'small');
+  const sizeChoices = sizes ? wizardSizeOptions([sizes.spotter, sizes.decider], freeBytes, chosenSize) : [];
   const visionNeeds = localModelNeeds('conrod-spotter-2b', visionSize && visionRow?.downloaded !== true
-    ? { total_bytes: visionSize.missingBytes, vramBytes: visionSize.vramBytes }
-    : visionRow);
+    ? { total_bytes: sizeDownloadBytes(visionSize), vramBytes: visionSize.vramBytes }
+    : { vramBytes: visionRow?.vramBytes });
   const deciderNeeds = localModelNeeds('conrod-decider-local', deciderSize
-    ? { total_bytes: deciderSize.downloadBytes, vramBytes: deciderSize.vramBytes }
+    ? { total_bytes: sizeDownloadBytes(deciderSize), vramBytes: deciderSize.vramBytes }
     : { ...deciderRow, vramBytes: typeof status?.needs === 'number' ? status.needs : deciderRow?.vramBytes });
   const VISION_VRAM = visionNeeds.vram;
   const visionInstalled = visionRow?.downloaded === true;
@@ -109,10 +110,10 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
   const visionFits = status?.gpu != null && status.gpu.free >= VISION_VRAM;
   const builtinOn = builtinVisionEnabled(settings);
   const wantVision = useVision ?? (visionInstalled ? builtinOn : visionAvailable && visionFits);
-  const visionBytes = visionNeeds.download;
   const deciderAvailable = deciderRow?.available !== false;
   const deciderFits = status?.gpu != null && status.gpu.free >= deciderNeeds.vram;
   const installDecider = status != null && !installed && wantDecider && deciderFits && deciderAvailable;
+  useLocale();
 
   // Focus the first control of each screen, so the keyboard picks up where the eyes are.
   useEffect(() => {
@@ -135,7 +136,7 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
       }
       if (!skip && status != null && installed && wantDecider !== status.enabled) patch.use_decider = wantDecider;
       else if (!skip && installDecider) patch.use_decider = true;
-      if (!skip && sizes != null && size !== sizeChoice(settings)) patch.model_size = size;
+      if (!skip && sizes != null && chosenSize !== sizeChoice(settings)) patch.model_size = chosenSize;
       const saved = await call<Settings>('save_settings', patch);
       onSaved(saved);
       if (installVision) {
@@ -164,9 +165,9 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
     } finally {
       setSaving(false);
     }
-  }, [settings, profile, visionRow, visionInstalled, wantVision, visionAvailable, builtinOn, wantDecider, installDecider, installed, status, sizes, size, visionSize, onSaved, onClose, toast]);
+  }, [settings, profile, visionRow, visionInstalled, wantVision, visionAvailable, builtinOn, wantDecider, installDecider, installed, status, sizes, chosenSize, visionSize, onSaved, onClose, toast]);
 
-  const last = step === STEPS.length - 1;
+  const last = step === WIZARD_STEPS.length - 1;
   const next = () => { if (last) void save(false); else setStep((s) => s + 1); };
   const back = () => setStep((s) => Math.max(0, s - 1));
   const skip = () => void save(true);
@@ -196,18 +197,28 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
       <div className="import-overlay wizard-overlay">
         <div className="import-dialog wizard-sheet" role="dialog" aria-modal="true" aria-labelledby="wizard-title" ref={sheet}>
           <button type="button" className="close-x" aria-label={t("Skip setup")} title={t("Skip setup (Esc)")} onClick={skip} disabled={saving}><Icon name="x" /></button>
-          <p className="wizard-step muted" aria-live="polite">{t('Step {step} of {total}', { step: step + 1, total: STEPS.length })}</p>
+          <div className="wizard-head">
+            <p className="wizard-step muted" aria-live="polite">{t('Step {step} of {total}', { step: step + 1, total: WIZARD_STEPS.length })}</p>
+            {step === 0 && (
+              <div className="wizard-lang">
+                <label htmlFor="wizard-lang">{t('Language')}</label>
+                <select id="wizard-lang" value={getLocaleChoice()} onChange={(e) => setLocale(e.target.value as Parameters<typeof setLocale>[0])}>
+                  {wizardLanguageOptions().map((locale) => <option key={locale.code} value={locale.code}>{locale.name}</option>)}
+                </select>
+              </div>
+            )}
+          </div>
           <ol className="wizard-dots" aria-hidden="true">
-            {STEPS.map((name, i) => <li key={name} className={i === step ? 'on' : i < step ? 'done' : ''} />)}
+            {WIZARD_STEPS.map((name, i) => <li key={name} className={i === step ? 'on' : i < step ? 'done' : ''} />)}
           </ol>
 
           {step === 0 && (
-            <section aria-label={t(STEPS[0])}>
-              <h2 id="wizard-title">{t("What do you shoot?")}</h2>
+            <section aria-label={wizardStepName(0)}>
+              <h2 id="wizard-title">{wizardScreenTitle(0)}</h2>
               <p className="lede">{t("Pick everything you shoot. Conrod uses it to decide what to look for and what to read. Skip it and nothing changes.")}</p>
               {WIZARD_GROUPS.map((group) => (
                 <fieldset className="wizard-group" key={group.id}>
-                  <legend>{t(group.title)}</legend>
+                  <legend>{t(group.category)}</legend>
                   <div className="wizard-chips">
                     {group.choices.map((choice) => (
                       <label key={choice.id} className={`wizard-chip${selected.includes(choice.id) ? ' on' : ''}`} title={t(choice.hint ?? group.hint)}>
@@ -231,8 +242,8 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
           )}
 
           {step === 1 && (
-            <section aria-label={t(STEPS[1])}>
-              <h2 id="wizard-title">{t("People, and what to read")}</h2>
+            <section aria-label={wizardStepName(1)}>
+              <h2 id="wizard-title">{wizardScreenTitle(1)}</h2>
               <p className="lede">{t("Both are optional. Anything you leave alone keeps Conrod's usual choice for that shoot.")}</p>
               {asked.map((id) => (
                 <fieldset className="wizard-ask" key={id}>
@@ -268,8 +279,8 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
           )}
 
           {step === 2 && (
-            <section aria-label={t(STEPS[2])}>
-              <h2 id="wizard-title">{t("How picky should Conrod be?")}</h2>
+            <section aria-label={wizardStepName(2)}>
+              <h2 id="wizard-title">{wizardScreenTitle(2)}</h2>
               <p className="lede">{t("How soft a photo can be before Conrod marks it as blurred.")}</p>
               <fieldset className="wizard-ask">
                 <legend>{t("Blur check")}</legend>
@@ -298,8 +309,8 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
           )}
 
           {step === 3 && (
-            <section aria-label={t(STEPS[3])}>
-              <h2 id="wizard-title">{t("This computer")}</h2>
+            <section aria-label={wizardStepName(3)}>
+              <h2 id="wizard-title">{wizardScreenTitle(3)}</h2>
               <p className="lede">{t("Conrod can read photos on this computer. It needs a graphics card with enough memory.")}</p>
               <div className="wizard-hardware" role="group" aria-label={t("Graphics card")}>
                 {!status && <p className="muted">{t("Checking your graphics card")}</p>}
@@ -333,13 +344,15 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
                       <label className="wizard-radio">
                         <input type="checkbox" checked={wantVision} onChange={(e) => setUseVision(e.target.checked)} />
                         <span>
-                          <b>{visionInstalled ? t("Use the built-in reader") : t('Download the built-in reader ({size})', { size: sizeWords(visionBytes) })}</b>
+                          <b>{visionInstalled ? t("Use the built-in reader") : t("Download the built-in reader")}</b>
                           <small>
                             {visionInstalled
                               ? t("Already on this computer, with the Conrod Spotter. It reads the subject: make, model, plate, race number, colour and caption.")
-                              : t("One download that picks up where it left off. It carries on after setup.")}
+                              : t("Reads the subject: make, model, plate, race number, colour and caption. One download that carries on after setup.")}
                           </small>
-                          <small className="wizard-needs">{needsLine('conrod-spotter-2b', visionRow, { installed: visionInstalled })}</small>
+                          <small className="wizard-needs">{needsLine('conrod-spotter-2b', visionSize
+                            ? { total_bytes: sizeDownloadBytes(visionSize), vramBytes: visionSize.vramBytes }
+                            : { total_bytes: visionNeeds.download, vramBytes: visionNeeds.vram }, { installed: visionInstalled })}</small>
                         </span>
                       </label>
                     )}
@@ -355,13 +368,15 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
                       <label className="wizard-radio">
                         <input type="checkbox" checked={wantDecider} onChange={(e) => setUseDecider(e.target.checked)} />
                         <span>
-                          <b>{installed ? t("Use the moment judge") : t('Download the moment judge ({size})', { size: sizeWords(deciderNeeds.download) })}</b>
+                          <b>{installed ? t("Use the moment judge") : t("Download the moment judge")}</b>
                           <small>
                             {installed
-                              ? t("Already on this computer. It judges which frames are the moment.")
-                              : t("One download that picks up where it left off. It carries on after setup.")}
+                              ? t("Already on this computer. It judges which frames are the moment, and the shoot type.")
+                              : t("Judges which frames are the moment, and the shoot type. One download that carries on after setup.")}
                           </small>
-                          <small className="wizard-needs">{needsLine('conrod-decider-local', { total_bytes: deciderNeeds.download, vramBytes: deciderNeeds.vram }, { installed })}</small>
+                          <small className="wizard-needs">{needsLine('conrod-decider-local', deciderSize
+                            ? { total_bytes: sizeDownloadBytes(deciderSize), vramBytes: deciderSize.vramBytes }
+                            : { total_bytes: deciderNeeds.download, vramBytes: deciderNeeds.vram }, { installed })}</small>
                         </span>
                       </label>
                     )}
@@ -376,8 +391,8 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
           )}
 
           {step === 4 && (
-            <section aria-label={t(STEPS[4])}>
-              <h2 id="wizard-title">{t("All set")}</h2>
+            <section aria-label={wizardStepName(4)}>
+              <h2 id="wizard-title">{wizardScreenTitle(4)}</h2>
               {lines.length === 0 ? (
                 <p className="lede">{t("Conrod keeps its usual choices for new albums. You can set it up again from Settings any time.")}</p>
               ) : (
@@ -408,7 +423,6 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
           )}
 
           <div className="wizard-actions">
-            <button type="button" className="ghost" onClick={skip} disabled={saving}>{t("Skip setup")}</button>
             <span className="wizard-spacer" />
             {step > 0 && <button type="button" className="ghost" onClick={back} disabled={saving}>{t("Back")}</button>}
             <button type="button" className={step === 0 && selected.length === 0 && !last ? 'ghost' : 'primary'} data-wizard-focus={step === 4 ? '' : undefined} onClick={next} disabled={saving}>

@@ -8,7 +8,7 @@
  * No jargon on screen: never a bit count, a file format or a precision name.
  */
 import { t } from './i18n.mjs';
-import { packSizeWords, vramWords } from './aiCard.mjs';
+import { needsLine, packSizeWords, vramWords } from './aiCard.mjs';
 
 export const SIZE_AUTO = 'auto';
 /** Best first: the order a choice prefers them in, and the order they are listed. */
@@ -90,13 +90,30 @@ export function sizeDownloadIds(modelId, option) {
   return [sizeRowId(modelId, option.size)];
 }
 
-/** What a download of this size costs now, in plain words: the other size may
- *  already have put a shared file on this PC, so it is the missing bytes. */
+/** What a download of this size fetches now: the other size may already have
+ *  put a shared file on this PC, so it is the missing bytes, never the whole
+ *  build again. */
+export function sizeDownloadBytes(option) {
+  if (!option) return 0;
+  return Math.max(0, Number(option.missingBytes ?? option.downloadBytes) || 0);
+}
+
+/** What a download of this size costs now, in plain words. */
 export function sizeDownloadWords(option) {
   if (!option) return '';
   if (option.installed) return t('On this PC');
-  const bytes = Number(option.missingBytes ?? option.downloadBytes) || 0;
+  const bytes = sizeDownloadBytes(option);
   return bytes > 0 ? t('About {size} download', { size: packSizeWords(bytes) }) : '';
+}
+
+/** One size's card line: the download that will really be fetched, then what
+ *  the card needs. One figure per card, from the engine's own missing bytes. */
+export function sizeNeedsWords(option) {
+  if (!option) return '';
+  return needsLine('', {
+    total_bytes: sizeDownloadBytes(option),
+    vramBytes: option.vramBytes,
+  });
 }
 
 /** Whether any download is running or waiting: the card's shared busy rule. */
@@ -178,30 +195,40 @@ export function autoRow(model, { choice = SIZE_AUTO, freeBytes = null } = {}) {
 }
 
 /**
- * The wizard's three choices for this card, with one recommendation. Below the
+ * The wizard's two choices for this card, with one recommendation. Below the
  * Best need only Smaller is ready, and Best reads as needing more video memory.
  * `models` are the engine's `sizes.spotter` and `sizes.decider`.
  */
 export function wizardSizeOptions(models, freeBytes, choice = SIZE_AUTO) {
   const recommended = recommendForCard(freeBytes, models);
   const known = freeBytes != null && Number.isFinite(Number(freeBytes));
-  return [
-    { size: SIZE_AUTO, label: sizeName(SIZE_AUTO), detail: t('Picks what fits this card.'), ready: true, recommended: false, selected: choice === SIZE_AUTO },
-    ...SIZES.map((size) => {
-      const need = largestNeed(models, size);
-      const ready = !known || need <= Number(freeBytes);
-      return {
-        size,
-        label: sizeLabel(size, need),
-        detail: ready
-          ? (size === recommended ? t('Recommended for your card') : '')
-          : t('Needs more video memory than this card has free.'),
-        ready,
-        recommended: size === recommended,
-        selected: choice === size,
-      };
-    }),
-  ];
+  const picked = wizardSizeChoice(choice, models, freeBytes);
+  return SIZES.map((size) => {
+    const need = largestNeed(models, size);
+    const ready = !known || need <= Number(freeBytes);
+    return {
+      size,
+      label: sizeLabel(size, need),
+      detail: ready
+        ? (size === recommended && size === picked ? t('Recommended for your card') : '')
+        : t('Needs more video memory than this card has free.'),
+      ready,
+      recommended: size === recommended && size === picked,
+      selected: size === picked,
+    };
+  });
+}
+
+/** The radio the wizard preselects: the saved size when it still fits, else the
+ *  free-memory recommendation. Automatic is resolved to the concrete size, so
+ *  the recommendation always sits on the radio that is selected. */
+export function wizardSizeChoice(choice, models, freeBytes) {
+  const recommended = recommendForCard(freeBytes, models);
+  if (SIZES.includes(choice)) {
+    const known = freeBytes != null && Number.isFinite(Number(freeBytes));
+    if (!known || largestNeed(models, choice) <= Number(freeBytes)) return choice;
+  }
+  return recommended ?? (SIZES.includes(choice) ? choice : SIZE_AUTO);
 }
 
 /** The settings patch for a choice. */
