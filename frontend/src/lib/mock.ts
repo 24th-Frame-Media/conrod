@@ -5,7 +5,7 @@ import { mockDeciderStatus, startDeciderSim } from './mockDecider';
 import type { ShootStats } from './shot.mjs';
 import { applyOverrides, defaultSummary, overridesOf } from './presetPolicy.mjs';
 import { profileDefaults } from './wizard.mjs';
-import type { Bootstrap, DeciderLive, Detection, Frame, GlobalStats, IdentifyItem, IdentifyLive, IdentifyStage, IdentifyVram, Job, KnownVehicle, Page, PipelineWorker, ScanDrive, ScanProgress, ScanStatus, Settings, Status, WorkerLimits } from './types';
+import type { Bootstrap, DeciderLive, ModelUpdate, ModelUpdated, ModelUpdates, Detection, Frame, GlobalStats, IdentifyItem, IdentifyLive, IdentifyStage, IdentifyVram, Job, KnownVehicle, Page, PipelineWorker, ScanDrive, ScanProgress, ScanStatus, Settings, Status, WorkerLimits } from './types';
 import * as aiCard from './aiCard.mjs';
 import { nineStages, resolvedSettings, bothLocalSettings, VRAM_SERIAL, VRAM_FITS, VRAM_SMALL } from './mockSeeds.mjs';
 import { mockHome, mockJoin, mockOS, mockPictures } from './mockPaths.mjs';
@@ -66,9 +66,44 @@ const PACK_VRAM = 3.5 * 2 ** 30;
 let installedPacks = new Set<string>(['vehicles']);
 let packDlSeed = false;
 
+/** Dev QA: `&update=1` offers a newer Conrod Spotter (and a smaller Decider
+ *  build); `&update=installing` opens with the Spotter update downloading. */
+const updateParam = params().get('update');
+const MOCK_UPDATES: ModelUpdate[] = [
+  {
+    id: 'spotter:newer:v5-q8_0:5e5e5e5e5e5e-f1f1f1f1f1f1', model: 'spotter', kind: 'newer_version', name: 'Conrod Spotter',
+    from: 'v4-q8_0', to: 'v5-q8_0', total_bytes: 2_750_000_000,
+    files: [
+      { name: 'conrod-spotter-2b-v5-q8_0.gguf', role: 'spotter', size: 1_930_605_184, sha256: '5e'.repeat(32), url: 'https://huggingface.co/kapsikkum/conrod-spotter-2b/resolve/main/conrod-spotter-2b-v5-q8_0.gguf' },
+      { name: 'mmproj-conrod-spotter-2b-v5-f16.gguf', role: 'spotter-mmproj', size: 819_394_816, sha256: 'f1'.repeat(32), url: 'https://huggingface.co/kapsikkum/conrod-spotter-2b/resolve/main/mmproj-conrod-spotter-2b-v5-f16.gguf' },
+    ],
+  },
+  {
+    id: 'decider:variant:v4-q4_k_m:4b4b4b4b4b4b', model: 'decider', kind: 'new_variant', name: 'Conrod Decider',
+    from: 'v4-q8_0', to: 'v4-q4_k_m', total_bytes: 1_270_000_000,
+    files: [
+      { name: 'conrod-decider-2b-v4-q4_k_m.gguf', role: 'decider', size: 1_270_000_000, sha256: '4b'.repeat(32), url: 'https://huggingface.co/kapsikkum/conrod-decider-2b/resolve/main/conrod-decider-2b-v4-q4_k_m.gguf' },
+    ],
+  },
+];
+let mockUpdates: ModelUpdate[] = updateParam ? [...MOCK_UPDATES] : [];
+let mockUpdated: ModelUpdated | null = null;
+let mockChecking = false;
+let mockCheckedAt = Math.floor(Date.now() / 1000) - 3 * 3600;
+let updateSeedStarted = false;
+
+function mockUpdatesSnapshot(): ModelUpdates {
+  return {
+    enabled: cache?.settings.check_model_updates !== false,
+    checking: mockChecking, checkedAt: mockCheckedAt, error: null,
+    updates: mockUpdates, waiting: mockUpdates.filter((u) => u.kind !== 'new_variant').length, updated: mockUpdated,
+  };
+}
+
 function startMockInstall(id: string, opts: { fail?: boolean; slow?: boolean } = {}) {
   if (installTimer != null) window.clearInterval(installTimer);
-  const total = id === 'builtin-vision' ? VISION_TOTAL : id === 'decider' ? DECIDER_TOTAL : PACK_TOTAL;
+  const update = mockUpdates.find((u) => `update:${u.model}` === id);
+  const total = update ? update.total_bytes : id === 'builtin-vision' ? VISION_TOTAL : id === 'decider' ? DECIDER_TOTAL : PACK_TOTAL;
   const failAt = opts.fail ? Math.round(total * 0.3) : null;
   mockInstall = { id, done: 0, total, error: null };
   const step = Math.round(total / (opts.slow ? 400 : 40));
@@ -85,6 +120,10 @@ function startMockInstall(id: string, opts: { fail?: boolean; slow?: boolean } =
       if (id === 'builtin-vision') visionInstalled = true;
       else if (id === 'decider') decisionInstalled = true;
       else if (id.startsWith('pack:')) installedPacks.add(id.slice(5));
+      else if (update) {
+        mockUpdates = mockUpdates.filter((u) => u.model !== update.model);
+        mockUpdated = { model: update.model, name: update.name, to: update.to, at: Math.floor(Date.now() / 1000) };
+      }
       mockInstall = null;
       if (installTimer != null) window.clearInterval(installTimer);
       installTimer = null;
@@ -305,7 +344,7 @@ function makeDb(): Db {
     // Per-stage identify switches and local-model worker concurrency seats.
     identify_ocr: true, identify_decision: true, identify_vision_workers: 2, identify_decision_workers: 1,
     use_known_vehicles: true, normalise_names: true, write_rating: true, write_label: true, overwrite_rating: false, overwrite_label: false, write_caption: true,
-    overwrite_caption: false, write_plate_keyword: true, write_sidecar_for_raw: true, keyword_prefix: 'conrod', close_to_tray: false,
+    overwrite_caption: false, write_plate_keyword: true, write_sidecar_for_raw: true, keyword_prefix: 'conrod', close_to_tray: false, check_model_updates: true,
   };
   return { jobs, frames, dets, known, settings, identifyVram: seededVram(), ticks: 0, identifySkipped: false };
 }
@@ -518,7 +557,11 @@ export async function mockCall<T>(action: string, args: unknown): Promise<T> {
       }
       // The Settings page opens with one reader installed (Cars and bikes, in
       // use) and a second one downloading, so the states are all visible.
-      if (!packDlSeed && params().get('page') === 'settings' && !aidl) {
+      if (updateParam === 'installing' && !updateSeedStarted) {
+        updateSeedStarted = true;
+        startMockInstall('update:spotter', { slow: true });
+      }
+      if (!packDlSeed && params().get('page') === 'settings' && !aidl && !updateParam) {
         packDlSeed = true;
         startMockInstall('pack:people', { slow: true });
       }
@@ -526,7 +569,20 @@ export async function mockCall<T>(action: string, args: unknown): Promise<T> {
         rows: localRows(), packs: packCatalogue().filter((p) => p.published),
         catalogue: packCatalogue(), queue: [],
         install: mockInstall, identifyVram: db.identifyVram,
+        updates: mockUpdatesSnapshot(),
       });
+    }
+    case 'check_model_updates': {
+      mockChecking = true;
+      window.setTimeout(() => { mockChecking = false; mockCheckedAt = Math.floor(Date.now() / 1000); }, 1500);
+      return out({ checking: true });
+    }
+    case 'install_model_update': {
+      const update = mockUpdates.find((u) => u.id === a.id);
+      if (!update) throw new Error('That update is no longer offered. Check again for the latest.');
+      if (mockInstall && !mockInstall.error) throw new Error('Another download is running. Update the model when it finishes.');
+      startMockInstall(`update:${update.model}`);
+      return out({ operation: 'Updating models', id: update.id, progressId: `update:${update.model}` });
     }
     case 'health': {
       // `&health=real` seeds the same row shape the engine sends (one row per
@@ -696,12 +752,12 @@ export async function mockCall<T>(action: string, args: unknown): Promise<T> {
       // `&devserver=up|down|reconnecting` forces the live-reload chip's state
       // (connected / bundled-UI fallback / retrying) for QA screenshots.
       return out({
-        jobs: db.jobs, settings: db.settings, status: status(db), models: localRows(),
-        identifyVram: db.identifyVram,
+        jobs: db.jobs, settings: db.settings, status: { ...status(db), modelUpdates: mockUpdatesSnapshot().waiting }, models: localRows(),
+        identifyVram: db.identifyVram, modelUpdates: mockUpdatesSnapshot(),
         dev: params().has('dev'), devUrl: 'http://localhost:1420', devServer: params().has('dev') && params().get('devserver') !== 'down',
         devHome: '~/.conrod-dev',
       } satisfies Bootstrap);
-    case 'status': return out(status(db));
+    case 'status': return out({ ...status(db), modelUpdates: mockUpdatesSnapshot().waiting });
     case 'scan_status': {
       const id = Number(a.jobId) || 0;
       const job = db.jobs.find((j) => j.id === id);

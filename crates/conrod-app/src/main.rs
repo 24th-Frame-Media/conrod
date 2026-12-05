@@ -241,6 +241,8 @@ fn main() {
             conrod_engine::lightroom::set_plugin_source(lightroom_plugin_dir(app));
             conrod_engine::lightroom::sync_on_start(&desktop);
             conrod_engine::operations::enable_auto_apply();
+            // Once a day, off the start-up path: newer builds of Conrod's own models.
+            conrod_engine::updates::start_background(&desktop);
             app.asset_protocol_scope()
                 .allow_directory(desktop.root.join("cache"), true)?;
             app.manage(desktop);

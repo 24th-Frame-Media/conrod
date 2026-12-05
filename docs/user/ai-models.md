@@ -287,6 +287,36 @@ The key test loads OpenCode's model list and spends no model credit.
 - **Save changes** at the bottom saves everything.
 - An album can follow this switch or set its own. When vision is off for an album, the scan screen says so ("vision model off for this album").
 
+### Keeping Conrod's own models up to date
+
+Conrod Spotter (it reads cars and bikes) and Conrod Decider (it answers the moment questions) are Conrod's own models.
+Sometimes a better build comes out: a fixed version under the same name, a new version (for example version 5), or
+a smaller 4-bit build that needs less video memory.
+
+- **When Conrod looks.** Once a day, in the background, a little while after Conrod starts. It never looks during a
+  scan, and it never slows start-up. You can also press **Check now** at any time.
+- **What is contacted.** Only **huggingface.co**, the site the models are downloaded from in the first place. Conrod
+  asks for the list of files in the two model folders (`kapsikkum/conrod-spotter-2b` and `kapsikkum/conrod-decider-2b`)
+  and nothing else: no account, no key, nothing about you, your PC or your photos. If the site cannot be reached,
+  nothing happens; Conrod tries again later.
+- **How Conrod knows a build is newer.** Each model file has a fingerprint (a checksum). Conrod compares the
+  fingerprint of the file on your PC with the one on the site, and looks for a higher version number or another build
+  of the model you have. The first check reads your existing model files once, in the background, to take their
+  fingerprints; after that it remembers them.
+- **What you see.** In **Settings > Identification > AI models**, on the **On this PC** card (and under **Advanced**):
+  a row such as "A newer Conrod Spotter is ready (2.7 GB)", one line on what changed, an **Update** button, and when
+  Conrod last checked. A small blue dot appears beside **Settings** in the sidebar while a newer model waits. Another
+  build of the same version (such as the smaller 4-bit one) is listed with a **Use this build** button but gets no dot.
+- **Installing.** **Update** downloads the new files next to the old ones. If the download stops, pressing it again
+  carries on where it stopped. Conrod checks every file against its fingerprint before using it, and only then
+  switches over. Until that moment, and whenever a download fails or is cancelled, the model you had keeps working.
+  The old files are deleted after the switch, never while a scan is running. When it is done the card says "Updated to
+  Conrod Spotter version 5." Your settings stay as they are.
+- **When it has to wait.** An update does not start while a scan or a read is running, or while another download is
+  going. The card tells you which, in plain words; press **Update** again when it is done.
+- **Turning it off.** Switch off **Check for model updates once a day** on the same card (it is also found by searching
+  Settings for "update"). Nothing is checked in the background then. **Check now** still works when you want it.
+
 ---
 
 ## 8. If something goes wrong
@@ -304,6 +334,8 @@ The key test loads OpenCode's model list and spends no model credit.
 | "Not enough video memory: X free, needs Y" (decision model) | Another program (a game, a video, Ollama) is using the card, or the card is too small for both models | Close it, or leave the on-device model off. You can select JEV through OpenCode credits for moments. (coming) The vision model can answer moment questions too. The scan works without either |
 | (coming) "Built-in vision model: not enough video memory" | The card has under about 6 GB free | Close other programs that use the graphics card, use a cloud vision server, or leave vision off |
 | (coming) The built-in vision model download stops or fails | A dropped connection or full disk (it needs about 5.2 GB free) | Press download again: it carries on where it stopped and checks the file when done |
+| "Could not reach Hugging Face to check for model updates" | No internet, or huggingface.co is down or blocked | Nothing to fix: your models keep working. Press **Check now** later |
+| "Conrod is busy with a scan. Update the model when the scan is done." | An update never replaces a model in the middle of a scan or a read | Press **Update** again when the scan has finished |
 | "No graphics card was found" | Detection runs on the processor | Fine, just slower. Cloud vision still works |
 | Moments such as "tyre smoke" never appear | No decision model on your PC and no working vision model, or the moment threshold is not reached | Check the Moments row in AI models; the scan screen says who is judging moments. Many moments show as "maybe" when the vision model judges them |
 | The bill is bigger than expected | A "thinking" model, a big model, or "read everything" | Check **Activity** on openrouter.ai; set a **credit limit** on the key; switch to `z-ai/glm-5.3-flash`; read keepers only |

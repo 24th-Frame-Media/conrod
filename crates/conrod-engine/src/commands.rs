@@ -90,6 +90,12 @@ pub struct RemovePackArgs {
     pub pack: String,
 }
 
+/// Which offered model update to install: its id from the `updates` snapshot.
+#[derive(Debug, Deserialize)]
+pub struct ModelUpdateArgs {
+    pub id: String,
+}
+
 #[derive(Debug, Deserialize)]
 pub struct PlateArgs {
     pub plate: String,
@@ -564,6 +570,10 @@ pub enum Command {
     InstallModels(InstallModelsArgs),
     /// Remove one installed reader pack's two files and their parts.
     RemovePack(RemovePackArgs),
+    /// Look for newer builds of Conrod's own models now, in the background.
+    CheckModelUpdates {},
+    /// Download, verify and switch to one offered model update.
+    InstallModelUpdate(ModelUpdateArgs),
     /// Live, disk-truth model rows + the install in flight, for the AI card.
     ModelsStatus {},
     /// Developer overrides: the effective model per slot, its source, warnings.
@@ -717,6 +727,17 @@ mod tests {
         };
         assert_eq!(a.pack, "vehicles");
         assert!(Command::parse("remove_pack", json!({})).is_err());
+        assert!(matches!(
+            Command::parse("check_model_updates", Value::Null),
+            Ok(Command::CheckModelUpdates {})
+        ));
+        let Ok(Command::InstallModelUpdate(a)) =
+            Command::parse("install_model_update", json!({"id": "spotter:newer:v5-q8_0:abc"}))
+        else {
+            panic!()
+        };
+        assert_eq!(a.id, "spotter:newer:v5-q8_0:abc");
+        assert!(Command::parse("install_model_update", json!({})).is_err());
         assert!(matches!(
             Command::parse("openrouter_check", json!({"key": "sk-test"})),
             Ok(Command::OpenRouterCheck(_))

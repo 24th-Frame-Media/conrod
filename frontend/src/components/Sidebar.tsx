@@ -15,6 +15,8 @@ type Props = {
   topRef: (el: HTMLElement | null) => void; slotRef: (el: HTMLElement | null) => void;
   /** The activity block, pinned above the footer. */
   activity?: ReactNode;
+  /** A newer build of one of Conrod's models is waiting: a small dot on Settings. */
+  updateWaiting?: boolean;
 };
 
 const DOT: Record<string, string> = { scanning: 'running', queued: 'queued', error: 'failed', retry: 'failed', stopped: 'stopped', done: 'done', indexed: 'done' };
@@ -22,7 +24,7 @@ const DOT: Record<string, string> = { scanning: 'running', queued: 'queued', err
 const dotOf = (job: Job, activeJob: number | null, queue: number[]) => DOT[statusBucket(job, { activeJob, queue }) as string] ?? '';
 
 /** The left column: where you are going (albums, the activity block), what filters the open album (sections), and a pinned footer. */
-export function Sidebar({ page, jobs, jobId, activeJob, queue, onLibrary, onOpenJob, onImport, onSettings, onHelp, topRef, slotRef, activity }: Props) {
+export function Sidebar({ page, jobs, jobId, activeJob, queue, onLibrary, onOpenJob, onImport, onSettings, onHelp, topRef, slotRef, activity, updateWaiting = false }: Props) {
   const inAlbum = page === 'Review' || page === 'Scan' || page === 'Identify';
   const ordered = [...jobs].sort((a, b) => b.created_at - a.created_at);
   return (
@@ -63,6 +65,12 @@ export function Sidebar({ page, jobs, jobId, activeJob, queue, onLibrary, onOpen
           <button type="button" className={`side-row${page === 'Settings' ? ' on' : ''}`} aria-current={page === 'Settings' ? 'page' : undefined} onClick={onSettings}>
             <Icon name="cog" size={15} />
             <span className="side-row-label">{t("Settings")}</span>
+            {updateWaiting && (
+              <>
+                <span className="side-dot update" aria-hidden="true" title={t('A model update is ready')} />
+                <span className="sr-only">{t('A model update is ready')}</span>
+              </>
+            )}
           </button>
           <button type="button" className="side-row" onClick={onHelp} title={t("Keyboard shortcuts (?)")}>
             <Icon name="keyboard" size={15} />

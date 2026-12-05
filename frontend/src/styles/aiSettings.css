@@ -389,3 +389,18 @@
 .ai-settings .rp-confirm { display: inline-flex; align-items: center; gap: var(--space-2); font-size: 11px; color: var(--text-dim); white-space: nowrap; }
 
 @media (max-width: 700px) { .ai-settings .rp-row { flex-direction: column; } .ai-settings .rp-act { align-self: flex-end; } }
+
+/* Model updates: calm rows in the reader-pack style, one small blue point for
+   a newer model, and the last-checked line with Check now. */
+.ai-settings .mu { display: flex; flex-direction: column; gap: var(--space-2); margin: var(--space-3) 0 var(--space-2); }
+.ai-settings .mu.compact { margin: var(--space-3) 0 0; }
+.ai-settings .mu-row.variant { background: transparent; }
+.ai-settings .mu-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--keeper); flex: none; align-self: center; }
+.ai-settings .mu-updated { font-size: 11px; line-height: 1.4; color: var(--good); margin: 0; }
+.ai-settings .mu-foot { display: flex; align-items: center; gap: var(--space-2); font-size: 11px; color: var(--text-mute); }
+.ai-settings .mu-foot .link { font-size: 11px; }
+.ai-settings .mu-foot .link:disabled { opacity: .5; cursor: default; text-decoration: none; }
+.ai-settings .mu-checked { font-variant-numeric: tabular-nums; }
+.ai-settings .mu-auto { display: flex; align-items: center; gap: var(--space-2); }
+.ai-settings .mu-auto-label { font-size: 11px; color: var(--text-dim); }
+.ai-settings .mu .rp-hint { margin: 0; }

@@ -943,9 +943,10 @@ impl Desktop {
                     .replace('\\', "/");
                 let settings = lock(&self.settings).clone();
                 let identify_vram = crate::vram_fit::snapshot(&settings);
+                let model_updates = crate::updates::snapshot(&settings);
                 Ok(
                     json!({"settings": settings, "jobs": self.jobs()?, "models": self.models(), "status": self.status(),
-                    "identifyVram": identify_vram,
+                    "identifyVram": identify_vram, "modelUpdates": model_updates,
                     "dev": dev, "devUrl": dev_url, "devServer": dev_server, "devHome": dev_home}),
                 )
             }
@@ -1053,6 +1054,8 @@ impl Desktop {
                 Some(pack) => crate::setup::remove_pack(self, pack),
                 None => Err(format!("There is no reader called {}.", a.pack)),
             },
+            Command::CheckModelUpdates {} => crate::updates::check_now(self),
+            Command::InstallModelUpdate(a) => crate::updates::install(self, &a.id),
             Command::ModelsStatus {} => Ok(self.models_status()),
             Command::ModelOverrides {} => Ok(self.model_overrides()),
             Command::DeciderStatus {} => Ok(crate::decider::service().status()),
@@ -1347,7 +1350,8 @@ impl Desktop {
     }
 
     pub fn models_status(&self) -> Value {
-        let identify_vram = crate::vram_fit::snapshot(&lock(&self.settings));
+        let settings = lock(&self.settings).clone();
+        let identify_vram = crate::vram_fit::snapshot(&settings);
         json!({
             "rows": self.models(),
             // The same reader-pack rows, for the Reader packs section.
@@ -1360,6 +1364,9 @@ impl Desktop {
             // The fit check again with the settings in force: a settings change
             // re-renders the AI card's concurrency warning without a restart.
             "identifyVram": identify_vram,
+            // Newer builds of the Spotter and the Decider: the last check's
+            // answer, whether one is running, and whether the daily one is on.
+            "updates": crate::updates::snapshot(&settings),
         })
     }
 
@@ -1413,7 +1420,9 @@ impl Desktop {
         });
         // The albums waiting their turn, in the order they will start.
         let queue: Vec<i64> = lock(&self.queue).iter().copied().collect();
-        json!({"revision":self.hub.version(),"tasks":tasks,"log":self.hub.log(),"operations":operations,"activeJob":active_job,"queue":queue,"scan":scan})
+        // Model updates waiting: the Settings entry's small dot.
+        let model_updates = crate::updates::waiting();
+        json!({"revision":self.hub.version(),"tasks":tasks,"log":self.hub.log(),"operations":operations,"activeJob":active_job,"queue":queue,"scan":scan,"modelUpdates":model_updates})
     }
 
     /// What this album's scan is doing right now, for the worker screen's entry

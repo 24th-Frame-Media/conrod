@@ -282,6 +282,10 @@ export const FIELDS = {
   overwrite_label: { label: 'Overwrite existing colour labels', kind: 'toggle' },
   overwrite_caption: { label: 'Overwrite existing captions', kind: 'toggle' },
   close_to_tray: { label: 'Keep running in the tray when closed', kind: 'toggle' },
+  check_model_updates: {
+    label: 'Check for model updates once a day', kind: 'toggle',
+    hint: 'Conrod only asks huggingface.co, where its models come from, for the list of model files. Nothing about you or your photos is sent. Check now works even when this is off.',
+  },
 
   // ── applied automatically ──
   auto_apply: {
@@ -334,6 +338,7 @@ export const SECTIONS = [
       'use_decider', 'moments_transport', 'moments_strategy', 'moments_vlm_fallback',
       'moments_openrouter_model', 'moments_openrouter_key',
       'moments_opencode_model', 'moments_opencode_key',
+      'check_model_updates',
     ],
   },
   {

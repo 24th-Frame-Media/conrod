@@ -14,6 +14,8 @@ import type { IdentifyVram, ModelInfo, ModelsStatus, SettingValue, Settings as S
 import { sizeWords } from '../lib/decider.mjs';
 import { placeAnchoredMenu } from '../lib/anchoredMenu.mjs';
 import { IdentifyConcurrency } from '../components/IdentifyConcurrency';
+import { ModelUpdates } from '../components/ModelUpdates';
+import { updatedLine } from '../lib/modelUpdates.mjs';
 import { Icon } from '../components/basics';
 import '../styles/aiSettings.css';
 import { t } from '../lib/i18n';
@@ -91,6 +93,10 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
   // A bundled helper's missing files, fetched from its row (one install at a time).
   const [helperDl, setHelperDl] = useState<string | null>(null);
   const [helperDlError, setHelperDlError] = useState<Record<string, string>>({});
+  // Model updates: the engine's last check, and the update we just asked for.
+  const [updates, setUpdates] = useState<ModelsStatus['updates'] | null>(null);
+  const [updatePending, setUpdatePending] = useState<string | null>(null);
+  const updatingRef = useRef<string | null>(null);
   const pollRef = useRef<number | null>(null);
   const sawInstallRef = useRef(false);
   const startedAtRef = useRef(0);
@@ -257,12 +263,14 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
       setInstallInfo(res.install ?? null);
       setPackRows((res.catalogue ?? res.packs ?? []) as ModelInfo[]);
       setPackQueue(res.queue ?? []);
+      setUpdates(res.updates ?? null);
       if (res.install && res.install.id) sawInstallRef.current = true;
       // An install already in flight (started here, or before the card opened)
       // keeps its live progress polling; a finished or failed one stops it.
       // A waiting queue keeps polling too, so a queued pack starts on its own.
       const queued = (res.queue ?? []).length > 0;
-      if ((res.install && !res.install.error) || queued) {
+      // A running update check keeps polling until its answer lands.
+      if ((res.install && !res.install.error) || queued || res.updates?.checking) {
         if (pollRef.current == null) pollRef.current = window.setInterval(() => { void refreshLive(); }, 1000);
       } else if (downloading == null) {
         stopPolling();
@@ -404,6 +412,78 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
         if (!aliveRef.current) return;
         toast(checkOutcome(null, err).reason, { tone: 'error' });
       },
+    );
+  };
+
+  /* ---------- model updates: check now, install one ---------- */
+  const startPolling = () => {
+    stopPolling();
+    pollRef.current = window.setInterval(() => { void refreshLive(); }, 1000);
+    void refreshLive();
+  };
+  const checkUpdates = () => {
+    setUpdates((u) => (u ? { ...u, checking: true } : u));
+    void Promise.resolve(engine.checkModelUpdates()).then(
+      () => { if (aliveRef.current) startPolling(); },
+      (err) => { if (aliveRef.current) toast(checkOutcome(null, err).reason, { tone: 'error' }); },
+    );
+  };
+  const installUpdate = (id: string) => {
+    if (updatePending || (installInfo && !installInfo.error)) return;
+    setUpdatePending(id);
+    updatingRef.current = id;
+    void Promise.resolve(engine.installModelUpdate(id)).then(
+      () => { if (aliveRef.current) startPolling(); },
+      (err) => {
+        if (!aliveRef.current) return;
+        setUpdatePending(null);
+        updatingRef.current = null;
+        // A scan or a read in progress: the engine says why, in plain words.
+        toast(checkOutcome(null, err).reason, { tone: 'error' });
+      },
+    );
+  };
+  /* The update we asked for ends when the tracker shows it (running), when
+     the engine drops it from the list (done), or with the engine's reason. */
+  useEffect(() => {
+    const id = updatingRef.current;
+    if (!id) return;
+    const model = id.split(':')[0];
+    const row = `update:${model}`;
+    if (installInfo?.id === row) {
+      if (updatePending) setUpdatePending(null);
+      if (installInfo.error) {
+        updatingRef.current = null;
+        toast(t('Update failed: {reason}', { reason: String(installInfo.error) }), { tone: 'error' });
+      }
+      return;
+    }
+    const listed = (updates?.updates ?? []).some((u) => u.id === id);
+    if (!listed && !installInfo && updates?.updated?.model === model) {
+      updatingRef.current = null;
+      setUpdatePending(null);
+      const line = updatedLine(updates.updated);
+      if (line) toast(line, { tone: 'ok' });
+      onModelsChanged?.();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [installInfo, updates, updatePending]);
+  const updatesBlock = (compact = false) => {
+    const spotter = builtinRows['conrod-spotter-2b'];
+    const decider = builtinRows['conrod-decider-local'];
+    const anyInstalled = Boolean(spotter?.downloaded || decider?.downloaded || (updates?.updates ?? []).length);
+    if (!updates || !anyInstalled) return null;
+    return (
+      <ModelUpdates
+        snapshot={updates}
+        install={installInfo}
+        enabled={draft.check_model_updates !== false}
+        onToggle={(on) => onChange('check_model_updates', on)}
+        onCheck={checkUpdates}
+        onInstall={installUpdate}
+        pending={updatePending}
+        compact={compact}
+      />
     );
   };
 
@@ -734,6 +814,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
           <p className="mo-served">Moments are judged by {momentSt.label}{t(". The download below is only for this PC's local model.")}</p>
         )}
         {BUILTIN.models.filter((m) => m.role === 'decisions').map(builtinRow)}
+        {updatesBlock(true)}
       </div>
       <div className="svc-foot">
         <span className="foot-label">{t("Always available")}</span>
@@ -838,7 +919,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
     return bytes > 0 ? plainSize(bytes) : null;
   };
   const builtinEngineIds = Object.values(BUILTIN_ROW_ID) as string[];
-  const bundledInstall = Boolean(installInfo && !installInfo.error && !builtinEngineIds.includes(installInfo.id));
+  const bundledInstall = Boolean(installInfo && !installInfo.error && !builtinEngineIds.includes(installInfo.id) && !installInfo.id.startsWith('update:'));
   const installBundled = (id: string) => {
     if (downloading || helperDl || (installInfo && !installInfo.error)) return;
     setHelperDl(id);
@@ -1050,6 +1131,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
                 </>
               : null}
       </div>
+      {updatesBlock()}
       {readerPacksBlock()}
     </article>
   );
