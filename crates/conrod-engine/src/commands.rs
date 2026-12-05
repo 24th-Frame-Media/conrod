@@ -53,6 +53,17 @@ pub struct JobArgs {
     pub job_id: i64,
 }
 
+/// `cover`: the album card's picture. `full` asks for the cached loupe view
+/// (a full preview JPEG) when one exists; the thumbnail is always the fallback.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CoverArgs {
+    #[serde(deserialize_with = "positive")]
+    pub job_id: i64,
+    #[serde(default)]
+    pub full: bool,
+}
+
 /// `taste_rank`: score every frame's cached preview, unless it already has a
 /// score -- `force` rescores the whole album.
 #[derive(Debug, Deserialize)]
@@ -656,7 +667,7 @@ pub enum Command {
     /// keepers and quality, with gear and exposure only from the albums whose
     /// frames all record them.
     GlobalStats {},
-    Cover(JobArgs),
+    Cover(CoverArgs),
     Filling(JobArgs),
     CacheInfo {},
     CacheClear(CacheClearArgs),

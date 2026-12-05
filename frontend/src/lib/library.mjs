@@ -33,6 +33,34 @@ export const queueLabel = (position) => {
 export const albumCount = (n) => plural(n, 'album');
 export const groupTitle = (name, count) => t('{group} · {count}', { group: name, count });
 
+// ── the album wall's scale ──
+/** Cover cards never get narrower than this, whatever the thumbnail slider says. */
+export const GRID_MIN = 320;
+/** A lone album is capped at this many cells, then centred, so one card is not a wall. */
+export const LONE_SCALE = 1.5;
+
+/** The shortest track: the slider's cell, but never under a readable card. */
+export const gridMin = (cell) => Math.max(GRID_MIN, cell);
+
+/** The grid template the album wall uses: as many columns as fit, every one the same width. */
+export const gridTemplate = (cell) =>
+  `repeat(auto-fill, minmax(min(100%, max(${GRID_MIN}px, ${cell}px)), 1fr))`;
+
+/** How many whole columns fit a content width, for measuring the card size. */
+export const gridColumns = (contentWidth, cell, gap) => {
+  const min = gridMin(cell);
+  return Math.max(1, Math.floor((contentWidth + gap) / (min + gap)));
+};
+
+/** The width one card gets in a full row: every column is a 1fr share of the content. */
+export const gridCardWidth = (contentWidth, cell, gap) => {
+  const columns = gridColumns(contentWidth, cell, gap);
+  return Math.round((contentWidth - gap * (columns - 1)) / columns);
+};
+
+/** The cap for a group holding one album: at most one and a half cells, centred. */
+export const loneCardWidth = (cell) => cell * LONE_SCALE;
+
 // ── state classification ──
 /** One bucket per album state. The engine's queue wins over the stored status. */
 export function statusBucket(job, ctx = {}) {
@@ -74,6 +102,18 @@ export function visibleJobs(jobs, options) {
   const { search = '', status = 'all', activeJob = null, queue = [] } = options || {};
   const ctx = { activeJob, queue };
   return jobs.filter((j) => matchesSearch(j, search) && matchesStatus(j, status, ctx));
+}
+
+/**
+ * The one status filter's counts, in option order. The sidebar list and the
+ * visible cards both use `matchesStatus`, so a count can never disagree with
+ * what selecting that row shows. `all` is the reset and counts every album.
+ */
+export function statusCounts(jobs, ctx = {}) {
+  return STATUS_OPTIONS.map((o) => ({
+    ...o,
+    count: jobs.filter((j) => matchesStatus(j, o.value, ctx)).length,
+  }));
 }
 
 const sortCompare = (a, b, sort) => {
@@ -169,6 +209,23 @@ export function cardView(job, opts = {}) {
       break;
   }
   return { bucket, chip, primary, meta, badge, placeholder, bar, percent };
+}
+
+/**
+ * The card's `...` menu: the album actions the engine already exposes. Open
+ * and Scan again are disabled while the album is scanning, waiting its turn,
+ * or has no photos yet; Rename and Forget stay usable (Forget's confirm warns
+ * about the active album and the queue). Every item is wired, never a stub.
+ */
+export function albumMenu(job, ctx = {}) {
+  const bucket = statusBucket(job, ctx);
+  const noResults = bucket === 'empty' || bucket === 'scanning' || bucket === 'queued';
+  return [
+    { id: 'open', label: tx('Open review'), disabled: noResults },
+    { id: 'rename', label: tx('Rename album'), disabled: false },
+    { id: 'rescan', label: tx('Scan again'), disabled: noResults },
+    { id: 'forget', label: tx('Forget album'), danger: true, disabled: false },
+  ];
 }
 
 // ── the sticky status strip ──

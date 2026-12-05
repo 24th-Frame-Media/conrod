@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
   STATUS_OPTIONS, SORT_OPTIONS, plural, pct, shortDate, hiddenCopies, queueLabel,
   albumCount, groupTitle, statusBucket, isAttention, matchesSearch, matchesStatus,
-  visibleJobs, groupAlbums, cardView, stripWork, setupLine, errorBanner,
+  visibleJobs, statusCounts, groupAlbums, cardView, albumMenu, stripWork, setupLine, errorBanner,
+  GRID_MIN, LONE_SCALE, gridMin, gridTemplate, gridColumns, gridCardWidth, loneCardWidth,
 } from '../src/lib/library.mjs';
 
 const done = { id: 1, label: 'Bathurst 1000', root: 'D:\\Photos\\Bathurst', status: 'done', total: 1284, done: 1284, created_at: 1789000000, copies: 3 };
@@ -171,4 +173,64 @@ test('setup and error banners use plain language', () => {
   assert.match(errorBanner('X', 'disk_full'), /Clear them in Settings, System/);
   assert.match(errorBanner('X', 'exiftool_missing'), /focus points/);
   assert.match(errorBanner('X', 'no_gpu'), /processor/);
+});
+
+test('the album grid fits 3, 4 and 6 equal cards on 1366, 1920 and 2560', () => {
+  // Content = viewport - 248 px sidebar - 2 x 16 px zone padding; 16 px gap.
+  assert.equal(GRID_MIN, 320);
+  assert.equal(gridMin(200), 320, 'the slider cannot make a card unreadable');
+  assert.equal(gridMin(340), 340);
+  assert.equal(gridMin(420), 420);
+  assert.equal(
+    gridTemplate(340),
+    'repeat(auto-fill, minmax(min(100%, max(320px, 340px)), 1fr))',
+  );
+  assert.equal(gridColumns(1086, 340, 16), 3);
+  assert.equal(gridColumns(1640, 340, 16), 4);
+  assert.equal(gridColumns(2280, 340, 16), 6);
+  assert.equal(gridCardWidth(1086, 340, 16), 351);
+  assert.equal(gridCardWidth(1640, 340, 16), 398);
+  assert.equal(gridCardWidth(2280, 340, 16), 367);
+});
+
+test('a lone album is capped at one and a half cells and centred in its row', () => {
+  assert.equal(LONE_SCALE, 1.5);
+  assert.equal(loneCardWidth(340), 510);
+  assert.equal(loneCardWidth(420), 630);
+  const css = readFileSync(new URL('../src/styles/library.css', import.meta.url), 'utf8');
+  assert.match(css, /max-width: calc\(var\(--cell, 340px\) \* 1\.5\)/);
+  assert.match(css, /grid-column: 1 \/ -1/);
+  assert.match(css, /justify-self: center/);
+});
+
+test('the album menu offers only wired engine actions, by album state', () => {
+  const labels = (job, ctx = {}) => albumMenu(job, ctx).map((i) => i.label);
+  assert.deepEqual(labels(done), ['Open review', 'Rename album', 'Scan again', 'Forget album']);
+  assert.deepEqual(labels(indexed), labels(done));
+  assert.deepEqual(labels(stopped), labels(done));
+  assert.deepEqual(labels(retry), labels(done));
+  assert.deepEqual(albumMenu(done).filter((i) => i.disabled), []);
+  assert.equal(albumMenu(done).find((i) => i.id === 'forget').danger, true);
+  assert.equal(albumMenu(done).find((i) => i.id === 'open').danger, undefined);
+
+  for (const busy of [scanning, empty, { ...queued, queue: [5] }]) {
+    const menu = albumMenu(busy, { queue: [5] });
+    assert.deepEqual(menu.filter((i) => i.disabled).map((i) => i.id), ['open', 'rescan']);
+    assert.deepEqual(menu.filter((i) => !i.disabled).map((i) => i.id), ['rename', 'forget']);
+  }
+  // Unique ids and every item labelled, so the menu renders a real action for each row.
+  const ids = albumMenu(done).map((i) => i.id);
+  assert.equal(new Set(ids).size, ids.length);
+});
+
+test('one status filter feeds both the sidebar counts and the cards shown', () => {
+  const jobs = [done, indexed, scanning, queued, stopped, retry, empty];
+  const counts = statusCounts(jobs, {});
+  assert.deepEqual(counts.map((c) => [c.value, c.count]), [
+    ['all', 7], ['ready', 2], ['scanning', 2], ['queued', 1], ['stopped', 1], ['retry', 1],
+  ]);
+  assert.equal(counts[0].label, 'All statuses', 'the first row is the reset');
+  for (const c of counts) {
+    assert.equal(c.count, visibleJobs(jobs, { status: c.value }).length, c.value);
+  }
 });

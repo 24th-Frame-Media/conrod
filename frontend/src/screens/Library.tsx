@@ -5,12 +5,13 @@ import { GlobalStatsModal } from '../components/GlobalStatsModal';
 import { coverTint, etaText, pct } from '../lib/format';
 import { overallEta, overallFraction } from '../lib/scan.mjs';
 import {
-  STATUS_OPTIONS, SORT_OPTIONS, albumCount, cardView, groupAlbums, groupTitle,
-  matchesStatus, stripWork, visibleJobs,
+  SORT_OPTIONS, albumCount, albumMenu, cardView, groupAlbums, groupTitle,
+  statusCounts, stripWork, visibleJobs,
 } from '../lib/library.mjs';
 import { CELL_STEPS, cellIndex } from '../lib/layout.mjs';
 import { InSide } from '../components/ShellSlots';
 import { SideSection } from '../components/SideSection';
+import { useToast } from '../state/toast';
 import type { ScanLive } from '../state/useScanProgress';
 import type { Job } from '../lib/types';
 import '../styles/library.css';
@@ -24,15 +25,18 @@ type Props = {
   cell: number; onCell: (px: number) => void;
   onOpen: (job: Job) => void; onNewScan: () => void; onResume: (job: Job) => void;
   onDelete: (job: Job) => void; onUnqueue: (job: Job) => void;
+  /** Refresh the album list after a rename or a rescan, so the card and the sidebar agree. */
+  onJobsChanged: () => Promise<unknown> | void;
   /** Open the setup wizard again (the empty state offers it). */
   onSetup: () => void;
 };
 
 /** One album cover card. The same six parts in every state: chip, overflow,
  *  3:2 cover (or placeholder), badge, name + meta, one primary action. */
-function JobCard({ job, active, live, queue, scanningElsewhere, onOpen, onResume, onUnqueue, onAsk }: {
+function JobCard({ job, active, live, queue, scanningElsewhere, onOpen, onResume, onUnqueue, onAsk, onRename, onRescan }: {
   job: Job; active: boolean; live?: ScanLive; queue: number[]; scanningElsewhere: boolean;
   onOpen: () => void; onResume: () => void; onUnqueue: () => void; onAsk: () => void;
+  onRename: (label: string) => void; onRescan: () => void;
 }) {
   // While this album scans, follow the live pipeline: overall progress, not just frames written.
   const prog = active ? live?.progress : undefined;
@@ -43,15 +47,27 @@ function JobCard({ job, active, live, queue, scanningElsewhere, onOpen, onResume
 
   const [cover, setCover] = useState<string>();
   const [coverBad, setCoverBad] = useState(false);
+  // Ask for the album's cached loupe view (a full preview JPEG) when it exists;
+  // the engine falls back to the 420 px thumbnail when the view is missing.
+  // One retry on a broken image settles on the thumbnail, then the placeholder.
+  const coverRetry = useRef(false);
   useEffect(() => {
     let alive = true;
-    void call<{ path: string } | null>('cover', { jobId: job.id })
+    coverRetry.current = false;
+    void call<{ path: string } | null>('cover', { jobId: job.id, full: true })
       .then((c) => { if (alive) { setCover(asset(c?.path)); setCoverBad(false); } })
       .catch(() => undefined);
     return () => { alive = false; };
   }, [job.id, job.done]);
+  const coverFailed = () => {
+    if (coverRetry.current) { setCoverBad(true); return; }
+    coverRetry.current = true;
+    void call<{ path: string } | null>('cover', { jobId: job.id })
+      .then((c) => { setCover(asset(c?.path)); setCoverBad(false); })
+      .catch(() => setCoverBad(true));
+  };
 
-  // The ⋯ overflow is always visible; its one item opens the unchanged Confirm dialog.
+  // The ⋯ overflow holds the album actions the engine already exposes.
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -60,6 +76,16 @@ function JobCard({ job, active, live, queue, scanningElsewhere, onOpen, onResume
     window.addEventListener('pointerdown', away);
     return () => window.removeEventListener('pointerdown', away);
   }, [menuOpen]);
+  const menu = albumMenu(job, { activeJob: active ? job.id : null, queue });
+  const pick = (id: string) => {
+    setMenuOpen(false);
+    if (id === 'open') onOpen();
+    else if (id === 'rename') {
+      const next = window.prompt(t('Rename album to:'), job.label);
+      if (next && next.trim() && next.trim() !== job.label) onRename(next.trim());
+    } else if (id === 'rescan') onRescan();
+    else if (id === 'forget') onAsk();
+  };
 
   const runPrimary = () => {
     if (view.primary.action === 'unqueue') onUnqueue();
@@ -75,7 +101,7 @@ function JobCard({ job, active, live, queue, scanningElsewhere, onOpen, onResume
         {showPlaceholder ? (
           <div className="lib-placeholder"><Icon name="folder" size={30} /><span>{t("No preview yet")}</span></div>
         ) : (
-          <img className="lib-cover" src={cover} alt="" onError={() => setCoverBad(true)} />
+          <img className="lib-cover" src={cover} alt="" onError={coverFailed} />
         )}
         <span className={`lib-chip lib-chip--${view.chip.tone}`}>{view.chip.text}</span>
         <div className="lib-overflow" ref={menuRef}>
@@ -83,8 +109,11 @@ function JobCard({ job, active, live, queue, scanningElsewhere, onOpen, onResume
             onClick={(e) => { e.stopPropagation(); setMenuOpen((v) => !v); }}>&#8943;</button>
           {menuOpen && (
             <div className="lib-menu" role="menu">
-              <button className="lib-menu-item" role="menuitem"
-                onClick={(e) => { e.stopPropagation(); setMenuOpen(false); onAsk(); }}>{t("Forget album")}</button>
+              {menu.map((item) => (
+                <button key={item.id} className={`lib-menu-item${item.danger ? ' danger' : ''}`} role="menuitem"
+                  disabled={item.disabled}
+                  onClick={(e) => { e.stopPropagation(); pick(item.id); }}>{t(item.label)}</button>
+              ))}
             </div>
           )}
         </div>
@@ -102,7 +131,8 @@ function JobCard({ job, active, live, queue, scanningElsewhere, onOpen, onResume
 
 /** Home: a 48px top bar (title, search, sort, size, statistics, import) over two labelled groups of cover cards.
  *  The status filter lives in the sidebar; what is running lives in its activity block. */
-export function Library({ jobs, scanning, live, activeJob, queue, cell, onCell, onOpen, onNewScan, onResume, onDelete, onUnqueue, onSetup }: Props) {
+export function Library({ jobs, scanning, live, activeJob, queue, cell, onCell, onOpen, onNewScan, onResume, onDelete, onUnqueue, onJobsChanged, onSetup }: Props) {
+  const toast = useToast();
   const [doomed, setDoomed] = useState<Job | null>(null);
   const [statsOpen, setStatsOpen] = useState(false);
   const [search, setSearch] = useState('');
@@ -131,7 +161,20 @@ export function Library({ jobs, scanning, live, activeJob, queue, cell, onCell, 
 
   const visible = visibleJobs(jobs, { search, status, activeJob, queue });
   const groups = groupAlbums(visible, { activeJob, queue, sort });
+  const counts = statusCounts(jobs, ctx);
   const clearFilters = () => { setSearch(''); setStatus('all'); setSort('newest'); };
+  const renameAlbum = (job: Job, label: string) => {
+    void call('rename_job', { jobId: job.id, label })
+      .then(() => onJobsChanged())
+      .then(() => toast(t("Album renamed."), { tone: 'ok' }))
+      .catch((e) => toast(String(e), { tone: 'error' }));
+  };
+  const rescanAlbum = (job: Job) => {
+    void call('rescan', { jobId: job.id })
+      .then(() => onJobsChanged())
+      .then(() => toast(t("Rescan started. Progress in Activity.")))
+      .catch((e) => toast(String(e), { tone: 'error' }));
+  };
 
   return (
     <div className="lib">
@@ -145,13 +188,10 @@ export function Library({ jobs, scanning, live, activeJob, queue, cell, onCell, 
           <>
             <input className="lib-search" type="search" placeholder={t("Search albums")} aria-label={t("Search albums")}
               value={search} onChange={(e) => setSearch(e.target.value)} />
-            <select className="lib-status-select" value={status} aria-label={t("Filter by status")} onChange={(e) => setStatus(e.target.value)}>
-              {STATUS_OPTIONS.map((o) => <option key={o.value} value={o.value}>{t(o.label)}</option>)}
-            </select>
             <select value={sort} aria-label={t("Sort albums")} onChange={(e) => setSort(e.target.value)}>
               {SORT_OPTIONS.map((o) => <option key={o.value} value={o.value}>{t(o.label)}</option>)}
             </select>
-            <label className="size-slider" title={t("Thumbnail size (+ and -)")}>
+            <label className="size-slider" title={t("Thumbnail size")}>
               <Icon name="images" size={14} />
               <input type="range" min={0} max={CELL_STEPS.length - 1} step={1} value={cellIndex(cell)} aria-label={t("Thumbnail size")}
                 onChange={(e) => onCell(CELL_STEPS[Number(e.target.value)])} />
@@ -167,10 +207,10 @@ export function Library({ jobs, scanning, live, activeJob, queue, cell, onCell, 
       {jobs.length > 0 && (
         <InSide>
           <SideSection id="status" title={t("Status")}>
-            {STATUS_OPTIONS.map((o) => (
+            {counts.map((o) => (
               <button key={o.value} type="button" className={`side-row${status === o.value ? ' on' : ''}`} aria-pressed={status === o.value} onClick={() => setStatus(o.value)}>
                 <span className="side-row-label">{t(o.label)}</span>
-                <span className="side-count">{jobs.filter((j) => matchesStatus(j, o.value, ctx)).length}</span>
+                <span className="side-count">{o.count}</span>
               </button>
             ))}
           </SideSection>
@@ -206,7 +246,7 @@ export function Library({ jobs, scanning, live, activeJob, queue, cell, onCell, 
                     <JobCard key={job.id} job={job} active={job.id === activeJob} live={live[job.id]} queue={queue}
                       scanningElsewhere={aScanIsRunning}
                       onOpen={() => onOpen(job)} onResume={() => onResume(job)} onUnqueue={() => onUnqueue(job)}
-                      onAsk={() => setDoomed(job)} />
+                      onAsk={() => setDoomed(job)} onRename={(label) => renameAlbum(job, label)} onRescan={() => rescanAlbum(job)} />
                   ))}
                 </div>
               </section>
