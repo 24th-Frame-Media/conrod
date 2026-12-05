@@ -527,7 +527,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
   const builtinCard = () => (
     <section className="service" data-card="builtin">
       <div className="c-head"><span className="dot ok" /><h4>{BUILTIN.name}</h4><span className="tag own">{BUILTIN.tag}</span></div>
-      <p className="note">{BUILTIN.note}</p>
+      <p className="note">{t(BUILTIN.note)}</p>
       <p className="cost-line">{t("Free. Nothing is uploaded.")}</p>
       <div className="mo-scroll">
         <h3 className="mo-group">{t("Reads photos")}</h3>
@@ -546,7 +546,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
 
   const serviceCard = (card: ServiceCard) => {
     const def = SERVICE_TYPES[card.type];
-    const title = card.type === 'ollama' ? `${def.name} · ${hostShort(card.host)}` : def.name;
+    const title = card.type === 'ollama' ? t('{service} · {host}', { service: def.name, host: hostShort(card.host) }) : def.name;
     const picked: { id: string; local: boolean }[] = [];
     if (isPicked(card.visionSel)) picked.push({ id: card.visionSel, local: card.type === 'ollama' });
     if (def.decisions && isPicked(card.decisionSel)) picked.push({ id: card.decisionSel, local: false });
@@ -559,12 +559,12 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
         <div className="c-head">
           <span className={`dot ${card.enabled ? def.dot : 'off'}`} />
           <h4 title={title}>{title}</h4>
-          <span className="tag">{def.tag}</span>
+          <span className="tag">{t(def.tag)}</span>
         </div>
-        <p className="note">{def.note}</p>
+        <p className="note">{t(def.note)}</p>
         {def.kind === 'key'
-          ? <input className="key" type="password" placeholder={def.keyPlaceholder} value={card.apiKey} spellCheck={false}
-              aria-label={`${def.name} key`} onChange={(e) => patchCard(card.key, { apiKey: e.target.value })} />
+          ? <input className="key" type="password" placeholder={def.keyPlaceholder ? t(def.keyPlaceholder) : undefined} value={card.apiKey} spellCheck={false}
+              aria-label={t('{service} key', { service: def.name })} onChange={(e) => patchCard(card.key, { apiKey: e.target.value })} />
           : <input className="key mono" type="text" placeholder={t("http://host:11434")} value={card.host} spellCheck={false}
               aria-label={t("Ollama host address")} onChange={(e) => patchCard(card.key, { host: e.target.value })} />}
         <p className="cost-line" title={t("Estimate at about 900 tokens in and 250 out per photo, summed over the picked models.")}>{cost}</p>
@@ -579,8 +579,8 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
         </div>
         {def.thinking && (
           <div className="think-row">
-            <Switch mini on={think} ariaLabel={`Thinking for ${def.name}`} onChange={(v) => patchCard(card.key, { reasoning: v })} />
-            <div><span className="think-label">{t("Thinking")}</span><p className="think-hint">{THINK_HINT}</p></div>
+            <Switch mini on={think} ariaLabel={t('Thinking for {service}', { service: def.name })} onChange={(v) => patchCard(card.key, { reasoning: v })} />
+            <div><span className="think-label">{t("Thinking")}</span><p className="think-hint">{t(THINK_HINT)}</p></div>
           </div>
         )}
         <div className="svc-foot">
@@ -779,9 +779,9 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
     }
     return (
       <div className="helper" key={h.id} data-h={h.id}>
-        <Switch mini on={on} ariaLabel={h.title} onChange={() => toggleHelper(h)} />
+        <Switch mini on={on} ariaLabel={t(h.title)} onChange={() => toggleHelper(h)} />
         <div className="helper-main">
-          <h4 className="helper-title" title={h.desc}>{h.title}</h4>
+          <h4 className="helper-title" title={t(h.desc)}>{t(h.title)}</h4>
           {modelInfo}
         </div>
         <div className="helper-status" title={view.hover}>
@@ -791,7 +791,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
               onClick={() => runAction(h, view.action!.kind)}>{view.action.label}</button>
           )}
         </div>
-        {view.note && <p className="helper-why">{view.reason}</p>}
+        {view.note && <p className="helper-why">{t(view.reason)}</p>}
       </div>
     );
   };
@@ -826,10 +826,10 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
   const pcPlainCard = () => (
     <article className={`ai-choice${choice === 'pc' || choice === 'both' ? ' is-on' : ''}`} data-choice="pc">
       <div className="ai-choice-top">
-        <h3>{PC_CHOICE.title}</h3>
+        <h3>{t(PC_CHOICE.title)}</h3>
         {(choice === 'pc' || choice === 'both') && <span className="ai-choice-flag">{t("In use")}</span>}
       </div>
-      <p className="ai-choice-cost">{PC_CHOICE.cost}</p>
+      <p className="ai-choice-cost">{t(PC_CHOICE.cost)}</p>
       <p className="ai-choice-detail">
         <span className="ai-choice-status">{pcView.status}</span>
         {pcView.detail ? <span className="ai-choice-detail-text"> · {pcView.detail}</span> : null}
@@ -859,10 +859,10 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
   const onlinePlainCard = () => (
     <article className={`ai-choice${online.active ? ' is-on' : ''}`} data-choice="online">
       <div className="ai-choice-top">
-        <h3>{ONLINE_CHOICE.title}</h3>
+        <h3>{t(ONLINE_CHOICE.title)}</h3>
         {online.active && <span className="ai-choice-flag">{t("In use")}</span>}
       </div>
-      <p className="ai-choice-cost">{ONLINE_CHOICE.cost}</p>
+      <p className="ai-choice-cost">{t(ONLINE_CHOICE.cost)}</p>
       {online.services.length === 0 ? (
         <>
           <p className="ai-choice-detail">{t("No online helper is set up.")}</p>
@@ -930,7 +930,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
                 <button key={s.id} className={routing === s.id ? 'on' : ''} aria-pressed={routing === s.id} onClick={() => chooseSharing(s.id)}>{s.name}</button>
               ))}
             </div>
-            <span className="share-hint">{SHARING_HINT}</span>
+            <span className="share-hint">{t(SHARING_HINT)}</span>
             <span className="spacer" />
             <span className="pool">
               {pool.n ? <><b>{pool.n}</b> model{pool.n === 1 ? '' : 's'} in the pool · {pool.svc} service{pool.svc === 1 ? '' : 's'}</> : t("Nothing in the pool yet")}

@@ -62,7 +62,7 @@ const StackCard = memo(function StackCard({ stack, selected, open, suggestion, s
   const state = single ? (lead.rejected ? ' rejected' : fact?.cull ? ' culled' : '') : '';
   const cls = `burst-stack${single ? ' singleton' : ''}${open ? ' open' : ''}${selected ? ' selected' : ''}${suggested ? ' suggested' : ''}${state}${flash ? ' flash' : ''}${tone ? ` tone-${tone}` : ''}`;
   return (
-    <article className={cls} role="listitem" aria-current={selected || undefined} title={single ? lead.path : toneTitle}
+    <article className={cls} role="listitem" aria-current={selected || undefined} title={single ? lead.path : t(toneTitle)}
       style={{ left, top, width, height }} onClick={() => onToggle(stack)}>
       <div className="burst-layers" style={single ? undefined : { '--layers': Math.min(count, 4) } as CSSProperties}>
         <LoadableImage src={asset(lead.thumb_path)} alt={single ? filename(lead.path) : stack.title} />
@@ -71,8 +71,8 @@ const StackCard = memo(function StackCard({ stack, selected, open, suggestion, s
             <DecisionPill frame={lead} onDecide={(values) => onDecide?.(lead.id, values)} />
             <StarPill frame={lead} />
             {fact?.panned && <span className="focus panning" title={t("Subject sharp against a blurred background. Kept, never auto-culled")}>{t("panned")}</span>}
-            {fact?.sharpEnd && <span className="focus panning" title={`Sharp at the ${fact.sharpEnd} end, softer at the other: the subject turning through the pan. A look, not a fault`}>{fact.sharpEnd} end sharp</span>}
-            <button className="icon-btn" aria-label={fact?.cull ? 'Undo reject' : 'Reject'} title={fact?.cull ? 'Undo reject (U)' : 'Reject (X)'}
+            {fact?.sharpEnd && <span className="focus panning" title={t('Sharp at the {end} end, softer at the other: the subject turning through the pan. A look, not a fault', { end: fact.sharpEnd })}>{t('{end} end sharp', { end: fact.sharpEnd })}</span>}
+            <button className="icon-btn" aria-label={fact?.cull ? t('Undo reject') : t('Reject')} title={fact?.cull ? t('Undo reject (U)') : t('Reject (X)')}
               onClick={(e) => { e.stopPropagation(); onReject?.(lead.id, !fact?.cull); }}><Icon name={fact?.cull ? 'undo' : 'x'} size={14} /></button>
             {fact?.cull && (
               <span className={`state-mark ${lead.rejected ? 'rejected' : 'culled'}`} title={fact.cullDetail ?? fact.cull}>
@@ -84,20 +84,20 @@ const StackCard = memo(function StackCard({ stack, selected, open, suggestion, s
         ) : (
           <>
             <StarPill frame={lead} />
-            {lowStar && <span className="low-stars" title={`No highly rated frame in this burst (best is ${best}★)`}>{lowStar}</span>}
-            {count > 1 || stack.total > count ? <span className="stack-count" title={stack.total > count ? `${count} of ${stack.total} frames match the filter` : `${count} frames`}>{stack.total > count ? `${count}/${stack.total}` : count}</span> : null}
+            {lowStar && <span className="low-stars" title={t('No highly rated frame in this burst (best is {best}★)', { best })}>{lowStar}</span>}
+            {count > 1 || stack.total > count ? <span className="stack-count" title={stack.total > count ? t('{count} of {total} frames match the filter', { count, total: stack.total }) : t('{count} frames', { count })}>{stack.total > count ? `${count}/${stack.total}` : count}</span> : null}
             {suggested ? (
               <button type="button" className="suggest"
-                aria-label={`Keep ${stack.title}, the suggested keeper of its burst`}
-                title={`Suggested keeper: the engine ranks this frame best of ${suggestion ?? count} frames in its burst. Click to keep it.`}
+                aria-label={t('Keep {stack}, the suggested keeper of its burst', { stack: stack.title })}
+                title={t('Suggested keeper: the engine ranks this frame best of {frames} frames in its burst. Click to keep it.', { frames: suggestion ?? count })}
                 onClick={(e) => { e.stopPropagation(); onPick?.(lead.id); }}>
                 <KeeperMark inline /><span>{t("Suggested")}</span>
               </button>
             ) : soft ? (
-              <span className="no-keeper" title={`All ${soft.size} frames in this burst are soft (best ${soft.best} of 5). Nothing here is worth keeping, so no keeper is proposed.`}>
+              <span className="no-keeper" title={t('All {count} frames in this burst are soft (best {best} of 5). Nothing here is worth keeping, so no keeper is proposed.', { count: soft.size, best: soft.best })}>
                 {t("No keeper")}</span>
             ) : stack.keepers.length > 0 ? (
-              <KeeperMark label={lead.picked ? 'Keeper, picked by you' : 'Keeper, the engine\u2019s best of the burst'} />
+              <KeeperMark label={lead.picked ? t('Keeper, picked by you') : t('Keeper, the engine’s best of the burst')} />
             ) : null}
           </>
         )}

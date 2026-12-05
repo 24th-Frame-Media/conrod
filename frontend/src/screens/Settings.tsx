@@ -268,11 +268,11 @@ export function Settings({ settings, identifyVram = null, onSaved, run, toast, j
       if (found) {
         setUpdateInfo({ version: found.version, notes: found.body ?? null, date: found.date ?? null });
         setUpToDate(false);
-        if (force) toast(`Update available: v${found.version}`, { tone: 'ok' });
+        if (force) toast(t('Update available: v{version}', { version: found.version }), { tone: 'ok' });
       } else {
         setUpdateInfo(null);
         setUpToDate(true);
-        if (force) toast(`Conrod is up to date${appVersion ? ` (v${appVersion})` : ''}.`, { tone: 'ok' });
+        if (force) toast(appVersion ? t('Conrod is up to date (v{version}).', { version: appVersion }) : t('Conrod is up to date.'), { tone: 'ok' });
       }
     } catch (e) {
       setUpdateError(String(e));

@@ -58,8 +58,8 @@ export function TitleBar({ crumbs, jobs, status, dev, reloadState }: Props) {
             <span className="crumb-item" key={`${i}-${c.label}`} data-tauri-drag-region>
               {i > 0 && <span className="crumb-sep" aria-hidden="true">›</span>}
               {c.onClick && !last
-                ? <button type="button" className="crumb" onClick={c.onClick}>{c.label}</button>
-                : <span className={`crumb${last ? ' here' : ''}${c.mono ? ' mono' : ''}`} aria-current={last ? 'page' : undefined} data-tauri-drag-region>{c.label}</span>}
+                ? <button type="button" className="crumb" onClick={c.onClick}>{t(c.label)}</button>
+                : <span className={`crumb${last ? ' here' : ''}${c.mono ? ' mono' : ''}`} aria-current={last ? 'page' : undefined} data-tauri-drag-region>{t(c.label)}</span>}
             </span>
           );
         })}

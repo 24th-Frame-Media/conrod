@@ -258,9 +258,9 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
     if (id == null) return;
     const wasCulled = Boolean(rv.facts.get(id)?.cull);
     void rv.mark(values, id);
-    if (values.picked === true) toast(`Kept · ${nameOf(id)}`, { ms: 1400 });
-    else if (values.rejected === true) toast(`Rejected · ${nameOf(id)}`, { ms: 1400 });
-    else if (values.rejected === false && wasCulled) toast(`Restored · ${nameOf(id)}`, { ms: 1400 });
+    if (values.picked === true) toast(t('Kept · {photo}', { photo: nameOf(id) }), { ms: 1400 });
+    else if (values.rejected === true) toast(t('Rejected · {photo}', { photo: nameOf(id) }), { ms: 1400 });
+    else if (values.rejected === false && wasCulled) toast(t('Restored · {photo}', { photo: nameOf(id) }), { ms: 1400 });
   };
   const currentExcluded = frame ? frameExcluded(frame, facts.get(frame.id)?.dets ?? []) : false;
   const currentJob = jobs.find((j) => j.id === jobId);
@@ -518,11 +518,11 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
     stackAction,
     undo: () => {
       const id = rv.undo();
-      if (id != null) { toast(`Undone · ${nameOf(id)}`, { ms: 1400 }); goTo(id); flash(id); }
+      if (id != null) { toast(t('Undone · {photo}', { photo: nameOf(id) }), { ms: 1400 }); goTo(id); flash(id); }
     },
     redo: () => {
       const id = rv.redo();
-      if (id != null) { toast(`Redone · ${nameOf(id)}`, { ms: 1400 }); goTo(id); flash(id); }
+      if (id != null) { toast(t('Redone · {photo}', { photo: nameOf(id) }), { ms: 1400 }); goTo(id); flash(id); }
     },
   };
   const viewerStack = frame ? stackOf.get(frame.id) ?? null : null;
@@ -646,7 +646,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
         void run(async () => {
           await call('group', { jobId });
           await rv.refresh();
-          toast(`${subject.title} re-grouped.`);
+          toast(t('{subjects} re-grouped.', { subjects: t(subject.title) }));
         });
       },
     },
@@ -674,7 +674,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
   const pickWorkflow = (value: string) => {
     void run(async () => {
       await saveAlbum({ workflow_mode: workflowModeOf(value) });
-      toast(`Workflow: ${workflowLabel(value)}.`);
+      toast(t('Workflow: {mode}.', { mode: t(workflowLabel(value)) }));
     });
   };
   // One label per scope for the split button and its menu, so the two cannot disagree. The workflow only decides
