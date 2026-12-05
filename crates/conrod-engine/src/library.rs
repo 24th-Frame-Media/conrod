@@ -253,7 +253,10 @@ pub fn cover(d: &Desktop, job: i64, full: bool) -> Result<Value> {
         [job],
     )?;
     for row in &best {
-        let Some(path) = row["thumb_path"].as_str().filter(|p| Path::new(*p).is_file()) else {
+        let Some(path) = row["thumb_path"]
+            .as_str()
+            .filter(|p| Path::new(*p).is_file())
+        else {
             continue;
         };
         let view = full
