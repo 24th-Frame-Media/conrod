@@ -9,7 +9,7 @@ import {
   parkedStageIds, scanPausedFrom, parkedSentence, skippedStageIds, skippedChip, skipHeaderNote, stageName,
 } from '../src/lib/stageState.mjs';
 import { deciderForJob, settleDecider } from '../src/lib/decider.mjs';
-import { ownsActivationKeys, zoomKeyIgnored } from '../src/lib/hotkeyScope.mjs';
+import { isEditableTarget, ownsActivationKeys, zoomKeyIgnored } from '../src/lib/hotkeyScope.mjs';
 import { trapTarget, createSheetStack } from '../src/lib/focusTrap.mjs';
 import { runSaveSteps, saveFailureMessage, featureLabel } from '../src/lib/shootSave.mjs';
 import { rememberProgress, PROGRESS_KEEP } from '../src/lib/progressCache.mjs';
@@ -323,6 +323,21 @@ test('Enter and Space press a focused Inspector, zoom-tool or toolbar button', (
   assert.equal(ownsActivationKeys(el(['button'])), false, 'a button in the photo grid keeps Enter for opening the burst');
   assert.equal(ownsActivationKeys(null), false);
   assert.match(read('state/useHotkeys.ts'), /ownsActivationKeys\(target\)/);
+});
+
+test('navigation keys stop only in a typing field, never on a chrome button', () => {
+  assert.equal(isEditableTarget(el(['input'])), true);
+  assert.equal(isEditableTarget(el(['textarea'])), true);
+  assert.equal(isEditableTarget(el(['select'])), true);
+  assert.equal(isEditableTarget(el(['[contenteditable="true"]'])), true);
+  assert.equal(isEditableTarget(el(['.toolbar', 'button'])), false, 'Shift+Tab goes back a burst from a toolbar button');
+  assert.equal(isEditableTarget(el(['.sidebar', 'button'])), false);
+  assert.equal(isEditableTarget(el(['.inspector', 'button'])), false);
+  assert.equal(isEditableTarget(el(['.card'])), false);
+  assert.equal(isEditableTarget(null), false);
+  const hotkeys = read('state/useHotkeys.ts');
+  assert.match(hotkeys, /isEditableTarget\(target\)/);
+  assert.ok(!hotkeys.includes("closest?.('.toolbar, .sidebar, .inspector')"), 'a whole region no longer swallows navigation');
 });
 
 test('Viewer and Compare leave Space to a focused button and every key to a select', () => {

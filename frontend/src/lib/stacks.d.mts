@@ -36,4 +36,4 @@ export type StackLayout = {
 };
 export function stackLayout(opts: { count: number; cols: number; rowH: number; gap: number; pad: number; expandedIndex?: number; expandedH?: number }): StackLayout;
 export function visibleRows(layout: StackLayout, scrollTop: number, viewH: number, overscan?: number): [number, number];
-export function scrollTopFor(layout: StackLayout, index: number, scrollTop: number, viewH: number, pad: number): number | null;
+export function scrollTopFor(layout: StackLayout, index: number, scrollTop: number, viewH: number, pad: number, chrome?: number): number | null;

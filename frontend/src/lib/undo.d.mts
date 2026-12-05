@@ -6,6 +6,8 @@ export type UndoChange = { id: number; restore: MarkValues; after: MarkValues };
 export type UndoEntry = { id: number; changes: UndoChange[] };
 
 export function capture(frame: Frame | null | undefined, values: MarkValues): MarkValues;
+export const UNDO_LIMIT: number;
+export function atLimit(past: UndoEntry[], limit?: number): boolean;
 export function record(past: UndoEntry[], entry: UndoEntry, limit?: number): UndoEntry[];
 export function undo(past: UndoEntry[], future: UndoEntry[]): { entry: UndoEntry; past: UndoEntry[]; future: UndoEntry[] } | null;
 export function redo(past: UndoEntry[], future: UndoEntry[]): { entry: UndoEntry; past: UndoEntry[]; future: UndoEntry[] } | null;

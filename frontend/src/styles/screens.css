@@ -273,7 +273,7 @@
 
 .grid-wrap { flex: 1; min-width: 0; padding: var(--space-3) var(--space-4) var(--space-4); overflow-y: auto; }
 .grid-inner { position: relative; }
-.card { position: absolute; display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--line-soft); border-radius: var(--radius); overflow: hidden; cursor: pointer; transition: border-color .14s var(--ease), opacity .14s var(--ease); }
+.card { position: absolute; display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--line-soft); border-radius: var(--radius); overflow: hidden; cursor: pointer; transition: border-color .14s var(--ease), opacity .14s var(--ease); scroll-margin-top: var(--review-chrome, 96px); }
 .card:hover { border-color: var(--line-hover); }
 .card.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .card.selected.picked { border-color: var(--keeper); box-shadow: 0 0 0 1px var(--keeper); }
@@ -1005,7 +1005,7 @@
 .album-actions details { margin-left: auto; }
 .burst-grid { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; overflow-x: hidden; }
 .burst-grid-inner { position: relative; margin: 0 var(--space-5); }
-.burst-stack { position: absolute; min-width: 0; padding: 0; overflow: visible; text-align: left; background: transparent; border: 0; cursor: pointer; }
+.burst-stack { position: absolute; min-width: 0; padding: 0; overflow: visible; text-align: left; background: transparent; border: 0; cursor: pointer; scroll-margin-top: var(--review-chrome, 96px); }
 .burst-layers { position: relative; aspect-ratio: 3 / 2; margin: 0 var(--space-2) var(--space-2) 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: 3px 3px 0 var(--surface-2), 6px 6px 0 var(--surface-3), 9px 9px 0 var(--surface); overflow: hidden; }
 .burst-stack:hover .burst-layers, .burst-stack.open .burst-layers { border-color: var(--line-hover); }
 .burst-stack.selected .burst-layers { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent), 3px 3px 0 var(--surface-2), 6px 6px 0 var(--surface-3), 9px 9px 0 var(--surface); }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { capture, record, redo, undo } from '../src/lib/undo.mjs';
+import { UNDO_LIMIT, atLimit, capture, record, redo, undo } from '../src/lib/undo.mjs';
 
 test('the inverse only restores the keys the change touched', () => {
   const frame = { id: 7, manual_stars: 3, rejected: 0, picked: 1 };
@@ -35,4 +35,41 @@ test('the history is bounded and keeps the newest', () => {
   assert.equal(past.length, 100);
   assert.equal(past[past.length - 1].id, 129);
   assert.equal(past[0].id, 30);
+});
+
+test('600 decisions keep the newest 500 and can be undone 500 times', () => {
+  let past = [];
+  for (let i = 0; i < 600; i += 1) past = record(past, { id: i, restore: {}, after: {} });
+  assert.equal(UNDO_LIMIT, 500);
+  assert.equal(past.length, 500, 'the oldest 100 decisions drop, never the newest');
+  assert.equal(past[0].id, 100);
+  assert.equal(past[past.length - 1].id, 599);
+  assert.equal(atLimit(past), true);
+  assert.equal(atLimit(past.slice(0, 499)), false);
+
+  let future = [];
+  const undone = [];
+  for (let i = 0; i < 600; i += 1) {
+    const step = undo(past, future);
+    if (!step) break;
+    ({ past, future } = step);
+    undone.push(step.entry.id);
+  }
+  assert.equal(undone.length, 500);
+  assert.equal(undone[0], 599);
+  assert.equal(undone[undone.length - 1], 100);
+  assert.equal(undo(past, future), null, 'nothing older is left');
+
+  const redone = [];
+  for (let i = 0; i < 500; i += 1) {
+    const step = redo(past, future);
+    assert.ok(step, 'redo walks every undone decision back');
+    ({ past, future } = step);
+    redone.push(step.entry.id);
+  }
+  assert.equal(redone[0], 100);
+  assert.equal(redone[redone.length - 1], 599);
+  assert.equal(past.length, 500);
+  assert.equal(future.length, 0);
+  assert.equal(redo(past, future), null);
 });
