@@ -907,9 +907,36 @@ export function packReads(row) {
 }
 
 /** What a reader reads, as plain words ("cars and bikes"), so a screen can put
- *  them into its own translated sentence. */
+ *  them into its own translated sentence. The engine's nouns are English wire
+ *  words; the known ones are translated here, anything else is left as it is. */
+const READ_NOUNS = {
+  cars: tx('cars'),
+  motorcycles: tx('motorcycles'),
+  trucks: tx('trucks'),
+  buses: tx('buses'),
+  people: tx('people'),
+  faces: tx('faces'),
+  expressions: tx('expressions'),
+  pets: tx('pets'),
+  athletes: tx('athletes'),
+  ball: tx('ball'),
+  horse: tx('horse'),
+  rider: tx('rider'),
+  'horse and rider': tx('horse and rider'),
+  birds: tx('birds'),
+  mammals: tx('mammals'),
+  rooms: tx('rooms'),
+  exteriors: tx('exteriors'),
+  defects: tx('defects'),
+  anything: tx('anything'),
+};
+
 export function packReadNames(row) {
-  return arr(row && row.reads).filter(Boolean).map(String);
+  return arr(row && row.reads).filter(Boolean).map((name) => {
+    const word = String(name);
+    const known = READ_NOUNS[word];
+    return known === undefined ? word : t(known);
+  });
 }
 
 /** The Download all button's two parts, so a screen can translate the label. */

@@ -49,6 +49,8 @@ const catalogCache = new Map();
 const listeners = new Set();
 let choice = AUTO;
 let locale = 'en';
+/** Counts switches so two quick picks cannot apply out of order: the last one wins. */
+let localeRequest = 0;
 
 /** Map a browser language tag to one of our locales. Anything unknown is English. */
 export function normalizeLocale(tag) {
@@ -148,21 +150,33 @@ export function getLocaleChoice() {
 
 /**
  * Switch language. `code` is a locale code or 'auto'. The choice is kept in
- * localStorage `conrod.locale`. The new locale applies at once; its catalog
- * arrives when the import resolves and subscribers are told again then.
+ * localStorage `conrod.locale`. Its catalog is loaded before the locale and the
+ * subscribers change, so the screen never switches in two steps: the select and
+ * the body take the new language together. Two quick picks cannot interleave;
+ * the last one wins.
  */
 export function setLocale(code) {
   const next = code === AUTO ? AUTO : (LOCALE_CODES.includes(code) ? code : 'en');
   const resolved = next === AUTO ? detectLocale() : next;
-  choice = next;
-  storeChoice(next);
-  if (resolved !== locale) {
-    locale = resolved;
-    applyDocumentLang();
+  const request = ++localeRequest;
+  const commit = () => {
+    choice = next;
+    storeChoice(next);
+    if (resolved !== locale) {
+      locale = resolved;
+      applyDocumentLang();
+    }
     notify();
+  };
+  // A catalog already in hand (or English, which has none) can move at once. The
+  // first switch to a language has to fetch first, so nothing renders half done.
+  if (resolved === 'en' || catalogCache.has(resolved)) {
+    commit();
+    return locale;
   }
-  void ensureCatalog(locale).then(() => {
-    if (locale === resolved) notify();
+  void ensureCatalog(resolved).then(() => {
+    if (request !== localeRequest) return;
+    commit();
   });
   return locale;
 }
@@ -250,6 +264,17 @@ export function fmtDate(value, options) {
     return new Intl.DateTimeFormat(locale === 'en' ? 'en-GB' : locale, options ?? { day: 'numeric', month: 'short', year: 'numeric' }).format(date);
   } catch {
     return date.toISOString().slice(0, 10);
+  }
+}
+
+/** A locale-aware list: "cars and bikes", "Autos und Motorräder", "voitures et motos". */
+export function listFormat(items) {
+  const list = (Array.isArray(items) ? items : []).map((item) => String(item ?? '')).filter(Boolean);
+  if (!list.length) return '';
+  try {
+    return new Intl.ListFormat(locale === 'en' ? 'en-GB' : locale, { style: 'long', type: 'conjunction' }).format(list);
+  } catch {
+    return list.join(', ');
   }
 }
 

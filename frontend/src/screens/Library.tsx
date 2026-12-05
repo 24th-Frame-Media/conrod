@@ -16,7 +16,7 @@ import { useToast } from '../state/toast';
 import type { ScanLive } from '../state/useScanProgress';
 import type { Job } from '../lib/types';
 import '../styles/library.css';
-import { t } from '../lib/i18n.mjs';
+import { fmtNumber, t } from '../lib/i18n.mjs';
 
 type Props = {
   jobs: Job[]; scanning: boolean; live: Record<number, ScanLive>; activeJob: number | null;
@@ -190,7 +190,7 @@ export function Library({ jobs, scanning, live, activeJob, queue, cell, onCell, 
       <header className="screen-bar">
         <div className="screen-bar-title">
           <h1>{t("Albums")}</h1>
-          <span className="screen-bar-sub">{t(albumCount(jobs.length))} · {t('{count} photos', { count: photos.toLocaleString() })}</span>
+          <span className="screen-bar-sub">{t(albumCount(jobs.length))} · {t('{count} photos', { count: fmtNumber(photos) })}</span>
         </div>
         <div className="spacer" />
         {jobs.length > 0 && (
@@ -219,7 +219,7 @@ export function Library({ jobs, scanning, live, activeJob, queue, cell, onCell, 
             {counts.map((o) => (
               <button key={o.value} type="button" className={`side-row${status === o.value ? ' on' : ''}`} aria-pressed={status === o.value} onClick={() => setStatus(o.value)}>
                 <span className="side-row-label">{t(o.label)}</span>
-                <span className="side-count">{o.count}</span>
+                <span className="side-count">{fmtNumber(o.count)}</span>
               </button>
             ))}
           </SideSection>
@@ -248,7 +248,7 @@ export function Library({ jobs, scanning, live, activeJob, queue, cell, onCell, 
             ].map(({ key, label, items }) => items.length ? (
               <section className="lib-group" key={key}>
                 <h2 className="lib-group-head" aria-label={t(groupTitle(label, items.length))}>
-                  {label} <span className="lib-group-count">· {items.length}</span>
+                  {label} <span className="lib-group-count">· {fmtNumber(items.length)}</span>
                 </h2>
                 <div className="lib-cards" style={{ '--cell': `${cell}px` } as React.CSSProperties}>
                   {items.map((job) => (

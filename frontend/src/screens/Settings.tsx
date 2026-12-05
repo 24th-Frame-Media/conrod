@@ -33,7 +33,7 @@ import type {
   Toaster,
 } from '../lib/types';
 import type { Runner } from '../state/hooks';
-import { AUTO, LOCALES, getLocaleChoice, setLocale, t, tn } from '../lib/i18n.mjs';
+import { AUTO, LOCALES, fmtNumber, getLocaleChoice, setLocale, t, tn } from '../lib/i18n.mjs';
 import { useLocale } from '../state/useLocale';
 
 type UpdateInfo = { version: string; notes: string | null; date: string | null };
@@ -185,8 +185,8 @@ function AboutLibrary({ albumCount, totalPhotos, knownCount, overrides, onOpenWi
           <h3 id="settings-about-library">{t("This library")}</h3>
           <p className="section-hint selectable">{t("Albums and photos Conrod has already imported.")}</p>
         </header>
-        <SettingsRow label={t('Albums')} control={<span className="settings-value">{albumCount}</span>} />
-        <SettingsRow label={t('Photos')} control={<span className="settings-value">{totalPhotos.toLocaleString()}</span>} />
+        <SettingsRow label={t('Albums')} control={<span className="settings-value">{fmtNumber(albumCount)}</span>} />
+        <SettingsRow label={t('Photos')} control={<span className="settings-value">{fmtNumber(totalPhotos)}</span>} />
         <SettingsRow
           label={t("Known vehicles")}
           hint={t("Names Conrod has read before, so it can fill blanks next time.")}
@@ -207,7 +207,7 @@ function AboutLibrary({ albumCount, totalPhotos, knownCount, overrides, onOpenWi
         {overrides.map((override) => (
           <SettingsRow
             key={override.key}
-            label={override.label}
+            label={t(override.label)}
             control={(
               <span className={`settings-value${override.count ? '' : ' is-muted'}`}>
                 {override.count ? tn('{n} album', '{n} albums', override.count, { n: override.count }) : t('defaults')}
