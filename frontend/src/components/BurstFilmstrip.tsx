@@ -6,7 +6,7 @@ import { asset } from '../lib/api';
 import { compositionLabels, panComparison, relativeCleaner, stackClutter } from '../lib/composition.mjs';
 import { filename } from '../lib/review';
 import type { Frame, MarkValues } from '../lib/types';
-import { t } from '../lib/i18n';
+import { t } from '../lib/i18n.mjs';
 
 /** The `burst-strip` markup shared with `StackGrid`'s expanded card: a horizontal scroller of one burst's frames, in shooting order. */
 export function BurstFilmstrip({ frames, keeperIds, selectedId, culled, rankOf, composition, onSelect, onOpen, onDecide }: {

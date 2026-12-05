@@ -48,7 +48,8 @@ import { useScanStatus } from './state/useScanStatus';
 import { useStartup } from './state/useStartup';
 import { useWhatsNew } from './state/useWhatsNew';
 import { useWizard } from './state/useWizard';
-import { t, tn, tx, useLocale } from './lib/i18n';
+import { t, tn, tx } from './lib/i18n.mjs';
+import { useLocale } from './state/useLocale';
 
 /** Wires the engine hooks to the screens; every screen is a plain component that gets what it shows as props. */
 export function App() {

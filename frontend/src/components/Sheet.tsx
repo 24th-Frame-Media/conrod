@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Portal, useBackdropClose } from './basics';
 import { FOCUSABLE, createSheetStack, trapTarget } from '../lib/focusTrap.mjs';
-import { t } from '../lib/i18n';
+import { t } from '../lib/i18n.mjs';
 
 const sheets = createSheetStack();
 

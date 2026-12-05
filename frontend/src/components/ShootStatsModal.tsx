@@ -7,7 +7,7 @@ import {
   afParts, bucketRows, cameraRows, exposureChips, exposureTiles, lensRows, qualityParts, shootMiniStats,
   shootTiles, type BucketRow,
 } from '../lib/shotStats.mjs';
-import { t } from '../lib/i18n';
+import { t } from '../lib/i18n.mjs';
 
 type Props = {
   visible: boolean;

@@ -1,5 +1,5 @@
 import { useRef, type PointerEvent as ReactPointerEvent } from 'react';
-import { t } from '../lib/i18n';
+import { t } from '../lib/i18n.mjs';
 
 type Props = {
   /** Which edge of the panel the handle sits on; it decides which way a drag grows the panel. */

@@ -8,7 +8,7 @@ import { ZoomImage, type ZoomImageHandle } from '../components/ZoomImage';
 import type { DetectionState } from '../components/Inspector';
 import { Icon } from '../components/basics';
 import { useIdle } from '../state/useIdle';
-import { t, tx } from '../lib/i18n';
+import { t, tx } from '../lib/i18n.mjs';
 
 type Props = {
   rv: ReviewModel;

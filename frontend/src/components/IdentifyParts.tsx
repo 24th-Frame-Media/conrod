@@ -5,7 +5,7 @@ import {
 import { visionLaneWords, type VisionAction, type VisionOffReason } from '../lib/vision.mjs';
 import { SUBJECT_WORDS } from '../lib/subjects.mjs';
 import type { IdentifyItem } from '../lib/types';
-import { t } from '../lib/i18n';
+import { t } from '../lib/i18n.mjs';
 import { engineText } from '../lib/engineText.mjs';
 
 /** The album's resolved subject words (subjects.mjs), or the neutral default. */

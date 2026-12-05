@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Settings } from '../lib/types';
-import { t } from '../lib/i18n';
+import { t } from '../lib/i18n.mjs';
 
 import { tx } from '../lib/i18n.mjs';
 /** The album grouping choices, in the engine's own (snake_case) settings keys. */

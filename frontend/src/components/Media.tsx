@@ -11,7 +11,7 @@ import {
   type WheelEvent,
 } from 'react';
 import { clampPan, fitScaleAndSize, focusView, zoomToPoint } from '../lib/zoom.mjs';
-import { t } from '../lib/i18n';
+import { t } from '../lib/i18n.mjs';
 
 type ImageProps = ImgHTMLAttributes<HTMLImageElement> & { src?: string };
 

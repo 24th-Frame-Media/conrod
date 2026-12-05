@@ -4,7 +4,7 @@ import { pluginBundleLine, pluginStatusLine } from '../lib/lightroomPlugin.mjs';
 import { SettingsRow } from './SettingsFields';
 import type { LightroomPluginAction, LightroomPluginStatus, SettingValue, Toaster } from '../lib/types';
 import type { Runner } from '../state/hooks';
-import { t } from '../lib/i18n';
+import { t } from '../lib/i18n.mjs';
 
 type Props = {
   onChange: (value: SettingValue) => void;

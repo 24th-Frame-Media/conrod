@@ -1,7 +1,7 @@
 import { createContext, useContext, useState, type ReactNode } from 'react';
 import { parseSectionOpen, sectionKey, type LayoutMode } from '../lib/layout.mjs';
 import { Icon } from './basics';
-import { t } from '../lib/i18n';
+import { t } from '../lib/i18n.mjs';
 
 /** The layout mode the sidebar is showing, so each mode remembers which sections are open. */
 export const SideModeContext = createContext<LayoutMode>('library');

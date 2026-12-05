@@ -10,7 +10,7 @@ import {
 import { completeNote, globalCameraRows, globalLensRows, globalTiles } from '../lib/globalStats.mjs';
 import { plural } from '../lib/format';
 import type { GlobalStats } from '../lib/types';
-import { t } from '../lib/i18n';
+import { t } from '../lib/i18n.mjs';
 
 type Props = {
   visible: boolean;

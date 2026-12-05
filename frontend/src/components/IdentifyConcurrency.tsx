@@ -1,7 +1,7 @@
 import { concurrencyView } from '../lib/surface.mjs';
 import type { IdentifyVram } from '../lib/types';
 import { Icon } from './basics';
-import { t } from '../lib/i18n';
+import { t } from '../lib/i18n.mjs';
 
 /** Settings → Identification: local-model worker concurrency and VRAM fit
  *  warning, derived from `concurrencyView` in surface.mjs using `identifyVram`

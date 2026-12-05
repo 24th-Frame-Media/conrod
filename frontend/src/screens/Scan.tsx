@@ -9,7 +9,7 @@ import type { Runner } from '../state/hooks';
 import type { ScanHydration } from '../state/useScanStatus';
 import type { ScanLive } from '../state/useScanProgress';
 import { IngestScreen, ScanFailureBanner } from './Ingest';
-import { t, tn } from '../lib/i18n';
+import { t, tn } from '../lib/i18n.mjs';
 import { engineText } from '../lib/engineText.mjs';
 
 type Props = {

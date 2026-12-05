@@ -3,7 +3,7 @@ import { Icon } from './basics';
 import { skipConsequence } from '../lib/surface.mjs';
 import { skipHeaderNote, skippedChip, stageName } from '../lib/stageState.mjs';
 import type { SubjectWords } from '../lib/subjects.mjs';
-import { t } from '../lib/i18n';
+import { t } from '../lib/i18n.mjs';
 
 type StageControl = (
   action: 'stage_pause' | 'stage_skip' | 'stage_rerun',

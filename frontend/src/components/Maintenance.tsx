@@ -3,7 +3,7 @@ import { call } from '../lib/api';
 import { Confirm } from './basics';
 import { SettingsRow } from './SettingsFields';
 import { useRun } from '../state/hooks';
-import { t } from '../lib/i18n';
+import { t } from '../lib/i18n.mjs';
 import { engineText } from '../lib/engineText.mjs';
 
 /** Diagnostics, cache and the library reset. The Settings page supplies the heading. */

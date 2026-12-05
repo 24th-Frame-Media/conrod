@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { formatDate, type WhatsNewEntry } from '../lib/whatsNew.mjs';
 import { Icon, type IconName } from './basics';
 import { Sheet } from './Sheet';
-import { t } from '../lib/i18n';
+import { t } from '../lib/i18n.mjs';
 
 type Props = {
   visible: boolean;

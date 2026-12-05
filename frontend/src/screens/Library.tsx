@@ -14,7 +14,7 @@ import { SideSection } from '../components/SideSection';
 import type { ScanLive } from '../state/useScanProgress';
 import type { Job } from '../lib/types';
 import '../styles/library.css';
-import { t } from '../lib/i18n';
+import { t } from '../lib/i18n.mjs';
 
 type Props = {
   jobs: Job[]; scanning: boolean; live: Record<number, ScanLive>; activeJob: number | null;

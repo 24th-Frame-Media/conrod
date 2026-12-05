@@ -31,7 +31,8 @@ import type {
   Toaster,
 } from '../lib/types';
 import type { Runner } from '../state/hooks';
-import { AUTO, LOCALES, getLocaleChoice, setLocale, t, tn, useLocale } from '../lib/i18n';
+import { AUTO, LOCALES, getLocaleChoice, setLocale, t, tn } from '../lib/i18n.mjs';
+import { useLocale } from '../state/useLocale';
 
 type UpdateInfo = { version: string; notes: string | null; date: string | null };
 type UpdateCardProps = {

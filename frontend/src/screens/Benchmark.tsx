@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { engine, asset, call } from '../lib/api';
 import type { OllamaModel, Settings, Status, Toaster, VlmService } from '../lib/types';
 import { usePreview, type Runner } from '../state/hooks';
-import { t } from '../lib/i18n';
+import { t } from '../lib/i18n.mjs';
 import { engineText } from '../lib/engineText.mjs';
 
 type BenchItem = { imageId: number; path: string; thumb: string | null; sharp: boolean };

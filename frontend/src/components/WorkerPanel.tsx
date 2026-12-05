@@ -3,7 +3,7 @@ import { engine } from '../lib/api';
 import { clampWorkers, WORKER_POOLS } from '../lib/scan.mjs';
 import type { Settings, WorkerLimits } from '../lib/types';
 import type { Runner } from '../state/hooks';
-import { t } from '../lib/i18n';
+import { t } from '../lib/i18n.mjs';
 
 import { tx } from '../lib/i18n.mjs';
 type PoolId = 'cull' | 'detect' | 'preview' | 'identify';

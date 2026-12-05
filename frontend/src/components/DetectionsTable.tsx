@@ -10,7 +10,7 @@ import {
   type Frame,
   type KnownVehicle,
 } from '../lib/types';
-import { t, tn, tx } from '../lib/i18n';
+import { t, tn, tx } from '../lib/i18n.mjs';
 
 export type CategoryFilter = 'all' | 'vehicles' | 'animals' | 'people' | 'landmarks';
 

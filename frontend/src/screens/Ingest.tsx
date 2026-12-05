@@ -29,7 +29,7 @@ import type { IdentifyLive, Job, RunSnapshot, ScanRecentFrame, Settings, Status 
 import { scanFailureFor, type ScanFailure } from '../lib/scanError.mjs';
 import type { Runner } from '../state/hooks';
 import type { ScanLive } from '../state/useScanProgress';
-import { t, tn, tx } from '../lib/i18n';
+import { t, tn, tx } from '../lib/i18n.mjs';
 import { engineText } from '../lib/engineText.mjs';
 
 export type IngestProps = {

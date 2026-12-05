@@ -2,7 +2,7 @@ import { asset } from '../lib/api';
 import { barTone, deciderWord, msWords, percent } from '../lib/decider.mjs';
 import type { DeciderLive, DeciderSaid } from '../lib/types';
 import '../styles/ingest.css';
-import { fmtNumber, t, tn } from '../lib/i18n';
+import { fmtNumber, t, tn } from '../lib/i18n.mjs';
 import { engineText } from '../lib/engineText.mjs';
 
 /** The file name of a frame path, for the lane's caption. */

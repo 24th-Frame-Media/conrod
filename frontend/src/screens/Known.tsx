@@ -4,7 +4,7 @@ import { call, engine } from '../lib/api';
 import { words } from '../lib/format';
 import type { KnownVehicle, Toaster } from '../lib/types';
 import type { Runner } from '../state/hooks';
-import { t, tn } from '../lib/i18n';
+import { t, tn } from '../lib/i18n.mjs';
 
 const FIELDS = ['make', 'model', 'colour', 'team', 'race_number', 'driver', 'country'] as const;
 const ALL_FIELDS = ['plate', ...FIELDS] as const;

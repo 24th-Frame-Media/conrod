@@ -10,7 +10,7 @@ import { FrameChips } from './FrameChips';
 import { Icon } from './basics';
 import { LoadableImage } from './Media';
 import { KeeperMark, StarPill } from './Stars';
-import { t, tx } from '../lib/i18n';
+import { t, tx } from '../lib/i18n.mjs';
 
 export type StackView = Stack<Frame> & { title: string; subtitle: string; photoWord?: string; ranks?: Map<number, number> };
 

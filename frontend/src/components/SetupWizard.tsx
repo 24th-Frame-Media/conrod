@@ -9,7 +9,7 @@ import {
 import type { DeciderStatus, ModelInfo, Settings } from '../lib/types';
 import { Icon, Portal } from './basics';
 import { StrictnessSlider } from './StrictnessSlider';
-import { t, tx } from '../lib/i18n';
+import { t, tx } from '../lib/i18n.mjs';
 
 type Props = {
   visible: boolean;

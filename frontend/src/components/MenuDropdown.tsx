@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useLayoutEffect, ReactNode } from 'react';
 import { Icon } from './basics';
 import { placeAnchoredMenu } from '../lib/anchoredMenu.mjs';
-import { t } from '../lib/i18n';
+import { t } from '../lib/i18n.mjs';
 
 export type ActionMenuItem = {
   id: string;

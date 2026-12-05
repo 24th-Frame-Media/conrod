@@ -4,7 +4,7 @@ import { countsOf, readOf, summaryOf } from '../lib/identified.mjs';
 import type { Identified } from '../lib/types';
 import { Icon } from './basics';
 import { Sheet } from './Sheet';
-import { t, tn } from '../lib/i18n';
+import { t, tn } from '../lib/i18n.mjs';
 
 type Props = {
   visible: boolean;

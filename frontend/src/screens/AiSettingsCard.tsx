@@ -18,7 +18,7 @@ import { ModelUpdates } from '../components/ModelUpdates';
 import { updatedLine } from '../lib/modelUpdates.mjs';
 import { Icon } from '../components/basics';
 import '../styles/aiSettings.css';
-import { t, tn } from '../lib/i18n';
+import { t, tn } from '../lib/i18n.mjs';
 import { engineText } from '../lib/engineText.mjs';
 
 type Props = {

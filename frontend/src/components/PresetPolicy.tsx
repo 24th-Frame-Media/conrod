@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { usePresetPolicy } from '../state/usePresetPolicy';
 import { needsLabel, nextOverrides, noteList, type Overrides, type PolicyRow, type PolicySummary } from '../lib/presetPolicy.mjs';
-import { t } from '../lib/i18n';
+import { t } from '../lib/i18n.mjs';
 
 type Props = {
   preset: string;

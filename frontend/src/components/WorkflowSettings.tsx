@@ -8,7 +8,7 @@ import {
 import { Icon } from './basics';
 import type { IdentifyVram, SettingValue, Settings as SettingsMap } from '../lib/types';
 import '../styles/workflow.css';
-import { t, tx } from '../lib/i18n';
+import { t, tx } from '../lib/i18n.mjs';
 
 const STAGE_META: Record<IdentifyStageKey, { label: string; badge: string; hint: string }> = {
   ocr: {

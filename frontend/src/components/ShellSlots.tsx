@@ -1,6 +1,6 @@
 import { createContext, useContext, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { t } from '../lib/i18n';
+import { t } from '../lib/i18n.mjs';
 
 /** Places the shell owns and a screen fills: the sidebar's mode tabs and filters, and the inspector column.
  *  A screen keeps its own state and portals what it shows into the slot, so no state moves up to App. */

@@ -4,7 +4,7 @@ import { SideSection } from './SideSection';
 import { statusBucket } from '../lib/library.mjs';
 import type { Job, Page } from '../lib/types';
 import { COMPACT_WIDTH } from '../lib/layout.mjs';
-import { t } from '../lib/i18n';
+import { t } from '../lib/i18n.mjs';
 
 type Props = {
   page: Page;

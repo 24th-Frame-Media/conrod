@@ -5,7 +5,7 @@ import { placeAnchoredMenu } from '../lib/anchoredMenu.mjs';
 import type { DropdownJob, Job, ModelInfo, Status, Task } from '../lib/types';
 import { stageName } from '../lib/stageState.mjs';
 import { Icon } from './basics';
-import { t, tx } from '../lib/i18n';
+import { t, tx } from '../lib/i18n.mjs';
 import { engineText } from '../lib/engineText.mjs';
 
 /** Engine health rows carry wire-format provider ids as `name` and use

@@ -5,7 +5,7 @@ import { stageRatio } from '../lib/zoom.mjs';
 import { ZoomPanImage, type ZoomPanRef } from './Media';
 import { getCategory, type CategoryFilter } from './DetectionsTable';
 import type { Detection, Frame } from '../lib/types';
-import { t } from '../lib/i18n';
+import { t } from '../lib/i18n.mjs';
 
 export type ZoomImageHandle = {
   toggleZoom: () => void;

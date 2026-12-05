@@ -6,7 +6,7 @@ import { applyTheme, storedTheme } from '../lib/theme.mjs';
 import type { DevInfo, Job, ReloadState, Status } from '../lib/types';
 import { DevCluster } from './DevStatus';
 import { Icon, Mark } from './basics';
-import { t } from '../lib/i18n';
+import { t } from '../lib/i18n.mjs';
 
 /** Minimise / maximise / close. Only drawn when the window has no OS frame of its own. */
 function WindowControls() {

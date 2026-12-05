@@ -5,7 +5,7 @@ import { facetText } from '../lib/sideFilters.mjs';
 import type { FacetItem } from '../lib/review';
 import type { Facet } from '../lib/types';
 import { SideSection } from './SideSection';
-import { t, tx } from '../lib/i18n';
+import { t, tx } from '../lib/i18n.mjs';
 
 type Props = { preset: string; overrides?: Record<string, boolean>; facets: Record<FacetKind, FacetItem[]>; facet: Facet | null; onPick: (facet: Facet | null) => void };
 

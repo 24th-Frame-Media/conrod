@@ -14,7 +14,7 @@ import { WORKFLOW_OPTIONS, workflowHint, workflowModeOf } from '../lib/workflow.
 import { IDENTIFY_SCOPE_OPTIONS, identifyScopeOf } from '../lib/identify.mjs';
 import { importActionLabel, importBlockedReason, policySentence } from '../lib/importSheet.mjs';
 import { profileParent, type ScanArgs, type Scope, type Settings, type Status } from '../lib/types';
-import { t } from '../lib/i18n';
+import { t } from '../lib/i18n.mjs';
 
 export type ScanDraft = { root: string; label: string };
 /** What the sheet remembers for next time (and what the new album copies): shoot type, strictness, burst gap, stacking. */

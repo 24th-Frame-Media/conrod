@@ -1,6 +1,6 @@
 import type { InstallInfo, ModelUpdates as UpdatesSnapshot } from '../lib/types';
 import { updatesView } from '../lib/modelUpdates.mjs';
-import { t } from '../lib/i18n';
+import { t } from '../lib/i18n.mjs';
 
 type Props = {
   snapshot: UpdatesSnapshot | null;

@@ -8,7 +8,7 @@ import { Icon } from './basics';
 import { LoadableImage } from './Media';
 import { PanelResizer } from './PanelResizer';
 import { ShellLayoutContext } from './ShellSlots';
-import { t } from '../lib/i18n';
+import { t } from '../lib/i18n.mjs';
 
 type Props = {
   /** Every burst the loupe walks, in order, and the one the current frame is in. */

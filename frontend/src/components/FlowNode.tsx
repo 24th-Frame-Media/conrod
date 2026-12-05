@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Icon } from './basics';
-import { t, tx } from '../lib/i18n';
+import { t, tx } from '../lib/i18n.mjs';
 
 /** One flowchart node from the ONE surface model (surface.mjs / §6.8). Plain
  *  stages stay filter buttons; the three identify sub-nodes carry a status

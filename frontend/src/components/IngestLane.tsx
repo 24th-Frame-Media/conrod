@@ -6,7 +6,7 @@ import {
 } from '../lib/ingest.mjs';
 import type { AfKind, LaneBox, PipelineWorker, ScanRecentFrame } from '../lib/types';
 import '../styles/ingest.css';
-import { t, tn } from '../lib/i18n';
+import { t, tn } from '../lib/i18n.mjs';
 
 type Af = [number, number, number, number] | null | undefined;
 

@@ -1,6 +1,6 @@
 import { frameStars, verdictOf } from '../lib/review';
 import type { Frame } from '../lib/types';
-import { t, tn } from '../lib/i18n';
+import { t, tn } from '../lib/i18n.mjs';
 
 /** The small pill over a photograph: the stars it has, tinted by verdict; accent-outlined once given by hand. */
 export function StarPill({ frame }: { frame: Frame }) {

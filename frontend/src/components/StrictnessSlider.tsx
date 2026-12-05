@@ -1,4 +1,4 @@
-import { t } from '../lib/i18n';
+import { t } from '../lib/i18n.mjs';
 
 import { tx } from '../lib/i18n.mjs';
 export const STRICTNESS = [

@@ -7,7 +7,7 @@ import { LoadableImage } from './Media';
 import { Icon } from './basics';
 import { DecisionPill } from './DecisionPill';
 import { FrameChips } from './FrameChips';
-import { t } from '../lib/i18n';
+import { t } from '../lib/i18n.mjs';
 
 const GAP = 16, MIN_W = 190, BODY_H = 64, PAD = 16;
 

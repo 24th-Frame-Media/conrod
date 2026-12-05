@@ -4,7 +4,7 @@ import { fieldsOf, moveIdentifyStage, normalizeIdentifyOrder } from '../lib/sett
 import type { SettingValue } from '../lib/types';
 import { ShootTypeSelect } from './ShootTypeSelect';
 import { Icon } from './basics';
-import { t, tn, tx } from '../lib/i18n';
+import { t, tn, tx } from '../lib/i18n.mjs';
 
 type SegmentedProps = {
   options: readonly SettingsFieldOption[];

@@ -13,7 +13,7 @@ import { Icon } from './basics';
 import { StarControl } from './Stars';
 import { LoadableImage } from './Media';
 import { DetectionsTable, getCategory, type CategoryFilter } from './DetectionsTable';
-import { t, tn } from '../lib/i18n';
+import { t, tn } from '../lib/i18n.mjs';
 
 export type ReviewKind = 'portrait' | 'motorsport' | 'motorsport+people' | 'mixed';
 type Tab = 'photo' | 'cars' | 'burst';

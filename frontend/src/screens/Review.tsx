@@ -45,7 +45,7 @@ import { thresholdOf } from '../lib/moments.mjs';
 import type { ReviewModel } from '../state/useReview';
 import { Viewer } from './Viewer';
 import { Compare } from './Compare';
-import { t, tn } from '../lib/i18n';
+import { t, tn } from '../lib/i18n.mjs';
 import { engineText } from '../lib/engineText.mjs';
 
 import { tx } from '../lib/i18n.mjs';

@@ -7,7 +7,7 @@ import type { LightroomPendingRow } from '../lib/lightroom.mjs';
 import { Icon } from './basics';
 import { Sheet } from './Sheet';
 import type { LightroomImport as LightroomImportResult, LightroomPending } from '../lib/types';
-import { t, tn } from '../lib/i18n';
+import { t, tn } from '../lib/i18n.mjs';
 
 type Props = {
   visible: boolean;

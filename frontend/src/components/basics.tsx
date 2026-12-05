@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { modelParts, startupCount, startupFraction, startupHeadline, visibleSteps } from '../lib/startup.mjs';
 import { SPLASH_VERSION } from '../lib/devInfo.mjs';
 import type { DevInfo, StartupStatus } from '../lib/types';
-import { t, tx } from '../lib/i18n';
+import { t, tx } from '../lib/i18n.mjs';
 import { engineText } from '../lib/engineText.mjs';
 
 /**

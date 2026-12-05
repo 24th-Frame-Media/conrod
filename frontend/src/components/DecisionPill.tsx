@@ -1,7 +1,7 @@
 import { applyDecision } from '../lib/decisions.mjs';
 import { Icon } from './basics';
 import type { Frame, MarkValues } from '../lib/types';
-import { t } from '../lib/i18n';
+import { t } from '../lib/i18n.mjs';
 
 /**
  * Two mutually exclusive segments on a frame cell: ✓ keeps, × culls. Both clicks stop at the pill, so they never

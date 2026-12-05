@@ -11,7 +11,7 @@ import { GroupingFields, groupingOf, type GroupingValues } from './GroupingField
 import { IDENTIFY_SCOPE_OPTIONS, identifyScopeOf } from '../lib/identify.mjs';
 import { albumVisionHint, nextAlbumVision } from '../lib/vision.mjs';
 import { FIELDS } from '../lib/settings.mjs';
-import { t } from '../lib/i18n';
+import { t } from '../lib/i18n.mjs';
 
 const BLUR_OPTIONS: readonly { id: string; name: string }[] = FIELDS.blur_strictness.options ?? [];
 

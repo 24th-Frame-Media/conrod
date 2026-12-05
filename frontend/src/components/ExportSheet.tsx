@@ -5,7 +5,7 @@ import { lightroomError, lightroomExportLine } from '../lib/lightroom.mjs';
 import type { Frame, LightroomExport } from '../lib/types';
 import { Icon } from './basics';
 import { Sheet } from './Sheet';
-import { t } from '../lib/i18n';
+import { t } from '../lib/i18n.mjs';
 
 type Props = {
   visible: boolean;

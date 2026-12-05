@@ -1,5 +1,5 @@
 import { PROFILE_GROUPS, profileParent } from '../lib/types';
-import { t, tx } from '../lib/i18n';
+import { t, tx } from '../lib/i18n.mjs';
 
 const KNOWN = new Set(PROFILE_GROUPS.flatMap((g) => [g.id, ...g.children.map((c) => c.id)]));
 
