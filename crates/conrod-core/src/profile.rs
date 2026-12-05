@@ -2054,9 +2054,28 @@ mod tests {
         for preset in ShootPreset::ALL {
             all.insert(preset.name().to_string(), lanes(preset).summary());
         }
+        // Every `"label": "..."` is marked for translation with `tx(...)`, so the
+        // frontend's catalog tool can see it; the marker returns its text unchanged.
+        let json = serde_json::to_string_pretty(&all).unwrap();
+        let marked: Vec<String> = json
+            .lines()
+            .map(|line| {
+                let body = line.trim_start();
+                match body
+                    .strip_prefix("\"label\": ")
+                    .and_then(|v| v.strip_suffix(','))
+                {
+                    Some(text) if text.starts_with('"') => {
+                        let indent = &line[..line.len() - body.len()];
+                        format!("{indent}\"label\": tx({text}),")
+                    }
+                    _ => line.to_string(),
+                }
+            })
+            .collect();
         format!(
-            "// Generated from the Rust policy table (conrod-core profile.rs). Do not edit:\n// UPDATE_PRESET_POLICIES=1 cargo test -p conrod-core presets_match_the_frontend_copy\nexport default {};\n",
-            serde_json::to_string_pretty(&all).unwrap()
+            "import {{ tx }} from './i18n.mjs';\n// Generated from the Rust policy table (conrod-core profile.rs). Do not edit:\n// UPDATE_PRESET_POLICIES=1 cargo test -p conrod-core presets_match_the_frontend_copy\nexport default {};\n",
+            marked.join("\n")
         )
     }
 
