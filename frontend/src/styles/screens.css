@@ -2123,6 +2123,8 @@
 .import-check span { display: grid; gap: 1px; }
 .import-check b { font-weight: 500; }
 .import-check small { color: var(--text-mute); font-size: var(--fs-xs); line-height: 1.4; }
+.import-write-promise { margin: calc(-1 * var(--space-2)) 0 var(--space-4); font-size: var(--fs-xs); line-height: 1.45; }
+.import-write-check { margin: 0 0 var(--space-4); }
 .import-note { font-size: var(--fs-xs); }
 .export-rule { margin: 0 0 var(--space-4); }
 .export-counts { margin: 0 0 var(--space-4); padding: var(--space-3) var(--space-3); border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-2); font-size: var(--fs-xs); color: var(--text-dim); }
@@ -2633,6 +2635,7 @@
 
 /* ── what's new ── */
 .whatsnew-sheet { max-width: 560px; max-height: 84vh; display: flex; flex-direction: column; }
+.whatsnew-lang-note { margin: calc(-1 * var(--space-2)) 0 var(--space-4); }
 .whatsnew-list { display: flex; flex-direction: column; gap: var(--space-6); overflow-y: auto; }
 .whatsnew-entry + .whatsnew-entry { padding-top: var(--space-5); border-top: 1px solid var(--line-soft); }
 .whatsnew-entry-head { display: flex; align-items: baseline; gap: var(--space-3); }

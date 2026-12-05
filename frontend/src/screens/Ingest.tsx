@@ -31,6 +31,7 @@ import type { Runner } from '../state/hooks';
 import type { ScanLive } from '../state/useScanProgress';
 import { t, tn, tx } from '../lib/i18n.mjs';
 import { engineText } from '../lib/engineText.mjs';
+import { writePromiseFor } from '../lib/importSheet.mjs';
 
 export type IngestProps = {
   /** `ingest` is a scan and everything after it; `identify` is a standalone identification run (only the vision stages). */
@@ -50,6 +51,8 @@ export type IngestProps = {
   onVisionAction?: (id: VisionAction['id']) => void;
   /** The album's scan is running right now (the engine says so; the last snapshot can lag). */
   running?: boolean;
+  /** The global settings; an album's own `settings_json` wins for the write promise. */
+  settings?: Settings;
   /** Albums waiting their turn, first to start first. */
   queue?: Job[];
   paused: boolean;
@@ -128,7 +131,7 @@ export function ScanFailureBanner({ failure, onRetry, onLibrary }: { failure: Sc
  * just finished. The same screen shows a standalone identification run with only the vision stages.
  */
 export function IngestScreen({
-  mode, job, scan, identify, status, model, decisionService = null, identifyOrder, running = false, paused, identifyPaused, run, onSettingsSaved, onPause, onResume, onPauseIdentify, onResumeIdentify, onCancel,
+  mode, job, scan, identify, status, model, decisionService = null, identifyOrder, running = false, settings, paused, identifyPaused, run, onSettingsSaved, onPause, onResume, onPauseIdentify, onResumeIdentify, onCancel,
   onCancelOperation, onVisionAction, onReview, onLibrary, queue = [], onUnqueue, scanError, runSnapshot, onRetryScan, onContinueIdentify,
   surface, onStageControl, onAcceptTypeSuggestion, onOpenShootSettings,
 }: IngestProps) {
@@ -447,7 +450,7 @@ export function IngestScreen({
                 : t('Stopped at {percent}% · {count} subjects found so far', { percent: pct, count: p.found.subjects.toLocaleString() })}</b>
               <span className="muted">{phase !== 'done' ? t("Frames that were read can be reviewed now. Resume the scan from the Library to finish grouping and picking.")
                 : job.errors ? t('{reason}. The rest are ready to review; try the failed photos again from the Library.', { reason: engineText(job.error_samples?.[0] ?? '') || t('Some files could not be read') })
-                  : t("Keepers are suggestions. Nothing is rejected or written until you say so.")}</span>
+                  : writePromiseFor(job, settings)}</span>
             </div>
             <button className="primary" autoFocus={phase === 'done'} onClick={onReview}>{t("Review")}</button>
           </section>
@@ -467,7 +470,7 @@ export function IngestScreen({
                 : phase === 'stopped' ? t('Stopped at {percent}% · {count} {subjects} read', { percent: pct, count: done.toLocaleString(), subjects: t(subject.many) }) : t("Reading did not finish")}</b>
               <span className="muted">{phase === 'error'
                 ? engineText(idLive?.errors?.[0] ?? '') || t('Check the activity log in the top bar.')
-                : t("What Conrod read is a suggestion until you accept it. Nothing is written until you say so.")}</span>
+                : t("What Conrod read is a suggestion until you accept it.")}</span>
             </div>
             <div className="ss-actions">
               {(phase === 'stopped' || phase === 'error') && onContinueIdentify

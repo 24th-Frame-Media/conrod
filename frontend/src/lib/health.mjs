@@ -50,10 +50,19 @@ const visionDetail = (rows) => {
   return missing?.detail ? t('Photo reading is not working: {reason}', { reason: missing.detail }) : t('Nothing is set up to read photos.');
 };
 
+/** The task labels the engine uses for a per-file XMP write: that failure belongs to its album, not setup. */
+const FILE_WRITE_TASK = /^(Writing metadata|Applying stars and picks)\b/i;
+
+/** A failed per-file write task: stars or a label for one frame could not be written. */
+export function isFileWriteFailure(task) {
+  return task?.state === 'failed' && FILE_WRITE_TASK.test(task.label ?? '');
+}
+
 /**
  * `{ tone, label, detail }`: task state first (Running, Paused, Error), then setup. Missing
  * required models are "Setup needed"; a vision service that is off or down is the amber
- * "Ready · photos not read". Optional models never change the badge.
+ * "Ready · photos not read". Optional models never change the badge. A per-file XMP write
+ * failure is not a setup failure and not a run-wide failure: it stays on the album's row.
  */
 export function healthStatus({ tasks = [], models = [] } = {}) {
   const active = (tasks ?? []).find((task) => task.state === 'running' || task.state === 'paused');
@@ -64,7 +73,7 @@ export function healthStatus({ tasks = [], models = [] } = {}) {
       detail: active.detail || active.error || '',
     };
   }
-  const failed = (tasks ?? []).find((task) => task.state === 'failed');
+  const failed = (tasks ?? []).find((task) => task.state === 'failed' && !isFileWriteFailure(task));
   if (failed) return { tone: 'error', label: tx('Failed'), detail: failed.error || failed.label || '' };
 
   const groups = modelGroups(models);

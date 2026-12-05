@@ -1,12 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { etaText, pct, plural } from '../lib/format';
-import { modelGroups, modelWord, workLabel, type HealthStatus } from '../lib/health.mjs';
+import { modelGroups, modelWord, workLabel, healthStatus, isFileWriteFailure, type HealthStatus } from '../lib/health.mjs';
 import { placeAnchoredMenu } from '../lib/anchoredMenu.mjs';
 import type { DropdownJob, Job, ModelInfo, Status, Task } from '../lib/types';
 import { stageName } from '../lib/stageState.mjs';
 import { Icon } from './basics';
 import { t, tx } from '../lib/i18n.mjs';
 import { engineText } from '../lib/engineText.mjs';
+import { splitWriteFailure, folderOf, jobIdOfTask } from '../lib/activityError.mjs';
+import { openPath } from '@tauri-apps/plugin-opener';
+import { inTauri } from '../lib/api';
 
 /** Engine health rows carry wire-format provider ids as `name` and use
  *  `optional` as a pseudo-status. Render a friendly name and a readiness word
@@ -66,6 +69,15 @@ export function ActivityBlock({
   const modelsAttention = (local.length > 0 && readyModels < local.length) || vision.some((m) => !m.ready);
   const activeTasks = status.tasks.filter((task) => task.state === 'running' || task.state === 'paused').sort((a, b) => b.id - a.id);
   const finishedTasks = status.tasks.filter((task) => task.state !== 'running' && task.state !== 'paused').sort((a, b) => b.id - a.id);
+  /** Setup is model readiness only. An album's failed XMP write must never colour this tab. */
+  const setupHealth = healthStatus({ tasks: [], models });
+  const failedWrites = finishedTasks.filter(isFileWriteFailure);
+  const failedForJob = (id: number) => failedWrites.find((task) => jobIdOfTask(task) === id);
+  const writeFailure = (task: Task) => splitWriteFailure(task.error || task.detail);
+  const showFile = (path: string) => {
+    const folder = folderOf(path);
+    if (folder && inTauri) void openPath(folder).catch(() => undefined);
+  };
   const activeJob = jobs.find((job) => job.id === status.activeJob);
   const waiting = (status.queue ?? []).map((id) => jobs.find((job) => job.id === id)).filter((job): job is Job => Boolean(job));
   const tone = health.tone;
@@ -155,6 +167,8 @@ export function ActivityBlock({
     ? [summaryTask.total > 0 ? t('{done} of {total}', { done: summaryTask.done.toLocaleString(), total: summaryTask.total.toLocaleString() }) : '', summaryTask.eta != null ? etaText(summaryTask.eta) : ''].filter(Boolean).join(' · ')
     : '';
   const busyNow = activeTasks.length > 0 || status.activeJob != null || status.operations.length > 0;
+  /** The header pill follows the open tab: a run failure never labels the Setup checks. */
+  const pill = tab === 'activity' ? health : setupHealth;
 
   return (
     <div className="activity" ref={box}>
@@ -204,8 +218,8 @@ export function ActivityBlock({
                 {t("Setup")}{local.length > 0 && <span className="act-tab-count">{readyModels}/{local.length}</span>}
               </button>
             </div>
-            <span className={`act-pill state ${tone === 'busy' ? 'running' : tone === 'error' ? 'failed' : tone === 'warn' ? 'paused' : 'done'}`}>
-              {engineText(health.label)}
+            <span className={`act-pill state ${pill.tone === 'busy' ? 'running' : pill.tone === 'error' ? 'failed' : pill.tone === 'warn' ? 'paused' : 'done'}`}>
+              {engineText(pill.label)}
             </span>
           </div>
 
@@ -285,7 +299,11 @@ export function ActivityBlock({
                     <div className="activity-scans" role="list" aria-label={t("Scans")}>
                       {scanRows.map((row) => {
                         const isActive = row.id === activeJobId;
-                        const progressPct = row.chip.progress != null ? Math.max(0, Math.min(100, Math.round(row.chip.progress * 100))) : null;
+                        const failedWrite = isActive ? undefined : failedForJob(row.id);
+                        // A failed write belongs to this album's row, in the row's own words.
+                        const showFailedWrite = Boolean(failedWrite) && (row.chip.state === 'done' || row.chip.state === 'done_errors');
+                        const chip = showFailedWrite ? { word: t('Failed'), state: 'failed', tone: 'error', progress: row.chip.progress } : row.chip;
+                        const progressPct = chip.progress != null ? Math.max(0, Math.min(100, Math.round(chip.progress * 100))) : null;
                         if (isActive) {
                           // The scan's own pause only: a parked stage marks its task paused too, and has its own Resume below.
                           const isPaused = row.chip.state === 'paused';
@@ -332,7 +350,7 @@ export function ActivityBlock({
                             </div>
                           );
                         }
-                        const queuedJob = row.chip.state === 'queued' ? jobs.find((j) => j.id === row.id) : undefined;
+                        const queuedJob = chip.state === 'queued' ? jobs.find((j) => j.id === row.id) : undefined;
                         if (queuedJob) {
                           return (
                             <div key={row.id} role="listitem" className="jobs-row jobs-row-card queued">
@@ -356,8 +374,10 @@ export function ActivityBlock({
                             </div>
                           );
                         }
-                        const isDone = row.chip.state === 'done' || row.chip.state === 'done_errors';
+                        const isDone = chip.state === 'done' || chip.state === 'done_errors';
                         const showPartialBar = !isDone && progressPct != null && progressPct > 0 && progressPct < 100;
+                        const reason = failedWrite ? writeFailure(failedWrite).reason : '';
+                        const reasonTitle = failedWrite ? engineText(failedWrite.error || failedWrite.detail) : undefined;
                         return (
                           <button
                             type="button"
@@ -369,11 +389,14 @@ export function ActivityBlock({
                             <span className="jobs-row-top">
                               <b className="jobs-row-label">{row.label}</b>
                               {showPartialBar && <span className="jobs-row-pct">{progressPct}%</span>}
-                              <span className={`jobs-chip ${row.chip.tone}`}>{row.chip.word}</span>
+                              <span className={`jobs-chip ${chip.tone}`}>{chip.word}</span>
                             </span>
+                            {showFailedWrite && reason && (
+                              <span className="jobs-row-meta muted selectable" title={reasonTitle}>{engineText(reason)}</span>
+                            )}
                             {showPartialBar && (
                               <span className="jobs-bar thin" aria-label={t('{percent} percent', { percent: progressPct })}>
-                                <span className={`jobs-bar-fill ${row.chip.tone}`} style={{ width: `${progressPct}%` }} />
+                                <span className={`jobs-bar-fill ${chip.tone}`} style={{ width: `${progressPct}%` }} />
                               </span>
                             )}
                           </button>
@@ -387,14 +410,20 @@ export function ActivityBlock({
               <details className="activity-history">
                 <summary>{t('Recent activity ({count})', { count: finishedTasks.length })}</summary>
                 <div className="activity-history-list">
-                  {finishedTasks.map((task) => (
-                    <div className="task" key={task.id}>
-                      <div className="task-row"><b>{engineText(task.label)}</b><span className={`state ${task.state}`}>{task.state}</span></div>
-                      {(task.error || task.detail || task.total > 0) && (
-                        <small className="muted selectable">{engineText(task.error || task.detail) || t('{done} of {total}', { done: task.done.toLocaleString(), total: task.total.toLocaleString() })}</small>
-                      )}
-                    </div>
-                  ))}
+                  {finishedTasks.map((task) => {
+                    const file = task.state === 'failed' ? writeFailure(task) : { path: '', reason: '' };
+                    return (
+                      <div className="task" key={task.id}>
+                        <div className="task-row"><b>{engineText(task.label)}</b><span className={`state ${task.state}`}>{task.state}</span></div>
+                        {(task.error || task.detail || task.total > 0) && (
+                          <small className="muted selectable" title={task.error ? engineText(task.error) : undefined}>{engineText(task.error || task.detail) || t('{done} of {total}', { done: task.done.toLocaleString(), total: task.total.toLocaleString() })}</small>
+                        )}
+                        {file.path && (
+                          <button type="button" className="act-inline-btn" onClick={() => showFile(file.path)}>{t('Show the 1 file')}</button>
+                        )}
+                      </div>
+                    );
+                  })}
                   {!finishedTasks.length && <p className="muted activity-empty">{t("Nothing finished yet")}</p>}
                   <details><summary>{t("Event log")}</summary><pre className="log mono">{status.log.join('\n') || t('Nothing yet')}</pre></details>
                 </div>

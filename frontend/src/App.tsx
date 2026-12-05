@@ -277,6 +277,8 @@ export function App() {
           groupingKeepPans: defaults.grouping_keep_pans, groupingFocusAnchor: defaults.grouping_focus_anchor,
           groupingMerge: defaults.grouping_merge,
           workflowMode: defaults.workflow_mode, identifyScope: defaults.identify_scope,
+          writeRating: defaults.write_xmp, writeLabel: defaults.write_xmp,
+          markBurstPicks: defaults.write_xmp, autoApply: defaults.write_xmp,
         }
       : args;
     let id: number | null = null;
@@ -448,7 +450,7 @@ export function App() {
         )}
         {view === 'Scan' && (
           <ScanScreen job={eng.jobs.find((j) => j.id === jobId)} live={jobId != null ? scanLive[jobId] : undefined} scanStatus={scanStatus} running={running}
-            queue={queueJobs} onUnqueue={actions.unqueue} runSnapshot={runSnapshot}
+            queue={queueJobs} onUnqueue={actions.unqueue} runSnapshot={runSnapshot} settings={eng.settings}
             paused={runSnapshot.paused} run={run} onSettingsSaved={handleSettingsSaved}
             identify={jobId != null ? identifyLive[jobId] : undefined} status={status} identifyPaused={identifyPaused}
             identifyOrder={albumIdentifyOrder}

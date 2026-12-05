@@ -87,3 +87,12 @@ export function formatDate(date) {
   const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   return `${Number(match[3])} ${months[Number(match[2]) - 1]} ${match[1]}`;
 }
+
+/**
+ * Release-note bodies are kept in English on purpose: they are historical
+ * release records, and translating every past note is a separate decision.
+ * The sheet says so, but only when the interface is not English.
+ */
+export function showsEnglishNotesNotice(locale) {
+  return String(locale ?? 'en') !== 'en';
+}

@@ -966,7 +966,7 @@ export async function mockCall<T>(action: string, args: unknown): Promise<T> {
       if (a.jobId == null && typeof a.root === 'string') {
         const id = Math.max(0, ...db.jobs.map((j) => j.id)) + 1;
         const label = String(a.label || '').trim() || a.root.split(/[\\/]/).filter(Boolean).pop() || 'Album';
-        db.jobs.unshift({ id, label, root: a.root, status: 'scanning', total: 0, done: 0, created_at: Math.floor(Date.now() / 1000), scan_profile: String(a.profile ?? 'motorsport'), settings_json: JSON.stringify({ overrides: a.overrides ?? {}, user_defaults: profileDefaults(db.settings.user_profile as never, String(a.profile ?? 'motorsport')) }) });
+        db.jobs.unshift({ id, label, root: a.root, status: 'scanning', total: 0, done: 0, created_at: Math.floor(Date.now() / 1000), scan_profile: String(a.profile ?? 'motorsport'), settings_json: JSON.stringify({ overrides: a.overrides ?? {}, user_defaults: profileDefaults(db.settings.user_profile as never, String(a.profile ?? 'motorsport')), auto_apply: a.autoApply ?? true, write_rating: a.writeRating ?? true, write_label: a.writeLabel ?? true, mark_burst_picks: a.markBurstPicks ?? true }) });
         if (a.stage === 'all') startSim(db, id);
         return out({ jobId: id });
       }

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import policies from '../src/lib/presetPolicies.mjs';
 import { applyOverrides } from '../src/lib/presetPolicy.mjs';
-import { importActionLabel, importBlockedReason, policySentence } from '../src/lib/importSheet.mjs';
+import { importActionLabel, importBlockedReason, policySentence, writePromise, writePromiseFor, writesOnImport } from '../src/lib/importSheet.mjs';
 
 test('the import button counts the photos it was given, and says the plain verb otherwise', () => {
   assert.equal(importActionLabel({}), 'Import photos');
@@ -34,4 +34,51 @@ test('the collapsed checklist line is one sentence built from the switches that 
   const wedding = applyOverrides(policies.wedding);
   assert.doesNotMatch(policySentence(wedding), /race number/i);
   assert.equal(policySentence(null), '');
+});
+
+test('the scan promise names exactly what lands in the XMP sidecar for every write switch', () => {
+  assert.equal(
+    writePromise({}),
+    "Conrod will write a star rating and a blue pick label into each file's XMP sidecar as it scans. Your RAW files are never changed.",
+  );
+  assert.equal(
+    writePromise({ label: false }),
+    "Conrod will write a star rating into each file's XMP sidecar as it scans. Your RAW files are never changed.",
+  );
+  assert.equal(
+    writePromise({ rating: false }),
+    "Conrod will write a blue pick label into each file's XMP sidecar as it scans. Your RAW files are never changed.",
+  );
+  assert.equal(
+    writePromise({ rating: false, label: false }),
+    "Conrod will write a pick keyword into each file's XMP sidecar as it scans. Your RAW files are never changed.",
+  );
+  assert.equal(
+    writePromise({ rating: false, label: false, picks: false }),
+    'Conrod will not write anything to your files as it scans. Your RAW files are never changed.',
+  );
+  // The engine's auto-apply gate is part of the truth, even when all three switches are on.
+  assert.equal(
+    writePromise({ autoApply: false }),
+    'Conrod will not write anything to your files as it scans. Your RAW files are never changed.',
+  );
+  // The colour comes from Settings, not a hardcoded blue.
+  assert.match(writePromise({ colour: 'Red' }), /a red pick label/);
+});
+
+test('an album promise reads its own stored switches before the global defaults', () => {
+  const globals = { write_rating: true, write_label: true, mark_burst_picks: true, auto_apply: true, pick_label: 'Blue' };
+  const off = { settings_json: JSON.stringify({ auto_apply: false }) };
+  assert.equal(writePromiseFor(off, globals), 'Conrod will not write anything to your files as it scans. Your RAW files are never changed.');
+  const batch = { settings_json: JSON.stringify({ write_label: false, pick_label: 'Green' }) };
+  assert.match(writePromiseFor(batch, globals), /Conrod will write a star rating into each file's XMP sidecar/);
+  assert.equal(writePromiseFor({ settings_json: null }, globals), writePromise({}));
+});
+
+test('the import tick starts on only when every write switch and the gate are on', () => {
+  assert.equal(writesOnImport({}), true);
+  assert.equal(writesOnImport({ auto_apply: false }), false);
+  assert.equal(writesOnImport({ write_rating: false }), false);
+  assert.equal(writesOnImport({ write_label: false }), false);
+  assert.equal(writesOnImport({ mark_burst_picks: false }), false);
 });

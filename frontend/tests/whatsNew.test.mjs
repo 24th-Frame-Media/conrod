@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  compareVersions, formatDate, isVersion, orderEntries, readSeen, shouldShowWhatsNew, splitEntries, writeSeen,
+  compareVersions, formatDate, isVersion, orderEntries, readSeen, shouldShowWhatsNew, showsEnglishNotesNotice, splitEntries, writeSeen,
 } from '../src/lib/whatsNew.mjs';
 
 /** A key/value store stand-in, so tests never touch the real localStorage. */
@@ -105,4 +105,11 @@ test('formatDate turns YYYY-MM-DD into a short, human date and rejects anything 
   assert.equal(formatDate('2026-01-05'), '5 Jan 2026');
   assert.equal(formatDate(undefined), null);
   assert.equal(formatDate('not a date'), null);
+});
+
+test('the English release-note notice shows only when the interface is not English', () => {
+  assert.equal(showsEnglishNotesNotice('en'), false);
+  assert.equal(showsEnglishNotesNotice('de'), true);
+  assert.equal(showsEnglishNotesNotice('pt-BR'), true);
+  assert.equal(showsEnglishNotesNotice(undefined), false);
 });

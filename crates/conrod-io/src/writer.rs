@@ -360,6 +360,15 @@ fn wrote_one(output: &str) -> bool {
     })
 }
 
+/// ExifTool's own error, rather than a create-only write that found a value
+/// already there (which reports "0 image files updated" and is not a failure).
+fn output_failed(output: &str) -> bool {
+    output.lines().any(|line| {
+        let text = line.trim_start().to_ascii_lowercase();
+        text.starts_with("error:") || text.contains("could not be updated")
+    })
+}
+
 /// Write one frame's keywords, and how good the frame is. Port of
 /// `write_keywords`.
 ///
@@ -416,13 +425,23 @@ pub fn write_keywords(
         // exactly the one that needs to arrive in the catalogue marked
         // red. Running the keyword command with no keywords in it reported
         // failure for every such frame while the label was in fact written.
-        let ok = write_verdict(tool, &target, rating, label, jpeg, settings)?;
+        let (wrote, output) = write_verdict(tool, &target, rating, label, jpeg, settings)?;
+        // A create-only write that found a rating or label already there is a
+        // deliberate skip, not a failure. Only ExifTool's own error text is.
+        let failed = !wrote && output_failed(&output);
+        let message = if wrote {
+            "rating only".into()
+        } else if output.trim().is_empty() {
+            "nothing to write".into()
+        } else {
+            output.trim().to_string()
+        };
         return Ok(WriteResult {
             path: image.to_path_buf(),
             target,
             keywords: vec![],
-            ok,
-            message: "rating only".into(),
+            ok: !failed,
+            message,
         });
     }
 
@@ -433,7 +452,17 @@ pub fn write_keywords(
         write_caption(tool, &target, caption, jpeg, settings)?;
     }
     if rating.is_some() || label.is_some() {
-        write_verdict(tool, &target, rating, label, jpeg, settings)?;
+        let (wrote_verdict, verdict_output) =
+            write_verdict(tool, &target, rating, label, jpeg, settings)?;
+        if !wrote_verdict && output_failed(&verdict_output) {
+            return Ok(WriteResult {
+                path: image.to_path_buf(),
+                target,
+                keywords,
+                ok: false,
+                message: verdict_output.trim().to_string(),
+            });
+        }
     }
     Ok(WriteResult {
         path: image.to_path_buf(),
@@ -453,24 +482,27 @@ fn write_verdict(
     label: Option<&str>,
     is_jpeg: bool,
     settings: &Settings,
-) -> io::Result<bool> {
+) -> io::Result<(bool, String)> {
     let keep_rating = !settings.overwrite_rating;
     let keep_label = !settings.overwrite_label;
     let mut wrote = false;
+    let mut output = String::new();
 
     if let Some(rating) = rating {
         if settings.write_rating {
             let out = tool.execute(&rating_args(target, rating, is_jpeg, keep_rating))?;
             wrote = wrote || wrote_one(&out);
+            output.push_str(&out);
         }
     }
     if let Some(label) = label {
         if settings.write_label {
             let out = tool.execute(&label_args(target, label, keep_label))?;
             wrote = wrote || wrote_one(&out);
+            output.push_str(&out);
         }
     }
-    Ok(wrote)
+    Ok((wrote, output))
 }
 
 /// Fill in a caption without destroying one the photographer wrote. Port of
