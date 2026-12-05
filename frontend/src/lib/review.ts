@@ -144,6 +144,9 @@ const NOT_SUBJECT = new Set(['person', 'face', 'eye', 'plate']);
  * smears while the front stays crisp. Only on a pan, and never on a frame set aside, so it marks a look worth
  * keeping rather than every subject whose bands differ a little.
  */
+/** The side a pan is sharp on, in the reader's language. */
+export const endWord = (end: 'left' | 'right'): string => (end === 'left' ? t('left') : t('right'));
+
 function sharpEndOf(frame: Frame, dets: Detection[]): 'left' | 'right' | null {
   const main = mainDetection(dets);
   if (!main?.panning || frameExcluded(frame, dets)) return null;
@@ -172,7 +175,7 @@ function factsFor(frame: Frame, dets: Detection[], burstSize: number): FrameFact
     cull: frameExcluded(frame, dets) ? (frame.rejected ? 'Rejected · not used to learn your taste' : 'Culled · not used to learn your taste') : null,
     cullDetail: cullDetail(frame, dets),
     sharpEnd: sharpEndOf(frame, dets),
-    keepNote: keptByFocus ? 'Kept: no subject found, but the focus is sharp.' : null,
+    keepNote: keptByFocus ? t('Kept: no subject found, but the focus is sharp.') : null,
     why: whyNote(frame, dets, burstSize),
     text: [frame.path, ...plates, ...numbers, vehicle, colour, team, ...attrs.map((a) => a.driver), ...attrs.map((a) => a.country), ...attrs.map((a) => a.person_name)].join(' ').toLowerCase(),
   };

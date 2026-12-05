@@ -1,6 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { asset } from '../lib/api';
-import { filename, type FrameFacts } from '../lib/review';
+import { endWord, filename, type FrameFacts } from '../lib/review';
 import type { Frame, MarkValues } from '../lib/types';
 import { KeeperMark, RankBadge, StarPill } from './Stars';
 import { LoadableImage } from './Media';
@@ -54,7 +54,7 @@ const Card = memo(function Card({ frame, facts, rank, selected, keeper, single, 
         <DecisionPill frame={frame} onDecide={(values) => onDecide?.(frame.id, values)} />
         <StarPill frame={frame} />
         {facts?.panned && <span className="focus panning" title={t("Subject sharp against a blurred background. Kept, never auto-culled")}>{t("panned")}</span>}
-        {facts?.sharpEnd && <span className="focus panning" title={t('Sharp at the {end} end, softer at the other: the subject turning through the pan. A look, not a fault', { end: facts.sharpEnd })}>{t('{end} end sharp', { end: facts.sharpEnd })}</span>}
+        {facts?.sharpEnd && <span className="focus panning" title={t('Sharp at the {end} end, softer at the other: the subject turning through the pan. A look, not a fault', { end: endWord(facts.sharpEnd) })}>{t('{end} end sharp', { end: endWord(facts.sharpEnd) })}</span>}
         {suggested ? (
           <button type="button" className="suggest"
             aria-label={t("Keep this frame, the suggested keeper of its burst")}

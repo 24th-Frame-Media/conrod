@@ -1,7 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { asset } from '../lib/api';
 import { isSingleton, scrollTopFor, stackLayout, visibleRows, type Stack } from '../lib/stacks.mjs';
-import { filename, frameStars, type FrameFacts } from '../lib/review';
+import { endWord, filename, frameStars, type FrameFacts } from '../lib/review';
 import { lowStarBadge } from '../lib/decisions.mjs';
 import type { Frame, MarkValues } from '../lib/types';
 import { BurstFilmstrip } from './BurstFilmstrip';
@@ -71,7 +71,7 @@ const StackCard = memo(function StackCard({ stack, selected, open, suggestion, s
             <DecisionPill frame={lead} onDecide={(values) => onDecide?.(lead.id, values)} />
             <StarPill frame={lead} />
             {fact?.panned && <span className="focus panning" title={t("Subject sharp against a blurred background. Kept, never auto-culled")}>{t("panned")}</span>}
-            {fact?.sharpEnd && <span className="focus panning" title={t('Sharp at the {end} end, softer at the other: the subject turning through the pan. A look, not a fault', { end: fact.sharpEnd })}>{t('{end} end sharp', { end: fact.sharpEnd })}</span>}
+            {fact?.sharpEnd && <span className="focus panning" title={t('Sharp at the {end} end, softer at the other: the subject turning through the pan. A look, not a fault', { end: endWord(fact.sharpEnd) })}>{t('{end} end sharp', { end: endWord(fact.sharpEnd) })}</span>}
             <button className="icon-btn" aria-label={fact?.cull ? t('Undo reject') : t('Reject')} title={fact?.cull ? t('Undo reject (U)') : t('Reject (X)')}
               onClick={(e) => { e.stopPropagation(); onReject?.(lead.id, !fact?.cull); }}><Icon name={fact?.cull ? 'undo' : 'x'} size={14} /></button>
             {fact?.cull && (
