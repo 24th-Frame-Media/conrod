@@ -32,15 +32,45 @@ export function useLocalFlag(key: string, initial: boolean): [boolean, (v: boole
   return [value, setValue];
 }
 
-/** The full-size preview path of one frame, or null while it is being pulled. */
+/**
+ * The full-size preview path of one frame, or null while it is being pulled.
+ * One request is in flight at a time: moving the selection again while a slow
+ * preview is decoding only remembers the newest frame, then pulls that one when
+ * the current request finishes. Without this, holding an arrow key queued a
+ * request per frame, and the decoder worked through a burst after the user
+ * had already moved on.
+ */
 export function usePreview(imageId: number | null, run: Runner): string | null {
   const [path, setPath] = useState<string | null>(null);
+  const wanted = useRef<number | null>(imageId);
+  const inFlight = useRef(false);
+  const alive = useRef(true);
+  const pullRef = useRef<() => void>(() => {});
+
+  // The pull loop reads the newest wanted id at call time, so a result that
+  // arrives after the selection moved is dropped, not painted on the wrong frame.
   useEffect(() => {
-    let live = true;
+    pullRef.current = () => {
+      if (inFlight.current) return;
+      const target = wanted.current;
+      if (target == null) return;
+      inFlight.current = true;
+      void run(async () => engine.preview(target)).then((p) => {
+        if (alive.current && wanted.current === target) setPath(p ?? null);
+      }).finally(() => {
+        inFlight.current = false;
+        if (alive.current && wanted.current != null && wanted.current !== target) pullRef.current();
+      });
+    };
+  }, [run]);
+
+  useEffect(() => {
+    wanted.current = imageId;
     setPath(null);
-    if (imageId != null) void run(async () => { const p = await engine.preview(imageId); if (live) setPath(p); });
-    return () => { live = false; };
-  }, [imageId, run]);
+    if (imageId != null) pullRef.current();
+  }, [imageId]);
+
+  useEffect(() => () => { alive.current = false; wanted.current = null; }, []);
   return path;
 }
 

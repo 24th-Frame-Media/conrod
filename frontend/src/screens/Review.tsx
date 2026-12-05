@@ -14,6 +14,7 @@ import { StackGrid, type StackView } from '../components/StackGrid';
 import { burstRankMap, decisionOf, defaultFilters, filename, frameExcluded, frameStars, vehicleGroups, visibleFrames, type FrameFacts } from '../lib/review';
 import { buildStacks, groupKeyOf, isSingleton, makeStack, nextUndecided, singletonIds, softBursts as softBurstMapOf, stepFlat, stepInStack as stepWithinStack, stepRow, stepStack, suggestionSizes, type Stack } from '../lib/stacks.mjs';
 import { edgeFrameId, stepInStack } from '../lib/navigation.mjs';
+import { canUseGrid } from '../lib/gridGuard.mjs';
 import { applyDecision, reviewedStacks, stackDecision } from '../lib/decisions.mjs';
 import { tasteStacks } from '../lib/taste.mjs';
 import { albumSetting } from '../lib/album.mjs';
@@ -241,6 +242,8 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
   // While the scan runs, Review shows only the frames whose measurement has finished; the rest
   // arrive through the usual 4 s refresh. Bursts that are ready keep their normal actions.
   const frames = useMemo(() => (scanning ? allFrames.filter((f) => f.status === 'done') : allFrames), [allFrames, scanning]);
+  /** Clicking or pressing a key while the album is still loading must not act on a stale card or a guessed frame. */
+  const canAct = () => canUseGrid({ loading: rv.loading, frames });
   // A decision moves the view; the frame it lands on gets one short pulse, and the decision itself gets a plain word.
   const [flashId, setFlashId] = useState<number | null>(null);
   const flashTimer = useRef<number | undefined>(undefined);
@@ -257,7 +260,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
   };
   /** The one path for a decision from a key, the inspector or a card: mark it, and say what happened. */
   const decide = (values: MarkValues, id: number | null = frame?.id ?? null) => {
-    if (id == null) return;
+    if (!canAct() || id == null) return;
     const wasCulled = Boolean(rv.facts.get(id)?.cull);
     void rv.mark(values, id);
     if (values.picked === true) toast(t('Kept · {photo}', { photo: nameOf(id) }), { ms: 1400 });
@@ -291,7 +294,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
   // Whole-album burst stacks for the progress readout, so narrowing the view does not change the denominator.
   const albumBursts = useMemo(() => buildStacks(review.frames.filter((f) => f.status === 'done'), { facts, keepers, all: review.frames }), [review.frames, facts, keepers]);
   const progress = useMemo(() => reviewedStacks(albumBursts, (f) => decisionOf(f, facts.get(f.id)) === 'undecided'), [albumBursts, facts]);
-  const acceptSuggestion = (id: number) => { void rv.mark({ picked: true }, id); };
+  const acceptSuggestion = (id: number) => { if (canAct()) void rv.mark({ picked: true }, id); };
   const counts = useMemo(() => ({
     show: countOptions(showOptions({ vehicleBrowse, current: filters.view }).map((o) => o.id), (view) => visibleFrames(review.frames, facts, { ...filters, view: view as typeof filters.view }, keepers, rv.pickLabel).length),
     stars: countOptions(STAR_STEPS, (minStars) => visibleFrames(review.frames, facts, { ...filters, minStars }, keepers, rv.pickLabel).length),
@@ -370,18 +373,21 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
   useEffect(() => { setDetSelected(null); setDetHovered(null); }, [inspFrame?.id]);
   const detection = { selectedId: detSelected, hoveredId: detHovered, categoryFilter: detFilter, onSelect: setDetSelected, onHover: setDetHovered, onFilterChange: setDetFilter };
 
-  const openViewer = () => { setView('loupe'); onOpenViewer(); };
+  const openViewer = () => { if (!canAct()) return; setView('loupe'); onOpenViewer(); };
   /** Show a stack's strip, except on a one-frame stack: that is just a frame, and gets no strip. */
   const expandOnto = (id: number | null) => {
+    if (!canAct()) return;
     const target = id == null ? null : shownOf.get(id) ?? stackOf.get(id) ?? null;
     rv.setExpanded(target != null && !isSingleton(target) ? id : null);
   };
   /** Move the selection; an open strip follows into a real stack, never onto a one-frame stack. */
   const goTo = (id: number | null, keepStrip = expanded != null) => {
-    if (id == null) return;
+    if (!canAct() || id == null) return;
     rv.setSelected(id);
     if (keepStrip) expandOnto(id);
   };
+  /** Select a card: the overlay blocks the pointer, this guard also stops a click that slips through. */
+  const selectFrame = (id: number | null) => { if (canAct()) rv.setSelected(id); };
   const undecided = (f: Frame) => decisionOf(f, facts.get(f.id)) === 'undecided';
   const stackUndecided = (s: Stack<Frame>) => !s.frames.some((f) => f.picked) && s.frames.some(undecided);
   const jumpStack = (delta: number) => {
@@ -421,6 +427,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
    * means one undo step, and no auto-advance: the view moves to the next stack that still has undecided frames.
    */
   const stackAction = (mode: 'keep' | 'cull', stack?: StackView) => {
+    if (!canAct()) return;
     const target = stack
       ? stack.frames.find((f) => f.id === selected) ?? stack.lead
       : view === 'compare' ? activeCompareFrame : frame;
@@ -443,8 +450,9 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
 
   verbs.current = {
     view,
-    setView,
+    setView: (next) => { if (canAct() || next === 'grid') setView(next); },
     stepFrame: (delta, repeat = false) => {
+      if (!canAct()) return;
       if (compareTwo) { const next = stepWithinStack(navStacks, (compareRight ?? frame)?.id ?? null, delta); if (next != null) moveCompare(next); return; }
       if (view === 'grid' && !stacked) { goTo(stepFlat(frames, selected, delta)); return; }
       const list = view === 'grid' ? shown : navStacks;
@@ -491,14 +499,15 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
       goTo(id, true);
     },
     stepBurst: (delta) => {
+      if (!canAct()) return;
       if (compareTwo) { const next = stepStack(navStacks, (compareRight ?? frame)?.id ?? null, delta); if (next != null) moveCompare(next); return; }
       if (view === 'grid' && !stacked) { goTo(stepRow(frames, selected, delta, cols)); return; }
       goTo(stepStack(view === 'grid' ? shown : navStacks, selected, delta));
     },
-    nextBurst: jumpStack,
-    nextUndecided: jumpUndecided,
+    nextBurst: (delta) => { if (canAct()) jumpStack(delta); },
+    nextUndecided: () => { if (canAct()) jumpUndecided(); },
     enter: () => {
-      if (view !== 'grid' || !frame) return;
+      if (!canAct() || view !== 'grid' || !frame) return;
       const stack = shownOf.get(frame.id);
       if (stacked && stack && stack.frames.length > 1 && expandedKey !== stack.key) rv.setExpanded(frame.id);
       else openViewer();
@@ -508,6 +517,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
       else rv.setExpanded(null);
     },
     mark: (values) => {
+      if (!canAct()) return;
       const target = view === 'compare' ? activeCompareFrame : frame;
       if (!target) return;
       const next = autoAdvance && !compareTwo && (values.picked === true || values.rejected === true) ? advanceFrom(target.id, values) : null;
@@ -519,10 +529,12 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
     picked: () => Boolean(activeCompareFrame?.picked),
     stackAction,
     undo: () => {
+      if (!canAct()) return;
       const id = rv.undo();
       if (id != null) { toast(t('Undone · {photo}', { photo: nameOf(id) }), { ms: 1400 }); goTo(id); flash(id); }
     },
     redo: () => {
+      if (!canAct()) return;
       const id = rv.redo();
       if (id != null) { toast(t('Redone · {photo}', { photo: nameOf(id) }), { ms: 1400 }); goTo(id); flash(id); }
     },
@@ -535,6 +547,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
     return t('Frame {index} of {frames} · burst {burst} of {bursts}', { index: i + 1, frames: viewerStack.frames.length, burst: (navStacks.indexOf(viewerStack) + 1).toLocaleString(), bursts: navStacks.length.toLocaleString() });
   })();
   const toggleStack = (stack: StackView) => {
+    if (!canAct()) return;
     const here = selected != null && stack.frames.some((f) => f.id === selected);
     const target = here ? selected! : stack.lead.id;
     rv.setSelected(target);
@@ -1176,21 +1189,27 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
         </section>
       )}
       {identifyTask && <IdentificationBanner task={identifyTask} settings={albumSettings} title={identifyBannerTitle(policy)} onSkip={onSkipIdentify} />}
-      <div className="review-main">
+      <div className="review-main" aria-busy={rv.loading || undefined}>
         {stacked
           ? <StackGrid stacks={shown} selectedKey={selectedKey} selectedId={selected} expandedKey={expandedKey} keeperIds={keepers} facts={facts} suggestions={suggestions} softBursts={softBursts} flashId={flashId}
-              culled={(f) => Boolean(facts.get(f.id)?.cull)} onToggle={toggleStack} onSelect={rv.setSelected} onOpen={openViewer} onPick={acceptSuggestion}
+              culled={(f) => Boolean(facts.get(f.id)?.cull)} onToggle={toggleStack} onSelect={selectFrame} onOpen={openViewer} onPick={acceptSuggestion}
               onDecide={(id, values) => decide(values, id)} onReject={(id, rejected) => decide({ rejected }, id)} onStackAction={(stack, mode) => stackAction(mode, stack)}
               ariaLabel={groupingNow === 'dupes' ? 'Duplicate stacks' : groupingNow === 'vehicles' ? 'Vehicle stacks' : 'Burst stacks'} minW={cell}
               empty={emptyState} />
-          : <PhotoGrid frames={frames} facts={facts} ranks={ranks} keepers={keepers} singletons={singletons} suggestions={suggestions} selected={selected} flashId={flashId} onSelect={rv.setSelected} onOpen={openViewer} onCols={setCols} minW={Math.round(cell * 0.75)}
+          : <PhotoGrid frames={frames} facts={facts} ranks={ranks} keepers={keepers} singletons={singletons} suggestions={suggestions} selected={selected} flashId={flashId} onSelect={selectFrame} onOpen={openViewer} onCols={setCols} minW={Math.round(cell * 0.75)}
               onReject={(id, rejected) => decide({ rejected }, id)} onPick={acceptSuggestion} onDecide={(id, values) => decide(values, id)} empty={emptyState} />}
+        {rv.loading && (
+          <div className="grid-loading" role="status" aria-live="polite">
+            <span className="image-spinner" aria-hidden="true" />
+            <span>{t('Loading this album…')}</span>
+          </div>
+        )}
       </div>
       <div className="grid-hint">
         <kbd>P</kbd> {t("keep")} · <kbd>X</kbd> {t("reject")} · <kbd>1–5</kbd> {t("stars")} · <kbd>Tab</kbd> {t("next burst")}{onHelp && <> · <button type="button" className="link-btn" onClick={onHelp}><kbd>?</kbd> {t("all keys")}</button></>}
       </div>
       </div>
-      <ReviewSidebar view={view} onView={(v) => { verbs.current.setView(v); if (v === 'loupe') onOpenViewer(); }} filters={filters} patch={patchFilters}
+      <ReviewSidebar view={view} onView={(v) => { if (!canAct() && v !== 'grid') return; verbs.current.setView(v); if (v === 'loupe') onOpenViewer(); }} filters={filters} patch={patchFilters}
         show={showOptions({ vehicleBrowse, current: filters.view })} showCounts={counts.show} starCounts={counts.stars} labelCounts={counts.labels}
         facets={<Facets preset={currentProfile} overrides={{ ...userDefaults, ...albumOverrides }} facets={rv.facets} facet={filters.facet} onPick={(facet) => patchFilters({ facet })} />} />
       <InInspector>
@@ -1204,7 +1223,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
           moments={{ vocabulary: policy.moments.vocabulary, threshold: thresholdOf(albumSetting(currentJob, 'moments_threshold', settings)), rankOn: isOn(policy, 'moments_rank'), detectOn: isOn(policy, 'moments_detect') }}
           onMark={(values) => { if (inspFrame) decide(values, inspFrame.id); }}
           onStackAction={(mode) => stackAction(mode)}
-          onSelectFrame={(id) => { if (compareTwo) moveCompare(id); else rv.setSelected(id); }}
+          onSelectFrame={(id) => { if (!canAct()) return; if (compareTwo) moveCompare(id); else rv.setSelected(id); }}
           onEdit={onEdit} />
       </InInspector>
       {view !== 'grid' && frame && (
@@ -1221,7 +1240,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
           <Filmstrip stacks={navStacks} index={Math.max(0, navStacks.indexOf(inspFrame ? stackOf.get(inspFrame.id) ?? null! : viewerStack!))}
             selectedId={inspFrame?.id ?? null} keeperIds={keepers}
             culled={(f) => frameExcluded(f, facts.get(f.id)?.dets ?? [])}
-            onSelect={(id) => { if (compareTwo) moveCompare(id); else rv.setSelected(id); }} />
+            onSelect={(id) => { if (!canAct()) return; if (compareTwo) moveCompare(id); else rv.setSelected(id); }} />
         </div>
       )}
     </div>
