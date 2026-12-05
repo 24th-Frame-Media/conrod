@@ -947,7 +947,7 @@ mod tests {
     #[test]
     fn the_card_room_wait_reads_free_bytes_not_a_lifetime_average() {
         assert!(has_room(4 * GIB, SPOTTER_BYTES));
-        assert!(!has_room(1 * GIB, SPOTTER_BYTES));
+        assert!(!has_room(GIB, SPOTTER_BYTES));
         assert!(has_room(0, 0), "nothing wanted needs no room");
     }
 }

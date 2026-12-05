@@ -53,6 +53,7 @@ if [ -z "${SKIP_COMPILE:-}" ]; then
     --filesystem="$root" --filesystem="$target" --filesystem="$cargo_home" \
     --env=CARGO_HOME="$cargo_home" --env=CARGO_TARGET_DIR="$target" \
     --env=ORT_CACHE_DIR="$target/ort-cache" \
+    --env=LD_LIBRARY_PATH="$target/release:$target/release/deps" \
     ${CARGO_BUILD_JOBS:+--env=CARGO_BUILD_JOBS=$CARGO_BUILD_JOBS} \
     --command=bash org.gnome.Sdk//$gnome -euc '
       . /usr/lib/sdk/rust-stable/enable.sh

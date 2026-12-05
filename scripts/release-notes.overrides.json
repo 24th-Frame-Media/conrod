@@ -1139,6 +1139,12 @@
     "e9b2ca8": {
       "section": "Fixed",
       "text": "The sidebar is the same width on every screen and every window size, until you drag it yourself."
-    }
+    },
+    "d821b91": "skip",
+    "11f7ec5": {
+      "section": "Fixed",
+      "text": "The scan progress bar and the time left now come from the same numbers, so they stop disagreeing."
+    },
+    "d4f434a": "skip"
   }
 }

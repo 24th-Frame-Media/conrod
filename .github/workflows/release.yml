@@ -111,7 +111,16 @@ jobs:
           mkdir -p target/release/build/examples target/release/build/deps
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --release --workspace --exclude conrod-app
+      - name: Test the workspace
+        run: |
+          # Build first, then point the loader at every copy of the WebGPU
+          # provider ort-sys left in the release tree. The conrod-cli test
+          # binary is run from a build directory, not deps.
+          cargo test --release --workspace --exclude conrod-app --no-run
+          libs=$(find "$PWD/target/release" -name 'libwebgpu_dawn.so' -printf '%h\n' | sort -u | paste -sd:)
+          echo "WebGPU provider: $libs"
+          export LD_LIBRARY_PATH="$libs:${LD_LIBRARY_PATH:-}"
+          cargo test --release --workspace --exclude conrod-app
 
   # Builds the Windows assets and hands them to the publish job below.
   build-windows:
@@ -322,7 +331,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             flatpak flatpak-builder appstream desktop-file-utils \
-            patchelf zstd imagemagick
+            patchelf zstd imagemagick elfutils
           # Ubuntu 24.04 keeps unprivileged user namespaces behind AppArmor;
           # bubblewrap (flatpak run, flatpak-builder) needs them.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
