@@ -57,6 +57,37 @@ fn manual_number(attrs: &mut Map<String, Value>, number: &Option<String>) {
     attrs.insert("number_conf".into(), json!(1.0));
 }
 
+/// Notes a field a person typed, which the entry list never replaces.
+fn typed_by_hand(attrs: &mut Map<String, Value>, key: &str) {
+    let mut hand: Vec<Value> = attrs
+        .get("hand")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if !hand.iter().any(|h| h.as_str() == Some(key)) {
+        hand.push(json!(key));
+    }
+    attrs.insert("hand".into(), Value::Array(hand));
+    // What a person typed is the field now; there is no earlier read to restore.
+    attrs.remove(&format!("read_{key}"));
+    if key == "model" {
+        attrs.remove("read_model_evidence");
+        attrs.remove("read_model_suggested");
+    }
+}
+
+/// The entry list an edit is checked against: the library's own setting, else
+/// the imported list.
+fn edit_entries(d: &Desktop) -> Option<std::sync::Arc<conrod_core::entrylist::EntryList>> {
+    let mut s = lock(&d.settings).clone();
+    if s.entry_list.trim().is_empty() {
+        s.entry_list = crate::catalog::imported_list(&d.root, &s)?
+            .to_string_lossy()
+            .into_owned();
+    }
+    crate::analyze::entries_for(&s)
+}
+
 /// A person typed the model: it is no longer the design-only suggestion.
 fn manual_model(attrs: &mut Map<String, Value>, model: Option<String>) {
     attrs.insert("model".into(), json!(model));
@@ -110,6 +141,7 @@ pub fn edit_detection(d: &Desktop, a: &EditArgs) -> Result<Value> {
             write_plate: s.write_plate_keyword,
         }
     };
+    let entries = edit_entries(d);
     let db = lock(&d.db);
     let row = db
         .query_row(
@@ -161,6 +193,7 @@ pub fn edit_detection(d: &Desktop, a: &EditArgs) -> Result<Value> {
             }
             _ => {
                 let text = trimmed(value);
+                typed_by_hand(&mut attrs, key);
                 if key == "team" && text.is_some() {
                     attrs.insert("team_corroborated".into(), json!(true));
                 }
@@ -182,6 +215,11 @@ pub fn edit_detection(d: &Desktop, a: &EditArgs) -> Result<Value> {
             }
         }
         attrs.insert("sponsors".into(), json!(kept));
+    }
+    // A new number may name another entry, or none: check it again now, so the
+    // stored fields and the keywords written later follow the list.
+    if let Some(list) = &entries {
+        conrod_core::reconcile::reconcile(list, &mut attrs, number.as_deref());
     }
     let rejected = a.rejected.map_or(row.rejected, i64::from);
     let bystander = a.bystander.map_or(row.bystander, i64::from);
@@ -240,7 +278,6 @@ pub fn edit_detection(d: &Desktop, a: &EditArgs) -> Result<Value> {
         "bystander": bystander != 0,
         "stars": shown,
         "by_hand": stars.is_some(),
-        // The entry list is not in the Rust engine yet, so nobody is looked up.
         "who": "",
         "title": analysis.title(),
         "keywords": keywords::for_vehicle(&analysis, &options, None),

@@ -23,6 +23,7 @@ pub mod packs;
 pub mod profile;
 pub mod progress;
 pub mod race_number;
+pub mod reconcile;
 pub mod registry;
 pub mod ridge;
 pub mod sets;

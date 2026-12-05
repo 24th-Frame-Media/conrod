@@ -45,20 +45,35 @@ pub fn parse_csv(text: &str) -> Result<EntryList, String> {
         .from_reader(text.as_bytes());
     let headers = reader.headers().map_err(|e| e.to_string())?.clone();
     let column = |name: &str| headers.iter().position(|h| h.eq_ignore_ascii_case(name));
-    let number_col = column("number").ok_or("CSV needs a 'number' column")?;
+    // The same number headings the keyword map accepts ("No.", "Car"), so one
+    // imported file serves both.
+    let number_col = [
+        "number",
+        "no",
+        "no.",
+        "num",
+        "car",
+        "race number",
+        "racenumber",
+    ]
+    .into_iter()
+    .find_map(column)
+    .ok_or("CSV needs a 'number' column")?;
     let (team_col, drivers_col, make_col, model_col, sponsors_col) = (
         column("team"),
-        column("drivers"),
+        column("drivers").or_else(|| column("driver")),
         column("make"),
         column("model"),
         column("sponsors"),
     );
     let mut entries = Vec::new();
-    for (row, record) in reader.records().enumerate() {
+    for record in reader.records() {
         let record = record.map_err(|e| e.to_string())?;
         let number = cell(&record, Some(number_col));
-        if number.is_empty() {
-            return Err(format!("row {}: no car number", row + 2));
+        // A blank line, a note or a repeated heading is not a car, as in the
+        // keyword map that reads the same file.
+        if crate::race_number::digits(number).is_empty() {
+            continue;
         }
         entries.push(Entry {
             number: number.to_string(),
@@ -182,6 +197,24 @@ impl EntryList {
             return None;
         }
         Some(best)
+    }
+
+    /// The list as CSV with the columns [`parse_csv`] reads, so a JSON entry
+    /// list can be stored where a CSV one is expected.
+    pub fn to_csv(&self) -> String {
+        let mut writer = csv::Writer::from_writer(Vec::new());
+        let _ = writer.write_record(["number", "team", "drivers", "make", "model", "sponsors"]);
+        for e in &self.entries {
+            let _ = writer.write_record([
+                e.number.as_str(),
+                e.team.as_deref().unwrap_or(""),
+                &e.drivers.join(";"),
+                e.make.as_deref().unwrap_or(""),
+                e.model.as_deref().unwrap_or(""),
+                &e.sponsors.join(";"),
+            ]);
+        }
+        String::from_utf8(writer.into_inner().unwrap_or_default()).unwrap_or_default()
     }
 
     /// Distinct "Make Model" strings, sorted.
@@ -323,6 +356,21 @@ mod tests {
         let forty_two = list.get("42").unwrap();
         assert_eq!(forty_two.drivers, ["Ryan Wood", "Jaxon Evans"]);
         assert!(forty_two.sponsors.is_empty());
+    }
+
+    #[test]
+    fn a_json_list_round_trips_through_csv() {
+        let list = parse(BATHURST_EXCERPT).unwrap();
+        let again = parse(&list.to_csv()).unwrap();
+        assert_eq!(again, list);
+    }
+
+    #[test]
+    fn csv_number_headings_match_the_keyword_map() {
+        let list = parse("No.,Driver,Make\n7,Ann Archer,Ford\n").unwrap();
+        let seven = list.get("7").unwrap();
+        assert_eq!(seven.drivers, ["Ann Archer"]);
+        assert_eq!(seven.make.as_deref(), Some("Ford"));
     }
 
     #[test]

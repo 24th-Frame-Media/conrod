@@ -97,7 +97,19 @@ pub(crate) fn run_scope(album_scope: &str, arg: Option<&str>) -> &'static str {
 }
 pub(crate) fn settings(d: &Desktop, job: i64) -> Result<Settings> {
     // The lanes the album (or its preset) leaves off are off for every reader.
-    Ok(merged(d, job)?.0.resolved())
+    let mut s = merged(d, job)?.0.resolved();
+    // The entry list the photographer imported is the album's list unless the
+    // album names its own: identify checks every number against it.
+    if s.entry_list.trim().is_empty() {
+        // The import writes the library's settings; an album keeps its own
+        // copy of `extra`, which may predate the import.
+        let imported = crate::catalog::imported_list(&d.root, &s)
+            .or_else(|| crate::catalog::imported_list(&d.root, &lock(&d.settings)));
+        if let Some(path) = imported {
+            s.entry_list = path.to_string_lossy().into_owned();
+        }
+    }
+    Ok(s)
 }
 
 /// The album's settings laid over the current global ones, before the lane
@@ -746,6 +758,8 @@ impl Run<'_> {
                 self.report(failure.clone());
             }
             let mut analysis = outcome.analysis;
+            let attributes =
+                analyze::stored_attributes(&outcome.read, &analysis, outcome.entries.as_deref());
             if let Some(number) = analysis.race_number.clone() {
                 lock(&self.burst_numbers)
                     .entry(burst)
@@ -788,7 +802,7 @@ impl Run<'_> {
                 db.execute(
                     "UPDATE detections SET attributes=?,plate=?,plate_state=?,plate_conf=?,number=?,number_source=?,number_conf=?,embedding=?,colour_hex=?,crop_path=?,read_at=unixepoch('now') WHERE id=? AND COALESCE(reviewed,0)=0",
                     params![
-                        serde_json::to_string(&analysis).map_err(err)?,
+                        serde_json::to_string(&attributes).map_err(err)?,
                         analysis.plate,
                         analysis.plate_state,
                         analysis.plate_conf,
@@ -813,6 +827,7 @@ impl Run<'_> {
                     item_start.elapsed().as_secs_f64() * 1000.0,
                     Some(&crop_path),
                 );
+                live.set_entry(id, attributes.get("entry").and_then(Value::as_str));
             }
             self.stage_advance(IDENTIFY_VISION, 1);
             self.task_advance(1);
@@ -1954,6 +1969,7 @@ pub fn write(d: &Arc<Desktop>, job: i64, dry_run: bool, embed_in_raw: bool) -> R
         let mut writer = MetadataWriter::new(exiftool());
         let io = IoSettings::from_core(&settings);
         let mapping = crate::catalog::mapping(&d.root, &settings)?;
+        let entries = analyze::entries_for(&settings);
         let options = keywords::KeywordOptions {
             prefix: settings.keyword_prefix.clone(),
             write_plate: settings.write_plate_keyword,
@@ -2008,7 +2024,11 @@ pub fn write(d: &Arc<Desktop>, job: i64, dry_run: bool, embed_in_raw: bool) -> R
                         }
                 })
                 .map(|v| {
-                    let mut a = VehicleAnalysis::from_json(v["attributes"].as_str());
+                    let mut attrs = crate::edits::attributes_of(v["attributes"].as_str());
+                    if let Some(list) = entries.as_deref() {
+                        conrod_core::reconcile::reconcile(list, &mut attrs, v["number"].as_str());
+                    }
+                    let mut a = VehicleAnalysis::from_map(&attrs);
                     a.plate = v["plate"].as_str().map(str::to_owned).or(a.plate);
                     a.race_number = v["number"].as_str().map(str::to_owned).or(a.race_number);
                     a
