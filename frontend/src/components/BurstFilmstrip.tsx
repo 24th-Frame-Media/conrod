@@ -6,6 +6,7 @@ import { asset } from '../lib/api';
 import { compositionLabels, panComparison, relativeCleaner, stackClutter } from '../lib/composition.mjs';
 import { filename } from '../lib/review';
 import type { Frame, MarkValues } from '../lib/types';
+import { t } from '../lib/i18n';
 
 /** The `burst-strip` markup shared with `StackGrid`'s expanded card: a horizontal scroller of one burst's frames, in shooting order. */
 export function BurstFilmstrip({ frames, keeperIds, selectedId, culled, rankOf, composition, onSelect, onOpen, onDecide }: {
@@ -50,16 +51,16 @@ export function BurstFilmstrip({ frames, keeperIds, selectedId, culled, rankOf, 
             >
               <div style={{ position: 'relative' }}>
                 <LoadableImage src={asset(frame.thumb_path)} alt={filename(frame.path)} />
-                {isBest && <KeeperMark label={frame.picked ? 'Keeper, picked by you' : 'Keeper, the engine\u2019s best of the burst'} />}
+                {isBest && <KeeperMark label={frame.picked ? t('Keeper, picked by you') : t('Keeper, the engine’s best of the burst')} />}
                 {rank != null && !isBest && <RankBadge rank={rank} />}
-                {isCulled && <span className="cull-tag">Culled</span>}
+                {isCulled && <span className="cull-tag">{t("Culled")}</span>}
               </div>
               <StarPill frame={frame} />
               <small className="selectable">{filename(frame.path)}</small>
               {(cleanest || cleaner || labels.length > 0) && (
                 <span className="comp-labels">
-                  {cleanest && <span className="tag cleanest" title="Calmest background of the frames measured in this stack">Cleanest background</span>}
-                  {cleaner && <span className="tag" title="At least a tenth calmer than this stack's median background">Cleaner background</span>}
+                  {cleanest && <span className="tag cleanest" title={t("Calmest background of the frames measured in this stack")}>{t("Cleanest background")}</span>}
+                  {cleaner && <span className="tag" title={t("At least a tenth calmer than this stack's median background")}>{t("Cleaner background")}</span>}
                   {labels.map((label) => <span key={label.id} className={label.tone === 'ok' ? 'tag' : `tag ${label.tone}`}>{label.text}</span>)}
                 </span>
               )}

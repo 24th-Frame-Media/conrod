@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { formatDate, type WhatsNewEntry } from '../lib/whatsNew.mjs';
 import { Icon, type IconName } from './basics';
 import { Sheet } from './Sheet';
+import { t } from '../lib/i18n';
 
 type Props = {
   visible: boolean;
@@ -31,7 +32,7 @@ function EntryBlock({ entry }: { entry: WhatsNewEntry }) {
         ? <ul className="whatsnew-points">{entry.points.map((line) => <li key={line}>{line}</li>)}</ul>
         : entry.highlights && <p className="lede whatsnew-highlights">{entry.highlights}</p>}
       {entry.sections.length > 0 && (long
-        ? <details className="whatsnew-full"><summary>Full release notes</summary>{sections}</details>
+        ? <details className="whatsnew-full"><summary>{t("Full release notes")}</summary>{sections}</details>
         : sections)}
     </article>
   );
@@ -43,9 +44,9 @@ export function WhatsNewSheet({ visible, fresh, earlier, onClose }: Props) {
   if (!visible) return null;
   return (
     <Sheet label="What's new" className="whatsnew-sheet" onClose={onClose}>
-          <button type="button" className="close-x" aria-label="Close" onClick={onClose}><Icon name="x" /></button>
-          <h2 className="selectable">What's new</h2>
-          <p className="lede selectable">The highlights since you last opened Conrod.</p>
+          <button type="button" className="close-x" aria-label={t("Close")} onClick={onClose}><Icon name="x" /></button>
+          <h2 className="selectable">{t("What's new")}</h2>
+          <p className="lede selectable">{t("The highlights since you last opened Conrod.")}</p>
 
           <div className="whatsnew-list">
             {fresh.map((entry) => <EntryBlock key={entry.version} entry={entry} />)}
@@ -53,7 +54,7 @@ export function WhatsNewSheet({ visible, fresh, earlier, onClose }: Props) {
 
           {earlier.length > 0 && (
             <details className="whatsnew-earlier" open={showEarlier} onToggle={(e) => setShowEarlier(e.currentTarget.open)}>
-              <summary>Earlier releases ({earlier.length})</summary>
+              <summary>{t("Earlier releases (")}{earlier.length})</summary>
               <div className="whatsnew-list">
                 {earlier.map((entry) => <EntryBlock key={entry.version} entry={entry} />)}
               </div>
@@ -61,7 +62,7 @@ export function WhatsNewSheet({ visible, fresh, earlier, onClose }: Props) {
           )}
 
           <div className="modal-actions" style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 18 }}>
-            <button type="button" className="primary" onClick={onClose}>Got it</button>
+            <button type="button" className="primary" onClick={onClose}>{t("Got it")}</button>
           </div>
         </Sheet>
   );

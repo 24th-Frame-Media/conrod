@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect, useLayoutEffect, ReactNode } from 'react';
 import { Icon } from './basics';
 import { placeAnchoredMenu } from '../lib/anchoredMenu.mjs';
+import { t } from '../lib/i18n';
 
 export type ActionMenuItem = {
   id: string;
@@ -117,7 +118,7 @@ export function MenuDropdown({
             className={`${primary ? 'primary' : 'ghost'} split-toggle ${open ? 'active' : ''}`}
             aria-haspopup="true"
             aria-expanded={open}
-            title={title || 'More actions'}
+            title={title || t('More actions')}
             onClick={toggle}
           >
             <Icon name="chevron" size={14} />

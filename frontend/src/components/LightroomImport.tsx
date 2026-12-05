@@ -7,6 +7,7 @@ import type { LightroomPendingRow } from '../lib/lightroom.mjs';
 import { Icon } from './basics';
 import { Sheet } from './Sheet';
 import type { LightroomImport as LightroomImportResult, LightroomPending } from '../lib/types';
+import { t, tn } from '../lib/i18n';
 
 type Props = {
   visible: boolean;
@@ -83,21 +84,19 @@ export function LightroomImport({ visible, jobId, albumLabel, autoRun = false, o
   const percent = result == null ? null : lightroomImportPercent(result);
 
   return (
-    <Sheet label="Import from Lightroom" className="lightroom-dialog" style={{ maxWidth: 560 }} onClose={onClose}>
-        <button className="close-x" aria-label="Close" onClick={onClose}><Icon name="x" /></button>
-        <h2>Import from Lightroom</h2>
+    <Sheet label={t('Import from Lightroom')} className="lightroom-dialog" style={{ maxWidth: 560 }} onClose={onClose}>
+        <button className="close-x" aria-label={t("Close")} onClick={onClose}><Icon name="x" /></button>
+        <h2>{t("Import from Lightroom")}</h2>
         <p className="lede">
-          Read the flags, stars and colour labels you gave “{albumLabel}” in Lightroom Classic. Conrod’s own
-          decisions stay as they are; the catalog is a second opinion.
-        </p>
+          {t('Read the flags, stars and colour labels you gave “{album}” in Lightroom Classic. Conrod’s own decisions stay as they are; the catalog is a second opinion.', { album: albumLabel })}</p>
 
         <div className="field-group lr-block">
-          <span className="field-label">Waiting in the bridge</span>
+          <span className="field-label">{t("Waiting in the bridge")}</span>
           {packages == null ? (
-            <p className="muted export-hint">Looking for packages…</p>
+            <p className="muted export-hint">{t("Looking for packages…")}</p>
           ) : waiting.length === 0 ? (
             <p className="muted export-hint">
-              {pendingLine(waiting)}. In Lightroom: <b>Library → Plug-in Extras → Send flags to Conrod</b>.
+              {t(pendingLine(waiting))}. {t('In Lightroom:')} <b>{t("Library → Plug-in Extras → Send flags to Conrod")}</b>.
             </p>
           ) : (
             <>
@@ -109,29 +108,26 @@ export function LightroomImport({ visible, jobId, albumLabel, autoRun = false, o
                   </div>
                 ))}
               </div>
-              <p className="muted export-hint">{pendingLine(waiting)}; Conrod moves each one to <b>done</b> after it reads it.</p>
+              <p className="muted export-hint">{t(pendingLine(waiting))}; {t('Conrod moves each one to')} <b>{t('done')}</b> {t('after it reads it.')}</p>
             </>
           )}
           {pendingError != null && <p className="error-text selectable" title={pendingError}>{pendingError}</p>}
         </div>
 
         <div className="field-group lr-block">
-          <label className="field-label" htmlFor="lr-catalog">Read my Lightroom catalog (.lrcat)</label>
+          <label className="field-label" htmlFor="lr-catalog">{t("Read my Lightroom catalog (.lrcat)")}</label>
           <input
             id="lr-catalog"
             value={catalog}
             spellCheck={false}
-            placeholder="Lightroom Catalog.lrcat"
+            placeholder={t("Lightroom Catalog.lrcat")}
             onChange={(e) => setCatalog(e.target.value)}
           />
           <small className="muted">
-            Optional. Close Lightroom Classic first: it locks the catalog while it is open. The plugin’s
-            packages are the usual way and need no path.
-          </small>
+            {t("Optional. Close Lightroom Classic first: it locks the catalog while it is open. The plugin’s\n            packages are the usual way and need no path.")}</small>
           <div className="lr-block-actions">
             <button type="button" className="ghost small" disabled={busy || catalog.trim() === ''} onClick={() => void runImport(true)}>
-              Read catalog
-            </button>
+              {t("Read catalog")}</button>
           </div>
         </div>
 
@@ -144,9 +140,9 @@ export function LightroomImport({ visible, jobId, albumLabel, autoRun = false, o
         {error != null && <p className="error-text selectable" title={error}>{error}</p>}
 
         <div className="modal-actions" style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 18 }}>
-          <button type="button" className="ghost" onClick={onClose}>{result == null ? 'Cancel' : 'Done'}</button>
+          <button type="button" className="ghost" onClick={onClose}>{result == null ? t("Cancel") : t("Done")}</button>
           <button type="button" className="primary" disabled={busy || waiting.length === 0} onClick={() => void runImport(false)}>
-            {busy ? 'Reading…' : `Import ${waiting.length === 1 ? 'package' : 'packages'}`}
+            {busy ? t("Reading…") : tn('Import 1 package', 'Import {n} packages', waiting.length, { n: waiting.length })}
           </button>
         </div>
       </Sheet>

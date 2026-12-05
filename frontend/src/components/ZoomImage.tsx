@@ -5,6 +5,7 @@ import { stageRatio } from '../lib/zoom.mjs';
 import { ZoomPanImage, type ZoomPanRef } from './Media';
 import { getCategory, type CategoryFilter } from './DetectionsTable';
 import type { Detection, Frame } from '../lib/types';
+import { t } from '../lib/i18n';
 
 export type ZoomImageHandle = {
   toggleZoom: () => void;
@@ -149,12 +150,12 @@ export const ZoomImage = forwardRef<ZoomImageHandle, Props>(function ZoomImage(
       </ZoomPanImage>
 
       {!compact && <div className="viewer-stage-controls">
-        <button type="button" className={`stage-pill-btn${showBoxes ? ' on' : ''}`} onClick={onToggleBoxes} title="Toggle detection boxes (O)">
-          Outlines <kbd>O</kbd>
+        <button type="button" className={`stage-pill-btn${showBoxes ? ' on' : ''}`} onClick={onToggleBoxes} title={t("Toggle detection boxes (O)")}>
+          {t("Outlines")}<kbd>O</kbd>
         </button>
         {showBoxes && (
-          <button type="button" className={`stage-pill-btn${showLabels ? ' on' : ''}`} onClick={() => setShowLabels((v) => !v)} title="Toggle box text labels (L)">
-            Labels <kbd>L</kbd>
+          <button type="button" className={`stage-pill-btn${showLabels ? ' on' : ''}`} onClick={() => setShowLabels((v) => !v)} title={t("Toggle box text labels (L)")}>
+            {t("Labels")}<kbd>L</kbd>
           </button>
         )}
       </div>}

@@ -3,6 +3,7 @@ import { engine } from '../lib/api';
 import { clampWorkers, WORKER_POOLS } from '../lib/scan.mjs';
 import type { Settings, WorkerLimits } from '../lib/types';
 import type { Runner } from '../state/hooks';
+import { t } from '../lib/i18n';
 
 type PoolId = 'cull' | 'detect' | 'preview' | 'identify';
 
@@ -106,30 +107,30 @@ export function WorkerPanel({
   const later = WORKER_POOLS.some((p) => !limits[p.id as PoolId].live);
   return (
     <div className="rail-card worker-panel">
-      <h4>Workers</h4>
-      <p className="muted">{later ? (scanning ? 'Applies next scan. This one keeps the pools it started with.' : 'Applies to the next scan.') : 'Changes apply right away.'} {limits.cores} cores.</p>
+      <h4>{t("Workers")}</h4>
+      <p className="muted">{later ? (scanning ? t("Applies next scan. This one keeps the pools it started with.") : t("Applies to the next scan.")) : t("Changes apply right away.")} {limits.cores} cores.</p>
       <ul>
         {pools.map((p) => {
           const poolId = p.id as PoolId;
           const l = limits[poolId];
           return (
             <li key={p.id}>
-              <span className="wp-name"><b>{p.label}</b><small className="muted">{p.hint}</small></span>
+              <span className="wp-name"><b>{t(p.label)}</b><small className="muted">{t(p.hint)}</small></span>
               <span className="wp-step">
-                <button className="ghost small" aria-label={`Fewer ${p.label.toLowerCase()} workers`} disabled={l.current <= l.min} onClick={() => set(p.key, poolId, l.current - 1)}>−</button>
-                <span className="mono wp-n" aria-live="polite" title={`${l.min}–${l.max}, default ${l.default}`}>{l.current}</span>
-                <button className="ghost small" aria-label={`More ${p.label.toLowerCase()} workers`} disabled={l.current >= l.max} onClick={() => set(p.key, poolId, l.current + 1)}>+</button>
+                <button className="ghost small" aria-label={t('Fewer {pool} workers', { pool: t(p.label).toLowerCase() })} disabled={l.current <= l.min} onClick={() => set(p.key, poolId, l.current - 1)}>−</button>
+                <span className="mono wp-n" aria-live="polite" title={t('{min}–{max}, default {default}', { min: l.min, max: l.max, default: l.default })}>{l.current}</span>
+                <button className="ghost small" aria-label={t('More {pool} workers', { pool: t(p.label).toLowerCase() })} disabled={l.current >= l.max} onClick={() => set(p.key, poolId, l.current + 1)}>+</button>
               </span>
             </li>
           );
         })}
         {localRows.map((row) => (
           <li key={row.id}>
-            <span className="wp-name"><b>{row.label}</b><small className="muted">{row.hint}</small></span>
+            <span className="wp-name"><b>{t(row.label)}</b><small className="muted">{t(row.hint)}</small></span>
             <span className="wp-step">
-              <button className="ghost small" aria-label={`Fewer ${row.label.toLowerCase()} workers`} disabled={row.current <= 1} onClick={() => setSeat(row.id, row.key, row.current - 1)}>−</button>
-              <span className="mono wp-n" aria-live="polite" title={`1–${maxIdentify}, default ${row.defaultCount}`}>{row.current}</span>
-              <button className="ghost small" aria-label={`More ${row.label.toLowerCase()} workers`} disabled={row.current >= maxIdentify} onClick={() => setSeat(row.id, row.key, row.current + 1)}>+</button>
+              <button className="ghost small" aria-label={t('Fewer {pool} workers', { pool: t(row.label).toLowerCase() })} disabled={row.current <= 1} onClick={() => setSeat(row.id, row.key, row.current - 1)}>−</button>
+              <span className="mono wp-n" aria-live="polite" title={t('1–{max}, default {default}', { max: maxIdentify, default: row.defaultCount })}>{row.current}</span>
+              <button className="ghost small" aria-label={t('More {pool} workers', { pool: t(row.label).toLowerCase() })} disabled={row.current >= maxIdentify} onClick={() => setSeat(row.id, row.key, row.current + 1)}>+</button>
             </span>
           </li>
         ))}

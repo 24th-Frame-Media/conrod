@@ -1,4 +1,5 @@
 import { PROFILE_GROUPS, profileParent } from '../lib/types';
+import { t } from '../lib/i18n';
 
 const KNOWN = new Set(PROFILE_GROUPS.flatMap((g) => [g.id, ...g.children.map((c) => c.id)]));
 
@@ -13,18 +14,18 @@ export function ShootTypeSelect({ value, onChange, id, label = 'Shoot type' }: P
   const hint = chosen ? chosen.hint : group?.hint;
   return (
     <div className="shoot-type">
-      <select id={id} aria-label={label} value={current} onChange={(e) => onChange(e.target.value)}>
+      <select id={id} aria-label={t(label)} value={current} onChange={(e) => onChange(e.target.value)}>
         {PROFILE_GROUPS.map((g) => (
-          <optgroup key={g.id} label={g.title}>
+          <optgroup key={g.id} label={t(g.title)}>
             {/* Auto is its own state, not a group general preset, so it is named plainly. */}
             {g.children.length === 0
-              ? <option value={g.id}>{g.title}</option>
-              : <option value={g.id}>{g.generalTitle ?? `${g.title} · general`}</option>}
-            {g.children.map((child) => <option key={child.id} value={child.id}>{g.title} · {child.title}</option>)}
+              ? <option value={g.id}>{t(g.title)}</option>
+              : <option value={g.id}>{g.generalTitle ? t(g.generalTitle) : t('{group} · general', { group: t(g.title) })}</option>}
+            {g.children.map((child) => <option key={child.id} value={child.id}>{t('{group} · {type}', { group: t(g.title), type: t(child.title) })}</option>)}
           </optgroup>
         ))}
       </select>
-      {hint && <small className="muted">{hint}</small>}
+      {hint && <small className="muted">{t(hint)}</small>}
     </div>
   );
 }

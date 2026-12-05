@@ -4,6 +4,7 @@ import { countsOf, readOf, summaryOf } from '../lib/identified.mjs';
 import type { Identified } from '../lib/types';
 import { Icon } from './basics';
 import { Sheet } from './Sheet';
+import { t, tn } from '../lib/i18n';
 
 type Props = {
   visible: boolean;
@@ -58,7 +59,7 @@ export function Identifications({ visible, jobId, albumLabel, identifying, onClo
       setPicked(new Set());
       await load();
       onAccepted();
-      toast(`${ids.length} identification${ids.length === 1 ? '' : 's'} accepted.`, { tone: 'ok' });
+      toast(tn('1 identification accepted.', '{n} identifications accepted.', ids.length, { n: ids.length }), { tone: 'ok' });
     } catch (e) {
       toast(String(e), { tone: 'error' });
     } finally { setBusy(false); }
@@ -71,48 +72,47 @@ export function Identifications({ visible, jobId, albumLabel, identifying, onClo
   });
 
   return (
-    <Sheet label="Identifications" className="identified-sheet" onClose={onClose}>
-        <button className="close-x" aria-label="Close" onClick={onClose}><Icon name="x" /></button>
-        <h2>Identifications</h2>
+    <Sheet label={t('Identifications')} className="identified-sheet" onClose={onClose}>
+        <button className="close-x" aria-label={t("Close")} onClick={onClose}><Icon name="x" /></button>
+        <h2>{t("Identifications")}</h2>
         <p className="lede">
-          What Conrod read on “{albumLabel}”{identifying ? ' · still identifying, this list updates itself' : ''}.
+          {t('What Conrod read on “{album}”', { album: albumLabel })}{identifying ? t(' · still identifying, this list updates itself') : ''}.
         </p>
 
         <div className="identified-bar">
           <div className="identified-counts mono">
-            {data ? `${(counts.unreviewed).toLocaleString()} to review · ${counts.reviewed.toLocaleString()} accepted · ${(data.total).toLocaleString()} read` : 'Loading…'}
-            {data && data.total > (data.shown ?? data.rows.length) ? ` · showing ${data.shown.toLocaleString()}` : ''}
+            {data ? t('{unreviewed} to review · {accepted} accepted · {read} read', { unreviewed: counts.unreviewed.toLocaleString(), accepted: counts.reviewed.toLocaleString(), read: data.total.toLocaleString() }) : t('Loading…')}
+            {data && data.total > (data.shown ?? data.rows.length) ? t(' · showing {n}', { n: data.shown.toLocaleString() }) : ''}
           </div>
           <span className="spacer" />
-          <label className="identified-filter"><input type="checkbox" checked={onlyNew} onChange={(e) => setOnlyNew(e.target.checked)} /> Needs a look</label>
-          <button type="button" className="ghost small" onClick={() => void load()} disabled={busy}>Refresh</button>
+          <label className="identified-filter"><input type="checkbox" checked={onlyNew} onChange={(e) => setOnlyNew(e.target.checked)} /> {t('Needs a look')}</label>
+          <button type="button" className="ghost small" onClick={() => void load()} disabled={busy}>{t("Refresh")}</button>
           <button type="button" className="primary small" disabled={busy || !picked.size} onClick={() => void accept([...picked])}>
-            Accept {picked.size ? `${picked.size} ` : ''}selected
-          </button>
+            {t("Accept")}{picked.size ? `${picked.size} ` : ''}{t("selected")}</button>
         </div>
 
         <div className="identified-list">
           {rows.length === 0 ? (
             <p className="muted identified-empty">
-              {data == null ? 'Loading what was read…' : onlyNew ? 'Nothing is waiting for a look.' : 'Nothing has been read yet. Run identification first.'}
+              {data == null ? t("Loading what was read…") : onlyNew ? t("Nothing is waiting for a look.") : t("Nothing has been read yet. Run identification first.")}
             </p>
           ) : rows.map((r) => {
             const read = readOf(r);
             return (
               <div key={r.id} className={`identified-row${read.reviewed ? ' done' : ''}${picked.has(r.id) ? ' picked' : ''}`}>
-                <input type="checkbox" checked={picked.has(r.id)} onChange={() => toggle(r.id)} aria-label={`Select ${r.frame_path?.split(/[\\/]/).pop() ?? 'detection'}`} />
-                <button type="button" className="identified-thumb" onClick={() => onOpenFrame(r.image_id)} title="Open the photo">
+                <input type="checkbox" checked={picked.has(r.id)} onChange={() => toggle(r.id)} aria-label={t('Select {photo}', { photo: r.frame_path?.split(/[\\/]/).pop() ?? t('detection') })} />
+                <button type="button" className="identified-thumb" onClick={() => onOpenFrame(r.image_id)} title={t("Open the photo")}>
                   {asset(r.crop_path ?? r.frame_thumb)
                     ? <img src={asset(r.crop_path ?? r.frame_thumb)} alt="" loading="lazy" />
                     : <span className="identified-noimg"><Icon name="images" size={16} /></span>}
                 </button>
                 <div className="identified-main">
-                  <b>{r.frame_path?.split(/[\\/]/).pop() ?? `Photo ${r.image_id}`}</b>
+                  <b>{r.frame_path?.split(/[\\/]/).pop() ?? t('Photo {id}', { id: r.image_id })}</b>
                   <span className="muted">{summaryOf(r)}</span>
                 </div>
                 <span className="identified-conf mono">{read.confidence ? `${Math.round(read.confidence * 100)}%` : '-'}</span>
-                <span className={`identified-state ${read.reviewed ? 'done' : 'new'}`}>{read.reviewed ? 'Accepted' : 'New'}</span>
-                <button type="button" className="ghost small" disabled={busy || read.reviewed} onClick={() => void accept([r.id])}>Accept</button>
+                <span className={`identified-state ${read.reviewed ? 'done' : 'new'}`}>{read.reviewed ? t("Accepted") : t("New")}</span>
+                <button type="button" className="ghost small" disabled={busy || read.reviewed} onClick={() => void accept([r.id])}>{t("Accept")}</button>
               </div>
             );
           })}

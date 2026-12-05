@@ -11,6 +11,7 @@ import { GroupingFields, groupingOf, type GroupingValues } from './GroupingField
 import { IDENTIFY_SCOPE_OPTIONS, identifyScopeOf } from '../lib/identify.mjs';
 import { albumVisionHint, nextAlbumVision } from '../lib/vision.mjs';
 import { FIELDS } from '../lib/settings.mjs';
+import { t } from '../lib/i18n';
 
 const BLUR_OPTIONS: readonly { id: string; name: string }[] = FIELDS.blur_strictness.options ?? [];
 
@@ -155,16 +156,16 @@ export function ShootSettingsModal({
   };
 
   return (
-    <Sheet label="Shoot settings" className="shoot-settings-modal" style={{ maxWidth: 540 }} onClose={onClose}>
-        <button className="close-x" aria-label="Close" onClick={onClose}>
+    <Sheet label={t('Shoot settings')} className="shoot-settings-modal" style={{ maxWidth: 540 }} onClose={onClose}>
+        <button className="close-x" aria-label={t("Close")} onClick={onClose}>
           <Icon name="x" />
         </button>
-        <h2>Shoot Settings</h2>
-        <p className="lede">Customize processing for “{jobLabel}”</p>
+        <h2>{t("Shoot Settings")}</h2>
+        <p className="lede">{t('Customize processing for “{album}”', { album: jobLabel })}</p>
 
         <div className="shoot-settings-body">
           <div className="field-group">
-            <label className="field-label" htmlFor="shoot-type">Type of shoot</label>
+            <label className="field-label" htmlFor="shoot-type">{t("Type of shoot")}</label>
             <ShootTypeSelect id="shoot-type" value={profile} onChange={(next) => { setProfile(next); if (next !== profile) setOverrides({}); }} />
             <PresetPolicy
               preset={profile}
@@ -177,7 +178,7 @@ export function ShootSettingsModal({
           </div>
 
           <div className="field-group">
-            <label className="field-label" htmlFor="shoot-blur-strictness">Blur strictness</label>
+            <label className="field-label" htmlFor="shoot-blur-strictness">{t("Blur strictness")}</label>
             <select
               id="shoot-blur-strictness"
               value={blur ?? presetBlur(profile)}
@@ -186,42 +187,42 @@ export function ShootSettingsModal({
             >
               {BLUR_OPTIONS.map((option) => (
                 <option key={option.id} value={option.id}>
-                  {option.name}{blur === null && option.id === presetBlur(profile) ? ' (shoot type default)' : ''}
+                  {t(option.name)}{blur === null && option.id === presetBlur(profile) ? t(' (shoot type default)') : ''}
                 </option>
               ))}
             </select>
-            <small className="muted">How much softness to accept before a photo loses stars. Changing it re-rates this album.</small>
+            <small className="muted">{t("How much softness to accept before a photo loses stars. Changing it re-rates this album.")}</small>
           </div>
 
           <div className="field-group">
-            <label className="field-label" htmlFor="shoot-identify-scope">Identify</label>
+            <label className="field-label" htmlFor="shoot-identify-scope">{t("Identify")}</label>
             <select
               id="shoot-identify-scope"
               value={identifyScope}
               disabled={saving}
               onChange={(e) => setIdentifyScope(identifyScopeOf(e.target.value))}
             >
-              {IDENTIFY_SCOPE_OPTIONS.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
+              {IDENTIFY_SCOPE_OPTIONS.map((option) => <option key={option.id} value={option.id}>{t(option.label)}</option>)}
             </select>
             <small className="muted">
-              {(IDENTIFY_SCOPE_OPTIONS.find((option) => option.id === identifyScope) ?? IDENTIFY_SCOPE_OPTIONS[0]).hint}
+              {t((IDENTIFY_SCOPE_OPTIONS.find((option) => option.id === identifyScope) ?? IDENTIFY_SCOPE_OPTIONS[0]).hint)}
             </small>
           </div>
 
           <div className="field-group">
-            <label className="field-label" htmlFor="shoot-moments-threshold">Moment confidence</label>
+            <label className="field-label" htmlFor="shoot-moments-threshold">{t("Moment confidence")}</label>
             <input id="shoot-moments-threshold" type="number" min={0.5} max={1} step={0.05} value={momentsThreshold} disabled={saving} onChange={(e) => setMomentsThreshold(e.target.value)} />
-            <small className="muted">A moment must be this likely before it is shown as sure or can lift a frame. Below it, it shows as maybe and never changes ranking.</small>
+            <small className="muted">{t("A moment must be this likely before it is shown as sure or can lift a frame. Below it, it shows as maybe and never changes ranking.")}</small>
           </div>
 
           <div className="field-group toggles-group">
-            <label className="field-label">Identify steps</label>
-            <p className="muted shoot-stage-lede">Choose which identification passes run for this album. A step that is off shows greyed out in the run view.</p>
+            <label className="field-label">{t("Identify steps")}</label>
+            <p className="muted shoot-stage-lede">{t("Choose which identification passes run for this album. A step that is off shows greyed out in the run view.")}</p>
             <label className="shoot-toggle-row">
               <input type="checkbox" checked={identifyOcr} disabled={saving} onChange={(e) => setIdentifyOcr(e.target.checked)} />
               <div className="toggle-text">
-                <b>Read plates, numbers and text (OCR)</b>
-                <span>A separate first pass. Off: the vision model reads numbers on its own.</span>
+                <b>{t("Read plates, numbers and text (OCR)")}</b>
+                <span>{t("A separate first pass. Off: the vision model reads numbers on its own.")}</span>
               </div>
             </label>
             <label className="shoot-toggle-row">
@@ -232,14 +233,14 @@ export function ShootSettingsModal({
                 onChange={(e) => setVision(nextAlbumVision(e.target.checked, settingsVision))}
               />
               <div className="toggle-text">
-                <b>Read each subject with the vision model</b>
-                <span>{albumVisionHint(vision, globals)}</span>
+                <b>{t("Read each subject with the vision model")}</b>
+                <span>{t(albumVisionHint(vision, globals))}</span>
               </div>
             </label>
           </div>
 
           <div className="field-group toggles-group">
-            <label className="field-label">Action and grouping</label>
+            <label className="field-label">{t("Action and grouping")}</label>
             <label className="shoot-toggle-row">
               <input
                 type="checkbox"
@@ -247,8 +248,8 @@ export function ShootSettingsModal({
                 onChange={(e) => setReadAction(e.target.checked)}
               />
               <div className="toggle-text">
-                <b>Read action and atmosphere</b>
-                <span>{subject.fields.action}</span>
+                <b>{t("Read action and atmosphere")}</b>
+                <span>{t(subject.fields.action)}</span>
               </div>
             </label>
 
@@ -259,8 +260,8 @@ export function ShootSettingsModal({
                 onChange={(e) => setGroupVehicles(e.target.checked)}
               />
               <div className="toggle-text">
-                <b>{subject.fields.group}</b>
-                <span>{subject.fields.link}</span>
+                <b>{t(subject.fields.group)}</b>
+                <span>{t(subject.fields.link)}</span>
               </div>
             </label>
           </div>
@@ -273,10 +274,9 @@ export function ShootSettingsModal({
         {saveError && <p className="form-error selectable" role="alert">{saveError}</p>}
         <div className="modal-actions" style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 20 }}>
           <button type="button" className="ghost" onClick={onClose} disabled={saving}>
-            Cancel
-          </button>
+            {t("Cancel")}</button>
           <button type="button" className="primary" onClick={handleSave} disabled={saving}>
-            {saving ? 'Saving…' : 'Save Shoot Settings'}
+            {saving ? t("Saving…") : t("Save Shoot Settings")}
           </button>
         </div>
       </Sheet>

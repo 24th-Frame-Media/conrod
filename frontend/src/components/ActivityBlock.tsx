@@ -5,6 +5,7 @@ import { placeAnchoredMenu } from '../lib/anchoredMenu.mjs';
 import type { DropdownJob, Job, ModelInfo, Status, Task } from '../lib/types';
 import { stageName } from '../lib/stageState.mjs';
 import { Icon } from './basics';
+import { t } from '../lib/i18n';
 
 /** Engine health rows carry wire-format provider ids as `name` and use
  *  `optional` as a pseudo-status. Render a friendly name and a readiness word
@@ -21,10 +22,10 @@ const HEALTH_NAMES: Record<string, string> = {
   anthropic: 'Anthropic',
   openai: 'OpenAI',
 };
-const healthName = (m: ModelInfo) => HEALTH_NAMES[m.name] ?? m.name;
+const healthName = (m: ModelInfo) => t(HEALTH_NAMES[m.name] ?? m.name);
 const healthState = (m: ModelInfo) => {
   const word = modelWord(m);
-  return word === 'Optional' ? 'Not downloaded' : word;
+  return word === 'Optional' ? t('Not downloaded') : t(word);
 };
 
 export type StatusActions = { pause: () => void; resume: () => void; /** Resume one parked stage: the stage control, not the scan's. */ resumeStage: (stage: string) => void; stop: () => void; cancel: (key: string) => void; unqueue: (job: Job) => void };
@@ -34,7 +35,7 @@ const STEP_WORDS: [RegExp, string][] = [
   [/^Scanning/i, 'Importing'], [/^Culling/i, 'Picking keepers'], [/^Grouping/i, 'Grouping bursts'],
   [/^Loading/i, 'Loading'], [/^Writing/i, 'Writing files'], [/^Rerunning/i, 'Running a step again'],
 ];
-const stepWord = (label: string) => STEP_WORDS.find(([re]) => re.test(label))?.[1] ?? workLabel(label);
+const stepWord = (label: string) => t(STEP_WORDS.find(([re]) => re.test(label))?.[1] ?? workLabel(label));
 
 /** Strip internal `:<jobId>` suffixes from operation keys before showing them in the UI. */
 const cleanOpLabel = (key: string) => key.replace(/:\d+$/, '');
@@ -160,18 +161,18 @@ export function ActivityBlock({
         <button
           type="button"
           className="act-main"
-          title={openId != null ? 'Open the progress view' : health.detail || 'Activity and setup'}
+          title={openId != null ? t('Open the progress view') : health.detail || t('Activity and setup')}
           onClick={() => { if (openId != null && onOpenJob) onOpenJob(openId); else setOpen((v) => !v); }}
         >
           <span className="light" aria-hidden="true" />
           <span className="act-text">
             <b className="act-title">{running ? (jobs.find((j) => j.id === (status.activeJob ?? identifyingId))?.label ?? health.label) : health.label}</b>
-            {running && <span className="act-step">{summaryTask ? stepWord(summaryTask.label) : 'Working'}</span>}
-            {!running && waiting.length > 0 && <span className="act-step">{plural(waiting.length, 'album')} waiting</span>}
+            {running && <span className="act-step">{summaryTask ? stepWord(summaryTask.label) : t('Working')}</span>}
+            {!running && waiting.length > 0 && <span className="act-step">{t('{count} waiting', { count: plural(waiting.length, 'album') })}</span>}
             {running && runMeta && <span className="act-step num">{runMeta}</span>}
           </span>
         </button>
-        <button type="button" className="act-more ghost" aria-expanded={open} aria-haspopup="dialog" aria-label="Activity and setup" title="Activity and setup" onClick={() => setOpen((v) => !v)}>
+        <button type="button" className="act-more ghost" aria-expanded={open} aria-haspopup="dialog" aria-label={t("Activity and setup")} title={t("Activity and setup")} onClick={() => setOpen((v) => !v)}>
           <Icon name="dots" size={16} />
         </button>
       </div>
@@ -179,9 +180,9 @@ export function ActivityBlock({
         <span className="act-bar" aria-hidden="true"><i className={summaryTask.state === 'paused' ? 'paused' : ''} style={{ width: `${pct(summaryTask.done, summaryTask.total)}%` }} /></span>
       )}
       {open && (
-        <div className="popover activity-dashboard" role="dialog" aria-label="Activity and models" ref={popover}>
+        <div className="popover activity-dashboard" role="dialog" aria-label={t("Activity and models")} ref={popover}>
           <div className="act-head">
-            <div className="act-tabs" role="tablist" aria-label="Activity sections">
+            <div className="act-tabs" role="tablist" aria-label={t("Activity sections")}>
               <button
                 type="button"
                 role="tab"
@@ -190,8 +191,7 @@ export function ActivityBlock({
                 onClick={() => setTab('activity')}
               >
                 {busyNow && <span className="act-tab-dot busy" aria-hidden="true" />}
-                Activity
-              </button>
+                {t("Activity")}</button>
               <button
                 type="button"
                 role="tab"
@@ -200,8 +200,7 @@ export function ActivityBlock({
                 onClick={() => setTab('models')}
               >
                 <span className={`act-tab-dot ${modelsAttention ? 'warn' : 'ok'}`} aria-hidden="true" />
-                Setup
-                {local.length > 0 && <span className="act-tab-count">{readyModels}/{local.length}</span>}
+                {t("Setup")}{local.length > 0 && <span className="act-tab-count">{readyModels}/{local.length}</span>}
               </button>
             </div>
             <span className={`act-pill state ${tone === 'busy' ? 'running' : tone === 'error' ? 'failed' : tone === 'warn' ? 'paused' : 'done'}`}>
@@ -213,25 +212,24 @@ export function ActivityBlock({
             <div className="act-body" role="tabpanel">
               {showRunningNow && (
                 <div className="act-group">
-                  <div className="act-label"><span>Running</span><span>{shownActiveTasks.length || unmatchedOps.length}</span></div>
-                  {shownActiveTasks.map((t) => {
-                    const opKey = matchedOpFor(t);
-                    const meta = taskMeta(t);
+                  <div className="act-label"><span>{t("Running")}</span><span>{shownActiveTasks.length || unmatchedOps.length}</span></div>
+                  {shownActiveTasks.map((task) => {
+                    const opKey = matchedOpFor(task);
+                    const meta = taskMeta(task);
                     return (
-                      <div className="act-op" key={t.id}>
+                      <div className="act-op" key={task.id}>
                         <div className="act-op-top">
-                          <b>{workLabel(t.label)}</b>
+                          <b>{workLabel(task.label)}</b>
                           {opKey ? (
                             <button type="button" className="act-inline-btn danger" onClick={() => actions.cancel(opKey)}>
-                              Cancel
-                            </button>
+                              {t("Cancel")}</button>
                           ) : (
-                            <span className={`state ${t.state}`}>{t.state}</span>
+                            <span className={`state ${task.state}`}>{task.state}</span>
                           )}
                         </div>
-                        {t.total > 0 && (
+                        {task.total > 0 && (
                           <div className="jobs-bar">
-                            <span className={`jobs-bar-fill ${t.state === 'paused' ? 'paused' : 'running'}`} style={{ width: `${pct(t.done, t.total)}%` }} />
+                            <span className={`jobs-bar-fill ${task.state === 'paused' ? 'paused' : 'running'}`} style={{ width: `${pct(task.done, task.total)}%` }} />
                           </div>
                         )}
                         {meta && <small className="act-meta muted">{meta}</small>}
@@ -241,13 +239,13 @@ export function ActivityBlock({
                   {(!activeInScans && status.activeJob != null) && (
                     <div className="act-op-actions">
                       <button type="button" className="ghost small" onClick={scanPaused ? actions.resume : actions.pause}>
-                        {scanPaused ? 'Resume' : 'Pause'}
+                        {scanPaused ? t('Resume') : t('Pause')}
                       </button>
                       {parkedStages.map((id) => (
-                        <button type="button" key={id} className="ghost small" onClick={() => actions.resumeStage(id)}>Resume {stageName(id)}</button>
+                        <button type="button" key={id} className="ghost small" onClick={() => actions.resumeStage(id)}>{t('Resume')} {stageName(id)}</button>
                       ))}
                       <button type="button" className="ghost small danger" disabled={stopping} onClick={() => { setStopping(true); actions.stop(); }}>
-                        {stopping ? 'Stopping…' : 'Stop scan'}
+                        {stopping ? t('Stopping…') : t('Stop scan')}
                       </button>
                     </div>
                   )}
@@ -255,7 +253,7 @@ export function ActivityBlock({
                     <div className="act-op-actions">
                       {unmatchedOps.map((key) => (
                         <button type="button" key={key} className="ghost small danger" onClick={() => actions.cancel(key)}>
-                          Cancel {cleanOpLabel(key)}
+                          {t("Cancel")}{cleanOpLabel(key)}
                         </button>
                       ))}
                     </div>
@@ -265,12 +263,12 @@ export function ActivityBlock({
 
               {!hasScansList && waiting.length > 0 && (
                 <div className="act-group">
-                  <div className="act-label"><span>Queued</span><span>{waiting.length}</span></div>
+                  <div className="act-label"><span>{t("Queued")}</span><span>{waiting.length}</span></div>
                   {waiting.map((job) => (
                     <div className="jobs-row jobs-row-card queued" key={job.id}>
                       <span className="jobs-row-top">
                         <b className="jobs-row-label">{job.label}</b>
-                        <button type="button" className="act-inline-btn" onClick={() => actions.unqueue(job)}>Remove</button>
+                        <button type="button" className="act-inline-btn" onClick={() => actions.unqueue(job)}>{t("Remove")}</button>
                       </span>
                     </div>
                   ))}
@@ -279,11 +277,11 @@ export function ActivityBlock({
 
               {scanRows && onOpenJob && (
                 <div className="act-group">
-                  <div className="act-label"><span>Scans</span><span>{scanRows.length}</span></div>
+                  <div className="act-label"><span>{t("Scans")}</span><span>{scanRows.length}</span></div>
                   {scanRows.length === 0 ? (
-                    <p className="muted activity-empty">No albums yet. Import a folder to start one.</p>
+                    <p className="muted activity-empty">{t("No albums yet. Import a folder to start one.")}</p>
                   ) : (
-                    <div className="activity-scans" role="list" aria-label="Scans">
+                    <div className="activity-scans" role="list" aria-label={t("Scans")}>
                       {scanRows.map((row) => {
                         const isActive = row.id === activeJobId;
                         const progressPct = row.chip.progress != null ? Math.max(0, Math.min(100, Math.round(row.chip.progress * 100))) : null;
@@ -302,7 +300,7 @@ export function ActivityBlock({
                                   <span className={`jobs-chip ${row.chip.tone}`}>{row.chip.word}</span>
                                 </span>
                                 {progressPct != null && (
-                                  <span className="jobs-bar" aria-label={`${progressPct} percent`}>
+                                  <span className="jobs-bar" aria-label={t('{percent} percent', { percent: progressPct })}>
                                     <span className={`jobs-bar-fill ${row.chip.tone}`} style={{ width: `${progressPct}%` }} />
                                   </span>
                                 )}
@@ -313,11 +311,11 @@ export function ActivityBlock({
                               {status.activeJob != null && (
                                 <div className="jobs-row-actions">
                                   <button type="button" className="act-inline-btn" onClick={isPaused ? actions.resume : actions.pause}>
-                                    {isPaused ? 'Resume' : 'Pause'}
+                                    {isPaused ? t('Resume') : t('Pause')}
                                   </button>
                                   {parkedStages.map((id) => (
                                     <button key={id} type="button" className="act-inline-btn" onClick={() => actions.resumeStage(id)}>
-                                      Resume {stageName(id)}
+                                      {t('Resume')}{stageName(id)}
                                     </button>
                                   ))}
                                   <button
@@ -326,7 +324,7 @@ export function ActivityBlock({
                                     disabled={stopping}
                                     onClick={() => { setStopping(true); actions.stop(); }}
                                   >
-                                    {stopping ? 'Stopping…' : 'Stop'}
+                                    {stopping ? t('Stopping…') : t('Stop')}
                                   </button>
                                 </div>
                               )}
@@ -350,11 +348,10 @@ export function ActivityBlock({
                               <button
                                 type="button"
                                 className="act-inline-btn"
-                                aria-label={`Remove ${queuedJob.label} from queue`}
+                                aria-label={t('Remove {album} from queue', { album: queuedJob.label })}
                                 onClick={() => actions.unqueue(queuedJob)}
                               >
-                                Remove
-                              </button>
+                                {t("Remove")}</button>
                             </div>
                           );
                         }
@@ -374,7 +371,7 @@ export function ActivityBlock({
                               <span className={`jobs-chip ${row.chip.tone}`}>{row.chip.word}</span>
                             </span>
                             {showPartialBar && (
-                              <span className="jobs-bar thin" aria-label={`${progressPct} percent`}>
+                              <span className="jobs-bar thin" aria-label={t('{percent} percent', { percent: progressPct })}>
                                 <span className={`jobs-bar-fill ${row.chip.tone}`} style={{ width: `${progressPct}%` }} />
                               </span>
                             )}
@@ -387,7 +384,7 @@ export function ActivityBlock({
               )}
 
               <details className="activity-history">
-                <summary>Recent activity ({finishedTasks.length})</summary>
+                <summary>{t('Recent activity ({count})', { count: finishedTasks.length })}</summary>
                 <div className="activity-history-list">
                   {finishedTasks.map((t) => (
                     <div className="task" key={t.id}>
@@ -397,23 +394,23 @@ export function ActivityBlock({
                       )}
                     </div>
                   ))}
-                  {!finishedTasks.length && <p className="muted activity-empty">Nothing finished yet</p>}
-                  <details><summary>Event log</summary><pre className="log mono">{status.log.join('\n') || 'Nothing yet'}</pre></details>
+                  {!finishedTasks.length && <p className="muted activity-empty">{t("Nothing finished yet")}</p>}
+                  <details><summary>{t("Event log")}</summary><pre className="log mono">{status.log.join('\n') || t('Nothing yet')}</pre></details>
                 </div>
               </details>
             </div>
           ) : (
             <div className="act-body" role="tabpanel">
               <div className="act-group">
-                <div className="act-label"><span>Setup models</span><span>{readyModels}/{local.length}</span></div>
+                <div className="act-label"><span>{t("Setup models")}</span><span>{readyModels}/{local.length}</span></div>
                 <ul className="activity-models">
                   {local.map((model) => <li key={model.file ?? model.name}><span className={`dot ${model.ready ? 'ok' : 'no'}`} /><span className="activity-model-name" title={model.name}>{healthName(model)}</span><small>{healthState(model)}</small></li>)}
-                  {!local.length && <li className="muted">Checking model availability…</li>}
+                  {!local.length && <li className="muted">{t("Checking model availability…")}</li>}
                 </ul>
               </div>
               {vision.length > 0 && (
                 <div className="act-group">
-                  <div className="act-label"><span>Vision services</span><span>{visionReady}/{vision.length}</span></div>
+                  <div className="act-label"><span>{t("Vision services")}</span><span>{visionReady}/{vision.length}</span></div>
                   <ul className="activity-models">
                     {vision.map((model) => <li key={model.id ?? model.name}><span className={`dot ${model.ready ? 'ok' : 'no'}`} /><span className="activity-model-name" title={model.name}>{healthName(model)}</span><small title={model.detail}>{healthState(model)}</small></li>)}
                   </ul>
@@ -421,7 +418,7 @@ export function ActivityBlock({
               )}
               {optional.length > 0 && (
                 <div className="act-group">
-                  <div className="act-label"><span>Optional models</span><span>{optional.filter((model) => model.ready).length}/{optional.length}</span></div>
+                  <div className="act-label"><span>{t("Optional models")}</span><span>{optional.filter((model) => model.ready).length}/{optional.length}</span></div>
                   <ul className="activity-models">
                     {optional.map((model) => <li key={model.file ?? model.name}><span className={`dot ${model.ready ? 'ok' : 'no'}`} /><span className="activity-model-name" title={model.name}>{healthName(model)}</span><small>{healthState(model)}</small></li>)}
                   </ul>

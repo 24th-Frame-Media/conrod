@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Icon } from './basics';
+import { t } from '../lib/i18n';
 
 /** One flowchart node from the ONE surface model (surface.mjs / §6.8). Plain
  *  stages stay filter buttons; the three identify sub-nodes carry a status
@@ -54,27 +55,27 @@ export function FlowNode({ node, first, filter, onFilter, onStageControl, onAcce
       <span className="flow-off-reason">{node.offReason}</span>
       {onOpenShootSettings && (
         <button type="button" className="flow-shortcut" onClick={onOpenShootSettings}>
-          {node.offShortcut?.label ?? 'Open Manage shoot'}
+          {t(node.offShortcut?.label ?? 'Open Manage shoot')}
         </button>
       )}
     </div>
   ) : null;
 
   const controlBlock = showControls ? (
-    <div className="flow-controls" role="group" aria-label={`${node.label} controls`}>
+    <div className="flow-controls" role="group" aria-label={t('{stage} controls', { stage: t(node.label) })}>
       {(['pause', 'skip', 'rerun'] as const).map((kind) => {
         const c: FlowControl = node.controls[kind];
         if (!c) return null;
         return (
           <button
             key={kind} type="button" className={`flow-ctl flow-ctl-${kind}`}
-            disabled={!c.available} title={kind === 'skip' ? c.consequence : `${c.label} ${node.label}`}
+            disabled={!c.available} title={kind === 'skip' ? t(c.consequence ?? '') : t('{action} {stage}', { action: t(c.label), stage: t(node.label) })}
             onClick={() => {
               if (kind === 'skip') { setConfirmSkip(true); return; }
               const extra = c.args.paused !== undefined ? { paused: c.args.paused } : undefined;
               onStageControl?.(c.action as 'stage_pause' | 'stage_skip' | 'stage_rerun', c.args.stage, extra);
             }}
-          >{c.label}</button>
+          >{t(c.label)}</button>
         );
       })}
     </div>
@@ -83,14 +84,14 @@ export function FlowNode({ node, first, filter, onFilter, onStageControl, onAcce
   // Skip shows its PLAIN CONSEQUENCE (from the snapshot) before confirming (§4).
   const skipControl: FlowControl | undefined = node.controls?.skip;
   const confirmBlock = confirmSkip && skipControl ? (
-    <div className="flow-confirm" role="alertdialog" aria-label={`Skip ${node.label}?`}>
-      <span className="flow-confirm-line">{skipControl.consequence}</span>
+    <div className="flow-confirm" role="alertdialog" aria-label={t('Skip {stage}?', { stage: t(node.label) })}>
+      <span className="flow-confirm-line">{t(skipControl.consequence ?? '')}</span>
       <div className="flow-confirm-actions">
-        <button type="button" className="ghost small" onClick={() => setConfirmSkip(false)}>Cancel</button>
+        <button type="button" className="ghost small" onClick={() => setConfirmSkip(false)}>{t("Cancel")}</button>
         <button type="button" className="primary small" onClick={() => {
           setConfirmSkip(false);
           onStageControl?.(skipControl.action as 'stage_pause' | 'stage_skip' | 'stage_rerun', skipControl.args.stage);
-        }}>Skip this step</button>
+        }}>{t("Skip this step")}</button>
       </div>
     </div>
   ) : null;
@@ -98,14 +99,13 @@ export function FlowNode({ node, first, filter, onFilter, onStageControl, onAcce
   const suggestion = node.suggestion;
   const suggestionBlock = suggestion?.shown ? (
     <div className="flow-suggestion" role="note" title={suggestion.note}>
-      <b>Suggested: {suggestion.typeLabel}</b>
-      <span className="flow-suggestion-conf">{suggestion.confidencePct}% confident · suggestion only</span>
+      <b>{t('Suggested: {type}', { type: t(suggestion.typeLabel) })}</b>
+      <span className="flow-suggestion-conf">{suggestion.confidencePct}{t("% confident · suggestion only")}</span>
       {onAcceptTypeSuggestion && suggestion.canAccept && (
         <button type="button" className="flow-suggestion-accept" onClick={() => onAcceptTypeSuggestion(suggestion.type)}>
-          Accept type
-        </button>
+          {t("Accept type")}</button>
       )}
-      <small>Only vision reads still to come change.</small>
+      <small>{t("Only vision reads still to come change.")}</small>
     </div>
   ) : null;
 
@@ -116,7 +116,7 @@ export function FlowNode({ node, first, filter, onFilter, onStageControl, onAcce
   const clickable = Boolean(node.filter) && !node.off && !subNode && Boolean(onFilter);
   const box = clickable ? (
     <button type="button" className={`${cls} ing-node${filter === node.filter ? ' sel' : ''}`} aria-pressed={filter === node.filter}
-      title={filter === node.filter ? `Showing ${node.label} workers. Click to show all.` : `Show only the ${node.label} workers`}
+      title={filter === node.filter ? t('Showing {stage} workers. Click to show all.', { stage: t(node.label) }) : t('Show only the {stage} workers', { stage: t(node.label) })}
       onClick={() => onFilter?.(filter === node.filter ? null : node.filter)}>
       {body}
     </button>

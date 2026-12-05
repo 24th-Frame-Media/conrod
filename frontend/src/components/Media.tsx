@@ -11,6 +11,7 @@ import {
   type WheelEvent,
 } from 'react';
 import { clampPan, fitScaleAndSize, focusView, zoomToPoint } from '../lib/zoom.mjs';
+import { t } from '../lib/i18n';
 
 type ImageProps = ImgHTMLAttributes<HTMLImageElement> & { src?: string };
 
@@ -24,8 +25,8 @@ function ImagePayload({ src, className = '', alt = '', onLoad, onError, ...props
           onLoad={(event) => { setState('ready'); onLoad?.(event); }}
           onError={(event) => { setState('error'); onError?.(event); }} />
       )}
-      {state === 'loading' && <span className="image-spinner" role="status" aria-label={`Loading ${alt || 'image'}`} />}
-      {state === 'error' && <span className="image-unavailable" role="img" aria-label={`${alt || 'Image'} unavailable`}>Image unavailable</span>}
+      {state === 'loading' && <span className="image-spinner" role="status" aria-label={t('Loading {name}', { name: alt || t('image') })} />}
+      {state === 'error' && <span className="image-unavailable" role="img" aria-label={t('{name} unavailable', { name: alt || t('Image') })}>{t("Image unavailable")}</span>}
     </span>
   );
 }
@@ -274,7 +275,7 @@ export const ZoomPanImage = forwardRef<ZoomPanRef, ZoomProps>(function ZoomPanIm
   const isFit = view.scale <= 1.02;
   const is1to1 = !isFit && Math.abs(view.scale - scale1to1) / scale1to1 < 0.05;
   const is2to1 = !isFit && Math.abs(view.scale - scale1to1 * 2) / (scale1to1 * 2) < 0.05;
-  const displayPercent = isFit ? 'Fit' : `${Math.round((view.scale / scale1to1) * 100)}%`;
+  const displayPercent = isFit ? t('Fit') : `${Math.round((view.scale / scale1to1) * 100)}%`;
 
   return (
     <div
@@ -314,24 +315,23 @@ export const ZoomPanImage = forwardRef<ZoomPanRef, ZoomProps>(function ZoomPanIm
         {children}
       </div>
 
-      {!hideTools && <div className="zoom-tools" role="group" aria-label="Image zoom controls">
+      {!hideTools && <div className="zoom-tools" role="group" aria-label={t("Image zoom controls")}>
         <div className="zoom-presets">
           <button
             type="button"
             className={isFit ? 'active' : ''}
-            title="Fit to view (Space / Z)"
+            title={t("Fit to view (Space / Z)")}
             onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation();
               reset();
             }}
           >
-            Fit
-          </button>
+            {t("Fit")}</button>
           <button
             type="button"
             className={is1to1 ? 'active' : ''}
-            title="100% 1:1 Native Resolution (Space / Z)"
+            title={t("100% 1:1 Native Resolution (Space / Z)")}
             onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation();
@@ -343,7 +343,7 @@ export const ZoomPanImage = forwardRef<ZoomPanRef, ZoomProps>(function ZoomPanIm
           <button
             type="button"
             className={is2to1 ? 'active' : ''}
-            title="200% 2:1 Critical Focus Check"
+            title={t("200% 2:1 Critical Focus Check")}
             onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation();
@@ -359,8 +359,8 @@ export const ZoomPanImage = forwardRef<ZoomPanRef, ZoomProps>(function ZoomPanIm
         <div className="zoom-stepper">
           <button
             type="button"
-            title="Zoom out (−)"
-            aria-label="Zoom out"
+            title={t("Zoom out (−)")}
+            aria-label={t("Zoom out")}
             onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation();
@@ -372,7 +372,7 @@ export const ZoomPanImage = forwardRef<ZoomPanRef, ZoomProps>(function ZoomPanIm
           <button
             type="button"
             className="zoom-percent-btn"
-            title="Current zoom relative to 100% native resolution (Click to toggle Fit / 1:1)"
+            title={t("Current zoom relative to 100% native resolution (Click to toggle Fit / 1:1)")}
             onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation();
@@ -384,8 +384,8 @@ export const ZoomPanImage = forwardRef<ZoomPanRef, ZoomProps>(function ZoomPanIm
           </button>
           <button
             type="button"
-            title="Zoom in (+)"
-            aria-label="Zoom in"
+            title={t("Zoom in (+)")}
+            aria-label={t("Zoom in")}
             onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation();

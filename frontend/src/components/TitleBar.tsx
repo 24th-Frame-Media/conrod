@@ -6,6 +6,7 @@ import { applyTheme, storedTheme } from '../lib/theme.mjs';
 import type { DevInfo, Job, ReloadState, Status } from '../lib/types';
 import { DevCluster } from './DevStatus';
 import { Icon, Mark } from './basics';
+import { t } from '../lib/i18n';
 
 /** Minimise / maximise / close. Only drawn when the window has no OS frame of its own. */
 function WindowControls() {
@@ -26,10 +27,10 @@ function WindowControls() {
   if (inTauri ? decorated : !mocked) return null;
   const act = (f: (w: Window) => Promise<void>) => () => { if (inTauri) void f(getCurrentWindow()); };
   return (
-    <div className="winctl" role="group" aria-label="Window controls">
-      <button aria-label="Minimise" onClick={act((w) => w.minimize())}><Icon name="min" /></button>
-      <button aria-label={maximized ? 'Restore' : 'Maximise'} onClick={act((w) => w.toggleMaximize())}><Icon name={maximized ? 'restore' : 'max'} /></button>
-      <button className="close" aria-label="Close" onClick={act((w) => w.close())}><Icon name="x" /></button>
+    <div className="winctl" role="group" aria-label={t("Window controls")}>
+      <button aria-label={t("Minimise")} onClick={act((w) => w.minimize())}><Icon name="min" /></button>
+      <button aria-label={maximized ? t('Restore') : t('Maximise')} onClick={act((w) => w.toggleMaximize())}><Icon name={maximized ? 'restore' : 'max'} /></button>
+      <button className="close" aria-label={t("Close")} onClick={act((w) => w.close())}><Icon name="x" /></button>
     </div>
   );
 }
@@ -47,10 +48,10 @@ export function TitleBar({ crumbs, jobs, status, dev, reloadState }: Props) {
     <header className="topbar" data-dev={dev ? '' : undefined} data-tauri-drag-region>
       <div className="brand" data-tauri-drag-region>
         <div className="brand-mark"><Mark /></div>
-        <h1>Conrod</h1>
+        <h1>{t("Conrod")}</h1>
       </div>
       {dev && <DevCluster dev={dev} state={reloadState} />}
-      <nav className="crumbs" aria-label="You are here" data-tauri-drag-region>
+      <nav className="crumbs" aria-label={t("You are here")} data-tauri-drag-region>
         {crumbs.map((c, i) => {
           const last = i === crumbs.length - 1;
           return (
@@ -65,13 +66,13 @@ export function TitleBar({ crumbs, jobs, status, dev, reloadState }: Props) {
       </nav>
       <div className="spacer" data-tauri-drag-region />
       <div className="stats" data-tauri-drag-region>
-        <span><b>{plural(jobs.length, 'album')}</b></span><span><b>{photos.toLocaleString()}</b> photos</span>
+        <span><b>{plural(jobs.length, 'album')}</b></span><span><b>{photos.toLocaleString()}</b> {t('photos')}</span>
       </div>
       <button
         type="button"
         className="theme-toggle"
-        title={theme === 'dark' ? 'Switch to the light theme' : 'Switch to the dark theme'}
-        aria-label={theme === 'dark' ? 'Switch to the light theme' : 'Switch to the dark theme'}
+        title={theme === 'dark' ? t('Switch to the light theme') : t('Switch to the dark theme')}
+        aria-label={theme === 'dark' ? t('Switch to the light theme') : t('Switch to the dark theme')}
         onClick={() => setTheme(applyTheme(theme === 'dark' ? 'light' : 'dark'))}
       >
         <Icon name={theme === 'dark' ? 'sun' : 'moon'} />

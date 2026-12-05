@@ -3,6 +3,7 @@ import { call } from '../lib/api';
 import { Confirm } from './basics';
 import { SettingsRow } from './SettingsFields';
 import { useRun } from '../state/hooks';
+import { t } from '../lib/i18n';
 
 /** Diagnostics, cache and the library reset. The Settings page supplies the heading. */
 export function Maintenance() {
@@ -18,8 +19,8 @@ export function Maintenance() {
   return (
     <div className="maintenance-group">
       <SettingsRow
-        label="Setup"
-        hint="Check that everything Conrod needs is installed."
+        label={t("Setup")}
+        hint={t("Check that everything Conrod needs is installed.")}
         control={(
           <div className="maintenance-btn-row">
             <button
@@ -27,15 +28,13 @@ export function Maintenance() {
               className="ghost small"
               onClick={() => void run(async () => setHealth(await call('health')))}
             >
-              Check setup
-            </button>
+              {t("Check setup")}</button>
             <button
               type="button"
               className="ghost small"
               onClick={() => void run(async () => { await call('install_models'); setHealth(await call('health')); })}
             >
-              Install what is missing
-            </button>
+              {t("Install what is missing")}</button>
           </div>
         )}
       />
@@ -46,17 +45,17 @@ export function Maintenance() {
             <div className={`health-item ${h.ready ? 'ready' : 'missing'}`} key={h.name}>
               <span className={`health-dot ${h.ready ? 'dot-ready' : 'dot-missing'}`} aria-hidden="true" />
               <span className="health-name">{h.name}</span>
-              <span className="health-detail muted small">{h.detail ?? (h.ready ? 'Ready' : 'Not downloaded')}</span>
+              <span className="health-detail muted small">{h.detail ?? (h.ready ? t('Ready') : t('Not downloaded'))}</span>
             </div>
           ))}
         </div>
       )}
 
       <SettingsRow
-        label="Cache and storage"
+        label={t("Cache and storage")}
         hint={cache
-          ? `${cache.total.files.toLocaleString()} cached thumbnails and previews · ${(cache.total.bytes / (1024 * 1024)).toFixed(1)} MB`
-          : 'See how much space thumbnails, previews and temporary files use.'}
+          ? t('{files} cached thumbnails and previews · {size} MB', { files: cache.total.files.toLocaleString(), size: (cache.total.bytes / (1024 * 1024)).toFixed(1) })
+          : t('See how much space thumbnails, previews and temporary files use.')}
         control={(
           <div className="maintenance-btn-row">
             <button
@@ -64,33 +63,29 @@ export function Maintenance() {
               className="ghost small"
               onClick={() => void run(async () => setCache(await call('cache_info')))}
             >
-              Refresh usage
-            </button>
+              {t("Refresh usage")}</button>
             <button type="button" className="ghost small" onClick={() => setClear('orphaned')}>
-              Clear unused cache
-            </button>
+              {t("Clear unused cache")}</button>
             <button type="button" className="ghost small" onClick={() => setClear('previews')}>
-              Clear previews
-            </button>
+              {t("Clear previews")}</button>
           </div>
         )}
       />
 
       <SettingsRow
         className="settings-danger-row"
-        label={<span className="danger-text">Reset library data</span>}
-        hint="Removes scanned albums, detections and ratings. Your original RAW and JPEG files are never modified or deleted."
+        label={<span className="danger-text">{t("Reset library data")}</span>}
+        hint={t("Removes scanned albums, detections and ratings. Your original RAW and JPEG files are never modified or deleted.")}
         control={(
           <button type="button" className="danger small" onClick={() => setClear('all')}>
-            Reset library…
-          </button>
+            {t("Reset library…")}</button>
         )}
       />
 
       {clear && (
         <Confirm
-          title={clear === 'all' ? 'Reset the library?' : 'Clear cached files?'}
-          action={clear === 'all' ? 'Reset everything' : 'Clear cache'}
+          title={clear === 'all' ? t('Reset the library?') : t('Clear cached files?')}
+          action={clear === 'all' ? t('Reset everything') : t('Clear cache')}
           onCancel={() => setClear(null)}
           onConfirm={() => {
             void run(async () => {
@@ -102,8 +97,8 @@ export function Maintenance() {
         >
           <p>
             {clear === 'all'
-              ? 'All albums, keeper stacks and review markers will be removed. Known vehicles, learned focus models and original photo files will remain untouched.'
-              : 'Cached previews and temporary files will be purged. High-resolution previews are re-created whenever you inspect photos.'}
+              ? t("All albums, keeper stacks and review markers will be removed. Known vehicles, learned focus models and original photo files will remain untouched.")
+              : t("Cached previews and temporary files will be purged. High-resolution previews are re-created whenever you inspect photos.")}
           </p>
         </Confirm>
       )}

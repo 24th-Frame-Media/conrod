@@ -7,6 +7,7 @@ import { LoadableImage } from './Media';
 import { Icon } from './basics';
 import { DecisionPill } from './DecisionPill';
 import { FrameChips } from './FrameChips';
+import { t } from '../lib/i18n';
 
 const GAP = 16, MIN_W = 190, BODY_H = 64, PAD = 16;
 
@@ -40,25 +41,25 @@ const Card = memo(function Card({ frame, facts, rank, selected, keeper, single, 
         <LoadableImage className="thumb" loading="lazy" decoding="async" draggable={false} src={asset(frame.thumb_path)} alt={filename(frame.path)} />
         <DecisionPill frame={frame} onDecide={(values) => onDecide?.(frame.id, values)} />
         <StarPill frame={frame} />
-        {facts?.panned && <span className="focus panning" title="Subject sharp against a blurred background. Kept, never auto-culled">panned</span>}
-        {facts?.sharpEnd && <span className="focus panning" title={`Sharp at the ${facts.sharpEnd} end, softer at the other: the subject turning through the pan. A look, not a fault`}>{facts.sharpEnd} end sharp</span>}
+        {facts?.panned && <span className="focus panning" title={t("Subject sharp against a blurred background. Kept, never auto-culled")}>{t("panned")}</span>}
+        {facts?.sharpEnd && <span className="focus panning" title={t('Sharp at the {end} end, softer at the other: the subject turning through the pan. A look, not a fault', { end: facts.sharpEnd })}>{t('{end} end sharp', { end: facts.sharpEnd })}</span>}
         {suggested ? (
           <button type="button" className="suggest"
-            aria-label="Keep this frame, the suggested keeper of its burst"
-            title={`Suggested keeper: the engine ranks this frame best of ${suggestion ?? 'its'} frames in its burst. Click to keep it (or press P).`}
+            aria-label={t("Keep this frame, the suggested keeper of its burst")}
+            title={t('Suggested keeper: the engine ranks this frame best of {frames} frames in its burst. Click to keep it (or press P).', { frames: suggestion ?? t('its') })}
             onClick={(e) => { e.stopPropagation(); onPick?.(frame.id); }}>
-            <KeeperMark inline /><span>Suggested</span>
+            <KeeperMark inline /><span>{t("Suggested")}</span>
           </button>
         ) : keeper && !single && !frame.picked && !out ? (
-          <KeeperMark label={frame.picked ? 'Keeper, picked by you' : 'Keeper, the engine\u2019s best of the burst'} />
+          <KeeperMark label={frame.picked ? t('Keeper, picked by you') : t('Keeper, the engine’s best of the burst')} />
         ) : null}
         {rank != null && !keeper && !single && <RankBadge rank={rank} />}
         {out && (
           <span className={`state-mark ${frame.rejected ? 'rejected' : 'culled'}`} title={facts?.cullDetail ?? facts?.cull ?? undefined}>
-            <Icon name={frame.rejected ? 'x' : 'eye'} size={11} />{frame.rejected ? 'Rejected' : 'Culled'}
+            <Icon name={frame.rejected ? 'x' : 'eye'} size={11} />{frame.rejected ? t("Rejected") : t("Culled")}
           </span>
         )}
-        <button className="icon-btn" aria-label={facts?.cull ? 'Undo reject' : 'Reject'} title={facts?.cull ? 'Undo reject (U)' : 'Reject (X)'}
+        <button className="icon-btn" aria-label={facts?.cull ? t('Undo reject') : t('Reject')} title={facts?.cull ? t('Undo reject (U)') : t('Reject (X)')}
           onClick={(e) => { e.stopPropagation(); onReject(frame.id, !facts?.cull); }}><Icon name={facts?.cull ? 'undo' : 'x'} size={14} /></button>
         {frame.status !== 'done' && <span className="stack-count">{frame.status}</span>}
       </div>
@@ -144,7 +145,7 @@ export function PhotoGrid({ frames, facts, ranks, keepers, singletons, suggestio
 
   return (
     <div className="grid-wrap" ref={wrap} onScroll={onScroll}>
-      <div className="grid-inner" ref={inner} role="listbox" aria-label="Photographs" style={{ height: Math.max(0, rows * rowH - GAP) }}>
+      <div className="grid-inner" ref={inner} role="listbox" aria-label={t("Photographs")} style={{ height: Math.max(0, rows * rowH - GAP) }}>
         {frames.slice(first * cols, last * cols).map((f, n) => {
           const i = first * cols + n;
           return (

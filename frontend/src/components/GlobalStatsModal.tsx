@@ -10,6 +10,7 @@ import {
 import { completeNote, globalCameraRows, globalLensRows, globalTiles } from '../lib/globalStats.mjs';
 import { plural } from '../lib/format';
 import type { GlobalStats } from '../lib/types';
+import { t } from '../lib/i18n';
 
 type Props = {
   visible: boolean;
@@ -71,18 +72,17 @@ export function GlobalStatsModal({ visible, onClose }: Props) {
   const hasData = tiles.length > 0 || hasGear || hasExposure || hasQuality;
 
   return (
-    <Sheet label="Library statistics" className="shoot-stats-dialog" onClose={onClose}>
-        <button className="close-x" aria-label="Close" onClick={onClose}>
+    <Sheet label={t('Library statistics')} className="shoot-stats-dialog" onClose={onClose}>
+        <button className="close-x" aria-label={t("Close")} onClick={onClose}>
           <Icon name="x" />
         </button>
-        <h2>Library statistics</h2>
-        <p className="lede">{stats != null ? `Across ${plural(stats.albums, 'album')}` : 'Every album in this library'}</p>
+        <h2>{t("Library statistics")}</h2>
+        <p className="lede">{stats != null ? t('Across {albums}', { albums: plural(stats.albums, 'album') }) : t("Every album in this library")}</p>
 
-        {loading && <p className="muted shoot-stats-note">Reading library data…</p>}
+        {loading && <p className="muted shoot-stats-note">{t("Reading library data…")}</p>}
         {error != null && (
           <p className="error-text shoot-stats-error selectable" title={error}>
-            Library statistics could not be read.
-          </p>
+            {t("Library statistics could not be read.")}</p>
         )}
 
         {stats != null && !empty && hasData && (
@@ -92,9 +92,9 @@ export function GlobalStatsModal({ visible, onClose }: Props) {
                 <div className="shoot-stats-tiles">
                   {tiles.map((tile) => (
                     <div className="shoot-stats-tile" key={tile.key}>
-                      <span className="shoot-stats-label">{tile.label}</span>
+                      <span className="shoot-stats-label">{t(tile.label)}</span>
                       <span className="shoot-stats-value">{tile.value}</span>
-                      {tile.sub != null && <span className="shoot-stats-sub">{tile.sub}</span>}
+                      {tile.sub != null && <span className="shoot-stats-sub">{t(tile.sub)}</span>}
                     </div>
                   ))}
                 </div>
@@ -102,15 +102,15 @@ export function GlobalStatsModal({ visible, onClose }: Props) {
             )}
 
             {hasComplete && note != null && (
-              <p className="muted shoot-stats-note">{note}</p>
+              <p className="muted shoot-stats-note">{t(note)}</p>
             )}
             {!hasComplete && (
-              <p className="muted shoot-stats-note">No album has complete shot data yet.</p>
+              <p className="muted shoot-stats-note">{t("No album has complete shot data yet.")}</p>
             )}
 
             {hasGear && (
               <section className="shoot-stats-section">
-                <h3>Gear</h3>
+                <h3>{t("Gear")}</h3>
                 <div className="shoot-stats-list">
                   {cameras.map((camera) => (
                     <div className="shoot-stats-row" key={camera.name}>
@@ -123,20 +123,20 @@ export function GlobalStatsModal({ visible, onClose }: Props) {
                 </div>
                 {lenses.rows.length > 0 && (
                   <div className="shoot-stats-list">
-                    <span className="shoot-stats-subhead">Lenses</span>
+                    <span className="shoot-stats-subhead">{t("Lenses")}</span>
                     {lenses.rows.map((lens) => (
                       <div className="shoot-stats-bar-row" key={lens.name}>
                         <div className="shoot-stats-row-head">
                           <span className="shoot-stats-name" title={lens.name}>
                             <span className="text">{lens.name}</span>
-                            {lens.mostUsed && <span className="shoot-stats-pill">Most used</span>}
+                            {lens.mostUsed && <span className="shoot-stats-pill">{t("Most used")}</span>}
                           </span>
                           <span className="shoot-stats-n">{lens.countLabel}</span>
                         </div>
                         <div className="shoot-stats-bar"><i style={{ width: `${lens.share ?? 0}%` }} /></div>
                       </div>
                     ))}
-                    {lenses.more > 0 && <p className="muted shoot-stats-more">{lenses.more} more</p>}
+                    {lenses.more > 0 && <p className="muted shoot-stats-more">{t('{count} more', { count: lenses.more })}</p>}
                   </div>
                 )}
               </section>
@@ -144,12 +144,12 @@ export function GlobalStatsModal({ visible, onClose }: Props) {
 
             {hasExposure && (
               <section className="shoot-stats-section">
-                <h3>Exposure</h3>
+                <h3>{t("Exposure")}</h3>
                 {exposure.length > 0 && (
                   <div className="shoot-stats-tiles shoot-stats-tiles-exposure">
                     {exposure.map((tile) => (
                       <div className="shoot-stats-tile" key={tile.key}>
-                        <span className="shoot-stats-label">{tile.label}</span>
+                        <span className="shoot-stats-label">{t(tile.label)}</span>
                         <span className="shoot-stats-value">{tile.value}</span>
                       </div>
                     ))}
@@ -157,8 +157,8 @@ export function GlobalStatsModal({ visible, onClose }: Props) {
                 )}
                 {(fStops.length > 0 || shutters.length > 0) && (
                   <div className="shoot-stats-dists">
-                    {fStops.length > 0 && <Distribution title="f-stops" rows={fStops} />}
-                    {shutters.length > 0 && <Distribution title="Shutters" rows={shutters} />}
+                    {fStops.length > 0 && <Distribution title={t("f-stops")} rows={fStops} />}
+                    {shutters.length > 0 && <Distribution title={t("Shutters")} rows={shutters} />}
                   </div>
                 )}
                 {chips.length > 0 && (
@@ -171,16 +171,16 @@ export function GlobalStatsModal({ visible, onClose }: Props) {
 
             {hasQuality && (
               <section className="shoot-stats-section">
-                <h3>Quality</h3>
+                <h3>{t("Quality")}</h3>
                 {quality.length > 0 && (
                   <>
-                    <div className="shoot-stats-stack" role="img" aria-label="Subject sharpness">
+                    <div className="shoot-stats-stack" role="img" aria-label={t("Subject sharpness")}>
                       {quality.map((segment) => (
                         <i
                           key={segment.key}
                           className={`tone-${segment.tone}`}
                           style={{ flexGrow: segment.percent ?? 0 }}
-                          title={`${segment.label}: ${segment.countLabel} (${segment.percent}%)`}
+                          title={t('{label}: {count} ({percent}%)', { label: t(segment.label), count: segment.countLabel, percent: segment.percent ?? 0 })}
                         />
                       ))}
                     </div>
@@ -188,7 +188,7 @@ export function GlobalStatsModal({ visible, onClose }: Props) {
                       {quality.map((segment) => (
                         <span key={segment.key}>
                           <span className={`dot tone-${segment.tone}`} />
-                          {segment.label} <b>{segment.countLabel}</b>
+                          {t(segment.label)} <b>{segment.countLabel}</b>
                           <span className="shoot-stats-pct">{segment.percent}%</span>
                         </span>
                       ))}
@@ -200,7 +200,7 @@ export function GlobalStatsModal({ visible, onClose }: Props) {
                     {mini.map((item) => (
                       <div key={item.key}>
                         <b>{item.value}</b>
-                        <span>{item.label}</span>
+                        <span>{t(item.label)}</span>
                       </div>
                     ))}
                   </div>
@@ -208,7 +208,7 @@ export function GlobalStatsModal({ visible, onClose }: Props) {
                 {af != null && af.items.length > 0 && (
                   <div className="shoot-stats-chips">
                     {af.items.map((item) => (
-                      <span className="shoot-stats-chip" key={item.key}>{item.countLabel} {item.label}</span>
+                      <span className="shoot-stats-chip" key={item.key}>{item.countLabel} {t(item.label)}</span>
                     ))}
                   </div>
                 )}
@@ -218,7 +218,7 @@ export function GlobalStatsModal({ visible, onClose }: Props) {
         )}
 
         {empty && !loading && (
-          <p className="muted shoot-stats-note">No library statistics yet.</p>
+          <p className="muted shoot-stats-note">{t("No library statistics yet.")}</p>
         )}
       </Sheet>
   );

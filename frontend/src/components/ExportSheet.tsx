@@ -5,6 +5,7 @@ import { lightroomError, lightroomExportLine } from '../lib/lightroom.mjs';
 import type { Frame, LightroomExport } from '../lib/types';
 import { Icon } from './basics';
 import { Sheet } from './Sheet';
+import { t } from '../lib/i18n';
 
 type Props = {
   visible: boolean;
@@ -66,10 +67,10 @@ export function ExportSheet({ visible, jobId, albumLabel, frames, keepers, dryRu
 
   if (!visible) return null;
   return (
-    <Sheet label="Export" className="export-sheet" style={{ maxWidth: 560 }} onClose={onClose}>
-        <button className="close-x" aria-label="Close" onClick={onClose}><Icon name="x" /></button>
-        <h2>Export</h2>
-        <p className="lede">Write what you decided about “{albumLabel}” next to the files, so Lightroom reads it.</p>
+    <Sheet label={t('Export')} className="export-sheet" style={{ maxWidth: 560 }} onClose={onClose}>
+        <button className="close-x" aria-label={t("Close")} onClick={onClose}><Icon name="x" /></button>
+        <h2>{t("Export")}</h2>
+        <p className="lede">{t('Write what you decided about “{album}” next to the files, so Lightroom reads it.', { album: albumLabel })}</p>
 
         <div className="export-counts">
           <span className="mono">{exportLine(summary)}</span>
@@ -79,34 +80,30 @@ export function ExportSheet({ visible, jobId, albumLabel, frames, keepers, dryRu
         <div className="export-dest">
           <span className="export-dest-icon"><Icon name="drop" size={16} /></span>
           <div>
-            <b>XMP sidecars next to the originals</b>
+            <b>{t("XMP sidecars next to the originals")}</b>
             <p className="muted">
-              Ratings, stars, keywords and subject details go into an .xmp file beside each photo.
-              The originals are never moved, renamed or changed.
-            </p>
+              {t('Ratings, stars, keywords and subject details go into an .xmp file beside each photo. The originals are never moved, renamed or changed.')}</p>
           </div>
         </div>
 
         <label className="import-check">
           <input type="checkbox" checked={dryRun} onChange={(e) => setDryRun(e.target.checked)} />
           <span>
-            <b>Dry run</b>
-            <small>List what would be written and touch nothing on disk.</small>
+            <b>{t("Dry run")}</b>
+            <small>{t("List what would be written and touch nothing on disk.")}</small>
           </span>
         </label>
 
         <p className="muted export-hint">
-          Lightroom Classic: <b>Import → Add</b> on the folder for new photos, or <b>Metadata → Read Metadata from Files</b> for ones already imported.
-        </p>
+          {t('Lightroom Classic:')}<b>{t('Import → Add')}</b> {t('on the folder for new photos, or')} <b>{t('Metadata → Read Metadata from Files')}</b> {t('for ones already imported.')}</p>
 
-        <h3 className="export-subhead">Lightroom</h3>
+        <h3 className="export-subhead">{t("Lightroom")}</h3>
         <p className="muted export-hint">
-          Stars, pick and reject flags, colour labels and Conrod keywords, written for the Conrod Bridge plugin.
-        </p>
+          {t("Stars, pick and reject flags, colour labels and Conrod keywords, written for the Conrod Bridge plugin.")}</p>
 
         <div className="export-lr">
           <button type="button" className="ghost" disabled={sending} onClick={() => void send()}>
-            {sending ? 'Sending…' : sent ? 'Send again' : 'Send verdicts to Lightroom'}
+            {sending ? t('Sending…') : sent ? t('Send again') : t('Send verdicts to Lightroom')}
           </button>
           {sent != null && (
             <p className="export-result selectable" title={sent.path}>
@@ -118,14 +115,14 @@ export function ExportSheet({ visible, jobId, albumLabel, frames, keepers, dryRu
             <p className="error-text selectable" title={sendError}>{sendError}</p>
           )}
           <p className="muted export-hint">
-            The Conrod Bridge plugin applies them the next time Lightroom is open: <b>Library → Plug-in Extras → Apply verdicts from Conrod</b>.
+            {t("The Conrod Bridge plugin applies them the next time Lightroom is open:")}<b>{t("Library → Plug-in Extras → Apply verdicts from Conrod")}</b>.
           </p>
         </div>
 
         <div className="modal-actions" style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 18 }}>
-          <button type="button" className="ghost" onClick={onClose}>Cancel</button>
+          <button type="button" className="ghost" onClick={onClose}>{t("Cancel")}</button>
           <button type="button" className="primary" onClick={() => { onWrite(dryRun); onClose(); }}>
-            {dryRun ? 'Check what would be written' : 'Export'}
+            {dryRun ? t('Check what would be written') : t('Export')}
           </button>
         </div>
       </Sheet>

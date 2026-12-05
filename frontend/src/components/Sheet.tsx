@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Portal, useBackdropClose } from './basics';
 import { FOCUSABLE, createSheetStack, trapTarget } from '../lib/focusTrap.mjs';
+import { t } from '../lib/i18n';
 
 const sheets = createSheetStack();
 
@@ -85,7 +86,7 @@ export function Sheet({ label, onClose, className = '', style, children }: {
     <Portal>
       <div className="import-overlay" {...backdrop}>
         <div ref={ref} className={`import-dialog ${className}`.trim()} style={style} role="dialog" aria-modal="true"
-          aria-labelledby={titleId} aria-label={titleId ? undefined : label} tabIndex={-1}>
+          aria-labelledby={titleId} aria-label={titleId ? undefined : t(label)} tabIndex={-1}>
           {children}
         </div>
       </div>

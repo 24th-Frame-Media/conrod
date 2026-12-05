@@ -5,6 +5,7 @@ import { facetText } from '../lib/sideFilters.mjs';
 import type { FacetItem } from '../lib/review';
 import type { Facet } from '../lib/types';
 import { SideSection } from './SideSection';
+import { t } from '../lib/i18n';
 
 type Props = { preset: string; overrides?: Record<string, boolean>; facets: Record<FacetKind, FacetItem[]>; facet: Facet | null; onPick: (facet: Facet | null) => void };
 
@@ -26,7 +27,7 @@ export function Facets({ preset, overrides = {}, facets, facet, onPick }: Props)
   // A person is shown by name once someone is named, else by their place in the list.
   const personLabel = (value: string) => {
     const at = facets.person.findIndex((p) => p.value === value);
-    return facets.person[at]?.who || `Person ${at + 1}`;
+    return facets.person[at]?.who || t('Person {n}', { n: at + 1 });
   };
   const label = (f: Facet) => (f.kind === 'person' ? personLabel(f.value) : facetText(f.kind, f.value));
   return (
@@ -34,8 +35,8 @@ export function Facets({ preset, overrides = {}, facets, facet, onPick }: Props)
       {kinds.map((kind) => {
         const here = active?.kind === kind ? active : null;
         return (
-          <SideSection key={kind} id={`facet-${kind}`} title={TITLES[kind]} count={facets[kind].length} defaultOpen={kinds.length < 3 || kind === kinds[0]}
-            action={here ? <button type="button" className="side-clear" title={`Clear ${label(here)}`} onClick={() => onPick(null)}>Clear</button> : undefined}>
+          <SideSection key={kind} id={`facet-${kind}`} title={t(TITLES[kind])} count={facets[kind].length} defaultOpen={kinds.length < 3 || kind === kinds[0]}
+            action={here ? <button type="button" className="side-clear" title={t('Clear {facet}', { facet: label(here) })} onClick={() => onPick(null)}>{t("Clear")}</button> : undefined}>
             <ul className="facet-list">
               {facets[kind].map((item, i) => {
                 const on = here?.value === item.value;
@@ -45,11 +46,11 @@ export function Facets({ preset, overrides = {}, facets, facet, onPick }: Props)
                       {kind === 'person' ? (
                         <>
                           {item.thumb && <img className="facet-face" src={asset(item.thumb)} alt="" />}
-                          <span className="n">{item.who || `Person ${i + 1}`}</span>
+                          <span className="n">{item.who || t('Person {n}', { n: i + 1 })}</span>
                         </>
                       ) : (
                         <>
-                          <span className="n">{facetText(kind, item.value)}</span>
+                          <span className="n">{t(facetText(kind, item.value))}</span>
                           <span className="who">{item.who}</span>
                         </>
                       )}
@@ -62,7 +63,7 @@ export function Facets({ preset, overrides = {}, facets, facet, onPick }: Props)
           </SideSection>
         );
       })}
-      {!kinds.length && <p className="muted facet-empty">{EMPTY[allowed[0]]}</p>}
+      {!kinds.length && <p className="muted facet-empty">{t(EMPTY[allowed[0]])}</p>}
     </>
   );
 }

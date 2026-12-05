@@ -2,6 +2,7 @@ import { asset } from '../lib/api';
 import { barTone, deciderWord, msWords, percent } from '../lib/decider.mjs';
 import type { DeciderLive, DeciderSaid } from '../lib/types';
 import '../styles/ingest.css';
+import { fmtNumber, t, tn } from '../lib/i18n';
 
 /** The file name of a frame path, for the lane's caption. */
 const fileOf = (label: string) => label.split(/[\\/]/).pop() || label;
@@ -52,7 +53,7 @@ export function DeciderLane({ live, serving = null, layout = 'card', paused = fa
       {image && <span className="id-view-fill" style={{ backgroundImage: `url("${image}")` }} aria-hidden="true" />}
       {image
         ? <img src={image} alt="" draggable={false} loading="eager" />
-        : <span className="id-view-empty">{unavailable ? live.message : live.state === 'loading' ? 'Loading the model onto the GPU…' : 'Waiting for a frame…'}</span>}
+        : <span className="id-view-empty">{unavailable ? live.message : live.state === 'loading' ? t('Loading the model onto the GPU…') : t('Waiting for a frame…')}</span>}
       <span className="id-corner tl" aria-hidden="true" /><span className="id-corner tr" aria-hidden="true" />
       <span className="id-corner bl" aria-hidden="true" /><span className="id-corner br" aria-hidden="true" />
       {busy && !isPaused && <span className="id-scanline" aria-hidden="true" />}
@@ -63,18 +64,18 @@ export function DeciderLane({ live, serving = null, layout = 'card', paused = fa
 
   const counters = (
     <dl className={`dec-counters${layout === 'tile' ? ' compact' : ''}`}>
-      <div><dt>Frames</dt><dd className="mono">{live.done.toLocaleString('en-US')}</dd></div>
-      <div><dt>Failed</dt><dd className={live.errors ? 'mono bad' : 'mono'}>{live.errors.toLocaleString('en-US')}</dd></div>
-      <div><dt>Per frame</dt><dd className="mono">{live.avg_ms ? msWords(live.avg_ms) : '-'}</dd></div>
-      <div><dt>GPU slots</dt><dd className="mono">{live.busy}/{live.capacity}{live.queued > 0 && <small> +{live.queued}</small>}</dd></div>
+      <div><dt>{t("Frames")}</dt><dd className="mono">{live.done.toLocaleString('en-US')}</dd></div>
+      <div><dt>{t("Failed")}</dt><dd className={live.errors ? 'mono bad' : 'mono'}>{live.errors.toLocaleString('en-US')}</dd></div>
+      <div><dt>{t("Per frame")}</dt><dd className="mono">{live.avg_ms ? msWords(live.avg_ms) : '-'}</dd></div>
+      <div><dt>{t("GPU slots")}</dt><dd className="mono">{live.busy}/{live.capacity}{live.queued > 0 && <small> +{live.queued}</small>}</dd></div>
     </dl>
   );
 
   const momentsPanel = (
     <section className="id-panel id-lane-panel dec-moments-panel">
       <div className="dec-moments-head">
-        <h4>Moments</h4>
-        {asking.length > 0 && <span className="mono muted dec-check-count">{asking.length} {asking.length === 1 ? 'check' : 'checks'}</span>}
+        <h4>{t("Moments")}</h4>
+        {asking.length > 0 && <span className="mono muted dec-check-count">{tn('{n} check', '{n} checks', asking.length, { n: fmtNumber(asking.length) })}</span>}
       </div>
       {says.length > 0 || pendingAsks.length > 0 ? (
         <ul className={`dec-answers${busy && says.length > 0 && pendingAsks.length === 0 ? ' stale' : ''}`}>
@@ -82,7 +83,7 @@ export function DeciderLane({ live, serving = null, layout = 'card', paused = fa
           {pendingAsks.map((ask) => (
             <li className="dec-answer pending" key={`ask:${ask.id}`}>
               <span className="dec-q" title={ask.text}>{ask.text}</span>
-              <span className="dec-pick mono id-field-pending">deciding…</span>
+              <span className="dec-pick mono id-field-pending">{t("deciding…")}</span>
               <span className="dec-bars" aria-hidden="true">
                 <span className="dec-bar"><i style={{ width: '35%' }} /></span>
               </span>
@@ -92,32 +93,32 @@ export function DeciderLane({ live, serving = null, layout = 'card', paused = fa
       ) : unavailable ? (
         <p className="muted id-panel-empty">{live.message}</p>
       ) : (
-        <p className="muted id-panel-empty">{busy ? 'Deciding…' : 'Waiting for the first frame…'}</p>
+        <p className="muted id-panel-empty">{busy ? t('Deciding…') : t('Waiting for the first frame…')}</p>
       )}
-      {last && !last.ok && <span className="id-failures">The last frame failed; the scan went on without it.</span>}
+      {last && !last.ok && <span className="id-failures">{t("The last frame failed; the scan went on without it.")}</span>}
     </section>
   );
 
   const foot = (
     <p className="muted dec-foot mono">
-      {serving || [live.model, live.device].filter(Boolean).join(' · ') || 'Decision model'}
-      {last?.ms ? ` · ${msWords(last.ms)} · ${last.tokens} tokens` : ''}
+      {serving || [live.model, live.device].filter(Boolean).join(' · ') || t('Decision model')}
+      {last?.ms ? ` · ${t('{time} · {tokens} tokens', { time: msWords(last.ms), tokens: last.tokens })}` : ''}
     </p>
   );
 
   return (
-    <section className={`id-lane decider-lane ${layout === 'card' ? 'dec-card' : layout}${cls}${unavailable ? ' off' : ''}`} aria-label="Decision model">
+    <section className={`id-lane decider-lane ${layout === 'card' ? 'dec-card' : layout}${cls}${unavailable ? ' off' : ''}`} aria-label={t("Decision model")}>
       <header className="id-lane-head">
-        <span className="id-lane-name mono">Decider</span>
-        <span className={`id-lane-stage ${isPaused ? 'ing-stage paused' : busy ? 'ing-stage busy' : 'ing-stage idle'}`}>{isPaused ? 'paused' : busy ? (live.state === 'loading' ? 'loading' : 'deciding') : serving ? 'ready' : deciderWord(live.state)}</span>
+        <span className="id-lane-name mono">{t("Decider")}</span>
+        <span className={`id-lane-stage ${isPaused ? 'ing-stage paused' : busy ? 'ing-stage busy' : 'ing-stage idle'}`}>{isPaused ? t('paused') : busy ? (live.state === 'loading' ? t('loading') : t('deciding')) : serving ? t('ready') : t(deciderWord(live.state))}</span>
         {busy && !isPaused && <i className="id-lane-dot" aria-hidden="true" />}
       </header>
 
       {/* Very short screens (below 680 px) fold the card into one row. */}
       <div className="decider-row">
-        <b>{serving ? 'ready' : deciderWord(live.state)}</b>
-        <span className="mono">{live.avg_ms ? `${msWords(live.avg_ms)} / frame` : 'no frame yet'}</span>
-        <span className="muted">{last ? (last.says[0] ? `${last.says[0].text}: ${last.says[0].label} ${percent(last.says[0].p)}` : `${live.done.toLocaleString('en-US')} frames judged`) : live.message}</span>
+        <b>{serving ? t('ready') : t(deciderWord(live.state))}</b>
+        <span className="mono">{live.avg_ms ? t('{time} / frame', { time: msWords(live.avg_ms) }) : t('no frame yet')}</span>
+        <span className="muted">{last ? (last.says[0] ? `${last.says[0].text}: ${last.says[0].label} ${percent(last.says[0].p)}` : tn('{n} frame judged', '{n} frames judged', live.done, { n: fmtNumber(live.done) })) : live.message}</span>
       </div>
 
       {layout === 'hero' ? (

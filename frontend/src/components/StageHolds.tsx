@@ -3,6 +3,7 @@ import { Icon } from './basics';
 import { skipConsequence } from '../lib/surface.mjs';
 import { skipHeaderNote, skippedChip, stageName } from '../lib/stageState.mjs';
 import type { SubjectWords } from '../lib/subjects.mjs';
+import { t } from '../lib/i18n';
 
 type StageControl = (
   action: 'stage_pause' | 'stage_skip' | 'stage_rerun',
@@ -19,7 +20,7 @@ type StageControl = (
 export function StageHolds({ parked, skipped, onStageControl }: { parked: string[]; skipped: string[]; onStageControl?: StageControl }) {
   if (!parked.length && !skipped.length) return null;
   return (
-    <div className="stage-holds" role="group" aria-label="Stages on hold">
+    <div className="stage-holds" role="group" aria-label={t("Stages on hold")}>
       {parked.map((id) => (
         <span className="hold-chip paused" key={`parked:${id}`}>
           <span>{stageName(id)} is paused</span>
@@ -33,11 +34,10 @@ export function StageHolds({ parked, skipped, onStageControl }: { parked: string
         return (
           <span className="hold-chip skipped" key={`skipped:${id}`} title={chip.note}>
             <span>{chip.label}</span>
-            <span className="hold-note">stays skipped on later runs</span>
+            <span className="hold-note">{t("stays skipped on later runs")}</span>
             {onStageControl && (
               <button type="button" aria-label={chip.undo} onClick={() => onStageControl('stage_skip', id, { skip: false })}>
-                <Icon name="undo" size={12} />Undo
-              </button>
+                <Icon name="undo" size={12} />{t("Undo")}</button>
             )}
           </span>
         );
@@ -60,16 +60,16 @@ export function SkipStageButton({ stage, label, remaining, subject, onSkip }: {
   return (
     <span className="skip-stage">
       <button type="button" className="ghost" aria-expanded={asking} onClick={() => setAsking((v) => !v)}
-        title={`Skip ${label} for this album. It stays skipped on later runs until you undo it.`}>
-        Skip {label}
+        title={t('Skip {stage} for this album. It stays skipped on later runs until you undo it.', { stage: t(label) })}>
+        {t("Skip")}{label}
       </button>
       {asking && (
-        <div className="skip-confirm" role="alertdialog" aria-label={`Skip ${label}?`}
+        <div className="skip-confirm" role="alertdialog" aria-label={t('Skip {stage}?', { stage: t(label) })}
           onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setAsking(false); } }}>
           <p>{note}</p>
           <div className="skip-confirm-actions">
-            <button type="button" className="ghost small" autoFocus onClick={() => setAsking(false)}>Cancel</button>
-            <button type="button" className="primary small" onClick={() => { setAsking(false); onSkip(); }}>Skip {label}</button>
+            <button type="button" className="ghost small" autoFocus onClick={() => setAsking(false)}>{t("Cancel")}</button>
+            <button type="button" className="primary small" onClick={() => { setAsking(false); onSkip(); }}>{t('Skip {stage}', { stage: t(label) })}</button>
           </div>
         </div>
       )}

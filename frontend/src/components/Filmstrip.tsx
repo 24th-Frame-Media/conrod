@@ -8,6 +8,7 @@ import { Icon } from './basics';
 import { LoadableImage } from './Media';
 import { PanelResizer } from './PanelResizer';
 import { ShellLayoutContext } from './ShellSlots';
+import { t } from '../lib/i18n';
 
 type Props = {
   /** Every burst the loupe walks, in order, and the one the current frame is in. */
@@ -35,20 +36,20 @@ export function Filmstrip({ stacks, index, selectedId, keeperIds, culled, onSele
 
   if (layout.stripHidden) {
     return (
-      <button type="button" className="film-reopen" onClick={() => layout.toggle('strip')} title="Show the filmstrip (F6)" aria-label="Show the filmstrip">
+      <button type="button" className="film-reopen" onClick={() => layout.toggle('strip')} title={t("Show the filmstrip (F6)")} aria-label={t("Show the filmstrip")}>
         <Icon name="chevron" size={12} style={{ transform: 'rotate(180deg)' }} />
       </button>
     );
   }
   return (
-    <section className="film" aria-label="Burst filmstrip" style={{ height: layout.stripH }}>
-      <PanelResizer edge="top" size={layout.stripH} onSize={layout.setStripH} onReset={layout.resetStripH} label="Resize the filmstrip" />
-      <button type="button" className="film-collapse" onClick={() => layout.toggle('strip')} title="Hide the filmstrip (F6)" aria-label="Hide the filmstrip">
+    <section className="film" aria-label={t("Burst filmstrip")} style={{ height: layout.stripH }}>
+      <PanelResizer edge="top" size={layout.stripH} onSize={layout.setStripH} onReset={layout.resetStripH} label={t('Resize the filmstrip')} />
+      <button type="button" className="film-collapse" onClick={() => layout.toggle('strip')} title={t("Hide the filmstrip (F6)")} aria-label={t("Hide the filmstrip")}>
         <Icon name="chevron" size={12} />
       </button>
       <div className="film-head">
         <span>{here ? burstHead({ burst: index + 1, frames: here.frames.length, keepers: here.frames.filter((f) => keeperIds.has(f.id)).length }) : ''}</span>
-        {index + 1 < stacks.length && <span className="film-next">Burst {(index + 2).toLocaleString()} ›</span>}
+        {index + 1 < stacks.length && <span className="film-next">{t('Burst {n} ›', { n: (index + 2).toLocaleString() })}</span>}
       </div>
       <div className="film-scroll" ref={scroller}>
         {stacks.slice(from, to).map((stack, i) => (
@@ -58,10 +59,10 @@ export function Filmstrip({ stacks, index, selectedId, keeperIds, culled, onSele
               const kept = keeperIds.has(f.id);
               const out = culled(f);
               return (
-                <button key={f.id} type="button" className={`film-item${selected ? ' selected' : ''}${out ? ' culled' : ''}`} onClick={() => onSelect(f.id)} title={`${filename(f.path)}${frameStars(f) ? ` · ${frameStars(f)} stars` : ''}`}>
+                <button key={f.id} type="button" className={`film-item${selected ? ' selected' : ''}${out ? ' culled' : ''}`} onClick={() => onSelect(f.id)} title={frameStars(f) ? t('{file} · {stars} stars', { file: filename(f.path), stars: frameStars(f) }) : filename(f.path)}>
                   <LoadableImage src={asset(f.thumb_path)} alt={filename(f.path)} />
-                  {kept && <span className={`film-mark keep${f.picked ? ' picked' : ''}`} aria-label="Keeper"><Icon name="check" size={11} /></span>}
-                  {!kept && out && <span className="film-mark cull" aria-label="Culled"><Icon name="x" size={11} /></span>}
+                  {kept && <span className={`film-mark keep${f.picked ? ' picked' : ''}`} aria-label={t("Keeper")}><Icon name="check" size={11} /></span>}
+                  {!kept && out && <span className="film-mark cull" aria-label={t("Culled")}><Icon name="x" size={11} /></span>}
                 </button>
               );
             })}

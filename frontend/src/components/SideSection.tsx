@@ -1,6 +1,7 @@
 import { createContext, useContext, useState, type ReactNode } from 'react';
 import { parseSectionOpen, sectionKey, type LayoutMode } from '../lib/layout.mjs';
 import { Icon } from './basics';
+import { t } from '../lib/i18n';
 
 /** The layout mode the sidebar is showing, so each mode remembers which sections are open. */
 export const SideModeContext = createContext<LayoutMode>('library');
@@ -31,7 +32,7 @@ export function SideSection({ id, title, count, defaultOpen = true, action, chil
       <header className="side-head">
         <button type="button" className="side-toggle" aria-expanded={open} onClick={toggle}>
           <span className={`side-caret${open ? ' open' : ''}`}><Icon name="chevron" size={12} /></span>
-          <span className="side-title">{title}</span>
+          <span className="side-title">{t(title)}</span>
           {count != null && <span className="side-count">{count}</span>}
         </button>
         {action}

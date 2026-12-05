@@ -10,6 +10,7 @@ import {
   type Frame,
   type KnownVehicle,
 } from '../lib/types';
+import { t, tn } from '../lib/i18n';
 
 export type CategoryFilter = 'all' | 'vehicles' | 'animals' | 'people' | 'landmarks';
 
@@ -201,28 +202,28 @@ export function DetectionsTable({
       {/* Panel Header */}
       <div className="detections-header">
         <div className="detections-title">
-          <span className="det-heading">Detections</span>
+          <span className="det-heading">{t("Detections")}</span>
           <span className="det-total-badge">{detections.length}</span>
         </div>
 
         {/* Category Tabs */}
-        <div className="det-tabs" role="tablist" aria-label="Detection categories">
+        <div className="det-tabs" role="tablist" aria-label={t("Detection categories")}>
           <button
             type="button"
             className={`det-tab${categoryFilter === 'all' ? ' active' : ''}`}
             onClick={() => onFilterChange('all')}
-            title="Show all detections"
+            title={t("Show all detections")}
           >
-            All <span className="det-count">{counts.all}</span>
+            {t("All")}<span className="det-count">{counts.all}</span>
           </button>
           {counts.vehicles > 0 && (
             <button
               type="button"
               className={`det-tab tab-vehicles${categoryFilter === 'vehicles' ? ' active' : ''}`}
               onClick={() => onFilterChange('vehicles')}
-              title="Show vehicle detections"
+              title={t("Show vehicle detections")}
             >
-              Vehicles <span className="det-count">{counts.vehicles}</span>
+              {t("Vehicles")}<span className="det-count">{counts.vehicles}</span>
             </button>
           )}
           {counts.animals > 0 && (
@@ -230,9 +231,9 @@ export function DetectionsTable({
               type="button"
               className={`det-tab tab-animals${categoryFilter === 'animals' ? ' active' : ''}`}
               onClick={() => onFilterChange('animals')}
-              title="Show animal detections"
+              title={t("Show animal detections")}
             >
-              Animals <span className="det-count">{counts.animals}</span>
+              {t("Animals")}<span className="det-count">{counts.animals}</span>
             </button>
           )}
           {counts.people > 0 && (
@@ -240,9 +241,9 @@ export function DetectionsTable({
               type="button"
               className={`det-tab tab-people${categoryFilter === 'people' ? ' active' : ''}`}
               onClick={() => onFilterChange('people')}
-              title="Show person & face detections"
+              title={t("Show person & face detections")}
             >
-              People <span className="det-count">{counts.people}</span>
+              {t("People")}<span className="det-count">{counts.people}</span>
             </button>
           )}
           {counts.landmarks > 0 && (
@@ -250,9 +251,9 @@ export function DetectionsTable({
               type="button"
               className={`det-tab tab-landmarks${categoryFilter === 'landmarks' ? ' active' : ''}`}
               onClick={() => onFilterChange('landmarks')}
-              title="Show eye landmarks"
+              title={t("Show eye landmarks")}
             >
-              Eyes <span className="det-count">{counts.landmarks}</span>
+              {t("Eyes")}<span className="det-count">{counts.landmarks}</span>
             </button>
           )}
         </div>
@@ -262,7 +263,7 @@ export function DetectionsTable({
       <div className="detections-list">
         {filtered.length === 0 ? (
           <div className="empty-detections">
-            {emptyMessage || (detections.length === 0 ? 'No detections in this frame' : 'No detections in this category')}
+            {emptyMessage || (detections.length === 0 ? t('No detections in this frame') : t('No detections in this category'))}
           </div>
         ) : (
           filtered.map((d, idx) => {
@@ -277,12 +278,12 @@ export function DetectionsTable({
               vehicleName ||
               personName ||
               (d.cls === 'face'
-                ? `Face #${idx + 1}`
+                ? t('Face #{n}', { n: idx + 1 })
                 : d.cls === 'person'
-                ? `Person #${idx + 1}`
+                ? t('Person #{n}', { n: idx + 1 })
                 : d.cls === 'eye'
-                ? `Eye #${idx + 1}`
-                : `${d.cls} #${idx + 1}`);
+                ? t('Eye #{n}', { n: idx + 1 })
+                : t('{kind} #{n}', { kind: d.cls, n: idx + 1 }));
 
             const secondaryDetails = [
               a.body_type,
@@ -333,10 +334,10 @@ export function DetectionsTable({
                     <div className="det-title-row">
                       <span className={`det-pill pill-${cat}`}>{d.cls}</span>
                       {a.plate && <span className="det-chip-plate selectable">{a.plate}</span>}
-                      {a.number_source === 'ocr' && <span className="det-badge badge-ocr" title="Only OCR read this number; the vision model has not confirmed it.">OCR</span>}
-                      {d.burst_pick ? <span className="det-badge badge-keeper"><KeeperMark inline />Best</span> : null}
-                      {d.panning ? <span className="det-badge badge-panned">panned</span> : null}
-                      {d.bystander ? <span className="det-badge badge-background" title="Another subject in the frame; the camera did not focus on it, so it is never rated, picked or read.">Background subject: not checked</span> : null}
+                      {a.number_source === 'ocr' && <span className="det-badge badge-ocr" title={t("Only OCR read this number; the vision model has not confirmed it.")}>{t("OCR")}</span>}
+                      {d.burst_pick ? <span className="det-badge badge-keeper"><KeeperMark inline />{t("Best")}</span> : null}
+                      {d.panning ? <span className="det-badge badge-panned">{t("panned")}</span> : null}
+                      {d.bystander ? <span className="det-badge badge-background" title={t("Another subject in the frame; the camera did not focus on it, so it is never rated, picked or read.")}>{t("Background subject: not checked")}</span> : null}
                       {d.cull_reason ? <span className="det-badge badge-culled">{d.cull_reason}</span> : null}
                     </div>
 
@@ -355,7 +356,7 @@ export function DetectionsTable({
                     <span className={`det-focus-num ${scoreTone}`}>
                       {sharpnessVal.toFixed(3)}
                     </span>
-                    <div className="det-meter-bg" title={`Focus score: ${sharpnessVal.toFixed(3)}`}>
+                    <div className="det-meter-bg" title={t('Focus score: {score}', { score: sharpnessVal.toFixed(3) })}>
                       <div className={`det-meter-fill ${scoreTone}`} style={{ width: `${scorePct}%` }} />
                     </div>
                   </div>
@@ -369,7 +370,7 @@ export function DetectionsTable({
                       <div className="det-seen-box">
                         <div className="det-seen-text">
                           <span className="det-seen-badge">
-                            Seen before{evidence.seen.similarity ? ` · ${Math.round(evidence.seen.similarity * 100)}% match` : ''}
+                            {t("Seen before")}{evidence.seen.similarity ? ` · ${Math.round(evidence.seen.similarity * 100)}% match` : ''}
                           </span>
                           <span className="det-seen-name selectable">
                             {evidence.seen.plate} {[evidence.seen.make, evidence.seen.model].filter(Boolean).join(' ')}
@@ -392,8 +393,7 @@ export function DetectionsTable({
                               })
                             }
                           >
-                            Fill known
-                          </button>
+                            {t("Fill known")}</button>
                         )}
                       </div>
                     )}
@@ -402,23 +402,23 @@ export function DetectionsTable({
                     {evidence && evidence.suggestions.length > 0 && (
                       <div className="det-evidence-box">
                         <div className="det-evidence-head">
-                          <span>Group suggestions</span>
-                          <span className="det-count">{evidence.peers.length} sightings</span>
+                          <span>{t("Group suggestions")}</span>
+                          <span className="det-count">{tn('1 sighting', '{n} sightings', evidence.peers.length, { n: evidence.peers.length })}</span>
                           {d.group_agreement != null && (
-                            <span className="det-count">{Math.round(d.group_agreement * 100)}% agreement</span>
+                            <span className="det-count">{Math.round(d.group_agreement * 100)}{t("% agreement")}</span>
                           )}
                         </div>
                         <div className="det-evidence-rows">
                           {evidence.suggestions.map(({ key, values }) => (
                             <div className="det-evidence-row" key={key}>
-                              <span className="det-evidence-lbl">{LABELS[key]}</span>
+                              <span className="det-evidence-lbl">{t(LABELS[key])}</span>
                               <div className="det-evidence-chips">
                                 {values.map(([val, cnt], i) => (
                                   <button
                                     type="button"
                                     key={val}
                                     className={`det-choice-chip${i === 0 ? ' likely' : ''}`}
-                                    title={`Seen in ${cnt} photo${cnt === 1 ? '' : 's'}`}
+                                    title={tn('Seen in 1 photo', 'Seen in {n} photos', cnt, { n: cnt })}
                                     onClick={() => onEdit?.(d.id, { [key]: val })}
                                   >
                                     {val} <small>{cnt}</small>
@@ -435,7 +435,7 @@ export function DetectionsTable({
                     {isPerson && d.known_person_match && !a.person_name && (
                       <div className="det-seen-box">
                         <div className="det-seen-text">
-                          <span className="det-seen-badge">Seen before?</span>
+                          <span className="det-seen-badge">{t("Seen before?")}</span>
                           <span className="det-seen-name selectable">
                             {d.known_person_match.name}
                             {d.known_person_match.country ? ` · ${d.known_person_match.country}` : ''}
@@ -455,8 +455,7 @@ export function DetectionsTable({
                               })
                             }
                           >
-                            Use name
-                          </button>
+                            {t("Use name")}</button>
                         )}
                       </div>
                     )}
@@ -467,13 +466,13 @@ export function DetectionsTable({
                         {isVehicle && (
                           <>
                             <label className="det-edit-field">
-                              <span className="det-edit-lbl">Sponsors</span>
+                              <span className="det-edit-lbl">{t("Sponsors")}</span>
                               <input
                                 type="text"
                                 className="det-edit-input"
                                 key={`${d.id}-sponsors-${(a.sponsors ?? []).join(',')}`}
                                 defaultValue={(a.sponsors ?? []).join(', ')}
-                                placeholder="Comma-separated names"
+                                placeholder={t("Comma-separated names")}
                                 spellCheck={false}
                                 onKeyDown={(e) => {
                                   if (e.key === 'Enter') e.currentTarget.blur();
@@ -497,10 +496,9 @@ export function DetectionsTable({
                                       {key === 'model' && modelSuggested && (
                                         <span
                                           className="tag suggested"
-                                          title="Judged from the subject's shape only. Check before relying on it"
+                                          title={t("Judged from the subject's shape only. Check before relying on it")}
                                         >
-                                          suggested
-                                        </span>
+                                          {t("suggested")}</span>
                                       )}
                                     </span>
                                     <input
@@ -530,7 +528,7 @@ export function DetectionsTable({
                         {isPerson && (
                           <div className="det-edit-grid">
                             <label className="det-edit-field">
-                              <span className="det-edit-lbl">Name</span>
+                              <span className="det-edit-lbl">{t("Name")}</span>
                               <input
                                 type="text"
                                 className="det-edit-input"
@@ -550,7 +548,7 @@ export function DetectionsTable({
                               />
                             </label>
                             <label className="det-edit-field">
-                              <span className="det-edit-lbl">Country</span>
+                              <span className="det-edit-lbl">{t("Country")}</span>
                               <input
                                 type="text"
                                 className="det-edit-input"
@@ -575,15 +573,15 @@ export function DetectionsTable({
                         {isLandmark && (
                           <div className="det-meta-grid selectable">
                             <div className="det-meta-item">
-                              <dt>Type</dt>
+                              <dt>{t("Type")}</dt>
                               <dd>{d.cls}</dd>
                             </div>
                             <div className="det-meta-item">
-                              <dt>Dimensions</dt>
+                              <dt>{t("Dimensions")}</dt>
                               <dd>{widthPx} × {heightPx} px</dd>
                             </div>
                             <div className="det-meta-item">
-                              <dt>Sharpness</dt>
+                              <dt>{t("Sharpness")}</dt>
                               <dd>{sharpnessVal.toFixed(3)}</dd>
                             </div>
                           </div>
@@ -594,61 +592,60 @@ export function DetectionsTable({
                       <div className="det-meta-grid selectable">
                         {a.make && (
                           <div className="det-meta-item">
-                            <dt>Make</dt>
+                            <dt>{t("Make")}</dt>
                             <dd>{a.make}</dd>
                           </div>
                         )}
                         {a.model && (
                           <div className="det-meta-item">
-                            <dt>Model</dt>
+                            <dt>{t("Model")}</dt>
                             <dd className={modelSuggested ? 'det-model-suggested' : undefined}>
                               {a.model}
                               {modelSuggested && (
                                 <span
                                   className="tag suggested"
-                                  title="Judged from the subject's shape only. Check before relying on it"
+                                  title={t("Judged from the subject's shape only. Check before relying on it")}
                                 >
-                                  suggested
-                                </span>
+                                  {t("suggested")}</span>
                               )}
                             </dd>
                           </div>
                         )}
                         {a.team && (
                           <div className="det-meta-item">
-                            <dt>Team</dt>
+                            <dt>{t("Team")}</dt>
                             <dd>{a.team}</dd>
                           </div>
                         )}
                         {a.driver && (
                           <div className="det-meta-item">
-                            <dt>Driver</dt>
+                            <dt>{t("Driver")}</dt>
                             <dd>{a.driver}</dd>
                           </div>
                         )}
                         {a.person_name && (
                           <div className="det-meta-item">
-                            <dt>Person</dt>
+                            <dt>{t("Person")}</dt>
                             <dd>{a.person_name}</dd>
                           </div>
                         )}
                         {a.country && (
                           <div className="det-meta-item">
-                            <dt>Country</dt>
+                            <dt>{t("Country")}</dt>
                             <dd>{a.country}</dd>
                           </div>
                         )}
                         <div className="det-meta-item">
-                          <dt>Dimensions</dt>
+                          <dt>{t("Dimensions")}</dt>
                           <dd>{widthPx} × {heightPx} px</dd>
                         </div>
                         <div className="det-meta-item">
-                          <dt>Sharpness</dt>
+                          <dt>{t("Sharpness")}</dt>
                           <dd>{sharpnessVal.toFixed(3)}</dd>
                         </div>
                         {a.sponsors && a.sponsors.length > 0 && (
                           <div className="det-sponsors" style={{ gridColumn: '1 / -1' }}>
-                            <span>Sponsors:</span>
+                            <span>{t("Sponsors:")}</span>
                             {a.sponsors.map((s) => (
                               <span key={s} className="det-sponsor-tag">{s}</span>
                             ))}
