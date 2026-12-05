@@ -345,7 +345,8 @@ pub fn check_now(d: &Arc<Desktop>) -> Result<Value, String> {
 /// window's status (and its Settings dot).
 fn announce(d: &Desktop, state: &State) {
     for update in state.updates.iter().filter(|u| u.waiting()) {
-        d.hub.note(format!("A newer {} is ready to download.", update.name));
+        d.hub
+            .note(format!("A newer {} is ready to download.", update.name));
     }
     if state.waiting() == 0 {
         d.hub.note("Model update check finished.");
@@ -396,7 +397,11 @@ pub fn start_background(d: &Arc<Desktop>) {
 /// a check is running, and whether the daily check is on.
 pub fn snapshot(settings: &Settings) -> Value {
     let state = state();
-    let error = if state.manual { state.error.clone() } else { None };
+    let error = if state.manual {
+        state.error.clone()
+    } else {
+        None
+    };
     json!({
         "enabled": settings.check_model_updates,
         "checking": CHECKING.load(Ordering::Acquire),
@@ -575,7 +580,8 @@ fn apply(d: &Desktop, update: &ModelUpdate, stop: &AtomicBool, dir: &Path) -> Re
         }
     });
     task.finish();
-    d.hub.note(format!("Updated {} to {}.", update.name, update.to));
+    d.hub
+        .note(format!("Updated {} to {}.", update.name, update.to));
     Ok(())
 }
 
@@ -819,7 +825,10 @@ mod tests {
         let t0 = 1_800_000_000;
         let never = State::default();
         assert!(should_check(true, false, &never, t0), "never checked");
-        assert!(!should_check(false, false, &never, t0), "the setting is off");
+        assert!(
+            !should_check(false, false, &never, t0),
+            "the setting is off"
+        );
         assert!(!should_check(true, true, &never, t0), "a scan is running");
         let answered = State {
             checked_at: Some(t0),

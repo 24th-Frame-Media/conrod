@@ -731,9 +731,10 @@ mod tests {
             Command::parse("check_model_updates", Value::Null),
             Ok(Command::CheckModelUpdates {})
         ));
-        let Ok(Command::InstallModelUpdate(a)) =
-            Command::parse("install_model_update", json!({"id": "spotter:newer:v5-q8_0:abc"}))
-        else {
+        let Ok(Command::InstallModelUpdate(a)) = Command::parse(
+            "install_model_update",
+            json!({"id": "spotter:newer:v5-q8_0:abc"}),
+        ) else {
             panic!()
         };
         assert_eq!(a.id, "spotter:newer:v5-q8_0:abc");

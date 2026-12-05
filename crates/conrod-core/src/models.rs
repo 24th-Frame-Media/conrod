@@ -181,8 +181,7 @@ pub fn read_pointer(path: &Path) -> BTreeMap<String, String> {
         .iter()
         .filter_map(|(role, file)| {
             let file = file.as_str()?;
-            crate::model_updates::plain_file_name(file)
-                .then(|| (role.clone(), file.to_string()))
+            crate::model_updates::plain_file_name(file).then(|| (role.clone(), file.to_string()))
         })
         .collect()
 }
@@ -772,7 +771,10 @@ mod tests {
         let path = root.join("models").join("current.json");
         assert!(read_pointer(&path).is_empty(), "no file is no pointer");
         let mut roles = BTreeMap::new();
-        roles.insert("decider".to_string(), "conrod-decider-2b-v5-q8_0.gguf".to_string());
+        roles.insert(
+            "decider".to_string(),
+            "conrod-decider-2b-v5-q8_0.gguf".to_string(),
+        );
         write_pointer(&path, &roles).unwrap();
         assert_eq!(read_pointer(&path), roles);
         assert!(!path.with_extension("json.tmp").exists());
@@ -783,7 +785,10 @@ mod tests {
         .unwrap();
         let read = read_pointer(&path);
         assert_eq!(read.len(), 1, "{read:?}");
-        assert_eq!(read.get("spotter-mmproj").map(String::as_str), Some("ok.gguf"));
+        assert_eq!(
+            read.get("spotter-mmproj").map(String::as_str),
+            Some("ok.gguf")
+        );
         std::fs::write(&path, "not json").unwrap();
         assert!(read_pointer(&path).is_empty());
         assert_eq!(role_of(SPOTTER), Some("spotter"));

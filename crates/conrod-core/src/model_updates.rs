@@ -326,7 +326,13 @@ pub fn compare(model: &Tracked, have: &Installed, remote: &[RemoteFile]) -> Vec<
                 .into_iter()
                 .flatten()
                 .collect();
-                return vec![offer(model, Kind::NewerVersion, mine.tag(), name.tag(), files)];
+                return vec![offer(
+                    model,
+                    Kind::NewerVersion,
+                    mine.tag(),
+                    name.tag(),
+                    files,
+                )];
             }
         }
     }
@@ -376,7 +382,13 @@ pub fn compare(model: &Tracked, have: &Installed, remote: &[RemoteFile]) -> Vec<
         if proj.path != have.mmproj {
             files.extend(file(proj, model.mmproj_role));
         }
-        out.push(offer(model, Kind::NewVariant, mine.tag(), name.tag(), files));
+        out.push(offer(
+            model,
+            Kind::NewVariant,
+            mine.tag(),
+            name.tag(),
+            files,
+        ));
     }
     out
 }
@@ -519,7 +531,10 @@ mod tests {
         let update = &offers[0];
         assert_eq!(update.kind, Kind::Changed);
         assert_eq!(update.name, "Conrod Spotter");
-        assert_eq!((update.from.as_str(), update.to.as_str()), ("v4-q8_0", "v4-q8_0"));
+        assert_eq!(
+            (update.from.as_str(), update.to.as_str()),
+            ("v4-q8_0", "v4-q8_0")
+        );
         assert_eq!(update.files.len(), 1, "only the changed file is fetched");
         assert_eq!(update.files[0].name, SPOTTER_V4);
         assert_eq!(update.files[0].role, "spotter");
@@ -530,7 +545,9 @@ mod tests {
         );
         assert_eq!(update.total_bytes, 2_000);
         assert!(update.waiting());
-        assert!(update.id.starts_with("spotter:changed:v4-q8_0:cccccccccccc"));
+        assert!(update
+            .id
+            .starts_with("spotter:changed:v4-q8_0:cccccccccccc"));
     }
 
     #[test]
@@ -551,7 +568,10 @@ mod tests {
         assert_eq!(offers.len(), 1, "{offers:?}");
         let update = &offers[0];
         assert_eq!(update.kind, Kind::NewerVersion);
-        assert_eq!((update.from.as_str(), update.to.as_str()), ("v4-q8_0", "v5-q8_0"));
+        assert_eq!(
+            (update.from.as_str(), update.to.as_str()),
+            ("v4-q8_0", "v5-q8_0")
+        );
         let names: Vec<_> = update.files.iter().map(|f| f.name.as_str()).collect();
         assert_eq!(
             names,
@@ -636,7 +656,10 @@ mod tests {
             Some(t0 + day),
             t0 + day + RETRY_AFTER_SECS
         ));
-        assert!(!check_due(None, Some(t0), t0 + 60), "never answered, tried just now");
+        assert!(
+            !check_due(None, Some(t0), t0 + 60),
+            "never answered, tried just now"
+        );
         // A clock that went backwards does not stop checks for good.
         assert!(check_due(Some(t0), Some(t0), t0 - 10));
     }

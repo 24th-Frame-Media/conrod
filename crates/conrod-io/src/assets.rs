@@ -1230,7 +1230,10 @@ mod revision_tests {
         )
         .unwrap_err();
         assert!(err.contains("does not match"), "{err}");
-        assert_eq!(std::fs::read(dir.join("m.gguf")).unwrap(), b"GGUF old build");
+        assert_eq!(
+            std::fs::read(dir.join("m.gguf")).unwrap(),
+            b"GGUF old build"
+        );
         // Verified bytes that are not a GGUF are refused too.
         let html = b"<html>not a model</html>".to_vec();
         let base = serve(html.clone(), 1);
@@ -1244,7 +1247,10 @@ mod revision_tests {
         )
         .unwrap_err();
         assert!(err.contains("not a model file"), "{err}");
-        assert_eq!(std::fs::read(dir.join("m.gguf")).unwrap(), b"GGUF old build");
+        assert_eq!(
+            std::fs::read(dir.join("m.gguf")).unwrap(),
+            b"GGUF old build"
+        );
         assert!(!dir.join(revision_part(&gguf("m.gguf", &html))).exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
