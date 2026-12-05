@@ -152,11 +152,6 @@ const TABLE = new Set([
   "STAGE_META[k].label",
   "STAGE_NAMES[id] ?? String(id ?? '')",
   "STAGE_WORD_LABEL[finalWord] ?? finalWord",
-  "STEPS[0]",
-  "STEPS[1]",
-  "STEPS[2]",
-  "STEPS[3]",
-  "STEPS[4]",
   "STEP_LABELS[SCAN_STEPS[at]]",
   "STEP_LABELS[s]",
   "STEP_WORDS.find(([re]) => re.test(label))?.[1] ?? workLabel(label)",
@@ -185,8 +180,8 @@ const TABLE = new Set([
   "field.label",
   "g.generalTitle",
   "g.title",
-  "group.title",
   "h.desc",
+  "group.category",
   "h.title",
   "it.label",
   "item.hint",
@@ -253,6 +248,8 @@ const TABLE = new Set([
   "w.fields.ocrLive",
   "w.one",
   "w.title",
+  "WIZARD_SCREENS[index] ?? ''",
+  "WIZARD_STEPS[index] ?? ''",
 ]);
 
 /** Files that must keep at least one tx() marker: the English sources behind TABLE. */
@@ -282,7 +279,6 @@ const MARKED = [
   "components/ActivityBlock.tsx",
   "components/Facets.tsx",
   "components/DetectionsTable.tsx",
-  "components/SetupWizard.tsx",
   "components/StrictnessSlider.tsx",
   "components/WorkerPanel.tsx",
   "components/WorkflowSettings.tsx",

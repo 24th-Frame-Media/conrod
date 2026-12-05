@@ -17,7 +17,9 @@ export function recommendForCard(freeBytes: number | null | undefined, models: r
 export function sizeToInstall(choice: string, model: ModelSizeModel | null | undefined, freeBytes: number | null | undefined): SizeWord | null;
 export function sizeRowId(modelId: string, size: string): string;
 export function sizeDownloadIds(modelId: string, option: ModelSizeOption | null | undefined): string[];
+export function sizeDownloadBytes(option: ModelSizeOption | null | undefined): number;
 export function sizeDownloadWords(option: ModelSizeOption | null | undefined): string;
+export function sizeNeedsWords(option: ModelSizeOption | null | undefined): string;
 export function sizesBusy(opts?: { install?: InstallInfo | null; queue?: readonly string[] }): boolean;
 
 export type SizeRow = {
@@ -47,7 +49,7 @@ export function autoRow(
   opts?: { choice?: string; freeBytes?: number | null },
 ): { size: 'auto'; label: string; detail: string; selected: boolean };
 export type WizardSizeOption = {
-  size: SizeChoiceWord;
+  size: SizeWord;
   label: string;
   detail: string;
   ready: boolean;
@@ -59,4 +61,9 @@ export function wizardSizeOptions(
   freeBytes: number | null | undefined,
   choice?: string,
 ): WizardSizeOption[];
+export function wizardSizeChoice(
+  choice: string,
+  models: readonly (ModelSizeModel | null | undefined)[],
+  freeBytes: number | null | undefined,
+): SizeChoiceWord;
 export function setSize(size: string): { model_size: SizeChoiceWord };

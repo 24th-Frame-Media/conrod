@@ -4,7 +4,35 @@
 // default for the shoot type, then the type's own policy; see `Lanes::resolve_with`); this builds the profile and
 // previews its effect with the same rules. Pure, so node --test can import it.
 import { applyOverrides, defaultSummary, READ_KEYS } from './presetPolicy.mjs';
-import { t, tx } from './i18n.mjs';
+import { AUTO, LOCALES, t, tx } from './i18n.mjs';
+
+/** The five short screen names (the dots and their spoken labels). */
+export const WIZARD_STEPS = [
+  tx('What you shoot'), tx('People and reading'), tx('How picky'), tx('This computer'), tx('All set'),
+];
+
+/** The heading each screen shows; translated when it is drawn, so a language
+ *  change in step 1 is in the new language by the next render. */
+export const WIZARD_SCREENS = [
+  tx('What do you shoot?'), tx('People, and what to read'), tx('How picky should Conrod be?'), tx('This computer'), tx('All set'),
+];
+
+export function wizardStepName(index) {
+  return t(WIZARD_STEPS[index] ?? '');
+}
+
+export function wizardScreenTitle(index) {
+  return t(WIZARD_SCREENS[index] ?? '');
+}
+
+/** The wizard's language row: Automatic first, then every locale in its own
+ *  name, exactly as Settings lists them. */
+export function wizardLanguageOptions() {
+  return [
+    { code: AUTO, name: t('Automatic') },
+    ...LOCALES.map((locale) => ({ code: locale.code, name: locale.name })),
+  ];
+}
 
 /**
  * What the wizard offers, grouped exactly as the Import sheet groups it (types.ts `PROFILE_GROUPS`): the same
@@ -17,7 +45,7 @@ import { t, tx } from './i18n.mjs';
  * Import sheet still offers Auto per album.
  */
 export const WIZARD_GROUPS = [
-  { id: 'motorsport', title: tx('Motorsport'), hint: tx('Numbers, pans and moments'), choices: [
+  { id: 'motorsport', title: tx('Motorsport'), category: tx('Racing'), hint: tx('Numbers, pans and moments'), choices: [
     { id: 'motorsport', title: tx('Motorsport'), hint: tx('Numbers, pans and moments') },
     { id: 'motorsport-track', title: tx('Track days'), hint: tx('Road cars on a circuit') },
     { id: 'motorsport-rally', title: tx('Rallies'), hint: tx('Stages, service parks, spectators') },
@@ -28,7 +56,7 @@ export const WIZARD_GROUPS = [
     { id: 'motorsport-burnouts', title: tx('Burnouts'), hint: tx('Smoke, crowds, comps') },
     { id: 'motorsport-bike-stunt', title: tx('Bike stunts'), hint: tx('Wheelies, stoppies and tricks') },
   ] },
-  { id: 'heavy-vehicle', title: tx('Vehicles'), hint: tx('Trucks, buses and heavy gear'), generalTitle: tx('Heavy vehicles'), choices: [
+  { id: 'heavy-vehicle', title: tx('Vehicles'), category: tx('Vehicles'), hint: tx('Trucks, buses and heavy gear'), generalTitle: tx('Heavy vehicles'), choices: [
     { id: 'heavy-vehicle', title: tx('Heavy vehicles'), hint: tx('Trucks, buses and heavy gear') },
     { id: 'motorsport-meet', title: tx('Meet (Cars)'), hint: tx('Parked cars or bikes, owners and badges') },
     { id: 'motorsport-bike-meet', title: tx('Meet (Bikes)'), hint: tx('Parked bikes, owners and badges') },
@@ -37,13 +65,13 @@ export const WIZARD_GROUPS = [
     { id: 'maritime', title: tx('Boats'), hint: tx('Boats, harbours and crews') },
     { id: 'aviation', title: tx('Aviation'), hint: tx('Air shows and spotting') },
   ] },
-  { id: 'portrait', title: tx('Portraits'), hint: tx('People and pets, faces on'), choices: [
+  { id: 'portrait', title: tx('Portraits'), category: tx('People'), hint: tx('People and pets, faces on'), choices: [
     { id: 'portrait', title: tx('Portraits'), hint: tx('People and pets, faces on') },
     { id: 'portrait-group', title: tx('Group photos'), hint: tx('Everyone looking at once') },
     { id: 'portrait-couple', title: tx('Couple photos'), hint: tx('Two people, one moment') },
     { id: 'portrait-pets', title: tx('Pets'), hint: tx('Eyes, play and expression') },
   ] },
-  { id: 'event', title: tx('Events & sport'), hint: tx('Crowds, action, stage and arenas'), choices: [
+  { id: 'event', title: tx('Events & sport'), category: tx('Sport'), hint: tx('Crowds, action, stage and arenas'), choices: [
     { id: 'event', title: tx('Events & sport'), hint: tx('Crowds, action, stage and arenas') },
     { id: 'event-shows', title: tx('Live shows (performers)'), hint: tx('Performers, animals and prizes, not car shows') },
     { id: 'event-parties', title: tx('Parties'), hint: tx('Candids and celebrations') },
@@ -56,7 +84,7 @@ export const WIZARD_GROUPS = [
     { id: 'sport-rodeo', title: tx('Rodeo'), hint: tx('Rider and animal') },
     { id: 'sport-equestrian', title: tx('Equestrian'), hint: tx('Horse and rider') },
   ] },
-  { id: 'mix', title: tx('Mixed'), hint: tx('Street, landscape, wildlife, property'), choices: [
+  { id: 'mix', title: tx('Mixed'), category: tx('Everything else'), hint: tx('Street, landscape, wildlife, property'), choices: [
     { id: 'mix', title: tx('Mixed'), hint: tx('Street, landscape, wildlife, property') },
     { id: 'street', title: tx('Street'), hint: tx('City life and candid moments') },
     { id: 'landscape', title: tx('Landscape'), hint: tx('Horizon, foreground, sky') },

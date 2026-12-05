@@ -5,8 +5,9 @@ import policies from '../src/lib/presetPolicies.mjs';
 import { applyOverrides, defaultSummary, isOn } from '../src/lib/presetPolicy.mjs';
 import {
   PEOPLE_PRESETS, WIZARD_GROUPS, WIZARD_PRESETS, answersFromProfile, buildProfile, listWords, orderSelected, prefilledReads,
-  profileDefaults, readerApplies, shouldAutoOpenWizard, summaryLines,
+  profileDefaults, readerApplies, shouldAutoOpenWizard, summaryLines, wizardLanguageOptions, wizardScreenTitle, wizardStepName,
 } from '../src/lib/wizard.mjs';
+import { __setCatalogForTests, setLocale } from '../src/lib/i18n.mjs';
 
 const rust = readFileSync(new URL('../../crates/conrod-core/src/profile.rs', import.meta.url), 'utf8');
 const rustNames = [...rust.matchAll(/^\s+"([a-z-]+)" => ShootPreset::\w+,\r?$/gm)].map((m) => m[1]);
@@ -16,7 +17,15 @@ test('every shoot type the wizard offers is one the engine knows, once', () => {
   for (const id of WIZARD_PRESETS) assert.ok(rustNames.includes(id), id);
   for (const id of PEOPLE_PRESETS) assert.ok(WIZARD_PRESETS.includes(id), id);
   assert.deepEqual(WIZARD_GROUPS.map((g) => g.id), ['motorsport', 'heavy-vehicle', 'portrait', 'event', 'mix'], 'the wizard lists shoots exactly as Import does');
-  assert.deepEqual(WIZARD_GROUPS.map((g) => g.title), ['Motorsport', 'Vehicles', 'Portraits', 'Events & sport', 'Mixed'], 'the wizard lists shoots exactly as Import does');
+  assert.deepEqual(WIZARD_GROUPS.map((g) => g.title), ['Motorsport', 'Vehicles', 'Portraits', 'Events & sport', 'Mixed'], 'the wizard keeps the Import sheet group data');
+  // The visible heading is a real category, never the first chip repeated
+  // ("Motorsport / Motorsport") and never a duplicate of any chip in the group.
+  assert.deepEqual(WIZARD_GROUPS.map((g) => g.category), ['Racing', 'Vehicles', 'People', 'Sport', 'Everything else']);
+  for (const group of WIZARD_GROUPS) {
+    assert.ok(group.category.trim(), `${group.id} has a heading`);
+    assert.ok(!group.choices.some((choice) => choice.title === group.category), `${group.id}: heading is not a chip`);
+  }
+  assert.equal(new Set(WIZARD_GROUPS.map((g) => g.category)).size, WIZARD_GROUPS.length, 'no heading twice');
   // Every group header is its general preset and comes first, so the wizard offers all 40 presets.
   for (const group of WIZARD_GROUPS) {
     assert.deepEqual(
@@ -230,4 +239,25 @@ test('the last screen says what Conrod will do for each type', () => {
   assert.equal(listWords(['a', 'b', 'c']), 'a, b and c');
   assert.equal(listWords(['a']), 'a');
   assert.equal(listWords([]), '');
+});
+
+test('the wizard language row is Automatic first, then every native name', () => {
+  const options = wizardLanguageOptions();
+  assert.equal(options[0].code, 'auto');
+  assert.equal(options[0].name, 'Automatic');
+  assert.deepEqual(options.slice(1).map((o) => o.name),
+    ['English', 'Español', 'Deutsch', 'Français', '日本語', 'Português (Brasil)', '简体中文', 'Türkçe']);
+  assert.equal(new Set(options.map((o) => o.code)).size, options.length);
+});
+
+test('a language picked in step 1 changes the step text at once', () => {
+  __setCatalogForTests('de', {
+    'What do you shoot?': 'Was fotografierst du?',
+    'What you shoot': 'Was du fotografierst',
+  });
+  setLocale('de');
+  assert.equal(wizardScreenTitle(0), 'Was fotografierst du?');
+  assert.equal(wizardStepName(0), 'Was du fotografierst');
+  setLocale('en');
+  assert.equal(wizardScreenTitle(0), 'What do you shoot?', 'the next step is drawn in the new language');
 });

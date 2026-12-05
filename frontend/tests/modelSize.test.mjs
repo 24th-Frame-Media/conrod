@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   SIZE_AUTO, SIZES, autoRow, largestNeed, otherSizeToRemove, recommendForCard, recommendSize, setSize,
-  sizeChoice, sizeDownloadIds, sizeDownloadWords, sizeLabel, sizeName, sizeOption, sizeRow, sizeRowId,
-  sizeStateWord, sizeToInstall, sizesBusy, wizardSizeOptions,
+  sizeChoice, sizeDownloadBytes, sizeDownloadIds, sizeDownloadWords, sizeLabel, sizeName, sizeNeedsWords, sizeOption,
+  sizeRow, sizeRowId, sizeStateWord, sizeToInstall, sizesBusy, wizardSizeChoice, wizardSizeOptions,
 } from '../src/lib/modelSize.mjs';
 
 const GIB = 2 ** 30;
@@ -98,6 +99,29 @@ test('a download fetches the chosen size, or what fits when automatic', () => {
   assert.equal(sizeDownloadWords(sizeOption(installed, 'small')), 'On this PC');
 });
 
+test('one download size per card, and it is what that choice will really fetch', () => {
+  const spotter = model('spotter');
+  const decider = model('decider');
+  assert.equal(sizeDownloadBytes(sizeOption(spotter, 'best')), 2_653_822_304);
+  assert.equal(sizeDownloadBytes(sizeOption(spotter, 'small')), 1_926_805_056);
+  assert.equal(sizeDownloadBytes(sizeOption(decider, 'best')), 2_984_435_328);
+  assert.equal(sizeDownloadBytes(sizeOption(decider, 'small')), 1_802_853_984);
+  // The card line carries one download figure, the missing files for that choice,
+  // with the Spotter's shared projector counted once.
+  assert.equal(sizeNeedsWords(sizeOption(spotter, 'best')),
+    'About 2.7 GB download · needs about 3.5 GB of video memory');
+  assert.equal(sizeNeedsWords(sizeOption(spotter, 'small')),
+    'About 1.9 GB download · needs about 2.8 GB of video memory');
+  assert.equal(sizeNeedsWords(sizeOption(decider, 'best')),
+    'About 3.0 GB download · needs about 4.3 GB of video memory');
+  assert.equal(sizeNeedsWords(sizeOption(decider, 'small')),
+    'About 1.8 GB download · needs about 3.3 GB of video memory');
+  const shared = { ...sizeOption(spotter, 'small'), missingBytes: 1_107_410_272 };
+  assert.match(sizeNeedsWords(shared), /^About 1\.1 GB download · /, 'the projector is not fetched twice');
+  assert.equal(sizeDownloadBytes(sizeOption(model('spotter', { installed: ['best'] }), 'best')), 0, 'already on this PC');
+  assert.equal(sizeNeedsWords(null), '');
+});
+
 test('each size row says its state and offers one Download or Use button', () => {
   const both = model('spotter', { installed: ['best', 'small'], active: 'best' });
   const inUse = sizeRow(both, sizeOption(both, 'best'), { choice: 'auto' });
@@ -170,28 +194,51 @@ test('Automatic says what it picks on this card', () => {
   assert.equal(autoRow(fresh, { choice: 'auto' }).selected, true);
 });
 
-test('the wizard marks the size for this card and holds back Best when it does not fit', () => {
+test('the wizard preselects the size for this card and marks that same radio', () => {
   const both = [model('spotter'), model('decider')];
   const roomy = wizardSizeOptions(both, 8 * GIB, 'auto');
-  assert.deepEqual(roomy.map((o) => o.size), ['auto', 'best', 'small']);
-  assert.equal(roomy[0].selected, true);
-  assert.equal(roomy[1].recommended, true);
-  assert.equal(roomy[1].detail, 'Recommended for your card');
-  assert.equal(roomy[1].label, 'Best quality (needs about 4.3 GB of video memory)');
+  assert.deepEqual(roomy.map((o) => o.size), ['best', 'small'], 'Automatic is resolved, not a third radio');
+  const best = roomy.find((o) => o.size === 'best');
+  assert.equal(best.selected, true);
+  assert.equal(best.recommended, true);
+  assert.equal(best.detail, 'Recommended for your card', 'the recommendation is on the selected radio');
+  assert.equal(best.label, 'Best quality (needs about 4.3 GB of video memory)');
   assert.ok(roomy.every((o) => o.ready));
+  assert.equal(wizardSizeChoice('auto', both, 8 * GIB), 'best');
 
-  const small = wizardSizeOptions(both, 3.6 * GIB, 'small');
-  const best = small.find((o) => o.size === 'best');
-  assert.equal(best.ready, false, 'only Smaller is offered as ready');
-  assert.equal(best.detail, 'Needs more video memory than this card has free.');
+  const small = wizardSizeOptions(both, 3.6 * GIB, 'auto');
+  const smallBest = small.find((o) => o.size === 'best');
+  assert.equal(smallBest.ready, false, 'only Smaller is offered as ready');
+  assert.equal(smallBest.detail, 'Needs more video memory than this card has free.');
   const smaller = small.find((o) => o.size === 'small');
   assert.equal(smaller.ready, true);
   assert.equal(smaller.recommended, true);
-  assert.equal(smaller.selected, true);
+  assert.equal(smaller.selected, true, 'too small for Best: Smaller is preselected');
   assert.equal(smaller.label, 'Smaller and faster (needs about 3.3 GB of video memory)');
+  assert.equal(wizardSizeChoice('auto', both, 3.6 * GIB), 'small');
+  assert.equal(wizardSizeChoice('best', both, 3.6 * GIB), 'small', 'a saved Best that cannot run gives way to Smaller');
 
-  // No card to ask: everything is offered, Best recommended.
+  // A saved Smaller on a roomy card is kept, and no recommendation sits on the
+  // other radio: the marked radio is always the selected one.
+  const saved = wizardSizeOptions(both, 8 * GIB, 'small');
+  assert.equal(saved.find((o) => o.selected).size, 'small');
+  assert.ok(saved.every((o) => !o.recommended), 'no recommendation on an unselected radio');
+
+  // No card to ask: everything is offered, Best preselected and recommended.
   const unknown = wizardSizeOptions(both, null);
   assert.ok(unknown.every((o) => o.ready));
   assert.equal(unknown.find((o) => o.recommended).size, 'best');
+  assert.equal(unknown.find((o) => o.selected).size, 'best');
+});
+
+test('the setup wizard draws one download size, one hint per model, and no second skip', () => {
+  const wizard = readFileSync(new URL('../src/components/SetupWizard.tsx', import.meta.url), 'utf8');
+  assert.match(wizard, /needsLine\('conrod-spotter-2b'/, 'the reader card uses the shared line');
+  assert.match(wizard, /needsLine\('conrod-decider-local'/, 'the judge card uses the shared line');
+  assert.doesNotMatch(wizard, /Download the built-in reader \(\{size\}\)/, 'no second, contradicting size in the heading');
+  assert.doesNotMatch(wizard, /Download the moment judge \(\{size\}\)/);
+  assert.doesNotMatch(wizard, /One download that picks up where it left off\. It carries on after setup\./, 'no identical hint for both models');
+  assert.match(wizard, /Reads the subject: make, model, plate, race number, colour and caption\. One download/);
+  assert.match(wizard, /Judges which frames are the moment, and the shoot type\. One download/);
+  assert.doesNotMatch(wizard, /className="ghost" onClick=\{skip\}/, 'the bottom-left duplicate Skip setup is gone');
 });

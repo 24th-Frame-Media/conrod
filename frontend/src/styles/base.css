@@ -597,7 +597,7 @@ dialog[open] { animation: dialog-in .18s var(--ease); }
 .splash-steps li b { flex: none; width: 12px; text-align: center; font-size: var(--fs-xs); font-weight: 500; }
 .splash-steps li.warn { color: var(--warn); }
 .splash-step-label { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.splash-step-detail { flex: 1 1 0; min-width: 0; margin-left: var(--space-1); text-align: right; color: var(--text-mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.splash-step-detail { flex: 1 1 auto; min-width: 0; margin-left: var(--space-1); text-align: right; color: var(--text-mute); white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 .splash-steps li.warn .splash-step-detail { color: inherit; }
 @keyframes splash-tick { from { opacity: 0; transform: translateY(3px); } }
 @keyframes sweep { 0% { margin-left: -35%; } 100% { margin-left: 100%; } }
