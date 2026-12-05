@@ -1,7 +1,43 @@
 [
   {
+    "version": "1.0.3",
+    "date": "2026-12-06",
+    "highlights": "A full real-shoot pass: bulk marking, entry-list teams, a stop that resumes where it stopped, and every screen in seven languages.",
+    "sections": [
+      {
+        "title": "New",
+        "items": [
+          "Review has multi-select: drag a row or shift-click, then mark keepers, rejects, stars and labels across several photos at once.",
+          "Compare one, two or four photos with a shared zoom and keeper marks. A short burst says why a pane is empty instead of showing the same frame twice.",
+          "Linux builds are available as a Flatpak, signed and updated from Conrod's own repository.",
+          "The AI card offers Automatic, Best quality and Smaller and faster, says how much video memory each needs, and checks for new model builds once a day."
+        ]
+      },
+      {
+        "title": "Improved",
+        "items": [
+          "The review counts are exact: keepers, undecided, rejected, star buckets and entry-list matches agree with the photos you can see.",
+          "Every identified car is checked against the imported entry list, and its team, drivers and race number appear on the detection card.",
+          "Identify can be stopped and resumed: it continues at the stage it stopped, reads only what is still unread, and says what it will do next.",
+          "All seven languages are complete, including the rerun menu, entry-list badges, plurals and moment words. Switching language changes the whole screen in one step.",
+          "The loupe has a visible Grid button, previews load with an honest spinner, and the filmstrip is sized from its own height."
+        ]
+      },
+      {
+        "title": "Fixed",
+        "items": [
+          "The scan progress bar and the time left now come from the same numbers, so they stop disagreeing.",
+          "Older albums whose entry list was saved empty now use the global entry list, so their cars are matched again.",
+          "Resume identify on the Library now opens the reading screen and starts, instead of a dead end.",
+          "A run that judged moments but read no new cars counts frames, not an empty vehicle total.",
+          "The detection tab is named Subjects, so a frame with only people no longer says Cars."
+        ]
+      }
+    ]
+  },
+  {
     "version": "1.0.2",
-    "date": "2026-12-04",
+    "date": "2026-12-05",
     "highlights": "Much faster scans from slow hard drives with live progress, one Conrod Decider model, and a steady sidebar.",
     "sections": [
       {
