@@ -94,6 +94,10 @@ export const engine = {
   /** The model installer. No ids = everything missing (Setup card); named ids
    *  install exactly those assets (a built-in row's Download button). */
   installModels: (ids?: string[]) => call('install_models', ids && ids.length ? { ids } : {}),
+  /** Look for newer builds of Conrod's own models now (answers at once; poll models_status). */
+  checkModelUpdates: () => call<{ checking: boolean }>('check_model_updates'),
+  /** Download, verify and switch to one offered model update. */
+  installModelUpdate: (id: string) => call<{ operation: string; id: string; progressId: string }>('install_model_update', { id }),
   /** Remove one installed reader pack's files from this PC. */
   removePack: (pack: string) => call<{ pack: string; removed: string[] }>('remove_pack', { pack }),
   saveSettings: (settings: Settings) => call<Settings>('save_settings', settings),

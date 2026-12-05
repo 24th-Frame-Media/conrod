@@ -302,6 +302,8 @@ button.crumb:hover { color: var(--text); background: var(--fill-2); }
 .side-dot.done { background: var(--good); }
 .side-dot.paused, .side-dot.queued, .side-dot.stopped { background: var(--warn); }
 .side-dot.failed, .side-dot.error { background: var(--bad); }
+/* A model update waits: a quiet blue point beside Settings, never amber. */
+.side-dot.update { width: 6px; height: 6px; margin-left: auto; background: var(--keeper); }
 @keyframes pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .45; transform: scale(.8); } }
 
 .popover {
