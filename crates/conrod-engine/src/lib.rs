@@ -1753,10 +1753,11 @@ pub(crate) fn scan_files_with_setup(
         // until they are dropped (declared first, so released last).
         let _gpu = gpu::stage();
         let detectors: Vec<Mutex<Detector>> = {
-            let sessions = conrod_core::settings::clamp_workers(
+            // One session on Linux: the WebGPU provider runs all ORT sessions on
+            // one Dawn context, and two crashed the driver mid-scan.
+            let sessions = conrod_vision::detect::detect_workers_for(
                 settings.detect_workers,
                 conrod_core::settings::worker_caps().detect,
-                1,
             ) as usize;
             let mut loaded = Vec::with_capacity(sessions);
             for _ in 0..sessions {

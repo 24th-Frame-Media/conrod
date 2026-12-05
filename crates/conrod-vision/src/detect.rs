@@ -158,6 +158,39 @@ pub(crate) const GPU_EP_NAME: &str = "WebGPU";
 #[cfg(not(any(windows, target_os = "linux")))]
 pub(crate) const GPU_EP_NAME: &str = "GPU";
 
+/// The GPU execution provider this build ships, as the worker ceiling sees it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GpuProvider {
+    DirectMl,
+    WebGpu,
+    None,
+}
+
+#[cfg(windows)]
+pub const GPU_PROVIDER: GpuProvider = GpuProvider::DirectMl;
+#[cfg(target_os = "linux")]
+pub const GPU_PROVIDER: GpuProvider = GpuProvider::WebGpu;
+#[cfg(not(any(windows, target_os = "linux")))]
+pub const GPU_PROVIDER: GpuProvider = GpuProvider::None;
+
+/// How many detector sessions to open for a requested count.
+///
+/// On Linux every session runs on the one Dawn context over Vulkan, and two
+/// ORT sessions on it have corrupted the driver's heap mid-scan, so the ceiling
+/// is one however many the settings ask for. Windows DirectML stays within the
+/// existing cap (two); other platforms have no GPU provider and run one.
+pub fn detect_workers_for(requested: i64, cap: i64) -> i64 {
+    detect_workers_with(requested, cap, GPU_PROVIDER)
+}
+
+/// The pure mapping behind [`detect_workers_for`], so the tests run anywhere.
+fn detect_workers_with(requested: i64, cap: i64, provider: GpuProvider) -> i64 {
+    match provider {
+        GpuProvider::DirectMl => conrod_core::settings::clamp_workers(requested, cap, 1),
+        GpuProvider::WebGpu | GpuProvider::None => 1,
+    }
+}
+
 /// The GPU execution provider: DirectML on Windows (any DirectX 12 GPU, nothing
 /// to install), WebGPU on Linux (Dawn over Vulkan, so any Vulkan GPU, no ROCm or
 /// CUDA; needs `libwebgpu_dawn.so` beside the binary). Other platforms ship no
@@ -203,10 +236,17 @@ pub(crate) fn open_session(
     match device {
         Device::Cpu => Ok((open(false)?, "CPU")),
         Device::DirectMl => Ok((open(true)?, GPU_EP_NAME)),
-        Device::Auto => match open(true) {
-            Ok(session) => Ok((session, GPU_EP_NAME)),
-            Err(_) => Ok((open(false)?, "CPU")),
-        },
+        Device::Auto => {
+            // A provider that panics while creating (rather than returning an
+            // error) still falls back to the CPU for this session. A segfault
+            // in the driver cannot be caught; the worker ceiling is the real
+            // guard against that.
+            let gpu = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| open(true)));
+            match gpu {
+                Ok(Ok(session)) => Ok((session, GPU_EP_NAME)),
+                Ok(Err(_)) | Err(_) => Ok((open(false)?, "CPU")),
+            }
+        }
     }
 }
 
@@ -640,8 +680,9 @@ pub fn expand_box(b: [f64; 4], width: usize, height: usize, options: &DetectOpti
 #[cfg(test)]
 mod tests {
     use super::{
-        any_box_saturated, box_saturated, class_name, decode, merge_fallback_boxes,
-        refine_with_fallback, DetectOptions, Letterboxed, ANIMALS,
+        any_box_saturated, box_saturated, class_name, decode, detect_workers_with,
+        merge_fallback_boxes, refine_with_fallback, DetectOptions, GpuProvider, Letterboxed,
+        ANIMALS,
     };
     use crate::imageops::Rgb;
 
@@ -650,6 +691,32 @@ mod tests {
     /// A 6960x4640 frame's boxes: 480 net px is 3480 frame px.
     const W: usize = 6960;
     const H: usize = 4640;
+
+    #[test]
+    fn webgpu_caps_detector_sessions_at_one() {
+        // The shipped default, a user asking for more, and a nonsense value
+        // all run one session on the shared Dawn context.
+        for requested in [1, 2, 4, 40, 0, -2] {
+            assert_eq!(
+                detect_workers_with(requested, 2, GpuProvider::WebGpu),
+                1,
+                "requested {requested}"
+            );
+        }
+    }
+
+    #[test]
+    fn directml_keeps_the_existing_clamp() {
+        assert_eq!(detect_workers_with(2, 2, GpuProvider::DirectMl), 2);
+        assert_eq!(detect_workers_with(4, 2, GpuProvider::DirectMl), 2);
+        assert_eq!(detect_workers_with(1, 2, GpuProvider::DirectMl), 1);
+        assert_eq!(detect_workers_with(0, 2, GpuProvider::DirectMl), 1);
+    }
+
+    #[test]
+    fn no_gpu_provider_runs_one_detector() {
+        assert_eq!(detect_workers_with(4, 2, GpuProvider::None), 1);
+    }
 
     #[test]
     fn a_big_cut_box_is_stretched_to_the_640_one() {

@@ -323,7 +323,9 @@ pub struct WorkerCaps {
     /// Thumbnail backfill: disk- and JPEG-encoder bound, not cores.
     pub preview: i64,
     /// YOLO sessions: each one's weights live in VRAM on a GPU build, so this
-    /// stays at two; a third session only fights the first two for the GPU.
+    /// stays at two where the provider takes two concurrent sessions
+    /// (Windows DirectML); Linux's WebGPU shares one Dawn context and runs one
+    /// (see `conrod_vision::detect::detect_workers_for`).
     pub detect: i64,
     /// Identify workers: each one holds an Ollama conversation, so this is
     /// Ollama's own `OLLAMA_NUM_PARALLEL` (4 by default). More workers only

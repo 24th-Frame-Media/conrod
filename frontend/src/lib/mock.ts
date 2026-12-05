@@ -821,7 +821,7 @@ export async function mockCall<T>(action: string, args: unknown): Promise<T> {
     case 'worker_limits': {
       const pool = (key: string, current: number, max: number, def: number) => ({ current: Math.min(max, Math.max(1, Math.round(Number(db.settings[key]) || current))), min: 1, max, default: def, live: false });
       return out({
-        cores: 12, preview: pool('preview_workers', 4, 8, 4), cull: pool('workers', 6, 10, 6), detect: pool('detect_workers', 2, 4, 1), identify: pool('analysis_workers', 3, 4, 3),
+        cores: 12, preview: pool('preview_workers', 4, 8, 4), cull: pool('workers', 6, 10, 6), detect: pool('detect_workers', 1, 2, 1), identify: pool('analysis_workers', 3, 4, 3),
         note: 'Worker counts apply to the next scan; a running pool cannot be resized.',
       } satisfies WorkerLimits);
     }

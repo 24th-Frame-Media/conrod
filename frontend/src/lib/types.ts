@@ -766,7 +766,7 @@ export type Identified = { rows: IdentifiedRow[]; total: number; unreviewed: num
 export type RegroupCounts = { bursts: number; moments: number; keepers: number };
 
 /** One pool's worker count and its cap; `live: false` means "applies next scan". */
-export type WorkerLimit = { current: number; min: number; max: number; default: number; live: boolean };
+export type WorkerLimit = { current: number; min: number; max: number; default: number; live: boolean; hint?: string };
 
 /** The `worker_limits` command: per-stage worker counts and their caps. */
 export type WorkerLimits = {

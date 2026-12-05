@@ -53,16 +53,20 @@ impl Embedder {
                 session: open(true)?,
                 device: crate::detect::GPU_EP_NAME,
             }),
-            Device::Auto => match open(true) {
-                Ok(session) => Ok(Embedder {
-                    session,
-                    device: crate::detect::GPU_EP_NAME,
-                }),
-                Err(_) => Ok(Embedder {
-                    session: open(false)?,
-                    device: "CPU",
-                }),
-            },
+            Device::Auto => {
+                // A provider that panics while creating still uses the CPU here.
+                let gpu = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| open(true)));
+                match gpu {
+                    Ok(Ok(session)) => Ok(Embedder {
+                        session,
+                        device: crate::detect::GPU_EP_NAME,
+                    }),
+                    Ok(Err(_)) | Err(_) => Ok(Embedder {
+                        session: open(false)?,
+                        device: "CPU",
+                    }),
+                }
+            }
         }
     }
 

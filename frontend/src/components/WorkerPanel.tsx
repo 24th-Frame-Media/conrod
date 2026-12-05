@@ -116,7 +116,7 @@ export function WorkerPanel({
           const l = limits[poolId];
           return (
             <li key={p.id}>
-              <span className="wp-name"><b>{t(p.label)}</b><small className="muted">{t(p.hint)}</small></span>
+              <span className="wp-name"><b>{t(p.label)}</b><small className="muted">{t(l.hint ?? p.hint)}</small></span>
               <span className="wp-step">
                 <button className="ghost small" aria-label={t('Fewer {pool} workers', { pool: t(p.label).toLowerCase() })} disabled={l.current <= l.min} onClick={() => set(p.key, poolId, l.current - 1)}>−</button>
                 <span className="mono wp-n" aria-live="polite" title={t('{min}–{max}, default {default}', { min: l.min, max: l.max, default: l.default })}>{l.current}</span>

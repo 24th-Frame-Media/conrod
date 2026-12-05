@@ -13,6 +13,7 @@
 | An album says **queued** | Another album is scanning; this one is waiting its turn | Wait, or press **Unqueue** to take it out of the line. |
 | A scan is slow on the first pass | The detector, faces, and quality models load on first use | Later scans of the same album are faster. |
 | **No graphics card was found** | Detection runs on the processor | Fine, just slower. Cloud vision still works. |
+| Settings shows only **1** detector on Linux | The graphics driver shares one context between every detector session | Raising it can crash the driver, so Conrod caps it at one. |
 
 ## Vision and identification
 

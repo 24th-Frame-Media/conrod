@@ -1405,14 +1405,22 @@ impl Desktop {
         let settings = lock(&self.settings);
         let caps = conrod_core::settings::worker_caps();
         let pool = |current: i64, max: i64, default: i64| json!({"current": current, "min": 1, "max": max, "default": default, "live": false});
+        // Linux runs the WebGPU provider on one shared graphics context, so the
+        // cap shown is one and the hint says why; the stored setting may say 2.
+        let detect_cap = conrod_vision::detect::detect_workers_for(i64::MAX, caps.detect);
+        let mut detect = pool(
+            conrod_vision::detect::detect_workers_for(settings.detect_workers, caps.detect),
+            detect_cap,
+            1,
+        );
+        if conrod_vision::detect::GPU_PROVIDER == conrod_vision::detect::GpuProvider::WebGpu {
+            detect["hint"] =
+                json!("One at a time: detector sessions share one graphics context on this system.");
+        }
         json!({
             "cores": caps.cores,
             "cull": pool(settings.cull_workers(), caps.cull, (caps.cores - 2).max(2).min(caps.cull)),
-            "detect": pool(
-                conrod_core::settings::clamp_workers(settings.detect_workers, caps.detect, 1),
-                caps.detect,
-                1,
-            ),
+            "detect": detect,
             "preview": pool(
                 conrod_core::settings::clamp_workers(settings.preview_workers, caps.preview, 4),
                 caps.preview,
