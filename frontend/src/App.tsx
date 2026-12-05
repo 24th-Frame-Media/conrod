@@ -12,7 +12,7 @@ import { call, engine, inTauri, mocked } from './lib/api';
 import { filename } from './lib/review';
 import { queueLabel } from './lib/format';
 import { healthStatus } from './lib/health.mjs';
-import { openJobPage } from './lib/navigation.mjs';
+import { openJobPage, reviewAfterScan } from './lib/navigation.mjs';
 import { classifyScanError, type ScanFailure } from './lib/scanError.mjs';
 import { buildRunSnapshot } from './lib/runSnapshot.mjs';
 import { subjectWords } from './lib/subjects.mjs';
@@ -104,6 +104,50 @@ export function App() {
   useEffect(() => { document.title = windowTitle('Conrod', eng.dev); }, [eng.dev]);
   const scanning = status.activeJob !== null;
   const scanLive = useScanProgress(status.activeJob);
+  /** The live state and stored status per album seen on the previous event, so only a real finish acts. */
+  const lastScanState = useRef<Record<number, string>>({});
+  const lastJobStatus = useRef<Record<number, string>>({});
+  const reviewOffered = useRef(new Set<string>());
+  // The Import screen promises "Review opens when the scan finishes": keep that promise once, here.
+  // Still on that album's Scan screen -> open Review. Already in its Review -> nothing. Elsewhere -> a toast action.
+  const offerReview = (id: number, state: string) => {
+    if (state !== 'done' && state !== 'done_errors') return;
+    const key = `${id}:finished`;
+    if (reviewOffered.current.has(key)) return;
+    const action = reviewAfterScan({ state, page, jobId, finishedJobId: id });
+    if (!action) return;
+    reviewOffered.current.add(key);
+    if (action === 'open') {
+      setJobId(id);
+      setPage('Review');
+      return;
+    }
+    const album = eng.jobs.find((j) => j.id === id)?.label ?? t('This album');
+    toast(t('{album} is ready to review.', { album }), {
+      tone: 'ok',
+      action: { label: t('Open review'), onClick: () => { setJobId(id); setPage('Review'); } },
+    });
+  };
+  // A terminal live event is the fastest signal; the stored album status is the fallback if no final event arrives.
+  useEffect(() => {
+    for (const [key, live] of Object.entries(scanLive)) {
+      const id = Number(key);
+      const state = live.progress?.state;
+      const previous = lastScanState.current[id];
+      lastScanState.current[id] = state ?? '';
+      if (previous === 'running') offerReview(id, state ?? '');
+    }
+  }, [scanLive, page, jobId]); // eslint-disable-line react-hooks/exhaustive-deps -- offerReview reads the current page/job
+  useEffect(() => {
+    for (const job of eng.jobs) {
+      const previous = lastJobStatus.current[job.id];
+      lastJobStatus.current[job.id] = job.status;
+      if (job.status === 'scanning' && previous !== 'scanning') reviewOffered.current.delete(`${job.id}:finished`);
+      if (previous && previous !== job.status && ['scanning', 'queued', 'stopped', 'incomplete', 'error'].includes(previous)) {
+        offerReview(job.id, job.status);
+      }
+    }
+  }, [eng.jobs, page, jobId]); // eslint-disable-line react-hooks/exhaustive-deps -- offerReview reads the current page/job
   /** The selected album's scan, read on entry, so the Scan screen is whole on re-entry, restart or a queued album. */
   const scanStatus = useScanStatus(jobId, status.activeJob);
   const identifyLive = useIdentifyProgress();
@@ -427,7 +471,8 @@ export function App() {
       <div className={`shell${layout.sideHidden ? ' side-off' : ''}${page === 'Review' ? ' has-insp' : ''}${layout.overlay ? ' insp-overlay' : ''}${layout.inspHidden ? ' insp-off' : ''}`} data-mode={layout.mode}>
       <Sidebar page={view} jobs={eng.jobs} jobId={jobId} activeJob={status.activeJob} queue={status.queue ?? []} onLibrary={() => setPage('Library')} onOpenJob={openJob} topRef={setSideTopEl} slotRef={setSideEl}
         activity={<ActivityBlock status={status} jobs={eng.jobs} models={eng.models} health={health} actions={actions} defaultOpen={dev?.popover ?? false}
-          scanRows={runSnapshot.jobs} activeJobId={runSnapshot.activeJob ?? status.activeJob} onOpenJob={openJob} scanPaused={runSnapshot.paused} parkedStages={runSnapshot.parkedStages} />}
+          scanRows={runSnapshot.jobs} activeJobId={runSnapshot.activeJob ?? status.activeJob} onOpenJob={openJob} scanPaused={runSnapshot.paused} parkedStages={runSnapshot.parkedStages}
+          scan={status.activeJob != null ? scanLive[status.activeJob] : undefined} />}
         onImport={() => setShowImport(true)} onSettings={() => setPage('Settings')} onHelp={() => setHelp(true)} updateWaiting={settingsDot(status)} />
       {!layout.sideHidden && <PanelResizer edge="right" size={layout.sideW} onSize={layout.setSideW} onReset={layout.resetSideW} label={t("Resize the sidebar")} />}
       <button type="button" className={`edge-btn side${layout.sideHidden ? ' off' : ''}`} onClick={() => layout.toggle('side')}

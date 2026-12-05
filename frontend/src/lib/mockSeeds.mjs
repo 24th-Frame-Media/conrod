@@ -96,7 +96,7 @@ function scanProgress(jobId, over = {}) {
 }
 
 function live(jobId, progress, at = 200) {
-  return { progress, stable: false, history: [], at };
+  return { progress, stable: false, history: [], startedAt: at - 20000, at };
 }
 
 const common = { now: NOW, stallMs: STALL };

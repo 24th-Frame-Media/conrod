@@ -98,6 +98,7 @@
 .ing-hero-bar-row { display: flex; align-items: center; gap: 14px; }
 .bar.ing-hero-bar { flex: 1; height: 10px; margin: 0; border-radius: 999px; }
 .bar.ing-hero-bar .fill { background: var(--scan); }
+.ing-hero-overall { flex: none; font-size: 11px; letter-spacing: .04em; color: var(--text-mute); }
 .ing-hero-pct { flex: none; min-width: 44px; text-align: right; font-size: 13px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
 
 /* "Found so far": the counts the run has, one quiet line under the bar. */

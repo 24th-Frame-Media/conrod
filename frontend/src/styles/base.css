@@ -554,6 +554,9 @@ body:has(.settings-savebar) { --toast-bottom: 80px; }
 .toast { pointer-events: auto; max-width: min(640px, 90vw); background: var(--surface-3); border: 1px solid var(--line); padding: var(--space-3) var(--space-4); border-radius: var(--radius); box-shadow: var(--shadow); white-space: pre-line; text-align: left; animation: toast-in .2s var(--ease); }
 .toast.ok::before { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 var(--space-2) 1px 0; border-radius: 50%; background: var(--good); }
 .toast.error { background: var(--toast-error-bg); border-color: rgba(229, 87, 92, .4); color: var(--toast-error-text); }
+.toast { display: flex; align-items: center; gap: var(--space-3); }
+.toast-action { flex: none; font: inherit; font-weight: 500; padding: 0; border: 0; background: transparent; color: var(--primary); cursor: pointer; }
+.toast-action:hover { text-decoration: underline; text-underline-offset: 3px; }
 @keyframes toast-in { from { opacity: 0; transform: translateY(8px); } }
 
 /* dialogs */

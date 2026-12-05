@@ -134,7 +134,7 @@ export function ScanScreen({ job, live, scanStatus, status, paused, queue, onUnq
 
   // Running, or still asking: the live page. A snapshot read on entry draws the same screen as an event would.
   const snapshot = view.progress;
-  const scanLive = view.source === 'live' && live ? live : snapshot ? { progress: snapshot, stable: false, history: [], at: scanStatus?.at ?? 0 } : undefined;
+  const scanLive = view.source === 'live' && live ? live : snapshot ? { progress: snapshot, stable: false, history: [], startedAt: scanStatus?.at ?? 0, at: scanStatus?.at ?? 0 } : undefined;
   return <IngestScreen {...rest} mode="ingest" scan={scanLive} job={job} status={status} paused={paused} running={view.state === 'running'}
     queue={queue} onUnqueue={onUnqueue} onReview={onReview} onLibrary={onLibrary} onRetryScan={onRetryScan} scanError={scanError ?? undefined} runSnapshot={runSnapshot} />;
 }

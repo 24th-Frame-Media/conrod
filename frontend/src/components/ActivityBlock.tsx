@@ -3,6 +3,9 @@ import { etaText, pct, plural } from '../lib/format';
 import { modelGroups, modelWord, workLabel, type HealthStatus } from '../lib/health.mjs';
 import { placeAnchoredMenu } from '../lib/anchoredMenu.mjs';
 import type { DropdownJob, Job, ModelInfo, Status, Task } from '../lib/types';
+import type { ScanLive } from '../state/useScanProgress';
+import { estimateEta, etaLabel, overallCount } from '../lib/scan.mjs';
+import { leftWords, stepName } from '../lib/progressWords.mjs';
 import { stageName } from '../lib/stageState.mjs';
 import { Icon } from './basics';
 import { t, tx } from '../lib/i18n.mjs';
@@ -44,7 +47,7 @@ const cleanOpLabel = (key: string) => key.replace(/:\d+$/, '');
 /** The sidebar activity block: one running import or naming job in plain words, with the full popover behind its ⋯
  *  (Activity: running ops, live scans, history; Setup: model readiness). */
 export function ActivityBlock({
-  status, jobs, models, health, actions, defaultOpen, scanRows, activeJobId, onOpenJob, scanPaused, parkedStages = [],
+  status, jobs, models, health, actions, defaultOpen, scanRows, activeJobId, onOpenJob, scanPaused, parkedStages = [], scan,
 }: {
   status: Status; jobs: Job[]; models: ModelInfo[]; health: HealthStatus; actions: StatusActions; defaultOpen: boolean;
   scanRows?: DropdownJob[]; activeJobId?: number | null; onOpenJob?: (id: number) => void;
@@ -52,6 +55,8 @@ export function ActivityBlock({
   scanPaused?: boolean;
   /** Stages parked by a stage pause, resumed with the stage control. */
   parkedStages?: string[];
+  /** The active scan's live snapshot: the same stage word and counter the Scan screen shows. */
+  scan?: ScanLive;
 }) {
   const [open, setOpen] = useState(defaultOpen);
   const [tab, setTab] = useState<'activity' | 'models'>('activity');
@@ -151,9 +156,24 @@ export function ActivityBlock({
   })();
   const running = activeTasks.length > 0 || status.activeJob != null || identifyingId != null;
   const openId = activeJobId ?? status.activeJob ?? identifyingId;
-  const runMeta = summaryTask
-    ? [summaryTask.total > 0 ? t('{done} of {total}', { done: summaryTask.done.toLocaleString(), total: summaryTask.total.toLocaleString() }) : '', summaryTask.eta != null ? etaText(summaryTask.eta) : ''].filter(Boolean).join(' · ')
-    : '';
+  // One source of truth with the Scan screen: its stage word and its overall counter, never the
+  // engine task's operation label or its keeper count.
+  const scanHead = scan?.progress ? (() => {
+    const count = overallCount(scan.progress);
+    const eta = estimateEta(scan.history, {
+      now: Date.now(), startedAt: scan.startedAt, done: count.done, total: count.total, stage: scan.progress.stage,
+    });
+    return {
+      step: stepName(scan.progress.stage) || (summaryTask ? stepWord(summaryTask.label) : ''),
+      done: count.done, total: count.total, eta,
+    };
+  })() : null;
+  const runMeta = scanHead
+    ? [scanHead.total > 0 ? t('{done} of {total}', { done: scanHead.done.toLocaleString(), total: scanHead.total.toLocaleString() }) : '',
+      leftWords(etaLabel(scanHead.eta, scanHead.eta != null))].filter(Boolean).join(' · ')
+    : summaryTask
+      ? [summaryTask.total > 0 ? t('{done} of {total}', { done: summaryTask.done.toLocaleString(), total: summaryTask.total.toLocaleString() }) : '', summaryTask.eta != null ? etaText(summaryTask.eta) : ''].filter(Boolean).join(' · ')
+      : '';
   const busyNow = activeTasks.length > 0 || status.activeJob != null || status.operations.length > 0;
 
   return (
@@ -168,7 +188,7 @@ export function ActivityBlock({
           <span className="light" aria-hidden="true" />
           <span className="act-text">
             <b className="act-title">{running ? (jobs.find((j) => j.id === (status.activeJob ?? identifyingId))?.label ?? engineText(health.label)) : engineText(health.label)}</b>
-            {running && <span className="act-step">{summaryTask ? stepWord(summaryTask.label) : t('Working')}</span>}
+            {running && <span className="act-step">{scanHead?.step || (summaryTask ? stepWord(summaryTask.label) : t('Working'))}</span>}
             {!running && waiting.length > 0 && <span className="act-step">{t('{count} waiting', { count: plural(waiting.length, 'album') })}</span>}
             {running && runMeta && <span className="act-step num">{runMeta}</span>}
           </span>
@@ -177,7 +197,9 @@ export function ActivityBlock({
           <Icon name="dots" size={16} />
         </button>
       </div>
-      {running && summaryTask && summaryTask.total > 0 && (
+      {running && scanHead && scanHead.total > 0 ? (
+        <span className="act-bar" aria-hidden="true"><i className={scanPaused ? 'paused' : ''} style={{ width: `${pct(scanHead.done, scanHead.total)}%` }} /></span>
+      ) : running && summaryTask && summaryTask.total > 0 && (
         <span className="act-bar" aria-hidden="true"><i className={summaryTask.state === 'paused' ? 'paused' : ''} style={{ width: `${pct(summaryTask.done, summaryTask.total)}%` }} /></span>
       )}
       {open && (

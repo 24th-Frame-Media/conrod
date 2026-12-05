@@ -2483,6 +2483,10 @@
 .id-card:hover { border-color: var(--line-hover); background: var(--surface-2); }
 .id-card.sel { border-color: var(--scan); box-shadow: 0 0 0 1px rgba(109, 201, 164, .25); }
 .id-card img, .id-card-noimg { display: block; width: 100%; aspect-ratio: 3 / 2; object-fit: cover; border-radius: var(--radius-sm); background: #08080a; }
+.id-card-thumb { position: relative; display: block; width: 100%; }
+.id-card-thumb img.pending { opacity: 0; }
+.id-card-thumb > .id-card-noimg { position: absolute; inset: 0; height: 100%; }
+.id-card-making { display: grid; place-content: center; justify-items: center; gap: 4px; width: 100%; height: 100%; min-height: 56px; padding: 4px; box-sizing: border-box; text-align: center; font-size: 10px; line-height: 1.2; color: var(--text-mute); background: #08080a; }
 .id-card-num { font-variant-numeric: tabular-nums; font-size: var(--fs-sm); font-weight: 600; }
 .id-card-make { font-size: var(--fs-xs); color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .id-card-conf { font-size: var(--fs-xs); color: var(--text-mute); }
