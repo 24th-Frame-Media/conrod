@@ -6,6 +6,7 @@ import { check } from '@tauri-apps/plugin-updater';
 import { relaunch } from '@tauri-apps/plugin-process';
 import { engine, inTauri } from '../lib/api';
 import { plural } from '../lib/format';
+
 import {
   FIELDS, NAV, SECTIONS, albumOverrideCounts, dirtyKeys, dirtyNav, navOfSection, resolveNav, searchFields,
   type SettingsNavId,
@@ -30,6 +31,7 @@ import type {
   Toaster,
 } from '../lib/types';
 import type { Runner } from '../state/hooks';
+import { t, tn } from '../lib/i18n';
 
 type UpdateInfo = { version: string; notes: string | null; date: string | null };
 type UpdateCardProps = {
@@ -47,29 +49,29 @@ type UpdateCardProps = {
 
 function UpdateSection({ info, upToDate, error, checking, installing, progress, version, onCheck, onInstall, onOpenWhatsNew }: UpdateCardProps) {
   const badge = checking
-    ? <span className="pill-badge checking">Checking…</span>
+    ? <span className="pill-badge checking">{t("Checking…")}</span>
     : info
-      ? <span className="pill-badge update-ready">Update available</span>
+      ? <span className="pill-badge update-ready">{t("Update available")}</span>
       : upToDate
-        ? <span className="pill-badge up-to-date">Up to date</span>
+        ? <span className="pill-badge up-to-date">{t("Up to date")}</span>
         : error
-          ? <span className="pill-badge error">Could not check</span>
+          ? <span className="pill-badge error">{t("Could not check")}</span>
           : null;
 
   return (
     <section className="settings-section" aria-labelledby="settings-updates">
       <header className="settings-section-head">
-        <h3 id="settings-updates">App updates</h3>
-        <p className="section-hint selectable">Signed updates install in place. Your library is untouched.</p>
+        <h3 id="settings-updates">{t("App updates")}</h3>
+        <p className="section-hint selectable">{t("Signed updates install in place. Your library is untouched.")}</p>
       </header>
       <SettingsRow
         label={version ? `Conrod v${version}` : 'Conrod'}
-        hint="Checks the GitHub release for a signed update and installs it for you."
+        hint={t("Checks the GitHub release for a signed update and installs it for you.")}
         control={(
           <div className="settings-control-group">
             {badge}
             <button type="button" className="ghost small" disabled={checking || installing} onClick={onCheck}>
-              {checking ? 'Checking…' : 'Check for updates'}
+              {checking ? t('Checking…') : t('Check for updates')}
             </button>
           </div>
         )}
@@ -82,10 +84,10 @@ function UpdateSection({ info, upToDate, error, checking, installing, progress, 
               {info.date ? `${info.date.slice(0, 10)}. ` : ''}
               {info.notes ? (
                 <details className="settings-notes">
-                  <summary>Release highlights</summary>
+                  <summary>{t("Release highlights")}</summary>
                   <div className="settings-notes-text selectable">{info.notes}</div>
                 </details>
-              ) : 'Signed update, installed in place.'}
+              ) : t('Signed update, installed in place.')}
             </>
           )}
           control={(
@@ -93,24 +95,23 @@ function UpdateSection({ info, upToDate, error, checking, installing, progress, 
               {installing
                 ? progress && progress.total > 0
                   ? `Downloading ${Math.round((progress.done / progress.total) * 100)}%…`
-                  : 'Installing update…'
-                : 'Install update and restart'}
+                  : t('Installing update…')
+                : t('Install update and restart')}
             </button>
           )}
         />
       )}
       {error && (
-        <SettingsRow label="Update check" hint={`Could not check for updates: ${error}`} control={null} />
+        <SettingsRow label={t('Update check')} hint={t('Could not check for updates: {error}', { error })} control={null} />
       )}
       <SettingsRow
-        label="Release notes"
-        hint="What changed in each version."
+        label={t("Release notes")}
+        hint={t("What changed in each version.")}
         control={(
           <div className="settings-control-group">
-            <button type="button" className="ghost small" onClick={() => onOpenWhatsNew?.()}>What's new</button>
+            <button type="button" className="ghost small" onClick={() => onOpenWhatsNew?.()}>{t("What's new")}</button>
             <button type="button" className="ghost small" onClick={() => void openUrl('https://github.com/24th-Frame-Media/conrod/releases')}>
-              Releases
-            </button>
+              {t("Releases")}</button>
           </div>
         )}
       />
@@ -133,34 +134,33 @@ function AboutLibrary({ albumCount, totalPhotos, knownCount, overrides, onOpenWi
     <>
       <section className="settings-section" aria-labelledby="settings-about-setup">
         <header className="settings-section-head">
-          <h3 id="settings-about-setup">Set up Conrod</h3>
-          <p className="section-hint selectable">Tell Conrod what you shoot and it tunes what it looks for, reads and how picky it is.</p>
+          <h3 id="settings-about-setup">{t("Set up Conrod")}</h3>
+          <p className="section-hint selectable">{t("Tell Conrod what you shoot and it tunes what it looks for, reads and how picky it is.")}</p>
         </header>
         <SettingsRow
-          label="Shoot types and defaults"
-          hint="Albums keep their own choices."
+          label={t("Shoot types and defaults")}
+          hint={t("Albums keep their own choices.")}
           control={(
             <button type="button" className="ghost small" onClick={onOpenWizard} disabled={!onOpenWizard}>
-              Set up Conrod again
-            </button>
+              {t("Set up Conrod again")}</button>
           )}
         />
       </section>
 
       <section className="settings-section" aria-labelledby="settings-about-library">
         <header className="settings-section-head">
-          <h3 id="settings-about-library">This library</h3>
-          <p className="section-hint selectable">Albums and photos Conrod has already imported.</p>
+          <h3 id="settings-about-library">{t("This library")}</h3>
+          <p className="section-hint selectable">{t("Albums and photos Conrod has already imported.")}</p>
         </header>
-        <SettingsRow label="Albums" control={<span className="settings-value">{albumCount}</span>} />
-        <SettingsRow label="Photos" control={<span className="settings-value">{totalPhotos.toLocaleString()}</span>} />
+        <SettingsRow label={t('Albums')} control={<span className="settings-value">{albumCount}</span>} />
+        <SettingsRow label={t('Photos')} control={<span className="settings-value">{totalPhotos.toLocaleString()}</span>} />
         <SettingsRow
-          label="Known vehicles"
-          hint="Names Conrod has read before, so it can fill blanks next time."
+          label={t("Known vehicles")}
+          hint={t("Names Conrod has read before, so it can fill blanks next time.")}
           control={(
             <div className="settings-control-group">
-              <span className="settings-value">{knownCount === null ? 'None' : knownCount.toLocaleString()}</span>
-              <button type="button" className="ghost small" onClick={onOpenKnown}>Open known vehicles</button>
+              <span className="settings-value">{knownCount === null ? t('None') : knownCount.toLocaleString()}</span>
+              <button type="button" className="ghost small" onClick={onOpenKnown}>{t("Open known vehicles")}</button>
             </div>
           )}
         />
@@ -168,8 +168,8 @@ function AboutLibrary({ albumCount, totalPhotos, knownCount, overrides, onOpenWi
 
       <section className="settings-section" aria-labelledby="settings-about-overrides">
         <header className="settings-section-head">
-          <h3 id="settings-about-overrides">Album overrides</h3>
-          <p className="section-hint selectable">Albums whose own value differs from these defaults.</p>
+          <h3 id="settings-about-overrides">{t("Album overrides")}</h3>
+          <p className="section-hint selectable">{t("Albums whose own value differs from these defaults.")}</p>
         </header>
         {overrides.map((override) => (
           <SettingsRow
@@ -177,7 +177,7 @@ function AboutLibrary({ albumCount, totalPhotos, knownCount, overrides, onOpenWi
             label={override.label}
             control={(
               <span className={`settings-value${override.count ? '' : ' is-muted'}`}>
-                {override.count ? plural(override.count, 'album') : 'defaults'}
+                {override.count ? tn('{n} album', '{n} albums', override.count, { n: override.count }) : t('defaults')}
               </span>
             )}
           />
@@ -274,7 +274,7 @@ export function Settings({ settings, identifyVram = null, onSaved, run, toast, j
         if (event.event === 'Started') setUpdateProgress({ done: 0, total: event.data.contentLength ?? 0 });
         else if (event.event === 'Progress') setUpdateProgress((p) => ({ done: (p?.done ?? 0) + event.data.chunkLength, total: p?.total ?? 0 }));
       });
-      toast('Update installed. Restarting Conrod…', { tone: 'ok' });
+      toast(t("Update installed. Restarting Conrod…"), { tone: 'ok' });
       await relaunch();
     } catch (e) {
       setInstallingUpdate(false);
@@ -308,7 +308,7 @@ export function Settings({ settings, identifyVram = null, onSaved, run, toast, j
 
   const save = () => void run(async () => {
     onSaved(await engine.saveSettings(draft));
-    toast('Settings saved.', { tone: 'ok' });
+    toast(t("Settings saved."), { tone: 'ok' });
     onModelsChanged?.();
   });
 
@@ -338,12 +338,12 @@ export function Settings({ settings, identifyVram = null, onSaved, run, toast, j
       <span className={`save-state${changedCount ? ' is-dirty' : ''}`} role="status" aria-live="polite">
         <span className="save-dot" aria-hidden="true" />
         {changedCount
-          ? <><b>{plural(changedCount, 'unsaved change', 'unsaved changes')}</b><span className="muted"> in {dirtyTabsNamed.join(', ')}</span></>
-          : 'All changes saved'}
+          ? <><b>{tn('{n} unsaved change', '{n} unsaved changes', changedCount, { n: changedCount })}</b><span className="muted"> in {dirtyTabsNamed.map((n) => t(n)).join(', ')}</span></>
+          : t("All changes saved")}
       </span>
       <span className="spacer" />
-      <button type="button" className="ghost" disabled={!changedCount} onClick={discard}>Discard</button>
-      <button type="button" className="primary" disabled={!changedCount} onClick={save}>Save changes</button>
+      <button type="button" className="ghost" disabled={!changedCount} onClick={discard}>{t("Discard")}</button>
+      <button type="button" className="primary" disabled={!changedCount} onClick={save}>{t("Save changes")}</button>
     </footer>
   );
 
@@ -352,8 +352,8 @@ export function Settings({ settings, identifyVram = null, onSaved, run, toast, j
       <div className="screen settings-screen">
         <div className="settings-catalog-view">
           <div className="settings-catalog-bar">
-            <button type="button" className="ghost small" onClick={() => setCatalogOpen(false)}>← Back to settings</button>
-            <span className="muted small">{knownCount === null ? 'Known vehicles' : plural(knownCount, 'known vehicle')}</span>
+            <button type="button" className="ghost small" onClick={() => setCatalogOpen(false)}>{'← '}{t('Back to settings')}</button>
+            <span className="muted small">{knownCount === null ? t("Known vehicles") : tn('{n} known vehicle', '{n} known vehicles', knownCount, { n: knownCount })}</span>
           </div>
           <div className="settings-catalog-body">
             <Known run={run} toast={toast} />
@@ -369,8 +369,8 @@ export function Settings({ settings, identifyVram = null, onSaved, run, toast, j
       {dev && (
         <div className="dev-banner">
           <span className="dev-flag">DEV</span>
-          <span className="selectable">Development instance: albums, settings and cache live in <code className="mono">{dev.home}</code>. Your production library (<code className="mono">~/.conrod</code>) is untouched.</span>
-          <button type="button" className="ghost small" onClick={() => { if (inTauri) void openPath(dev.path).catch(() => undefined); }}>Open data folder</button>
+          <span className="selectable">Development instance: albums, settings and cache live in <code className="mono">{dev.home}</code>{t(". Your production library (")}<code className="mono">~/.conrod</code>{t(") is untouched.")}</span>
+          <button type="button" className="ghost small" onClick={() => { if (inTauri) void openPath(dev.path).catch(() => undefined); }}>{t("Open data folder")}</button>
         </div>
       )}
       <div className="settings-body">
@@ -378,18 +378,18 @@ export function Settings({ settings, identifyVram = null, onSaved, run, toast, j
           <div className="settings-find">
             <input
               type="search"
-              aria-label="Find a setting"
-              placeholder="Find a setting…"
+              aria-label={t("Find a setting")}
+              placeholder={t("Find a setting…")}
               value={query}
               spellCheck={false}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Escape') setQuery(''); }}
             />
             {query && (
-              <button type="button" className="ghost small settings-find-clear" aria-label="Clear the search" onClick={() => setQuery('')}><Icon name="x" size={12} /></button>
+              <button type="button" className="ghost small settings-find-clear" aria-label={t("Clear the search")} onClick={() => setQuery('')}><Icon name="x" size={12} /></button>
             )}
           </div>
-          <nav className="settings-tabs" role="tablist" aria-orientation="vertical" aria-label="Settings sections" onKeyDown={onTabKey}>
+          <nav className="settings-tabs" role="tablist" aria-orientation="vertical" aria-label={t("Settings sections")} onKeyDown={onTabKey}>
             {NAV.map((entry) => {
               const dirtyCount = navDirty[entry.id];
               const selected = !searching && activeNav === entry.id;
@@ -407,8 +407,8 @@ export function Settings({ settings, identifyVram = null, onSaved, run, toast, j
                   onClick={() => pickTab(entry.id)}
                 >
                   <span>{entry.label}</span>
-                  {dirtyCount > 0 && <span className="tab-dirty-dot" aria-hidden="true" title={`${dirtyCount} unsaved change${dirtyCount === 1 ? '' : 's'}`} />}
-                  {dirtyCount > 0 && <span className="sr-only">{dirtyCount} unsaved change{dirtyCount === 1 ? '' : 's'}</span>}
+                  {dirtyCount > 0 && <span className="tab-dirty-dot" aria-hidden="true" title={tn('{n} unsaved change', '{n} unsaved changes', dirtyCount, { n: dirtyCount })} />}
+                  {dirtyCount > 0 && <span className="sr-only">{tn('{n} unsaved change', '{n} unsaved changes', dirtyCount, { n: dirtyCount })}</span>}
                 </button>
               );
             })}
@@ -419,8 +419,8 @@ export function Settings({ settings, identifyVram = null, onSaved, run, toast, j
           <div className="settings-page">
             <header className="settings-head">
               <div className="settings-title">
-                <h2>{searching ? 'Settings' : nav.label}</h2>
-                <p className="lede settings-scope-line">Defaults for new imports. Albums keep their own choices.</p>
+                <h2>{searching ? t("Settings") : nav.label}</h2>
+                <p className="lede settings-scope-line">{t("Defaults for new imports. Albums keep their own choices.")}</p>
               </div>
             </header>
 
@@ -428,10 +428,10 @@ export function Settings({ settings, identifyVram = null, onSaved, run, toast, j
               <div className="settings-search" role="region" aria-label={`Settings matching ${query.trim()}`}>
                 <div className="settings-search-head">
                   <h3>{results.length ? `${plural(results.length, 'setting')} matching “${query.trim()}”` : `No settings match “${query.trim()}”`}</h3>
-                  <button type="button" className="ghost small" onClick={() => setQuery('')}>Clear search</button>
+                  <button type="button" className="ghost small" onClick={() => setQuery('')}>{t("Clear search")}</button>
                 </div>
                 {resultGroups.length === 0 ? (
-                  <p className="settings-search-empty">Try “burst”, “plate”, “strictness” or “tray”.</p>
+                  <p className="settings-search-empty">{t("Try “burst”, “plate”, “strictness” or “tray”.")}</p>
                 ) : resultGroups.map(({ section, matches }) => (
                   <section className="settings-section settings-search-group" key={section.id} aria-labelledby={`settings-search-${section.id}`}>
                     <header className="settings-section-head">
@@ -483,8 +483,8 @@ export function Settings({ settings, identifyVram = null, onSaved, run, toast, j
 
                     <details className="settings-section settings-advanced">
                       <summary>
-                        <span className="summary-title" role="heading" aria-level={3}>Model benchmark</span>
-                        <span className="summary-hint">Pick a sample, mark what is right, and score vision models against it.</span>
+                        <span className="summary-title" role="heading" aria-level={3}>{t("Model benchmark")}</span>
+                        <span className="summary-hint">{t("Pick a sample, mark what is right, and score vision models against it.")}</span>
                       </summary>
                       <div className="settings-advanced-body">
                         <Benchmark run={run} toast={toast} settings={draft} status={status} />
@@ -509,8 +509,8 @@ export function Settings({ settings, identifyVram = null, onSaved, run, toast, j
                 {activeNav === 'maintenance' && (
                   <section className="settings-section settings-system" aria-labelledby="settings-system-head">
                     <header className="settings-section-head">
-                      <h3 id="settings-system-head">Maintenance</h3>
-                      <p className="section-hint">Check that everything Conrod needs is downloaded, clear saved previews, or reset the library. None of these touch your photos.</p>
+                      <h3 id="settings-system-head">{t("Maintenance")}</h3>
+                      <p className="section-hint">{t("Check that everything Conrod needs is downloaded, clear saved previews, or reset the library. None of these touch your photos.")}</p>
                     </header>
                     <Maintenance />
                   </section>

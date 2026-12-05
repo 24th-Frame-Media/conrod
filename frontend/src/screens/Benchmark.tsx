@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { engine, asset, call } from '../lib/api';
 import type { OllamaModel, Settings, Status, Toaster, VlmService } from '../lib/types';
 import { usePreview, type Runner } from '../state/hooks';
+import { t } from '../lib/i18n';
 
 type BenchItem = { imageId: number; path: string; thumb: string | null; sharp: boolean };
 type Truth = { make?: string; model?: string; colour?: string; number?: string };
@@ -62,7 +63,7 @@ function ServerModelGroup({ service, selected, onToggle }: {
             {m}
           </label>
         ))}
-        {!models.length && <span className="muted">No vision models found on this server</span>}
+        {!models.length && <span className="muted">{t("No vision models found on this server")}</span>}
       </div>
     </div>
   );
@@ -98,7 +99,7 @@ export function Benchmark({ run, toast, settings, status }: Props) {
     const old = items[index];
     const fresh = (await call<BenchItem[]>('bench_pick', null))
       .find((c) => !items.some((it) => it.imageId === c.imageId));
-    if (!fresh) { toast('No other photo found, try again', { tone: 'error' }); return; }
+    if (!fresh) { toast(t("No other photo found, try again"), { tone: 'error' }); return; }
     setItems((prev) => prev.map((it, i) => (i === index ? fresh : it)));
   });
 
@@ -144,7 +145,7 @@ export function Benchmark({ run, toast, settings, status }: Props) {
         models: selected,
       });
       setRows(bench);
-      toast('Benchmark complete', { tone: 'ok' });
+      toast(t("Benchmark complete"), { tone: 'ok' });
     } catch (e) {
       setError(String(e));
     } finally { setRunning(false); }
@@ -157,9 +158,9 @@ export function Benchmark({ run, toast, settings, status }: Props) {
       <div className="bench-intro">
         <div className="new-scan-head">
           <div>
-            <p>Pick a sample of sharp photos, mark the truth, then score vision models against it.</p>
+            <p>{t("Pick a sample of sharp photos, mark the truth, then score vision models against it.")}</p>
           </div>
-          <button className="primary" disabled={picking} onClick={pick}>{picking ? 'Picking…' : items.length ? 'Repick' : 'Pick images'}</button>
+          <button className="primary" disabled={picking} onClick={pick}>{picking ? t("Picking…") : items.length ? t("Repick") : t("Pick images")}</button>
         </div>
       </div>
 
@@ -172,9 +173,9 @@ export function Benchmark({ run, toast, settings, status }: Props) {
                 style={{ backgroundImage: `url("${asset(it.thumb)}")` }}
                 onClick={() => setZoomId(it.imageId)}
               >
-                <button className="iconbtn" title="Repick this photo" aria-label="Repick this photo" onClick={(e) => { e.stopPropagation(); repickOne(i); }}
+                <button className="iconbtn" title={t("Repick this photo")} aria-label={t("Repick this photo")} onClick={(e) => { e.stopPropagation(); repickOne(i); }}
                   style={{ position: 'absolute', top: 6, right: 6 }}>↻</button>
-                <button className="iconbtn" title="Fill blanks from the current model" aria-label="Fill blanks from the current model"
+                <button className="iconbtn" title={t("Fill blanks from the current model")} aria-label={t("Fill blanks from the current model")}
                   disabled={asking !== null} onClick={(e) => { e.stopPropagation(); askModel(it.path); }}
                   style={{ position: 'absolute', top: 6, right: 44 }}>{asking === it.path ? '…' : '✦'}</button>
               </div>
@@ -190,23 +191,23 @@ export function Benchmark({ run, toast, settings, status }: Props) {
 
       {items.length > 0 && (
         <div className="bench-intro">
-          <h3>Models</h3>
+          <h3>{t("Models")}</h3>
           {enabledServices.map((s) => (
             <ServerModelGroup key={s.id} service={s} selected={selected} onToggle={toggleModel} />
           ))}
-          {!enabledServices.length && <span className="muted">No vision providers enabled above</span>}
+          {!enabledServices.length && <span className="muted">{t("No vision providers enabled above")}</span>}
         </div>
       )}
 
       {items.length > 0 && (
         <div className="actions-row">
-        <button className="primary" disabled={!canRun} onClick={runBench}>{running ? 'Running…' : 'Run benchmark'}</button>
+        <button className="primary" disabled={!canRun} onClick={runBench}>{running ? t("Running…") : t("Run benchmark")}</button>
         {running && (() => {
           const task = status?.tasks.find((t) => t.label === 'Benchmarking models' && t.state === 'running');
           return (
             <div className="bench-progress" role="status">
               <progress max={task?.total || 1} value={task?.done ?? 0} />
-              <span className="muted small">{task?.detail || 'Starting…'}</span>
+              <span className="muted small">{t(task?.detail || 'Starting…')}</span>
             </div>
           );
         })()}
@@ -217,7 +218,7 @@ export function Benchmark({ run, toast, settings, status }: Props) {
       {rows.length > 0 && (
         <table className="mono" style={{ width: '100%', marginTop: 22 }}>
           <thead>
-            <tr><th>#</th><th>Provider/model</th><th>Score</th><th>s/image</th><th>Errors</th></tr>
+            <tr><th>#</th><th>{t("Provider/model")}</th><th>{t("Score")}</th><th>{t("s/image")}</th><th>{t("Errors")}</th></tr>
           </thead>
           <tbody>
             {rows.map((r, i) => (
@@ -233,7 +234,7 @@ export function Benchmark({ run, toast, settings, status }: Props) {
                   <tr key={`${r.serviceId}:${r.model}-detail`}>
                     <td colSpan={5}>
                       <table className="mono" style={{ width: '100%' }}>
-                        <thead><tr><th>Image</th>{FIELDS.map((f) => <th key={f}>{f}</th>)}</tr></thead>
+                        <thead><tr><th>{t("Image")}</th>{FIELDS.map((f) => <th key={f}>{f}</th>)}</tr></thead>
                         <tbody>
                           {items.map((it, idx) => {
                             const ans = r.answers[idx];

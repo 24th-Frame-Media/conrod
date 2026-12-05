@@ -4,6 +4,7 @@ import { call, engine } from '../lib/api';
 import { words } from '../lib/format';
 import type { KnownVehicle, Toaster } from '../lib/types';
 import type { Runner } from '../state/hooks';
+import { t, tn } from '../lib/i18n';
 
 const FIELDS = ['make', 'model', 'colour', 'team', 'race_number', 'driver', 'country'] as const;
 const ALL_FIELDS = ['plate', ...FIELDS] as const;
@@ -28,7 +29,7 @@ function Cell({
       className={className}
       value={text}
       spellCheck={false}
-      aria-label="value"
+      aria-label={t("value")}
       onChange={(e) => setText(e.target.value)}
       onKeyDown={(e) => {
         if (e.key === 'Enter') ref.current?.blur();
@@ -85,12 +86,11 @@ function MergeDialog({
     <dialog open className="small-dialog merge-modal" onClick={(e) => e.stopPropagation()}>
       <div className="dialog-head">
         <div>
-          <h3>Merge vehicles</h3>
+          <h3>{t("Merge vehicles")}</h3>
           <p className="dialog-sub">
-            Merging <b>{carA.plate}</b> and <b>{carB.plate}</b>. Pick which values to keep or edit them directly.
-          </p>
+            {t("Merging")}<b>{carA.plate}</b> and <b>{carB.plate}</b>{t(". Pick which values to keep or edit them directly.")}</p>
         </div>
-        <button type="button" className="close-x" onClick={onCancel} aria-label="Close"><Icon name="x" /></button>
+        <button type="button" className="close-x" onClick={onCancel} aria-label={t("Close")}><Icon name="x" /></button>
       </div>
 
       <form onSubmit={handleConfirm} className="merge-form">
@@ -109,10 +109,10 @@ function MergeDialog({
                     className={`merge-choice-btn${current === valA && valA ? ' active' : ''}`}
                     disabled={!valA}
                     onClick={() => pickField(key, valA)}
-                    title={valA ? `Keep ${carA.plate}'s value` : 'No value'}
+                    title={valA ? t('Keep {plate}’s value', { plate: carA.plate }) : t('No value')}
                   >
                     <span className="choice-source">A</span>
-                    <span className="choice-text">{valA || 'None'}</span>
+                    <span className="choice-text">{valA || t('None')}</span>
                   </button>
 
                   <button
@@ -120,10 +120,10 @@ function MergeDialog({
                     className={`merge-choice-btn${current === valB && valB && valB !== valA ? ' active' : ''}`}
                     disabled={!valB}
                     onClick={() => pickField(key, valB)}
-                    title={valB ? `Keep ${carB.plate}'s value` : 'No value'}
+                    title={valB ? t('Keep {plate}’s value', { plate: carB.plate }) : t('No value')}
                   >
                     <span className="choice-source">B</span>
-                    <span className="choice-text">{valB || 'None'}</span>
+                    <span className="choice-text">{valB || t('None')}</span>
                   </button>
                 </div>
 
@@ -131,7 +131,7 @@ function MergeDialog({
                   type="text"
                   className="merge-input"
                   value={merged[key] ?? ''}
-                  placeholder={`Merged ${words(key).toLowerCase()}`}
+                  placeholder={t('Merged {field}', { field: t(words(key)).toLowerCase() })}
                   onChange={(e) => pickField(key, e.target.value)}
                 />
               </div>
@@ -141,10 +141,9 @@ function MergeDialog({
 
         <div className="actions-row merge-actions">
           <button type="button" className="ghost" onClick={onCancel} disabled={submitting}>
-            Cancel
-          </button>
+            {t("Cancel")}</button>
           <button type="submit" className="primary" disabled={submitting || !merged.plate.trim()}>
-            {submitting ? 'Merging…' : `Merge into ${merged.plate.trim().toUpperCase()}`}
+            {submitting ? t("Merging…") : t('Merge into {plate}', { plate: merged.plate.trim().toUpperCase() })}
           </button>
         </div>
       </form>
@@ -179,7 +178,7 @@ export function Known({ run, toast }: { run: Runner; toast: Toaster }) {
     run(async () => {
       await engine.deleteKnown(plate);
       setRows(await engine.known());
-      toast(`${plate} removed`);
+      toast(t('{plate} removed', { plate }));
     });
 
   const add = async (e: FormEvent) => {
@@ -195,7 +194,7 @@ export function Known({ run, toast }: { run: Runner; toast: Toaster }) {
     }
 
     await save({ ...draft, plate: cleanPlate });
-    toast(`${cleanPlate} saved`, { tone: 'ok' });
+    toast(t('{plate} saved', { plate: cleanPlate }), { tone: 'ok' });
     setDraft({ plate: '' });
   };
 
@@ -213,7 +212,7 @@ export function Known({ run, toast }: { run: Runner; toast: Toaster }) {
     }
 
     await save({ ...vehicle, plate: newPlate, old_plate: vehicle.plate });
-    toast(`Updated plate to ${newPlate}`, { tone: 'ok' });
+    toast(t('Updated plate to {plate}', { plate: newPlate }), { tone: 'ok' });
   };
 
   const toggleSelect = (plate: string) => {
@@ -254,7 +253,7 @@ export function Known({ run, toast }: { run: Runner; toast: Toaster }) {
       }
 
       setRows(await engine.known());
-      toast(`Merged ${a.plate} and ${b.plate} into ${targetPlate}`, { tone: 'ok' });
+      toast(t('Merged {first} and {second} into {target}', { first: a.plate, second: b.plate, target: targetPlate }), { tone: 'ok' });
       setMergePair(null);
       setMergingFrom(null);
     });
@@ -271,20 +270,19 @@ export function Known({ run, toast }: { run: Runner; toast: Toaster }) {
       <div className="pane wide known-page">
         <div className="known-page-head">
           <div>
-            <h2>Known vehicles</h2>
+            <h2>{t("Known vehicles")}</h2>
             <p className="lede">
-              Confirmed vehicle details reused across albums. A fresh reading always takes priority.
-            </p>
+              {t("Confirmed vehicle details reused across albums. A fresh reading always takes priority.")}</p>
           </div>
           <div className="actions-row known-actions">
             <FilePick
-              label="Import CSV"
+              label={t('Import CSV')}
               accept=".csv,text/csv"
               onFile={(file) =>
                 void run(async () => {
                   const result = await call<{ written: number }>('import_known', { csv: await file.text() });
                   await load();
-                  toast(`Imported ${result.written} vehicles`);
+                  toast(tn('Imported 1 vehicle', 'Imported {n} vehicles', result.written, { n: result.written }));
                 })
               }
             />
@@ -302,28 +300,25 @@ export function Known({ run, toast }: { run: Runner; toast: Toaster }) {
                 })
               }
             >
-              Export
-            </button>
+              {t("Export")}</button>
             <button
               type="button"
               onClick={() =>
                 void run(async () => {
                   const result = await call<{ written: number }>('seed_known');
                   await load();
-                  toast(`Built registry from ${result.written} subjects`);
+                  toast(tn('Built registry from 1 subject', 'Built registry from {n} subjects', result.written, { n: result.written }));
                 })
               }
             >
-              Rebuild from albums
-            </button>
+              {t("Rebuild from albums")}</button>
             <button
               type="button"
               className="ghost danger"
               disabled={!rows.length}
               onClick={() => setConfirmRemoveAll(true)}
             >
-              Remove all
-            </button>
+              {t("Remove all")}</button>
           </div>
         </div>
 
@@ -331,63 +326,58 @@ export function Known({ run, toast }: { run: Runner; toast: Toaster }) {
         {mergingFrom && (
           <div className="known-merge-banner">
             <span>
-              Merging from <b>{mergingFrom.plate}</b>. Click <b>"Merge with this"</b> on another vehicle to combine.
-            </span>
+              {t("Merging from")}<b>{mergingFrom.plate}</b>. Click <b>{t("\"Merge with this\"")}</b> {t("on another vehicle to combine.")}</span>
             <button type="button" className="ghost small" onClick={() => setMergingFrom(null)}>
-              Cancel
-            </button>
+              {t("Cancel")}</button>
           </div>
         )}
 
         <div className="actions-row known-tools">
           <input
             type="search"
-            aria-label="Search vehicles"
-            placeholder="plate, make, model or team"
+            aria-label={t("Search vehicles")}
+            placeholder={t("plate, make, model or team")}
             spellCheck={false}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
           <span className="muted">
-            <b>{shown.length.toLocaleString()}</b> of {rows.length.toLocaleString()} vehicles
-          </span>
+            <b>{shown.length.toLocaleString()}</b> of {rows.length.toLocaleString()} {t("vehicles")}</span>
 
           {selectedPlates.size === 2 && (
             <button type="button" className="primary small" onClick={handleMergeSelected}>
-              Merge 2 selected vehicles…
-            </button>
+              {t("Merge 2 selected vehicles…")}</button>
           )}
 
           {selectedPlates.size > 0 && selectedPlates.size !== 2 && (
             <button type="button" className="ghost small" onClick={() => setSelectedPlates(new Set())}>
-              Clear selection ({selectedPlates.size})
+              {t("Clear selection (")}{selectedPlates.size})
             </button>
           )}
 
           <details className="known-add">
-            <summary>+ Add vehicle</summary>
+            <summary>{t("+ Add vehicle")}</summary>
             <form className="known-zone" onSubmit={add}>
               <div className="known-row">
                 <span />
                 <input
-                  aria-label="Plate"
+                  aria-label={t("Plate")}
                   required
-                  placeholder="Plate"
+                  placeholder={t("Plate")}
                   value={draft.plate}
                   onChange={(e) => setDraft({ ...draft, plate: e.target.value })}
                 />
                 {FIELDS.map((k) => (
                   <input
                     key={k}
-                    aria-label={words(k)}
-                    placeholder={words(k)}
+                    aria-label={t(words(k))}
+                    placeholder={t(words(k))}
                     value={draft[k] ?? ''}
                     onChange={(e) => setDraft({ ...draft, [k]: e.target.value })}
                   />
                 ))}
                 <button type="submit" className="primary" disabled={!draft.plate.trim()}>
-                  Add
-                </button>
+                  {t("Add")}</button>
               </div>
             </form>
           </details>
@@ -398,11 +388,11 @@ export function Known({ run, toast }: { run: Runner; toast: Toaster }) {
             <div className="known-table" role="table">
               <div className="known-row known-head" role="row">
                 <span className="known-col-select" />
-                <span>Plate</span>
+                <span>{t("Plate")}</span>
                 {FIELDS.map((k) => (
                   <span key={k}>{words(k)}</span>
                 ))}
-                <span className="known-col-actions">Actions</span>
+                <span className="known-col-actions">{t("Actions")}</span>
               </div>
               {shown.map((v) => {
                 const isSelected = selectedPlates.has(v.plate);
@@ -417,7 +407,7 @@ export function Known({ run, toast }: { run: Runner; toast: Toaster }) {
                     <input
                       type="checkbox"
                       className="known-select-chk"
-                      aria-label={`Select ${v.plate}`}
+                      aria-label={t('Select {plate}', { plate: v.plate })}
                       checked={isSelected}
                       onChange={() => toggleSelect(v.plate)}
                     />
@@ -443,26 +433,24 @@ export function Known({ run, toast }: { run: Runner; toast: Toaster }) {
                               setMergePair({ a: mergingFrom, b: v });
                             }}
                           >
-                            Merge with this
-                          </button>
+                            {t("Merge with this")}</button>
                         ) : (
-                          <span className="merging-tag">Source</span>
+                          <span className="merging-tag">{t("Source")}</span>
                         )
                       ) : (
                         <button
                           type="button"
                           className="ghost small"
-                          title="Merge with another vehicle"
+                          title={t("Merge with another vehicle")}
                           onClick={() => setMergingFrom(v)}
                         >
-                          Merge
-                        </button>
+                          {t("Merge")}</button>
                       )}
                       <button
                         type="button"
                         className="ghost small danger"
                         onClick={() => void remove(v.plate)}
-                        aria-label="Remove"
+                        aria-label={t("Remove")}
                       >
                         <Icon name="x" size={14} />
                       </button>
@@ -473,8 +461,8 @@ export function Known({ run, toast }: { run: Runner; toast: Toaster }) {
             </div>
           </div>
         ) : (
-          <Empty icon="folder" title="No known vehicles yet">
-            <p>Add a plate above and it will be remembered on every shoot.</p>
+          <Empty icon="folder" title={t("No known vehicles yet")}>
+            <p>{t("Add a plate above and it will be remembered on every shoot.")}</p>
           </Empty>
         )}
       </div>
@@ -495,7 +483,7 @@ export function Known({ run, toast }: { run: Runner; toast: Toaster }) {
       {/* Remove All Confirm */}
       {confirmRemoveAll && (
         <Confirm
-          title="Remove all known vehicles?"
+          title={t("Remove all known vehicles?")}
           action={`Remove ${rows.length.toLocaleString()} vehicles`}
           onCancel={() => setConfirmRemoveAll(false)}
           onConfirm={() => {
@@ -503,17 +491,14 @@ export function Known({ run, toast }: { run: Runner; toast: Toaster }) {
             void run(async () => {
               const result = await engine.deleteAllKnown();
               setRows([]);
-              toast(`${result.removed.toLocaleString()} known vehicles removed`);
+              toast(tn('{n} known vehicle removed', '{n} known vehicles removed', result.removed, { n: result.removed.toLocaleString() }));
             });
           }}
         >
           <p>
-            This clears the reusable vehicle registry. Albums, photographs, culling results and manually written metadata
-            are not changed.
-          </p>
+            {t("This clears the reusable vehicle registry. Albums, photographs, culling results and manually written metadata\n            are not changed.")}</p>
           <p>
-            <b>This cannot be undone.</b> You can rebuild the registry from your albums later.
-          </p>
+            <b>{t("This cannot be undone.")}</b> {t("You can rebuild the registry from your albums later.")}</p>
         </Confirm>
       )}
     </div>
