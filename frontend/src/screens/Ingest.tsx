@@ -32,6 +32,7 @@ import type { ScanLive } from '../state/useScanProgress';
 import { t, tn, tx } from '../lib/i18n.mjs';
 import { engineText } from '../lib/engineText.mjs';
 import { writePromiseFor } from '../lib/importSheet.mjs';
+import { entryConfidence, vehicleName } from '../lib/entryCheck.mjs';
 
 export type IngestProps = {
   /** `ingest` is a scan and everything after it; `identify` is a standalone identification run (only the vision stages). */
@@ -533,8 +534,8 @@ export function IngestScreen({
                       title={[car.make, car.model, car.team].filter(Boolean).join(' · ') || t('Subject read')} onClick={() => pickCar(car.detection_id)}>
                       <StripThumb src={thumb} />
                       <span className="id-card-num">{hash(car.number)}</span>
-                      <span className="id-card-make">{[car.make, car.model].filter(Boolean).join(' ') || car.plate || (visionOff ? t('Vision off') : t(subject.fields.notRead))}</span>
-                      <span className={`id-card-conf ${car.number ? tone : 'none'}`}>{conf != null ? `${conf}%` : car.number ? t('not sure') : t('no number')}</span>
+                      <span className="id-card-make">{vehicleName(car.make, car.model) || car.plate || (visionOff ? t('Vision off') : t(subject.fields.notRead))}</span>
+                      <span className={`id-card-conf ${car.number ? (car.entry === 'not_listed' ? 'warn' : tone) : 'none'}`} title={car.entry === 'not_listed' ? t('Not in the entry list') : undefined}>{car.number && entryConfidence(car) ? entryConfidence(car) : conf != null ? `${conf}%` : car.number ? t('not sure') : t('no number')}</span>
                     </button>
                   );
                 }

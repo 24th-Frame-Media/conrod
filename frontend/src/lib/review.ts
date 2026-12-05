@@ -4,6 +4,7 @@ import { tasteOrder } from './taste.mjs';
 import { frameLabel } from './sideFilters.mjs';
 import { sureTags } from './moments.mjs';
 import { t } from './i18n.mjs';
+import { entryState, numberCars, numberWho, vehicleName } from './entryCheck.mjs';
 import type { AttributeKey, Attributes, Detection, Facet, Frame, Review, Sort, View } from './types';
 
 export { filename, frameStars, frameExcluded, decisionOf, keeperIds };
@@ -29,7 +30,8 @@ export type FrameFacts = {
   text: string;
   reviewed: boolean;
 };
-export type FacetItem = { value: string; count: number; who: string; thumb?: string | null };
+/** `unsure`: every subject behind it has a number the entry list does not have; `note` says so in a tooltip. */
+export type FacetItem = { value: string; count: number; who: string; thumb?: string | null; unsure?: boolean; note?: string };
 export type Filters = { search: string; minStars: number; view: View; sort: Sort; facet: Facet | null; /** A Lightroom colour label (`blue`, `red`...) the photos must carry. */ label: string | null };
 export const defaultFilters: Filters = { search: '', minStars: 0, view: 'all', sort: 'frame', facet: null, label: null };
 
@@ -73,7 +75,7 @@ function subjectName(d: Detection): string {
   const attrs = parseAttributes(d);
   const number = attrs.race_number ?? d.number;
   if (number) return t('the #{number} car', { number });
-  const make = [attrs.make, attrs.model].filter(Boolean).join(' ');
+  const make = vehicleName(attrs.make, attrs.model);
   if (make) return t('the {make}', { make });
   const plate = attrs.plate ?? d.plate;
   if (plate) return t('the car with plate {plate}', { plate });
@@ -154,10 +156,10 @@ function factsFor(frame: Frame, dets: Detection[], burstSize: number): FrameFact
   const plates = unique(attrs.map((a) => a.plate));
   const numbers = unique(attrs.map((a) => a.race_number));
   const people = unique(dets.filter((d) => d.region_type === 'face' && d.group_key != null).map((d) => String(d.group_key)));
-  const vehicle = [pick('make'), pick('model')].filter(Boolean).join(' ') || null;
+  const vehicle = vehicleName(pick('make'), pick('model')) || null;
   const colour = pick('colour');
   const team = pick('team');
-  const makes = unique(attrs.map((a) => [a.make, a.model].filter(Boolean).join(' ')));
+  const makes = unique(attrs.map((a) => vehicleName(a.make, a.model)));
   const teams = unique(attrs.map((a) => a.team));
   const subjects = unique(dets.filter((d) => !NOT_SUBJECT.has((d.cls || '').toLowerCase()) && d.region_type !== 'face' && d.region_type !== 'eye').map((d) => (d.cls || '').toLowerCase()));
   const active = dets.filter((d) => !d.bystander);
@@ -193,29 +195,29 @@ export function buildFacts(review: Review): Map<number, FrameFacts> {
 
 export function buildFacets(frames: Frame[], facts: Map<number, FrameFacts>): Record<Facet['kind'], FacetItem[]> {
   const bucket = { number: new Map<string, FacetItem>(), plate: new Map<string, FacetItem>(), person: new Map<string, FacetItem>(), make: new Map<string, FacetItem>(), team: new Map<string, FacetItem>(), subject: new Map<string, FacetItem>(), moment: new Map<string, FacetItem>() };
-  // One number can belong to several cars (categories share numbers), so a
-  // number's row says how many distinct cars it covers rather than naming one.
-  const vehiclesByNumber = new Map<string, Set<string>>();
   const bump = (map: Map<string, FacetItem>, value: string, who: string | null) => {
     const item = map.get(value);
     if (item) { item.count += 1; if (!item.who && who) item.who = who; } else map.set(value, { value, count: 1, who: who ?? '' });
   };
+  // Makes seen only on numbers the entry list does not have are unsure.
+  const makeListed = new Map<string, boolean>();
+  const rows: Attributes[] = [];
   for (const f of frames) {
     const x = facts.get(f.id);
     if (!x) continue;
-    x.numbers.forEach((n) => {
-      bump(bucket.number, n, x.vehicle);
-      if (x.vehicle) {
-        const cars = vehiclesByNumber.get(n) ?? new Set<string>();
-        cars.add(x.vehicle);
-        vehiclesByNumber.set(n, cars);
-      }
-    });
+    x.numbers.forEach((n) => bump(bucket.number, n, x.vehicle));
     x.plates.forEach((p) => bump(bucket.plate, p, x.vehicle));
     x.makes.forEach((m) => bump(bucket.make, m, null));
     x.teams.forEach((t) => bump(bucket.team, t, null));
     x.subjects.forEach((s) => bump(bucket.subject, s, null));
     x.moments.forEach((m) => bump(bucket.moment, m, null));
+    for (const d of x.dets) {
+      if ((d.region_type ?? 'vehicle') !== 'vehicle' && d.region_type !== 'person') continue;
+      const a = parseAttributes(d);
+      rows.push(a);
+      const name = vehicleName(a.make, a.model);
+      if (name) makeListed.set(name, (makeListed.get(name) ?? false) || entryState(a) !== 'not_listed');
+    }
     for (const key of x.people) {
       const face = x.dets.find((d) => d.region_type === 'face' && String(d.group_key) === key);
       bump(bucket.person, key, face?.known_person_match?.name ?? null);
@@ -223,12 +225,19 @@ export function buildFacets(frames: Frame[], facts: Map<number, FrameFacts>): Re
       if (item && !item.thumb) item.thumb = face?.crop_path ?? null;
     }
   }
-  for (const [number, cars] of vehiclesByNumber) {
+  // One number can be read on several cars (categories share numbers, and the model misreads): the entry-list car
+  // comes first, and the others are said to be outside the list rather than hidden behind one name.
+  for (const [number, info] of numberCars(rows)) {
     const item = bucket.number.get(number);
-    if (item && cars.size > 1) {
-      const names = [...cars].sort();
-      item.who = `${names[0]} +${names.length - 1}`;
-    }
+    if (!item) continue;
+    const who = numberWho(info);
+    if (who) item.who = who;
+    if (info.unsure) { item.unsure = true; item.note = t('Not in the entry list'); }
+    else if (info.listed && info.others.length) item.note = t('Also read as {cars}, not in the entry list', { cars: info.others.join(', ') });
+  }
+  for (const [name, listed] of makeListed) {
+    const item = bucket.make.get(name);
+    if (item && !listed) { item.unsure = true; item.note = t('Only on numbers not in the entry list'); }
   }
   return {
     number: [...bucket.number.values()].sort((a, b) => Number(a.value) - Number(b.value) || a.value.localeCompare(b.value)),
@@ -331,7 +340,7 @@ export function vehicleGroups(review: Review, visible: Set<number>, identifying:
     if (!frames.length) continue;
     const attrs = parseAttributes(detections[0]);
     const processing = identifying && key.startsWith('processing-');
-    const title = processing ? 'Being identified' : [attrs.make, attrs.model].filter(Boolean).join(' ') || (attrs.plate || (attrs.race_number && `#${attrs.race_number}`) || 'Unidentified vehicle');
+    const title = processing ? 'Being identified' : vehicleName(attrs.make, attrs.model) || (attrs.plate || (attrs.race_number && `#${attrs.race_number}`) || 'Unidentified vehicle');
     const subtitle = processing
       ? `Reading ${all.length} photos`
       : `${all.length} photo${all.length === 1 ? '' : 's'}${attrs.plate ? ` · ${attrs.plate}` : ''}${attrs.race_number ? ` · #${attrs.race_number}` : ''}${attrs.team ? ` · ${attrs.team}` : ''}`;

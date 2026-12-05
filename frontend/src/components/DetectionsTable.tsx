@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { asset } from '../lib/api';
 import { parseAttributes } from '../lib/review';
+import { entryNote, numberCars, readAlternative, sharedNumberNote, vehicleName } from '../lib/entryCheck.mjs';
 import { Icon, type IconName } from './basics';
 import { KeeperMark } from './Stars';
 import {
@@ -124,6 +125,12 @@ export function DetectionsTable({
     }
     return detections;
   }, [detections, categoryFilter]);
+
+  // Every car each number was read on in the album, for the "one number, several cars" warning.
+  const carsByNumber = useMemo(
+    () => numberCars((allDetections ?? detections).filter((d) => getCategory(d) === 'vehicle').map(parseAttributes)),
+    [allDetections, detections],
+  );
 
   // Precompute group evidence and seen-before matches for each detection
   const evidenceMap = useMemo(() => {
@@ -272,10 +279,17 @@ export function DetectionsTable({
             const modelSuggested = a.model_suggested === true;
             const isSelected = selectedId === d.id;
             const isHovered = hoveredId === d.id;
-            const vehicleName = [a.make, a.model].filter(Boolean).join(' ');
+            const vehicleTitle = vehicleName(a.make, a.model);
+            const entry = entryNote(a);
+            const shared = a.race_number ? sharedNumberNote(a.race_number, carsByNumber.get(a.race_number)) : null;
+            /** The model's own reading of a field the entry list replaced, shown beside it. */
+            const alt = (field: string) => {
+              const read = readAlternative(a, field);
+              return read ? <span className="det-read-alt" title={t('The model read {read}; the entry list says otherwise.', { read })}>{t('read as {read}', { read })}</span> : null;
+            };
             const personName = a.person_name;
             const primaryTitle =
-              vehicleName ||
+              vehicleTitle ||
               personName ||
               (d.cls === 'face'
                 ? t('Face #{n}', { n: idx + 1 })
@@ -334,6 +348,7 @@ export function DetectionsTable({
                     <div className="det-title-row">
                       <span className={`det-pill pill-${cat}`}>{d.cls}</span>
                       {a.plate && <span className="det-chip-plate selectable">{a.plate}</span>}
+                      {entry && <span className={`det-badge ${entry.kind === 'not_listed' ? 'badge-unlisted' : 'badge-entry'}`} title={entry.title}>{entry.label}</span>}
                       {a.number_source === 'ocr' && <span className="det-badge badge-ocr" title={t("Only OCR read this number; the vision model has not confirmed it.")}>{t("OCR")}</span>}
                       {d.burst_pick ? <span className="det-badge badge-keeper"><KeeperMark inline />{t("Best")}</span> : null}
                       {d.panning ? <span className="det-badge badge-panned">{t("panned")}</span> : null}
@@ -365,6 +380,7 @@ export function DetectionsTable({
                 {/* Expandable Drawer for Selected Detection */}
                 {isSelected && (
                   <div className="det-drawer" onClick={(e) => e.stopPropagation()}>
+                    {shared && <p className="det-shared-number" role="note">{shared}</p>}
                     {/* Seen before banner for vehicle */}
                     {evidence?.seen && (
                       <div className="det-seen-box">
@@ -593,7 +609,7 @@ export function DetectionsTable({
                         {a.make && (
                           <div className="det-meta-item">
                             <dt>{t("Make")}</dt>
-                            <dd>{a.make}</dd>
+                            <dd>{a.make}{alt('make')}</dd>
                           </div>
                         )}
                         {a.model && (
@@ -601,6 +617,7 @@ export function DetectionsTable({
                             <dt>{t("Model")}</dt>
                             <dd className={modelSuggested ? 'det-model-suggested' : undefined}>
                               {a.model}
+                              {alt('model')}
                               {modelSuggested && (
                                 <span
                                   className="tag suggested"
@@ -614,13 +631,13 @@ export function DetectionsTable({
                         {a.team && (
                           <div className="det-meta-item">
                             <dt>{t("Team")}</dt>
-                            <dd>{a.team}</dd>
+                            <dd>{a.team}{alt('team')}</dd>
                           </div>
                         )}
                         {a.driver && (
                           <div className="det-meta-item">
                             <dt>{t("Driver")}</dt>
-                            <dd>{a.driver}</dd>
+                            <dd>{a.driver}{alt('driver')}</dd>
                           </div>
                         )}
                         {a.person_name && (

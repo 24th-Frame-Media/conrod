@@ -269,6 +269,8 @@
 .facet-face + .n { flex: 1; }
 .facet-list .who { flex: 1; color: var(--text-mute); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .facet-list .c { color: var(--text-mute); font-variant-numeric: tabular-nums; }
+/* A number or make the entry list does not have: said plainly, in the same amber as an OCR-only number. */
+.facet-list .facet-unsure { flex: none; font-size: var(--fs-xs); color: var(--warn); }
 .facet-empty { font-size: var(--fs-xs); padding: var(--space-3) var(--space-2); }
 
 .grid-wrap { flex: 1; min-width: 0; padding: var(--space-3) var(--space-4) var(--space-4); overflow-y: auto; }
@@ -768,6 +770,10 @@
 .det-badge.badge-panned { background: var(--surface-3); color: var(--text-dim); border: 1px solid var(--line); }
 .det-badge.badge-culled { background: rgba(229, 87, 92, 0.14); color: var(--bad); border: 1px solid rgba(229, 87, 92, 0.3); }
 .det-badge.badge-ocr { background: rgba(207, 174, 90, 0.14); color: var(--warn); border: 1px solid rgba(207, 174, 90, 0.3); }
+.det-badge.badge-unlisted { background: rgba(207, 174, 90, 0.14); color: var(--warn); border: 1px solid rgba(207, 174, 90, 0.3); }
+.det-badge.badge-entry { background: var(--surface-3); color: var(--text-dim); border: 1px solid var(--line); }
+.det-shared-number { margin: 0 0 var(--space-2); font-size: var(--fs-xs); color: var(--warn); }
+.det-read-alt { margin-left: var(--space-1); font-size: var(--fs-xs); color: var(--text-mute); }
 .det-badge.badge-background { background: var(--surface-3); color: var(--text-dim); border: 1px solid var(--line); }
 /* A background car is real but not what the frame is of: dim it, never hide it. */
 .det-card.background { opacity: .5; }

@@ -162,7 +162,7 @@ export function ImportDialog({ draft, setDraft, profile, setProfile, settings, s
               </div>
               <GroupingFields value={grouping} onChange={(patch) => setGrouping((current) => ({ ...current, ...patch }))} idPrefix="import" />
               {readsNumbers && (
-                <div className="field-row import-entries"><FilePick label={t('Entry list CSV…')} accept=".csv,text/csv" onFile={(file) => void run(async () => { const result = await call<{ count: number }>('import_entries', { csv: await file.text() }); setEntries(t('{count} entries loaded', { count: result.count })); })} /><span className="muted">{entries}</span></div>
+                <div className="field-row import-entries"><FilePick label={t('Entry list (CSV or JSON)…')} accept=".csv,text/csv,.json,application/json" onFile={(file) => void run(async () => { const result = await call<{ count: number }>('import_entries', { csv: await file.text() }); setEntries(t('{count} entries loaded', { count: result.count })); })} /><span className="muted">{entries}</span></div>
               )}
             </div>
           </details>

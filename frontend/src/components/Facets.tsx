@@ -51,7 +51,8 @@ export function Facets({ preset, overrides = {}, facets, facet, onPick }: Props)
                       ) : (
                         <>
                           <span className="n">{t(facetText(kind, item.value))}</span>
-                          <span className="who">{item.who}</span>
+                          <span className="who" title={item.note ? `${item.who} · ${item.note}` : item.who || undefined}>{item.who}</span>
+                          {item.unsure && <span className="facet-unsure" title={item.note}>{t('Not listed')}</span>}
                         </>
                       )}
                       <span className="c">{item.count}</span>
