@@ -511,6 +511,10 @@ pub struct Settings {
     /// The reader every album uses: [`crate::packs::PACK_AUTO`] ("auto") lets
     /// the album's shoot type decide, or a pack id (for example "people").
     pub vlm_pack: String,
+    /// Which size of the built-in models to use: "auto" (the default: Best
+    /// when it fits the card, else Smaller), "best" or "small". One setting
+    /// for the Spotter and the Decider (see [`crate::model_size`]).
+    pub model_size: String,
     /// Developer override: a local GGUF path or catalogue file name for the
     /// built-in spotter. Empty uses the hardcoded default (or `CONROD_VLM_MODEL`).
     pub vlm_override_model: String,
@@ -780,6 +784,7 @@ impl Default for Settings {
             max_text_items: 12,
             use_vlm: true,
             vlm_pack: crate::packs::PACK_AUTO.into(),
+            model_size: crate::model_size::SIZE_AUTO.into(),
             vlm_override_model: String::new(),
             vlm_override_mmproj: String::new(),
             vlm_override_prompt: String::new(),
@@ -1493,6 +1498,20 @@ mod tests {
     fn settings_without_blur_strictness_load_as_moderate() {
         let settings: Settings = serde_json::from_str(r#"{"scan_profile":"motorsport"}"#).unwrap();
         assert_eq!(settings.blur_strictness, "moderate");
+    }
+
+    #[test]
+    fn a_settings_file_without_a_model_size_reads_auto_and_an_unknown_one_is_auto() {
+        use crate::model_size::{ModelSize, SizeChoice};
+        let settings: Settings = serde_json::from_str(r#"{"scan_profile":"motorsport"}"#).unwrap();
+        assert_eq!(settings.model_size, "auto");
+        assert_eq!(SizeChoice::parse(&settings.model_size), SizeChoice::Auto);
+        let small: Settings = serde_json::from_str(r#"{"model_size":"small"}"#).unwrap();
+        let fixed = SizeChoice::parse(&small.model_size);
+        assert_eq!(fixed, SizeChoice::Fixed(ModelSize::Small));
+        let odd: Settings = serde_json::from_str(r#"{"model_size":"huge"}"#).unwrap();
+        assert_eq!(odd.model_size, "huge", "kept as written");
+        assert_eq!(SizeChoice::parse(&odd.model_size), SizeChoice::Auto);
     }
 
     #[test]

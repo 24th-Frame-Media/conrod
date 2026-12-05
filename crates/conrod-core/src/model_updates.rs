@@ -26,6 +26,10 @@ pub struct Tracked {
     /// The pointer file's roles for the two files (see [`models::ROLES`]).
     pub weights_role: &'static str,
     pub mmproj_role: &'static str,
+    /// The Smaller build's own roles: installing it never replaces the Best
+    /// files (see [`crate::model_size`]).
+    pub small_weights_role: &'static str,
+    pub small_mmproj_role: &'static str,
 }
 
 /// The models an update check looks at.
@@ -38,6 +42,8 @@ pub const TRACKED: [Tracked; 2] = [
         mmproj: models::SPOTTER_MMPROJ,
         weights_role: "spotter",
         mmproj_role: "spotter-mmproj",
+        small_weights_role: "spotter-small",
+        small_mmproj_role: "spotter-small-mmproj",
     },
     Tracked {
         id: "decider",
@@ -47,6 +53,8 @@ pub const TRACKED: [Tracked; 2] = [
         mmproj: models::DECIDER_2B_MMPROJ,
         weights_role: "decider",
         mmproj_role: "decider-mmproj",
+        small_weights_role: "decider-small",
+        small_mmproj_role: "decider-small-mmproj",
     },
 ];
 
@@ -221,6 +229,16 @@ impl ModelUpdate {
     pub fn waiting(&self) -> bool {
         self.kind != Kind::NewVariant
     }
+
+    /// Whether this offer adds the Smaller build beside the Best one (its
+    /// files take the Smaller roles), rather than replacing what is in use.
+    pub fn adds_size(&self) -> bool {
+        self.kind == Kind::NewVariant
+            && self
+                .files
+                .iter()
+                .any(|file| crate::model_size::small_role(&file.role))
+    }
 }
 
 /// What is on this PC for one tracked model: the file names in use and their
@@ -231,6 +249,9 @@ pub struct Installed {
     pub mmproj: String,
     pub weights_sha256: Option<String>,
     pub mmproj_sha256: Option<String>,
+    /// The model's other files already on this PC (the other size's), so a
+    /// size that is installed is never offered again.
+    pub extra: Vec<String>,
 }
 
 fn offer(
@@ -375,6 +396,38 @@ pub fn compare(model: &Tracked, have: &Installed, remote: &[RemoteFile]) -> Vec<
     variants.sort_by(|a, b| a.1.quant.cmp(&b.1.quant));
     let mut out = Vec::new();
     for (weights, name) in variants {
+        // The Smaller build Conrod knows by name is the same model's other
+        // size: offered with its own roles and projector, and never again
+        // once it is on this PC.
+        let known = crate::model_size::variant_for_weights(&weights.path)
+            .filter(|variant| variant.model.id() == model.id)
+            .filter(|variant| variant.size == crate::model_size::ModelSize::Small);
+        if let Some(variant) = known {
+            if have.extra.iter().any(|file| file == &weights.path) {
+                continue;
+            }
+            let mut files: Vec<UpdateFile> = file(weights, model.small_weights_role)
+                .into_iter()
+                .collect();
+            let shared = variant.mmproj == have.mmproj;
+            if !shared && !have.extra.iter().any(|file| file == variant.mmproj) {
+                let Some(proj) = remote.iter().find(|entry| entry.path == variant.mmproj) else {
+                    continue;
+                };
+                let Some(proj) = file(proj, model.small_mmproj_role) else {
+                    continue;
+                };
+                files.push(proj);
+            }
+            out.push(offer(
+                model,
+                Kind::NewVariant,
+                mine.tag(),
+                name.tag(),
+                files,
+            ));
+            continue;
+        }
         let Some(proj) = projector(name.version, mine) else {
             continue;
         };
@@ -441,6 +494,7 @@ mod tests {
             mmproj: SPOTTER_V4_MMPROJ.into(),
             weights_sha256: weights_sha.map(sha),
             mmproj_sha256: mmproj_sha.map(sha),
+            extra: Vec::new(),
         }
     }
 
@@ -626,6 +680,65 @@ mod tests {
     }
 
     #[test]
+    fn the_smaller_build_is_the_same_models_other_size_and_never_offered_twice() {
+        // The Spotter's Smaller build shares the projector on this PC.
+        let listing = remote(&[
+            (SPOTTER_V4, 'a', 2_000),
+            (SPOTTER_V4_MMPROJ, 'b', 800),
+            (models::SPOTTER_SMALL, 'd', 1_100),
+        ]);
+        let offers = compare(spotter(), &have(Some('a'), Some('b')), &listing);
+        assert_eq!(offers.len(), 1, "{offers:?}");
+        let update = &offers[0];
+        assert_eq!(update.kind, Kind::NewVariant);
+        assert!(update.adds_size(), "it adds a size, it replaces nothing");
+        assert_eq!(update.files.len(), 1);
+        assert_eq!(update.files[0].role, "spotter-small");
+        // Once it is on this PC it is not an update again.
+        let mut both = have(Some('a'), Some('b'));
+        both.extra.push(models::SPOTTER_SMALL.into());
+        assert!(compare(spotter(), &both, &listing).is_empty());
+
+        // The Decider's Smaller build brings its own 8-bit projector.
+        let decider = tracked("decider").unwrap();
+        let mine = Installed {
+            weights: models::DECIDER_2B.into(),
+            mmproj: models::DECIDER_2B_MMPROJ.into(),
+            weights_sha256: Some(sha('a')),
+            mmproj_sha256: Some(sha('b')),
+            extra: Vec::new(),
+        };
+        let listing = remote(&[
+            (models::DECIDER_2B, 'a', 2_000),
+            (models::DECIDER_2B_MMPROJ, 'b', 800),
+            (models::DECIDER_SMALL, 'd', 1_300),
+            (models::DECIDER_SMALL_MMPROJ, 'e', 400),
+        ]);
+        let offers = compare(decider, &mine, &listing);
+        assert_eq!(offers.len(), 1, "{offers:?}");
+        let roles: Vec<_> = offers[0].files.iter().map(|f| f.role.as_str()).collect();
+        assert_eq!(roles, ["decider-small", "decider-small-mmproj"]);
+        assert_eq!(offers[0].total_bytes, 1_700);
+        assert!(offers[0].adds_size());
+        // Its projector not published yet: not offered.
+        let partial = remote(&[(models::DECIDER_SMALL, 'd', 1_300)]);
+        assert!(compare(decider, &mine, &partial).is_empty());
+        // Installed: quiet.
+        let mut both = mine.clone();
+        both.extra.push(models::DECIDER_SMALL.into());
+        both.extra.push(models::DECIDER_SMALL_MMPROJ.into());
+        assert!(compare(decider, &both, &listing).is_empty());
+        // A plain newer version still replaces Best, and never adds a size.
+        let newer = remote(&[
+            ("conrod-decider-2b-v5-q8_0.gguf", 'f', 2_000),
+            ("mmproj-conrod-decider-2b-v5-f16.gguf", '1', 800),
+        ]);
+        let offers = compare(decider, &mine, &newer);
+        assert_eq!(offers[0].kind, Kind::NewerVersion);
+        assert!(!offers[0].adds_size());
+    }
+
+    #[test]
     fn a_pointer_named_newer_install_compares_from_its_own_version() {
         let listing = remote(&[
             ("conrod-spotter-2b-v5-q8_0.gguf", 'e', 2_100),
@@ -636,6 +749,7 @@ mod tests {
             mmproj: "mmproj-conrod-spotter-2b-v5-f16.gguf".into(),
             weights_sha256: Some(sha('e')),
             mmproj_sha256: Some(sha('f')),
+            extra: Vec::new(),
         };
         assert!(compare(spotter(), &now, &listing).is_empty());
     }

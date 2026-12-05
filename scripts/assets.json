@@ -192,6 +192,32 @@
       ]
     },
     {
+      "name": "conrod-decider-2b-v4-q4_k_m.gguf",
+      "dest": "models",
+      "extract": false,
+      "optional": true,
+      "licence": "Apache-2.0 (Conrod Decider v4, the Smaller build: 4-bit weights, same accuracy, 1.4 GB)",
+      "note": "Public Hugging Face repo, Apache-2.0. Pairs with its own 8-bit projector: about 3.0 GiB of VRAM measured.",
+      "sha256": "8dcc8a7aad40791ceb68ca1dea0a4fa3dc0b61fceb85fb9b2c6da93ca62edbbc",
+      "size": 1357800832,
+      "sources": [
+        "https://huggingface.co/kapsikkum/conrod-decider-2b/resolve/main/conrod-decider-2b-v4-q4_k_m.gguf"
+      ]
+    },
+    {
+      "name": "mmproj-conrod-decider-2b-v4-q8_0.gguf",
+      "dest": "models",
+      "extract": false,
+      "optional": true,
+      "licence": "Apache-2.0 (Conrod Decider v4 vision projector, 8-bit, for the Smaller build)",
+      "note": "Public Hugging Face repo, Apache-2.0.",
+      "sha256": "3af683137d3e2dd7a0589a8fdf6bc6506ae8bea5b10b4a9146bb4b352b1af4a8",
+      "size": 445053152,
+      "sources": [
+        "https://huggingface.co/kapsikkum/conrod-decider-2b/resolve/main/mmproj-conrod-decider-2b-v4-q8_0.gguf"
+      ]
+    },
+    {
       "name": "conrod-spotter-2b-v4-q8_0.gguf",
       "dest": "models",
       "extract": false,
@@ -217,6 +243,20 @@
       "size": 819394784,
       "sources": [
         "https://huggingface.co/kapsikkum/conrod-spotter-2b/resolve/main/mmproj-conrod-spotter-2b-v4-f16.gguf"
+      ]
+    },
+    {
+      "name": "conrod-spotter-2b-v4-q4_k_m.gguf",
+      "dest": "models",
+      "extract": false,
+      "pack": "vehicles",
+      "optional": true,
+      "licence": "Apache-2.0 (conrod-spotter-2b-v4, the Smaller build: 4-bit weights, within a point of the full build, 1.1 GB)",
+      "note": "Public Hugging Face repo, Apache-2.0. Shares the F16 projector with the full build: about 2.5 GiB of VRAM measured, 22 percent faster per crop.",
+      "sha256": "01aecb6b1df13229f87b031ea217221b9b9be0994860a74bea7501f7e304530b",
+      "size": 1107410272,
+      "sources": [
+        "https://huggingface.co/kapsikkum/conrod-spotter-2b/resolve/main/conrod-spotter-2b-v4-q4_k_m.gguf"
       ]
     },
     {

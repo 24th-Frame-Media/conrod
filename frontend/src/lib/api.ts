@@ -100,6 +100,8 @@ export const engine = {
   installModelUpdate: (id: string) => call<{ operation: string; id: string; progressId: string }>('install_model_update', { id }),
   /** Remove one installed reader pack's files from this PC. */
   removePack: (pack: string) => call<{ pack: string; removed: string[] }>('remove_pack', { pack }),
+  /** Remove the size of a built-in model that is not in use, to free disk space. */
+  removeModelSize: (model: string, size: string) => call<{ model: string; size: string; removed: string[] }>('remove_model_size', { model, size }),
   saveSettings: (settings: Settings) => call<Settings>('save_settings', settings),
   workerLimits: () => call<import('./types').WorkerLimits>('worker_limits'),
   known: () => call<KnownVehicle[]>('known'),

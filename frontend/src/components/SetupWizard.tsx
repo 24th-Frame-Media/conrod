@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { call, engine } from '../lib/api';
+import { call, engine, mocked } from '../lib/api';
 import { builtinVisionEnabled, localModelNeeds, needsLine, setBuiltinVision, vramConsequence, vramWords } from '../lib/aiCard.mjs';
 import { sizeWords } from '../lib/decider.mjs';
 import {
   PEOPLE_ANSWERS, PEOPLE_PRESETS, READ_KEYS, READ_LABELS, WIZARD_GROUPS, answersFromProfile, buildProfile, choiceTitle, listWords,
   orderSelected, prefilledReads, profileOf, readerApplies, summaryLines, type PeopleAnswer,
 } from '../lib/wizard.mjs';
-import type { DeciderStatus, ModelInfo, Settings } from '../lib/types';
+import { sizeChoice, sizeDownloadIds, sizeOption, sizeToInstall, wizardSizeOptions } from '../lib/modelSize.mjs';
+import type { DeciderStatus, ModelInfo, ModelSizes, Settings } from '../lib/types';
 import { Icon, Portal } from './basics';
 import { StrictnessSlider } from './StrictnessSlider';
 import { t, tx } from '../lib/i18n.mjs';
@@ -24,6 +25,8 @@ type Props = {
 
 const STEPS = [tx('What you shoot'), tx('People and reading'), tx('How picky'), tx('This computer'), tx('All set')] as const;
 const gb = (bytes: number) => (bytes / 2 ** 30).toFixed(1) + ' GB';
+/** Dev mock only: `&wizstep=3` opens the wizard on that screen for screenshots. */
+const devStep = () => (import.meta.env.DEV && mocked ? Math.min(STEPS.length - 1, Math.max(0, Number(new URLSearchParams(location.search).get('wizstep')) || 0)) : 0);
 
 /**
  * First-run setup: five short screens that tune Conrod to the photographer. Every answer is optional (Enter or Next
@@ -47,15 +50,18 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
   const [visionRow, setVisionRow] = useState<ModelInfo | null>(null);
   const [useVision, setUseVision] = useState<boolean | null>(null);
   const [deciderRow, setDeciderRow] = useState<ModelInfo | null>(null);
+  // Best quality, Smaller and faster, or Automatic: the engine's facts and the answer.
+  const [sizes, setSizes] = useState<ModelSizes | null>(null);
+  const [size, setSizeWord] = useState<string>(() => sizeChoice(settings));
   const [saving, setSaving] = useState(false);
   const sheet = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!visible) return;
-    setStep(0);
+    setStep(devStep());
     setSelected(initial.selected); setDefaultId(initial.defaultId); setPeople(initial.people); setReads(initial.reads);
     setBlur(initial.blur); setMomentsRank(initial.momentsRank); setUseDecider(null); setStatus(null);
-    setVisionRow(null); setUseVision(null); setDeciderRow(null);
+    setVisionRow(null); setUseVision(null); setDeciderRow(null); setSizes(null); setSizeWord(sizeChoice(settings));
   }, [visible]); // eslint-disable-line react-hooks/exhaustive-deps -- reseed on open only
   useEffect(() => {
     if (!visible || step !== 3 || status) return;
@@ -64,6 +70,7 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
       .then((m) => {
         setVisionRow(m.rows.find((r) => r.id === 'builtin-vision') ?? null);
         setDeciderRow(m.rows.find((r) => r.id === 'decider') ?? null);
+        setSizes(m.sizes ?? null);
       })
       .catch(() => undefined);
   }, [visible, step, status]);
@@ -85,11 +92,17 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
   // One size per model: the engine's own download and video-memory figures, with
   // the same wording for both (see needsLine). Below the video-memory figure the
   // model cannot be held.
-  const visionNeeds = localModelNeeds('conrod-spotter-2b', visionRow);
-  const deciderNeeds = localModelNeeds('conrod-decider-local', {
-    ...deciderRow,
-    vramBytes: typeof status?.needs === 'number' ? status.needs : deciderRow?.vramBytes,
-  });
+  // The size chosen below decides what is downloaded and what it needs.
+  const freeBytes = status?.gpu ? status.gpu.free : sizes?.freeBytes ?? null;
+  const visionSize = sizeOption(sizes?.spotter, sizeToInstall(size, sizes?.spotter, freeBytes) ?? 'small');
+  const deciderSize = sizeOption(sizes?.decider, sizeToInstall(size, sizes?.decider, freeBytes) ?? 'small');
+  const sizeChoices = sizes ? wizardSizeOptions([sizes.spotter, sizes.decider], freeBytes, size) : [];
+  const visionNeeds = localModelNeeds('conrod-spotter-2b', visionSize && visionRow?.downloaded !== true
+    ? { total_bytes: visionSize.missingBytes, vramBytes: visionSize.vramBytes }
+    : visionRow);
+  const deciderNeeds = localModelNeeds('conrod-decider-local', deciderSize
+    ? { total_bytes: deciderSize.downloadBytes, vramBytes: deciderSize.vramBytes }
+    : { ...deciderRow, vramBytes: typeof status?.needs === 'number' ? status.needs : deciderRow?.vramBytes });
   const VISION_VRAM = visionNeeds.vram;
   const visionInstalled = visionRow?.downloaded === true;
   const visionAvailable = visionRow?.available !== false;
@@ -122,11 +135,14 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
       }
       if (!skip && status != null && installed && wantDecider !== status.enabled) patch.use_decider = wantDecider;
       else if (!skip && installDecider) patch.use_decider = true;
+      if (!skip && sizes != null && size !== sizeChoice(settings)) patch.model_size = size;
       const saved = await call<Settings>('save_settings', patch);
       onSaved(saved);
       if (installVision) {
         try {
-          await engine.installModels([...(visionRow?.assets ?? [])]);
+          // Exactly the chosen size's files when the engine said which.
+          const ids = sizeDownloadIds('spotter', visionSize);
+          await engine.installModels(ids.length ? ids : [...(visionRow?.assets ?? [])]);
           toast(t("Downloading the photo helper. It carries on in the background."), { tone: 'ok' });
         } catch (e) {
           toast(String(e), { tone: 'error' });
@@ -148,7 +164,7 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
     } finally {
       setSaving(false);
     }
-  }, [settings, profile, visionRow, visionInstalled, wantVision, visionAvailable, builtinOn, wantDecider, installDecider, installed, status, onSaved, onClose, toast]);
+  }, [settings, profile, visionRow, visionInstalled, wantVision, visionAvailable, builtinOn, wantDecider, installDecider, installed, status, sizes, size, visionSize, onSaved, onClose, toast]);
 
   const last = step === STEPS.length - 1;
   const next = () => { if (last) void save(false); else setStep((s) => s + 1); };
@@ -291,6 +307,21 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
                   <>
                     <p><b>{status.gpu ? status.gpu.name : t("No graphics card found")}</b>
                       {status.gpu && <span className="muted"> {t('{used} video memory, {free} free', { used: gb(status.gpu.total), free: gb(status.gpu.free) })}</span>}</p>
+                    {sizeChoices.length > 0 && (
+                      <fieldset className="wizard-ask wizard-size">
+                        <legend>{t("Model size")}</legend>
+                        <p className="muted wizard-note">{t("Smaller and faster needs less video memory and reads about as well. Change it any time in Settings.")}</p>
+                        {sizeChoices.map((option) => (
+                          <label key={option.size} className={`wizard-radio${option.ready ? '' : ' off'}`}>
+                            <input type="radio" name="model-size" checked={option.selected} disabled={!option.ready} onChange={() => setSizeWord(option.size)} />
+                            <span>
+                              <b>{option.label}</b>
+                              {option.detail && <small className={option.recommended ? 'wizard-tag' : undefined}>{option.detail}</small>}
+                            </span>
+                          </label>
+                        ))}
+                      </fieldset>
+                    )}
                     {!visionFits && (
                       <>
                         <p className="muted">

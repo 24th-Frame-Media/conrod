@@ -13,6 +13,7 @@
 //! override or download), the bundled `models/` folders, then the on-disk caches
 //! an earlier install may have left behind for the two plate models.
 
+use crate::model_size::{self, ModelSize, SizeChoice, SizedModel, Variant};
 use crate::settings::data_root;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -57,6 +58,11 @@ pub const SPOTTER_MMPROJ: &str = "mmproj-conrod-spotter-2b-v4-f16.gguf";
 /// plus its own F16 vision projector. Opt-in (optional in scripts/assets.json).
 pub const DECIDER_2B: &str = "conrod-decider-2b-v4-q8_0.gguf";
 pub const DECIDER_2B_MMPROJ: &str = "mmproj-conrod-decider-2b-v4-f16.gguf";
+/// The Smaller builds of the same two models (see [`crate::model_size`]). The
+/// Spotter's shares [`SPOTTER_MMPROJ`]; the Decider's has an 8-bit projector.
+pub const SPOTTER_SMALL: &str = "conrod-spotter-2b-v4-q4_k_m.gguf";
+pub const DECIDER_SMALL: &str = "conrod-decider-2b-v4-q4_k_m.gguf";
+pub const DECIDER_SMALL_MMPROJ: &str = "mmproj-conrod-decider-2b-v4-q8_0.gguf";
 /// The llama.cpp runtime asset (a folder id, unpacked under <data>/tools).
 pub const DECIDER_RUNTIME: &str = "decider-runtime";
 const OCR_DETECTOR_V3: &str = "ch_PP-OCRv3_det_infer.onnx";
@@ -145,12 +151,19 @@ fn find_exact(name: &str) -> Option<PathBuf> {
 }
 
 /// The model files an update may replace with a newer build under another
-/// name: (role in the pointer file, compiled-in file name).
-pub const ROLES: [(&str, &str); 4] = [
+/// name: (role in the pointer file, compiled-in file name). Each size has its
+/// own roles, so updating one size never replaces the other. The Spotter's
+/// two sizes share one projector file; its Best role comes first, so
+/// [`role_of`] names that one.
+pub const ROLES: [(&str, &str); 8] = [
     ("spotter", SPOTTER),
     ("spotter-mmproj", SPOTTER_MMPROJ),
     ("decider", DECIDER_2B),
     ("decider-mmproj", DECIDER_2B_MMPROJ),
+    ("spotter-small", SPOTTER_SMALL),
+    ("spotter-small-mmproj", SPOTTER_MMPROJ),
+    ("decider-small", DECIDER_SMALL),
+    ("decider-small-mmproj", DECIDER_SMALL_MMPROJ),
 ];
 
 /// The role a compiled-in file name fills, if an update may replace it.
@@ -203,10 +216,33 @@ fn resolve(
     name: &str,
     locate: impl Fn(&str) -> Option<PathBuf>,
 ) -> Option<PathBuf> {
-    let chosen = role_of(name).and_then(|role| roles.get(role));
+    resolve_role(roles, role_of(name), name, locate)
+}
+
+/// [`resolve`] for an explicit role. A pointer entry that crosses sizes (a
+/// Best role naming a file only a Smaller build uses, which an update from
+/// before sizes could write) is ignored: one size never stands in for the
+/// other.
+fn resolve_role(
+    roles: &BTreeMap<String, String>,
+    role: Option<&str>,
+    name: &str,
+    locate: impl Fn(&str) -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    let chosen = role
+        .and_then(|role| roles.get(role).map(|file| (role, file)))
+        .filter(|(role, file)| model_size::small_role(role) || !model_size::small_only(file))
+        .map(|(_, file)| file);
     chosen
         .and_then(|file| locate(file.as_str()))
         .or_else(|| locate(name))
+}
+
+/// The file a role uses on this PC: the pointer's newer build when it is on
+/// disk, else the compiled-in `name`. A variant's files are found this way,
+/// so the Spotter's shared projector resolves per size.
+pub fn find_role(role: &str, name: &str) -> Option<PathBuf> {
+    resolve_role(&read_pointer(&pointer_path()), Some(role), name, find_exact)
 }
 
 /// The file name a compiled-in model name stands for on this PC right now:
@@ -215,6 +251,97 @@ pub fn current_name(name: &str) -> String {
     find(name)
         .and_then(|path| path.file_name().map(|f| f.to_string_lossy().into_owned()))
         .unwrap_or_else(|| name.to_string())
+}
+
+// ── the two sizes of the built-in models ─────────────────────────────────
+
+/// The photographer's `model_size` setting, applied by the engine at start-up
+/// and on every save.
+static SIZE_CHOICE: std::sync::Mutex<SizeChoice> = std::sync::Mutex::new(SizeChoice::Auto);
+/// How to ask the card for its free video memory (the engine registers it;
+/// without it the memory counts as unknown and Best is preferred).
+static FREE_VRAM: std::sync::OnceLock<fn() -> Option<u64>> = std::sync::OnceLock::new();
+/// The size each model holds while it is loaded (Spotter, Decider). A loaded
+/// model takes video memory itself, so the free figure would otherwise
+/// suggest the other size while it runs.
+static HELD: std::sync::Mutex<[Option<ModelSize>; 2]> = std::sync::Mutex::new([None, None]);
+
+fn slot(model: SizedModel) -> usize {
+    match model {
+        SizedModel::Spotter => 0,
+        SizedModel::Decider => 1,
+    }
+}
+
+/// The size setting in force for this process.
+pub fn size_choice() -> SizeChoice {
+    *SIZE_CHOICE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Apply the `model_size` setting. Returns whether it changed.
+pub fn set_size_choice(choice: SizeChoice) -> bool {
+    let mut current = SIZE_CHOICE.lock().unwrap_or_else(|e| e.into_inner());
+    let changed = *current != choice;
+    *current = choice;
+    changed
+}
+
+/// Register how to read the card's free video memory. The first call wins.
+pub fn set_free_vram_probe(probe: fn() -> Option<u64>) {
+    let _ = FREE_VRAM.set(probe);
+}
+
+/// The card's free video memory now, if anything can tell.
+pub fn free_vram() -> Option<u64> {
+    FREE_VRAM.get().and_then(|probe| probe())
+}
+
+/// Record the size a model loaded with (`Some`), or that it was released.
+pub fn hold_size(model: SizedModel, size: Option<ModelSize>) {
+    HELD.lock().unwrap_or_else(|e| e.into_inner())[slot(model)] = size;
+}
+
+/// The size a model is loaded with right now, if it is.
+pub fn held_size(model: SizedModel) -> Option<ModelSize> {
+    HELD.lock().unwrap_or_else(|e| e.into_inner())[slot(model)]
+}
+
+/// The two files of one size, resolved through that size's pointer roles.
+pub fn variant_files(variant: &Variant) -> Option<(PathBuf, PathBuf)> {
+    Some((
+        find_role(variant.weights_role, variant.weights)?,
+        find_role(variant.mmproj_role, variant.mmproj)?,
+    ))
+}
+
+/// Whether both files of one size are on disk.
+pub fn variant_installed(variant: &Variant) -> bool {
+    variant_files(variant).is_some()
+}
+
+/// Whether `size` of `model` is installed.
+pub fn size_installed(model: SizedModel, size: ModelSize) -> bool {
+    variant_installed(model.variant(size))
+}
+
+/// The size of `model` this PC uses now: the one it is loaded with, else the
+/// one that would load (see [`model_size::load_choice`]), else the one a
+/// download would fetch.
+pub fn current_size(model: SizedModel) -> ModelSize {
+    if let Some(size) = held_size(model).filter(|size| size_installed(model, *size)) {
+        return size;
+    }
+    model_size::effective(
+        model,
+        size_choice(),
+        |size| size_installed(model, size),
+        free_vram(),
+    )
+}
+
+/// The variant [`current_size`] names.
+pub fn current_variant(model: SizedModel) -> &'static Variant {
+    model.variant(current_size(model))
 }
 
 /// The folder holding the OCR models (PP-OCRv4, else the older v3), which the
@@ -303,15 +430,37 @@ fn archive_tool_in(
     })
 }
 
-/// The (weights, projector) pair a pack loads.
+/// The (weights, projector) pair a pack loads: for a model that comes in two
+/// sizes, the size this PC uses now (see [`current_size`]).
 pub fn vision_pair(pack: &crate::packs::VisionPack) -> (&'static str, &'static str) {
-    (pack.weights, pack.mmproj)
+    match SizedModel::for_best_weights(pack.weights) {
+        Some(model) => {
+            let variant = current_variant(model);
+            (variant.weights, variant.mmproj)
+        }
+        None => (pack.weights, pack.mmproj),
+    }
 }
 
-/// Whether both of a pack's files are on disk. A weights file without its
-/// projector is not a reader and must never be selected.
+/// Whether both of a pack's files are on disk (either size, for a model that
+/// has two). A weights file without its projector is not a reader and must
+/// never be selected.
 pub fn pack_installed(pack: &crate::packs::VisionPack) -> bool {
-    find(pack.weights).is_some() && find(pack.mmproj).is_some()
+    match SizedModel::for_best_weights(pack.weights) {
+        Some(model) => ModelSize::ALL
+            .into_iter()
+            .any(|size| size_installed(model, size)),
+        None => find(pack.weights).is_some() && find(pack.mmproj).is_some(),
+    }
+}
+
+/// The video memory a pack reserves: the size in use for a model that has
+/// two, else the pack's measured footprint.
+pub fn pack_vram(pack: &crate::packs::VisionPack) -> u64 {
+    match SizedModel::for_best_weights(pack.weights) {
+        Some(model) => current_variant(model).vram_bytes,
+        None => pack.vram_bytes,
+    }
 }
 
 /// The (weights, projector) pair the built-in vision server loads when no pack
@@ -794,6 +943,59 @@ mod tests {
         assert_eq!(role_of(SPOTTER), Some("spotter"));
         assert_eq!(role_of(DECIDER_2B_MMPROJ), Some("decider-mmproj"));
         assert_eq!(role_of(VISION), None);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn each_size_keeps_its_own_pointer_role_and_never_stands_in_for_the_other() {
+        let root = scratch("sizes");
+        for name in [SPOTTER, SPOTTER_MMPROJ, SPOTTER_SMALL] {
+            touch(&root.join(name));
+        }
+        let locate = |name: &str| Some(root.join(name)).filter(|p| p.is_file());
+        let pick = |roles: &BTreeMap<String, String>, role: &str, name: &str| {
+            resolve_role(roles, Some(role), name, locate)
+        };
+        let best = &model_size::SPOTTER_VARIANTS[0];
+        let small = &model_size::SPOTTER_VARIANTS[1];
+        // No pointer: each size finds its own weights and the shared projector.
+        let none = BTreeMap::new();
+        let got = pick(&none, best.weights_role, best.weights);
+        assert_eq!(got, Some(root.join(SPOTTER)));
+        let got = pick(&none, small.weights_role, small.weights);
+        assert_eq!(got, Some(root.join(SPOTTER_SMALL)));
+        let got = pick(&none, small.mmproj_role, small.mmproj);
+        assert_eq!(got, Some(root.join(SPOTTER_MMPROJ)));
+        // An update of Best to v5 moves only Best's roles: Smaller keeps the
+        // v4 projector it was built with, and its own weights.
+        let v5 = "conrod-spotter-2b-v5-q8_0.gguf";
+        let v5_mmproj = "mmproj-conrod-spotter-2b-v5-f16.gguf";
+        touch(&root.join(v5));
+        touch(&root.join(v5_mmproj));
+        let mut roles = BTreeMap::new();
+        roles.insert("spotter".to_string(), v5.to_string());
+        roles.insert("spotter-mmproj".to_string(), v5_mmproj.to_string());
+        let got = pick(&roles, best.mmproj_role, best.mmproj);
+        assert_eq!(got, Some(root.join(v5_mmproj)));
+        let got = pick(&roles, small.mmproj_role, small.mmproj);
+        assert_eq!(got, Some(root.join(SPOTTER_MMPROJ)));
+        let got = pick(&roles, small.weights_role, small.weights);
+        assert_eq!(got, Some(root.join(SPOTTER_SMALL)));
+        // A Best role naming the Smaller weights (an update from before sizes
+        // could write that) is ignored: Best stays Best.
+        let mut crossed = BTreeMap::new();
+        crossed.insert("spotter".to_string(), SPOTTER_SMALL.to_string());
+        let got = resolve(&crossed, SPOTTER, locate);
+        assert_eq!(got, Some(root.join(SPOTTER)));
+        // A Smaller role may name its own file.
+        let mut own = BTreeMap::new();
+        own.insert("spotter-small".to_string(), SPOTTER_SMALL.to_string());
+        let got = pick(&own, small.weights_role, small.weights);
+        assert_eq!(got, Some(root.join(SPOTTER_SMALL)));
+        // The shared projector's role is Best's; each size has its own role.
+        assert_eq!(role_of(SPOTTER_SMALL), Some("spotter-small"));
+        assert_eq!(role_of(SPOTTER_MMPROJ), Some("spotter-mmproj"));
+        assert_eq!(role_of(DECIDER_SMALL_MMPROJ), Some("decider-small-mmproj"));
         std::fs::remove_dir_all(&root).unwrap();
     }
 

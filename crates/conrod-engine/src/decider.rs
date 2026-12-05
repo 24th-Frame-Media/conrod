@@ -7,6 +7,7 @@
 //! [`service`]`().decide(..)` as one more transport.
 
 use crate::lock;
+use conrod_core::model_size::{self, ModelSize, SizeChoice, SizedModel};
 use conrod_core::models;
 use conrod_core::settings::Settings;
 use conrod_core::tasks::TaskHub;
@@ -32,12 +33,23 @@ const IDLE_UNLOAD: Duration = Duration::from_secs(45);
 /// Finished requests the node remembers.
 const RECENT: usize = 8;
 /// The manifest assets an install fetches: the runtime and the two Conrod
-/// Decider files.
+/// Decider files (Best).
 const INSTALL_IDS: [&str; 3] = [
     models::DECIDER_RUNTIME,
     models::DECIDER_2B,
     models::DECIDER_2B_MMPROJ,
 ];
+
+/// What installing one size fetches: the runtime and that size's two files.
+pub fn install_ids(size: ModelSize) -> [&'static str; 3] {
+    match size {
+        ModelSize::Best => INSTALL_IDS,
+        ModelSize::Small => {
+            let variant = SizedModel::Decider.variant(ModelSize::Small);
+            [models::DECIDER_RUNTIME, variant.weights, variant.mmproj]
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
@@ -73,10 +85,12 @@ impl State {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Installed {
     pub runtime: bool,
-    /// The Conrod Decider weights.
+    /// The Conrod Decider weights (Best).
     pub weights: bool,
     /// Its vision projector.
     pub mmproj: bool,
+    /// Both files of the Smaller build.
+    pub small: bool,
 }
 
 impl Installed {
@@ -85,12 +99,29 @@ impl Installed {
             runtime: models::decider_runtime().is_some(),
             weights: models::find(models::DECIDER_2B).is_some(),
             mmproj: models::find(models::DECIDER_2B_MMPROJ).is_some(),
+            small: models::size_installed(SizedModel::Decider, ModelSize::Small),
         }
     }
-    /// Runtime, weights and projector are all there: the model is ready to load.
-    fn complete(&self) -> bool {
-        self.runtime && self.weights && self.mmproj
+
+    /// Both files of one size are on disk.
+    pub fn has(&self, size: ModelSize) -> bool {
+        match size {
+            ModelSize::Best => self.weights && self.mmproj,
+            ModelSize::Small => self.small,
+        }
     }
+
+    /// The runtime and one whole size are there: the model is ready to load.
+    fn complete(&self) -> bool {
+        self.runtime && (self.has(ModelSize::Best) || self.has(ModelSize::Small))
+    }
+}
+
+/// The size the decision model loads (or installs, with nothing on disk) for
+/// this setting and this much free video memory. See
+/// [`model_size::effective`].
+pub fn size_for(installed: Installed, choice: SizeChoice, free: Option<u64>) -> ModelSize {
+    model_size::effective(SizedModel::Decider, choice, |size| installed.has(size), free)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -108,21 +139,36 @@ fn gb_up(bytes: u64) -> String {
     format!("{:.1} GB", (bytes as f64 / GIB as f64 * 10.0).ceil() / 10.0)
 }
 
-/// What downloading the two Conrod Decider files costs (the runtime is shared).
-fn download_bytes() -> u64 {
+/// What downloading one size's two Conrod Decider files costs (the runtime
+/// is shared).
+fn download_bytes(size: ModelSize) -> u64 {
+    let files = SizedModel::Decider.variant(size).files();
     assets::manifest()
         .iter()
-        .filter(|a| [models::DECIDER_2B, models::DECIDER_2B_MMPROJ].contains(&a.id()))
+        .filter(|a| files.contains(&a.id()))
         .map(|a| a.size)
         .sum()
 }
 
-/// The state a machine is in, from facts only (testable without a GPU or files).
+/// The state a machine is in, from facts only (testable without a GPU or
+/// files), with the size setting at `auto`.
 pub fn plan(
     enabled: bool,
     installed: Installed,
     gpu: Option<&GpuMemory>,
     installing: bool,
+) -> Plan {
+    plan_sized(enabled, installed, gpu, installing, SizeChoice::Auto)
+}
+
+/// [`plan`] for a size setting: the size that would load (or install) must
+/// fit the free video memory.
+pub fn plan_sized(
+    enabled: bool,
+    installed: Installed,
+    gpu: Option<&GpuMemory>,
+    installing: bool,
+    choice: SizeChoice,
 ) -> Plan {
     let make = |state, message: &str| Plan {
         state,
@@ -134,13 +180,15 @@ pub fn plan(
             "No graphics card was found for the decision model.",
         );
     };
-    if !gating::fits(gpu.free) {
+    let size = size_for(installed, choice, Some(gpu.free));
+    let small = size == ModelSize::Small;
+    if !gating::fits_size(gpu.free, small) {
         return make(
             State::NoVram,
             &format!(
                 "Not enough video memory: {} free, needs {}.",
                 gb(gpu.free),
-                gb_up(gating::VRAM_NEEDED)
+                gb_up(gating::needed(small))
             ),
         );
     }
@@ -150,7 +198,7 @@ pub fn plan(
     if installing {
         return make(State::Installing, "Installing the decision model.");
     }
-    if !installed.complete() {
+    if !(installed.runtime && installed.has(size)) {
         return make(State::NotInstalled, "Not installed yet.");
     }
     make(State::Ready, "Ready.")
@@ -206,12 +254,16 @@ struct Live {
 struct Loaded {
     decider: Arc<Decider>,
     last_used: Instant,
+    /// The size it loaded with.
+    size: ModelSize,
 }
 
 struct Config {
     enabled: bool,
     /// A developer override: model and mmproj paths, already validated.
     over: Option<(PathBuf, PathBuf)>,
+    /// The `model_size` setting.
+    size: SizeChoice,
 }
 
 /// A counting semaphore for the slot.
@@ -253,6 +305,7 @@ impl Default for Service {
             cfg: Mutex::new(Config {
                 enabled: false,
                 over: None,
+                size: SizeChoice::Auto,
             }),
             model: Mutex::new(None),
             loading: AtomicBool::new(false),
@@ -346,11 +399,14 @@ impl Service {
             eprintln!("conrod: {warning}");
         }
         let over = over.map(|o| (o.model, o.mmproj));
+        let size = SizeChoice::parse(&settings.model_size);
         {
             let mut cfg = lock(&self.cfg);
-            let changed = cfg.over != over;
+            // A new size setting loads the other files on the next request.
+            let changed = cfg.over != over || cfg.size != size;
             cfg.enabled = wanted;
             cfg.over = over;
+            cfg.size = size;
             drop(cfg);
             if changed {
                 self.unload();
@@ -406,7 +462,23 @@ impl Service {
             };
         }
         let gpu = vram::query();
-        plan(enabled, Installed::probe(), gpu.as_ref(), installing)
+        let choice = lock(&self.cfg).size;
+        let installed = Installed::probe();
+        plan_sized(enabled, installed, gpu.as_ref(), installing, choice)
+    }
+
+    /// The size in use: the loaded one, else the one that would load (or
+    /// install) now.
+    fn size_now(&self, installed: Installed, gpu: Option<&GpuMemory>) -> ModelSize {
+        if let Some(loaded) = lock(&self.model).as_ref() {
+            return loaded.size;
+        }
+        size_for(installed, lock(&self.cfg).size, gpu.map(|g| g.free))
+    }
+
+    /// The size the decision model uses on this PC now.
+    pub fn size(&self) -> ModelSize {
+        self.size_now(Installed::probe(), vram::query().as_ref())
     }
 
     /// Settings card + Health row: everything the UI needs, in one object.
@@ -414,10 +486,13 @@ impl Service {
         let plan = self.plan_now();
         let installed = Installed::probe();
         let gpu = vram::query();
+        let size = self.size_now(installed, gpu.as_ref());
+        let choice = lock(&self.cfg).size;
+        let ids = install_ids(size);
         let manifest = assets::manifest();
         let missing_bytes: u64 = manifest
             .iter()
-            .filter(|a| INSTALL_IDS.contains(&a.id()))
+            .filter(|a| ids.contains(&a.id()))
             .filter(|a| !crate::setup::present(a))
             .map(|a| a.size)
             .sum();
@@ -431,7 +506,9 @@ impl Service {
             "needs_install": !installed.complete(),
             "download_bytes": missing_bytes,
             "gpu": gpu.as_ref().map(|g| json!({"name": g.name, "total": g.total, "free": g.free})),
-            "needs": gating::VRAM_NEEDED,
+            "needs": gating::needed(size == ModelSize::Small),
+            "size": size.word(),
+            "sizeChoice": choice.word(),
             "install": download.map(|(done, total)| json!({"done": done, "total": total})),
         })
     }
@@ -446,17 +523,19 @@ impl Service {
         let downloaded = installed.complete();
         let ready = matches!(state, State::Ready | State::Loading | State::Running);
         let detail = self.message(state, &plan);
+        let size = self.size_now(installed, vram::query().as_ref());
         json!({
             "id": "decider",
             "name": "Decision model",
-            "file": models::DECIDER_2B,
+            "file": SizedModel::Decider.variant(size).weights,
             "ready": ready,
             "downloaded": downloaded,
             "optional": true,
             "available": true,
             "detail": detail,
-            "total_bytes": download_bytes(),
-            "vramBytes": gating::VRAM_NEEDED,
+            "total_bytes": download_bytes(size),
+            "vramBytes": gating::needed(size == ModelSize::Small),
+            "size": size.word(),
         })
     }
 
@@ -487,17 +566,15 @@ impl Service {
     /// Drop the model: the VRAM goes back to the detector and faces.
     pub fn unload(&self) {
         if lock(&self.model).take().is_some() {
+            models::hold_size(SizedModel::Decider, None);
             self.bump();
         }
     }
 
-    fn files() -> Option<DeciderPaths> {
+    fn files(size: ModelSize) -> Option<DeciderPaths> {
         let runtime = models::decider_runtime()?;
-        Some(DeciderPaths::new(
-            runtime,
-            models::find(models::DECIDER_2B)?,
-            models::find(models::DECIDER_2B_MMPROJ)?,
-        ))
+        let (weights, mmproj) = models::variant_files(SizedModel::Decider.variant(size))?;
+        Some(DeciderPaths::new(runtime, weights, mmproj))
     }
 
     fn load(&self) -> Result<Arc<Decider>, String> {
@@ -507,6 +584,7 @@ impl Service {
             return Ok(l.decider.clone());
         }
         let over = lock(&self.cfg).over.clone();
+        let mut size = ModelSize::Best;
         let (paths, default_temperature) = if let Some((model, mmproj)) = over {
             let runtime =
                 models::decider_runtime().ok_or("The decision model runtime is not installed.")?;
@@ -518,15 +596,21 @@ impl Service {
             )
         } else {
             let plan = {
-                let enabled = lock(&self.cfg).enabled;
+                let (enabled, choice) = {
+                    let cfg = lock(&self.cfg);
+                    (cfg.enabled, cfg.size)
+                };
                 let gpu = vram::query();
-                plan(enabled, Installed::probe(), gpu.as_ref(), false)
+                let installed = Installed::probe();
+                size = size_for(installed, choice, gpu.as_ref().map(|g| g.free));
+                plan_sized(enabled, installed, gpu.as_ref(), false, choice)
             };
             if plan.state != State::Ready {
                 return Err(plan.message);
             }
             (
-                Self::files().ok_or("The decision model files are missing.")?,
+                Self::files(size).ok_or("The decision model files are missing.")?,
+                // Both sizes carry the same calibration key in their GGUF.
                 conrod_decider::DEFAULT_TEMPERATURE,
             )
         };
@@ -549,7 +633,9 @@ impl Service {
                 *model = Some(Loaded {
                     decider: decider.clone(),
                     last_used: Instant::now(),
+                    size,
                 });
+                models::hold_size(SizedModel::Decider, Some(size));
                 self.bump();
                 Ok(decider)
             }
@@ -742,11 +828,16 @@ impl Service {
             crate::setup::progress_error("decider", &e);
             return Err(e);
         };
-        if !gating::fits(gpu.free) {
-            let e = plan(true, Installed::default(), Some(&gpu), false).message;
+        // The size the setting asks for, or with `auto` the one this card
+        // holds; a PC with neither room is told how much it needs.
+        let choice = lock(&self.cfg).size;
+        let Some(size) = model_size::install_choice(SizedModel::Decider, choice, Some(gpu.free))
+            .filter(|size| gating::fits_size(gpu.free, *size == ModelSize::Small))
+        else {
+            let e = plan_sized(true, Installed::default(), Some(&gpu), false, choice).message;
             crate::setup::progress_error("decider", &e);
             return Err(e);
-        }
+        };
         if lock(&self.installing).is_some() {
             let e = "The decision model is already being installed.".to_string();
             crate::setup::progress_error("decider", &e);
@@ -754,15 +845,20 @@ impl Service {
         }
         *lock(&self.installing) = Some((0, 1));
         self.bump();
-        let result = self.install_steps(hub, stop);
+        let result = self.install_steps(hub, stop, size);
         *lock(&self.installing) = None;
         self.bump();
         result
     }
 
-    fn install_steps(&self, hub: &TaskHub, stop: &AtomicBool) -> Result<(), String> {
+    fn install_steps(
+        &self,
+        hub: &TaskHub,
+        stop: &AtomicBool,
+        which: ModelSize,
+    ) -> Result<(), String> {
         let manifest = assets::manifest();
-        let todo: Vec<&assets::Asset> = INSTALL_IDS
+        let todo: Vec<&assets::Asset> = install_ids(which)
             .iter()
             .filter_map(|id| manifest.iter().find(|a| a.id() == *id))
             .filter(|a| !crate::setup::present(a))
@@ -779,7 +875,11 @@ impl Service {
                 crate::setup::progress_note("decider", before + done.min(size), total);
             };
             match assets::install(asset, &asset.folder(), stop, &mut report) {
-                Ok(_) => task.finish(),
+                Ok(_) => {
+                    // The update check compares against this verified hash.
+                    crate::updates::record_install(asset);
+                    task.finish();
+                }
                 Err(e) => {
                     task.fail(e.clone());
                     crate::setup::progress_error("decider", &e);
@@ -843,6 +943,7 @@ mod tests {
             runtime: true,
             weights: true,
             mmproj: true,
+            small: false,
         }
     }
 
@@ -918,6 +1019,60 @@ mod tests {
                 models::DECIDER_2B_MMPROJ
             ]
         );
+    }
+
+    #[test]
+    fn the_smaller_build_runs_where_best_does_not_fit() {
+        let gib = |value: f64| Some((value * GIB as f64) as u64);
+        let small = Installed {
+            weights: false,
+            mmproj: false,
+            small: true,
+            ..all()
+        };
+        // 3.4 GiB free holds Smaller but not Best.
+        let p = plan(true, small, Some(&gpu(3.4)), false);
+        assert_eq!(p.state, State::Ready);
+        // An installed Best is never swapped for Smaller behind the user's back.
+        let p = plan(true, all(), Some(&gpu(3.4)), false);
+        assert_eq!(p.state, State::NoVram);
+        assert!(p.message.contains("needs 4.3 GB"), "{}", p.message);
+        // Nothing installed: Smaller is what this card would install...
+        let p = plan(true, Installed::default(), Some(&gpu(3.4)), false);
+        assert_eq!(p.state, State::NotInstalled);
+        // ...and below that the message names Smaller's need.
+        let p = plan(true, Installed::default(), Some(&gpu(2.9)), false);
+        assert_eq!(p.state, State::NoVram);
+        assert!(p.message.contains("needs 3.3 GB"), "{}", p.message);
+        // Both installed: auto loads what fits, Best first.
+        let both = Installed {
+            small: true,
+            ..all()
+        };
+        let auto = SizeChoice::Auto;
+        assert_eq!(size_for(both, auto, gib(12.0)), ModelSize::Best);
+        assert_eq!(size_for(both, auto, gib(3.4)), ModelSize::Small);
+        let fixed = SizeChoice::Fixed(ModelSize::Small);
+        assert_eq!(size_for(both, fixed, gib(12.0)), ModelSize::Small);
+        let best = SizeChoice::Fixed(ModelSize::Best);
+        let p = plan_sized(true, both, Some(&gpu(3.4)), false, best);
+        assert_eq!(p.state, State::NoVram, "a fixed Best says so");
+        // An install fetches exactly that size's files and the runtime.
+        assert_eq!(
+            install_ids(ModelSize::Small),
+            [
+                models::DECIDER_RUNTIME,
+                models::DECIDER_SMALL,
+                models::DECIDER_SMALL_MMPROJ
+            ]
+        );
+        assert_eq!(install_ids(ModelSize::Best), INSTALL_IDS);
+        // The gate's figures are the variant table's.
+        for size in ModelSize::ALL {
+            let variant = SizedModel::Decider.variant(size);
+            let needed = gating::needed(size == ModelSize::Small);
+            assert_eq!(variant.vram_bytes, needed, "{size:?}");
+        }
     }
 
     #[test]

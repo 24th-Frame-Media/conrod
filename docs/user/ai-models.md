@@ -287,6 +287,32 @@ The key test loads OpenCode's model list and spends no model credit.
 - **Save changes** at the bottom saves everything.
 - An album can follow this switch or set its own. When vision is off for an album, the scan screen says so ("vision model off for this album").
 
+### Two sizes: Best quality or Smaller and faster
+
+Conrod Spotter and Conrod Decider each come in two sizes. Both sizes are the same model, trained the same way; the
+smaller one stores its numbers more compactly, so it needs less video memory and a smaller download.
+
+| | Best quality | Smaller and faster |
+|---|---|---|
+| **Conrod Spotter** (reads cars and bikes) | needs about 3.5 GB of video memory, 2.7 GB download | needs about 2.8 GB of video memory, 1.9 GB download (1.1 GB if Best is already on this PC: the two share a file) |
+| **Conrod Decider** (judges moments) | needs about 4.3 GB of video memory, 3.0 GB download | needs about 3.3 GB of video memory, 1.8 GB download |
+
+- **Accuracy.** In our tests the smaller size read within about one point of the best one, and the smaller Decider
+  judged moments just as well.
+- **Speed.** The smaller Spotter is faster: about a fifth less time per car. The smaller Decider runs at the same speed
+  as the best one.
+- **Choosing.** In **Settings > Identification > AI models**, under **Advanced**, the **On this PC** card shows the
+  choice under Conrod Spotter and under Conrod Decider: **Automatic**, **Best quality** or **Smaller and faster**. Each
+  size says how much video memory it needs, how big its download is, and whether it is already **On this PC**. One
+  choice applies to both models. The first-run setup wizard offers the same choice on its **This computer** screen and
+  marks the one it recommends for your graphics card.
+- **Automatic** (the default) downloads Best quality when your graphics card has room for it, and Smaller and faster
+  when it does not. If neither fits, Conrod says so. When both sizes are on your PC it uses the one that fits, Best
+  first. It never swaps a Best quality model you already have for the smaller one on its own.
+- **Switching** to the other size downloads it the first time (press **Download**, or **Use** when it is already on
+  your PC). Conrod keeps both sizes until you press **Remove the other size**, which frees the disk space of the size
+  you are not using. Nothing is deleted when you change the choice.
+
 ### Keeping Conrod's own models up to date
 
 Conrod Spotter (it reads cars and bikes) and Conrod Decider (it answers the moment questions) are Conrod's own models.
@@ -306,7 +332,8 @@ a smaller 4-bit build that needs less video memory.
 - **What you see.** In **Settings > Identification > AI models**, on the **On this PC** card (and under **Advanced**):
   a row such as "A newer Conrod Spotter is ready (2.7 GB)", one line on what changed, an **Update** button, and when
   Conrod last checked. A small blue dot appears beside **Settings** in the sidebar while a newer model waits. Another
-  build of the same version (such as the smaller 4-bit one) is listed with a **Use this build** button but gets no dot.
+  build of the same version is listed with a **Use this build** button but gets no dot. The Smaller and faster size is
+  installed beside the Best one, never in its place, and once it is on your PC it is not offered again.
 - **Installing.** **Update** downloads the new files next to the old ones. If the download stops, pressing it again
   carries on where it stopped. Conrod checks every file against its fingerprint before using it, and only then
   switches over. Until that moment, and whenever a download fails or is cancelled, the model you had keeps working.
@@ -331,7 +358,7 @@ a smaller 4-bit build that needs less video memory.
 | "does not support images" or empty answers | The model cannot look at pictures | Pick one from the tables above, or filter by **Input: Image** on openrouter.ai/models |
 | **400**, "MissingSessionID" | A custom **Endpoint** points at OpenCode's Go base | Clear **Endpoint** so Conrod uses the credits base |
 | Numbers say "Number read by OCR only" | Vision is off or failed for that car | Check the vision switch and server; the scan screen says why |
-| "Not enough video memory: X free, needs Y" (decision model) | Another program (a game, a video, Ollama) is using the card, or the card is too small for both models | Close it, or leave the on-device model off. You can select JEV through OpenCode credits for moments. (coming) The vision model can answer moment questions too. The scan works without either |
+| "Not enough video memory: X free, needs Y" (decision model) | Another program (a game, a video, Ollama) is using the card, or the card is too small for both models | Close it, choose **Smaller and faster** (section 7), or leave the on-device model off. You can select JEV through OpenCode credits for moments. (coming) The vision model can answer moment questions too. The scan works without either |
 | (coming) "Built-in vision model: not enough video memory" | The card has under about 6 GB free | Close other programs that use the graphics card, use a cloud vision server, or leave vision off |
 | (coming) The built-in vision model download stops or fails | A dropped connection or full disk (it needs about 5.2 GB free) | Press download again: it carries on where it stopped and checks the file when done |
 | "Could not reach Hugging Face to check for model updates" | No internet, or huggingface.co is down or blocked | Nothing to fix: your models keep working. Press **Check now** later |
