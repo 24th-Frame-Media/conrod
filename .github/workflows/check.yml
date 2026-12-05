@@ -94,7 +94,12 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       # A test binary lives in target/debug/build/<crate>/<hash>/out, away from the
-      # WebGPU provider library beside the other binaries, so name the build tree.
-      - run: cargo test --workspace
-        env:
-          LD_LIBRARY_PATH: ${{ github.workspace }}/target/debug:${{ github.workspace }}/target/debug/deps
+      # WebGPU provider library, so build first, find where ort-sys put the library,
+      # and name that directory when the tests run.
+      - name: Test the workspace
+        run: |
+          cargo test --workspace --no-run
+          lib=$(dirname "$(find target -name 'libwebgpu_dawn.so' -print -quit)")
+          echo "WebGPU provider: $lib"
+          export LD_LIBRARY_PATH="$lib:${LD_LIBRARY_PATH:-}"
+          cargo test --workspace
