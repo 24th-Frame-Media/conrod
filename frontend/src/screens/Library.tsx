@@ -33,8 +33,8 @@ type Props = {
 
 /** One album cover card. The same six parts in every state: chip, overflow,
  *  3:2 cover (or placeholder), badge, name + meta, one primary action. */
-function JobCard({ job, active, live, queue, scanningElsewhere, onOpen, onResume, onUnqueue, onAsk, onRename, onRescan }: {
-  job: Job; active: boolean; live?: ScanLive; queue: number[]; scanningElsewhere: boolean;
+function JobCard({ job, active, live, queue, scanningElsewhere, groupLabel, onOpen, onResume, onUnqueue, onAsk, onRename, onRescan }: {
+  job: Job; active: boolean; live?: ScanLive; queue: number[]; scanningElsewhere: boolean; groupLabel: string;
   onOpen: () => void; onResume: () => void; onUnqueue: () => void; onAsk: () => void;
   onRename: (label: string) => void; onRescan: () => void;
 }) {
@@ -103,7 +103,7 @@ function JobCard({ job, active, live, queue, scanningElsewhere, onOpen, onResume
         ) : (
           <img className="lib-cover" src={cover} alt="" onError={coverFailed} />
         )}
-        <span className={`lib-chip lib-chip--${view.chip.tone}`}>{view.chip.text}</span>
+        {view.chip.text !== groupLabel && <span className={`lib-chip lib-chip--${view.chip.tone}`}>{view.chip.text}</span>}
         <div className="lib-overflow" ref={menuRef}>
           <button className="lib-overflow-btn" aria-label={t("Album options")} aria-haspopup="menu" aria-expanded={menuOpen}
             onClick={(e) => { e.stopPropagation(); setMenuOpen((v) => !v); }}>&#8943;</button>
@@ -244,7 +244,7 @@ export function Library({ jobs, scanning, live, activeJob, queue, cell, onCell, 
                 <div className="lib-cards" style={{ '--cell': `${cell}px` } as React.CSSProperties}>
                   {items.map((job) => (
                     <JobCard key={job.id} job={job} active={job.id === activeJob} live={live[job.id]} queue={queue}
-                      scanningElsewhere={aScanIsRunning}
+                      scanningElsewhere={aScanIsRunning} groupLabel={label}
                       onOpen={() => onOpen(job)} onResume={() => onResume(job)} onUnqueue={() => onUnqueue(job)}
                       onAsk={() => setDoomed(job)} onRename={(label) => renameAlbum(job, label)} onRescan={() => rescanAlbum(job)} />
                   ))}
