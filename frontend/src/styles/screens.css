@@ -1207,11 +1207,14 @@
 .known-tools { flex: none; margin: 0 0 var(--space-3); }
 .known-tools input { width: min(360px, 32vw); }
 .known-tools .muted b { color: var(--text-dim); }
-.known-add { margin-left: auto; position: relative; }
-.known-add > summary { list-style: none; cursor: pointer; padding: var(--space-2) var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-2); font-size: var(--fs-xs); }
-.known-add > summary::-webkit-details-marker { display: none; }
-.known-add[open] > summary { border-color: var(--line-hover); }
-.known-zone { position: absolute; z-index: 5; top: calc(100% + 7px); right: 0; width: min(1280px, calc(100vw - 48px)); padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); }
+.known-add { margin-left: auto; flex: none; list-style: none; cursor: pointer; padding: var(--space-2) var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-2); font-size: var(--fs-xs); color: var(--text); }
+.known-add[aria-expanded="true"] { border-color: var(--line-hover); }
+.known-zone { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-3); width: min(1100px, 100%); margin: 0 0 var(--space-4); padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.known-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.known-field > span { font-size: var(--fs-xs); color: var(--text-mute); }
+.known-field input { width: 100%; padding: var(--space-1) var(--space-2); font-size: var(--fs-xs); color: var(--text); background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.known-field input:focus { border-color: var(--text-dim); }
+.known-zone-actions { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: var(--space-2); }
 .known-table-wrap { flex: 1; min-height: 280px; max-height: calc(100vh - 300px); overflow: auto; border: 1px solid var(--line-soft); border-radius: var(--radius); background: var(--surface); }
 .known-table { min-width: 1200px; display: flex; flex-direction: column; }
 .known-row { display: grid; gap: var(--space-2); align-items: center; grid-template-columns: 28px 7.5rem 7rem 8rem 6.5rem minmax(8rem, 1.2fr) 6rem 7.5rem 5.5rem 8.5rem; padding: var(--space-1) var(--space-2); }
@@ -1226,8 +1229,6 @@
 .known-merge-banner { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-2) var(--space-4); margin-bottom: var(--space-3); border-radius: var(--radius-sm); background: color-mix(in srgb, var(--warn) 15%, var(--surface-2)); border: 1px solid var(--warn); font-size: var(--fs-xs); color: var(--text); }
 .known-row input { width: 100%; padding: var(--space-1) var(--space-2); font-size: var(--fs-xs); background: var(--fill-1); border: 1px solid transparent; border-radius: var(--radius-sm); }
 .known-row input:hover { border-color: var(--line-hover); } .known-row input:focus { border-color: var(--text-dim); }
-.known-zone .known-row { padding: 0; }
-.known-zone .known-row input { background: var(--surface-2); border-color: var(--line); }
 .known-head { position: sticky; z-index: 2; top: 0; font-size: var(--fs-xs); letter-spacing: .01em; color: var(--text-mute); padding-top: var(--space-2); padding-bottom: var(--space-2); background: var(--surface-2); border-bottom: 1px solid var(--line); }
 .known-plate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: 500; letter-spacing: .02em; padding-left: var(--space-2); }
 
