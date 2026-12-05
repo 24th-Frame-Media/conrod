@@ -647,9 +647,15 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
     // installer (weights + projector + runtime, VRAM-gated).
     const engineRow = rowSource.find((m) => m.id === BUILTIN_ROW_ID[id]);
     const assets = row.assets ?? engineRow?.assets ?? [];
+    // The size choice decides which Spotter file set this Download fetches.
+    const spotter = row.role === 'vision' && sizes
+      ? sizeOption(sizes.spotter, sizeToInstall(sizeChoice(draft), sizes.spotter, sizes.freeBytes) ?? 'small')
+      : null;
+    const sized = spotter ? sizeDownloadIds('spotter', spotter) : [];
+    if (spotter && !sized.length) return;
     const cmd = row.role === 'decisions'
       ? engine.installDecider()
-      : engine.installModels(assets.length ? [...assets] : []);
+      : engine.installModels(sized.length ? sized : assets.length ? [...assets] : []);
     void Promise.resolve(cmd).then(
       () => {
         if (!aliveRef.current) return;
