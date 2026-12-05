@@ -45,6 +45,7 @@ import { thresholdOf } from '../lib/moments.mjs';
 import type { ReviewModel } from '../state/useReview';
 import { Viewer } from './Viewer';
 import { Compare } from './Compare';
+import { t, tn } from '../lib/i18n';
 
 /** G/E/C hotkeys switch between the grid, the loupe (Viewer) and the compare view. */
 export type ReviewView = 'grid' | 'loupe' | 'compare';
@@ -97,11 +98,10 @@ function IdentificationBanner({ task, settings, title, onSkip }: { task: Task; s
           <button
             type="button"
             className="ghost small identify-strip-skip"
-            title="Stop reading, keep what is read, and go to the album."
+            title={t("Stop reading, keep what is read, and go to the album.")}
             onClick={onSkip}
           >
-            Skip
-          </button>
+            {t("Skip")}</button>
         </div>
       </div>
       <div className="identify-progress"><i style={{ width: `${percent}%` }} /></div>
@@ -167,28 +167,28 @@ function ResetAlbumDialog({ onCancel, onConfirm }: { onCancel: () => void; onCon
   const [busy, setBusy] = useState(false);
   const ready = typed.trim().toLowerCase() === 'reset' && !busy;
   return (
-    <Modal label="Reset this album?" className="small-dialog" onClose={() => { if (!busy) onCancel(); }}>
-      <div className="dialog-head"><h3>Reset this album?</h3></div>
+    <Modal label={t('Reset this album?')} className="small-dialog" onClose={() => { if (!busy) onCancel(); }}>
+      <div className="dialog-head"><h3>{t("Reset this album?")}</h3></div>
       <div className="dialog-body">
-        <p>This puts <strong>this album</strong> back to the moment it was created. It deletes, here only:</p>
+        <p>{t('This puts')} <strong>{t("this album")}</strong> {t('back to the moment it was created. It deletes, here only:')}</p>
         <ul className="reset-ledger">
-          <li>every measurement and cull verdict</li>
-          <li>every star, pick and reject</li>
-          <li>every identification (numbers, plates, names)</li>
-          <li>the autofocus reads and the grouping</li>
+          <li>{t("every measurement and cull verdict")}</li>
+          <li>{t("every star, pick and reject")}</li>
+          <li>{t("every identification (numbers, plates, names)")}</li>
+          <li>{t("the autofocus reads and the grouping")}</li>
         </ul>
-        <p>It keeps the album and its settings, ready to scan again. <strong>Your photos and XMP sidecars are never touched.</strong></p>
+        <p>{t('It keeps the album and its settings, ready to scan again.')} <strong>{t("Your photos and XMP sidecars are never touched.")}</strong></p>
         <label className="reset-confirm">
-          <span>Type <strong>RESET</strong> to confirm</span>
-          <input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="RESET"
-            spellCheck={false} autoComplete="off" disabled={busy} aria-label="Type RESET to confirm" />
+          <span>{t('Type')} <strong>{t("RESET")}</strong> {t('to confirm')}</span>
+          <input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={t("RESET")}
+            spellCheck={false} autoComplete="off" disabled={busy} aria-label={t("Type RESET to confirm")} />
         </label>
       </div>
       <div className="actions-row end">
-        <button className="ghost" onClick={onCancel} disabled={busy} autoFocus>Cancel</button>
+        <button className="ghost" onClick={onCancel} disabled={busy} autoFocus>{t("Cancel")}</button>
         <button className="danger solid" disabled={!ready}
           onClick={() => { setBusy(true); void onConfirm().finally(() => setBusy(false)); }}>
-          {busy ? 'Resetting…' : 'Reset album'}
+          {busy ? t("Resetting…") : t("Reset album")}
         </button>
       </div>
     </Modal>
@@ -258,9 +258,9 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
     if (id == null) return;
     const wasCulled = Boolean(rv.facts.get(id)?.cull);
     void rv.mark(values, id);
-    if (values.picked === true) toast(`Kept · ${nameOf(id)}`, { ms: 1400 });
-    else if (values.rejected === true) toast(`Rejected · ${nameOf(id)}`, { ms: 1400 });
-    else if (values.rejected === false && wasCulled) toast(`Restored · ${nameOf(id)}`, { ms: 1400 });
+    if (values.picked === true) toast(t('Kept · {photo}', { photo: nameOf(id) }), { ms: 1400 });
+    else if (values.rejected === true) toast(t('Rejected · {photo}', { photo: nameOf(id) }), { ms: 1400 });
+    else if (values.rejected === false && wasCulled) toast(t('Restored · {photo}', { photo: nameOf(id) }), { ms: 1400 });
   };
   const currentExcluded = frame ? frameExcluded(frame, facts.get(frame.id)?.dets ?? []) : false;
   const currentJob = jobs.find((j) => j.id === jobId);
@@ -518,11 +518,11 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
     stackAction,
     undo: () => {
       const id = rv.undo();
-      if (id != null) { toast(`Undone · ${nameOf(id)}`, { ms: 1400 }); goTo(id); flash(id); }
+      if (id != null) { toast(t('Undone · {photo}', { photo: nameOf(id) }), { ms: 1400 }); goTo(id); flash(id); }
     },
     redo: () => {
       const id = rv.redo();
-      if (id != null) { toast(`Redone · ${nameOf(id)}`, { ms: 1400 }); goTo(id); flash(id); }
+      if (id != null) { toast(t('Redone · {photo}', { photo: nameOf(id) }), { ms: 1400 }); goTo(id); flash(id); }
     },
   };
   const viewerStack = frame ? stackOf.get(frame.id) ?? null : null;
@@ -544,17 +544,17 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
   if (jobId == null) {
     return (
       <div className="screen">
-        <Empty icon="folder" title="No album open">
-          <p>Open one from the Library to review it here.</p>
-          <button className="primary" onClick={onLibrary}>Open library</button>
+        <Empty icon="folder" title={t("No album open")}>
+          <p>{t("Open one from the Library to review it here.")}</p>
+          <button className="primary" onClick={onLibrary}>{t("Open library")}</button>
         </Empty>
       </div>
     );
   }
   const filtered = filters.search !== '' || filters.facet !== null || filters.view !== 'all' || filters.minStars > 0 || filters.label !== null;
   const emptyState = (
-    <Empty icon="images" title={review.frames.length ? 'Nothing matches these filters' : rv.loading ? 'Loading this album…' : scanning ? 'Waiting for the first frames…' : 'No photos yet'}>
-      {filtered && <button className="ghost" onClick={() => patchFilters({ ...defaultFilters })}>Clear filters</button>}
+    <Empty icon="images" title={t(review.frames.length ? 'Nothing matches these filters' : rv.loading ? 'Loading this album…' : scanning ? 'Waiting for the first frames…' : 'No photos yet')}>
+      {filtered && <button className="ghost" onClick={() => patchFilters({ ...defaultFilters })}>{t("Clear filters")}</button>}
     </Empty>
   );
   const excluded = review.frames.filter((f) => facts.get(f.id)?.cull).length;
@@ -646,7 +646,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
         void run(async () => {
           await call('group', { jobId });
           await rv.refresh();
-          toast(`${subject.title} re-grouped.`);
+          toast(t('{subjects} re-grouped.', { subjects: t(subject.title) }));
         });
       },
     },
@@ -659,7 +659,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
         void run(async () => {
           await call('rescore', { jobId });
           await rv.refresh();
-          toast('Re-rating sharpness. Progress in Activity.');
+          toast(t("Re-rating sharpness. Progress in Activity."));
         });
       },
     },
@@ -674,7 +674,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
   const pickWorkflow = (value: string) => {
     void run(async () => {
       await saveAlbum({ workflow_mode: workflowModeOf(value) });
-      toast(`Workflow: ${workflowLabel(value)}.`);
+      toast(t('Workflow: {mode}.', { mode: t(workflowLabel(value)) }));
     });
   };
   // One label per scope for the split button and its menu, so the two cannot disagree. The workflow only decides
@@ -684,40 +684,40 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
     everything: identifyActionLabel('everything', everythingEligible),
   };
   const identifyTitle = identifyScope === 'everything'
-    ? `Read ${subject.fields.readData} on every subject, culled frames included`
-    : `Read ${subject.fields.readData} on the keeper you picked, or the suggested one`;
+    ? t('Read {fields} on every subject, culled frames included', { fields: t(subject.fields.readData) })
+    : t('Read {fields} on the keeper you picked, or the suggested one', { fields: t(subject.fields.readData) });
 
   const primaryStep = !busy && pending > 0 && workflowIncludesCull(workflow)
     ? {
-        label: `Suggest culls (${pending.toLocaleString()})`,
+        label: t('Suggest culls ({count})', { count: pending.toLocaleString() }),
         onClick: onCull,
-        title: 'Check sharpness and suggest keepers for the photos not yet decided',
+        title: t('Check sharpness and suggest keepers for the photos not yet decided'),
       }
     : identifying
     ? {
-        label: 'Identifying…',
+        label: t('Identifying…'),
         disabled: true,
         onClick: () => {},
-        title: 'Identification is currently running',
+        title: t('Identification is currently running'),
       }
     : !busy && scopeEligible > 0 && workflowIncludesIdentify(workflow)
     ? {
         label: hasRead ? identifyNewLabel(scopeEligible) : identifyActionLabel(identifyScope, scopeEligible),
         onClick: () => onIdentify(identifyScope, true),
         title: hasRead
-          ? `${scopeEligible.toLocaleString()} subject${scopeEligible === 1 ? '' : 's'} found since this album was identified; read only those`
+          ? tn('{n} subject found since this album was identified; read only those', '{n} subjects found since this album was identified; read only those', scopeEligible, { n: scopeEligible.toLocaleString() })
           : identifyTitle,
       }
     : !identifying && workflowIncludesIdentify(workflow) && review.detections.some((d) => !d.reviewed)
     ? {
-        label: 'Accept all',
+        label: t('Accept all'),
         onClick: onAcceptAll,
-        title: 'Accept everything Conrod found and read',
+        title: t('Accept everything Conrod found and read'),
       }
     : {
-        label: 'Export',
+        label: t('Export'),
         onClick: () => setExportOpen(true),
-        title: `Write stars, labels and ${subject.one} details to XMP sidecars`,
+        title: t('Write stars, labels and {subject} details to XMP sidecars', { subject: t(subject.one) }),
       };
 
   const actionItems: MenuItem[] = [
@@ -891,7 +891,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
           void run(async () => {
             await call('rename_job', { jobId, label: next.trim() });
             await rv.refresh();
-            toast('Album renamed.');
+            toast(t("Album renamed."));
           });
         }
       },
@@ -923,9 +923,8 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
               </button>
             )}
             {stacked && workflow !== 'identify' && (
-              <span className="reviewed-count" title="Bursts where every frame is kept or culled, over the whole album">
-                {currentProfile ? ' · ' : ''}{progress.reviewed.toLocaleString()} of {progress.total.toLocaleString()} bursts reviewed
-              </span>
+              <span className="reviewed-count" title={t("Bursts where every frame is kept or culled, over the whole album")}>
+                {currentProfile ? t(" · ") : ''}{progress.reviewed.toLocaleString()} of {progress.total.toLocaleString()} {t("bursts reviewed")}</span>
             )}
           </span>
         </div>
@@ -935,37 +934,37 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
           align="left"
           title={applyLine({ autoApply: settings.auto_apply !== false, status: currentJob?.status, pickLabel: typeof settings.pick_label === 'string' ? settings.pick_label : null })}
           label={(
-            <span className="steps-line" aria-label="Processing pipeline">
+            <span className="steps-line" aria-label={t("Processing pipeline")}>
               {running ? (
                 <span className="steps-seg active"><span className="work-spinner" />{rerunLabel(running, { vehicles: vehicleBrowse })}…</span>
               ) : (
                 steps.map((step) => (
                   <span key={step.key} className={`steps-seg${step.done ? ' done' : ''}${step.active ? ' active' : ''}`} title={step.label}>
                     {step.active ? <span className="work-spinner" /> : step.done ? <Icon name="check" size={12} /> : <span className="steps-open" />}
-                    <span className="steps-label">{step.label}</span>
+                    <span className="steps-label">{t(step.label)}</span>
                   </span>
                 ))
               )}
               {!running && hasRead && !identifying && newToRead > 0 && (
-                <span className="steps-seg new" title="Found since this album was identified">{newToRead.toLocaleString()} new {newToRead === 1 ? subject.one : subject.many} to read</span>
+                <span className="steps-seg new" title={t("Found since this album was identified")}>{tn('{n} new {subject} to read', '{n} new {subjects} to read', newToRead, { n: newToRead.toLocaleString(), subject: t(subject.one), subjects: t(subject.many) })}</span>
               )}
             </span>
           )}
           items={stepsItems}
         />
         <div className="spacer" />
-        <input id="search" type="search" aria-label="Search photos" placeholder="Search" spellCheck={false}
+        <input id="search" type="search" aria-label={t("Search photos")} placeholder={t("Search")} spellCheck={false}
           value={filters.search} onChange={(e) => patchFilters({ search: e.target.value })} />
-        <select className="bar-wide" aria-label="Group" value={groupingNow} onChange={(e) => rv.setGrouping(e.target.value as typeof grouping)}>
-          {groupChoices.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+        <select className="bar-wide" aria-label={t("Group")} value={groupingNow} onChange={(e) => rv.setGrouping(e.target.value as typeof grouping)}>
+          {groupChoices.map((o) => <option key={o.id} value={o.id}>{t(o.label)}</option>)}
         </select>
-        <select className="bar-wide" aria-label="Order" value={orderNow} onChange={(e) => patchFilters({ sort: e.target.value as typeof filters.sort })}>
-          {orderChoices.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+        <select className="bar-wide" aria-label={t("Order")} value={orderNow} onChange={(e) => patchFilters({ sort: e.target.value as typeof filters.sort })}>
+          {orderChoices.map((o) => <option key={o.id} value={o.id}>{t(o.label)}</option>)}
         </select>
-        <MenuDropdown className="view-menu bar-narrow" label="View" variant="ghost" title="Group and order the photos" align="right" items={viewItems} />
-        <label className="size-slider" title="Thumbnail size (+ and -)">
+        <MenuDropdown className="view-menu bar-narrow" label={t('View')} variant="ghost" title={t("Group and order the photos")} align="right" items={viewItems} />
+        <label className="size-slider" title={t("Thumbnail size (+ and -)")}>
           <Icon name="images" size={14} />
-          <input type="range" min={0} max={CELL_STEPS.length - 1} step={1} value={cellIndex(cell)} aria-label="Thumbnail size"
+          <input type="range" min={0} max={CELL_STEPS.length - 1} step={1} value={cellIndex(cell)} aria-label={t("Thumbnail size")}
             onChange={(e) => onCell(CELL_STEPS[Number(e.target.value)])} />
         </label>
         <div className="toolbar-actions">
@@ -973,34 +972,33 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
             splitAction={primaryStep}
             primary={primaryStep.label === 'Export'}
             items={actionItems}
-            title="Workflow actions"
+            title={t("Workflow actions")}
             align="right"
           />
           <MenuDropdown
-            label="Shoot"
+            label={t('Shoot')}
             variant="ghost"
-            title="Shoot settings, culling options, resets and statistics"
+            title={t("Shoot settings, culling options, resets and statistics")}
             items={manageItems}
             align="right"
           />
         </div>
       </div>
-      <div className="decide-strip" role="group" aria-label="Decide the current photo">
-        <span className="decide-who mono" title={frame?.path}>{frame ? filename(frame.path) : 'No photo selected'}</span>
-        <button type="button" className={`decide-mini keep${frame?.picked ? ' on' : ''}`} disabled={!frame} aria-pressed={Boolean(frame?.picked)} title="Keeper (P)"
+      <div className="decide-strip" role="group" aria-label={t("Decide the current photo")}>
+        <span className="decide-who mono" title={frame?.path}>{frame ? filename(frame.path) : t("No photo selected")}</span>
+        <button type="button" className={`decide-mini keep${frame?.picked ? ' on' : ''}`} disabled={!frame} aria-pressed={Boolean(frame?.picked)} title={t("Keeper (P)")}
           onClick={() => frame && decide(frame.picked ? { picked: false } : applyDecision(frame, 'keep'), frame.id)}>
-          <Icon name="check" size={13} />Keeper
-        </button>
-        <button type="button" className={`decide-mini reject${currentExcluded ? ' on' : ''}`} disabled={!frame} aria-pressed={currentExcluded} title={currentExcluded ? 'Undo reject (X)' : 'Reject (X)'}
+          <Icon name="check" size={13} />{t("Keeper")}</button>
+        <button type="button" className={`decide-mini reject${currentExcluded ? ' on' : ''}`} disabled={!frame} aria-pressed={currentExcluded} title={currentExcluded ? t('Undo reject (X)') : t('Reject (X)')}
           onClick={() => frame && decide({ rejected: !currentExcluded }, frame.id)}>
-          <Icon name="x" size={13} />{currentExcluded ? 'Undo reject' : 'Reject'}
+          <Icon name="x" size={13} />{currentExcluded ? t("Undo reject") : t("Reject")}
         </button>
         <StarControl value={frame ? frameStars(frame) : 0} onChange={(n) => frame && decide({ stars: n }, frame.id)} />
         <span className="spacer" />
         {onInspector && (
           <button type="button" className="ghost small decide-panel" aria-pressed={inspectorOpen} onClick={onInspector}
-            title={`${inspectorOpen ? 'Hide' : 'Open'} the inspector (F8)`}>
-            <Icon name="sliders" size={13} />{inspectorOpen ? 'Hide details' : 'Details'}<kbd>F8</kbd>
+            title={inspectorOpen ? t('Hide the inspector (F8)') : t('Open the inspector (F8)')}>
+            <Icon name="sliders" size={13} />{inspectorOpen ? t("Hide details") : t("Details")}<kbd>F8</kbd>
           </button>
         )}
       </div>
@@ -1036,10 +1034,10 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
           await Promise.resolve(onJobsChanged()).catch(() => undefined);
           await rv.refresh().catch(() => undefined);
           if (outcome.failed) throw new Error(saveFailureMessage(outcome));
-          if (rescan) toast('Rescan this album to look for the newly switched-on subjects.');
+          if (rescan) toast(t("Rescan this album to look for the newly switched-on subjects."));
           toast(rerate
-            ? 'Shoot settings updated. Re-rating sharpness at the new strictness: progress in Activity.'
-            : 'Shoot settings updated for this album and its stacks regrouped.');
+            ? t("Shoot settings updated. Re-rating sharpness at the new strictness: progress in Activity.")
+            : t("Shoot settings updated for this album and its stacks regrouped."));
         }}
       />
       <ShootStatsModal
@@ -1080,24 +1078,24 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
       />
       {confirmReset === 'reset_ratings' && (
         <Confirm
-          title="Remove all ratings?"
+          title={t("Remove all ratings?")}
           action="Remove ratings"
           onCancel={() => setConfirmReset(null)}
           onConfirm={() => {
             void run(async () => {
               await call('reset_ratings', { jobId });
               await rv.refresh();
-              toast('All ratings and rejections cleared.');
+              toast(t("All ratings and rejections cleared."));
             });
             setConfirmReset(null);
           }}
         >
-          <p>This clears the stars and rejects you set in this album and puts back Conrod's ratings. Your photos are not touched.</p>
+          <p>{t("This clears the stars and rejects you set in this album and puts back Conrod's ratings. Your photos are not touched.")}</p>
         </Confirm>
       )}
       {confirmReset === 'reset_identifications' && (
         <Confirm
-          title="Remove all identifications?"
+          title={t("Remove all identifications?")}
           action="Remove identifications"
           onCancel={() => setConfirmReset(null)}
           onConfirm={() => {
@@ -1114,36 +1112,36 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
       )}
       {confirmReset === 'reset_detections' && (
         <Confirm
-          title="Reset detections and crops?"
+          title={t("Reset detections and crops?")}
           action="Reset detections"
           onCancel={() => setConfirmReset(null)}
           onConfirm={() => {
             void run(async () => {
               await call('reset_detections', { jobId });
               await rv.refresh();
-              toast('Detections and cached crops reset.');
+              toast(t("Detections and cached crops reset."));
             });
             setConfirmReset(null);
           }}
         >
-          <p>This clears the subjects found, their boxes and the saved crops for this album. Your photos are not touched.</p>
+          <p>{t("This clears the subjects found, their boxes and the saved crops for this album. Your photos are not touched.")}</p>
         </Confirm>
       )}
       {confirmReset === 'rescan' && (
         <Confirm
-          title="Rescan this album?"
+          title={t("Rescan this album?")}
           action="Rescan"
           onCancel={() => setConfirmReset(null)}
           onConfirm={() => {
             void run(async () => {
               await call('rescan', { jobId });
               await rv.refresh();
-              toast('Rescan started. Progress in Activity.');
+              toast(t("Rescan started. Progress in Activity."));
             });
             setConfirmReset(null);
           }}
         >
-          <p>This re-reads every photograph in this album and re-measures its sharpness, so it can take a while. Boxes, stars, rejections, reviews, numbers and names are kept.</p>
+          <p>{t("This re-reads every photograph in this album and re-measures its sharpness, so it can take a while. Boxes, stars, rejections, reviews, numbers and names are kept.")}</p>
         </Confirm>
       )}
       {confirmReset === 'reset_album' && (
@@ -1153,7 +1151,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
             const done = await run(async () => {
               await call('reset_album', { jobId });
               await rv.refresh();
-              toast('Album reset to its imported state.');
+              toast(t("Album reset to its imported state."));
               return true;
             });
             if (done) setConfirmReset(null);
@@ -1167,10 +1165,10 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
             <div className="identify-title">
               <Icon name="eye" size={16} />
               <div>
-                <b>Scan in progress{scanTask && scanTask.total > 0 ? ` · ${pct(scanTask.done, scanTask.total)}% of this step` : ''}</b>
-                <span>Review is showing the frames already measured. Verdicts on finished bursts can still change; more frames arrive as the scan runs.{scanTask?.eta != null ? ` About ${etaText(scanTask.eta)} left in this stage.` : ''}</span>
+                <b>{t("Scan in progress")}{scanTask && scanTask.total > 0 ? ` · ${pct(scanTask.done, scanTask.total)}% of this step` : ''}</b>
+                <span>{t("Review is showing the frames already measured. Verdicts on finished bursts can still change; more frames arrive as the scan runs.")}{scanTask?.eta != null ? ` About ${etaText(scanTask.eta)} left in this stage.` : ''}</span>
               </div>
-              <button className="ghost small" onClick={onWatchScan}>Watch scan</button>
+              <button className="ghost small" onClick={onWatchScan}>{t("Watch scan")}</button>
             </div>
           </div>
         </section>
@@ -1187,8 +1185,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
               onReject={(id, rejected) => decide({ rejected }, id)} onPick={acceptSuggestion} onDecide={(id, values) => decide(values, id)} empty={emptyState} />}
       </div>
       <div className="grid-hint">
-        <kbd>P</kbd> keep · <kbd>X</kbd> reject · <kbd>1–5</kbd> stars · <kbd>Tab</kbd> next burst
-        {onHelp && <> · <button type="button" className="link-btn" onClick={onHelp}><kbd>?</kbd> all keys</button></>}
+        <kbd>P</kbd> keep · <kbd>X</kbd> reject · <kbd>1–5</kbd> stars · <kbd>Tab</kbd> {t("next burst")}{onHelp && <> · <button type="button" className="link-btn" onClick={onHelp}><kbd>?</kbd> all keys</button></>}
       </div>
       </div>
       <ReviewSidebar view={view} onView={(v) => { verbs.current.setView(v); if (v === 'loupe') onOpenViewer(); }} filters={filters} patch={patchFilters}

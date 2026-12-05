@@ -9,6 +9,7 @@ import type { ReviewModel } from '../state/useReview';
 import { usePreview, type Runner } from '../state/hooks';
 import { ZoomImage, type ZoomImageHandle } from '../components/ZoomImage';
 import type { Frame } from '../lib/types';
+import { t } from '../lib/i18n';
 
 type View = { scale: number; x: number; y: number };
 
@@ -48,7 +49,7 @@ function Pane({ frame, run, rv, showBoxes, onToggleBoxes, active, onActivate, zo
           </div>
         </>
       ) : (
-        <div className="empty muted">No next frame or burst pick to compare against</div>
+        <div className="empty muted">{t("No next frame or burst pick to compare against")}</div>
       )}
     </div>
   );
@@ -91,25 +92,25 @@ export function Compare({ rv, run, showBoxes, onToggleBoxes, panes, focus, onFoc
             zoomRef={(handle) => { zooms.current[i] = handle; }} linked={linked} onView={onView} />
         ))}
       </div>
-      <div className="zoom-tools compare-tools" role="group" aria-label="Compare zoom">
+      <div className="zoom-tools compare-tools" role="group" aria-label={t("Compare zoom")}>
         <div className="zoom-presets">
-          <button type="button" title="Fit to view (Space / Z)" onClick={() => focused()?.fit()}>Fit</button>
-          <button type="button" title="100% on every photo" onClick={() => focused()?.oneToOne()}>1:1</button>
+          <button type="button" title={t("Fit to view (Space / Z)")} onClick={() => focused()?.fit()}>{t("Fit")}</button>
+          <button type="button" title={t("100% on every photo")} onClick={() => focused()?.oneToOne()}>1:1</button>
         </div>
         <div className="zoom-divider" />
         <div className="zoom-stepper">
-          <button type="button" title="Zoom out (−)" aria-label="Zoom out" onClick={() => focused()?.zoomOut()}>−</button>
-          <button type="button" title="Zoom in (+)" aria-label="Zoom in" onClick={() => focused()?.zoomIn()}>+</button>
+          <button type="button" title={t("Zoom out (−)")} aria-label={t("Zoom out")} onClick={() => focused()?.zoomOut()}>−</button>
+          <button type="button" title={t("Zoom in (+)")} aria-label={t("Zoom in")} onClick={() => focused()?.zoomIn()}>+</button>
         </div>
         <div className="zoom-divider" />
-        <span className="compare-linked" title="Zoom and pan move every photo together">Linked</span>
-        <div className="zoom-presets" role="group" aria-label="Photos to compare">
+        <span className="compare-linked" title={t("Zoom and pan move every photo together")}>{t("Linked")}</span>
+        <div className="zoom-presets" role="group" aria-label={t("Photos to compare")}>
           {PANE_COUNTS.map((n) => (
-            <button key={n} type="button" className={count === n ? 'active' : ''} aria-pressed={count === n} title={n === 1 ? 'One photo' : `${n} photos side by side`} onClick={() => onCount(n)}>{n}</button>
+            <button key={n} type="button" className={count === n ? 'active' : ''} aria-pressed={count === n} title={n === 1 ? t('One photo') : t('{photos} photos side by side', { photos: n })} onClick={() => onCount(n)}>{n}</button>
           ))}
         </div>
       </div>
-      <button className="ghost small compare-close" onClick={onClose}>Close <kbd>Esc</kbd></button>
+      <button className="ghost small compare-close" onClick={onClose}>{t('Close')} <kbd>Esc</kbd></button>
     </div>
   );
 }

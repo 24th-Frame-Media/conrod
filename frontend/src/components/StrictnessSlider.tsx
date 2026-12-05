@@ -1,3 +1,5 @@
+import { t } from '../lib/i18n';
+
 export const STRICTNESS = [
   { id: 'critical', name: 'Critical', hint: 'Stars need visibly crisp edges. For track and race work.' },
   { id: 'strict', name: 'Strict', hint: 'Flags any softness. Best for sharp, short-lens work.' },
@@ -12,14 +14,14 @@ export function StrictnessSlider({ value, onChange }: Props) {
   const at = Math.max(0, STRICTNESS.findIndex((s) => s.id === value));
   return (
     <div className="strictness">
-      <input type="range" min={0} max={STRICTNESS.length - 1} step={1} value={at} aria-label="Strictness" aria-valuetext={STRICTNESS[at].name}
+      <input type="range" min={0} max={STRICTNESS.length - 1} step={1} value={at} aria-label={t("Strictness")} aria-valuetext={t(STRICTNESS[at].name)}
         onChange={(e) => onChange(STRICTNESS[Number(e.target.value)].id)} />
       <div className="strictness-stops" aria-hidden="true">
         {STRICTNESS.map((s, i) => (
-          <button key={s.id} type="button" tabIndex={-1} className={i === at ? 'on' : ''} onClick={() => onChange(s.id)}>{s.name}</button>
+          <button key={s.id} type="button" tabIndex={-1} className={i === at ? 'on' : ''} onClick={() => onChange(s.id)}>{t(s.name)}</button>
         ))}
       </div>
-      <small className="muted">{STRICTNESS[at].hint}</small>
+      <small className="muted">{t(STRICTNESS[at].hint)}</small>
     </div>
   );
 }

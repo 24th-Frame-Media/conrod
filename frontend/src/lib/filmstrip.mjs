@@ -1,4 +1,5 @@
 /* What the bottom filmstrip shows: the current burst, and a few bursts either side of it. Pure, so node --test can pin it. */
+import { t } from './i18n.mjs';
 
 /** The slice of bursts to draw: from `before` bursts back to `after` ahead, kept inside the list. */
 export function burstWindow(count, index, before = 2, after = 3) {
@@ -9,9 +10,9 @@ export function burstWindow(count, index, before = 2, after = 3) {
 
 /** "Burst 1 · 5 frames · 1 keeper": the head line over the current burst. */
 export function burstHead({ burst, frames, keepers }) {
-  const n = frames === 1 ? '1 frame' : `${frames.toLocaleString()} frames`;
-  const k = keepers === 0 ? 'No keeper' : keepers === 1 ? '1 keeper' : `${keepers} keepers`;
-  return `Burst ${burst.toLocaleString()} · ${n}${frames > 1 ? ` · ${k}` : ''}`;
+  const n = frames === 1 ? t('1 frame') : t('{n} frames', { n: frames.toLocaleString() });
+  const k = keepers === 0 ? t('No keeper') : keepers === 1 ? t('{n} keeper', { n: keepers }) : t('{n} keepers', { n: keepers });
+  return t('Burst {burst} · {frames}', { burst: burst.toLocaleString(), frames: frames > 1 ? `${n} · ${k}` : n });
 }
 
 /** Where the filmstrip scrolls to keep a thumb in view: null when it is already fully showing. */

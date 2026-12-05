@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect, useLayoutEffect, ReactNode } from 'react';
 import { Icon } from './basics';
 import { placeAnchoredMenu } from '../lib/anchoredMenu.mjs';
+import { t } from '../lib/i18n';
 
 export type ActionMenuItem = {
   id: string;
@@ -106,18 +107,18 @@ export function MenuDropdown({
           <button
             type="button"
             className={`${primary ? 'primary' : 'ghost'} split-main`}
-            title={splitAction.title}
+            title={splitAction.title ? t(splitAction.title) : undefined}
             disabled={splitAction.disabled}
             onClick={splitAction.onClick}
           >
-            {splitAction.label}
+            {t(splitAction.label)}
           </button>
           <button
             type="button"
             className={`${primary ? 'primary' : 'ghost'} split-toggle ${open ? 'active' : ''}`}
             aria-haspopup="true"
             aria-expanded={open}
-            title={title || 'More actions'}
+            title={title ? t(title) : t('More actions')}
             onClick={toggle}
           >
             <Icon name="chevron" size={14} />
@@ -147,12 +148,12 @@ export function MenuDropdown({
               if (item.type === 'header') {
                 return (
                   <div key={`hdr-${idx}`} className="menu-header">
-                    {item.label}
+                    {t(item.label)}
                   </div>
                 );
               }
               if (item.type === 'note') {
-                return <p key={`note-${idx}`} className="menu-note">{item.text}</p>;
+                return <p key={`note-${idx}`} className="menu-note">{t(item.text)}</p>;
               }
               if (item.type === 'checkbox') {
                 return (
@@ -163,8 +164,8 @@ export function MenuDropdown({
                       onChange={(e) => item.onChange(e.target.checked)}
                     />
                     <div className="menu-item-text">
-                      <span className="menu-item-title">{item.label}</span>
-                      {item.hint && <small className="menu-item-hint">{item.hint}</small>}
+                      <span className="menu-item-title">{t(item.label)}</span>
+                      {item.hint && <small className="menu-item-hint">{t(item.hint)}</small>}
                     </div>
                   </label>
                 );
@@ -185,8 +186,8 @@ export function MenuDropdown({
                 }}
               >
                 <div className="menu-item-text">
-                  <span className="menu-item-title">{actionItem.label}</span>
-                  {actionItem.hint && <small className="menu-item-hint">{actionItem.hint}</small>}
+                  <span className="menu-item-title">{t(actionItem.label)}</span>
+                  {actionItem.hint && <small className="menu-item-hint">{t(actionItem.hint)}</small>}
                 </div>
                 {actionItem.badge != null && (
                   <span className="menu-item-badge">{actionItem.badge}</span>

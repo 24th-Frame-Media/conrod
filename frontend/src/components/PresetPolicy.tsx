@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { usePresetPolicy } from '../state/usePresetPolicy';
 import { needsLabel, nextOverrides, noteList, type Overrides, type PolicyRow, type PolicySummary } from '../lib/presetPolicy.mjs';
+import { t } from '../lib/i18n';
 
 type Props = {
   preset: string;
@@ -22,10 +23,10 @@ export function PresetPolicy({ preset, overrides, onChange, user, disabled, onSu
     <li key={r.key} className={`policy-row${r.on ? ' on' : ''}`}>
       <label>
         <input type="checkbox" checked={r.on} disabled={disabled || r.blocked} onChange={(e) => onChange(nextOverrides(overrides, r, e.target.checked))} />
-        <span>{r.label}</span>
+        <span>{t(r.label)}</span>
       </label>
-      {r.blocked && <small className="muted">{needsLabel(summary, r)}</small>}
-      {r.overridden && !r.blocked && <small className="policy-tag">{r.default ? 'off for this album' : 'on for this album'}</small>}
+      {r.blocked && <small className="muted">{t(needsLabel(summary, r))}</small>}
+      {r.overridden && !r.blocked && <small className="policy-tag">{r.default ? t('off for this album') : t('on for this album')}</small>}
     </li>
   );
   // A row this shoot type cannot use (a plate needs a car) is noise on a wedding: keep it one click away, not on the page.
@@ -38,7 +39,7 @@ export function PresetPolicy({ preset, overrides, onChange, user, disabled, onSu
         {usable.length > 0 && <ul className="policy-list">{usable.map(row)}</ul>}
         {blocked.length > 0 && (
           <details className="policy-more">
-            <summary>More ({blocked.length})</summary>
+            <summary>{t('More ({count})', { count: blocked.length })}</summary>
             <ul className="policy-list">{blocked.map(row)}</ul>
           </details>
         )}
@@ -46,26 +47,26 @@ export function PresetPolicy({ preset, overrides, onChange, user, disabled, onSu
     );
   };
   return (
-    <section className="policy" aria-label="What Conrod will do for this shoot type">
-      <p className="policy-title">For {summary.label.toLowerCase()}, Conrod will</p>
-      {list('Look for', summary.detects)}
-      {list('Read', summary.reads)}
+    <section className="policy" aria-label={t("What Conrod will do for this shoot type")}>
+      <p className="policy-title">{t('For {type}, Conrod will', { type: t(summary.label).toLowerCase() })}</p>
+      {list(t('Look for'), summary.detects)}
+      {list(t('Read'), summary.reads)}
       {summary.moments.vocabulary.length > 0 && (
         <>
-          <h4>Moments</h4>
+          <h4>{t("Moments")}</h4>
           <ul className="policy-list">
             {[summary.moments.detect, summary.moments.rank].map((row) => (
               <li key={row.key} className={`policy-row${row.on ? ' on' : ''}`}>
                 <label>
                   <input type="checkbox" checked={row.on} disabled={disabled || row.blocked} onChange={(e) => onChange(nextOverrides(overrides, row, e.target.checked))} />
-                  <span>{row.label}</span>
+                  <span>{t(row.label)}</span>
                 </label>
-                {row.blocked && <small className="muted">{needsLabel(summary, row)}</small>}
-                {row.overridden && !row.blocked && <small className="policy-tag">{row.default ? 'off for this album' : 'on for this album'}</small>}
+                {row.blocked && <small className="muted">{t(needsLabel(summary, row))}</small>}
+                {row.overridden && !row.blocked && <small className="policy-tag">{row.default ? t('off for this album') : t('on for this album')}</small>}
               </li>
             ))}
           </ul>
-          <p className="policy-moments muted">{summary.moments.vocabulary.map((m) => m.label).join(' \u00b7 ')}</p>
+          <p className="policy-moments muted">{summary.moments.vocabulary.map((m) => t(m.label)).join(' \u00b7 ')}</p>
         </>
       )}
       <p className="policy-notes muted">{noteList(summary).join(' \u00b7 ')}</p>

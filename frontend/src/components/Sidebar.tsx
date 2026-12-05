@@ -4,6 +4,7 @@ import { SideSection } from './SideSection';
 import { statusBucket } from '../lib/library.mjs';
 import type { Job, Page } from '../lib/types';
 import { COMPACT_WIDTH } from '../lib/layout.mjs';
+import { t } from '../lib/i18n';
 
 type Props = {
   page: Page;
@@ -25,15 +26,15 @@ export function Sidebar({ page, jobs, jobId, activeJob, queue, onLibrary, onOpen
   const inAlbum = page === 'Review' || page === 'Scan' || page === 'Identify';
   const ordered = [...jobs].sort((a, b) => b.created_at - a.created_at);
   return (
-      <nav className="sidebar" aria-label="Albums and filters">
+      <nav className="sidebar" aria-label={t("Albums and filters")}>
         <div className="side-scroll">
           <div className="side-slot" ref={topRef} />
           <button type="button" className={`side-row${page === 'Library' ? ' on' : ''}`} aria-current={page === 'Library' ? 'page' : undefined} onClick={onLibrary}>
             <Icon name="images" size={15} />
-            <span className="side-row-label">All albums</span>
+            <span className="side-row-label">{t("All albums")}</span>
             <span className="side-count">{jobs.length}</span>
           </button>
-          <SideSection id="albums" title="Albums" defaultOpen={!(inAlbum && window.innerWidth < COMPACT_WIDTH)}>
+          <SideSection id="albums" title={t("Albums")} defaultOpen={!(inAlbum && window.innerWidth < COMPACT_WIDTH)}>
             <ul className="side-list">
               {ordered.map((j) => {
                 const on = inAlbum && j.id === jobId;
@@ -47,25 +48,25 @@ export function Sidebar({ page, jobs, jobId, activeJob, queue, onLibrary, onOpen
                   </li>
                 );
               })}
-              {jobs.length === 0 && <li className="side-empty">No albums yet</li>}
+              {jobs.length === 0 && <li className="side-empty">{t("No albums yet")}</li>}
             </ul>
           </SideSection>
           <div className="side-slot" ref={slotRef} />
         </div>
         {activity}
         <div className="side-foot">
-          <button type="button" className="side-row" onClick={onImport} title="Import photos (Ctrl I)">
+          <button type="button" className="side-row" onClick={onImport} title={t("Import photos (Ctrl I)")}>
             <Icon name="plus" size={15} />
-            <span className="side-row-label">Import photos</span>
+            <span className="side-row-label">{t("Import photos")}</span>
             <kbd>Ctrl I</kbd>
           </button>
           <button type="button" className={`side-row${page === 'Settings' ? ' on' : ''}`} aria-current={page === 'Settings' ? 'page' : undefined} onClick={onSettings}>
             <Icon name="cog" size={15} />
-            <span className="side-row-label">Settings</span>
+            <span className="side-row-label">{t("Settings")}</span>
           </button>
-          <button type="button" className="side-row" onClick={onHelp} title="Keyboard shortcuts (?)">
+          <button type="button" className="side-row" onClick={onHelp} title={t("Keyboard shortcuts (?)")}>
             <Icon name="keyboard" size={15} />
-            <span className="side-row-label">Shortcuts</span>
+            <span className="side-row-label">{t("Shortcuts")}</span>
             <kbd>?</kbd>
           </button>
         </div>

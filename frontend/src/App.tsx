@@ -47,9 +47,11 @@ import { useScanStatus } from './state/useScanStatus';
 import { useStartup } from './state/useStartup';
 import { useWhatsNew } from './state/useWhatsNew';
 import { useWizard } from './state/useWizard';
+import { t, tn, useLocale } from './lib/i18n';
 
 /** Wires the engine hooks to the screens; every screen is a plain component that gets what it shows as props. */
 export function App() {
+  useLocale();
   const toast = useToast();
   const run = useRun();
   const [page, setPage] = useState<Page>('Library');
@@ -170,7 +172,7 @@ export function App() {
     void run(async () => {
       await engine.updateJobSettings(jobId, { use_vlm: true });
       await eng.refreshJobs();
-      toast('Reading is on for this album. Run Identify again to use it.', { tone: 'ok' });
+      toast(t("Reading is on for this album. Run Identify again to use it."), { tone: 'ok' });
     });
   };
 
@@ -205,7 +207,7 @@ export function App() {
     await engine.stageControl('stage_pause', id, stage, { paused: false });
     eng.setStatus(await engine.status());
     await eng.refreshJobs();
-    toast(`${stageName(stage)} resumed.`);
+    toast(t('{stage} resumed.', { stage: stageName(stage) }));
   });
   /** Pause or resume all Identify sub-stages (OCR, Decision, Vision) cleanly at their next ask boundary. */
   const pauseIdentify = (paused: boolean) => void run(async () => {
@@ -215,7 +217,7 @@ export function App() {
     }
     eng.setStatus(await engine.status());
     await eng.refreshJobs();
-    toast(paused ? 'Reading paused after the photos in hand.' : 'Reading again.');
+    toast(paused ? t("Reading paused after the photos in hand.") : t("Reading again."));
   });
   /** Accept a shoot-type suggestion: one click, never silent; only un-run Vision prompts change. */
   const acceptTypeSuggestion = (type: string) => void run(async () => {
@@ -223,9 +225,9 @@ export function App() {
     const res = await engine.acceptTypeSuggestion(jobId, type);
     await eng.refreshJobs();
     if (res && res.accepted === false) {
-      toast(res.note || 'Reading has already run for this album; nothing to change.');
+      toast(res.note || t("Reading has already run for this album; nothing to change."));
     } else {
-      toast('Shoot type changed. Only the reading still to come will use it.', { tone: 'ok' });
+      toast(t("Shoot type changed. Only the reading still to come will use it."), { tone: 'ok' });
     }
   });
   const handleSettingsSaved = (saved: SettingsMap) => {
@@ -258,7 +260,7 @@ export function App() {
   const dropping = useFolderDrop((folder) => {
     setDraft({ root: folder, label: filename(folder) });
     setShowImport(true);
-    toast(`Ready to import ${filename(folder)}. Check the options and press Import.`);
+    toast(t('Ready to import {folder}. Check the options and press Import.', { folder: filename(folder) }));
   });
 
   const startScan = async (args: ScanArgs, defaults?: ImportDefaults) => {
@@ -304,7 +306,7 @@ export function App() {
       await eng.refreshJobs();
       eng.setStatus(await engine.status());
     } catch (e) {
-      toast(`The scan started, but its status could not be refreshed: ${String(e)}`, { tone: 'error' });
+      toast(t('The scan started, but its status could not be refreshed: {error}', { error: String(e) }), { tone: 'error' });
     }
     if (id != null) setJobId(id);
     setShowImport(false);
@@ -312,18 +314,18 @@ export function App() {
     // was skipped instead of silently scanning (or duplicating) again.
     if (!started && added === 0 && duplicates > 0) {
       setPage('Library');
-      toast(`${duplicates.toLocaleString()} photos are already in this library. Nothing was imported.`, { tone: 'ok' });
+      toast(tn('{n} photo is already in this library. Nothing was imported.', '{n} photos are already in this library. Nothing was imported.', duplicates, { n: duplicates.toLocaleString() }), { tone: 'ok' });
       return;
     }
     // Another scan was running: the album is made and waits its turn; the
     // running one starts it when it ends.
     if (queued) {
       setPage('Library');
-      toast(`Album queued. ${queueLabel(Math.max(0, queuePosition - 1))}. It starts when the running scan finishes.`, { tone: 'ok' });
+      toast(t('Album queued. {position}. It starts when the running scan finishes.', { position: queueLabel(Math.max(0, queuePosition - 1)) }), { tone: 'ok' });
       return;
     }
     if (duplicates > 0) {
-      toast(`${duplicates.toLocaleString()} already-imported photos were skipped${added ? `; ${added} new ${added === 1 ? 'frame' : 'frames'} added` : ''}.`, { tone: 'ok' });
+      toast(added ? t('{skipped} already-imported photos were skipped; {added} new {frames} added.', { skipped: duplicates.toLocaleString(), added, frames: t(added === 1 ? 'frame' : 'frames') }) : t('{skipped} already-imported photos were skipped.', { skipped: duplicates.toLocaleString() }), { tone: 'ok' });
     }
     setPage('Scan');
     if (inTauri) void getCurrentWindow().requestUserAttention(UserAttentionType.Informational);
@@ -341,12 +343,12 @@ export function App() {
     // A skip from an earlier run still applies: say so now, with the way back on the page that opens.
     const kept = skippedStageIds({ album: eng.jobs.find((j) => j.id === id) ?? null }).filter((s) => s.startsWith('identify:'));
     toast(kept.length
-      ? `Identification started. ${kept.map(stageName).join(' and ')} stays skipped from an earlier run; undo it on this page.`
-      : 'Reading started.');
+      ? t('Identification started. {stages} stays skipped from an earlier run; undo it on this page.', { stages: kept.map(stageName).join(t(' and ')) })
+      : t("Reading started."));
   });
   const write = (id: number, dryRun: boolean) => void run(async () => {
     await engine.write(id, dryRun);
-    toast(dryRun ? 'Checking what would be written. The activity menu lists it and no file is touched.' : 'Writing started. Progress is in the activity menu.');
+    toast(dryRun ? t("Checking what would be written. The activity menu lists it and no file is touched.") : t("Writing started. Progress is in the activity menu."));
   });
   const openJob = (id: number) => {
     const job = eng.jobs.find((j) => j.id === id);
@@ -358,20 +360,20 @@ export function App() {
   };
 
   const actions: StatusActions = {
-    pause: () => void run(async () => { await engine.pause(); toast('Pausing after the photos in hand.'); }),
-    resume: () => void run(async () => { await engine.resumeScan(); toast('Resuming'); }),
+    pause: () => void run(async () => { await engine.pause(); toast(t("Pausing after the photos in hand.")); }),
+    resume: () => void run(async () => { await engine.resumeScan(); toast(t("Resuming")); }),
     resumeStage,
     stop: () => void run(async () => {
       const s = await engine.stop();
       eng.setStatus(s as Status);
-      toast('Stopping after the photos in hand. Everything read so far is kept.');
+      toast(t("Stopping after the photos in hand. Everything read so far is kept."));
     }),
     cancel: (key) => void run(() => engine.cancelOperation(key)),
     unqueue: (j: Job) => void run(async () => {
       await engine.unqueue(j.id);
       eng.setStatus(await engine.status());
       await eng.refreshJobs();
-      toast(`${j.label} is out of the queue. Start it from its card when you're ready.`);
+      toast(t('{album} is out of the queue. Start it from its card when you’re ready.', { album: j.label }));
     }),
   };
   // Albums waiting their turn, in the engine's order, named from the loaded job list.
@@ -427,7 +429,7 @@ export function App() {
         onImport={() => setShowImport(true)} onSettings={() => setPage('Settings')} onHelp={() => setHelp(true)} />
       {!layout.sideHidden && <PanelResizer edge="right" size={layout.sideW} onSize={layout.setSideW} onReset={layout.resetSideW} label="Resize the sidebar" />}
       <button type="button" className={`edge-btn side${layout.sideHidden ? ' off' : ''}`} onClick={() => layout.toggle('side')}
-        title={layout.sideHidden ? 'Show the sidebar (F7)' : 'Hide the sidebar (F7)'} aria-label={layout.sideHidden ? 'Show the sidebar' : 'Hide the sidebar'}>
+        title={layout.sideHidden ? t('Show the sidebar (F7)') : t('Hide the sidebar (F7)')} aria-label={layout.sideHidden ? t('Show the sidebar') : t('Hide the sidebar')}>
         <Icon name={layout.sideHidden ? 'chevRight' : 'chevLeft'} size={12} />
       </button>
       <main className="stage" key={view}>
@@ -439,7 +441,7 @@ export function App() {
               await engine.deleteJob(j.id);
               await eng.refreshJobs();
               if (jobId === j.id) setJobId(null);
-              toast('Album forgotten. Your photos are not touched.');
+              toast(t("Album forgotten. Your photos are not touched."));
             })} />
         )}
         {view === 'Scan' && (
@@ -485,7 +487,7 @@ export function App() {
                 if (ids.length) await call('bulk_edit', { ids, reviewed: true });
                 await call('seed_known', { jobId });
                 await rv.refresh();
-                toast(`${ids.length.toLocaleString()} subjects accepted. Write XMP when you're ready.`, { tone: 'ok' });
+                toast(t('{count} subjects accepted. Write XMP when you’re ready.', { count: ids.length.toLocaleString() }), { tone: 'ok' });
               })}
               onSkipIdentify={() => void run(async () => {
                 if (jobId == null) return;
@@ -494,13 +496,13 @@ export function App() {
                 const ids = rv.review.detections.filter((d) => !d.reviewed).map((d) => d.id);
                 if (ids.length) await call('bulk_edit', { ids, reviewed: true });
                 await rv.refresh();
-                toast('Identification skipped. Write XMP when you\'re ready.', { tone: 'ok' });
+                toast(t("Identification skipped. Write XMP when you're ready."), { tone: 'ok' });
               })}
               onSkipAlbumIdentify={() => void run(async () => {
                 if (jobId == null) return;
                 const r = await engine.skipIdentify(jobId);
                 await rv.refresh();
-                toast(`Skipped. ${r.skipped.toLocaleString()} subjects accepted as they stand.`, { tone: 'ok' });
+                toast(t('Skipped. {count} subjects accepted as they stand.', { count: r.skipped.toLocaleString() }), { tone: 'ok' });
               })}
               onWrite={(dryRun) => jobId != null && write(jobId, dryRun)}
               lightroomDev={dev?.lightroom}
@@ -513,10 +515,10 @@ export function App() {
       </main>
       {page === 'Review' && (
         <>
-          <aside className="insp" ref={setInspEl} aria-label="Photo details" />
+          <aside className="insp" ref={setInspEl} aria-label={t("Photo details")} />
           {!layout.inspHidden && <PanelResizer edge="left" size={layout.inspW} onSize={layout.setInspW} onReset={layout.resetInspW} label="Resize the inspector" />}
           <button type="button" className={`edge-btn insp${layout.inspHidden ? ' off' : ''}`} onClick={() => layout.toggle('insp')}
-            title={layout.inspHidden ? 'Show the inspector (F8)' : 'Hide the inspector (F8)'} aria-label={layout.inspHidden ? 'Show the inspector' : 'Hide the inspector'}>
+            title={layout.inspHidden ? t('Show the inspector (F8)') : t('Hide the inspector (F8)')} aria-label={layout.inspHidden ? t('Show the inspector') : t('Hide the inspector')}>
             <Icon name={layout.inspHidden ? 'chevLeft' : 'chevRight'} size={12} />
           </button>
         </>
@@ -525,7 +527,7 @@ export function App() {
       <ImportDialog draft={draft} setDraft={setDraft} profile={profile} setProfile={setProfile} settings={eng.settings} status={status} busy={starting}
         onStart={(args, defaults) => void startScan(args, defaults)} visible={showImport} onClose={() => setShowImport(false)} />
       {help && <KeysDialog onClose={() => setHelp(false)} />}
-      {dropping && <div className="drop-overlay"><Icon name="drop" size={34} /><b>Drop a folder to scan it</b><span>Photos, or a folder of them</span></div>}
+      {dropping && <div className="drop-overlay"><Icon name="drop" size={34} /><b>{t("Drop a folder to scan it")}</b><span>{t("Photos, or a folder of them")}</span></div>}
       <SetupWizard visible={wizard.open} settings={eng.settings} toast={toast} onClose={wizard.close}
         onSaved={(saved) => { handleSettingsSaved(saved); if (typeof saved.scan_profile === 'string') setProfile(saved.scan_profile); }}
         onOpenSettings={() => setPage('Settings')} />

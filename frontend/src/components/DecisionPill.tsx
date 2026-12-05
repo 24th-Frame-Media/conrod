@@ -1,6 +1,7 @@
 import { applyDecision } from '../lib/decisions.mjs';
 import { Icon } from './basics';
 import type { Frame, MarkValues } from '../lib/types';
+import { t } from '../lib/i18n';
 
 /**
  * Two mutually exclusive segments on a frame cell: ✓ keeps, × culls. Both clicks stop at the pill, so they never
@@ -14,17 +15,17 @@ export function DecisionPill({ frame, onDecide, className }: {
   const kept = Boolean(frame.picked);
   const culled = Boolean(frame.rejected);
   return (
-    <span className={`decision-pill${className ? ` ${className}` : ''}`} role="group" aria-label="Keep or cull this photo"
+    <span className={`decision-pill${className ? ` ${className}` : ''}`} role="group" aria-label={t("Keep or cull this photo")}
       onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
       <button type="button" className={`decision-seg keep${kept ? ' on' : ''}`} aria-pressed={kept}
-        aria-label={kept ? 'Kept. Click to clear' : 'Keep this photo'}
-        title={kept ? 'Kept (P). Click again to clear' : 'Keep this photo (P)'}
+        aria-label={kept ? t('Kept. Click to clear') : t('Keep this photo')}
+        title={kept ? t('Kept (P). Click again to clear') : t('Keep this photo (P)')}
         onClick={(e) => { e.stopPropagation(); onDecide(kept ? { picked: false } : applyDecision(frame, 'keep')); }}>
         <Icon name="check" size={12} />
       </button>
       <button type="button" className={`decision-seg cull${culled ? ' on' : ''}`} aria-pressed={culled}
-        aria-label={culled ? 'Culled. Click to clear' : 'Cull this photo'}
-        title={culled ? 'Culled (X). Click again to clear' : 'Cull this photo (X)'}
+        aria-label={culled ? t('Culled. Click to clear') : t('Cull this photo')}
+        title={culled ? t('Culled (X). Click again to clear') : t('Cull this photo (X)')}
         onClick={(e) => { e.stopPropagation(); onDecide(culled ? { rejected: false } : applyDecision(frame, 'cull')); }}>
         <Icon name="x" size={12} />
       </button>

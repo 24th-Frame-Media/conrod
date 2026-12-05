@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { modelParts, startupCount, startupFraction, startupHeadline, visibleSteps } from '../lib/startup.mjs';
 import { SPLASH_VERSION } from '../lib/devInfo.mjs';
 import type { DevInfo, StartupStatus } from '../lib/types';
+import { t } from '../lib/i18n';
 
 /**
  * Sheets live on `document.body`, not inside the screen: a transformed or scrolled
@@ -144,7 +145,7 @@ export function Splash({ gone, status, version, dev }: { gone: boolean; status?:
         {dev && (
           <div className="splash-dev">
             <span className="dev-flag">DEV</span>
-            <span>Separate copy: its data is in <code className="mono">{dev.home}</code></span>
+            <span>{t('Separate copy: its data is in')} <code className="mono">{dev.home}</code></span>
           </div>
         )}
         <div className="splash-now" role="status">
@@ -162,12 +163,12 @@ export function Splash({ gone, status, version, dev }: { gone: boolean; status?:
         <div className={fraction == null ? 'splash-bar' : 'splash-bar determinate'}>
           <i style={fraction == null ? undefined : { width: `${Math.round(fraction * 100)}%` }} />
         </div>
-        <ul className="splash-steps" aria-label="Finished start-up steps">
+        <ul className="splash-steps" aria-label={t("Finished start-up steps")}>
           {steps.map((s) => (
-            <li key={s.key} className={s.tone === 'warn' ? 'warn' : undefined} title={s.detail ? `${s.label}: ${s.detail}` : s.label}>
-              {s.tone === 'warn' ? <b aria-label="Did not finish">!</b> : <Icon name="check" size={12} />}
-              <span className="splash-step-label">{s.label}</span>
-              {s.detail && <span className="splash-step-detail">{s.detail}</span>}
+            <li key={s.key} className={s.tone === 'warn' ? 'warn' : undefined} title={s.detail ? t('{step}: {detail}', { step: t(s.label), detail: t(s.detail) }) : t(s.label)}>
+              {s.tone === 'warn' ? <b aria-label={t("Did not finish")}>!</b> : <Icon name="check" size={12} />}
+              <span className="splash-step-label">{t(s.label)}</span>
+              {s.detail && <span className="splash-step-detail">{t(s.detail)}</span>}
             </li>
           ))}
         </ul>
@@ -181,7 +182,7 @@ export function Modal({ label, className, onClose, children }: { label: string; 
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => { const d = ref.current; if (d && !d.open) d.showModal(); }, []);
   return (
-    <dialog ref={ref} className={className} aria-label={label} onClose={onClose}
+    <dialog ref={ref} className={className} aria-label={t(label)} onClose={onClose}
       onMouseDown={(e) => { if (e.target === ref.current) onClose(); }}>
       {children}
     </dialog>
@@ -215,14 +216,14 @@ const KEYS: [string, string][] = [
 
 export function KeysDialog({ onClose }: { onClose: () => void }) {
   return (
-    <Modal label="Keyboard shortcuts" className="small-dialog" onClose={onClose}>
-      <div className="dialog-head"><h3>Keyboard shortcuts</h3><button className="ghost small" onClick={onClose}>Close</button></div>
+    <Modal label={t('Keyboard shortcuts')} className="small-dialog" onClose={onClose}>
+      <div className="dialog-head"><h3>{t("Keyboard shortcuts")}</h3><button className="ghost small" onClick={onClose}>{t("Close")}</button></div>
       <dl className="keys selectable">
         {KEYS.map(([k, what]) => (
-          <div key={k}><dt>{k.split(/\s{2}\/\s{2}/).map((part) => <kbd key={part}>{part}</kbd>)}</dt><dd>{what}</dd></div>
+          <div key={k}><dt>{k.split(/\s{2}\/\s{2}/).map((part) => <kbd key={part}>{part}</kbd>)}</dt><dd>{t(what)}</dd></div>
         ))}
       </dl>
-      <p className="muted small-print selectable">With auto-advance on (Manage shoot), P and X move on to the next burst or frame, and with cross-stack arrows on, ← and → carry on into the stack beside them.</p>
+      <p className="muted small-print selectable">{t("With auto-advance on (Manage shoot), P and X move on to the next burst or frame, and with cross-stack arrows on, ← and → carry on into the stack beside them.")}</p>
     </Modal>
   );
 }
@@ -231,12 +232,12 @@ export function Confirm({ title, children, action, onConfirm, onCancel }: {
   title: string; children: ReactNode; action: string; onConfirm: () => void; onCancel: () => void;
 }) {
   return (
-    <Modal label={title} className="small-dialog" onClose={onCancel}>
-      <div className="dialog-head"><h3>{title}</h3></div>
+    <Modal label={t(title)} className="small-dialog" onClose={onCancel}>
+      <div className="dialog-head"><h3>{t(title)}</h3></div>
       <div className="dialog-body">{children}</div>
       <div className="actions-row end">
-        <button className="ghost" onClick={onCancel}>Cancel</button>
-        <button className="danger" autoFocus onClick={onConfirm}>{action}</button>
+        <button className="ghost" onClick={onCancel}>{t("Cancel")}</button>
+        <button className="danger" autoFocus onClick={onConfirm}>{t(action)}</button>
       </div>
     </Modal>
   );

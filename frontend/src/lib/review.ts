@@ -3,6 +3,7 @@ import { decisionOf, groupKeyOf, keeperIds } from './stacks.mjs';
 import { tasteOrder } from './taste.mjs';
 import { frameLabel } from './sideFilters.mjs';
 import { sureTags } from './moments.mjs';
+import { t } from './i18n.mjs';
 import type { AttributeKey, Attributes, Detection, Facet, Frame, Review, Sort, View } from './types';
 
 export { filename, frameStars, frameExcluded, decisionOf, keeperIds };
@@ -46,9 +47,9 @@ const unique = (items: (string | null | undefined)[]): string[] => [...new Set(i
 
 /** Readable "why flagged" text for a tooltip: the cull reason plus the scores behind it. */
 function cullDetail(frame: Frame, dets: Detection[]): string | null {
-  if (frame.rejected) return 'Manually rejected';
+  if (frame.rejected) return t('Manually rejected');
   const flaw = frameFlaw(frame);
-  if (flaw) return `${flaw}${frame.rating != null ? ` · rating ${frame.rating.toFixed(2)}` : ''}`;
+  if (flaw) return frame.rating != null ? t('{reason} · rating {rating}', { reason: flaw, rating: frame.rating.toFixed(2) }) : flaw;
   const culled = dets.find((d) => d.cull_reason);
   if (!culled) return null;
   const bits = [culled.cull_reason as string];
@@ -71,26 +72,27 @@ function mainDetection(dets: Detection[]): Detection | null {
 function subjectName(d: Detection): string {
   const attrs = parseAttributes(d);
   const number = attrs.race_number ?? d.number;
-  if (number) return `the #${number} car`;
+  if (number) return t('the #{number} car', { number });
   const make = [attrs.make, attrs.model].filter(Boolean).join(' ');
-  if (make) return `the ${make}`;
+  if (make) return t('the {make}', { make });
   const plate = attrs.plate ?? d.plate;
-  if (plate) return `the car with plate ${plate}`;
-  if (d.region_type === 'face') return 'the face';
-  return (d.region_type ?? 'vehicle') === 'vehicle' ? 'the car' : 'the subject';
+  if (plate) return t('the car with plate {plate}', { plate });
+  if (d.region_type === 'face') return t('the face');
+  return (d.region_type ?? 'vehicle') === 'vehicle' ? t('the car') : t('the subject');
 }
 
 /** One plain sentence for a culled subject's stored reason; never says "culled". */
 function cullWords(reason: string, name: string, d: Detection, frame: Frame): string {
   const r = reason.trim().toLowerCase();
-  if (r === 'eyes closed') return 'The eyes are closed.';
+  if (r === 'eyes closed') return t('The eyes are closed.');
   if (r === 'too blurred' || r.endsWith(' soft') || /^\d star/.test(r)) {
     const soft = (d.rating ?? d.sharpness) < 0.606;
-    if (soft && focusSharp(frame)) return `Soft: focus landed elsewhere, not on ${name}.`;
-    return `Soft: ${name} is out of focus.`;
+    if (soft && focusSharp(frame)) return t('Soft: focus landed elsewhere, not on {name}.', { name });
+    return t('Soft: {name} is out of focus.', { name });
   }
-  if (r.includes('edge') || r.includes('cut off')) return `${name[0].toUpperCase()}${name.slice(1)} is cut off at the frame edge.`;
-  return `${name[0].toUpperCase()}${name.slice(1)}: ${reason.trim()}.`;
+  const cap = name[0].toUpperCase() + name.slice(1);
+  if (r.includes('edge') || r.includes('cut off')) return t('{name} is cut off at the frame edge.', { name: cap });
+  return t('{name}: {reason}.', { name: cap, reason: reason.trim() });
 }
 
 /**
@@ -99,7 +101,7 @@ function cullWords(reason: string, name: string, d: Detection, frame: Frame): st
  * `cull_reason`, `sharpness`, the frame's AF reading); a sharp main car is never called culled.
  */
 function whyNote(frame: Frame, dets: Detection[], burstSize: number): string | null {
-  if (frame.rejected) return 'You rejected this frame.';
+  if (frame.rejected) return t('You rejected this frame.');
   const flaw = frameFlaw(frame);
   if (flaw) return flawWords(flaw);
   const main = mainDetection(dets);
@@ -107,17 +109,17 @@ function whyNote(frame: Frame, dets: Detection[], burstSize: number): string | n
   if (culled) {
     const det = dets.find((d) => d.cull_reason && !d.bystander) ?? dets.find((d) => d.cull_reason);
     if (det?.cull_reason) return cullWords(det.cull_reason, subjectName(det), det, frame);
-    return main ? `No sharp photo of ${subjectName(main)} in this frame.` : 'Nothing in this frame is sharp enough.';
+    return main ? t('No sharp photo of {name} in this frame.', { name: subjectName(main) }) : t('Nothing in this frame is sharp enough.');
   }
-  if (!main) return dets.length ? 'Kept: no subject found, but the focus is sharp.' : null;
+  if (!main) return dets.length ? t('Kept: no subject found, but the focus is sharp.') : null;
   const name = subjectName(main);
   const panned = dets.some((d) => d.panning);
   const verdict = main.rating_verdict ?? '';
   const pick = Boolean(main.burst_pick || frame.burst_pick);
-  if (pick) return burstSize > 1 ? `Sharp photo of ${name}, best of its burst.` : `Sharp photo of ${name}.`;
-  if (verdict === 'good') return `Sharp photo of ${name}.`;
-  if (panned) return `Kept: ${name} is blurred against a panning background.`;
-  return `Kept: ${name} is sharp enough.`;
+  if (pick) return burstSize > 1 ? t('Sharp photo of {name}, best of its burst.', { name }) : t('Sharp photo of {name}.', { name });
+  if (verdict === 'good') return t('Sharp photo of {name}.', { name });
+  if (panned) return t('Kept: {name} is blurred against a panning background.', { name });
+  return t('Kept: {name} is sharp enough.', { name });
 }
 
 const GROUP_AGREEMENT_LOW = 0.5;

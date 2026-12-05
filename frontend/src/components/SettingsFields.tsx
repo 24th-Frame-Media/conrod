@@ -4,6 +4,7 @@ import { fieldsOf, moveIdentifyStage, normalizeIdentifyOrder } from '../lib/sett
 import type { SettingValue } from '../lib/types';
 import { ShootTypeSelect } from './ShootTypeSelect';
 import { Icon } from './basics';
+import { t, tn } from '../lib/i18n';
 
 type SegmentedProps = {
   options: readonly SettingsFieldOption[];
@@ -51,7 +52,7 @@ export function Segmented({ options, value, onChange, labelId, label, describedB
             onClick={() => onChange(option.id)}
           >
             {swatches && option.id !== 'None' && <span className={`label-dot label-${option.id.toLowerCase()}`} aria-hidden="true" />}
-            {option.name}
+            {t(option.name)}
           </button>
         );
       })}
@@ -102,11 +103,11 @@ export function SettingRow({ field, value, changed, onChange }: SettingRowProps)
 
   const copy = (
     <>
-      {field.label}
+      {t(field.label)}
       {field.album && (
-        <span className="setting-scope" title="Each album can override this">per album</span>
+        <span className="setting-scope" title={t("Each album can override this")}>{t("per album")}</span>
       )}
-      {changed && <span className="sr-only">, unsaved change</span>}
+      {changed && <span className="sr-only">{t(", unsaved change")}</span>}
     </>
   );
 
@@ -166,7 +167,7 @@ export function SettingRow({ field, value, changed, onChange }: SettingRowProps)
             key={stage}
             type="button"
             className="ghost small mono"
-            title={i > 0 ? `Move ${names[stage]} earlier` : `${names[stage]} runs first`}
+            title={i > 0 ? t('Move {stage} earlier', { stage: t(names[stage]) }) : t('{stage} runs first', { stage: t(names[stage]) })}
             disabled={i === 0}
             onClick={() => onChange(moveIdentifyStage(order, stage, -1))}
           >
@@ -196,7 +197,7 @@ export function SettingRow({ field, value, changed, onChange }: SettingRowProps)
       labelId={labelId}
       hintId={hintId}
       htmlFor={segmented ? undefined : id}
-      hint={field.hint ? field.hint : undefined}
+      hint={field.hint ? t(field.hint) : undefined}
       control={control}
     />
   );
@@ -232,9 +233,9 @@ export function SettingsSection({ section, draft, saved, onChange, children }: S
     return (
       <details className="settings-section settings-advanced" aria-labelledby={headingId} aria-describedby={hintId}>
         <summary>
-          <span className="summary-title" role="heading" aria-level={3} id={headingId}>{section.title}</span>
-          {section.hint && <span className="summary-hint" id={hintId}>{section.hint}</span>}
-          {changed > 0 && <span className="tab-dirty-dot" aria-label={`${changed} unsaved change${changed === 1 ? '' : 's'}`} />}
+          <span className="summary-title" role="heading" aria-level={3} id={headingId}>{t(section.title)}</span>
+          {section.hint && <span className="summary-hint" id={hintId}>{t(section.hint)}</span>}
+          {changed > 0 && <span className="tab-dirty-dot" aria-label={tn('1 unsaved change', '{n} unsaved changes', changed, { n: changed })} />}
         </summary>
         <div className="settings-advanced-body">
           {rows}
@@ -247,8 +248,8 @@ export function SettingsSection({ section, draft, saved, onChange, children }: S
   return (
     <section className="settings-section" aria-labelledby={headingId} aria-describedby={hintId}>
       <header className="settings-section-head">
-        <h3 id={headingId}>{section.title}</h3>
-        {section.hint && <p className="section-hint" id={hintId}>{section.hint}</p>}
+        <h3 id={headingId}>{t(section.title)}</h3>
+        {section.hint && <p className="section-hint" id={hintId}>{t(section.hint)}</p>}
       </header>
       {rows}
       {children}

@@ -29,6 +29,7 @@ import type { IdentifyLive, Job, RunSnapshot, ScanRecentFrame, Settings, Status 
 import { scanFailureFor, type ScanFailure } from '../lib/scanError.mjs';
 import type { Runner } from '../state/hooks';
 import type { ScanLive } from '../state/useScanProgress';
+import { t, tn } from '../lib/i18n';
 
 export type IngestProps = {
   /** `ingest` is a scan and everything after it; `identify` is a standalone identification run (only the vision stages). */
@@ -94,7 +95,7 @@ type Pick = { kind: 'car' | 'frame'; id: number };
 function Found({ entries }: { entries: [string, number][] }) {
   return (
     <div className="ing-found">
-      <h4 className="ing-found-title">Found so far</h4>
+      <h4 className="ing-found-title">{t("Found so far")}</h4>
       <dl className="ing-found-row">
         {entries.map(([label, value]) => (
           <div key={label} className={value ? '' : 'zero'}><dt>{label}</dt><dd>{value.toLocaleString()}</dd></div>
@@ -113,8 +114,8 @@ export function ScanFailureBanner({ failure, onRetry, onLibrary }: { failure: Sc
         <span className="muted" title={failure.detail || undefined}>{failure.message}</span>
       </div>
       <div className="ss-actions">
-        {onRetry && <button className="primary" onClick={onRetry}>Resume</button>}
-        {onLibrary && <button className="ghost" onClick={onLibrary}>Library</button>}
+        {onRetry && <button className="primary" onClick={onRetry}>{t("Resume")}</button>}
+        {onLibrary && <button className="ghost" onClick={onLibrary}>{t("Library")}</button>}
       </div>
     </section>
   );
@@ -216,16 +217,16 @@ export function IngestScreen({
     }
     return mode === 'identify' ? (
       <div className="screen">
-        <Empty icon="eye" title="No identification is running">
-          <p>Start one from an album with <b>Identify</b>, or watch a finished one from Review.</p>
+        <Empty icon="eye" title={t("No identification is running")}>
+          <p>Start one from an album with <b>{t("Identify")}</b>{t(", or watch a finished one from Review.")}</p>
           <StageHolds parked={[]} skipped={skippedStageIds({ album: job })} onStageControl={onStageControl} />
-          <button className="primary" onClick={onReview}>Back to review</button>
+          <button className="primary" onClick={onReview}>{t("Back to review")}</button>
         </Empty>
       </div>
     ) : (
-      <div className="screen"><Empty icon="images" title="No scan is running">
-        <p>Start one from the Library with <b>Import photos</b>, or open an album to review it.</p>
-        <button className="primary" onClick={onLibrary}>Back to library</button>
+      <div className="screen"><Empty icon="images" title={t("No scan is running")}>
+        <p>Start one from the Library with <b>{t("Import photos")}</b>{t(", or open an album to review it.")}</p>
+        <button className="primary" onClick={onLibrary}>{t("Back to library")}</button>
       </Empty></div>
     );
   }
@@ -313,7 +314,7 @@ export function IngestScreen({
       : smoothed ?? (p ? overallEta(stages, p.overall) : null);
   const heroStable = identifying || mode === 'identify' ? shownDone >= 3 : Boolean(scan?.stable) || heroDone >= 6;
   const sentence = phase === 'done'
-    ? heroSentence({ step: mode === 'identify' ? `All ${subject.many} named` : 'All photos read', done: heroDone, total: heroTotal })
+    ? heroSentence({ step: mode === 'identify' ? t('All {subjects} named', { subjects: t(subject.many) }) : t('All photos read'), done: heroDone, total: heroTotal })
     : heroSentence({ step: stepName(heroStep, mode), done: heroDone, total: heroTotal, left: phase === 'stopped' ? '' : leftWords(etaLabel(heroEta, heroStable)) });
   // The sentence's muted footnote: only a reason the steps cannot run.
   const heroNote = visionOff && (phase === 'vision' || phase === 'peaks' || mode === 'identify') ? visionHeader(visionOff) : '';
@@ -322,13 +323,13 @@ export function IngestScreen({
   // "Found so far" shows the counts this run already has, never a made-up one.
   const foundEntries: [string, number][] = p
     ? [
-      [subject.title, p.found.subjects ?? 0],
-      ['Keepers', p.found.keepers ?? 0],
-      ['Bursts', p.found.bursts ?? 0],
-      ['Soft', p.found.soft ?? 0],
-      ...(vision ? [['Numbers', p.found.numbers ?? 0], ['Plates', p.found.plates ?? 0]] as [string, number][] : []),
+      [t(subject.title), p.found.subjects ?? 0],
+      [t('Keepers'), p.found.keepers ?? 0],
+      [t('Bursts'), p.found.bursts ?? 0],
+      [t('Soft'), p.found.soft ?? 0],
+      ...(vision ? [[t('Numbers'), p.found.numbers ?? 0], [t('Plates'), p.found.plates ?? 0]] as [string, number][] : []),
     ]
-    : identifying ? [[`${subject.title} read`, shownDone], ['Still to read', Math.max(0, shownTotal - shownDone)]] : [];
+    : identifying ? [[t('{subject} read', { subject: t(subject.title) }), shownDone], [t('Still to read'), Math.max(0, shownTotal - shownDone)]] : [];
   const steps = photoSteps(nodes, mode);
   const activeIdentifyStage = !identifying ? null
     : activePhase?.name === 'ocr' ? { id: 'identify:ocr', label: stepName('identify:ocr') }
@@ -348,26 +349,26 @@ export function IngestScreen({
         <header className={`ing-hero ${phase}`}>
           <div className="ing-hero-head">
             <div className="ing-hero-title">
-              <span className="ing-hero-eyebrow">{mode === 'identify' ? 'Identify' : 'Import'}</span>
+              <span className="ing-hero-eyebrow">{mode === 'identify' ? t("Identify") : t("Import")}</span>
               <h2>{job.label}</h2>
               <p className="ing-hero-sentence">{sentence}</p>
-              {heroNote && <p className="ing-hero-note">{heroNote}</p>}
-              {slowNote && <p className="ing-hero-note ing-drive-note" role="note">{slowNote}</p>}
+              {heroNote && <p className="ing-hero-note">{t(heroNote)}</p>}
+              {slowNote && <p className="ing-hero-note ing-drive-note" role="note">{t(slowNote)}</p>}
               {mode === 'ingest' && (phase === 'starting' || phase === 'scan' || phase === 'group' || phase === 'pick') && (
-                <p className="ing-hero-note"><Icon name="eye" size={13} /> Review opens when the scan finishes. Your other albums are in the Library.</p>
+                <p className="ing-hero-note"><Icon name="eye" size={13} /> {t('Review opens when the scan finishes. Your other albums are in the Library.')}</p>
               )}
             </div>
             <div className="ing-hero-side">
-              {live && <span className={`id-state ${phaseTone(phase, frozen)}`}><i />{statusWord(phase, frozen)}</span>}
+              {live && <span className={`id-state ${phaseTone(phase, frozen)}`}><i />{t(statusWord(phase, frozen))}</span>}
               {live && (mode === 'identify' || identifying) && (
                 <div className="ing-hero-actions">
                   {onPauseIdentify && onResumeIdentify && (
                     <button
                       className="ghost"
                       onClick={identifyPaused ? onResumeIdentify : onPauseIdentify}
-                      title={identifyPaused ? 'Continue where it stopped.' : 'Pause after the photos in hand.'}
+                      title={identifyPaused ? t('Continue where it stopped.') : t('Pause after the photos in hand.')}
                     >
-                      {identifyPaused ? 'Resume' : 'Pause'}
+                      {identifyPaused ? t("Resume") : t("Pause")}
                     </button>
                   )}
                   {onStageControl && activeIdentifyStage && phase !== 'starting' && (
@@ -375,14 +376,14 @@ export function IngestScreen({
                       remaining={Math.max(0, shownTotal - shownDone)}
                       onSkip={() => onStageControl('stage_skip', activeIdentifyStage.id, { skip: true })} />
                   )}
-                  <button className="ghost danger" onClick={() => onCancelOperation(operation ?? `Identifying:${job.id}`)}>Stop reading</button>
+                  <button className="ghost danger" onClick={() => onCancelOperation(operation ?? `Identifying:${job.id}`)}>{t("Stop reading")}</button>
                 </div>
               )}
               {live && mode === 'ingest' && !identifying && (
                 <div className="ing-hero-actions">
-                  <button className="ghost" onClick={paused ? onResume : onPause}>{paused ? 'Resume' : 'Pause'}</button>
+                  <button className="ghost" onClick={paused ? onResume : onPause}>{paused ? t("Resume") : t("Pause")}</button>
                   {/* Run-level Stop: stops the run while preserving completed work for resume. */}
-                  <button className="ghost danger" onClick={onCancel} title="Stop this run. Anything already read is kept and can be resumed.">Stop</button>
+                  <button className="ghost danger" onClick={onCancel} title={t("Stop this run. Anything already read is kept and can be resumed.")}>{t("Stop")}</button>
                 </div>
               )}
             </div>
@@ -390,7 +391,7 @@ export function IngestScreen({
           {live && (
             <div className="ing-hero-bar-row">
               <div className="bar ing-hero-bar" role="progressbar" aria-valuenow={phase === 'starting' ? undefined : pct} aria-valuemin={0} aria-valuemax={100}
-                aria-label={mode === 'identify' ? 'Identification progress' : 'Import progress'}>
+                aria-label={mode === 'identify' ? t('Identification progress') : t('Import progress')}>
                 {phase === 'starting' ? <div className="fill indeterminate" /> : <div className="fill" style={{ width: `${pct}%` }} />}
               </div>
               <span className="ing-hero-pct">{phase === 'starting' ? '' : `${pct}%`}</span>
@@ -399,7 +400,7 @@ export function IngestScreen({
           {foundEntries.length > 0 && <Found entries={foundEntries} />}
         </header>
 
-        <ol className="ing-step-strip" aria-label="Steps">
+        <ol className="ing-step-strip" aria-label={t("Steps")}>
           {steps.map((step, i) => (
             <li key={step.id} className={`ing-step ${step.state}${step.off ? ' off' : ''}`}>
               <span className="ing-step-num">{String(i + 1).padStart(2, '0')}</span>
@@ -424,64 +425,63 @@ export function IngestScreen({
         {/* Surface every failed stage with its plain reason and a retry action,
             regardless of stage id. */}
         {snap && snap.failedStages.length > 0 && (
-          <section className="scan-summary scan-failure ing-stage-failure" role="alert" aria-label="Failed stages">
+          <section className="scan-summary scan-failure ing-stage-failure" role="alert" aria-label={t("Failed stages")}>
             <div className="ss-mark"><Icon name="x" size={20} /></div>
             <div className="ss-text selectable">
-              <b>These steps did not finish</b>
+              <b>{t("These steps did not finish")}</b>
               <span className="muted">{snap.failedStages.map((f) => `${f.label}: ${f.reason}`).join(' · ')}</span>
             </div>
             <div className="ss-actions">
-              {onRetryScan && <button className="primary" onClick={onRetryScan}>Try again</button>}
+              {onRetryScan && <button className="primary" onClick={onRetryScan}>{t("Try again")}</button>}
             </div>
           </section>
         )}
 
         {(phase === 'done' || phase === 'stopped') && mode === 'ingest' && p && (
-          <section className="scan-summary" aria-label="Scan summary">
+          <section className="scan-summary" aria-label={t("Scan summary")}>
             <div className="ss-mark"><Icon name={phase === 'done' ? 'check' : 'x'} size={20} /></div>
             <div className="ss-text selectable">
               <b>{phase === 'done'
-                ? summaryLine(total, p.found) + (idLive?.done ? ` · ${idLive.done.toLocaleString()} ${idLive.done === 1 ? subject.one : subject.many} read` : '') + (job.errors ? ` · ${job.errors.toLocaleString()} could not be read` : '')
-                : `Stopped at ${pct}% · ${p.found.subjects.toLocaleString()} subjects found so far`}</b>
-              <span className="muted">{phase !== 'done' ? 'Frames that were read can be reviewed now. Resume the scan from the Library to finish grouping and picking.'
-                : job.errors ? `${job.error_samples?.[0] ?? 'Some files could not be read'}. The rest are ready to review; try the failed photos again from the Library.`
-                  : 'Keepers are suggestions. Nothing is rejected or written until you say so.'}</span>
+                ? t(summaryLine(total, p.found)) + (idLive?.done ? ` · ${tn('1 {subject} read', '{n} {subject} read', idLive.done, { n: idLive.done.toLocaleString(), subject: t(subject.one) })}` : '') + (job.errors ? ` · ${t('{n} could not be read', { n: job.errors.toLocaleString() })}` : '')
+                : t('Stopped at {percent}% · {count} subjects found so far', { percent: pct, count: p.found.subjects.toLocaleString() })}</b>
+              <span className="muted">{phase !== 'done' ? t("Frames that were read can be reviewed now. Resume the scan from the Library to finish grouping and picking.")
+                : job.errors ? t('{reason}. The rest are ready to review; try the failed photos again from the Library.', { reason: job.error_samples?.[0] ?? t('Some files could not be read') })
+                  : t("Keepers are suggestions. Nothing is rejected or written until you say so.")}</span>
             </div>
-            <button className="primary" autoFocus={phase === 'done'} onClick={onReview}>Review</button>
+            <button className="primary" autoFocus={phase === 'done'} onClick={onReview}>{t("Review")}</button>
           </section>
         )}
         {phase === 'error' && mode === 'ingest' && (
           failure
             ? <ScanFailureBanner failure={failure} onRetry={onRetryScan ?? onResume} onLibrary={onLibrary} />
-            : <div className="scan-summary"><div className="ss-text selectable"><b>The scan did not finish</b>
-              <span className="muted">The activity list in the top bar says why. Then try again.</span></div><button onClick={onLibrary}>Back to library</button></div>
+            : <div className="scan-summary"><div className="ss-text selectable"><b>{t("The scan did not finish")}</b>
+              <span className="muted">{t("The activity list in the top bar says why. Then try again.")}</span></div><button onClick={onLibrary}>{t("Back to library")}</button></div>
         )}
         {mode === 'identify' && (phase === 'done' || phase === 'stopped' || phase === 'error') && (
-          <section className={`scan-summary id-summary ${phase}`} aria-label="Identification summary">
+          <section className={`scan-summary id-summary ${phase}`} aria-label={t("Identification summary")}>
             <div className="ss-mark"><Icon name={phase === 'done' ? 'check' : 'x'} size={20} /></div>
             <div className="ss-text selectable">
               <b>{phase === 'done'
-                ? `${done.toLocaleString()} ${done === 1 ? subject.one : subject.many} read in ${elapsed(idLive?.elapsed_ms) || 'no time at all'}`
-                : phase === 'stopped' ? `Stopped at ${pct}% · ${done.toLocaleString()} ${subject.many} read` : 'Reading did not finish'}</b>
+                ? t('{count} {subjects} read in {time}', { count: done.toLocaleString(), subjects: t(subject.many), time: elapsed(idLive?.elapsed_ms) || t('no time at all') })
+                : phase === 'stopped' ? t('Stopped at {percent}% · {count} {subjects} read', { percent: pct, count: done.toLocaleString(), subjects: t(subject.many) }) : t("Reading did not finish")}</b>
               <span className="muted">{phase === 'error'
-                ? (idLive?.errors?.[0] ?? 'Check the activity log in the top bar.')
-                : 'What Conrod read is a suggestion until you accept it. Nothing is written until you say so.'}</span>
+                ? t(idLive?.errors?.[0] ?? 'Check the activity log in the top bar.')
+                : t("What Conrod read is a suggestion until you accept it. Nothing is written until you say so.")}</span>
             </div>
             <div className="ss-actions">
               {(phase === 'stopped' || phase === 'error') && onContinueIdentify
-                && <button className="primary" onClick={onContinueIdentify}>Continue reading</button>}
-              <button className="ghost" onClick={onReview}>Back to review</button>
+                && <button className="primary" onClick={onContinueIdentify}>{t("Continue reading")}</button>}
+              <button className="ghost" onClick={onReview}>{t("Back to review")}</button>
             </div>
           </section>
         )}
 
-        <section className="id-recent ing-strip" aria-label={mode === 'identify' ? `${subject.title} already read` : `Frames and ${subject.many} as they finish`}>
+        <section className="id-recent ing-strip" aria-label={mode === 'identify' ? t('{subjects} already read', { subjects: t(subject.title) }) : t('Frames and {subjects} as they finish', { subjects: t(subject.many) })}>
           <div className="ing-strip-head">
-            <span className="section-label">{mode === 'identify' ? `Recent ${subject.many}` : 'Just finished'}<span>{strip.length ? 'newest first' : ''}</span></span>
+            <span className="section-label">{mode === 'identify' ? t('Recent {subjects}', { subjects: t(subject.many) }) : t("Just finished")}<span>{strip.length ? t('newest first') : ''}</span></span>
             {picked != null && (
-              <button type="button" className="id-live-return on" title="Back to details" onClick={() => setPicked(null)}>
-                <i aria-hidden="true" />Back to details
-              </button>
+              <button type="button" className="id-live-return on" title={t("Back to details")} onClick={() => setPicked(null)}>
+                <i aria-hidden="true" />{t("Back to details")}</button>
             )}
           </div>
           {strip.length ? (
@@ -494,21 +494,21 @@ export function IngestScreen({
                   const thumb = asset(car.thumb_path ?? car.preview_path ?? car.path);
                   return (
                     <button type="button" className={`id-card ing-card subject${picked?.kind === 'car' && picked.id === car.detection_id ? ' sel' : ''}`} key={item.key}
-                      title={[car.make, car.model, car.team].filter(Boolean).join(' · ') || 'Subject read'} onClick={() => pickCar(car.detection_id)}>
+                      title={[car.make, car.model, car.team].filter(Boolean).join(' · ') || t('Subject read')} onClick={() => pickCar(car.detection_id)}>
                       {thumb ? <img src={thumb} alt="" loading="lazy" draggable={false} /> : <span className="id-card-noimg" aria-hidden="true" />}
                       <span className="id-card-num">{hash(car.number)}</span>
-                      <span className="id-card-make">{[car.make, car.model].filter(Boolean).join(' ') || car.plate || (visionOff ? 'Vision off' : subject.fields.notRead)}</span>
-                      <span className={`id-card-conf ${car.number ? tone : 'none'}`}>{conf != null ? `${conf}%` : car.number ? 'not sure' : 'no number'}</span>
+                      <span className="id-card-make">{[car.make, car.model].filter(Boolean).join(' ') || car.plate || (visionOff ? t('Vision off') : t(subject.fields.notRead))}</span>
+                      <span className={`id-card-conf ${car.number ? tone : 'none'}`}>{conf != null ? `${conf}%` : car.number ? t('not sure') : t('no number')}</span>
                     </button>
                   );
                 }
                 const f: ScanRecentFrame = item.frame;
                 return (
                   <button type="button" className={`id-card ing-card frame ${f.verdict}${picked?.kind === 'frame' && picked.id === f.image_id ? ' sel' : ''}`} key={item.key}
-                    title={[f.file, verdictText(f.verdict, f.panning)].filter(Boolean).join(' · ') || 'Frame'} onClick={() => pickFrame(f.image_id)}>
+                    title={[f.file, verdictText(f.verdict, f.panning)].filter(Boolean).join(' · ') || t('Frame')} onClick={() => pickFrame(f.image_id)}>
                     {f.thumb_url ? <img src={asset(f.thumb_url)} alt="" loading="lazy" draggable={false} /> : <span className="id-card-noimg" aria-hidden="true" />}
-                    <span className="id-card-num">{verdictText(f.verdict, f.panning) || 'Frame'}</span>
-                    <span className="id-card-make">{f.label || 'Not read'}</span>
+                    <span className="id-card-num">{t(verdictText(f.verdict, f.panning) || 'Frame')}</span>
+                    <span className="id-card-make">{f.label || t('Not read')}</span>
                     <span className="id-card-conf">{starsText(f.stars) || ' '}</span>
                   </button>
                 );
@@ -518,7 +518,7 @@ export function IngestScreen({
         </section>
 
         <details className="ing-details" ref={detailsRef}>
-          <summary>Details</summary>
+          <summary>{t("Details")}</summary>
           <div className="ing-details-body">
             <ol className={`id-flow ing-flow${live ? '' : ' still'}`} aria-label={mode === 'identify' ? 'Identification stages' : 'Pipeline stages'}>
               {surfaceNodes ? (
@@ -561,32 +561,30 @@ export function IngestScreen({
             </ol>
             {surfaceNodes && surface?.parallel && (
               <p className="muted ing-parallel-note" role="note">
-                Parallel identify is on: OCR, Decision and Vision run at the same time, so the order drawn here is layout only.
-              </p>
+                {t("Parallel identify is on: OCR, Decision and Vision run at the same time, so the order drawn here is layout only.")}</p>
             )}
 
             <div className={`ing-body${run && onSettingsSaved ? '' : ' solo'}`}>
               <div className="ing-main">
                 <div className="ing-workers-shell">
-              <section aria-label="Workers" className="ing-workers" ref={workersRef}>
+              <section aria-label={t("Workers")} className="ing-workers" ref={workersRef}>
                 {!(detailCar || detailFrame) && (
                   <div className="ing-workers-head">
                     <div className="section-label">
-                      <span>Workers</span>
+                      <span>{t("Workers")}</span>
                       {visibleWorkerCount > 0 && (
                         <span className="ing-count-badge mono">
-                          {liveWorkerCount > 0 ? `${liveWorkerCount} live · ` : ''}{visibleWorkerCount} shown
-                        </span>
+                          {liveWorkerCount > 0 ? `${liveWorkerCount} live · ` : ''}{visibleWorkerCount} {t("shown")}</span>
                       )}
                     </div>
                     {filter && (
                       <span className="ing-chip">
-                        Showing {nodes.find((n) => n.filter === filter)?.label ?? filter}
-                        <button type="button" aria-label="Show all workers" onClick={() => { setFilter(null); setShowAll(false); }}><Icon name="x" size={12} /> Clear</button>
+                        {t("Showing")}{nodes.find((n) => n.filter === filter)?.label ?? filter}
+                        <button type="button" aria-label={t("Show all workers")} onClick={() => { setFilter(null); setShowAll(false); }}><Icon name="x" size={12} /> Clear</button>
                       </span>
                     )}
                     {visibleWorkerCount > 0 && (
-                      <div className="ing-density" role="group" aria-label="Worker card layout">
+                      <div className="ing-density" role="group" aria-label={t("Worker card layout")}>
                         {(['auto', 'cards', 'tiles'] as const).map((opt) => (
                           <button
                             key={opt}
@@ -595,7 +593,7 @@ export function IngestScreen({
                             aria-pressed={density === opt}
                             onClick={() => setDensity(opt)}
                           >
-                            {opt === 'auto' ? 'Auto' : opt === 'cards' ? 'Cards' : 'Tiles'}
+                            {opt === 'auto' ? t("Auto") : opt === 'cards' ? t("Cards") : t("Tiles")}
                           </button>
                         ))}
                       </div>
@@ -611,30 +609,30 @@ export function IngestScreen({
                     {barrier && (
                       <div className="ing-barrier" role="status">
                         <i className="id-node-dot" aria-hidden="true" />
-                        <b>{phase === 'group' ? 'Grouping' : 'Picking'}</b>
-                        <span className="muted">{phase === 'group' ? `Matching ${total.toLocaleString()} frames into bursts. This step has no workers to show.` : 'Ranking each burst for a suggested keeper. This step has no workers to show.'}</span>
+                        <b>{phase === 'group' ? t("Grouping") : t("Picking")}</b>
+                        <span className="muted">{phase === 'group' ? t('Matching {count} frames into bursts. This step has no workers to show.', { count: total.toLocaleString() }) : t("Ranking each burst for a suggested keeper. This step has no workers to show.")}</span>
                       </div>
                     )}
                     <div className={`id-lanes ing-lanes ing-lanes-${gridMode}${visibleWorkerCount === 1 && gridMode !== 'hero' ? ' single' : ''}`}>
                       {showDecider && deciderLive && <DeciderLane live={deciderLive} serving={decisionService} layout={deciderLayout} paused={identifyPaused} />}
                       {showScan && picks.lanes.map((worker) => <ScanLane key={laneKey(worker)} worker={worker} paused={paused} recent={p?.recent ?? []} layout={laneLayout} />)}
                       {showVision && shownVisionLanes.map((lane) => (
-                        <IdentifyLane key={`vision:${lane.worker}`} name={ocrPhase ? 'OCR' : 'Vision'} ocrOnly={ocrPhase} layout={laneLayout} worker={lane.worker} item={lane.item} live={lane.live} visionOff={visionOff} onVisionAction={onVisionAction} subject={subject}
+                        <IdentifyLane key={`vision:${lane.worker}`} name={ocrPhase ? t('OCR') : t('Vision')} ocrOnly={ocrPhase} layout={laneLayout} worker={lane.worker} item={lane.item} live={lane.live} visionOff={visionOff} onVisionAction={onVisionAction} subject={subject}
                           prompt={lane.item ? lane.item.prompt ?? prompts.current[lane.item.detection_id] : undefined}
                           onOpen={() => lane.item && pickCar(lane.item.detection_id)} />
                       ))}
                     </div>
                     {showScan && (picks.hidden > 0 || showAll) && (
                       <button type="button" className="ghost small ing-more" onClick={() => setShowAll((v) => !v)}>
-                        {showAll ? 'Show the busiest only' : `Show all ${picks.lanes.length + picks.hidden} scan workers`}
+                        {showAll ? t("Show the busiest only") : tn('Show all {n} scan worker', 'Show all {n} scan workers', picks.lanes.length + picks.hidden, { n: picks.lanes.length + picks.hidden })}
                       </button>
                     )}
                   </>
                 ) : (
                   <p className="muted ing-empty-note">
-                    {filter ? 'No workers on this stage right now.'
-                      : phase === 'starting' ? 'Getting ready and listing the photos. Progress shows in a moment.'
-                        : mode === 'identify' ? `Waiting for the workers to pick up the first ${subject.many}…` : waitingLine({ step: p?.stage, done: p?.done, total: p?.total })}
+                    {filter ? t("No workers on this stage right now.")
+                      : phase === 'starting' ? t("Getting ready and listing the photos. Progress shows in a moment.")
+                        : mode === 'identify' ? t('Waiting for the workers to pick up the first {subjects}…', { subjects: t(subject.many) }) : t(waitingLine({ step: p?.stage, done: p?.done, total: p?.total }))}
                   </p>
                 )}
               </section>
@@ -646,8 +644,8 @@ export function IngestScreen({
                     onClick={() => workersRef.current?.scrollBy({ top: 240, behavior: 'smooth' })}
                   >
                     {overflow.hiddenBelow > 0
-                      ? `+${overflow.hiddenBelow} more ${overflow.hiddenBelow === 1 ? 'worker' : 'workers'} below`
-                      : 'More below'}
+                      ? t('+{n} more {workers} below', { n: overflow.hiddenBelow, workers: tn('worker', 'workers', overflow.hiddenBelow) })
+                      : t("More below")}
                     <Icon name="arrowDown" size={12} />
                   </button>
                 </>

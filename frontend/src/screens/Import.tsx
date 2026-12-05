@@ -14,6 +14,7 @@ import { WORKFLOW_OPTIONS, workflowHint, workflowModeOf } from '../lib/workflow.
 import { IDENTIFY_SCOPE_OPTIONS, identifyScopeOf } from '../lib/identify.mjs';
 import { importActionLabel, importBlockedReason, policySentence } from '../lib/importSheet.mjs';
 import { profileParent, type ScanArgs, type Scope, type Settings, type Status } from '../lib/types';
+import { t } from '../lib/i18n';
 
 export type ScanDraft = { root: string; label: string };
 /** What the sheet remembers for next time (and what the new album copies): shoot type, strictness, burst gap, stacking. */
@@ -89,31 +90,31 @@ export function ImportDialog({ draft, setDraft, profile, setProfile, settings, s
   if (!visible) return null;
   const blocked = importBlockedReason({ root: draft.root, busy, gapOk });
   return (
-    <Sheet label="Import photos" className="import-sheet" onClose={onClose}>
-        <button className="close-x" aria-label="Close" onClick={onClose}><Icon name="x" /></button>
+    <Sheet label={t('Import photos')} className="import-sheet" onClose={onClose}>
+        <button className="close-x" aria-label={t("Close")} onClick={onClose}><Icon name="x" /></button>
         <div className="import-sheet-body">
-          <h2>Import photos</h2>
-          <p className="lede">Choose a folder and what you shot. Conrod reads, sorts and picks keepers in one go.</p>
+          <h2>{t("Import photos")}</h2>
+          <p className="lede">{t("Choose a folder and what you shot. Conrod reads, sorts and picks keepers in one go.")}</p>
 
           <div className="import-field">
-            <label htmlFor="import-folder">Folder</label>
+            <label htmlFor="import-folder">{t("Folder")}</label>
             <div className="field-row">
-              <input id="import-folder" value={draft.root} spellCheck={false} placeholder="Choose a folder" onChange={(e) => setRoot(e.target.value)} />
-              <button className="ghost" onClick={browse}>Browse…</button>
+              <input id="import-folder" value={draft.root} spellCheck={false} placeholder={t("Choose a folder")} onChange={(e) => setRoot(e.target.value)} />
+              <button className="ghost" onClick={browse}>{t("Browse…")}</button>
             </div>
-            <small className="muted">Or drop a folder anywhere on the window.</small>
+            <small className="muted">{t("Or drop a folder anywhere on the window.")}</small>
           </div>
           <div className="import-field">
-            <label htmlFor="import-label">Album name</label>
-            <input id="import-label" value={draft.label} placeholder="Taken from the folder name" onChange={(e) => setDraft({ ...draft, label: e.target.value })} />
+            <label htmlFor="import-label">{t("Album name")}</label>
+            <input id="import-label" value={draft.label} placeholder={t("Taken from the folder name")} onChange={(e) => setDraft({ ...draft, label: e.target.value })} />
           </div>
           <div className="import-field">
-            <label htmlFor="import-shoot">Shoot type</label>
+            <label htmlFor="import-shoot">{t("Shoot type")}</label>
             <ShootTypeSelect id="import-shoot" value={profile} onChange={changeProfile} />
             <div className="import-what">
               <p className="import-what-line">
-                <span>{policySentence(policy) || 'Checking what this shoot type does…'}</span>
-                <button type="button" className="import-what-toggle" aria-expanded={policyOpen} aria-controls="import-what-body" onClick={() => setPolicyOpen((open) => !open)}>{policyOpen ? 'Hide' : 'Change'}</button>
+                <span>{policySentence(policy) ? t(policySentence(policy)) : t('Checking what this shoot type does…')}</span>
+                <button type="button" className="import-what-toggle" aria-expanded={policyOpen} aria-controls="import-what-body" onClick={() => setPolicyOpen((open) => !open)}>{policyOpen ? t("Hide") : t("Change")}</button>
               </p>
               <div id="import-what-body" className="import-what-body" hidden={!policyOpen}>
                 <PresetPolicy preset={profile} overrides={overrides} onChange={setOverrides} onSummary={setPolicy} />
@@ -121,44 +122,44 @@ export function ImportDialog({ draft, setDraft, profile, setProfile, settings, s
             </div>
           </div>
           <div className="import-field">
-            <label htmlFor="import-workflow">Workflow</label>
+            <label htmlFor="import-workflow">{t("Workflow")}</label>
             <select id="import-workflow" value={workflow} onChange={(e) => setWorkflow(workflowModeOf(e.target.value))}>
-              {WORKFLOW_OPTIONS.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
+              {WORKFLOW_OPTIONS.map((option) => <option key={option.id} value={option.id}>{t(option.label)}</option>)}
             </select>
-            <small className="muted">{workflowHint(workflow, { vehicles: carShoot })}</small>
+            <small className="muted">{t(workflowHint(workflow, { vehicles: carShoot }))}</small>
           </div>
           <div className="import-field">
-            <label htmlFor="import-identify-scope">Read</label>
+            <label htmlFor="import-identify-scope">{t("Read")}</label>
             <select id="import-identify-scope" value={identifyScope} onChange={(e) => setIdentifyScope(identifyScopeOf(e.target.value))}>
-              {IDENTIFY_SCOPE_OPTIONS.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
+              {IDENTIFY_SCOPE_OPTIONS.map((option) => <option key={option.id} value={option.id}>{t(option.label)}</option>)}
             </select>
-            <small className="muted">{(IDENTIFY_SCOPE_OPTIONS.find((option) => option.id === identifyScope) ?? IDENTIFY_SCOPE_OPTIONS[0]).hint}</small>
+            <small className="muted">{t((IDENTIFY_SCOPE_OPTIONS.find((option) => option.id === identifyScope) ?? IDENTIFY_SCOPE_OPTIONS[0]).hint)}</small>
           </div>
           <div className="import-field">
-            <label>Strictness</label>
+            <label>{t("Strictness")}</label>
             <StrictnessSlider value={strictness} onChange={(v) => { setStrictness(v); setStrictnessTouched(true); }} />
           </div>
 
           <details className="import-advanced">
-            <summary>Advanced</summary>
+            <summary>{t("Advanced")}</summary>
             <div className="import-advanced-body">
-              <label className="import-check"><input type="checkbox" checked={recursive} onChange={(e) => setRecursive(e.target.checked)} /><span><b>Include subfolders</b></span></label>
+              <label className="import-check"><input type="checkbox" checked={recursive} onChange={(e) => setRecursive(e.target.checked)} /><span><b>{t("Include subfolders")}</b></span></label>
               <div className="import-gap">
-                <label htmlFor="import-gap"><b>Burst gap</b><small>Photos closer together than this share a burst. You can change it later; bursts regroup at once.</small></label>
+                <label htmlFor="import-gap"><b>{t("Burst gap")}</b><small>{t("Photos closer together than this share a burst. You can change it later; bursts regroup at once.")}</small></label>
                 <span className="import-gap-input"><input id="import-gap" type="number" min={0.1} max={60} step={0.1} value={burstGap} aria-invalid={!gapOk} onChange={(e) => setBurstGap(e.target.value)} /><span className="muted">s</span></span>
               </div>
               <GroupingFields value={grouping} onChange={(patch) => setGrouping((current) => ({ ...current, ...patch }))} idPrefix="import" />
               {readsNumbers && (
-                <div className="field-row import-entries"><FilePick label="Entry list CSV…" accept=".csv,text/csv" onFile={(file) => void run(async () => { const result = await call<{ count: number }>('import_entries', { csv: await file.text() }); setEntries(`${result.count} entries loaded`); })} /><span className="muted">{entries}</span></div>
+                <div className="field-row import-entries"><FilePick label={t('Entry list CSV…')} accept=".csv,text/csv" onFile={(file) => void run(async () => { const result = await call<{ count: number }>('import_entries', { csv: await file.text() }); setEntries(t('{count} entries loaded', { count: result.count })); })} /><span className="muted">{entries}</span></div>
               )}
             </div>
           </details>
         </div>
         <div className="import-foot">
-          {blocked && <p className="import-foot-reason selectable">{blocked}</p>}
-          {scanning && <span className="muted import-foot-note">This album joins the queue{(status.queue ?? []).length ? ` (${(status.queue ?? []).length} already waiting)` : ''} and starts when this import finishes.</span>}
-          <button className="ghost" onClick={onClose}>Cancel</button>
-          <button className="primary" disabled={blocked !== null} onClick={start}>{importActionLabel({ count: photoCount, scanning })}</button>
+          {blocked && <p className="import-foot-reason selectable">{t(blocked)}</p>}
+          {scanning && <span className="muted import-foot-note">{t("This album joins the queue")}{(status.queue ?? []).length ? t(' ({count} already waiting)', { count: (status.queue ?? []).length }) : ''} {t('and starts when this import finishes.')}</span>}
+          <button className="ghost" onClick={onClose}>{t("Cancel")}</button>
+          <button className="primary" disabled={blocked !== null} onClick={start}>{t(importActionLabel({ count: photoCount, scanning }))}</button>
         </div>
       </Sheet>
   );

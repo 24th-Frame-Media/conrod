@@ -1,6 +1,7 @@
 // A scan that did not finish, in the words a photographer can act on. The engine sends one raw
 // error string; this turns it into a kind, a plain reason and a Resume prompt, so the scan screen
 // can keep it in view instead of a six-second toast.
+import { t } from './i18n.mjs';
 
 const KIND_TITLES = {
   disk_full: 'The disk is full',
@@ -43,13 +44,13 @@ export function scanErrorKind(raw = '', root = '') {
 export function classifyScanError(raw = '', { root = '', label = '' } = {}) {
   const kind = scanErrorKind(raw, root);
   const folder = folderName(root) || 'the folder';
-  const title = KIND_TITLES[kind] ?? KIND_TITLES.unknown;
+  const title = t(KIND_TITLES[kind] ?? KIND_TITLES.unknown);
   const message = {
-    disk_full: 'Conrod ran out of room for its cache, so it stopped safely. Clear some space or use Settings → System → Clear cache, then press Resume. Nothing already measured is lost.',
-    folder_missing: `The folder ${label ? `“${label}”` : `“${folder}”`} is not there any more. Reconnect the drive and press Resume. Nothing already measured is lost.`,
-    nas_unreachable: `Conrod cannot reach ${label ? `“${label}”` : `“${folder}”`}. Check the NAS or the network, then press Resume. Nothing already measured is lost.`,
-    model_failed: 'Conrod could not load what it needs to read frames. Check the downloads in Library, Setup, then press Resume. Nothing already measured is lost.',
-    unknown: 'Conrod stopped safely. Check the activity log in the top bar, then press Resume. Nothing already measured is lost.',
+    disk_full: t('Conrod ran out of room for its cache, so it stopped safely. Clear some space or use Settings → System → Clear cache, then press Resume. Nothing already measured is lost.'),
+    folder_missing: t('The folder “{name}” is not there any more. Reconnect the drive and press Resume. Nothing already measured is lost.', { name: label || folder }),
+    nas_unreachable: t('Conrod cannot reach “{name}”. Check the NAS or the network, then press Resume. Nothing already measured is lost.', { name: label || folder }),
+    model_failed: t('Conrod could not load what it needs to read frames. Check the downloads in Library, Setup, then press Resume. Nothing already measured is lost.'),
+    unknown: t('Conrod stopped safely. Check the activity log in the top bar, then press Resume. Nothing already measured is lost.'),
   }[kind];
   return { kind, title, message, detail: String(raw ?? ''), resumable: true };
 }

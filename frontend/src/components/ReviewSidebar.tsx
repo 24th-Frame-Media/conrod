@@ -4,6 +4,7 @@ import type { ReviewView } from '../screens/Review';
 import type { Filters } from '../lib/review';
 import { InSide, InSideTop } from './ShellSlots';
 import { SideSection } from './SideSection';
+import { t } from '../lib/i18n';
 
 type Props = {
   view: ReviewView; onView: (view: ReviewView) => void;
@@ -24,43 +25,43 @@ export function ReviewSidebar({ view, onView, filters, patch, show, showCounts, 
   return (
     <>
       <InSideTop>
-        <div className="mode-tabs" role="tablist" aria-label="View">
+        <div className="mode-tabs" role="tablist" aria-label={t("View")}>
           {MODES.map((m) => (
-            <button key={m.id} type="button" role="tab" aria-selected={view === m.id} className={`mode-tab${view === m.id ? ' on' : ''}`} onClick={() => onView(m.id)} title={`${m.label} (${m.key})`}>
-              {m.label}<kbd>{m.key}</kbd>
+            <button key={m.id} type="button" role="tab" aria-selected={view === m.id} className={`mode-tab${view === m.id ? ' on' : ''}`} onClick={() => onView(m.id)} title={t('{mode} ({key})', { mode: t(m.label), key: m.key })}>
+              {t(m.label)}<kbd>{m.key}</kbd>
             </button>
           ))}
         </div>
       </InSideTop>
       <InSide>
-        <SideSection id="show" title="Show">
+        <SideSection id="show" title={t("Show")}>
           {show.map((o) => (
             <button key={o.id} type="button" className={`side-row${filters.view === o.id ? ' on' : ''}${o.id === 'keepers' ? ' keepers' : ''}`} aria-pressed={filters.view === o.id}
               onClick={() => patch({ view: o.id as Filters['view'] })}>
-              <span className="side-row-label">{o.label}</span>
+              <span className="side-row-label">{t(o.label)}</span>
               <span className="side-count">{(showCounts[o.id] ?? 0).toLocaleString()}</span>
             </button>
           ))}
         </SideSection>
-        <SideSection id="stars" title="Stars">
+        <SideSection id="stars" title={t("Stars")}>
           <div className="chip-grid">
             {STAR_STEPS.map((n) => (
-              <button key={n} type="button" className={`side-chip${filters.minStars === n ? ' on' : ''}`} aria-pressed={filters.minStars === n} title={n === 5 ? 'Five stars' : n === 0 ? 'Any rating' : `${n} stars or more`}
+              <button key={n} type="button" className={`side-chip${filters.minStars === n ? ' on' : ''}`} aria-pressed={filters.minStars === n} title={n === 5 ? t('Five stars') : n === 0 ? t('Any rating') : t('{stars} stars or more', { stars: n })}
                 onClick={() => patch({ minStars: n })}>
                 {starLabel(n)}{n > 0 && <span className="chip-star" aria-hidden="true">{'\u2605'}</span>}<span className="side-count">{(starCounts[n] ?? 0).toLocaleString()}</span>
               </button>
             ))}
           </div>
         </SideSection>
-        <SideSection id="label" title="Colour label" defaultOpen={false}>
+        <SideSection id="label" title={t("Colour label")} defaultOpen={false}>
           {LABELS.map((l) => {
             const on = filters.label === l;
             const n = labelCounts[l] ?? 0;
             return (
               <button key={l} type="button" className={`side-row${on ? ' on' : ''}`} aria-pressed={on} disabled={n === 0 && !on}
-                title={n === 0 ? `No photo carries the ${l} label yet` : undefined} onClick={() => patch({ label: on ? null : l })}>
+                title={n === 0 ? t('No photo carries the {label} label yet', { label: t(labelName(l)) }) : undefined} onClick={() => patch({ label: on ? null : l })}>
                 <span className="label-dot" style={{ background: `var(--label-${l})` }} aria-hidden="true" />
-                <span className="side-row-label">{labelName(l)}</span>
+                <span className="side-row-label">{t(labelName(l))}</span>
                 <span className="side-count">{n.toLocaleString()}</span>
               </button>
             );

@@ -8,6 +8,7 @@ import {
 import { Icon } from './basics';
 import type { IdentifyVram, SettingValue, Settings as SettingsMap } from '../lib/types';
 import '../styles/workflow.css';
+import { t } from '../lib/i18n';
 
 const STAGE_META: Record<IdentifyStageKey, { label: string; badge: string; hint: string }> = {
   ocr: {
@@ -57,13 +58,11 @@ export function WorkflowSettings({ draft, saved, identifyVram = null, onChange, 
       <div className={`setting${parallelDirty ? ' is-dirty' : ''}`} data-setting="identify_parallel">
         <div className="setting-copy">
           <label className="label" htmlFor="setting-identify_parallel">
-            Run OCR, Decider and Vision at the same time
-            {parallelDirty && <span className="sr-only">, unsaved change</span>}
+            {t("Run OCR, Decider and Vision at the same time")}{parallelDirty && <span className="sr-only">{t(", unsaved change")}</span>}
           </label>
           <p className="hint" id="setting-identify_parallel-hint">
-            Runs CPU OCR, the decision model, and the vision model concurrently when your hardware allows it.
-          </p>
-          <p className="hint wf-parallel-note" id="setting-identify_parallel-note">{PARALLEL_NOTE}</p>
+            {t("Runs CPU OCR, the decision model, and the vision model concurrently when your hardware allows it.")}</p>
+          <p className="hint wf-parallel-note" id="setting-identify_parallel-note">{t(PARALLEL_NOTE)}</p>
         </div>
         <div className="setting-control">
           <input
@@ -81,26 +80,26 @@ export function WorkflowSettings({ draft, saved, identifyVram = null, onChange, 
         <span className="wf-hw-dot" aria-hidden="true" />
         <span>
           {serialCard
-            ? 'This graphics card fits one local model at a time. With parallel on, CPU OCR runs alongside Decider and Vision while the two local GPU models take turns in your order below.'
+            ? t("This graphics card fits one local model at a time. With parallel on, CPU OCR runs alongside Decider and Vision while the two local GPU models take turns in your order below.")
             : parallel
-              ? 'Full parallel active: OCR, Decider, and Vision will run at the same time on the next Identify run.'
-              : 'Your setup can run OCR, Decider, and Vision simultaneously (e.g. CPU OCR + local GPU Decider + LAN/cloud Vision or ample VRAM).'}
+              ? t("Full parallel active: OCR, Decider, and Vision will run at the same time on the next Identify run.")
+              : t("Your setup can run OCR, Decider, and Vision simultaneously (e.g. CPU OCR + local GPU Decider + LAN/cloud Vision or ample VRAM).")}
         </span>
       </div>
 
       <div className={`wf-order-block${orderDirty ? ' is-dirty' : ''}`} data-setting="identify_order">
         <div className="wf-order-head">
           <div>
-            <span className="label">Stage order</span>
+            <span className="label">{t("Stage order")}</span>
             <p className="hint">
               {parallel
                 ? serialCard
-                  ? 'Sets the handoff order between your local GPU stages and the flowchart layout.'
-                  : 'Sets the flowchart layout and the fallback order when parallel mode is turned off.'
-                : 'Stages run one after another in this exact order.'}
+                  ? t("Sets the handoff order between your local GPU stages and the flowchart layout.")
+                  : t("Sets the flowchart layout and the fallback order when parallel mode is turned off.")
+                : t("Stages run one after another in this exact order.")}
             </p>
           </div>
-          <div className="wf-presets" role="group" aria-label="Stage order presets">
+          <div className="wf-presets" role="group" aria-label={t("Stage order presets")}>
             {PRESETS.map((preset) => {
               const active = JSON.stringify(order) === JSON.stringify(preset.order);
               return (
@@ -111,14 +110,14 @@ export function WorkflowSettings({ draft, saved, identifyVram = null, onChange, 
                   aria-pressed={active}
                   onClick={() => onChange('identify_order', [...preset.order])}
                 >
-                  {preset.label}
+                  {t(preset.label)}
                 </button>
               );
             })}
           </div>
         </div>
 
-        <ol className="wf-stage-list" aria-label="Identify stage order">
+        <ol className="wf-stage-list" aria-label={t("Identify stage order")}>
           {order.map((key, index) => {
             const meta = STAGE_META[key];
             return (
@@ -126,17 +125,17 @@ export function WorkflowSettings({ draft, saved, identifyVram = null, onChange, 
                 <span className="wf-stage-num mono">{String(index + 1).padStart(2, '0')}</span>
                 <div className="wf-stage-info">
                   <div className="wf-stage-title">
-                    <b>{meta.label}</b>
+                    <b>{t(meta.label)}</b>
                     <span className="wf-stage-badge mono">{meta.badge}</span>
                   </div>
-                  <span className="muted wf-stage-hint">{meta.hint}</span>
+                  <span className="muted wf-stage-hint">{t(meta.hint)}</span>
                 </div>
-                <div className="wf-stage-move" role="group" aria-label={`Reorder ${meta.label}`}>
+                <div className="wf-stage-move" role="group" aria-label={t('Reorder {stage}', { stage: t(meta.label) })}>
                   <button
                     type="button"
                     className="ghost small mono"
                     disabled={index === 0}
-                    aria-label={`Move ${meta.label} earlier`}
+                    aria-label={t('Move {stage} earlier', { stage: t(meta.label) })}
                     onClick={() => onChange('identify_order', moveIdentifyStage(order, key, -1))}
                   >
                     <Icon name="arrowUp" size={14} />
@@ -145,7 +144,7 @@ export function WorkflowSettings({ draft, saved, identifyVram = null, onChange, 
                     type="button"
                     className="ghost small mono"
                     disabled={index === order.length - 1}
-                    aria-label={`Move ${meta.label} later`}
+                    aria-label={t('Move {stage} later', { stage: t(meta.label) })}
                     onClick={() => onChange('identify_order', moveIdentifyStage(order, key, 1))}
                   >
                     <Icon name="arrowDown" size={14} />
@@ -156,21 +155,21 @@ export function WorkflowSettings({ draft, saved, identifyVram = null, onChange, 
           })}
         </ol>
 
-        <div className="wf-preview" aria-label="Pipeline execution preview">
-          <span className="wf-preview-label mono">{parallel ? (serialCard ? 'Hybrid parallel' : 'Parallel') : 'Sequential'}</span>
+        <div className="wf-preview" aria-label={t("Pipeline execution preview")}>
+          <span className="wf-preview-label mono">{parallel ? (serialCard ? t("Hybrid parallel") : t("Parallel")) : t("Sequential")}</span>
           {parallel ? (
             serialCard ? (
               <div className="wf-preview-parallel">
-                <span className="wf-pill mono">OCR (CPU)</span>
+                <span className="wf-pill mono">{t("OCR (CPU)")}</span>
                 <span className="wf-parallel-plus mono">+</span>
-                <span className="wf-pill mono">{STAGE_META[gpuOrder[0]].label} → {STAGE_META[gpuOrder[1]].label} (GPU)</span>
+                <span className="wf-pill mono">{t(STAGE_META[gpuOrder[0]].label)} → {t(STAGE_META[gpuOrder[1]].label)} {t('(GPU)')}</span>
               </div>
             ) : (
               <div className="wf-preview-parallel">
                 {order.map((k, i) => (
                   <span className="wf-preview-seg" key={k}>
                     {i > 0 && <span className="wf-parallel-plus mono">+</span>}
-                    <span className="wf-pill mono">{STAGE_META[k].label}</span>
+                    <span className="wf-pill mono">{t(STAGE_META[k].label)}</span>
                   </span>
                 ))}
               </div>
@@ -180,7 +179,7 @@ export function WorkflowSettings({ draft, saved, identifyVram = null, onChange, 
               {order.map((k, i) => (
                 <span className="wf-preview-seg" key={k}>
                   {i > 0 && <span className="wf-arrow mono">→</span>}
-                  <span className="wf-pill mono">{String(i + 1).padStart(2, '0')} · {STAGE_META[k].label}</span>
+                  <span className="wf-pill mono">{String(i + 1).padStart(2, '0')} · {t(STAGE_META[k].label)}</span>
                 </span>
               ))}
             </div>
@@ -195,10 +194,9 @@ export function WorkflowSettings({ draft, saved, identifyVram = null, onChange, 
   return (
     <section className="settings-section wf-section" aria-labelledby="settings-section-identify-workflow">
       <header className="settings-section-head">
-        <h3 id="settings-section-identify-workflow">Identify workflow</h3>
+        <h3 id="settings-section-identify-workflow">{t("Identify workflow")}</h3>
         <p className="section-hint">
-          Choose the order OCR, Decider, and Vision run in, or allow them to run at the same time to cut total wait time.
-        </p>
+          {t("Choose the order OCR, Decider, and Vision run in, or allow them to run at the same time to cut total wait time.")}</p>
       </header>
       {content}
     </section>

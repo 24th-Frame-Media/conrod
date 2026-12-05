@@ -5,6 +5,7 @@ import {
 import { visionLaneWords, type VisionAction, type VisionOffReason } from '../lib/vision.mjs';
 import { SUBJECT_WORDS } from '../lib/subjects.mjs';
 import type { IdentifyItem } from '../lib/types';
+import { t } from '../lib/i18n';
 
 /** The album's resolved subject words (subjects.mjs), or the neutral default. */
 type Subject = import('../lib/subjects.mjs').SubjectWords;
@@ -14,9 +15,9 @@ function VisionWhy({ reason, onAction }: { reason: VisionOffReason; onAction?: (
   const { why, action } = visionLaneWords(reason);
   return (
     <>
-      {why}
+      {t(why)}
       {action && onAction && (
-        <button type="button" className="ghost small id-vision-action" onClick={() => onAction(action.id)}>{action.label}</button>
+        <button type="button" className="ghost small id-vision-action" onClick={() => onAction(action.id)}>{t(action.label)}</button>
       )}
     </>
   );
@@ -48,13 +49,13 @@ function FieldCell({ label, value, pending = false, muted = false }: {
   const text = value && String(value).trim();
   return (
     <div className="id-field-cell">
-      <span className="id-field-label mono">{label}</span>
+      <span className="id-field-label mono">{t(label)}</span>
       {text ? (
         <span className={`id-field-val${muted ? ' muted' : ''}`} title={text}>{text}</span>
       ) : pending ? (
-        <span className="id-field-pending mono">reading…</span>
+        <span className="id-field-pending mono">{t("reading…")}</span>
       ) : (
-        <span className="id-field-val empty mono">None</span>
+        <span className="id-field-val empty mono">{t("None")}</span>
       )}
     </div>
   );
@@ -78,10 +79,10 @@ export function IdentifyLane({ worker, item, live, name = 'Worker', ocrOnly = fa
   const visionPending = Boolean(item && live && !ocrOnly && !visionOff);
   const title = makeModel
     || (item
-      ? (ocrOnly ? (live ? w.fields.ocrLive : 'OCR complete')
-        : visionOff ? visionLaneWords(visionOff).title
-          : live ? 'Reading…' : w.fields.notRead)
-      : `Waiting for a ${w.one}`);
+      ? (ocrOnly ? (live ? t(w.fields.ocrLive) : t('OCR complete'))
+        : visionOff ? t(visionLaneWords(visionOff).title)
+          : live ? t('Reading…') : t(w.fields.notRead))
+      : t('Waiting for a {subject}', { subject: t(w.one) }));
   const source = sourceLabel(item?.number_source);
   // Confidence is about the number: a subject with no number read is not a 0% reading.
   const conf = item?.number ? confidencePercent(item.number_conf) : null;
@@ -94,7 +95,7 @@ export function IdentifyLane({ worker, item, live, name = 'Worker', ocrOnly = fa
       {image && <span className="id-view-fill" style={{ backgroundImage: `url("${image}")` }} aria-hidden="true" />}
       {image
         ? <img src={image} alt="" draggable={false} loading="eager" />
-        : <span className="id-view-empty">{live ? 'Opening the RAW…' : `This worker has no ${w.one} yet.`}</span>}
+        : <span className="id-view-empty">{live ? t("Opening the RAW…") : t('This worker has no {subject} yet.', { subject: t(w.one) })}</span>}
       <span className="id-corner tl" aria-hidden="true" /><span className="id-corner tr" aria-hidden="true" />
       <span className="id-corner bl" aria-hidden="true" /><span className="id-corner br" aria-hidden="true" />
       {live && <span className="id-scanline" aria-hidden="true" />}
@@ -108,14 +109,14 @@ export function IdentifyLane({ worker, item, live, name = 'Worker', ocrOnly = fa
       <div className="id-fields-grid">
         <FieldCell
           label={w.fields.makeModel}
-          value={makeModel || (ocrOnly ? 'Waiting for vision' : visionOff ? 'Vision off' : null)}
+          value={makeModel || (ocrOnly ? t('Waiting for vision') : visionOff ? t('Vision off') : null)}
           pending={visionPending && !makeModel}
           muted={!makeModel && (ocrOnly || Boolean(visionOff))}
         />
         <FieldCell label={w.fields.plate} value={item?.plate} pending={Boolean(item && live && ocrOnly && !item.plate)} />
         <FieldCell
           label={w.fields.colour}
-          value={item?.colour || (ocrOnly ? 'Waiting for vision' : null)}
+          value={item?.colour || (ocrOnly ? t('Waiting for vision') : null)}
           pending={visionPending && !item?.colour}
           muted={!item?.colour && ocrOnly}
         />
@@ -123,8 +124,8 @@ export function IdentifyLane({ worker, item, live, name = 'Worker', ocrOnly = fa
       </div>
       {item?.action?.length ? (
         <div className="id-action-row">
-          <span className="id-field-label mono">Action</span>
-          <div className="id-action-tags">{item.action.map((tag) => <span className="tag" key={tag}>{actionLabel(tag)}</span>)}</div>
+          <span className="id-field-label mono">{t("Action")}</span>
+          <div className="id-action-tags">{item.action.map((tag) => <span className="tag" key={tag}>{t(actionLabel(tag))}</span>)}</div>
         </div>
       ) : null}
       {item?.failures?.length ? <span className="id-failures">{item.failures.join(' · ')}</span> : null}
@@ -137,16 +138,16 @@ export function IdentifyLane({ worker, item, live, name = 'Worker', ocrOnly = fa
   return (
     <section
       className={`id-lane${layout === 'tile' ? ' tile' : ''}${live ? ' live' : item ? ' done' : ' idle'}${item ? ' clickable' : ''}`}
-      aria-label={`${name === 'Worker' ? 'Worker' : name === 'OCR' ? 'OCR worker' : 'Vision worker'} ${worker + 1}`}
+      aria-label={t('{role} {n}', { role: name === 'Worker' ? t('Worker') : name === 'OCR' ? t('OCR worker') : t('Vision worker'), n: worker + 1 })}
       onClick={() => { if (item) onOpen(); }}
     >
       <header className="id-lane-head">
         <span className="id-lane-name mono">{label}</span>
-        <span className={`id-lane-stage ${item?.stage ?? 'idle'}`}>{item ? item.stage : 'idle'}</span>
+        <span className={`id-lane-stage ${item?.stage ?? 'idle'}`}>{item ? item.stage : t('idle')}</span>
         {source && <span className="id-src-chip mono">{source}</span>}
         {layout === 'tile' && (conf != null
           ? <span className={`id-lane-conf id-lane-head-right mono ${tone}`}>{conf}%</span>
-          : <span className="id-lane-conf id-lane-head-right muted">None</span>)}
+          : <span className="id-lane-conf id-lane-head-right muted">{t("None")}</span>)}
         {live && <i className={`id-lane-dot${layout === 'tile' ? ' compact' : ''}`} aria-hidden="true" />}
       </header>
 
@@ -174,7 +175,7 @@ export function IdentifyLane({ worker, item, live, name = 'Worker', ocrOnly = fa
             </div>
             {conf != null
               ? <span className={`id-lane-conf mono ${tone}`}>{conf}%</span>
-              : <span className="id-lane-conf muted">None</span>}
+              : <span className="id-lane-conf muted">{t("None")}</span>}
           </div>
           {fields}
         </>
@@ -190,19 +191,19 @@ export function IdentifyDetail({ detail, prompt, live, visionOff, onVisionAction
 }) {
   const w = subject ?? SUBJECT_WORDS.subjects;
   const number = hash(detail?.number);
-  const title = [detail?.make, detail?.model].filter(Boolean).join(' ') || (detail ? (visionOff ? visionLaneWords(visionOff).title : w.fields.notRead) : `No ${w.one} read yet`);
+  const title = [detail?.make, detail?.model].filter(Boolean).join(' ') || (detail ? (visionOff ? t(visionLaneWords(visionOff).title) : t(w.fields.notRead)) : t('No {subject} read yet', { subject: t(w.one) }));
   const source = sourceLabel(detail?.number_source);
   const conf = detail?.number ? confidencePercent(detail.number_conf) : null;
   const tone = confidenceTone(detail?.number_conf);
   const image = detail ? asset(displayPath(detail)) : '';
   return (
     <div className="id-main">
-      <section className="id-left" aria-label={`${w.title} being read`}>
+      <section className="id-left" aria-label={t('{subject} being read', { subject: t(w.title) })}>
         <div className="id-view">
           {image && <span className="id-view-fill" style={{ backgroundImage: `url("${image}")` }} aria-hidden="true" />}
           {image
             ? <img src={image} alt="" draggable={false} loading="eager" />
-            : <span className="id-view-empty">No picture for this {w.one} yet.</span>}
+            : <span className="id-view-empty">{t('No picture for this {subject} yet.', { subject: t(w.one) })}</span>}
           <span className="id-corner tl" aria-hidden="true" /><span className="id-corner tr" aria-hidden="true" />
           <span className="id-corner bl" aria-hidden="true" /><span className="id-corner br" aria-hidden="true" />
           {live && <span className="id-scanline" aria-hidden="true" />}
@@ -217,40 +218,40 @@ export function IdentifyDetail({ detail, prompt, live, visionOff, onVisionAction
           <div className="id-facts">
             <b>{title}</b>
             {detail?.team && <span>{detail.team}</span>}
-            <span className="muted">{[detail?.colour, detail?.plate].filter(Boolean).join(' · ') || 'No colour or plate read'}</span>
+            <span className="muted">{[detail?.colour, detail?.plate].filter(Boolean).join(' · ') || t('No colour or plate read')}</span>
             {detail?.failures?.length ? <span className="id-failures">{detail.failures.join(' · ')}</span> : null}
           </div>
           <div className="id-conf">
-            <span className="id-conf-label">Confidence</span>
+            <span className="id-conf-label">{t("Confidence")}</span>
             {conf != null ? (
               <>
                 <span className="id-conf-bar"><i className={tone} style={{ width: `${conf}%` }} /></span>
                 <span className={`id-conf-pct mono ${tone}`}>{conf}%</span>
               </>
-            ) : <span className="muted">None</span>}
+            ) : <span className="muted">{t("None")}</span>}
           </div>
         </div>
       </section>
 
-      <aside className="id-right" aria-label="What the model was asked and said">
+      <aside className="id-right" aria-label={t("What the model was asked and said")}>
         <section className="id-panel id-ask">
-          <h4>Asking</h4>
+          <h4>{t("Asking")}</h4>
           {prompt
             ? <pre className="mono">{prompt}</pre>
-            : <p className="muted id-panel-empty">{detail ? (visionOff ? <VisionWhy reason={visionOff} onAction={onVisionAction} /> : `No prompt for this ${w.one}.`) : 'Waiting…'}</p>}
+            : <p className="muted id-panel-empty">{detail ? (visionOff ? <VisionWhy reason={visionOff} onAction={onVisionAction} /> : t('No prompt for this {subject}.', { subject: t(w.one) })) : t("Waiting…")}</p>}
         </section>
         <section className="id-panel id-reply">
-          <h4>Model says</h4>
+          <h4>{t("Model says")}</h4>
           {detail?.reply
             ? <pre className="mono">{prettyReply(detail.reply)}</pre>
-            : <p className="muted id-panel-empty">{detail ? 'OCR and entry list only' : 'Waiting…'}</p>}
+            : <p className="muted id-panel-empty">{detail ? t("OCR and entry list only") : t("Waiting…")}</p>}
           {detail?.action?.length ? (
-            <div className="id-action-tags">{detail.action.map((tag) => <span className="tag" key={tag}>{actionLabel(tag)}</span>)}</div>
+            <div className="id-action-tags">{detail.action.map((tag) => <span className="tag" key={tag}>{t(actionLabel(tag))}</span>)}</div>
           ) : null}
           {detail && <Chips item={detail} />}
         </section>
         <section className="id-panel id-trace">
-          <h4>Trace</h4>
+          <h4>{t("Trace")}</h4>
           {detail?.trace?.length ? (
             <ol className="id-trace-lines">
               {detail.trace.map((line, i) => (
@@ -260,7 +261,7 @@ export function IdentifyDetail({ detail, prompt, live, visionOff, onVisionAction
                 </li>
               ))}
             </ol>
-          ) : <p className="muted id-panel-empty">No trace yet</p>}
+          ) : <p className="muted id-panel-empty">{t("No trace yet")}</p>}
         </section>
       </aside>
     </div>

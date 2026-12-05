@@ -1,6 +1,7 @@
 /* The export sheet's numbers. Pure, so node --test can import it. */
 
 /** What the album holds, in the words the export sheet shows above the write. */
+import { t } from './i18n.mjs';
 export function exportSummary(frames, keeperIds) {
   const list = Array.isArray(frames) ? frames : [];
   const keepers = keeperIds instanceof Set ? keeperIds : new Set(keeperIds ?? []);
@@ -21,7 +22,7 @@ export function exportSummary(frames, keeperIds) {
  */
 export function exportLine(summary) {
   const n = (v) => (v ?? 0).toLocaleString('en-US');
-  return `${n(summary.total)} photos · ${n(summary.keepers)} keepers · ${n(summary.rejected)} rejected · ${n(summary.undecided)} undecided`;
+  return t('{photos} photos · {keepers} keepers · {rejected} rejected · {undecided} undecided', { photos: n(summary.total), keepers: n(summary.keepers), rejected: n(summary.rejected), undecided: n(summary.undecided) });
 }
 
 /**
@@ -30,5 +31,5 @@ export function exportLine(summary) {
  * keepers and hand picks carry a Pick.
  */
 export function exportRule() {
-  return 'Keepers get their stars and a Pick. Rejected frames are marked Reject. Undecided frames keep their measured stars and colour label.';
+  return t('Keepers get their stars and a Pick. Rejected frames are marked Reject. Undecided frames keep their measured stars and colour label.');
 }

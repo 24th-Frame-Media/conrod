@@ -221,6 +221,8 @@ export const PACK_AUTO: string;
 export const PACK_SECTION: { title: string; sub: string };
 export function readerPacks(rows?: readonly ReaderPackRow[]): ReaderPackRow[];
 export function packReads(row?: ReaderPackRow | null): string;
+export function packReadNames(row?: ReaderPackRow | null): string[];
+export function downloadAllParts(rows?: readonly ReaderPackRow[]): { size: string };
 export function packSizeWords(bytes?: number): string;
 export function packNeedsLine(row?: ReaderPackRow | null, options?: { installed?: boolean }): string;
 export function activePackId(settings?: Record<string, unknown>, rows?: readonly ReaderPackRow[]): string | null;

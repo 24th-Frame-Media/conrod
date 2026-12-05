@@ -1,6 +1,7 @@
 // Pure wording for the progress page (scan and identify): the photographer's names for each step,
 // the one header sentence, the words under the status dot, and the time-left phrase.
 // No engine or DOM here, so node --test can import it.
+import { fmtNumber, t } from './i18n.mjs';
 
 /**
  * Each scan/ingest stage id as the page names it for a photographer. The ids are the engine's
@@ -47,7 +48,7 @@ export function stepName(id, mode = 'import') {
   const key = String(id);
   const first = mode === 'identify' ? IDENTIFY_STEP_NAMES : STEP_NAMES;
   const second = mode === 'identify' ? STEP_NAMES : IDENTIFY_STEP_NAMES;
-  return first[key] ?? first[key.toLowerCase()] ?? second[key] ?? second[key.toLowerCase()] ?? '';
+  return t(first[key] ?? first[key.toLowerCase()] ?? second[key] ?? second[key.toLowerCase()] ?? '');
 }
 
 /**
@@ -65,7 +66,7 @@ export function photoSteps(nodes, mode = 'import') {
     }));
 }
 
-const num = (v) => Math.max(0, Math.round(Number(v) || 0)).toLocaleString('en-GB');
+const num = (v) => fmtNumber(Math.max(0, Math.round(Number(v) || 0)));
 
 /**
  * The header sentence: "<step> · <done> of <total> · <time left>", dropping the parts it does not have.
@@ -74,7 +75,7 @@ const num = (v) => Math.max(0, Math.round(Number(v) || 0)).toLocaleString('en-GB
 export function heroSentence({ step = '', done = 0, total = 0, left = '' } = {}) {
   const parts = [];
   if (step) parts.push(step);
-  if (Number(total) > 0) parts.push(`${num(done)} of ${num(total)}`);
+  if (Number(total) > 0) parts.push(t('{done} of {total}', { done: num(done), total: num(total) }));
   if (left) parts.push(left);
   return parts.join(' · ');
 }
@@ -92,8 +93,8 @@ export function waitingLine({ step = 'read', done = 0, total = 0 } = {}) {
  * a hard drive or another computer is read one photo at a time. '' for a fast drive or no answer yet.
  */
 export function driveNote(drive) {
-  if (drive === 'slow') return 'Your photos are on a hard drive, so Conrod reads them one at a time to keep it steady.';
-  if (drive === 'network') return 'Your photos are on another computer, so Conrod reads them one at a time.';
+  if (drive === 'slow') return t('Your photos are on a hard drive, so Conrod reads them one at a time to keep it steady.');
+  if (drive === 'network') return t('Your photos are on another computer, so Conrod reads them one at a time.');
   return '';
 }
 
@@ -101,22 +102,22 @@ export function driveNote(drive) {
 export function leftWords(label) {
   const text = String(label ?? '').trim();
   if (!text) return '';
-  return text === 'estimating…' ? 'Working out time left' : text;
+  return text === 'estimating…' ? t('Working out time left') : text;
 }
 
 /** The word beside the status dot, in the same voice as the sentence. */
 export function statusWord(phase, paused = false) {
-  if (paused && RUNNING.has(phase) && phase !== 'starting') return 'Paused';
+  if (paused && RUNNING.has(phase) && phase !== 'starting') return t('Paused');
   switch (phase) {
-    case 'starting': return 'Getting ready';
-    case 'scan': return 'Scanning';
+    case 'starting': return t('Getting ready');
+    case 'scan': return t('Scanning');
     case 'group':
     case 'pick':
     case 'vision':
-    case 'peaks': return 'Working';
-    case 'done': return 'Complete';
-    case 'stopped': return 'Stopped';
-    case 'error': return 'Failed';
-    default: return 'Ready';
+    case 'peaks': return t('Working');
+    case 'done': return t('Complete');
+    case 'stopped': return t('Stopped');
+    case 'error': return t('Failed');
+    default: return t('Ready');
   }
 }

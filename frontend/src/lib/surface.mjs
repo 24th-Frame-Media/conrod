@@ -7,6 +7,7 @@ import { stageStatus } from './scan.mjs';
 import { SUBJECT_WORDS } from './subjects.mjs';
 import policies from './presetPolicies.mjs';
 import { normalizeIdentifyOrder } from './settings.mjs';
+import { t } from './i18n.mjs';
 
 /** Identify substage wire ids in flow order. `key` is the short name; `settingsKey`
  *  is the resolved setting that determines whether the step is on for this album. */
@@ -73,7 +74,7 @@ export function stageFailureReason(stage) {
   if (!stage) return '';
   const raw = String(stage.status ?? stage.state ?? '').toLowerCase();
   if (raw === 'failed' || stage.failed === true) {
-    return String(stage.reason ?? stage.error ?? 'This step stopped. The activity list says why.').trim() || 'This step stopped. The activity list says why.';
+    return String(stage.reason ?? stage.error ?? t('This step stopped. The activity list says why.')).trim() || t('This step stopped. The activity list says why.');
   }
   return '';
 }
@@ -142,14 +143,14 @@ export function stageEnabled(key, settings = {}) {
 /** Plain reason shown on a disabled step. */
 export function offReason(key) {
   const name = IDENTIFY_SUBSTAGES.find((d) => d.key === key)?.name ?? 'This step';
-  return `${name} is off for this album`;
+  return t('{step} is off for this album', { step: t(name) });
 }
 
 /** Shortcut metadata pointing to where a disabled step can be enabled. */
 export function offShortcut(key) {
   const d = IDENTIFY_SUBSTAGES.find((x) => x.key === key);
   return {
-    label: `Enable in Manage shoot`,
+    label: t('Enable in Manage shoot'),
     target: 'manage-shoot',
     settingsKey: d?.settingsKey ?? key,
     settingsTab: 'identification',
@@ -162,10 +163,10 @@ export function offShortcut(key) {
 export function skipConsequence(key, { subject = SUBJECT_WORDS.subjects, remaining = 0 } = {}) {
   const left = n(remaining);
   switch (key) {
-    case 'ocr': return `Skipping OCR: the vision model reads the numbers on its own. ${left} ${subject.many} still to read.`;
-    case 'decision': return 'Skipping Decision: no shoot-type suggestion and no burst peaks. Ranking stays as it is, and a mixed album keeps its stored type.';
-    case 'vision': return `Skipping Vision: no make/model reads for ${left} ${subject.many}. OCR and Decision results stay as they are.`;
-    default: return `Skipping this step: its work will not run.`;
+    case 'ocr': return t('Skipping OCR: the vision model reads the numbers on its own. {count} {subjects} still to read.', { count: left, subjects: t(subject.many) });
+    case 'decision': return t('Skipping Decision: no shoot-type suggestion and no burst peaks. Ranking stays as it is, and a mixed album keeps its stored type.');
+    case 'vision': return t('Skipping Vision: no make/model reads for {count} {subjects}. OCR and Decision results stay as they are.', { count: left, subjects: t(subject.many) });
+    default: return t('Skipping this step: its work will not run.');
   }
 }
 
@@ -182,10 +183,10 @@ function controlSpecs(stageId, jobId, word, off, consequence, { skippable = true
   const isPaused = word === 'paused';
   return {
     pause: isPaused
-      ? mk('pause', true, { label: 'Resume' }, { paused: false })
-      : mk('pause', word === 'running', { label: 'Pause' }, word === 'running' ? { paused: true } : null),
-    skip: mk('skip', skippable && word !== 'skipped' && word !== 'done' && word !== 'failed', { label: 'Skip', consequence }),
-    rerun: mk('rerun', rerunnable && (word === 'done' || word === 'skipped' || word === 'failed'), { label: 'Run again' }),
+      ? mk('pause', true, { label: t('Resume') }, { paused: false })
+      : mk('pause', word === 'running', { label: t('Pause') }, word === 'running' ? { paused: true } : null),
+    skip: mk('skip', skippable && word !== 'skipped' && word !== 'done' && word !== 'failed', { label: t('Skip'), consequence }),
+    rerun: mk('rerun', rerunnable && (word === 'done' || word === 'skipped' || word === 'failed'), { label: t('Run again') }),
   };
 }
 
@@ -328,11 +329,11 @@ export const STAGE_TOGGLES = Object.freeze([
 function plainPurpose(id, subject) {
   const w = subject ?? SUBJECT_WORDS.subjects;
   if (id === 'detect') {
-    if (w.many === 'people') return 'Person detector';
-    if (w.many === 'subjects') return "Finds the shoot's subjects";
-    return `${w.title} and people detector`;
+    if (w.many === 'people') return t('Person detector');
+    if (w.many === 'subjects') return t("Finds the shoot's subjects");
+    return t('{subjects} and people detector', { subjects: t(w.title) });
   }
-  if (id === 'sharpness') return `Checks the main ${w.one} is in focus`;
+  if (id === 'sharpness') return t('Checks the main {subject} is in focus', { subject: t(w.one) });
   return PLAIN_PURPOSE[id] ?? null;
 }
 
@@ -346,20 +347,20 @@ function plainNode(id, stage, ctx) {
   const finalWord = isFailed ? 'failed' : off ? 'skipped' : word;
   const workers = Number(stage?.workers_total ?? 0), busy = Number(stage?.workers_busy ?? 0);
   const total = Number(stage?.total ?? 0), done = Number(stage?.done ?? 0);
-  const purpose = plainPurpose(id, subject) ?? stage?.label ?? id;
+  const purpose = plainPurpose(id, subject) ?? (stage?.label ? t(sentence(String(stage.label))) : id);
   const sub = isFailed ? reason : off ? offReasonForPlain(id) : purpose;
-  const count = !off && stage && total > 0 ? `${n(done)} / ${n(total)}` : '';
-  const fails = !off && Number(stage?.errors ?? 0) > 0 ? `${n(stage.errors)} failed` : '';
-  const crew = workers > 0 ? (finalWord === 'done' ? `${workers} ${workers === 1 ? 'worker' : 'workers'}` : `${busy}/${workers} busy`) : '';
+  const count = !off && stage && total > 0 ? t('{done} / {total}', { done: n(done), total: n(total) }) : '';
+  const fails = !off && Number(stage?.errors ?? 0) > 0 ? t('{count} failed', { count: n(stage.errors) }) : '';
+  const crew = workers > 0 ? (finalWord === 'done' ? t('{count} {workers}', { count: workers, workers: t(workers === 1 ? 'worker' : 'workers') }) : t('{busy}/{total} busy', { busy, total: workers })) : '';
   const meta = off ? '' : [count, fails, crew, stage?.model].filter(Boolean).join(' · ');
   const unskippable = id === 'read' || id === 'detect' || id === 'sharpness';
   const unrerunnable = id === 'read' || id === 'faces';
   const consequence = stage?.skip_consequence || skipConsequence('', { subject });
   return {
-    id, key: null, number: '', label: stage?.label ? sentence(String(stage.label)) : PLAIN_LABELS[id] ?? sentence(String(id)),
+    id, key: null, number: '', label: stage?.label ? t(sentence(String(stage.label))) : t(PLAIN_LABELS[id] ?? sentence(String(id))),
     sub, meta, title: [sub, count, fails, crew, stage?.model, stage?.device].filter(Boolean).join(' · '),
-    word: finalWord, wordLabel: STAGE_WORD_LABEL[finalWord] ?? finalWord, tone: toneFor(finalWord), state: stateForWord(finalWord, off),
-    off, offReason: off ? offReasonForPlain(id) : '', offShortcut: off ? { label: 'Enable in Manage shoot', target: 'manage-shoot', settingsTab: 'culling' } : null,
+    word: finalWord, wordLabel: t(STAGE_WORD_LABEL[finalWord] ?? finalWord), tone: toneFor(finalWord), state: stateForWord(finalWord, off),
+    off, offReason: off ? offReasonForPlain(id) : '', offShortcut: off ? { label: t('Enable in Manage shoot'), target: 'manage-shoot', settingsTab: 'culling' } : null,
     honestCheck: finalWord === 'done' && !off,
     controls: controlSpecs(id, ctx.jobId, finalWord, off, consequence, { skippable: !unskippable, rerunnable: !unrerunnable }),
     suggestion: null, workersVisible: !off && (finalWord === 'running' || finalWord === 'paused'),
@@ -370,8 +371,8 @@ function plainNode(id, stage, ctx) {
 }
 
 function offReasonForPlain(id) {
-  if (id === 'faces') return 'Faces are off for this album';
-  return `${PLAIN_LABELS[id] ?? id} is off for this album`;
+  if (id === 'faces') return t('Faces are off for this album');
+  return t('{step} is off for this album', { step: t(PLAIN_LABELS[id] ?? id) });
 }
 
 function identifyNode(def, stage, ctx) {
@@ -387,13 +388,13 @@ function identifyNode(def, stage, ctx) {
   const workers = Number(stage?.workers_total ?? 0), busy = Number(stage?.workers_busy ?? 0);
   const sub = off ? offReason(def.key)
     : reason ? reason
-      : def.key === 'decision' && decisionService ? `Served by ${decisionService}`
-        : def.purpose;
-  const count = !off && finalWord !== 'pending' && finalWord !== 'skipped' && total > 0 ? `${n(done)} / ${n(total)}` : '';
-  const crew = !off && workers > 0 && (finalWord === 'running' || finalWord === 'paused') ? `${busy}/${workers} busy` : '';
+      : def.key === 'decision' && decisionService ? t('Served by {service}', { service: decisionService })
+        : t(def.purpose);
+  const count = !off && finalWord !== 'pending' && finalWord !== 'skipped' && total > 0 ? t('{done} / {total}', { done: n(done), total: n(total) }) : '';
+  const crew = !off && workers > 0 && (finalWord === 'running' || finalWord === 'paused') ? t('{busy}/{total} busy', { busy, total: workers }) : '';
   const meta = [count, crew].filter(Boolean).join(' · ');
   return {
-    id: def.id, key: def.key, number: '', label: def.label,
+    id: def.id, key: def.key, number: '', label: t(def.label),
     sub, meta, title: [sub, count, stage?.model].filter(Boolean).join(' · '),
     word: finalWord, wordLabel: STAGE_WORD_LABEL[finalWord] ?? finalWord, tone: toneFor(finalWord),
     state: stateForWord(finalWord, off),
@@ -410,9 +411,9 @@ function identifyNode(def, stage, ctx) {
 
 function doneNode(finished) {
   return {
-    id: 'done', key: null, number: '', label: 'Done',
-    sub: finished ? 'ready to review' : 'review opens', meta: '', title: '',
-    word: finished ? 'done' : 'pending', wordLabel: finished ? 'Done' : 'Pending', tone: finished ? 'done' : 'idle',
+    id: 'done', key: null, number: '', label: t('Done'),
+    sub: finished ? t('ready to review') : t('review opens'), meta: '', title: '',
+    word: finished ? 'done' : 'pending', wordLabel: finished ? t('Done') : t('Pending'), tone: finished ? 'done' : 'idle',
     state: finished ? 'done' : 'pending', off: false, offReason: '', offShortcut: null,
     honestCheck: finished, controls: controlSpecs('done', null, finished ? 'done' : 'pending', true, ''),
     suggestion: null, workersVisible: false, filter: null, counters: { done: 0, total: 0, remaining: 0 }, phase: false,

@@ -14,6 +14,7 @@ import { SideSection } from '../components/SideSection';
 import type { ScanLive } from '../state/useScanProgress';
 import type { Job } from '../lib/types';
 import '../styles/library.css';
+import { t } from '../lib/i18n';
 
 type Props = {
   jobs: Job[]; scanning: boolean; live: Record<number, ScanLive>; activeJob: number | null;
@@ -72,18 +73,18 @@ function JobCard({ job, active, live, queue, scanningElsewhere, onOpen, onResume
       onKeyDown={(e) => { if (e.key === 'Enter' && e.target === e.currentTarget) onOpen(); }}>
       <div className="lib-shot" style={{ background: coverTint(job.id) }}>
         {showPlaceholder ? (
-          <div className="lib-placeholder"><Icon name="folder" size={30} /><span>No preview yet</span></div>
+          <div className="lib-placeholder"><Icon name="folder" size={30} /><span>{t("No preview yet")}</span></div>
         ) : (
           <img className="lib-cover" src={cover} alt="" onError={() => setCoverBad(true)} />
         )}
         <span className={`lib-chip lib-chip--${view.chip.tone}`}>{view.chip.text}</span>
         <div className="lib-overflow" ref={menuRef}>
-          <button className="lib-overflow-btn" aria-label="Album options" aria-haspopup="menu" aria-expanded={menuOpen}
+          <button className="lib-overflow-btn" aria-label={t("Album options")} aria-haspopup="menu" aria-expanded={menuOpen}
             onClick={(e) => { e.stopPropagation(); setMenuOpen((v) => !v); }}>&#8943;</button>
           {menuOpen && (
             <div className="lib-menu" role="menu">
               <button className="lib-menu-item" role="menuitem"
-                onClick={(e) => { e.stopPropagation(); setMenuOpen(false); onAsk(); }}>Forget album</button>
+                onClick={(e) => { e.stopPropagation(); setMenuOpen(false); onAsk(); }}>{t("Forget album")}</button>
             </div>
           )}
         </div>
@@ -136,39 +137,39 @@ export function Library({ jobs, scanning, live, activeJob, queue, cell, onCell, 
     <div className="lib">
       <header className="screen-bar">
         <div className="screen-bar-title">
-          <h1>Albums</h1>
-          <span className="screen-bar-sub">{albumCount(jobs.length)} · {photos.toLocaleString()} photos</span>
+          <h1>{t("Albums")}</h1>
+          <span className="screen-bar-sub">{t(albumCount(jobs.length))} · {t('{count} photos', { count: photos.toLocaleString() })}</span>
         </div>
         <div className="spacer" />
         {jobs.length > 0 && (
           <>
-            <input className="lib-search" type="search" placeholder="Search albums" aria-label="Search albums"
+            <input className="lib-search" type="search" placeholder={t("Search albums")} aria-label={t("Search albums")}
               value={search} onChange={(e) => setSearch(e.target.value)} />
-            <select className="lib-status-select" value={status} aria-label="Filter by status" onChange={(e) => setStatus(e.target.value)}>
-              {STATUS_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+            <select className="lib-status-select" value={status} aria-label={t("Filter by status")} onChange={(e) => setStatus(e.target.value)}>
+              {STATUS_OPTIONS.map((o) => <option key={o.value} value={o.value}>{t(o.label)}</option>)}
             </select>
-            <select value={sort} aria-label="Sort albums" onChange={(e) => setSort(e.target.value)}>
-              {SORT_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+            <select value={sort} aria-label={t("Sort albums")} onChange={(e) => setSort(e.target.value)}>
+              {SORT_OPTIONS.map((o) => <option key={o.value} value={o.value}>{t(o.label)}</option>)}
             </select>
-            <label className="size-slider" title="Thumbnail size (+ and -)">
+            <label className="size-slider" title={t("Thumbnail size (+ and -)")}>
               <Icon name="images" size={14} />
-              <input type="range" min={0} max={CELL_STEPS.length - 1} step={1} value={cellIndex(cell)} aria-label="Thumbnail size"
+              <input type="range" min={0} max={CELL_STEPS.length - 1} step={1} value={cellIndex(cell)} aria-label={t("Thumbnail size")}
                 onChange={(e) => onCell(CELL_STEPS[Number(e.target.value)])} />
             </label>
           </>
         )}
-        <button className="ghost bar-stats" title="Totals across every album" onClick={() => setStatsOpen(true)}>Statistics</button>
-        <button className="primary lib-import" onClick={onNewScan}><Icon name="plus" size={15} /> Import photos</button>
+        <button className="ghost bar-stats" title={t("Totals across every album")} onClick={() => setStatsOpen(true)}>{t("Statistics")}</button>
+        <button className="primary lib-import" onClick={onNewScan}><Icon name="plus" size={15} /> {t('Import photos')}</button>
       </header>
 
-      {work.tone === 'bad' && <div className="lib-alert selectable" role="alert">{work.text}</div>}
+      {work.tone === 'bad' && <div className="lib-alert selectable" role="alert">{t(work.text)}</div>}
 
       {jobs.length > 0 && (
         <InSide>
-          <SideSection id="status" title="Status">
+          <SideSection id="status" title={t("Status")}>
             {STATUS_OPTIONS.map((o) => (
               <button key={o.value} type="button" className={`side-row${status === o.value ? ' on' : ''}`} aria-pressed={status === o.value} onClick={() => setStatus(o.value)}>
-                <span className="side-row-label">{o.label}</span>
+                <span className="side-row-label">{t(o.label)}</span>
                 <span className="side-count">{jobs.filter((j) => matchesStatus(j, o.value, ctx)).length}</span>
               </button>
             ))}
@@ -178,26 +179,26 @@ export function Library({ jobs, scanning, live, activeJob, queue, cell, onCell, 
 
       <div className="lib-scroll">
       {jobs.length === 0 ? (
-        <Empty icon="folder" title="No albums yet">
-          <p>Drop a folder with photos anywhere on this window, or press <b>Import photos</b>. Conrod measures sharpness, groups bursts and suggests keepers.</p>
+        <Empty icon="folder" title={t("No albums yet")}>
+          <p>Drop a folder with photos anywhere on this window, or press <b>{t("Import photos")}</b>{t(". Conrod measures sharpness, groups bursts and suggests keepers.")}</p>
           <div className="actions-row end" style={{ justifyContent: 'center' }}>
-            <button className="primary" onClick={onNewScan}><Icon name="plus" size={15} /> Import photos</button>
-            <button className="ghost" onClick={onSetup}>Set up Conrod</button>
+            <button className="primary" onClick={onNewScan}><Icon name="plus" size={15} /> {t('Import photos')}</button>
+            <button className="ghost" onClick={onSetup}>{t("Set up Conrod")}</button>
           </div>
         </Empty>
       ) : (
         <div className="lib-zone">
           {visible.length === 0 ? (
-            <Empty icon="images" title="No albums match these filters">
-              <button className="ghost" onClick={clearFilters}>Clear filters</button>
+            <Empty icon="images" title={t("No albums match these filters")}>
+              <button className="ghost" onClick={clearFilters}>{t("Clear filters")}</button>
             </Empty>
           ) : (
             [
-              { key: 'attention', label: 'Needs attention', items: groups.attention },
-              { key: 'ready', label: 'Ready to review', items: groups.ready },
+              { key: 'attention', label: t('Needs attention'), items: groups.attention },
+              { key: 'ready', label: t('Ready to review'), items: groups.ready },
             ].map(({ key, label, items }) => items.length ? (
               <section className="lib-group" key={key}>
-                <h2 className="lib-group-head" aria-label={groupTitle(label, items.length)}>
+                <h2 className="lib-group-head" aria-label={t(groupTitle(label, items.length))}>
                   {label} <span className="lib-group-count">· {items.length}</span>
                 </h2>
                 <div className="lib-cards" style={{ '--cell': `${cell}px` } as React.CSSProperties}>
@@ -216,14 +217,14 @@ export function Library({ jobs, scanning, live, activeJob, queue, cell, onCell, 
       </div>
 
       {doomed && (
-        <Confirm title="Forget this album?" action="Forget album" onCancel={() => setDoomed(null)}
+        <Confirm title={t("Forget this album?")} action={t('Forget album')} onCancel={() => setDoomed(null)}
           onConfirm={() => { onDelete(doomed); setDoomed(null); }}>
-          <p><b>{doomed.label}</b>: its results and saved crops go. Your photos and any XMP already written are not touched.</p>
+          <p><b>{doomed.label}</b>{t(": its results and saved crops go. Your photos and any XMP already written are not touched.")}</p>
           {(doomed.id === activeJob || queue.includes(doomed.id)) && (
             <p className="warn-note">
               {doomed.id === activeJob
-                ? 'This album is being scanned. Stop the scan first, then forget it.'
-                : 'This album is waiting to scan. Forgetting it also takes it out of the queue.'}
+                ? t("This album is being scanned. Stop the scan first, then forget it.")
+                : t("This album is waiting to scan. Forgetting it also takes it out of the queue.")}
             </p>
           )}
         </Confirm>

@@ -1,5 +1,6 @@
 // Pure logic for the decision model's two surfaces: the DECIDER node of the ingest flowchart (and its lane) and the
 // Settings card. The engine fills `DeciderLive` / `DeciderStatus`; see crates/conrod-engine/src/decider.rs.
+import { t } from './i18n.mjs';
 
 /** States in which the model cannot run on this machine as things stand: the node is drawn dimmed. */
 const UNAVAILABLE = new Set(['off', 'not_installed', 'installing', 'no_gpu', 'no_vram']);
@@ -104,19 +105,19 @@ export function sizeWords(bytes) {
 
 /** The settings card's headline: tone, title and detail for a status. */
 export function statusLine(status) {
-  if (!status) return { tone: 'idle', title: 'Checking…', detail: '' };
+  if (!status) return { tone: 'idle', title: t('Checking…'), detail: '' };
   const gpu = status.gpu;
   switch (status.state) {
-    case 'no_gpu': return { tone: 'bad', title: 'Not on this PC', detail: status.message };
-    case 'no_vram': return { tone: 'bad', title: 'Not enough graphics memory', detail: status.message };
-    case 'error': return { tone: 'bad', title: 'Failed', detail: status.message };
+    case 'no_gpu': return { tone: 'bad', title: t('Not on this PC'), detail: status.message };
+    case 'no_vram': return { tone: 'bad', title: t('Not enough graphics memory'), detail: status.message };
+    case 'error': return { tone: 'bad', title: t('Failed'), detail: status.message };
     case 'installing': {
       const pct = status.install && status.install.total > 0 ? Math.round((status.install.done / status.install.total) * 100) : 0;
-      return { tone: 'warn', title: `Installing… ${pct}%`, detail: status.install ? `${sizeWords(status.install.done)} of ${sizeWords(status.install.total)}` : '' };
+      return { tone: 'warn', title: t('Installing… {percent}%', { percent: pct }), detail: status.install ? t('{done} of {total}', { done: sizeWords(status.install.done), total: sizeWords(status.install.total) }) : '' };
     }
-    case 'not_installed': return { tone: 'idle', title: 'Not downloaded', detail: `${sizeWords(status.download_bytes)} to download` };
-    case 'off': return { tone: 'idle', title: 'Off', detail: status.installed ? 'Installed. Turn it on below.' : 'Download it, then turn it on.' };
-    default: return { tone: 'ok', title: status.state === 'running' ? 'Running' : 'Ready', detail: gpu?.name ?? '' };
+    case 'not_installed': return { tone: 'idle', title: t('Not downloaded'), detail: t('{size} to download', { size: sizeWords(status.download_bytes) }) };
+    case 'off': return { tone: 'idle', title: t('Off'), detail: status.installed ? t('Installed. Turn it on below.') : t('Download it, then turn it on.') };
+    default: return { tone: 'ok', title: status.state === 'running' ? t('Running') : t('Ready'), detail: gpu?.name ?? '' };
   }
 }
 

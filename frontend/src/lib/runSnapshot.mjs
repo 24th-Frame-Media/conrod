@@ -13,6 +13,7 @@ import { orderStages, stageStatus } from './scan.mjs';
 import { selectLanes } from './ingest.mjs';
 import { buildSurface, stageFailureReason, toneFor } from './surface.mjs';
 import { parkedStageIds, scanPausedFrom } from './stageState.mjs';
+import { t } from './i18n.mjs';
 
 // Re-export ordering and shared surface primitives so consumers need one import.
 export { orderWins, makeClock, applySnapshot, stageFailureReason, toneFor };
@@ -83,7 +84,7 @@ export const RUN_WORDS = Object.freeze({
 
 /** The one canonical short word for a run state. */
 export function runStateWord(state) {
-  return RUN_WORDS[String(state ?? '').toLowerCase()] ?? 'Idle';
+  return t(RUN_WORDS[String(state ?? '').toLowerCase()] ?? 'Idle');
 }
 
 /**
@@ -93,7 +94,7 @@ export function runStateWord(state) {
  * the returned chip on the next render — the dropdown updates without opening.
  */
 export function jobChip(job, { activeJob = null, queue = [], liveByJob = {}, pausedJobIds = [], stageParkedJobIds = [] } = {}) {
-  if (!job) return { word: 'Idle', state: 'idle', tone: 'idle', progress: null };
+  if (!job) return { word: t('Idle'), state: 'idle', tone: 'idle', progress: null };
   let state = String(job.status ?? 'idle').toLowerCase();
   if (activeJob === job.id) {
     // A parked stage is not a paused scan: the chip says which, and Resume differs.

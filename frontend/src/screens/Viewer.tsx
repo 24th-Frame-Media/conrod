@@ -8,6 +8,7 @@ import { ZoomImage, type ZoomImageHandle } from '../components/ZoomImage';
 import type { DetectionState } from '../components/Inspector';
 import { Icon } from '../components/basics';
 import { useIdle } from '../state/useIdle';
+import { t } from '../lib/i18n';
 
 type Props = {
   rv: ReviewModel;
@@ -87,14 +88,14 @@ export function Viewer({ rv, run, showBoxes, onToggleBoxes, onStep, position, de
           categoryFilter={detection.categoryFilter}
         />
         {(rejected || kept) && (
-          <span className={`loupe-state ${rejected ? 'rejected' : 'keeper'}`} title={rejected ? (fact?.cullDetail ?? 'Rejected') : 'Keeper'}>
-            <Icon name={rejected ? 'x' : 'check'} size={13} />{rejected ? 'Rejected' : 'Keeper'}
+          <span className={`loupe-state ${rejected ? 'rejected' : 'keeper'}`} title={rejected ? t(fact?.cullDetail ?? 'Rejected') : t('Keeper')}>
+            <Icon name={rejected ? 'x' : 'check'} size={13} />{rejected ? t("Rejected") : t("Keeper")}
           </span>
         )}
-        <button type="button" className="frame-step previous" title="Previous frame (←)" aria-label="Previous frame" onClick={() => onStep(-1)}>
+        <button type="button" className="frame-step previous" title={t("Previous frame (←)")} aria-label={t("Previous frame")} onClick={() => onStep(-1)}>
           <Icon name="chevLeft" size={20} />
         </button>
-        <button type="button" className="frame-step following" title="Next frame (→)" aria-label="Next frame" onClick={() => onStep(1)}>
+        <button type="button" className="frame-step following" title={t("Next frame (→)")} aria-label={t("Next frame")} onClick={() => onStep(1)}>
           <Icon name="chevRight" size={20} />
         </button>
         <p id="frame-caption" className="loupe-caption mono selectable" title={frame.path}>{[filename(frame.path), position].filter(Boolean).join(' · ')}</p>
