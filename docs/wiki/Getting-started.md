@@ -15,6 +15,22 @@ Builds are not code-signed. When SmartScreen appears, choose **More info > Run a
 
 Conrod keeps its database, settings, models, and Lightroom bridge packages in `%USERPROFILE%\.conrod`.
 
+### On Linux
+
+Conrod comes as a Flatpak. Add the kapsikkum-apps repo once, then install:
+
+```sh
+flatpak remote-add --user --if-not-exists kapsikkum-apps https://kapsikkum.github.io/apps/flatpak/kapsikkum-apps.flatpakrepo
+flatpak install --user kapsikkum-apps com.kapsikkum.Conrod
+```
+
+Open Conrod from your app menu, or run `flatpak run com.kapsikkum.Conrod`. `flatpak update` brings new versions.
+
+- **Graphics card:** Conrod uses your card through Vulkan. AMD and Intel cards work out of the box. On NVIDIA, `flatpak update` installs the graphics extension that matches your driver.
+- **Folders:** Conrod can open photos in your home folder, Pictures, `/mnt`, `/media` and `/run/media`, so cards, second disks and network shares work. It writes ratings and keywords into your files, so it needs write access there. To shut a folder out: `flatpak override --user --nofilesystem=/mnt com.kapsikkum.Conrod`.
+- **Your library** lives in `~/.conrod`, the same folder as on Windows.
+- There is no tray icon on Linux yet, so closing the window quits Conrod.
+
 ## 2. First launch
 
 The splash shows these steps:

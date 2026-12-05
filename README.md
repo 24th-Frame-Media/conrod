@@ -23,7 +23,7 @@
 
 ## Installation
 
-Conrod is a native Windows app built with Rust, Tauri, and React. The legacy Python release lives on the [`legacy-python`](https://github.com/24th-Frame-Media/conrod/tree/legacy-python) branch.
+Conrod is a native Windows and Linux app built with Rust, Tauri, and React. The legacy Python release lives on the [`legacy-python`](https://github.com/24th-Frame-Media/conrod/tree/legacy-python) branch.
 
 Download the latest release from [Releases](https://github.com/24th-Frame-Media/conrod/releases):
 
@@ -33,6 +33,22 @@ Download the latest release from [Releases](https://github.com/24th-Frame-Media/
 | **Portable** | `Conrod-<v>-win64.zip` | Unzip and launch `Conrod.exe`. |
 
 *Note: Builds are not code-signed; Windows SmartScreen will ask for confirmation on first launch.*
+
+### Linux (Flatpak)
+
+Add the kapsikkum-apps Flatpak repo once, then install Conrod from it:
+
+```sh
+flatpak remote-add --user --if-not-exists kapsikkum-apps https://kapsikkum.github.io/apps/flatpak/kapsikkum-apps.flatpakrepo
+flatpak install --user kapsikkum-apps com.kapsikkum.Conrod
+flatpak run com.kapsikkum.Conrod
+```
+
+Updates arrive with `flatpak update`. Each release also carries the bundle (`Conrod-<v>-x86_64.flatpak`) for an offline install with `flatpak install --user Conrod-<v>-x86_64.flatpak`.
+
+- **Graphics card:** the Flatpak uses `/dev/dri` and Vulkan. AMD and Intel work through the Mesa drivers Flatpak ships; NVIDIA needs the matching `org.freedesktop.Platform.GL.nvidia-*` extension, which `flatpak update` installs to match your driver.
+- **Folders:** Conrod can read and write your home folder, Pictures, `/mnt`, `/media` and `/run/media` (cards and network shares), because it writes ratings and keywords into your files. To narrow it, for example: `flatpak override --user --nofilesystem=/mnt com.kapsikkum.Conrod`.
+- **Your library:** the database, settings and models live in `~/.conrod`, the same folder a native install uses. If you remove home access with an override, they move to `~/.var/app/com.kapsikkum.Conrod/.conrod`.
 
 ---
 
@@ -279,7 +295,7 @@ Models are looked for in `CONROD_MODELS_DIR`, `~/.conrod/models` (what you downl
 
 - **Tarball:** unpack anywhere and run `bin/Conrod`. Install ExifTool (`perl-image-exiftool`, `libimage-exiftool-perl`) or let the app fetch it.
 - **Arch:** `packaging/arch/conrod-bin/PKGBUILD` (+ `.SRCINFO`) installs the tarball to `/opt/conrod` with `/usr/bin/conrod` and `/usr/bin/conrod-cli` symlinks, the desktop file and icons. Put the tarball next to the PKGBUILD and run `makepkg -si`.
-- **Flatpak:** `packaging/flatpak/com.kapsikkum.Conrod.yml` (app id `com.kapsikkum.Conrod`, GNOME 51 runtime) repackages the same tarball and builds Perl and ExifTool as modules. Access: network, Wayland/X11, `/dev/dri`, the home folder, Pictures and `/mnt` (a NAS; read-write because Conrod writes ratings and keywords, `flatpak override --user --filesystem=/mnt:ro com.kapsikkum.Conrod` restricts it). `CONROD_RUNTIME_DIR=/app/lib/conrod`.
+- **Flatpak:** `packaging/flatpak/build.sh` builds `dist/Conrod-<version>-x86_64.flatpak` (app id `com.kapsikkum.Conrod`, branch `stable`, GNOME 51 runtime) and the tarball from one compile: it runs `cargo build` inside `org.gnome.Sdk//51` with the `rust-stable` extension, so the binaries link the runtime's own glibc (2.44), WebKitGTK 4.1 and libsoup 3, stages them with `scripts/package-linux.sh`, then packages that tree with `packaging/flatpak/com.kapsikkum.Conrod.yml` (Perl and ExifTool are built as modules). Build `frontend/dist` first. Access: network, Wayland/X11, `/dev/dri`, home, Pictures, `/mnt`, `/media`, `/run/media`. The release workflow runs the same script and self-tests the installed bundle. There is no tray icon in the Flatpak (the GNOME runtime has no libayatana-appindicator), so closing the window quits.
 - **Nix:** `flake.nix` exposes `packages.x86_64-linux.{conrod,default}` and `nixosModules.default` (`programs.conrod.enable`). `nix/package.nix` builds from source with fixed-output fetches for the npm tree and ONNX Runtime and bundles the pinned llama.cpp runtime. See `packaging/nixos/README.md` for the snippet to add to a NixOS flake and a `modules/programs/conrod/default.nix` draft.
 
 ### Dev mode
