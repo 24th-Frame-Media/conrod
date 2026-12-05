@@ -3,7 +3,7 @@
 import { t, tn, tx } from './i18n.mjs';
 import { deciderNode } from './decider.mjs';
 import { deciderStepNode, flowNodes } from './identifyFlow.mjs';
-import { STAGE_ORDER, etaLabel, orderStages, stageStatus } from './scan.mjs';
+import { STAGE_ORDER, estimateEta, etaLabel, orderStages, stageStatus } from './scan.mjs';
 import { normalizeIdentifyOrder } from './settings.mjs';
 import { SUBJECT_WORDS, detectorPurpose } from './subjects.mjs';
 import { visionModelWords, visionNodeSub, visionOffReason } from './vision.mjs';
@@ -228,11 +228,54 @@ export function ingestFraction({ scanFraction = 0, identify = null, vision = fal
 }
 
 /** Seconds left for the identify run from its own pace, or null before a car is done. */
-export function identifyEta(identify) {
+export function identifyMeasure(identify) {
+  const phase = identify?.phase;
+  if (phase && typeof phase === 'object' && phase.name && Number(phase.total) > 0) {
+    return { stage: String(phase.name), done: Math.max(0, Number(phase.done) || 0), total: Math.max(0, Number(phase.total) || 0) };
+  }
+  return { stage: 'vision', done: Math.max(0, Number(identify?.done) || 0), total: Math.max(0, Number(identify?.total) || 0) };
+}
+
+/**
+ * Add one progress sample to the identify snapshot before it is cached. Samples belong to the
+ * stage that is actually counting (moments/peaks when a phase runs, else naming), and a stage or
+ * total change starts a fresh window, so one stage's pace never leaks into another's.
+ */
+export function withEtaSample(previous, identify, now = Date.now()) {
+  if (!identify || identify.state !== 'running') return identify;
+  const measure = identifyMeasure(identify);
+  if (!(measure.total > 0)) return identify;
+  const same = previous?.etaStage === measure.stage && previous?.etaTotal === measure.total;
+  const history = same ? previous?.etaHistory ?? [] : [];
+  const sample = { now, done: measure.done, total: measure.total, stage: measure.stage };
+  return {
+    ...identify,
+    etaStage: measure.stage,
+    etaTotal: measure.total,
+    etaHistory: [...history, sample].slice(-16),
+  };
+}
+
+/**
+ * Seconds left for the identify run from recent per-frame rates. The same rule as the scan: no
+ * ETA before the first max(10 s, 15 %) of a stage, the median of its recent rates, and never more
+ * than 2x the elapsed time extrapolated. A stage that starts far ahead of the old average says so
+ * instead of showing 1 h 37 min and then 50 min for the same work.
+ */
+export function identifyEta(identify, now = Date.now()) {
   if (!identify || identify.state !== 'running') return null;
-  const done = Number(identify.done), total = Number(identify.total), ms = Number(identify.elapsed_ms);
-  if (!(done > 0) || !(total > done) || !(ms > 0)) return null;
-  return ((total - done) * ms) / done / 1000;
+  const measure = identifyMeasure(identify);
+  if (!(measure.total > 0)) return null;
+  const history = Array.isArray(identify.etaHistory) ? identify.etaHistory : [];
+  if (!history.length) return null;
+  const startedAt = history[0]?.now;
+  return estimateEta(history, {
+    now,
+    startedAt,
+    done: measure.done,
+    total: measure.total,
+    stage: measure.stage,
+  });
 }
 
 /** "about 6 min left", "estimating…", "almost done": the readout under Time left. */

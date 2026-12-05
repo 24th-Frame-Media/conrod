@@ -39,6 +39,9 @@ pub const MOMENTS_PHASE: &str = "moments";
 /// The run-level phase after the last car is read: comparing each burst for
 /// its peak. The header names it instead of holding a stale "Cars 5 / 5".
 pub const PEAKS_PHASE: &str = "peaks";
+/// The snapshot's `note`: the moments model and the naming model share one
+/// graphics card, so the stages take turns and the run is slower than one model.
+pub const SHARED_CARD: &str = "shared_card";
 
 fn epoch() -> f64 {
     SystemTime::now()
@@ -203,6 +206,13 @@ struct State {
     /// Why vision is off for this run (`album`, `settings`, `no_service` or
     /// `lanes`), if it is.
     vision_off_reason: Option<&'static str>,
+    /// A plain reason the run is slower than one model alone: the moments VLM
+    /// and the naming model take turns on one card. The screen says why instead
+    /// of only showing a long ETA.
+    note: Option<&'static str>,
+    /// The first identify sub-stage a Continue would do real work in, captured
+    /// when the run stops. `None` while running or after a complete run.
+    resume_stage: Option<&'static str>,
     /// How many identify workers this run uses: the screen draws one panel each.
     workers: usize,
 }
@@ -237,6 +247,8 @@ impl IdentifyLive {
                 state: "running",
                 model: None,
                 vision_off_reason: None,
+                note: None,
+                resume_stage: None,
                 workers: 0,
             }),
             finished: AtomicBool::new(false),
@@ -423,6 +435,18 @@ impl IdentifyLive {
         inner.vision_off_reason = Some(reason);
     }
 
+    /// The one reason this run is slow (`shared_card`): the moments model and
+    /// the naming model share one graphics card and take turns. `None` clears it.
+    pub fn set_note(&self, note: Option<&'static str>) {
+        lock(&self.inner).note = note;
+    }
+
+    /// What a Continue would do first, captured when the run stops. Cleared by
+    /// a finished run; a stopped/failed run keeps it for its summary button.
+    pub fn set_resume_stage(&self, stage: Option<&'static str>) {
+        lock(&self.inner).resume_stage = stage;
+    }
+
     /// How many workers run at once, for the one-panel-per-worker view.
     pub fn set_workers(&self, workers: usize) {
         lock(&self.inner).workers = workers;
@@ -477,6 +501,9 @@ impl IdentifyLive {
                     phase.done = phase.total;
                 }
             }
+            if state == "done" {
+                inner.resume_stage = None;
+            }
         }
         self.finished.store(true, Ordering::Release);
     }
@@ -518,6 +545,8 @@ impl IdentifyLive {
             })),
             "model": state.model,
             "vision_off_reason": state.vision_off_reason,
+            "note": state.note,
+            "resume_stage": state.resume_stage,
             "workers": state.workers,
             // The decision model runs while the cars are being read, so this screen shows its
             // question and answer beside the vision workers instead of waiting for the end.
@@ -885,8 +914,10 @@ mod tests {
                 "errors",
                 "job_id",
                 "model",
+                "note",
                 "phase",
                 "recent",
+                "resume_stage",
                 "started_at",
                 "stage",
                 "state",

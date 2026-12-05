@@ -2086,7 +2086,6 @@
   "Skipped for now": "Vorerst übersprungen",
   "Skipped for this album: later runs skip {stage} too until you undo it.": "Für dieses Album übersprungen: spätere Läufe überspringen {stage} ebenfalls, bis du es aufhebst.",
   "Skipped. {count} subjects accepted as they stand.": "Übersprungen. {count} Motive übernommen, wie sie sind.",
-  "Skipping Decision: no shoot-type suggestion and no burst peaks. Ranking stays as it is, and a mixed album keeps its stored type.": "Decision wird übersprungen: kein Vorschlag zur Aufnahmeart und keine Serienhöhepunkte. Die Reihenfolge bleibt, und ein gemischtes Album behält seinen gespeicherten Typ.",
   "Skipping OCR: the vision model reads the numbers on its own. {count} {subjects} still to read.": "OCR wird übersprungen: Das Vision-Modell liest die Zahlen selbst. {count} {subjects} noch zu lesen.",
   "Skipping this step: its work will not run.": "Dieser Schritt wird übersprungen: Seine Arbeit läuft nicht.",
   "Skipping Vision: no make/model reads for {count} {subjects}. OCR and Decision results stay as they are.": "Vision wird übersprungen: keine Marke-/Modell-Lesungen für {count} {subjects}. OCR- und Decision-Ergebnisse bleiben, wie sie sind.",
@@ -2631,5 +2630,8 @@
   "The three best-ranked frames of every burst": "Die drei bestbewerteten Fotos jeder Serie",
   "Race number": "Startnummer",
   "Back to the grid": "Zurück zum Raster",
-  "Back to the grid (G)": "Zurück zum Raster (G)"
+  "Back to the grid (G)": "Zurück zum Raster (G)",
+  "Continue reading · {stage}": "Weiterlesen · {stage}",
+  "Skipping Spotting moments: no shoot-type suggestion and no burst peaks. Ranking stays as it is, and a mixed album keeps its stored type.": "Momente werden übersprungen: kein Vorschlag für den Shoot-Typ und keine Serien-Höhepunkte. Die Rangfolge bleibt, und ein gemischtes Album behält seinen gespeicherten Typ.",
+  "Two models share your graphics card; Conrod reads one stage at a time.": "Zwei Modelle teilen deine Grafikkarte; Conrod liest jeweils eine Stufe."
 }

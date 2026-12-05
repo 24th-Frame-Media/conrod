@@ -30,7 +30,7 @@ use std::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc, Mutex,
     },
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 // All identification and embedding entry points share this rule. A manual
@@ -366,6 +366,26 @@ struct Run<'a> {
     ocr_gate: &'a OcrGate,
 }
 
+/// The OCR pass an earlier run already stored on a subject, if any. OCR writes
+/// its reading to `attributes` before naming runs, so an unread subject with
+/// attributes does not need its numbers read again; a resume hands the stored
+/// pass straight to naming. Empty/default JSON is not a pass.
+fn stored_ocr_pass(row: &Value) -> Option<analyze::OcrPass> {
+    let raw = row.get("attributes").and_then(Value::as_str)?.trim();
+    if raw.is_empty() || raw == "{}" || raw == "null" {
+        return None;
+    }
+    // Only a row the OCR stage itself wrote carries this marker. The detector
+    // also writes `attributes` for its eye reads; those are not an OCR pass.
+    let stored: Value = serde_json::from_str(raw).ok()?;
+    if stored.get("ocr_read").and_then(Value::as_bool) != Some(true) {
+        return None;
+    }
+    Some(analyze::OcrPass::from_stored(VehicleAnalysis::from_json(
+        Some(raw),
+    )))
+}
+
 impl Run<'_> {
     /// Park at an ask boundary: the lane says `paused`, never busy, until the
     /// photographer resumes or the run stops. Called between asks only, so a
@@ -455,6 +475,34 @@ impl Run<'_> {
                     live.phase_progress(n);
                 }
             }
+        }
+        // A resumed run picks every subject's first unfinished stage. OCR that
+        // an earlier run already stored is handed straight to naming, so a
+        // Continue at "Naming subjects 13 of 174" does not read 161 numbers
+        // again.
+        if !self.full && self.ocr_feeds_vision {
+            let mut todo = Vec::new();
+            let mut resumed = 0usize;
+            for row in wanted {
+                let Some(pass) = stored_ocr_pass(row) else {
+                    todo.push(row);
+                    continue;
+                };
+                let id = row["id"].as_i64().ok_or("Invalid detection")?;
+                lock(passes).insert(id, pass);
+                self.ocr_gate.done(id);
+                resumed += 1;
+            }
+            if resumed > 0 {
+                self.stage_advance(IDENTIFY_OCR, resumed);
+                let n = ocr_done.fetch_add(resumed, Ordering::Relaxed) + resumed;
+                if track_live_phase {
+                    if let Some(live) = self.live {
+                        live.phase_progress(n);
+                    }
+                }
+            }
+            wanted = todo;
         }
         if wanted.is_empty() {
             return Ok(());
@@ -585,12 +633,19 @@ impl Run<'_> {
                 } else {
                     "NULL"
                 };
+                // Mark the row as OCR-read even when the pass is empty, so a
+                // resume can hand it straight to naming instead of reading the
+                // same numbers again. Vision's final write replaces this JSON.
+                let mut stored_attributes = serde_json::to_value(&merged).map_err(err)?;
+                if let Some(object) = stored_attributes.as_object_mut() {
+                    object.insert("ocr_read".into(), Value::Bool(true));
+                }
                 db.execute(
                     &format!(
                         "UPDATE detections SET attributes=?,plate=?,plate_state=?,plate_conf=?,number=?,number_source=?,number_conf=?,read_at=COALESCE(read_at,{read_now}) WHERE id=? AND COALESCE(reviewed,0)=0"
                     ),
                     params![
-                        serde_json::to_string(&merged).map_err(err)?,
+                        serde_json::to_string(&stored_attributes).map_err(err)?,
                         merged.plate,
                         merged.plate_state,
                         merged.plate_conf,
@@ -988,11 +1043,16 @@ pub(crate) fn identify_stage(
     // one runs the stages serially by stage, each model released before the
     // next loads; the album's seats shape the workers within each stage.
     let card = crate::vram_fit::plan_for(&settings, run_preset);
+    // The moments judge can be a second local vision model. It is not part of
+    // the decider/naming fit, so when it is local the two model stages take
+    // turns and the moments one is unloaded before naming loads.
+    let moments_card = crate::vram_fit::moments_share_card(&settings);
+    let gpu_mode = crate::vram_fit::effective_gpu_mode(card.mode, moments_card);
     let seats = crate::vram_fit::seats_for(&settings, card.both_local());
     let iosettings = IoSettings::from_core(&settings);
     // Serial card: the Decision stage needs the whole card, so release any
     // vision model an earlier run left resident before the decider loads.
-    if card.mode == crate::vram_fit::Mode::Serial
+    if gpu_mode == crate::vram_fit::Mode::Serial
         && card.both_local()
         && settings.identify_decision
         && lanes.moments_detect
@@ -1121,8 +1181,19 @@ pub(crate) fn identify_stage(
             Some(reason) => live.set_vision_off(reason.word()),
             None => live.set_model(&settings.vision_model()),
         }
+        // Both model stages are wanted and one card holds them one at a time:
+        // say so while the run works, not only through a long ETA.
+        if (moments_card || card.mode == crate::vram_fit::Mode::Serial) && decision_on && vision_on
+        {
+            live.set_note(Some(identify_live::SHARED_CARD));
+        } else {
+            live.set_note(None);
+        }
         *lock(&d.identify) = Some(live.clone());
         let mut end = LiveRun(live.clone());
+        // What the summary's Continue button will do first, from the subjects'
+        // own unfinished stages. Captured at stop time, never from a stale job.
+        let resume_stage_now = || crate::desktop::identify_resume_stage(&lock(&d.reader), job);
         if pending.is_empty() {
             if lanes.names && only_stage.is_none() {
                 crate::passes::embed_faces_missing(d, job, stop, task)?;
@@ -1176,11 +1247,9 @@ pub(crate) fn identify_stage(
             if only_stage.is_none() && !stop.load(Ordering::Relaxed) {
                 note_identify_stale(d, job, false);
             }
-            end.finish(if stop.load(Ordering::Relaxed) {
-                "stopped"
-            } else {
-                "done"
-            });
+            let stopped = stop.load(Ordering::Relaxed);
+            live.set_resume_stage(stopped.then(resume_stage_now).flatten());
+            end.finish(if stopped { "stopped" } else { "done" });
             return Ok(());
         }
         let reads_text = settings.read_plates || settings.read_numbers || settings.read_text;
@@ -1404,6 +1473,9 @@ pub(crate) fn identify_stage(
         };
 
         let run_decision_stage = || -> Result<()> {
+            if stop.load(Ordering::Relaxed) {
+                return Ok(());
+            }
             let decision_now = settings.identify_decision
                 && lanes.moments_detect
                 && only_stage.is_none()
@@ -1440,6 +1512,12 @@ pub(crate) fn identify_stage(
                         None => p.skip_stage(IDENTIFY_DECISION),
                     }
                 }
+                // A skipped stage never leaves a helper resident or generating
+                // into the next stage: release it as soon as its workers return.
+                if control.is_skipped(IDENTIFY_DECISION) || stop.load(Ordering::Relaxed) {
+                    crate::decider::service().unload();
+                    vlm::release_local_models(&iosettings);
+                }
             } else if let Some(p) = &progress {
                 p.skip_stage(IDENTIFY_DECISION);
             }
@@ -1449,9 +1527,17 @@ pub(crate) fn identify_stage(
         let gpu_handoff = || {
             crate::decider::service().unload();
             vlm::release_local_models(&iosettings);
+            // The next model needs the card the previous one just left. An
+            // unload is a hint: wait, bounded, for the room rather than loading
+            // into a resident helper. A busy card does not fail the run: the
+            // stages run one after the other and the note says why.
+            crate::vram_fit::wait_for_card_room(card.vision_bytes, Duration::from_secs(8));
         };
 
         let run_vision_stage = |clear_phase: bool, set_worker_count: bool| -> Result<()> {
+            if stop.load(Ordering::Relaxed) {
+                return Ok(());
+            }
             let vision_now = vision_off.is_none()
                 && matches!(only_stage, None | Some(IDENTIFY_VISION))
                 && !control.is_skipped(IDENTIFY_VISION);
@@ -1461,7 +1547,7 @@ pub(crate) fn identify_stage(
                 }
                 let (vision_settings, prompt_context) = resolved_vision_settings(d, job, &settings);
                 live.set_model(&vision_settings.vision_model());
-                let _gpu = (card.mode == crate::vram_fit::Mode::Serial).then(crate::gpu::stage);
+                let _gpu = (gpu_mode == crate::vram_fit::Mode::Serial).then(crate::gpu::stage);
                 if let Some(p) = &progress {
                     let (vision_model, vision_device) = vision_models(&vision_settings);
                     p.describe(IDENTIFY_VISION, vision_model, vision_device);
@@ -1519,6 +1605,11 @@ pub(crate) fn identify_stage(
                                     lane,
                                     passes,
                                 ) {
+                                    // A Stop that lands inside the model call is
+                                    // the run ending, not this frame failing.
+                                    if stop.load(Ordering::Relaxed) {
+                                        return;
+                                    }
                                     lock(failure).get_or_insert(e);
                                     if let Some(p) = progress.as_ref() {
                                         p.worker_failed(IDENTIFY_VISION, lane);
@@ -1573,7 +1664,7 @@ pub(crate) fn identify_stage(
                 }
                 res
             };
-            if card.mode == crate::vram_fit::Mode::Concurrent {
+            if gpu_mode == crate::vram_fit::Mode::Concurrent {
                 // Hardware can hold Decision and Vision together (e.g. LAN/cloud Vision or
                 // ample VRAM): run OCR, Decision, and Vision all concurrently.
                 std::thread::scope(|s| {
@@ -1612,7 +1703,7 @@ pub(crate) fn identify_stage(
                         let gpu_run = || -> Result<()> {
                             if vision_first {
                                 crate::vram_fit::try_run_in_order(
-                                    card.mode,
+                                    gpu_mode,
                                     stop,
                                     || run_vision_stage(false, !ocr_on),
                                     gpu_handoff,
@@ -1620,7 +1711,7 @@ pub(crate) fn identify_stage(
                                 )?;
                             } else {
                                 crate::vram_fit::try_run_in_order(
-                                    card.mode,
+                                    gpu_mode,
                                     stop,
                                     run_decision_stage,
                                     gpu_handoff,
@@ -1661,7 +1752,7 @@ pub(crate) fn identify_stage(
                         res = run_ocr_stage(0, true);
                     }
                     "decision" => {
-                        if ran_gpu && card.mode == crate::vram_fit::Mode::Serial {
+                        if ran_gpu && gpu_mode == crate::vram_fit::Mode::Serial {
                             gpu_handoff();
                             if stop.load(Ordering::Relaxed) {
                                 break;
@@ -1671,7 +1762,7 @@ pub(crate) fn identify_stage(
                         ran_gpu = true;
                     }
                     "vision" => {
-                        if ran_gpu && card.mode == crate::vram_fit::Mode::Serial {
+                        if ran_gpu && gpu_mode == crate::vram_fit::Mode::Serial {
                             gpu_handoff();
                             if stop.load(Ordering::Relaxed) {
                                 break;
@@ -1689,10 +1780,12 @@ pub(crate) fn identify_stage(
             res
         };
         if let Err(e) = stage_run {
+            live.set_resume_stage(None);
             end.finish("error");
             return Err(e);
         }
         if stop.load(Ordering::Relaxed) {
+            live.set_resume_stage(resume_stage_now());
             end.finish("stopped");
             return Ok(());
         }
@@ -1734,6 +1827,7 @@ pub(crate) fn identify_stage(
             }
             end.finish("done");
         } else {
+            live.set_resume_stage(resume_stage_now());
             end.finish("stopped");
         }
         Ok(())
@@ -2610,5 +2704,25 @@ mod tests {
         assert_eq!(after.scan_profile, "sport-rodeo");
         assert_eq!(ctx_after, Some(ShootPreset::SportRodeo.prompt_context()));
         assert!(identify_setting_key("identify_decision"));
+    }
+
+    #[test]
+    fn an_unread_subject_with_a_stored_ocr_pass_resumes_at_naming() {
+        let row = |attributes: Value| json!({"attributes": attributes});
+        assert!(stored_ocr_pass(&row(Value::Null)).is_none());
+        assert!(stored_ocr_pass(&row(json!(""))).is_none());
+        assert!(stored_ocr_pass(&row(json!("{}"))).is_none());
+        assert!(stored_ocr_pass(&row(json!("null"))).is_none());
+        let pass = stored_ocr_pass(&row(json!(
+            "{\"race_number\":\"12\",\"number_source\":\"ocr\",\"number_conf\":0.9,\"ocr_read\":true}"
+        )))
+        .expect("a stored OCR reading is handed to naming");
+        assert_eq!(pass.analysis.race_number.as_deref(), Some("12"));
+        assert_eq!(pass.analysis.number_source.as_deref(), Some("ocr"));
+        // The detector's own `attributes` (eye reads) are not an OCR pass.
+        assert!(stored_ocr_pass(&row(json!("{\"eyes_open\":[0.9,0.8]}"))).is_none());
+        assert!(
+            stored_ocr_pass(&row(json!("{\"race_number\":\"12\",\"ocr_read\":false}"))).is_none()
+        );
     }
 }

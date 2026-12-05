@@ -15,8 +15,70 @@
 use conrod_vision::imageops::{Filter, Rgb};
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
+
+/// Bumped when the photographer presses Stop. A provider request that started
+/// under an older epoch stops waiting at once instead of holding the stage open
+/// until a busy model finishes; the request thread itself may take longer, but
+/// the run no longer does.
+static CANCEL_EPOCH: AtomicU64 = AtomicU64::new(0);
+
+/// Stop waiting on every provider request already in flight. Later calls are
+/// unaffected: they capture the new epoch.
+pub fn cancel_in_flight() {
+    CANCEL_EPOCH.fetch_add(1, Ordering::SeqCst);
+}
+
+fn request_cancelled(epoch: u64) -> bool {
+    CANCEL_EPOCH.load(Ordering::SeqCst) != epoch
+}
+
+/// One POST with the agent it was given. Free rather than a method so the
+/// request can run on its own thread (the `Agent` is cheap to clone).
+fn send_with(
+    agent: &ureq::Agent,
+    req: &ProviderRequest,
+    global_timeout: Duration,
+    connect_timeout: Option<Duration>,
+) -> Result<RawResponse, VlmError> {
+    let mut builder = agent.post(&req.url);
+    for (k, v) in &req.headers {
+        builder = builder.header(k.as_str(), v.as_str());
+    }
+    for (k, v) in &req.query {
+        builder = builder.query(k.as_str(), v.as_str());
+    }
+    let mut config = builder
+        .config()
+        .http_status_as_error(false)
+        .timeout_global(Some(global_timeout));
+    if let Some(connect) = connect_timeout {
+        config = config.timeout_connect(Some(connect));
+    }
+    let builder = config.build();
+    match builder.send_json(&req.json) {
+        Ok(mut resp) => {
+            let status = resp.status().as_u16();
+            let headers = resp
+                .headers()
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_str().unwrap_or("").to_string()))
+                .collect();
+            let body = resp
+                .body_mut()
+                .read_to_vec()
+                .map_err(|e| VlmError::Transport(e.to_string()))?;
+            Ok(RawResponse {
+                status,
+                headers,
+                body,
+            })
+        }
+        Err(e) => Err(VlmError::Transport(e.to_string())),
+    }
+}
 
 use crate::settings::Settings;
 
@@ -2198,7 +2260,7 @@ impl VlmClient {
             if let Some(penalty) = repeat_penalty {
                 req.json["repeat_penalty"] = json!(penalty);
             }
-            self.send_once(
+            self.send_once_cancellable(
                 &req,
                 Duration::from_secs_f64(settings.vlm_timeout),
                 Some(Duration::from_secs(10)),
@@ -2238,7 +2300,7 @@ impl VlmClient {
             if let Some(penalty) = repeat_penalty {
                 req.json["options"]["repeat_penalty"] = json!(penalty);
             }
-            let result = self.send_once(
+            let result = self.send_once_cancellable(
                 &req,
                 Duration::from_secs_f64(settings.vlm_timeout),
                 Some(Duration::from_secs(5)),
@@ -2253,7 +2315,13 @@ impl VlmClient {
                 &self.gate,
                 settings,
                 &who,
-                || self.send_once(&req, Duration::from_secs_f64(settings.vlm_timeout), None),
+                || {
+                    self.send_once_cancellable(
+                        &req,
+                        Duration::from_secs_f64(settings.vlm_timeout),
+                        None,
+                    )
+                },
                 |_msg| {},
             )?
         };
@@ -2265,46 +2333,44 @@ impl VlmClient {
         Ok(answer)
     }
 
-    fn send_once(
+    /// One POST that stops being waited on when Stop bumps the cancel epoch.
+    /// The request thread is left to finish (or to be killed by the built-in
+    /// server's unload); the stage and the Stop acknowledgement no longer wait
+    /// for a busy model. Polling every 100 ms is what bounds Stop to about a
+    /// second on a model that would otherwise take tens of seconds.
+    fn send_once_cancellable(
         &self,
         req: &ProviderRequest,
         global_timeout: Duration,
         connect_timeout: Option<Duration>,
     ) -> Result<RawResponse, VlmError> {
-        let mut builder = self.agent.post(&req.url);
-        for (k, v) in &req.headers {
-            builder = builder.header(k.as_str(), v.as_str());
+        let epoch = CANCEL_EPOCH.load(Ordering::SeqCst);
+        if request_cancelled(epoch) {
+            return Err(VlmError::Stopped);
         }
-        for (k, v) in &req.query {
-            builder = builder.query(k.as_str(), v.as_str());
-        }
-        let mut config = builder
-            .config()
-            .http_status_as_error(false)
-            .timeout_global(Some(global_timeout));
-        if let Some(connect) = connect_timeout {
-            config = config.timeout_connect(Some(connect));
-        }
-        let builder = config.build();
-        match builder.send_json(&req.json) {
-            Ok(mut resp) => {
-                let status = resp.status().as_u16();
-                let headers = resp
-                    .headers()
-                    .iter()
-                    .map(|(k, v)| (k.to_string(), v.to_str().unwrap_or("").to_string()))
-                    .collect();
-                let body = resp
-                    .body_mut()
-                    .read_to_vec()
-                    .map_err(|e| VlmError::Transport(e.to_string()))?;
-                Ok(RawResponse {
-                    status,
-                    headers,
-                    body,
-                })
+        let (tx, rx) = std::sync::mpsc::channel();
+        let agent = self.agent.clone();
+        let req = req.clone();
+        std::thread::Builder::new()
+            .name("conrod-provider-request".into())
+            .spawn(move || {
+                let _ = tx.send(send_with(&agent, &req, global_timeout, connect_timeout));
+            })
+            .map_err(|e| VlmError::Transport(e.to_string()))?;
+        loop {
+            match rx.recv_timeout(Duration::from_millis(100)) {
+                Ok(reply) => return reply,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    if request_cancelled(epoch) {
+                        return Err(VlmError::Stopped);
+                    }
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err(VlmError::Transport(
+                        "The provider request ended without a reply".into(),
+                    ));
+                }
             }
-            Err(e) => Err(VlmError::Transport(e.to_string())),
         }
     }
 }
@@ -3770,6 +3836,21 @@ mod tests {
 
     fn ids(n: usize) -> Vec<String> {
         (0..n).map(|i| format!("s{i}")).collect()
+    }
+
+    #[test]
+    fn a_cancel_epoch_only_ends_requests_that_started_before_it() {
+        let before = CANCEL_EPOCH.load(Ordering::SeqCst);
+        cancel_in_flight();
+        assert!(
+            request_cancelled(before),
+            "a request already in flight stops waiting"
+        );
+        let after = CANCEL_EPOCH.load(Ordering::SeqCst);
+        assert!(
+            !request_cancelled(after),
+            "the next request captures the new epoch and runs"
+        );
     }
 
     #[test]

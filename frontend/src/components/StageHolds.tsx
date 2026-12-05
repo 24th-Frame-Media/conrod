@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Icon } from './basics';
 import { skipConsequence } from '../lib/surface.mjs';
-import { skipHeaderNote, skippedChip, stageName } from '../lib/stageState.mjs';
+import { skipHeaderNote, skipButtonLabel, skippedChip, stageName } from '../lib/stageState.mjs';
 import type { SubjectWords } from '../lib/subjects.mjs';
 import { t } from '../lib/i18n.mjs';
 
@@ -61,7 +61,7 @@ export function SkipStageButton({ stage, label, remaining, subject, onSkip }: {
     <span className="skip-stage">
       <button type="button" className="ghost" aria-expanded={asking} onClick={() => setAsking((v) => !v)}
         title={t('Skip {stage} for this album. It stays skipped on later runs until you undo it.', { stage: t(label) })}>
-        {t("Skip")}{label}
+        {skipButtonLabel(label)}
       </button>
       {asking && (
         <div className="skip-confirm" role="alertdialog" aria-label={t('Skip {stage}?', { stage: t(label) })}

@@ -2086,7 +2086,6 @@
   "Skipped for now": "暂时跳过",
   "Skipped for this album: later runs skip {stage} too until you undo it.": "已为此相册跳过：之后的运行也会跳过{stage}，直到你撤销。",
   "Skipped. {count} subjects accepted as they stand.": "已跳过。按现状接受 {count} 个主体。",
-  "Skipping Decision: no shoot-type suggestion and no burst peaks. Ranking stays as it is, and a mixed album keeps its stored type.": "跳过 Decision：不提供拍摄类型建议，也不提供连拍峰值。排序保持不变，混合相册保留已存储的类型。",
   "Skipping OCR: the vision model reads the numbers on its own. {count} {subjects} still to read.": "跳过 OCR：视觉模型会自行读取数字。还有 {count} 个{subjects}待读取。",
   "Skipping this step: its work will not run.": "跳过此步骤：它的工作不会运行。",
   "Skipping Vision: no make/model reads for {count} {subjects}. OCR and Decision results stay as they are.": "跳过 Vision：不会为 {count} 个{subjects}读取品牌/型号。OCR 和 Decision 的结果保持不变。",
@@ -2631,5 +2630,8 @@
   "The three best-ranked frames of every burst": "每次连拍中排名前三的照片",
   "Race number": "赛车号码",
   "Back to the grid": "返回网格",
-  "Back to the grid (G)": "返回网格 (G)"
+  "Back to the grid (G)": "返回网格 (G)",
+  "Continue reading · {stage}": "继续读取 · {stage}",
+  "Skipping Spotting moments: no shoot-type suggestion and no burst peaks. Ranking stays as it is, and a mixed album keeps its stored type.": "跳过瞬间发现：没有拍摄类型建议，也没有连拍峰值。排序保持不变，混合相册保留已保存的类型。",
+  "Two models share your graphics card; Conrod reads one stage at a time.": "两个模型共用你的显卡；Conrod 一次读取一个阶段。"
 }

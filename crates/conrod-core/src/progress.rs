@@ -62,7 +62,7 @@ pub fn skip_consequence(stage: &str) -> Option<&'static str> {
             Some("Skipping OCR: no plate or number reads; Vision reads any numbers on its own.")
         }
         IDENTIFY_DECISION => Some(
-            "Skipping Decision: no type suggestion and no peak picks; ranking is unchanged, and a mixed album keeps its stored type.",
+            "Skipping Spotting moments: no type suggestion and no peak picks; ranking is unchanged, and a mixed album keeps its stored type.",
         ),
         IDENTIFY_VISION => {
             Some("Skipping Vision: OCR and Decision results stay, but there are no make/model reads for this album.")

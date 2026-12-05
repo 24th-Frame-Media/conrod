@@ -2124,7 +2124,6 @@
   "Skipped for now": "Ignorado por enquanto",
   "Skipped for this album: later runs skip {stage} too until you undo it.": "Ignorado para este álbum: as próximas execuções também pulam {stage} até você desfazer.",
   "Skipped. {count} subjects accepted as they stand.": "Ignorado. {count} assuntos aceitos como estão.",
-  "Skipping Decision: no shoot-type suggestion and no burst peaks. Ranking stays as it is, and a mixed album keeps its stored type.": "Pulando Decisão: sem sugestão de tipo de ensaio e sem picos de rajada. A ordem fica como está, e um álbum misto mantém o tipo guardado.",
   "Skipping OCR: the vision model reads the numbers on its own. {count} {subjects} still to read.": "Pulando OCR: o modelo de visão lê os números sozinho. {count} {subjects} ainda para ler.",
   "Skipping this step: its work will not run.": "Pulando esta etapa: o trabalho dela não vai rodar.",
   "Skipping Vision: no make/model reads for {count} {subjects}. OCR and Decision results stay as they are.": "Pulando Visão: sem leituras de marca/modelo para {count} {subjects}. Os resultados de OCR e Decisão ficam como estão.",
@@ -2670,5 +2669,8 @@
   "The three best-ranked frames of every burst": "Os três fotogramas mais bem classificados de cada rajada",
   "Race number": "Número de corrida",
   "Back to the grid": "Voltar à grade",
-  "Back to the grid (G)": "Voltar à grade (G)"
+  "Back to the grid (G)": "Voltar à grade (G)",
+  "Continue reading · {stage}": "Continuar lendo · {stage}",
+  "Skipping Spotting moments: no shoot-type suggestion and no burst peaks. Ranking stays as it is, and a mixed album keeps its stored type.": "Pular a detecção de momentos: sem sugestão de tipo de sessão nem picos de rajada. A classificação não muda, e um álbum misto mantém o tipo salvo.",
+  "Two models share your graphics card; Conrod reads one stage at a time.": "Dois modelos compartilham sua placa de vídeo; o Conrod lê uma etapa por vez."
 }

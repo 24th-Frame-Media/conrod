@@ -298,6 +298,18 @@ pub fn skip(d: &Arc<Desktop>, a: &StageSkipArgs) -> Result<Value> {
     let control = d.stage_control(a.job_id);
     control.set_skipped(stage, skip);
     d.persist_stage_control(a.job_id, &control);
+    // A skipped model stage must not leave its helper generating into the next
+    // stage. Abort the wait on anything in flight; a local helper is asked to
+    // unload now (the built-in server is killed, which ends its request).
+    if skip && (stage == IDENTIFY_DECISION || stage == IDENTIFY_VISION) {
+        conrod_io::vlm::cancel_in_flight();
+        let settings = lock(&d.settings).clone();
+        let iosettings = conrod_io::settings::Settings::from_core(&settings);
+        conrod_io::vlm::release_local_models(&iosettings);
+        if stage == IDENTIFY_DECISION {
+            crate::decider::service().unload();
+        }
+    }
     if let Some(progress) = d.progress().filter(|p| p.job() == a.job_id) {
         if !skip {
             progress.reset_stage(stage);

@@ -2086,7 +2086,6 @@
   "Skipped for now": "今回はスキップ",
   "Skipped for this album: later runs skip {stage} too until you undo it.": "このアルバムではスキップしました。元に戻すまで以後の実行でも{stage}をスキップします。",
   "Skipped. {count} subjects accepted as they stand.": "スキップしました。{count} 件の被写体をそのまま承認しました。",
-  "Skipping Decision: no shoot-type suggestion and no burst peaks. Ranking stays as it is, and a mixed album keeps its stored type.": "Decision をスキップ：撮影タイプの提案と連写ピークは行いません。順位はそのまま、混在アルバムは保存されたタイプを維持します。",
   "Skipping OCR: the vision model reads the numbers on its own. {count} {subjects} still to read.": "OCR をスキップ：視覚モデルが数字を自分で読み取ります。{count} {subjects}が読み取り待ちです。",
   "Skipping this step: its work will not run.": "このステップをスキップします：処理は実行されません。",
   "Skipping Vision: no make/model reads for {count} {subjects}. OCR and Decision results stay as they are.": "Vision をスキップ：{count} {subjects}のメーカー/モデル読み取りは行いません。OCR と Decision の結果はそのままです。",
@@ -2631,5 +2630,8 @@
   "The three best-ranked frames of every burst": "各連写で上位 3 枚の写真",
   "Race number": "カーナンバー",
   "Back to the grid": "グリッドに戻る",
-  "Back to the grid (G)": "グリッドに戻る (G)"
+  "Back to the grid (G)": "グリッドに戻る (G)",
+  "Continue reading · {stage}": "読み取りを続ける · {stage}",
+  "Skipping Spotting moments: no shoot-type suggestion and no burst peaks. Ranking stays as it is, and a mixed album keeps its stored type.": "瞬間の検出をスキップ: 撮影タイプの提案と連写のピークはありません。順位はそのままで、混在アルバムは保存されたタイプを保ちます。",
+  "Two models share your graphics card; Conrod reads one stage at a time.": "2 つのモデルがグラフィックカードを共有しています。Conrod は 1 ステージずつ読み取ります。"
 }

@@ -158,10 +158,27 @@ test('the one bar: scan alone, or 70/30 with a vision phase', () => {
   assert.equal(ingestFraction({ scanFraction: NaN }), 0);
 });
 
-test('identify time left comes from its own pace', () => {
-  assert.equal(identifyEta({ state: 'running', done: 10, total: 30, elapsed_ms: 20000 }), 40);
-  assert.equal(identifyEta({ state: 'running', done: 0, total: 30, elapsed_ms: 20000 }), null);
-  assert.equal(identifyEta({ state: 'done', done: 30, total: 30, elapsed_ms: 20000 }), null);
+test('identify time left is denoised like the scan, from recent stage rates', () => {
+  const at = (stage, points) => points.map(([now, done, total]) => ({ now, done, total, stage }));
+  // The report's moments stage: 19/300 after a minute, 44/300 after ten. The
+  // old helper divided the whole run's elapsed time by this stage's count and
+  // showed 1 h 37 min; there is no ETA before 15 % or 10 s.
+  const moments = at('moments', [[60_000, 19, 300], [120_000, 24, 300], [180_000, 29, 300], [240_000, 34, 300], [300_000, 39, 300], [360_000, 44, 300], [620_000, 45, 300]]);
+  const early = identifyEta({ state: 'running', phase: { name: 'moments', done: 19, total: 300 }, etaHistory: moments }, 60_000);
+  assert.equal(early, null, 'no ETA before the stage has 15 % or 10 s');
+  const justUnder = identifyEta({ state: 'running', phase: { name: 'moments', done: 44, total: 300 }, etaHistory: moments }, 600_000);
+  assert.equal(justUnder, null, '14.7 % is still too early');
+  const settled = identifyEta({ state: 'running', phase: { name: 'moments', done: 45, total: 300 }, etaHistory: moments }, 620_000);
+  assert.ok(settled > 45 * 60 && settled < 60 * 60, `about 50 min, not 1 h 37: ${settled}`);
+  // A stage change starts a fresh window: the old stage's rate never leaks in.
+  assert.equal(identifyEta({ state: 'running', phase: { name: 'peaks', done: 1, total: 10 }, etaHistory: moments }, 620_000), null);
+  // Naming's own pace, not the run's: 150/174 over 24 min extrapolates to the
+  // remaining 24 at the same recent rate, never 2 h 44.
+  const naming = at('vision', [[0, 0, 174], [60_000, 10, 174], [120_000, 20, 174], [180_000, 30, 174], [240_000, 40, 174], [300_000, 50, 174], [360_000, 60, 174], [420_000, 70, 174], [1_440_000, 150, 174]]);
+  const left = identifyEta({ state: 'running', done: 150, total: 174, etaHistory: naming }, 1_440_000);
+  assert.ok(left != null && left < 600, `naming left is minutes, not hours: ${left}`);
+  assert.equal(identifyEta({ state: 'running', done: 0, total: 30 }), null);
+  assert.equal(identifyEta({ state: 'done', done: 30, total: 30 }), null);
   assert.equal(leftLabel('about 6 min 05 s'), 'about 6 min 05 s left');
   assert.equal(leftLabel('estimating…'), 'estimating…');
   assert.equal(frameRate('1.2/s'), '1.2 fr/s');
@@ -409,7 +426,8 @@ test('the time left names the scan and the identify pass separately', () => {
   assert.equal(both.length, 2);
   assert.equal(both[0], 'about 5 min left');
   assert.match(both[1], /^Then identify estimating… \(3,000 vehicles\)$/);
-  const reading = etaLines({ vision: true, scanDone: true, identify: { state: 'running', done: 10, total: 30, elapsed_ms: 20000 }, subject: vehicles });
+  const history = [{ now: Date.now() - 20_000, done: 0, total: 30, stage: 'vision' }, { now: Date.now() - 10_000, done: 5, total: 30, stage: 'vision' }, { now: Date.now(), done: 10, total: 30, stage: 'vision' }];
+  const reading = etaLines({ vision: true, scanDone: true, identify: { state: 'running', done: 10, total: 30, etaHistory: history }, subject: vehicles });
   assert.equal(reading[0], 'Scan done');
   assert.match(reading[1], /^Identify about 40 s left \(30 vehicles\)$/);
   assert.deepEqual(etaLines({ vision: true, scanDone: true, identify: { state: 'done', done: 30, total: 30 } }), ['Scan done', 'Identify done']);

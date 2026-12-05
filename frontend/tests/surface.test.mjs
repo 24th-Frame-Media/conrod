@@ -141,7 +141,7 @@ test('a step off for this album is GREYED with a plain reason and an enable shor
     assert.equal(n.word, 'skipped');
     assert.equal(n.state, 'off');
     assert.equal(n.offReason, offReason(key));
-    assert.equal(n.offReason, `${key === 'ocr' ? 'OCR' : key === 'decision' ? 'Decision' : 'Vision'} is off for this album`);
+    assert.equal(n.offReason, `${key === 'ocr' ? 'OCR' : key === 'decision' ? 'Spotting moments' : 'Vision'} is off for this album`);
     assert.equal(n.offShortcut.target, 'manage-shoot');
     assert.equal(n.offShortcut.settingsKey, IDENTIFY_SUBSTAGES.find((d) => d.key === key).settingsKey);
     assert.equal(n.workersVisible, false, 'a greyed step never shows workers');

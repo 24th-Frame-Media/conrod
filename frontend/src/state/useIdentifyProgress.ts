@@ -1,6 +1,7 @@
 import { listen } from '@tauri-apps/api/event';
 import { useEffect, useState } from 'react';
 import { mocked } from '../lib/api';
+import { withEtaSample } from '../lib/ingest.mjs';
 import { rememberProgress } from '../lib/progressCache.mjs';
 import type { IdentifyLive } from '../lib/types';
 
@@ -18,7 +19,7 @@ export function useIdentifyProgress(): Record<number, IdentifyLive> {
     let off: (() => void) | undefined;
     const apply = (p: IdentifyLive) => {
       if (!alive || !p || typeof p.job_id !== 'number') return;
-      setCache((c) => rememberProgress(c.all, c.order, p));
+      setCache((c) => rememberProgress(c.all, c.order, withEtaSample(c.all[p.job_id], p)));
     };
     if (mocked) {
       void import('../lib/mock').then((m) => { if (alive) off = m.subscribeIdentifyProgress(apply); });

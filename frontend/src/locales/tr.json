@@ -2086,7 +2086,6 @@
   "Skipped for now": "Şimdilik atlandı",
   "Skipped for this album: later runs skip {stage} too until you undo it.": "Bu albüm için atlandı: geri alana kadar sonraki çalışmalar da {stage} atlar.",
   "Skipped. {count} subjects accepted as they stand.": "Atlandı. {count} özne olduğu gibi kabul edildi.",
-  "Skipping Decision: no shoot-type suggestion and no burst peaks. Ranking stays as it is, and a mixed album keeps its stored type.": "Decision atlanıyor: çekim türü önerisi ve seri zirveleri yok. Sıralama olduğu gibi kalır ve karışık bir albüm kayıtlı türünü korur.",
   "Skipping OCR: the vision model reads the numbers on its own. {count} {subjects} still to read.": "OCR atlanıyor: görüntü modeli sayıları kendi okur. Okunacak {count} {subjects} kaldı.",
   "Skipping this step: its work will not run.": "Bu adım atlanıyor: işi çalışmayacak.",
   "Skipping Vision: no make/model reads for {count} {subjects}. OCR and Decision results stay as they are.": "Vision atlanıyor: {count} {subjects} için marka/model okuması yok. OCR ve Decision sonuçları olduğu gibi kalır.",
@@ -2631,5 +2630,8 @@
   "The three best-ranked frames of every burst": "Her seride en iyi sıralanan üç fotoğraf",
   "Race number": "Yarış numarası",
   "Back to the grid": "Izgaraya dön",
-  "Back to the grid (G)": "Izgaraya dön (G)"
+  "Back to the grid (G)": "Izgaraya dön (G)",
+  "Continue reading · {stage}": "Okumaya devam et · {stage}",
+  "Skipping Spotting moments: no shoot-type suggestion and no burst peaks. Ranking stays as it is, and a mixed album keeps its stored type.": "Anlar yakalanıyor aşamasını atla: çekim türü önerisi ve seri zirvesi yok. Sıralama değişmez, karma albüm kayıtlı türünü korur.",
+  "Two models share your graphics card; Conrod reads one stage at a time.": "İki model ekran kartını paylaşıyor; Conrod aşamaları tek tek okur."
 }

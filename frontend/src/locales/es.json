@@ -2124,7 +2124,6 @@
   "Skipped for now": "Omitido por ahora",
   "Skipped for this album: later runs skip {stage} too until you undo it.": "Omitido para este álbum: las próximas ejecuciones también omiten {stage} hasta que lo deshagas.",
   "Skipped. {count} subjects accepted as they stand.": "Omitido. {count} sujetos aceptados tal como están.",
-  "Skipping Decision: no shoot-type suggestion and no burst peaks. Ranking stays as it is, and a mixed album keeps its stored type.": "Omitiendo Decisión: sin sugerencia de tipo de sesión ni picos de ráfaga. El orden se queda como está, y un álbum mixto conserva su tipo guardado.",
   "Skipping OCR: the vision model reads the numbers on its own. {count} {subjects} still to read.": "Omitiendo OCR: el modelo de visión lee los números por su cuenta. {count} {subjects} aún por leer.",
   "Skipping this step: its work will not run.": "Omitiendo este paso: su trabajo no se ejecutará.",
   "Skipping Vision: no make/model reads for {count} {subjects}. OCR and Decision results stay as they are.": "Omitiendo Visión: sin lecturas de marca/modelo para {count} {subjects}. Los resultados de OCR y Decisión se quedan como están.",
@@ -2670,5 +2669,8 @@
   "The three best-ranked frames of every burst": "Los tres fotogramas mejor clasificados de cada ráfaga",
   "Race number": "Número de carrera",
   "Back to the grid": "Volver a la cuadrícula",
-  "Back to the grid (G)": "Volver a la cuadrícula (G)"
+  "Back to the grid (G)": "Volver a la cuadrícula (G)",
+  "Continue reading · {stage}": "Seguir leyendo · {stage}",
+  "Skipping Spotting moments: no shoot-type suggestion and no burst peaks. Ranking stays as it is, and a mixed album keeps its stored type.": "Omitir la detección de momentos: sin sugerencia de tipo de sesión ni picos de ráfaga. La clasificación no cambia y un álbum mixto conserva su tipo guardado.",
+  "Two models share your graphics card; Conrod reads one stage at a time.": "Dos modelos comparten tu tarjeta gráfica; Conrod lee una etapa a la vez."
 }
