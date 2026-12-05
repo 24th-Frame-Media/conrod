@@ -261,6 +261,18 @@
     "other": "{n} keepers"
   },
   "1 photo": "1 photo",
+  "1 photo could not be marked and was put back|{n} photos could not be marked and were put back": {
+    "one": "1 photo could not be marked and was put back",
+    "other": "{n} photos could not be marked and were put back"
+  },
+  "1 photo selected|{n} photos selected": {
+    "one": "1 photo selected",
+    "other": "{n} photos selected"
+  },
+  "1 photo updated|{n} photos updated": {
+    "one": "1 photo updated",
+    "other": "{n} photos updated"
+  },
   "1 photo|{n} photos": {
     "one": "1 photo",
     "other": "{n} photos"
@@ -495,6 +507,7 @@
     "other": "Built registry from {n} subjects"
   },
   "Built-in vision server timed out while loading Qwen3-VL onto the GPU.": "Built-in vision server timed out while loading Qwen3-VL onto the GPU.",
+  "Bulk edit selected photos": "Bulk edit selected photos",
   "Bundled with Conrod": "Bundled with Conrod",
   "Burnouts": "Burnouts",
   "Burst": "Burst",
@@ -586,12 +599,16 @@
   "Cleanest background": "Cleanest background",
   "Clear": "Clear",
   "Clear {facet}": "Clear {facet}",
+  "Clear a selection, close the full frame, then collapse the burst": "Clear a selection, close the full frame, then collapse the burst",
   "Clear cache": "Clear cache",
   "Clear cached files?": "Clear cached files?",
   "Clear filters": "Clear filters",
+  "Clear marks": "Clear marks",
   "Clear previews": "Clear previews",
   "Clear search": "Clear search",
+  "Clear selection": "Clear selection",
   "Clear selection (": "Clear selection (",
+  "Clear stars, keeper and reject on every selected photo": "Clear stars, keeper and reject on every selected photo",
   "Clear stars, reject and keeper on this photo": "Clear stars, reject and keeper on this photo",
   "Clear the search": "Clear the search",
   "clear the stars, back to the measured rating": "clear the stars, back to the measured rating",
@@ -603,7 +620,6 @@
   "Climbing effort": "Climbing effort",
   "Close": "Close",
   "Close racing": "Close racing",
-  "Close the full frame, then collapse the burst": "Close the full frame, then collapse the burst",
   "Close-ups of insects and small details": "Close-ups of insects and small details",
   "Cluttered lines": "Cluttered lines",
   "Colour": "Colour",
@@ -945,6 +961,7 @@
   "Frames and {subjects} as they finish": "Frames and {subjects} as they finish",
   "Frames further apart than this start a new stack, if the picture also changed. 0 never splits on a pause.": "Frames further apart than this start a new stack, if the picture also changed. 0 never splits on a pause.",
   "Frames of one burst become one stack with a suggested keeper.": "Frames of one burst become one stack with a suggested keeper.",
+  "Frames picked for a bulk edit": "Frames picked for a bulk edit",
   "Frames that were read can be reviewed now. Resume the scan from the Library to finish grouping and picking.": "Frames that were read can be reviewed now. Resume the scan from the Library to finish grouping and picking.",
   "Frames, gear, exposure and quality": "Frames, gear, exposure and quality",
   "frames.": "frames.",
@@ -1168,6 +1185,7 @@
   "Keep Conrod open while it downloads.": "Keep Conrod open while it downloads.",
   "Keep Conrod open.": "Keep Conrod open.",
   "Keep every photo and identify all subjects. No automatic culls.": "Keep every photo and identify all subjects. No automatic culls.",
+  "Keep every selected photo": "Keep every selected photo",
   "Keep or cull this photo": "Keep or cull this photo",
   "Keep pans together": "Keep pans together",
   "Keep running in the tray when closed": "Keep running in the tray when closed",
@@ -1867,6 +1885,7 @@
   "reject": "reject",
   "Reject": "Reject",
   "Reject (X)": "Reject (X)",
+  "Reject every selected photo": "Reject every selected photo",
   "Rejected": "Rejected",
   "Rejected · {photo}": "Rejected · {photo}",
   "Release highlights": "Release highlights",
@@ -2010,10 +2029,14 @@
     "one": "Seen in 1 photo",
     "other": "Seen in {n} photos"
   },
+  "Select": "Select",
   "Select {file}": "Select {file}",
   "Select {photo}": "Select {photo}",
   "Select {plate}": "Select {plate}",
   "Select a photo": "Select a photo",
+  "select every photo in the current filter": "select every photo in the current filter",
+  "Select several photos for a bulk edit (S)": "Select several photos for a bulk edit (S)",
+  "select several photos for a bulk edit; Shift+click picks a range and Cmd/Ctrl+click adds one": "select several photos for a bulk edit; Shift+click picks a range and Cmd/Ctrl+click adds one",
   "selected": "selected",
   "Selected photograph": "Selected photograph",
   "Send again": "Send again",

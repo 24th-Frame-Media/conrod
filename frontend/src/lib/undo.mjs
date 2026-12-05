@@ -18,6 +18,16 @@ export function record(past, entry, limit = 100) {
   return next.length > limit ? next.slice(next.length - limit) : next;
 }
 
+/**
+ * One undo step for several frames at once. `group` names the batch, so the
+ * whole bulk action comes back with one Ctrl+Z instead of one step per frame.
+ */
+export function recordBatch(past, changes, { id, group = null, limit = 100 } = {}) {
+  const list = changes ?? [];
+  if (!list.length) return past ?? [];
+  return record(past, { id: id ?? list[0].id, group, changes: list }, limit);
+}
+
 /** Take the newest entry off `past` and park it on `future` for redo. */
 export function undo(past, future) {
   if (!past?.length) return null;

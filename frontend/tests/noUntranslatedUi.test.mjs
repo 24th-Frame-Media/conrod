@@ -35,7 +35,7 @@ const SKIP_DIRS = new Set(['node_modules', 'locales']);
 /** Genuine exceptions: units, hotkeys, the wordmark and empty markers. */
 const ALLOWED = new Set([
   '', '-', 'px', 's', 'GB', 'MB', 'h', 'min', 'm', 'ms',
-  'P', 'X', 'U', 'B', 'O', 'L', 'G', 'E', 'C', 'F', 'Z', 'v',
+  'P', 'X', 'U', 'B', 'O', 'L', 'G', 'E', 'C', 'F', 'Z', 'S', 'v',
   'AF', 'DEV', 'CPU', 'GPU', 'VLM', 'OCR', 'con', 'rod',
   'Shift B', 'Ctrl I', 'Esc', 'A', 'B', 'F8', 'Tab',
   // Developer chrome (shown only behind the `dev` flag): the banner sentence and its path.

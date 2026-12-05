@@ -436,6 +436,8 @@ export function App() {
     enter: () => reviewVerbs.current.enter(),
     mark: (values) => reviewVerbs.current.mark(values),
     stackAction: (mode) => reviewVerbs.current.stackAction(mode),
+    toggleSelection: () => reviewVerbs.current.toggleSelection(),
+    selectAll: () => reviewVerbs.current.selectAll(),
     undo: () => reviewVerbs.current.undo(),
     redo: () => reviewVerbs.current.redo(),
     openViewer: () => { if (rv.frame && reviewView === 'grid') { setViewer(true); reviewVerbs.current.setView('loupe'); } },
