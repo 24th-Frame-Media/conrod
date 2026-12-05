@@ -1672,7 +1672,6 @@
   "Picking keepers": "Behaltene auswählen",
   "Picking…": "Auswahl läuft…",
   "Picks what fits this card. Here: {name}.": "Wählt, was auf diese Karte passt. Hier: {name}.",
-  "Picks what fits this card. Neither size fits this card.": "Wählt, was auf diese Karte passt. Keine der beiden Größen passt auf diese Karte.",
   "Pilot in cockpit": "Pilot im Cockpit",
   "Pipeline execution preview": "Vorschau der Pipeline-Ausführung",
   "Pipeline stages": "Pipeline-Schritte",
@@ -2606,7 +2605,7 @@
   "{culled} of {count} frames in this burst are culled. The rest are still in play.": "{culled} von {count} Fotos dieser Serie sind verworfen. Die übrigen sind noch im Spiel.",
   "Culled {culled}/{count}": "Verworfen {culled}/{count}",
   "Every photo in this album": "Jedes Foto in diesem Album",
-  "Keepers (incl. suggested)": "Behalten (inkl. vorgeschlagen)",
+  "Keepers (incl. suggested)": "Behalten + Vorschläge",
   "No 4-star pick": "Keine 4-Sterne-Wahl",
   "No keeper, suggested pick or rejection yet": "Noch kein Behalten, Vorschlag oder Verwerfen",
   "People boxes are shown but people reading is off for this album": "Personenrahmen werden angezeigt, aber das Lesen von Personen ist für dieses Album aus",
@@ -2678,5 +2677,11 @@
   "This burst has {frames} frames; four-up needs four.": "Diese Serie hat {frames} Fotos; die Viereransicht braucht vier.",
   "This burst has one frame; four-up needs four.": "Diese Serie hat ein Foto; die Viereransicht braucht vier.",
   "What Conrod writes": "Was Conrod schreibt",
-  "When an album finishes, write its stars and its suggested picks to the files. With this on, the same write also happens during the scan, not only on export. A pick flag cannot live in an XMP file, so the pick is written as a colour label (Blue by default) that Lightroom reads on Metadata, Read Metadata from File, or when the photos are imported.": "Wenn ein Album fertig ist, schreibt Conrod seine Sterne und vorgeschlagenen Favoriten in die Dateien. Damit geschieht dasselbe auch während des Scans, nicht nur beim Export. Ein Pick-Flag kann nicht in einer XMP-Datei stehen, deshalb wird die Auswahl als Farblabel (standardmäßig Blau) geschrieben, das Lightroom bei Metadaten, Metadaten aus Datei lesen oder beim Import der Fotos liest."
+  "When an album finishes, write its stars and its suggested picks to the files. With this on, the same write also happens during the scan, not only on export. A pick flag cannot live in an XMP file, so the pick is written as a colour label (Blue by default) that Lightroom reads on Metadata, Read Metadata from File, or when the photos are imported.": "Wenn ein Album fertig ist, schreibt Conrod seine Sterne und vorgeschlagenen Favoriten in die Dateien. Damit geschieht dasselbe auch während des Scans, nicht nur beim Export. Ein Pick-Flag kann nicht in einer XMP-Datei stehen, deshalb wird die Auswahl als Farblabel (standardmäßig Blau) geschrieben, das Lightroom bei Metadaten, Metadaten aus Datei lesen oder beim Import der Fotos liest.",
+  "Neither size fits this card right now.": "Keine der beiden Größen passt gerade auf diese Karte.",
+  "{n} frame judged in {time}|{n} frames judged in {time}": {
+    "one": "{n} Frame in {time} beurteilt",
+    "other": "{n} Frames in {time} beurteilt"
+  },
+  "All frames judged": "Alle Frames beurteilt"
 }

@@ -109,6 +109,10 @@
   "{n} cores": "{n} cores",
   "{n} could not be read": "{n} could not be read",
   "{n} d ago": "{n} d ago",
+  "{n} frame judged in {time}|{n} frames judged in {time}": {
+    "one": "{n} frame judged in {time}",
+    "other": "{n} frames judged in {time}"
+  },
   "{n} frame judged|{n} frames judged": {
     "one": "{n} frame judged",
     "other": "{n} frames judged"
@@ -392,6 +396,7 @@
   "All albums": "All albums",
   "All albums, keeper stacks and review markers will be removed. Known vehicles, learned focus models and original photo files will remain untouched.": "All albums, keeper stacks and review markers will be removed. Known vehicles, learned focus models and original photo files will remain untouched.",
   "All changes saved": "All changes saved",
+  "All frames judged": "All frames judged",
   "All hooves off ground": "All hooves off ground",
   "All identifications removed.": "All identifications removed.",
   "all keys": "all keys",
@@ -1453,6 +1458,7 @@
   "Needs more video memory, has {card}.": "Needs more video memory, has {card}.",
   "Needs more video memory, no usable graphics card.": "Needs more video memory, no usable graphics card.",
   "needs up to {vram} with both models": "needs up to {vram} with both models",
+  "Neither size fits this card right now.": "Neither size fits this card right now.",
   "New": "New",
   "New albums": "New albums",
   "new host": "new host",
@@ -1783,7 +1789,6 @@
   "Picking keepers": "Picking keepers",
   "Picking…": "Picking…",
   "Picks what fits this card. Here: {name}.": "Picks what fits this card. Here: {name}.",
-  "Picks what fits this card. Neither size fits this card.": "Picks what fits this card. Neither size fits this card.",
   "Pilot in cockpit": "Pilot in cockpit",
   "Pipeline execution preview": "Pipeline execution preview",
   "Pipeline stages": "Pipeline stages",

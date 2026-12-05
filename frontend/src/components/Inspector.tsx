@@ -109,7 +109,7 @@ export function Inspector({
   const bestStars = stack ? Math.max(0, ...stack.frames.map((f) => (culled(f) ? 0 : frameStars(f)))) : 0;
   const lowStar = stack && stack.frames.length > 1 ? lowStarBadge(bestStars) : null;
   const keepers = stack ? stack.frames.filter((f) => keeperIds.has(f.id)).length : 0;
-  const carCount = shownDetections.length;
+  const detectionCount = shownDetections.length;
   // Person boxes are drawn even when people reading is off; say why they are in the list.
   const peopleBoxesOnly = kind === 'motorsport' && shownDetections.some((d) => getCategory(d) === 'person');
 
@@ -143,7 +143,7 @@ export function Inspector({
 
       <div className="insp-tabs" role="tablist" aria-label={t("Inspector sections")}>
         <button type="button" role="tab" aria-selected={tab === 'photo'} className={tab === 'photo' ? 'on' : ''} onClick={() => setTab('photo')}>{t("Photo")}</button>
-        <button type="button" role="tab" aria-selected={tab === 'cars'} className={tab === 'cars' ? 'on' : ''} onClick={() => setTab('cars')}>{t("Cars")}{carCount > 0 && <span className="insp-tab-count">{carCount}</span>}</button>
+        <button type="button" role="tab" aria-selected={tab === 'cars'} className={tab === 'cars' ? 'on' : ''} onClick={() => setTab('cars')}>{t("Subjects")}{detectionCount > 0 && <span className="insp-tab-count">{detectionCount}</span>}</button>
         <button type="button" role="tab" aria-selected={tab === 'burst'} className={tab === 'burst' ? 'on' : ''} onClick={() => setTab('burst')}>{t("Burst")}</button>
       </div>
 

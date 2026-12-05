@@ -1672,7 +1672,6 @@
   "Picking keepers": "Tutulanlar seçiliyor",
   "Picking…": "Seçiliyor…",
   "Picks what fits this card. Here: {name}.": "Bu karta uyanı seçer. Şu an: {name}.",
-  "Picks what fits this card. Neither size fits this card.": "Bu karta uyanı seçer. İki boyut da bu karta uymuyor.",
   "Pilot in cockpit": "Kokpitteki pilot",
   "Pipeline execution preview": "İşlem hattı yürütme önizlemesi",
   "Pipeline stages": "İşlem hattı adımları",
@@ -2678,5 +2677,11 @@
   "This burst has {frames} frames; four-up needs four.": "Bu seride {frames} kare var; dörtlü görünüm dört ister.",
   "This burst has one frame; four-up needs four.": "Bu seride bir kare var; dörtlü görünüm dört ister.",
   "What Conrod writes": "Conrod ne yazar",
-  "When an album finishes, write its stars and its suggested picks to the files. With this on, the same write also happens during the scan, not only on export. A pick flag cannot live in an XMP file, so the pick is written as a colour label (Blue by default) that Lightroom reads on Metadata, Read Metadata from File, or when the photos are imported.": "Bir albüm bittiğinde yıldızlarını ve önerilen seçimlerini dosyalara yazar. Bu açıkken aynı yazma dışa aktarmada değil, tarama sırasında da olur. Seçim işareti bir XMP dosyasında yaşayamaz, bu yüzden seçim Lightroom'un Meta Veriler, Dosyadan Meta Veri Oku veya fotoğrafları içe aktarırken okuduğu bir renk etiketi (varsayılan Mavi) olarak yazılır."
+  "When an album finishes, write its stars and its suggested picks to the files. With this on, the same write also happens during the scan, not only on export. A pick flag cannot live in an XMP file, so the pick is written as a colour label (Blue by default) that Lightroom reads on Metadata, Read Metadata from File, or when the photos are imported.": "Bir albüm bittiğinde yıldızlarını ve önerilen seçimlerini dosyalara yazar. Bu açıkken aynı yazma dışa aktarmada değil, tarama sırasında da olur. Seçim işareti bir XMP dosyasında yaşayamaz, bu yüzden seçim Lightroom'un Meta Veriler, Dosyadan Meta Veri Oku veya fotoğrafları içe aktarırken okuduğu bir renk etiketi (varsayılan Mavi) olarak yazılır.",
+  "Neither size fits this card right now.": "Şu anda iki boyut da bu karta sığmıyor.",
+  "{n} frame judged in {time}|{n} frames judged in {time}": {
+    "one": "{n} kare {time} içinde değerlendirildi",
+    "other": "{n} kare {time} içinde değerlendirildi"
+  },
+  "All frames judged": "Tüm kareler değerlendirildi"
 }

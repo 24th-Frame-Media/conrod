@@ -394,6 +394,8 @@ export function App() {
       ? t('Identification started. {stages} stays skipped from an earlier run; undo it on this page.', { stages: kept.map(stageName).join(t(' and ')) })
       : t("Reading started."));
   });
+  /** Continue a stopped reading on the Identify page, reading only subjects nobody has read. */
+  const resumeIdentify = (j: { id: number }) => identify(j.id, undefined, true);
   const write = (id: number, dryRun: boolean) => void run(async () => {
     await engine.write(id, dryRun);
     toast(dryRun ? t("Checking what would be written. The activity menu lists it and no file is touched.") : t("Writing started. Progress is in the activity menu."));
@@ -488,7 +490,7 @@ export function App() {
           <Library jobs={eng.jobs} scanning={scanning} live={scanLive} activeJob={status.activeJob} queue={status.queue ?? []}
             cell={libCell} onCell={setLibCell} onSetup={wizard.openManually} onOpen={(j) => openJob(j.id)} onNewScan={() => setShowImport(true)}
             onResume={(j) => void startScan({ jobId: j.id })} onUnqueue={actions.unqueue}
-            onResumeIdentify={(j) => { setJobId(j.id); setPage('Identify'); }}
+            onResumeIdentify={resumeIdentify}
             onJobsChanged={eng.refreshJobs}
             onDelete={(j) => void run(async () => {
               await engine.deleteJob(j.id);
@@ -526,7 +528,7 @@ export function App() {
               // own reads only the subjects nobody has; both decide only the
               // frames nobody has judged, so nothing paid for runs twice.
               if (job && job.status !== 'done' && job.status !== 'done_errors') void startScan({ jobId });
-              else identify(jobId, undefined, true);
+              else if (jobId != null) identify(jobId, undefined, true);
             }} />
         )}
         {view === 'Review' && (

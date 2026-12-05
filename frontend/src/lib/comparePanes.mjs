@@ -1,6 +1,6 @@
 /* Compare shows 1, 2 or 4 photos. Two is the default and keeps its old rules: the left pane is the selected frame, the
    right pane is the one the arrow keys move. Four adds the next frames of the burst. Pure, so node --test can pin it. */
-import { tx } from './i18n.mjs';
+import { t, tx } from './i18n.mjs';
 
 export const PANE_COUNTS = [1, 2, 4];
 export const DEFAULT_PANES = 2;
@@ -51,14 +51,14 @@ export function keeperState(frame, { excluded = false, suggested = false } = {})
 }
 
 const STATE_WORDS = {
-  keeper: () => tx('Keeper'),
-  suggested: () => tx('Suggested keeper'),
-  rejected: () => tx('Rejected'),
-  undecided: () => tx('Undecided'),
+  keeper: tx('Keeper'),
+  suggested: tx('Suggested keeper'),
+  rejected: tx('Rejected'),
+  undecided: tx('Undecided'),
 };
 
 /** The words for the pane foot's state. `suggested` says the frame is in its burst's keeper set but not picked. */
 export function paneState(frame, excluded, suggested = false) {
   const state = keeperState(frame, { excluded, suggested });
-  return state ? STATE_WORDS[state]() : '';
+  return state ? t(STATE_WORDS[state]) : '';
 }

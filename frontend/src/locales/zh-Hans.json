@@ -1672,7 +1672,6 @@
   "Picking keepers": "正在挑选保留照片",
   "Picking…": "正在挑选…",
   "Picks what fits this card. Here: {name}.": "选择适合此显卡的尺寸。当前：{name}。",
-  "Picks what fits this card. Neither size fits this card.": "选择适合此显卡的尺寸。两个尺寸都不适合此显卡。",
   "Pilot in cockpit": "座舱中的飞行员",
   "Pipeline execution preview": "流程执行预览",
   "Pipeline stages": "流程阶段",
@@ -2678,5 +2677,11 @@
   "This burst has {frames} frames; four-up needs four.": "此连拍有 {frames} 帧；四宫格需要四帧。",
   "This burst has one frame; four-up needs four.": "此连拍只有一帧；四宫格需要四帧。",
   "What Conrod writes": "Conrod 写入的内容",
-  "When an album finishes, write its stars and its suggested picks to the files. With this on, the same write also happens during the scan, not only on export. A pick flag cannot live in an XMP file, so the pick is written as a colour label (Blue by default) that Lightroom reads on Metadata, Read Metadata from File, or when the photos are imported.": "相册完成后，把星级和建议保留写入文件。开启后，同样的写入也会在扫描期间发生，而不仅是在导出时。选择标记无法保存在 XMP 文件中，因此选择会写成颜色标签（默认为蓝色），Lightroom 会在“元数据”、“从文件读取元数据”或导入照片时读取。"
+  "When an album finishes, write its stars and its suggested picks to the files. With this on, the same write also happens during the scan, not only on export. A pick flag cannot live in an XMP file, so the pick is written as a colour label (Blue by default) that Lightroom reads on Metadata, Read Metadata from File, or when the photos are imported.": "相册完成后，把星级和建议保留写入文件。开启后，同样的写入也会在扫描期间发生，而不仅是在导出时。选择标记无法保存在 XMP 文件中，因此选择会写成颜色标签（默认为蓝色），Lightroom 会在“元数据”、“从文件读取元数据”或导入照片时读取。",
+  "Neither size fits this card right now.": "目前两种大小都放不进这张显卡。",
+  "{n} frame judged in {time}|{n} frames judged in {time}": {
+    "one": "在 {time} 内判定 {n} 帧",
+    "other": "在 {time} 内判定 {n} 帧"
+  },
+  "All frames judged": "所有帧已判定"
 }

@@ -1708,7 +1708,6 @@
   "Picking keepers": "Eligiendo conservadas",
   "Picking…": "Eligiendo…",
   "Picks what fits this card. Here: {name}.": "Elige lo que cabe en esta tarjeta. Aquí: {name}.",
-  "Picks what fits this card. Neither size fits this card.": "Elige lo que cabe en esta tarjeta. Ninguno de los dos tamaños cabe en esta tarjeta.",
   "Pilot in cockpit": "Piloto en la cabina",
   "Pipeline execution preview": "Vista previa de ejecución del flujo",
   "Pipeline stages": "Etapas del flujo",
@@ -2717,5 +2716,11 @@
   "This burst has {frames} frames; four-up needs four.": "Esta ráfaga tiene {frames} fotogramas; la vista de cuatro necesita cuatro.",
   "This burst has one frame; four-up needs four.": "Esta ráfaga tiene un fotograma; la vista de cuatro necesita cuatro.",
   "What Conrod writes": "Lo que escribe Conrod",
-  "When an album finishes, write its stars and its suggested picks to the files. With this on, the same write also happens during the scan, not only on export. A pick flag cannot live in an XMP file, so the pick is written as a colour label (Blue by default) that Lightroom reads on Metadata, Read Metadata from File, or when the photos are imported.": "Cuando termina un álbum, escribe sus estrellas y sus elecciones sugeridas en los archivos. Con esto activado, la misma escritura también ocurre durante el escaneo, no solo al exportar. Una marca de elección no puede vivir en un archivo XMP, así que la elección se escribe como etiqueta de color (azul por defecto) que Lightroom lee en Metadatos, Leer metadatos del archivo o al importar las fotos."
+  "When an album finishes, write its stars and its suggested picks to the files. With this on, the same write also happens during the scan, not only on export. A pick flag cannot live in an XMP file, so the pick is written as a colour label (Blue by default) that Lightroom reads on Metadata, Read Metadata from File, or when the photos are imported.": "Cuando termina un álbum, escribe sus estrellas y sus elecciones sugeridas en los archivos. Con esto activado, la misma escritura también ocurre durante el escaneo, no solo al exportar. Una marca de elección no puede vivir en un archivo XMP, así que la elección se escribe como etiqueta de color (azul por defecto) que Lightroom lee en Metadatos, Leer metadatos del archivo o al importar las fotos.",
+  "Neither size fits this card right now.": "Ninguno de los dos tamaños cabe en esta tarjeta ahora mismo.",
+  "{n} frame judged in {time}|{n} frames judged in {time}": {
+    "one": "{n} fotograma evaluado en {time}",
+    "other": "{n} fotogramas evaluados en {time}"
+  },
+  "All frames judged": "Todos los fotogramas evaluados"
 }

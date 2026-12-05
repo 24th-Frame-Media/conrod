@@ -354,8 +354,17 @@ export function IngestScreen({
     : identifying || mode === 'identify' ? identifyEta(idProgressLive)
       : smoothed;
   const heroStable = identifying || mode === 'identify' ? shownDone >= 3 : smoothed != null;
+  // A run that only judged moments read no subjects: its summary counts frames
+  // judged, not a subject total it never had.
+  const judgedFrames = done === 0 ? Math.max(0, Number(idLive?.phaseSeen) || 0) : 0;
+  const judgedPct = judgedFrames > 0 && idLive?.phaseDone
+    ? Math.min(100, Math.round((Number(idLive.phaseDone) / judgedFrames) * 100))
+    : pct;
+  const doneStep = judgedFrames > 0
+    ? t('All frames judged')
+    : t('All {subjects} named', { subjects: t(subject.many) });
   const sentence = phase === 'done'
-    ? heroSentence({ step: mode === 'identify' ? t('All {subjects} named', { subjects: t(subject.many) }) : t('All photos read'), done: heroDone, total: heroTotal })
+    ? heroSentence({ step: mode === 'identify' ? doneStep : t('All photos read'), done: heroDone, total: heroTotal })
     : heroSentence({ step: stepName(heroStep, mode), done: heroDone, total: heroTotal, left: phase === 'stopped' ? '' : leftWords(etaLabel(heroEta, heroStable)) });
   // The sentence's muted footnote: only a reason the steps cannot run.
   const heroNote = visionOff && (phase === 'vision' || phase === 'peaks' || mode === 'identify') ? visionHeader(visionOff) : '';
@@ -366,6 +375,7 @@ export function IngestScreen({
   // Photos on a hard drive or another computer are read one at a time; say so once, calmly, while they are read.
   const slowNote = mode === 'ingest' && (phase === 'starting' || phase === 'scan') ? driveNote(p?.drive) : '';
   // "Found so far" shows the counts this run already has, never a made-up one.
+  const runLevelPhase = Boolean(activePhase && (activePhase.name === 'moments' || activePhase.name === 'peaks'));
   const foundEntries: [string, number][] = p
     ? [
       [t(subject.title), p.found.subjects ?? 0],
@@ -374,7 +384,7 @@ export function IngestScreen({
       [t('Soft'), p.found.soft ?? 0],
       ...(vision ? [[t('Numbers'), p.found.numbers ?? 0], [t('Plates'), p.found.plates ?? 0]] as [string, number][] : []),
     ]
-    : identifying ? [[t('{subject} read', { subject: t(subject.title) }), shownDone], [t('Still to read'), Math.max(0, shownTotal - shownDone)]] : [];
+    : identifying && !runLevelPhase ? [[t('{subject} read', { subject: t(subject.title) }), shownDone], [t('Still to read'), Math.max(0, shownTotal - shownDone)]] : [];
   const steps = stepStripStates(photoSteps(nodes, mode), heroStep);
   const activeIdentifyStage = !identifying ? null
     : activePhase?.name === 'ocr' ? { id: 'identify:ocr', label: stepName('identify:ocr') }
@@ -510,8 +520,14 @@ export function IngestScreen({
             <div className="ss-mark"><Icon name={phase === 'done' ? 'check' : 'x'} size={20} /></div>
             <div className="ss-text selectable">
               <b>{phase === 'done'
-                ? t('{count} {subjects} read in {time}', { count: done.toLocaleString(), subjects: t(subject.many), time: elapsed(idLive?.elapsed_ms) || t('no time at all') })
-                : phase === 'stopped' ? t('Stopped at {percent}% · {count} {subjects} read', { percent: pct, count: done.toLocaleString(), subjects: t(subject.many) }) : t("Reading did not finish")}</b>
+                ? judgedFrames > 0
+                  ? tn('{n} frame judged in {time}', '{n} frames judged in {time}', judgedFrames, { n: judgedFrames.toLocaleString(), time: elapsed(idLive?.elapsed_ms) || t('no time at all') })
+                  : t('{count} {subjects} read in {time}', { count: done.toLocaleString(), subjects: t(subject.many), time: elapsed(idLive?.elapsed_ms) || t('no time at all') })
+                : phase === 'stopped'
+                  ? judgedFrames > 0
+                    ? `${t('Stopped at {percent}%', { percent: judgedPct })} · ${tn('{n} frame judged', '{n} frames judged', judgedFrames, { n: judgedFrames.toLocaleString() })}`
+                    : t('Stopped at {percent}% · {count} {subjects} read', { percent: pct, count: done.toLocaleString(), subjects: t(subject.many) })
+                  : t("Reading did not finish")}</b>
               <span className="muted">{phase === 'error'
                 ? engineText(idLive?.errors?.[0] ?? '') || t('Check the activity log in the top bar.')
                 : t("What Conrod read is a suggestion until you accept it.")}</span>

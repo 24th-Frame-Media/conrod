@@ -1708,7 +1708,6 @@
   "Picking keepers": "Sélection des photos conservées",
   "Picking…": "Sélection…",
   "Picks what fits this card. Here: {name}.": "Choisit ce qui tient sur cette carte. Ici : {name}.",
-  "Picks what fits this card. Neither size fits this card.": "Choisit ce qui tient sur cette carte. Aucune des deux tailles ne tient sur cette carte.",
   "Pilot in cockpit": "Pilote dans le cockpit",
   "Pipeline execution preview": "Aperçu de l'exécution du pipeline",
   "Pipeline stages": "Étapes du pipeline",
@@ -2717,5 +2716,11 @@
   "This burst has {frames} frames; four-up needs four.": "Cette rafale compte {frames} vues ; la vue à quatre en demande quatre.",
   "This burst has one frame; four-up needs four.": "Cette rafale compte une vue ; la vue à quatre en demande quatre.",
   "What Conrod writes": "Ce que Conrod écrit",
-  "When an album finishes, write its stars and its suggested picks to the files. With this on, the same write also happens during the scan, not only on export. A pick flag cannot live in an XMP file, so the pick is written as a colour label (Blue by default) that Lightroom reads on Metadata, Read Metadata from File, or when the photos are imported.": "À la fin d'un album, écrit ses étoiles et ses choix suggérés dans les fichiers. Avec cette option, la même écriture a aussi lieu pendant l'analyse, pas seulement à l'export. Un indicateur de choix ne peut pas vivre dans un fichier XMP ; le choix est donc écrit comme libellé de couleur (bleu par défaut) que Lightroom lit dans Métadonnées, Lire les métadonnées du fichier ou à l'import des photos."
+  "When an album finishes, write its stars and its suggested picks to the files. With this on, the same write also happens during the scan, not only on export. A pick flag cannot live in an XMP file, so the pick is written as a colour label (Blue by default) that Lightroom reads on Metadata, Read Metadata from File, or when the photos are imported.": "À la fin d'un album, écrit ses étoiles et ses choix suggérés dans les fichiers. Avec cette option, la même écriture a aussi lieu pendant l'analyse, pas seulement à l'export. Un indicateur de choix ne peut pas vivre dans un fichier XMP ; le choix est donc écrit comme libellé de couleur (bleu par défaut) que Lightroom lit dans Métadonnées, Lire les métadonnées du fichier ou à l'import des photos.",
+  "Neither size fits this card right now.": "Aucune des deux tailles ne tient sur cette carte pour le moment.",
+  "{n} frame judged in {time}|{n} frames judged in {time}": {
+    "one": "{n} vue évaluée en {time}",
+    "other": "{n} vues évaluées en {time}"
+  },
+  "All frames judged": "Toutes les vues évaluées"
 }

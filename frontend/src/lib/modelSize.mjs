@@ -192,7 +192,7 @@ export function autoRow(model, { choice = SIZE_AUTO, freeBytes = null } = {}) {
   const pick = model && SIZES.includes(model.active) ? model.active : sizeToInstall(SIZE_AUTO, model, freeBytes);
   const detail = pick
     ? t('Picks what fits this card. Here: {name}.', { name: sizeName(pick) })
-    : t('Picks what fits this card. Neither size fits this card.');
+    : t('Neither size fits this card right now.');
   return { size: SIZE_AUTO, label: sizeName(SIZE_AUTO), detail, selected: choice === SIZE_AUTO };
 }
 
@@ -248,7 +248,7 @@ export function simpleSizeOptions(models, freeBytes, choice = SIZE_AUTO) {
     label: sizeName(SIZE_AUTO),
     detail: recommended
       ? t('Picks what fits this card. Here: {name}.', { name: sizeName(recommended) })
-      : t('Picks what fits this card. Neither size fits this card.'),
+      : t('Neither size fits this card right now.'),
     ready: true,
     recommended: false,
     selected: choice === SIZE_AUTO,

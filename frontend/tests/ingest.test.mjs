@@ -4,7 +4,7 @@ import {
   boxLabel, boxRole, boxStyle, comparingBursts, etaLines, frameRate, identifyEta, identifyNodes, ingestFraction, ingestIdentify, ingestNodes, ingestPhase,
   boxLegend, laneFrame, laneKey, laneNumber, laneState, laneText, leftLabel, mainVehicle, phaseRunning, phaseTone, phaseWord, roleLabel,
   selectLanes, stageOfStep, stagePlace, starsText, stepIndex, stepProgress, stripItems, verdictText, visionExpected, tagFits, tagWidth, afLabel, afTagSpot, failedWords,
-  TAG_HEIGHT,
+  TAG_HEIGHT, withEtaSample,
 } from '../src/lib/ingest.mjs';
 import { SUBJECT_WORDS } from '../src/lib/subjects.mjs';
 const vehicles = SUBJECT_WORDS.vehicles;
@@ -431,4 +431,19 @@ test('the time left names the scan and the identify pass separately', () => {
   assert.equal(reading[0], 'Scan done');
   assert.match(reading[1], /^Identify about 40 s left \(30 vehicles\)$/);
   assert.deepEqual(etaLines({ vision: true, scanDone: true, identify: { state: 'done', done: 30, total: 30 } }), ['Scan done', 'Identify done']);
+});
+
+test('a finished run keeps the frame count it judged after the moments phase is replaced', () => {
+  const base = { job_id: 1, state: 'running', done: 0, total: 0, stage: 'vision' };
+  const moments = { ...base, phase: { name: 'moments', done: 5, total: 8, state: 'running' } };
+  const kept = withEtaSample(null, moments, 1000);
+  assert.equal(kept.phaseSeen, 8);
+  assert.equal(kept.phaseDone, 5);
+  const peaks = { ...base, phase: { name: 'peaks', done: 0, total: 0, state: 'running' } };
+  const merged = withEtaSample(kept, peaks, 2000);
+  assert.equal(merged.phaseSeen, 8, 'the bursts phase does not wipe the frame count');
+  assert.equal(merged.phaseDone, 5);
+  const final = withEtaSample(merged, { ...peaks, state: 'done', phase: { name: 'peaks', done: 0, total: 0, state: 'done' } }, 3000);
+  assert.equal(final.phaseSeen, 8);
+  assert.equal(final.phaseDone, 5);
 });

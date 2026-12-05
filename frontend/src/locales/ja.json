@@ -1672,7 +1672,6 @@
   "Picking keepers": "キープを選択中",
   "Picking…": "選択中…",
   "Picks what fits this card. Here: {name}.": "このカードに合うものを選びます。現在：{name}。",
-  "Picks what fits this card. Neither size fits this card.": "このカードに合うものを選びます。どちらのサイズもこのカードに合いません。",
   "Pilot in cockpit": "コックピットのパイロット",
   "Pipeline execution preview": "パイプライン実行プレビュー",
   "Pipeline stages": "パイプラインステップ",
@@ -2678,5 +2677,11 @@
   "This burst has {frames} frames; four-up needs four.": "この連写は {frames} コマです。4 画面には 4 コマ必要です。",
   "This burst has one frame; four-up needs four.": "この連写は 1 コマです。4 画面には 4 コマ必要です。",
   "What Conrod writes": "Conrod が書き込む内容",
-  "When an album finishes, write its stars and its suggested picks to the files. With this on, the same write also happens during the scan, not only on export. A pick flag cannot live in an XMP file, so the pick is written as a colour label (Blue by default) that Lightroom reads on Metadata, Read Metadata from File, or when the photos are imported.": "アルバムが終わると、星と提案されたキープをファイルに書き込みます。これをオンにすると、書き出し時だけでなくスキャン中にも同じ書き込みが行われます。ピックの印は XMP ファイルに保存できないため、ピックは色ラベル（既定は青）として書き込まれ、Lightroom のメタデータ、ファイルからメタデータを読み取る、または写真の読み込み時に読まれます。"
+  "When an album finishes, write its stars and its suggested picks to the files. With this on, the same write also happens during the scan, not only on export. A pick flag cannot live in an XMP file, so the pick is written as a colour label (Blue by default) that Lightroom reads on Metadata, Read Metadata from File, or when the photos are imported.": "アルバムが終わると、星と提案されたキープをファイルに書き込みます。これをオンにすると、書き出し時だけでなくスキャン中にも同じ書き込みが行われます。ピックの印は XMP ファイルに保存できないため、ピックは色ラベル（既定は青）として書き込まれ、Lightroom のメタデータ、ファイルからメタデータを読み取る、または写真の読み込み時に読まれます。",
+  "Neither size fits this card right now.": "どちらのサイズも今このカードに収まりません。",
+  "{n} frame judged in {time}|{n} frames judged in {time}": {
+    "one": "{n} コマを {time} で判定",
+    "other": "{n} コマを {time} で判定"
+  },
+  "All frames judged": "すべてのコマを判定しました"
 }

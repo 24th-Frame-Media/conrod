@@ -739,6 +739,10 @@ export type IdentifyLive = {
   note?: 'shared_card' | null;
   /** The first identify stage a Continue would do real work in, captured when the run stopped. */
   resume_stage?: string | null;
+  /** The largest run-level phase count seen this run, added by the progress cache so the finished summary can name its work. */
+  phaseSeen?: number;
+  /** The furthest that phase got before it was replaced or stopped. */
+  phaseDone?: number;
   /** Per-stage progress samples for the denoised ETA, added by the progress cache. */
   etaHistory?: { now: number; done: number; total: number; stage: string }[];
   /** The stage and total the ETA samples belong to; a change starts a fresh window. */

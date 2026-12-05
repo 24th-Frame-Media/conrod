@@ -242,14 +242,32 @@ export function identifyMeasure(identify) {
  * total change starts a fresh window, so one stage's pace never leaks into another's.
  */
 export function withEtaSample(previous, identify, now = Date.now()) {
-  if (!identify || identify.state !== 'running') return identify;
+  if (!identify) return identify;
+  // The run-level phase (moments, then bursts) replaces its own counters as it
+  // moves on, so the finished summary loses the frame count it just judged.
+  // Keep the largest phase count this run showed.
+  const seen = Math.max(
+    Number(previous?.phaseSeen) || 0,
+    Number(identify.phase?.done) || 0,
+    Number(identify.phase?.total) || 0,
+  );
+  const seenDone = Math.max(
+    Number(previous?.phaseDone) || 0,
+    Number(identify.phase?.done) || 0,
+  );
+  const base = {
+    ...identify,
+    ...(seen > 0 ? { phaseSeen: seen } : {}),
+    ...(seenDone > 0 ? { phaseDone: seenDone } : {}),
+  };
+  if (identify.state !== 'running') return base;
   const measure = identifyMeasure(identify);
-  if (!(measure.total > 0)) return identify;
+  if (!(measure.total > 0)) return base;
   const same = previous?.etaStage === measure.stage && previous?.etaTotal === measure.total;
   const history = same ? previous?.etaHistory ?? [] : [];
   const sample = { now, done: measure.done, total: measure.total, stage: measure.stage };
   return {
-    ...identify,
+    ...base,
     etaStage: measure.stage,
     etaTotal: measure.total,
     etaHistory: [...history, sample].slice(-16),
