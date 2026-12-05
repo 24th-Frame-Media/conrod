@@ -54,7 +54,9 @@ type Props = {
 /** Portrait albums only ever care about people/face/eye rows; car-only albums only ever care about the vehicle. */
 function filterByKind(list: Detection[], kind: ReviewKind): Detection[] {
   if (kind === 'portrait') return list.filter((d) => getCategory(d) === 'person' || getCategory(d) === 'landmark');
-  if (kind === 'motorsport') return list.filter((d) => getCategory(d) === 'vehicle' || getCategory(d) === 'plate');
+  // The boxes overlay draws people too, even on a shoot where people reading is off; the Cars tab
+  // counts what is drawn rather than claiming there is nothing there.
+  if (kind === 'motorsport') return list.filter((d) => getCategory(d) === 'vehicle' || getCategory(d) === 'plate' || getCategory(d) === 'person');
   return list;
 }
 
@@ -108,6 +110,8 @@ export function Inspector({
   const lowStar = stack && stack.frames.length > 1 ? lowStarBadge(bestStars) : null;
   const keepers = stack ? stack.frames.filter((f) => keeperIds.has(f.id)).length : 0;
   const carCount = shownDetections.length;
+  // Person boxes are drawn even when people reading is off; say why they are in the list.
+  const peopleBoxesOnly = kind === 'motorsport' && shownDetections.some((d) => getCategory(d) === 'person');
 
   return (
     <div className="inspector" aria-label={t("Selected photograph")}>
@@ -197,6 +201,7 @@ export function Inspector({
                 {guess && <span className="mono selectable" style={{ fontSize: 12 }}>{guess}</span>}
               </div>
             )}
+            {peopleBoxesOnly && <p className="insp-people-note muted">{t('People boxes are shown but people reading is off for this album')}</p>}
             <DetectionsTable
               detections={shownDetections}
               selectedId={detection.selectedId}

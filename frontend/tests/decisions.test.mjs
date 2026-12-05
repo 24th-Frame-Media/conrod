@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyDecision, lowStarBadge, reviewedStacks, stackDecision } from '../src/lib/decisions.mjs';
+import { applyDecision, decisionCounts, lowStarBadge, reviewedStacks, stackDecision } from '../src/lib/decisions.mjs';
 
 const f = (id, extra = {}) => ({ id, picked: 0, rejected: 0, ...extra });
 const isUndecided = (frame) => !frame.picked && !frame.rejected;
@@ -50,10 +50,21 @@ test('reviewed stacks count a mixed stack as open and a lone decided frame as do
 });
 
 test('the low-star badge appears below four stars, including a lone frame, and not at four', () => {
-  assert.equal(lowStarBadge(2), 'No 4★+');
-  assert.equal(lowStarBadge(3), 'No 4★+');
-  assert.equal(lowStarBadge(0), 'No 4★+');
-  assert.equal(lowStarBadge(null), 'No 4★+');
+  assert.equal(lowStarBadge(2), 'No 4-star pick');
+  assert.equal(lowStarBadge(3), 'No 4-star pick');
+  assert.equal(lowStarBadge(0), 'No 4-star pick');
+  assert.equal(lowStarBadge(null), 'No 4-star pick');
   assert.equal(lowStarBadge(4), null);
   assert.equal(lowStarBadge(5), null);
+});
+
+test('the Show counts partition the album: keepers, rejected and undecided never overlap', () => {
+  const frames = [f(1, { picked: 1 }), f(2), f(3), f(4, { rejected: 1 }), f(5), f(6)];
+  // Frame 2 and 5 are the engine's suggested picks: keepers, not undecided.
+  const keepers = new Set([1, 2, 5]);
+  const facts = new Map([[4, { cull: 'soft' }], [2, { pick: true }], [5, { pick: true }]]);
+  const counts = decisionCounts(frames, keepers, facts);
+  assert.deepEqual(counts, { keepers: 3, rejected: 1, undecided: 2, total: 6 });
+  assert.equal(counts.keepers + counts.rejected + counts.undecided, frames.length, 'no frame is counted twice');
+  assert.deepEqual(decisionCounts([], keepers, facts), { keepers: 0, rejected: 0, undecided: 0, total: 0 });
 });

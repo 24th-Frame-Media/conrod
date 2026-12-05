@@ -14,7 +14,7 @@ import { StackGrid, type StackView } from '../components/StackGrid';
 import { burstRankMap, decisionOf, defaultFilters, filename, frameExcluded, frameStars, vehicleGroups, visibleFrames, type FrameFacts } from '../lib/review';
 import { buildStacks, groupKeyOf, isSingleton, makeStack, nextUndecided, singletonIds, softBursts as softBurstMapOf, stepFlat, stepInStack as stepWithinStack, stepRow, stepStack, suggestionSizes, type Stack } from '../lib/stacks.mjs';
 import { edgeFrameId, stepInStack } from '../lib/navigation.mjs';
-import { applyDecision, reviewedStacks, stackDecision } from '../lib/decisions.mjs';
+import { applyDecision, decisionCounts, reviewedStacks, stackDecision } from '../lib/decisions.mjs';
 import { tasteStacks } from '../lib/taste.mjs';
 import { albumSetting } from '../lib/album.mjs';
 import { albumVisionChoice, albumVisionOn } from '../lib/vision.mjs';
@@ -292,12 +292,26 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
   const albumBursts = useMemo(() => buildStacks(review.frames.filter((f) => f.status === 'done'), { facts, keepers, all: review.frames }), [review.frames, facts, keepers]);
   const progress = useMemo(() => reviewedStacks(albumBursts, (f) => decisionOf(f, facts.get(f.id)) === 'undecided'), [albumBursts, facts]);
   const acceptSuggestion = (id: number) => { void rv.mark({ picked: true }, id); };
-  const counts = useMemo(() => ({
-    show: countOptions(showOptions({ vehicleBrowse, current: filters.view }).map((o) => o.id), (view) => visibleFrames(review.frames, facts, { ...filters, view: view as typeof filters.view }, keepers, rv.pickLabel).length),
-    stars: countOptions(STAR_STEPS, (minStars) => visibleFrames(review.frames, facts, { ...filters, minStars }, keepers, rv.pickLabel).length),
-    // Colour counts follow the other filters, but not the colour filter itself, so every chip shows what choosing it would give.
-    labels: labelCountsOf(visibleFrames(review.frames, facts, { ...filters, label: null }, keepers, rv.pickLabel), keepers, rv.pickLabel),
-  }), [review.frames, facts, filters, keepers, rv.pickLabel, vehicleBrowse]);
+  // The frames the Show counts partition: everything the other filters keep. Keepers, Undecided and
+  // Rejected then split that list three ways, so the three numbers always add up to All photos.
+  const showFrames = useMemo(() => visibleFrames(review.frames, facts, { ...filters, view: 'all' }, keepers, rv.pickLabel), [review.frames, facts, filters, keepers, rv.pickLabel]);
+  const counts = useMemo(() => {
+    const parts = decisionCounts(showFrames, keepers, facts);
+    return {
+      show: {
+        all: showFrames.length,
+        keepers: parts.keepers,
+        undecided: parts.undecided,
+        rejected: parts.rejected,
+        // Top 3 and Needs a look cut across the buckets; they are filters, not buckets.
+        top3: visibleFrames(review.frames, facts, { ...filters, view: 'top3' }, keepers, rv.pickLabel).length,
+        needsLook: visibleFrames(review.frames, facts, { ...filters, view: 'needsLook' }, keepers, rv.pickLabel).length,
+      },
+      stars: countOptions(STAR_STEPS, (minStars) => visibleFrames(review.frames, facts, { ...filters, minStars }, keepers, rv.pickLabel).length),
+      // Colour counts follow the other filters, but not the colour filter itself, so every chip shows what choosing it would give.
+      labels: labelCountsOf(visibleFrames(review.frames, facts, { ...filters, label: null }, keepers, rv.pickLabel), keepers, rv.pickLabel),
+    };
+  }, [showFrames, review.frames, facts, filters, keepers, rv.pickLabel]);
   const burstStacks = useMemo(() => {
     const stacks = buildStacks(frames.filter((f) => f.status === 'done'), { facts, keepers, all: review.frames }).map((s) => describe(s, facts, ranks));
     // "Taste": highest inside each burst first, bursts by the taste of their lead.
@@ -1184,7 +1198,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
               ariaLabel={groupingNow === 'dupes' ? 'Duplicate stacks' : groupingNow === 'vehicles' ? 'Vehicle stacks' : 'Burst stacks'} minW={cell}
               empty={emptyState} />
           : <PhotoGrid frames={frames} facts={facts} ranks={ranks} keepers={keepers} singletons={singletons} suggestions={suggestions} selected={selected} flashId={flashId} onSelect={rv.setSelected} onOpen={openViewer} onCols={setCols} minW={Math.round(cell * 0.75)}
-              onReject={(id, rejected) => decide({ rejected }, id)} onPick={acceptSuggestion} onDecide={(id, values) => decide(values, id)} empty={emptyState} />}
+              onReject={(id, rejected) => decide({ rejected }, id)} onPick={acceptSuggestion} empty={emptyState} />}
       </div>
       <div className="grid-hint">
         <kbd>P</kbd> {t("keep")} · <kbd>X</kbd> {t("reject")} · <kbd>1–5</kbd> {t("stars")} · <kbd>Tab</kbd> {t("next burst")}{onHelp && <> · <button type="button" className="link-btn" onClick={onHelp}><kbd>?</kbd> {t("all keys")}</button></>}

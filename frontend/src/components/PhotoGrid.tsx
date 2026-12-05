@@ -1,11 +1,10 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { asset } from '../lib/api';
 import { filename, type FrameFacts } from '../lib/review';
-import type { Frame, MarkValues } from '../lib/types';
+import type { Frame } from '../lib/types';
 import { KeeperMark, RankBadge, StarPill } from './Stars';
 import { LoadableImage } from './Media';
 import { Icon } from './basics';
-import { DecisionPill } from './DecisionPill';
 import { FrameChips } from './FrameChips';
 import { t } from '../lib/i18n.mjs';
 
@@ -23,11 +22,10 @@ type CardProps = {
   flash?: boolean;
   onSelect: (id: number) => void; onOpen: () => void; onReject: (id: number, rejected: boolean) => void;
   onPick?: (id: number) => void;
-  onDecide?: (id: number, values: MarkValues) => void;
 };
 
 /** A card's keeper, its suggestion, and the green "Suggested" pill that accepts it in one click. */
-const Card = memo(function Card({ frame, facts, rank, selected, keeper, single, suggestion, left, top, width, height, flash, onSelect, onOpen, onReject, onPick, onDecide, checked, onToggle }: CardProps) {
+const Card = memo(function Card({ frame, facts, rank, selected, keeper, single, suggestion, left, top, width, height, flash, onSelect, onOpen, onReject, onPick, checked, onToggle }: CardProps) {
   const suggested = !single && keeper && !frame.picked && !frame.rejected && !facts?.cull;
   const out = Boolean(frame.rejected || facts?.cull);
   // One state class, never both: a rejection wins over the engine's cull, and neither stacks with the other.
@@ -39,7 +37,6 @@ const Card = memo(function Card({ frame, facts, rank, selected, keeper, single, 
       <div className="frame-box">
         {onToggle && <input style={{position: 'absolute', left: 8, top: 8, zIndex: 4}} type="checkbox" aria-label={t('Select {file}', { file: filename(frame.path) })} checked={checked} onClick={e => e.stopPropagation()} onChange={() => onToggle(frame.id)} />}
         <LoadableImage className="thumb" loading="lazy" decoding="async" draggable={false} src={asset(frame.thumb_path)} alt={filename(frame.path)} />
-        <DecisionPill frame={frame} onDecide={(values) => onDecide?.(frame.id, values)} />
         <StarPill frame={frame} />
         {facts?.panned && <span className="focus panning" title={t("Subject sharp against a blurred background. Kept, never auto-culled")}>{t("panned")}</span>}
         {facts?.sharpEnd && <span className="focus panning" title={t('Sharp at the {end} end, softer at the other: the subject turning through the pan. A look, not a fault', { end: facts.sharpEnd })}>{t('{end} end sharp', { end: facts.sharpEnd })}</span>}
@@ -84,8 +81,6 @@ type Props = {
   onSelect: (id: number) => void; onOpen: () => void; onReject: (id: number, rejected: boolean) => void;
   /** Accept a suggested keeper (same as pressing P on it). */
   onPick?: (id: number) => void;
-  /** Keep or cull one photo from its pill; never moves the selection. */
-  onDecide?: (id: number, values: MarkValues) => void;
   /** Cards per row, so up/down can move one row. */
   onCols?: (cols: number) => void;
   /** The narrowest a card may be, from the size slider. */
@@ -93,7 +88,7 @@ type Props = {
 };
 
 /** Windowed grid: only the rows in view are mounted, so a 5 000-frame album scrolls like a 50-frame one. */
-export function PhotoGrid({ frames, facts, ranks, keepers, singletons, suggestions, selected, flashId, empty, onSelect, onOpen, onReject, onPick, onDecide, checked, onToggle, onCols, minW = MIN_W }: Props) {
+export function PhotoGrid({ frames, facts, ranks, keepers, singletons, suggestions, selected, flashId, empty, onSelect, onOpen, onReject, onPick, checked, onToggle, onCols, minW = MIN_W }: Props) {
   const wrap = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 900, h: 600 });
@@ -151,7 +146,7 @@ export function PhotoGrid({ frames, facts, ranks, keepers, singletons, suggestio
           return (
             <Card checked={checked?.has(f.id)} onToggle={onToggle} key={f.id} frame={f} facts={facts.get(f.id)} rank={ranks?.get(f.id)} keeper={Boolean(keepers?.has(f.id))} single={singletons?.has(f.id)} suggestion={suggestions?.get(f.id)} selected={selected === f.id} flash={flashId === f.id}
               left={(i % cols) * (width + GAP)} top={Math.floor(i / cols) * rowH} width={width} height={height}
-              onSelect={onSelect} onOpen={onOpen} onReject={onReject} onPick={onPick} onDecide={onDecide} />
+              onSelect={onSelect} onOpen={onOpen} onReject={onReject} onPick={onPick} />
           );
         })}
       </div>

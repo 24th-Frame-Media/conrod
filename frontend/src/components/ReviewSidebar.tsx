@@ -38,7 +38,7 @@ export function ReviewSidebar({ view, onView, filters, patch, show, showCounts, 
         <SideSection id="show" title={t("Show")}>
           {show.map((o) => (
             <button key={o.id} type="button" className={`side-row${filters.view === o.id ? ' on' : ''}${o.id === 'keepers' ? ' keepers' : ''}`} aria-pressed={filters.view === o.id}
-              onClick={() => patch({ view: o.id as Filters['view'] })}>
+              title={o.hint ? t(o.hint) : undefined} onClick={() => patch({ view: o.id as Filters['view'] })}>
               <span className="side-row-label">{t(o.label)}</span>
               <span className="side-count">{(showCounts[o.id] ?? 0).toLocaleString()}</span>
             </button>

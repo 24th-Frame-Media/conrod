@@ -1,9 +1,9 @@
 // Per-album Review view preferences and album-level settings; pure so node tests can reach them.
 const GROUPINGS = ['bursts', 'vehicles', 'dupes', 'flat'];
 const SORTS = ['review', 'best', 'worst', 'frame', 'pick', 'taste'];
-const VIEWS = ['all', 'keepers', 'undecided', 'rejected', 'top3', 'review', 'needsLook'];
+const VIEWS = ['all', 'keepers', 'undecided', 'rejected', 'top3', 'needsLook'];
 /** View ids from older builds, mapped to the closest current one. */
-const LEGACY_VIEWS = { kept: 'keepers', picks: 'keepers', stacks: 'all', vehicles: 'all' };
+const LEGACY_VIEWS = { kept: 'keepers', picks: 'keepers', stacks: 'all', vehicles: 'all', review: 'undecided' };
 
 export const prefsKey = (jobId) => `conrod.review.view.${jobId}`;
 export const defaultPrefs = { grouping: 'bursts', sort: 'frame', view: 'all', minStars: 0 };

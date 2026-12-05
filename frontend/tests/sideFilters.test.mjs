@@ -6,7 +6,7 @@ test('the Show section offers needs-a-look only where there are cars to read, or
   assert.equal(showOptions({ vehicleBrowse: false }).length, SHOW_VIEWS.length);
   assert.equal(showOptions({ vehicleBrowse: true }).at(-1).id, 'needsLook');
   assert.equal(showOptions({ vehicleBrowse: false, current: 'needsLook' }).at(-1).id, 'needsLook');
-  assert.deepEqual(SHOW_VIEWS.map((v) => v.id), ['all', 'keepers', 'undecided', 'rejected', 'top3', 'review']);
+  assert.deepEqual(SHOW_VIEWS.map((v) => v.id), ['all', 'keepers', 'undecided', 'rejected', 'top3']);
 });
 
 test('star chips read Any, 1+ to 4+, and exactly 5', () => {

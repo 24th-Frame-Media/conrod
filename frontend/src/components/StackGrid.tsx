@@ -53,6 +53,7 @@ const StackCard = memo(function StackCard({ stack, selected, open, suggestion, s
   const best = pool.reduce((top, f) => Math.max(top, frameStars(f)), 0);
   const lowStar = single ? null : lowStarBadge(best);
   const allCulled = stack.frames.every((f) => f.rejected || culled(f));
+  const culledCount = stack.frames.filter((f) => f.rejected || culled(f)).length;
   const decided = stack.frames.every((f) => f.picked || f.rejected || culled(f));
   const tone = single ? null : allCulled ? 'culled' : decided && stack.keepers.length ? 'kept' : 'mixed';
   const toneTitle = tone === 'kept'
@@ -85,6 +86,11 @@ const StackCard = memo(function StackCard({ stack, selected, open, suggestion, s
           <>
             <StarPill frame={lead} />
             {lowStar && <span className="low-stars" title={t('No highly rated frame in this burst (best is {best}★)', { best })}>{lowStar}</span>}
+            {culledCount > 0 && culledCount < count && (
+              <span className="culled-count" title={t('{culled} of {count} frames in this burst are culled. The rest are still in play.', { culled: culledCount, count })}>
+                {t('Culled {culled}/{count}', { culled: culledCount, count })}
+              </span>
+            )}
             {count > 1 || stack.total > count ? <span className="stack-count" title={stack.total > count ? t('{count} of {total} frames match the filter', { count, total: stack.total }) : t('{count} frames', { count })}>{stack.total > count ? `${count}/${stack.total}` : count}</span> : null}
             {suggested ? (
               <button type="button" className="suggest"
@@ -251,6 +257,7 @@ export function StackGrid({ stacks, selectedKey, selectedId, expandedKey, keeper
               onSelect={onSelect}
               onOpen={onOpen}
               onDecide={onDecide}
+              itemWidth={Math.round(width - LAYER_INSET)}
             />
           </div>
         )}

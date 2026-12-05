@@ -1,4 +1,4 @@
-export type ShowOption = { id: string; label: string };
+export type ShowOption = { id: string; label: string; hint?: string };
 export const SHOW_VIEWS: readonly ShowOption[];
 export function showOptions(opts?: { vehicleBrowse?: boolean; current?: string }): readonly ShowOption[];
 export const STAR_STEPS: readonly number[];

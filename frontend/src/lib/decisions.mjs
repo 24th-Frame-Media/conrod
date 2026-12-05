@@ -1,4 +1,6 @@
 /* Per-photo keep/cull decisions and the stack-wide ones built from them. Pure, so node --test can import it. */
+import { decisionOf } from './stacks.mjs';
+import { t } from './i18n.mjs';
 
 /**
  * The mark values for one decision. Keep clears a reject and cull clears a pick, so the two flags stay exclusive;
@@ -32,7 +34,23 @@ export function reviewedStacks(stacks, isUndecided) {
   return { reviewed, total: list.length };
 }
 
-/** "No 4★+" while the stack's best live frame is below four stars, null once one reaches it. */
+/** "No 4-star pick" while the stack's best live frame is below four stars, null once one reaches it. */
 export function lowStarBadge(stars) {
-  return (stars ?? 0) >= 4 ? null : 'No 4★+';
+  return (stars ?? 0) >= 4 ? null : t('No 4-star pick');
+}
+
+/**
+ * The Show counts as a partition of `frames`: keepers (picked by hand or suggested by the engine),
+ * rejected, and undecided. `keepers + rejected + undecided === total`, always, so the sidebar cannot
+ * show two buckets that both count the same frame.
+ */
+export function decisionCounts(frames, keepers, facts) {
+  const list = frames ?? [];
+  let kept = 0;
+  let rejected = 0;
+  for (const frame of list) {
+    if (keepers?.has?.(frame.id)) kept += 1;
+    else if (decisionOf(frame, facts?.get?.(frame.id)) === 'rejected') rejected += 1;
+  }
+  return { keepers: kept, rejected, undecided: list.length - kept - rejected, total: list.length };
 }

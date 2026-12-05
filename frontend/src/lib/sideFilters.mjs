@@ -1,16 +1,19 @@
 import { tx } from './i18n.mjs';
 /* What the Review sidebar offers to filter by, and the counts behind each choice. Pure, so node --test can pin it. */
 
-/** The photo views, in the order the Show section lists them. `needsLook` is only offered where there are cars to read. */
+/**
+ * The photo views, in the order the Show section lists them. `needsLook` is only offered where there are cars to read.
+ * Keepers, Undecided and Rejected are a partition of the album: a frame is in exactly one of them. Keepers includes
+ * the engine's suggested burst picks, as its label says, so Undecided does not count those again.
+ */
 export const SHOW_VIEWS = [
-  { id: 'all', label: tx('All photos') },
-  { id: 'keepers', label: tx('Keepers') },
-  { id: 'undecided', label: tx('Undecided') },
-  { id: 'rejected', label: tx('Rejected') },
-  { id: 'top3', label: tx('Top 3 per burst') },
-  { id: 'review', label: tx('Needs review') },
+  { id: 'all', label: tx('All photos'), hint: tx('Every photo in this album') },
+  { id: 'keepers', label: tx('Keepers (incl. suggested)'), hint: tx("Photos you kept, plus the engine's suggested pick in each burst. Undecided does not count either.") },
+  { id: 'undecided', label: tx('Undecided'), hint: tx('No keeper, suggested pick or rejection yet') },
+  { id: 'rejected', label: tx('Rejected'), hint: tx('Photos you rejected, or the engine culled') },
+  { id: 'top3', label: tx('Top 3 per burst'), hint: tx('The three best-ranked frames of every burst') },
 ];
-const NEEDS_LOOK = { id: 'needsLook', label: tx('Needs a look') };
+const NEEDS_LOOK = { id: 'needsLook', label: tx('Needs a look'), hint: tx('Photos with a vehicle that has no number or plate read, or a shaky group match') };
 
 export function showOptions({ vehicleBrowse = false, current = 'all' } = {}) {
   return vehicleBrowse || current === 'needsLook' ? [...SHOW_VIEWS, NEEDS_LOOK] : SHOW_VIEWS;
