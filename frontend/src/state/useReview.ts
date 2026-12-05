@@ -126,7 +126,7 @@ export function useReview(jobId: number | null, run: Runner) {
    * per-photo `mark` has no batch endpoint; undo replays every captured restore in one go.
    */
   const markMany = useCallback((changes: { id: number; values: MarkValues }[]) => {
-    if (!changes.length) return Promise.resolve(undefined);
+    if (loading || !changes.length) return Promise.resolve(undefined);
     const entries = changes.map((change) => ({
       id: change.id,
       restore: capture(review.frames.find((f) => f.id === change.id) ?? null, change.values),
@@ -135,12 +135,12 @@ export function useReview(jobId: number | null, run: Runner) {
     past.current = record(past.current, { id: entries[0].id, changes: entries });
     future.current = [];
     return applyMany(changes);
-  }, [review.frames, applyMany]);
+  }, [loading, review.frames, applyMany]);
 
   const mark = useCallback((values: MarkValues, id: number | null = selected) => {
-    if (id == null) return Promise.resolve(undefined);
+    if (loading || id == null) return Promise.resolve(undefined);
     return markMany([{ id, values }]);
-  }, [selected, markMany]);
+  }, [loading, selected, markMany]);
 
   /** Undo one decision (a single mark or a whole stack action); returns the frame the view can go back to. */
   const undo = useCallback((): number | null => {

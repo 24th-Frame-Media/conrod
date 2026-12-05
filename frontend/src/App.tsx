@@ -438,14 +438,14 @@ export function App() {
     stackAction: (mode) => reviewVerbs.current.stackAction(mode),
     undo: () => reviewVerbs.current.undo(),
     redo: () => reviewVerbs.current.redo(),
-    openViewer: () => { if (rv.frame && reviewView === 'grid') { setViewer(true); reviewVerbs.current.setView('loupe'); } },
+    openViewer: () => { if (!rv.loading && rv.frame && reviewView === 'grid') { setViewer(true); reviewVerbs.current.setView('loupe'); } },
     closeOverlays: () => {
       if (help || showImport) { setHelp(false); setShowImport(false); return; }
       setViewer(false);
       reviewVerbs.current.escape();
     },
     toggleHelp: () => setHelp((v) => !v),
-    setView: (v) => { setViewer(v === 'loupe'); reviewVerbs.current.setView(v); },
+    setView: (v) => { if (rv.loading && v !== 'grid') return; setViewer(v === 'loupe'); reviewVerbs.current.setView(v); },
     togglePanel: (panel) => layout.toggle(panel),
     toggleAllPanels: layout.toggleAll,
     openImport: () => setShowImport(true),
