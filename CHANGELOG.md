@@ -5,6 +5,27 @@ What changed in Conrod, release by release, in plain language. Generated from th
 
 Installers and checksums are on the [releases page](https://github.com/24th-Frame-Media/conrod/releases).
 
+## 1.0.4 - 2026-12-06
+
+A calmer first run: the built-in reader starts alone, the sidebar tells the truth, and the review toolbar fits every language and window.
+
+### Improved
+
+- A new install starts on the built-in reader. No separate Ollama service is enabled or loaded behind your back.
+- While Conrod reads an album, the sidebar count follows the same stage and numbers as the progress page.
+- The review toolbar folds and wraps, so the album name and every control stay usable in all seven languages and on a narrow window.
+- A language switch updates the frame notes at once, without reopening the album.
+- The Select button explains that it needs Individual photos when the grid is grouped into burst stacks, instead of doing nothing.
+
+### Fixed
+
+- A finished run no longer shows a red Failed badge because one reader prompt was trimmed. The note stays in the event log.
+- An unreadable photo or a failed write stays with its album and no longer paints the whole app red after the album is removed.
+- Race numbers compare without leading zeros, so a read of #02 and a read of #2 match one entry.
+- Compare says no other frame is in this view when a filter hides the rest of the burst.
+- The photo cards in the reading view and the start-up Ready line are translated in every language.
+- The model update card says a smaller build uses less video memory, without 4-bit or 8-bit jargon.
+
 ## 1.0.3 - 2026-12-06
 
 A full real-shoot pass: bulk marking, entry-list teams, a stop that resumes where it stopped, and every screen in seven languages.
