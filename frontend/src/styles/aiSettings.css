@@ -424,3 +424,14 @@
 .ai-settings .msz-fail { font-size: 11px; line-height: 1.4; color: var(--bad); }
 .ai-settings .msz-act { flex: none; display: flex; align-items: center; gap: var(--space-2); margin-left: auto; }
 .ai-settings .msz-remove { display: flex; align-items: baseline; gap: var(--space-2); flex-wrap: wrap; margin: var(--space-1) 0 0; }
+
+/* The plain On this PC card's one size choice: three calm rows. */
+.ai-settings .ai-size { border: 0; margin: var(--space-3) 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.ai-settings .ai-size legend { padding: 0; font-size: 11px; color: var(--text-dim); margin-bottom: 2px; }
+.ai-settings .ai-size-row { display: flex; align-items: flex-start; gap: var(--space-2); padding: 7px 9px; border: 1px solid var(--line-soft); border-radius: var(--radius-sm); }
+.ai-settings .ai-size-row.on { background: var(--fill-1); }
+.ai-settings .ai-size-row.off { opacity: .62; }
+.ai-settings .ai-size-row > input { width: 16px; height: 16px; margin: 2px 0 0; flex: none; }
+.ai-settings .ai-size-row b { display: block; font-size: 12px; font-weight: 500; }
+.ai-settings .ai-size-row small { display: block; font-size: 11px; line-height: 1.4; color: var(--text-dim); }
+.ai-settings .ai-size-tag { color: var(--text); }

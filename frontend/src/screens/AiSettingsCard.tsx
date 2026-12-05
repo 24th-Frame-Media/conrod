@@ -16,7 +16,7 @@ import { placeAnchoredMenu } from '../lib/anchoredMenu.mjs';
 import { IdentifyConcurrency } from '../components/IdentifyConcurrency';
 import { ModelUpdates } from '../components/ModelUpdates';
 import { ModelSizeChoice } from '../components/ModelSizeChoice';
-import { setSize, sizeChoice, sizeDownloadIds, sizeName, sizeOption } from '../lib/modelSize.mjs';
+import { setSize, sizeChoice, sizeDownloadBytes, sizeDownloadIds, sizeName, sizeOption, sizeToInstall, wizardSizeOptions } from '../lib/modelSize.mjs';
 import { updatedLine } from '../lib/modelUpdates.mjs';
 import { Icon } from '../components/basics';
 import '../styles/aiSettings.css';
@@ -1160,7 +1160,14 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
     ? downloadProgress(installInfo.done, installInfo.total)
     : null;
   const pcEngineRow = pcEngineId ? rowSource.find((r) => r.id === pcEngineId) : undefined;
-  const pcNeeds = pcModel ? localModelNeeds(pcModel.id, pcEngineRow) : { download: 0, vram: 0 };
+  // The choice above decides which Spotter will actually be fetched and read,
+  // so the status line names that size's bytes, not always the biggest build.
+  const pcSpotSize = sizes && pcModel?.role === 'vision'
+    ? sizeOption(sizes.spotter, sizeToInstall(sizeChoice(draft), sizes.spotter, sizes.freeBytes) ?? 'small')
+    : null;
+  const pcNeeds = pcSpotSize
+    ? { download: sizeDownloadBytes(pcSpotSize), vram: Number(pcSpotSize.vramBytes) || 0 }
+    : pcModel ? localModelNeeds(pcModel.id, pcEngineRow) : { download: 0, vram: 0 };
   const pcSize = pcNeeds.download > 0 ? plainSize(pcNeeds.download) : (pcModel?.dl ?? null);
   const pcView = pcChoice({
     downloaded: pcRow.downloaded,
@@ -1189,6 +1196,20 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
         <span className="ai-choice-status">{pcView.status}</span>
         {pcView.detail ? <span className="ai-choice-detail-text"> · {engineText(pcView.detail)}</span> : null}
       </p>
+      {sizes && (
+        <fieldset className="ai-size">
+          <legend>{t("Model size")}</legend>
+          {wizardSizeOptions([sizes.spotter, sizes.decider], sizes.freeBytes, sizeChoice(draft)).map((option) => (
+            <label key={option.size} className={`ai-size-row${option.selected ? ' on' : ''}${option.ready ? '' : ' off'}`}>
+              <input type="radio" name="ai-model-size" checked={option.selected} disabled={!option.ready} onChange={() => chooseSize(option.size)} />
+              <span>
+                <b>{option.label}</b>
+                {option.detail && <small className={option.recommended ? 'ai-size-tag' : undefined}>{option.detail}</small>}
+              </span>
+            </label>
+          ))}
+        </fieldset>
+      )}
       {pcRunning && pcProg?.known && (
         <div className="ai-choice-progress" role="progressbar" aria-valuenow={pcProg.pct ?? 0} aria-valuemin={0} aria-valuemax={100} aria-label={t("Download progress")}>
           <span style={{ width: `${pcProg.pct}%` }} />
