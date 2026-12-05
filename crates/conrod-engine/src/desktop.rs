@@ -503,6 +503,28 @@ pub fn review_payload(db: &Connection, job: i64) -> Result<Value> {
     Ok(json!({"frames":frames,"detections":detections,"tasteHead":crate::taste::available()}))
 }
 
+/// Checks every vehicle (and numbered person) in a review payload against the
+/// entry list, so an album read before the list was imported shows the list's
+/// cars too. The stored rows are not touched; see `conrod_core::reconcile`.
+pub fn reconcile_detections(detections: &mut Value, list: &conrod_core::entrylist::EntryList) {
+    let Some(items) = detections.as_array_mut() else {
+        return;
+    };
+    for item in items {
+        let region = item["region_type"].as_str().unwrap_or("vehicle");
+        if region != "vehicle" && region != "person" {
+            continue;
+        }
+        let mut attrs = crate::edits::attributes_of(item["attributes"].as_str());
+        let before = attrs.clone();
+        let number = item["number"].as_str().map(str::to_owned);
+        conrod_core::reconcile::reconcile(list, &mut attrs, number.as_deref());
+        if attrs != before {
+            item["attributes"] = json!(Value::Object(attrs).to_string());
+        }
+    }
+}
+
 impl Desktop {
     pub fn open(root: PathBuf) -> Result<Arc<Self>> {
         let hub = TaskHub::new();
@@ -1601,7 +1623,12 @@ impl Desktop {
     }
 
     fn review(&self, job: i64) -> Result<Value> {
-        review_payload(&lock(&self.reader), job)
+        let mut payload = review_payload(&lock(&self.reader), job)?;
+        let settings = crate::operations::settings(self, job)?;
+        if let Some(list) = crate::analyze::entries_for(&settings) {
+            reconcile_detections(&mut payload["detections"], &list);
+        }
+        Ok(payload)
     }
 
     /// What the identify pass has read in this album: numbers, plates and the

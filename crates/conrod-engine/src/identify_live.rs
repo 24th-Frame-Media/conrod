@@ -74,6 +74,9 @@ struct Item {
     colour: Option<String>,
     /// Visible action effects, as the model reported them.
     action: Vec<String>,
+    /// How the number stands against the entry list: `confirmed`,
+    /// `not_listed`, or `None` (no list, or no number).
+    entry: Option<String>,
     failures: Vec<String>,
     ms: f64,
     at: f64,
@@ -112,6 +115,7 @@ impl Item {
             team: None,
             colour: None,
             action: Vec::new(),
+            entry: None,
             failures: Vec::new(),
             ms: 0.0,
             at: epoch(),
@@ -155,6 +159,7 @@ impl Item {
         map.insert("team".into(), json!(self.team));
         map.insert("colour".into(), json!(self.colour));
         map.insert("action".into(), json!(self.action));
+        map.insert("entry".into(), json!(self.entry));
         map.insert("failures".into(), json!(self.failures));
         map.insert("ms".into(), json!(self.ms));
         map.insert("at".into(), json!(self.at));
@@ -326,6 +331,20 @@ impl IdentifyLive {
         item.crop_path = crop_path.map(|path| path.to_string_lossy().into_owned());
         item.at = epoch();
         push_recent(&mut state, item);
+    }
+
+    /// How a finished car's number stands against the entry list, so the
+    /// screen says "entry list" or "not in the entry list" instead of the
+    /// model's own percentage.
+    pub fn set_entry(&self, detection_id: i64, entry: Option<&str>) {
+        let mut state = lock(&self.inner);
+        if let Some(item) = state
+            .recent
+            .iter_mut()
+            .find(|item| item.detection_id == detection_id)
+        {
+            item.entry = entry.map(str::to_owned);
+        }
     }
 
     /// One subject finished its OCR pass: publish its read plate/number right
@@ -929,6 +948,7 @@ mod tests {
                 "colour",
                 "crop_path",
                 "detection_id",
+                "entry",
                 "failures",
                 "image_id",
                 "make",
@@ -965,6 +985,7 @@ mod tests {
                 "colour",
                 "crop_path",
                 "detection_id",
+                "entry",
                 "failures",
                 "image_id",
                 "make",

@@ -1,0 +1,12 @@
+{
+  "event": "Test round shaped like eval/entry_list_bathurst_2026.json (made-up teams and drivers)",
+  "entries": [
+    {"number": "1", "team": "Alpha Racing", "drivers": ["Ann Archer", "Ben Brook"], "car": {"make": "Toyota", "model": "GR Supra"}, "primary_sponsor": "Oilco", "livery_sponsors": ["Phoneco"]},
+    {"number": "2", "team": "Alpha Racing", "drivers": ["Cal Carter", "Dee Dunn"], "car": {"make": "Toyota", "model": "GR Supra"}, "primary_sponsor": "Oilco", "livery_sponsors": ["Truckco"]},
+    {"number": "4", "team": "Bravo Motorsport", "drivers": ["Eve Ellis", "Fin Ford"], "car": {"make": "Chevrolet", "model": "Camaro ZL1"}, "primary_sponsor": "Rentco", "livery_sponsors": []},
+    {"number": "007", "team": "Charlie Team", "drivers": ["Gus Grant"], "car": {"make": "Ford", "model": "Mustang S650"}, "primary_sponsor": "Spyco", "livery_sponsors": []},
+    {"number": "88", "team": "Delta Engineering", "drivers": ["Hal Hart", "Ivy Irwin"], "car": {"make": "Ford", "model": "Mustang S650"}, "primary_sponsor": "Drinkco", "livery_sponsors": ["Toolco"]},
+    {"number": "C151", "team": "Echo Classics", "drivers": ["Jo Judd"], "car": {"make": "Chevrolet", "model": "Chevelle"}, "primary_sponsor": "", "livery_sponsors": []},
+    {"number": "103F", "team": "Foxtrot Club", "drivers": ["Kai Knox"], "car": {"make": "Ford", "model": "Falcon"}, "primary_sponsor": "", "livery_sponsors": []}
+  ]
+}

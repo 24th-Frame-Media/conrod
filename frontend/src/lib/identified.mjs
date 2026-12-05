@@ -1,4 +1,5 @@
 /* The identifications list: what a detection was read as, in plain words. Pure, so node --test can import it. */
+import { entryState, vehicleName } from './entryCheck.mjs';
 
 /** Parse the `attributes` column (a JSON string) without throwing; missing or bad JSON is an empty object. */
 export function attributesOf(raw) {
@@ -21,12 +22,15 @@ export function readOf(row) {
   const plate = clean(row?.plate) ?? clean(attrs.plate);
   const make = clean(attrs.make) ?? clean(attrs.group_make);
   const model = clean(attrs.model) ?? clean(attrs.group_model);
-  const vehicle = [make, model].filter(Boolean).join(' ') || null;
-  const confidence = Math.max(
+  const vehicle = vehicleName(make, model) || null;
+  const entry = entryState(attrs);
+  const read = Math.max(
     Number(row?.number_conf) || 0,
     Number(row?.plate_conf) || 0,
     Number(attrs.vlm_conf) || 0,
   );
+  // A number the entry list does not have is never shown as a near-certain read.
+  const confidence = entry === 'not_listed' ? Math.min(read, 0.5) : read;
   return {
     number,
     plate,
@@ -35,6 +39,7 @@ export function readOf(row) {
     driver: clean(attrs.driver),
     colour: clean(attrs.colour),
     confidence,
+    entry,
     reviewed: Number(row?.reviewed) === 1,
     rejected: Number(row?.rejected) === 1,
     person: clean(attrs.person_name) ?? clean(attrs.name),

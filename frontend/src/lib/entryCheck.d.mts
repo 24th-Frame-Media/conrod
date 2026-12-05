@@ -1,0 +1,15 @@
+export type EntryState = 'confirmed' | 'not_listed';
+export type EntryAttrs = { make?: string | null; model?: string | null; race_number?: string | null; entry?: string | null; entry_conflict?: string[]; [key: string]: unknown };
+export type NumberCars = { listed: string | null; others: string[]; unsure: boolean };
+export function modelWithoutMake(make: string | null | undefined, model: string | null | undefined): string | null;
+export function vehicleName(make: string | null | undefined, model: string | null | undefined): string;
+export function entryState(attrs: EntryAttrs | null | undefined): EntryState | null;
+export function entryConflicts(attrs: EntryAttrs | null | undefined): string[];
+export function readVehicle(attrs: EntryAttrs | null | undefined): string;
+export function readAlternative(attrs: EntryAttrs | null | undefined, field: string): string | null;
+export function entryNote(attrs: EntryAttrs | null | undefined): { kind: 'confirmed' | 'conflict' | 'not_listed'; label: string; title: string } | null;
+export function entryConfidence(attrs: EntryAttrs | null | undefined): string | null;
+export function numberCars(rows: readonly (EntryAttrs | null | undefined)[]): Map<string, NumberCars>;
+export function carCount(info: NumberCars | null | undefined): number;
+export function numberWho(info: NumberCars | null | undefined): string;
+export function sharedNumberNote(number: string, info: NumberCars | null | undefined): string | null;

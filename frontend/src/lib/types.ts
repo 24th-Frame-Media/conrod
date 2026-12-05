@@ -414,7 +414,9 @@ export type StartupStatus = StartupStep & { done: number; total: number; ready: 
 
 export const ATTRIBUTE_KEYS = ['plate', 'race_number', 'make', 'model', 'colour', 'team', 'driver', 'country', 'plate_state', 'body_type'] as const;
 export type AttributeKey = (typeof ATTRIBUTE_KEYS)[number];
-export type Attributes = Partial<Record<AttributeKey, string>> & { colour_hex?: string; sponsors?: string[]; person_name?: string; plate_bbox?: [number, number, number, number]; model_suggested?: boolean; model_evidence?: string; number_source?: string; number_conf?: number; vlm_conf?: number; action?: string[] };
+export type Attributes = Partial<Record<AttributeKey, string>> & { colour_hex?: string; sponsors?: string[]; person_name?: string; plate_bbox?: [number, number, number, number]; model_suggested?: boolean; model_evidence?: string; number_source?: string; number_conf?: number; vlm_conf?: number; action?: string[];
+  /** How the number stands against the album's entry list (`conrod_core::reconcile`). */
+  entry?: 'confirmed' | 'not_listed'; entry_conflict?: string[]; read_make?: string | null; read_model?: string | null; read_team?: string | null; read_driver?: string | null; hand?: string[] };
 export type KnownVehicle = { plate: string; old_plate?: string; make?: string; model?: string; colour?: string; team?: string; race_number?: string; driver?: string; country?: string };
 export type Page = 'Library' | 'Scan' | 'Identify' | 'Review' | 'Known vehicles' | 'Settings';
 export type View = 'all' | 'keepers' | 'undecided' | 'rejected' | 'top3' | 'review' | 'needsLook';
@@ -697,6 +699,8 @@ export type IdentifyItem = {
   worker?: number;
   /** Visible action effects: airborne, dust, tyre_smoke, spray, flames, sparks, contact, wheel_lift; a motorcycle also knee_down, elbow_down, foot_down. */
   action?: string[];
+  /** How the number stands against the entry list: confirmed, not_listed, or null (no list or no number). */
+  entry?: 'confirmed' | 'not_listed' | null;
   failures?: string[];
   /** How long this car took, in milliseconds. */
   ms?: number | null;

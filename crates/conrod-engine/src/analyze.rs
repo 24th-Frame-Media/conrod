@@ -59,6 +59,40 @@ pub struct Analysed {
     pub vlm_attempts: u32,
     /// The exact question the vision model was asked; null when it was not asked.
     pub vlm_prompt: Option<String>,
+    /// Make, model, team and driver as read, before the entry list filled
+    /// them: [`stored_attributes`] keeps them as the alternative reading.
+    pub read: serde_json::Map<String, serde_json::Value>,
+    /// The entry list this crop was checked against, if there is one.
+    pub entries: Option<Arc<EntryList>>,
+}
+
+/// The attributes to store for a finished reading: the analysis, reconciled
+/// with the entry list (see `conrod_core::reconcile`) so the model's own make,
+/// model, team and driver stay beside the entry's as `read_*`.
+pub fn stored_attributes(
+    read: &serde_json::Map<String, serde_json::Value>,
+    analysis: &VehicleAnalysis,
+    list: Option<&EntryList>,
+) -> serde_json::Map<String, serde_json::Value> {
+    let mut attrs = match serde_json::to_value(analysis) {
+        Ok(serde_json::Value::Object(map)) => map,
+        _ => serde_json::Map::new(),
+    };
+    let Some(list) = list.filter(|l| !l.is_empty()) else {
+        return attrs;
+    };
+    // Start from the read, so the reconcile pass saves it before replacing it.
+    for (key, value) in read {
+        attrs.insert(key.clone(), value.clone());
+    }
+    conrod_core::reconcile::reconcile(list, &mut attrs, analysis.race_number.as_deref());
+    attrs
+}
+
+/// The entry list the settings point at (an album's own, else the one the
+/// photographer imported), loaded once per file change.
+pub fn entries_for(s: &Settings) -> Option<Arc<EntryList>> {
+    entry_list(&s.entry_list).0
 }
 
 pub fn analyze(
@@ -491,6 +525,27 @@ pub fn read_vision(
         }
     }
 
+    let read = [
+        "make",
+        "model",
+        "team",
+        "driver",
+        "model_evidence",
+        "model_suggested",
+    ]
+    .into_iter()
+    .map(|key| {
+        let value = match key {
+            "make" => serde_json::json!(a.make),
+            "model" => serde_json::json!(a.model),
+            "team" => serde_json::json!(a.team),
+            "driver" => serde_json::json!(a.driver),
+            "model_evidence" => serde_json::json!(a.model_evidence),
+            _ => serde_json::json!(a.model_suggested),
+        };
+        (key.to_string(), value)
+    })
+    .collect();
     let entry_team = entries
         .as_deref()
         .is_some_and(|list| apply_entry(&mut a, list));
@@ -548,6 +603,8 @@ pub fn read_vision(
         vlm_reply,
         vlm_attempts,
         vlm_prompt,
+        read,
+        entries,
     })
 }
 

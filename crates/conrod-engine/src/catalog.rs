@@ -197,6 +197,16 @@ pub fn seed(d: &Desktop, job: Option<i64>) -> Result<Value> {
     )
 }
 pub fn entries(d: &Desktop, text: &str) -> Result<Value> {
+    // A JSON entry list (bare, or under "entries") is stored as the CSV both
+    // readers take: the keyword map and the identify reconcile.
+    let trimmed = text.trim_start_matches('\u{feff}').trim_start();
+    let converted;
+    let text = if trimmed.starts_with('{') || trimmed.starts_with('[') {
+        converted = conrod_core::entrylist::parse_json(trimmed)?.to_csv();
+        converted.as_str()
+    } else {
+        text
+    };
     let map = NumberMap::parse(text)?;
     if map.is_empty() {
         return Err("The entry list contains no race numbers".into());
@@ -230,6 +240,20 @@ fn entry_map_path(root: &std::path::Path, path: &str) -> Result<std::path::PathB
         return Err("the entry list must be inside this library's entries folder".into());
     }
     Ok(file)
+}
+
+/// The imported entry list's file, when there is one and it is where the
+/// import put it; anything else is no list.
+pub fn imported_list(
+    root: &std::path::Path,
+    settings: &conrod_core::settings::Settings,
+) -> Option<std::path::PathBuf> {
+    let path = settings
+        .extra
+        .get("map_path")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())?;
+    entry_map_path(root, path).ok()
 }
 
 pub fn mapping(
@@ -267,6 +291,74 @@ mod tests {
             .unwrap();
         assert!(map.keywords_for("7", "").contains(&"Alex".into()));
         assert!(entries(lib.d(), "driver\nAlex\n").is_err());
+    }
+
+    #[test]
+    fn an_imported_json_list_checks_the_album_against_it() {
+        let lib = Lib::new("entry-truth");
+        let fixture = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../fixtures/entry_list_small.json"),
+        )
+        .unwrap();
+        let out = entries(lib.d(), &fixture).unwrap();
+        assert_eq!(out["count"], 7);
+        // Identify reads the imported list through the album's settings.
+        let settings = crate::operations::settings(lib.d(), lib.job).unwrap();
+        assert!(
+            settings.entry_list.ends_with(".csv"),
+            "{}",
+            settings.entry_list
+        );
+
+        let image = lib.frame("a.jpg", Some(1));
+        let wrong = lib.detection(image, "vehicle", 0.9);
+        let unknown = lib.detection(image, "vehicle", 0.8);
+        lib.sql(
+            "UPDATE detections SET number='88',attributes=? WHERE id=?",
+            rusqlite::params![
+                r#"{"race_number":"88","make":"Holden","model":"Commodore","vlm_conf":0.98}"#,
+                wrong
+            ],
+        );
+        lib.sql(
+            "UPDATE detections SET number='021',attributes=? WHERE id=?",
+            rusqlite::params![
+                r#"{"race_number":"021","make":"Ford","model":"Falcon","vlm_conf":0.98}"#,
+                unknown
+            ],
+        );
+        let review = lib.run("review", json!({"jobId": lib.job})).unwrap();
+        let attrs = |id: i64| -> Value {
+            let d = review["detections"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|d| d["id"].as_i64() == Some(id))
+                .unwrap();
+            serde_json::from_str(d["attributes"].as_str().unwrap()).unwrap()
+        };
+        let a = attrs(wrong);
+        assert_eq!(a["make"], "Ford");
+        assert_eq!(a["model"], "Mustang S650");
+        assert_eq!(a["read_make"], "Holden");
+        assert_eq!(a["entry"], "confirmed");
+        assert_eq!(a["vlm_conf"], 0.5);
+        let b = attrs(unknown);
+        assert_eq!(b["entry"], "not_listed");
+        assert_eq!(b["make"], "Ford");
+        assert_eq!(b["vlm_conf"], 0.5);
+
+        // A make typed by hand stays, even against the list.
+        let out = lib
+            .run(
+                "edit_detection",
+                json!({"detectionId": wrong, "make": "Holden"}),
+            )
+            .unwrap();
+        assert_eq!(out["attributes"]["make"], "Holden");
+        assert_eq!(out["attributes"]["model"], "Mustang S650");
+        assert_eq!(out["attributes"]["hand"], json!(["make"]));
     }
 
     #[test]

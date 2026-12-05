@@ -7,6 +7,7 @@ import { SUBJECT_WORDS } from '../lib/subjects.mjs';
 import type { IdentifyItem } from '../lib/types';
 import { t } from '../lib/i18n.mjs';
 import { engineText } from '../lib/engineText.mjs';
+import { entryConfidence, vehicleName } from '../lib/entryCheck.mjs';
 
 /** The album's resolved subject words (subjects.mjs), or the neutral default. */
 type Subject = import('../lib/subjects.mjs').SubjectWords;
@@ -76,7 +77,7 @@ export function IdentifyLane({ worker, item, live, name = 'Worker', ocrOnly = fa
 }) {
   const w = subject ?? SUBJECT_WORDS.subjects;
   const image = item ? asset(displayPath(item)) : '';
-  const makeModel = [item?.make, item?.model].filter(Boolean).join(' ');
+  const makeModel = vehicleName(item?.make, item?.model);
   const visionPending = Boolean(item && live && !ocrOnly && !visionOff);
   const title = makeModel
     || (item
@@ -86,8 +87,10 @@ export function IdentifyLane({ worker, item, live, name = 'Worker', ocrOnly = fa
       : t('Waiting for a {subject}', { subject: t(w.one) }));
   const source = sourceLabel(item?.number_source);
   // Confidence is about the number: a subject with no number read is not a 0% reading.
-  const conf = item?.number ? confidencePercent(item.number_conf) : null;
-  const tone = confidenceTone(item?.number_conf);
+  // The entry list outranks the model's own percentage: "entry list" or "not sure".
+  const entryWords = item?.number ? entryConfidence(item) : null;
+  const conf = item?.number && !entryWords ? confidencePercent(item.number_conf) : null;
+  const tone = item?.entry === 'not_listed' ? 'warn' : confidenceTone(item?.number_conf);
   const label = `${name} ${String(worker + 1).padStart(2, '0')}`;
   const offAction = visionOff ? visionLaneWords(visionOff).action : null;
 
@@ -146,7 +149,9 @@ export function IdentifyLane({ worker, item, live, name = 'Worker', ocrOnly = fa
         <span className="id-lane-name mono">{label}</span>
         <span className={`id-lane-stage ${item?.stage ?? 'idle'}`}>{item ? item.stage : t('idle')}</span>
         {source && <span className="id-src-chip mono">{source}</span>}
-        {layout === 'tile' && (conf != null
+        {layout === 'tile' && (entryWords
+          ? <span className={`id-lane-conf id-lane-head-right ${tone}`}>{entryWords}</span>
+          : conf != null
           ? <span className={`id-lane-conf id-lane-head-right mono ${tone}`}>{conf}%</span>
           : <span className="id-lane-conf id-lane-head-right muted">{t("None")}</span>)}
         {live && <i className={`id-lane-dot${layout === 'tile' ? ' compact' : ''}`} aria-hidden="true" />}
@@ -174,7 +179,9 @@ export function IdentifyLane({ worker, item, live, name = 'Worker', ocrOnly = fa
               <b>{title}</b>
               <span className="muted">{[item?.colour, item?.plate].filter(Boolean).join(' · ') || source || t('None')}</span>
             </div>
-            {conf != null
+            {entryWords
+              ? <span className={`id-lane-conf ${tone}`}>{entryWords}</span>
+              : conf != null
               ? <span className={`id-lane-conf mono ${tone}`}>{conf}%</span>
               : <span className="id-lane-conf muted">{t("None")}</span>}
           </div>
@@ -192,10 +199,11 @@ export function IdentifyDetail({ detail, prompt, live, visionOff, onVisionAction
 }) {
   const w = subject ?? SUBJECT_WORDS.subjects;
   const number = hash(detail?.number);
-  const title = [detail?.make, detail?.model].filter(Boolean).join(' ') || (detail ? (visionOff ? t(visionLaneWords(visionOff).title) : t(w.fields.notRead)) : t('No {subject} read yet', { subject: t(w.one) }));
+  const title = vehicleName(detail?.make, detail?.model) || (detail ? (visionOff ? t(visionLaneWords(visionOff).title) : t(w.fields.notRead)) : t('No {subject} read yet', { subject: t(w.one) }));
   const source = sourceLabel(detail?.number_source);
-  const conf = detail?.number ? confidencePercent(detail.number_conf) : null;
-  const tone = confidenceTone(detail?.number_conf);
+  const entryWords = detail?.number ? entryConfidence(detail) : null;
+  const conf = detail?.number && !entryWords ? confidencePercent(detail.number_conf) : null;
+  const tone = detail?.entry === 'not_listed' ? 'warn' : confidenceTone(detail?.number_conf);
   const image = detail ? asset(displayPath(detail)) : '';
   return (
     <div className="id-main">
@@ -229,7 +237,7 @@ export function IdentifyDetail({ detail, prompt, live, visionOff, onVisionAction
                 <span className="id-conf-bar"><i className={tone} style={{ width: `${conf}%` }} /></span>
                 <span className={`id-conf-pct mono ${tone}`}>{conf}%</span>
               </>
-            ) : <span className="muted">{t("None")}</span>}
+            ) : entryWords ? <span className={`id-conf-pct ${tone}`}>{entryWords}</span> : <span className="muted">{t("None")}</span>}
           </div>
         </div>
       </section>
