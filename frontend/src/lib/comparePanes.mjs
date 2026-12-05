@@ -31,9 +31,28 @@ export function paneIds({ stackIds = [], leftId, rightId = null, count = DEFAULT
 /** The focused pane, kept inside the panes that exist. */
 export const clampFocus = (focus, panes) => Math.min(Math.max(0, focus), Math.max(0, panes - 1));
 
-/** The words for the pane foot's state. */
-export function paneState(frame, excluded) {
+/**
+ * The four states a frame can show, in the grid's own words: a frame picked by hand is a Keeper, the engine's
+ * unaccepted best of a burst is a Suggested keeper, a rejection is Rejected, and the rest are Undecided.
+ * Returns the state key (also the CSS class), or '' for no frame.
+ */
+export function keeperState(frame, { excluded = false, suggested = false } = {}) {
   if (!frame) return '';
-  if (frame.picked) return tx('Keeper');
-  return excluded ? tx('Rejected') : tx('Undecided');
+  if (frame.picked) return 'keeper';
+  if (excluded) return 'rejected';
+  if (suggested) return 'suggested';
+  return 'undecided';
+}
+
+const STATE_WORDS = {
+  keeper: () => tx('Keeper'),
+  suggested: () => tx('Suggested keeper'),
+  rejected: () => tx('Rejected'),
+  undecided: () => tx('Undecided'),
+};
+
+/** The words for the pane foot's state. `suggested` says the frame is in its burst's keeper set but not picked. */
+export function paneState(frame, excluded, suggested = false) {
+  const state = keeperState(frame, { excluded, suggested });
+  return state ? STATE_WORDS[state]() : '';
 }

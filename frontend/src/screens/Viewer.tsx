@@ -3,7 +3,7 @@ import { asset } from '../lib/api';
 import { zoomKeyIgnored } from '../lib/hotkeyScope.mjs';
 import { filename } from '../lib/review';
 import type { ReviewModel } from '../state/useReview';
-import { usePreview, type Runner } from '../state/hooks';
+import { usePreview, usePrefetchPreviews, type Runner } from '../state/hooks';
 import { ZoomImage, type ZoomImageHandle } from '../components/ZoomImage';
 import type { DetectionState } from '../components/Inspector';
 import { Icon } from '../components/basics';
@@ -25,6 +25,8 @@ type Props = {
 export function Viewer({ rv, run, showBoxes, onToggleBoxes, onStep, position, detection }: Props) {
   const { frame, facts } = rv;
   const preview = usePreview(frame?.id ?? null, run);
+  // Warm the frames the arrows will reach next, so a step lands on a ready preview instead of a blank stage.
+  usePrefetchPreviews(rv.frames, frame?.id ?? null);
   const zoomImgRef = useRef<ZoomImageHandle>(null);
   const { idle, wake } = useIdle(2000);
 
@@ -77,7 +79,7 @@ export function Viewer({ rv, run, showBoxes, onToggleBoxes, onStep, position, de
           ref={zoomImgRef}
           frame={frame}
           dets={dets}
-          src={asset(preview) ?? asset(frame.thumb_path)}
+          src={asset(preview)}
           alt={filename(frame.path)}
           showBoxes={showBoxes}
           onToggleBoxes={onToggleBoxes}

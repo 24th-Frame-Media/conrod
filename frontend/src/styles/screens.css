@@ -508,6 +508,7 @@
 .compare-linked { padding: 0 var(--space-2); font-size: var(--fs-xs); color: var(--overlay-text-dim); }
 .pane-state { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-xs); color: var(--overlay-text-dim); }
 .pane-state.keeper { color: var(--overlay-keeper); }
+.pane-state.suggested { color: var(--overlay-keeper); opacity: .85; }
 .pane-state.rejected { color: var(--overlay-bad); }
 .compare-pane .frame-stage-big { flex: 1 1 auto; min-height: 0; }
 .compare-pane.rejected .frame-stage-big img { filter: grayscale(.45) brightness(.9); }

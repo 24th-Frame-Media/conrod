@@ -3,10 +3,10 @@ import { StarControl } from '../components/Stars';
 import { Icon } from '../components/basics';
 import { asset } from '../lib/api';
 import { zoomKeyIgnored } from '../lib/hotkeyScope.mjs';
-import { PANE_COUNTS, paneState } from '../lib/comparePanes.mjs';
+import { PANE_COUNTS, keeperState, paneState } from '../lib/comparePanes.mjs';
 import { filename, frameStars, frameExcluded } from '../lib/review';
 import type { ReviewModel } from '../state/useReview';
-import { usePreview, type Runner } from '../state/hooks';
+import { usePreview, usePrefetchPreviews, type Runner } from '../state/hooks';
 import { ZoomImage, type ZoomImageHandle } from '../components/ZoomImage';
 import type { Frame } from '../lib/types';
 import { t } from '../lib/i18n.mjs';
@@ -32,18 +32,21 @@ function Pane({ frame, run, rv, showBoxes, onToggleBoxes, active, onActivate, zo
   const preview = usePreview(frame?.id ?? null, run);
   const dets = frame ? rv.facts.get(frame.id)?.dets ?? [] : [];
   const stars = frame ? frameStars(frame) : 0;
-  const state = paneState(frame, frame ? frameExcluded(frame, dets) : false);
+  const excluded = frame ? frameExcluded(frame, dets) : false;
+  const suggested = frame ? rv.keepers.has(frame.id) : false;
+  const state = keeperState(frame, { excluded, suggested });
+  const words = paneState(frame, excluded, suggested);
   return (
-    <div className={`compare-pane${active ? ' active' : ''}${frame?.picked ? ' keeper' : ''}${frame && state === 'Rejected' ? ' rejected' : ''}`} onClick={onActivate}>
+    <div className={`compare-pane${active ? ' active' : ''}${frame?.picked ? ' keeper' : ''}${state === 'rejected' ? ' rejected' : ''}`} onClick={onActivate}>
       {frame ? (
         <>
           <div className="frame-stage-big">
-            <ZoomImage ref={zoomRef} frame={frame} dets={dets} src={asset(preview) ?? asset(frame.thumb_path)} alt={filename(frame.path)} showBoxes={showBoxes} onToggleBoxes={onToggleBoxes}
+            <ZoomImage ref={zoomRef} frame={frame} dets={dets} src={asset(preview)} alt={filename(frame.path)} showBoxes={showBoxes} onToggleBoxes={onToggleBoxes}
               compact linked={linked} onViewChange={onView} />
           </div>
           <div className="compare-pane-foot">
             <span className="mono muted selectable" title={frame.path}>{filename(frame.path)}</span>
-            <span className={`pane-state ${state.toLowerCase()}`}>{frame.picked ? <Icon name="check" size={12} /> : null}{t(state)}</span>
+            <span className={`pane-state ${state}`}>{frame.picked ? <Icon name="check" size={12} /> : null}{words}</span>
             <span className="spacer" />
             <StarControl value={stars} onChange={(n) => void rv.mark({ stars: n }, frame.id)} />
           </div>
@@ -63,6 +66,9 @@ export function Compare({ rv, run, showBoxes, onToggleBoxes, panes, focus, onFoc
   const onView = (view: View) => setLinked((prev) => (prev.scale === view.scale && prev.x === view.x && prev.y === view.y ? prev : view));
   const focused = () => zooms.current[focus] ?? zooms.current.find(Boolean) ?? null;
   const labelsOn = useRef(true);
+
+  // The focused frame and the other panes are on screen; the frames after them are one arrow away.
+  usePrefetchPreviews(rv.frames, panes[focus]?.id ?? null, panes.map((pane) => pane?.id ?? null));
 
   // One zoom for all: an action on the focused pane reaches the others through the link. Labels and the box focus replay on every pane.
   const every = (fn: (z: ZoomImageHandle) => void) => zooms.current.forEach((z) => z && fn(z));

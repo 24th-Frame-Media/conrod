@@ -275,7 +275,7 @@ export const ZoomPanImage = forwardRef<ZoomPanRef, ZoomProps>(function ZoomPanIm
   const isFit = view.scale <= 1.02;
   const is1to1 = !isFit && Math.abs(view.scale - scale1to1) / scale1to1 < 0.05;
   const is2to1 = !isFit && Math.abs(view.scale - scale1to1 * 2) / (scale1to1 * 2) < 0.05;
-  const displayPercent = isFit ? t('Fit') : `${Math.round((view.scale / scale1to1) * 100)}%`;
+  const displayPercent = `${Math.round((view.scale / scale1to1) * 100)}%`;
 
   return (
     <div
@@ -315,7 +315,7 @@ export const ZoomPanImage = forwardRef<ZoomPanRef, ZoomProps>(function ZoomPanIm
         {children}
       </div>
 
-      {!hideTools && <div className="zoom-tools" role="group" aria-label={t("Image zoom controls")}>
+      {!hideTools && src && <div className="zoom-tools" role="group" aria-label={t("Image zoom controls")}>
         <div className="zoom-presets">
           <button
             type="button"
