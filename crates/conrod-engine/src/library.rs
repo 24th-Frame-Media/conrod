@@ -221,8 +221,11 @@ pub fn summary(d: &Desktop, job: i64) -> Result<Value> {
 /// A picture to stand for the album on its card: for a motorsport shoot, the
 /// biggest sharp vehicle crop that is still on disk; otherwise (portraits,
 /// events, mixed) a close-up crop is as likely to be a face, so we go
-/// straight to the thumbnail of the best-rated full frame.
-pub fn cover(d: &Desktop, job: i64) -> Result<Value> {
+/// straight to the thumbnail of the best-rated full frame. With `full`, a
+/// thumbnail's image swaps to the cached loupe view (`cache/native/view-{id}.jpg`)
+/// when one exists, because a card can be wider than the 420 px thumbnail; the
+/// thumbnail remains the fallback when the view has not been made yet.
+pub fn cover(d: &Desktop, job: i64, full: bool) -> Result<Value> {
     require_job(d, job)?;
     let settings = crate::operations::settings(d, job)?;
     let vehicle_cover = settings.lanes().vehicles;
@@ -244,10 +247,22 @@ pub fn cover(d: &Desktop, job: i64) -> Result<Value> {
             return Ok(json!({"path": path, "source": "crop"}));
         }
     }
-    if let Some(path) = candidates(
-        "SELECT thumb_path FROM images WHERE job_id=? AND thumb_path IS NOT NULL AND rejected=0 AND COALESCE(copy_of,0)=0 ORDER BY COALESCE(stars*0.2, rating, 0) DESC, id LIMIT 20",
-        "thumb_path",
-    )? {
+    let best = rows(
+        &db,
+        "SELECT id, thumb_path FROM images WHERE job_id=? AND thumb_path IS NOT NULL AND rejected=0 AND COALESCE(copy_of,0)=0 ORDER BY COALESCE(stars*0.2, rating, 0) DESC, id LIMIT 20",
+        [job],
+    )?;
+    for row in &best {
+        let Some(path) = row["thumb_path"].as_str().filter(|p| Path::new(*p).is_file()) else {
+            continue;
+        };
+        let view = full
+            .then_some(row["id"].as_i64())
+            .flatten()
+            .map(|id| d.root.join(format!("cache/native/view-{id}.jpg")));
+        if let Some(view) = view.filter(|p| p.is_file()) {
+            return Ok(json!({"path": view, "source": "view"}));
+        }
         return Ok(json!({"path": path, "source": "thumb"}));
     }
     Ok(Value::Null)
@@ -501,6 +516,29 @@ mod tests {
         );
         let out = lib.run("cover", json!({"jobId": lib.job})).unwrap();
         assert_eq!(out["source"], "thumb", "a face crop is not a cover");
+        assert_eq!(
+            out["path"].as_str().map(std::path::Path::new),
+            Some(thumb.as_path())
+        );
+
+        // A card wider than 420 px asks for `full`: the cached loupe view wins
+        // when it exists, and the thumbnail is still the fallback when it does not.
+        let view = lib.root.join(format!("cache/native/view-{f1}.jpg"));
+        std::fs::create_dir_all(view.parent().unwrap()).unwrap();
+        std::fs::write(&view, b"x").unwrap();
+        let out = lib
+            .run("cover", json!({"jobId": lib.job, "full": true}))
+            .unwrap();
+        assert_eq!(out["source"], "view");
+        assert_eq!(
+            out["path"].as_str().map(std::path::Path::new),
+            Some(view.as_path())
+        );
+        std::fs::remove_file(&view).unwrap();
+        let out = lib
+            .run("cover", json!({"jobId": lib.job, "full": true}))
+            .unwrap();
+        assert_eq!(out["source"], "thumb", "no view yet, so the thumbnail");
         assert_eq!(
             out["path"].as_str().map(std::path::Path::new),
             Some(thumb.as_path())

@@ -1174,7 +1174,7 @@ impl Desktop {
             Command::ShootStats(a) => self.shoot_stats(a.job_id),
             Command::GlobalStats {} => self.global_stats(),
             Command::Filling(a) => crate::library::filling(self, a.job_id),
-            Command::Cover(a) => crate::library::cover(self, a.job_id),
+            Command::Cover(a) => crate::library::cover(self, a.job_id, a.full),
             Command::CacheInfo {} => crate::housekeeping::cache_info(self),
             Command::CacheClear(a) => crate::housekeeping::cache_clear(self, &a),
             Command::ResetIdentifications(a) => {

@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { getCurrentWindow, type Window } from '@tauri-apps/api/window';
 import { inTauri, mocked } from '../lib/api';
-import { pct, plural } from '../lib/format';
+import { pct } from '../lib/format';
 import { applyTheme, storedTheme } from '../lib/theme.mjs';
-import type { DevInfo, Job, ReloadState, Status } from '../lib/types';
+import type { DevInfo, ReloadState, Status } from '../lib/types';
 import { DevCluster } from './DevStatus';
 import { Icon, Mark } from './basics';
 import { t } from '../lib/i18n.mjs';
@@ -37,12 +37,11 @@ function WindowControls() {
 
 export type Crumb = { label: string; onClick?: () => void; mono?: boolean };
 
-type Props = { crumbs: Crumb[]; jobs: Job[]; status: Status; dev: DevInfo | null; reloadState: ReloadState };
+type Props = { crumbs: Crumb[]; status: Status; dev: DevInfo | null; reloadState: ReloadState };
 
-/** The 40px title bar: brand, where you are (Library › Album › Photo), library counts, theme and the window controls. Drag it to move the window. */
-export function TitleBar({ crumbs, jobs, status, dev, reloadState }: Props) {
+/** The 40px title bar: brand, where you are (Library › Album › Photo), theme and the window controls. Drag it to move the window. */
+export function TitleBar({ crumbs, status, dev, reloadState }: Props) {
   const active = status.tasks.find((t) => t.state === 'running' || t.state === 'paused');
-  const photos = jobs.reduce((n, j) => n + j.total, 0);
   const [theme, setTheme] = useState(storedTheme);
   return (
     <header className="topbar" data-dev={dev ? '' : undefined} data-tauri-drag-region>
@@ -65,9 +64,6 @@ export function TitleBar({ crumbs, jobs, status, dev, reloadState }: Props) {
         })}
       </nav>
       <div className="spacer" data-tauri-drag-region />
-      <div className="stats" data-tauri-drag-region>
-        <span><b>{plural(jobs.length, 'album')}</b></span><span><b>{photos.toLocaleString()}</b> {t('photos')}</span>
-      </div>
       <button
         type="button"
         className="theme-toggle"

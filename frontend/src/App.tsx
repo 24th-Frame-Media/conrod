@@ -423,7 +423,7 @@ export function App() {
     <SlotsContext.Provider value={slots}>
     <ShellLayoutContext.Provider value={layout}>
     <div className="app" style={layout.vars}>
-      <TitleBar crumbs={crumbs} jobs={eng.jobs} status={status} dev={devInfo} reloadState={reloadState} />
+      <TitleBar crumbs={crumbs} status={status} dev={devInfo} reloadState={reloadState} />
       <div className={`shell${layout.sideHidden ? ' side-off' : ''}${page === 'Review' ? ' has-insp' : ''}${layout.overlay ? ' insp-overlay' : ''}${layout.inspHidden ? ' insp-off' : ''}`} data-mode={layout.mode}>
       <Sidebar page={view} jobs={eng.jobs} jobId={jobId} activeJob={status.activeJob} queue={status.queue ?? []} onLibrary={() => setPage('Library')} onOpenJob={openJob} topRef={setSideTopEl} slotRef={setSideEl}
         activity={<ActivityBlock status={status} jobs={eng.jobs} models={eng.models} health={health} actions={actions} defaultOpen={dev?.popover ?? false}
@@ -439,6 +439,7 @@ export function App() {
           <Library jobs={eng.jobs} scanning={scanning} live={scanLive} activeJob={status.activeJob} queue={status.queue ?? []}
             cell={libCell} onCell={setLibCell} onSetup={wizard.openManually} onOpen={(j) => openJob(j.id)} onNewScan={() => setShowImport(true)}
             onResume={(j) => void startScan({ jobId: j.id })} onUnqueue={actions.unqueue}
+            onJobsChanged={eng.refreshJobs}
             onDelete={(j) => void run(async () => {
               await engine.deleteJob(j.id);
               await eng.refreshJobs();

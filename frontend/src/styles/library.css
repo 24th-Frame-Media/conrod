@@ -17,15 +17,15 @@
 .lib-group-head { margin: 0 0 var(--space-3); font-size: var(--fs-md); font-weight: 500; color: var(--text); letter-spacing: .01em; }
 .lib-group-head .lib-group-count { color: var(--text-mute); font-weight: 500; font-variant-numeric: tabular-nums; }
 
-/* The cover wall: 3:2 native RAW ratio, capped at 300px tall.
-   auto-fit with a 1fr ceiling uses the whole window: two albums share the row
-   instead of leaving the right half empty, and a third lands beside them as the
-   window grows. The card never drops below the thumbnail slider's cell width;
-   a group with a single album stops at one cell instead of filling the window
-   (a full row of albums still uses every pixel). */
-.lib-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--cell, 340px)), 1fr)); gap: var(--space-4); }
+/* The cover wall: 3:2 native RAW ratio, never under a readable width.
+   auto-fill lays as many equal columns as fit (3 at 1366, 4 at 1920, 6 at
+   2560 on a 248 px sidebar), so a wide window shows a wall instead of a
+   slideshow. The card never drops below 320 px, whatever the slider says;
+   a group with a single album is capped at one and a half cells and centred
+   in the row, so the lone-card scale is deliberate rather than accidental. */
+.lib-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, max(320px, var(--cell, 340px))), 1fr)); gap: var(--space-4); }
 .lib-card { cursor: pointer; position: relative; min-width: 0; border-radius: var(--radius); animation: stage-in .22s var(--ease) backwards; }
-.lib-card:only-child { max-width: var(--cell, 340px); }
+.lib-card:only-child { grid-column: 1 / -1; justify-self: center; width: 100%; max-width: calc(var(--cell, 340px) * 1.5); }
 .lib-card:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; }
 .lib-shot {
   position: relative; width: 100%;
@@ -64,8 +64,10 @@
   min-width: 168px; padding: var(--space-1); display: grid; gap: 2px;
   background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow);
 }
-.lib-menu-item { text-align: left; font-size: var(--fs-xs); padding: var(--space-2) var(--space-3); border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--bad); }
-.lib-menu-item:hover { background: var(--surface-3); }
+.lib-menu-item { display: flex; align-items: center; min-height: 32px; text-align: left; font-size: var(--fs-sm); padding: var(--space-1) var(--space-3); border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-dim); }
+.lib-menu-item:hover:not(:disabled) { background: var(--surface-3); color: var(--text); }
+.lib-menu-item.danger { color: var(--bad); }
+.lib-menu-item:disabled { opacity: .45; cursor: default; }
 
 .lib-badge { position: absolute; left: 10px; bottom: 10px; z-index: 2; background: rgba(0, 0, 0, .62); backdrop-filter: blur(4px); border-radius: var(--radius-sm); padding: var(--space-1) var(--space-2); font-size: var(--fs-xs); font-weight: 500; color: var(--overlay-text); }
 .lib-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; z-index: 2; background: rgba(0, 0, 0, .35); }
@@ -73,13 +75,10 @@
 
 .lib-name { margin: var(--space-3) 2px 2px; font-weight: 500; font-size: var(--fs-md); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lib-meta { margin: 0 2px; color: var(--text-mute); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: 18px; }
-.lib-primary { display: inline-block; margin: var(--space-1) 2px 0; padding: 0; font-size: var(--fs-sm); font-weight: 500; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-dim); }
+.lib-primary { display: inline-flex; align-items: center; min-height: 28px; margin: var(--space-1) 2px 0; padding: 0 2px; font-size: var(--fs-sm); font-weight: 500; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-dim); }
 .lib-primary:hover { background: transparent; border: 0; color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
 .lib-primary::after { content: " \203A"; }
 .lib-hint { margin: var(--space-2) 2px 0; color: var(--text-mute); font-size: var(--fs-xs); }
 
 .lib-no-match { padding: 40px var(--space-4) 64px; }
 .lib-clear { margin-top: var(--space-1); }
-
-.lib-status-select { display: none; }
-@media (min-width: 1700px) { .lib-status-select { display: block; } }
