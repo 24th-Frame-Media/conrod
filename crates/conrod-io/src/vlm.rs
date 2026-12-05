@@ -5460,8 +5460,29 @@ mod tests {
         let base = format!("http://{addr}");
         let server = std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
+            // Take the whole request before answering: closing a socket with unread data
+            // makes Windows reset the connection under the client.
+            let mut request = Vec::new();
             let mut buf = [0u8; 4096];
-            let _ = stream.read(&mut buf);
+            loop {
+                let n = stream.read(&mut buf).unwrap_or(0);
+                if n == 0 {
+                    break;
+                }
+                request.extend_from_slice(&buf[..n]);
+                let Some(head_end) = request.windows(4).position(|w| w == b"\r\n\r\n") else {
+                    continue;
+                };
+                let head = String::from_utf8_lossy(&request[..head_end]).to_ascii_lowercase();
+                let length = head
+                    .lines()
+                    .find_map(|l| l.strip_prefix("content-length:"))
+                    .and_then(|v| v.trim().parse::<usize>().ok())
+                    .unwrap_or(0);
+                if request.len() >= head_end + 4 + length {
+                    break;
+                }
+            }
             let body = r#"{"choices":[{"message":{"content":"{\"make\":\"Porsche\",\"model\":\"911 GT3\",\"colour\":\"silver\",\"body_type\":\"coupe\",\"team\":null,\"sponsors\":[],\"race_number\":\"7\",\"visible_text\":[],\"action\":[],\"notes\":null}"}}]}"#;
             let reply = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
