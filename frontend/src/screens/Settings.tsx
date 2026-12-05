@@ -392,7 +392,7 @@ export function Settings({ settings, identifyVram = null, onSaved, run, toast, j
             <span className="muted small">{knownCount === null ? t("Known vehicles") : tn('{n} known vehicle', '{n} known vehicles', knownCount, { n: knownCount })}</span>
           </div>
           <div className="settings-catalog-body">
-            <Known run={run} toast={toast} />
+            <Known run={run} toast={toast} onCount={setKnownCount} />
           </div>
         </div>
         {saveBar}

@@ -114,8 +114,6 @@ const RUNTIME = new Set([
   "why",
   "word",
   "words",
-  "words(k)",
-  "words(key)",
   "work.text",
   "worker.stage",
   "workflowHint(workflow, { vehicles: carShoot })",

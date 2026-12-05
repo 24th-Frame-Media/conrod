@@ -2667,5 +2667,6 @@
   "Photos with a vehicle that has no number or plate read, or a shaky group match": "Fotos com um veículo sem número ou placa lidos, ou com correspondência de grupo incerta",
   "Photos you kept, plus the engine's suggested pick in each burst. Undecided does not count either.": "Fotos que você conservou, mais a sugestão do motor em cada rajada. As sem decisão também não contam.",
   "Photos you rejected, or the engine culled": "Fotos que você descartou, ou que o motor descartou",
-  "The three best-ranked frames of every burst": "Os três fotogramas mais bem classificados de cada rajada"
+  "The three best-ranked frames of every burst": "Os três fotogramas mais bem classificados de cada rajada",
+  "Race number": "Número de corrida"
 }

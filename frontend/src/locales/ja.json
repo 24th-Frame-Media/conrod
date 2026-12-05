@@ -2628,5 +2628,6 @@
   "Photos with a vehicle that has no number or plate read, or a shaky group match": "番号もナンバープレートも読めていない車両、またはグループ照合が不確かな写真",
   "Photos you kept, plus the engine's suggested pick in each burst. Undecided does not count either.": "キープした写真と、各連写でエンジンが提案した写真。未決定も含みません。",
   "Photos you rejected, or the engine culled": "除外した写真、またはエンジンが除外した写真",
-  "The three best-ranked frames of every burst": "各連写で上位 3 枚の写真"
+  "The three best-ranked frames of every burst": "各連写で上位 3 枚の写真",
+  "Race number": "カーナンバー"
 }

@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Confirm, Empty, FilePick, Icon } from '../components/basics';
 import { call, engine } from '../lib/api';
-import { words } from '../lib/format';
 import type { KnownVehicle, Toaster } from '../lib/types';
 import type { Runner } from '../state/hooks';
 import { t, tn } from '../lib/i18n.mjs';
 
 const FIELDS = ['make', 'model', 'colour', 'team', 'race_number', 'driver', 'country'] as const;
+/** Column names in the house Title case, not the lowercase field ids. */
+const FIELD_LABELS: Record<(typeof FIELDS)[number], string> = {
+  make: t('Make'), model: t('Model'), colour: t('Colour'), team: t('Team'),
+  race_number: t('Race number'), driver: t('Driver'), country: t('Country'),
+};
 const ALL_FIELDS = ['plate', ...FIELDS] as const;
 
 /** A text cell that saves when it loses focus; Enter commits, Escape puts the old value back. */
@@ -102,7 +106,7 @@ function MergeDialog({
 
             return (
               <div className="merge-field-row" key={key}>
-                <span className="merge-field-label">{words(key)}</span>
+                <span className="merge-field-label">{key === 'plate' ? t('Plate') : FIELD_LABELS[key]}</span>
                 <div className="merge-choices">
                   <button
                     type="button"
@@ -131,7 +135,7 @@ function MergeDialog({
                   type="text"
                   className="merge-input"
                   value={merged[key] ?? ''}
-                  placeholder={t('Merged {field}', { field: t(words(key)).toLowerCase() })}
+                  placeholder={t('Merged {field}', { field: key === 'plate' ? t('Plate') : FIELD_LABELS[key] })}
                   onChange={(e) => pickField(key, e.target.value)}
                 />
               </div>
@@ -152,7 +156,7 @@ function MergeDialog({
 }
 
 /** What each plate turned out to be, kept across every album. It only ever fills blanks. */
-export function Known({ run, toast }: { run: Runner; toast: Toaster }) {
+export function Known({ run, toast, onCount }: { run: Runner; toast: Toaster; onCount?: (n: number) => void }) {
   const [rows, setRows] = useState<KnownVehicle[]>([]);
   const [search, setSearch] = useState('');
   const [draft, setDraft] = useState<KnownVehicle>({ plate: '' });
@@ -163,7 +167,9 @@ export function Known({ run, toast }: { run: Runner; toast: Toaster }) {
   const [mergingFrom, setMergingFrom] = useState<KnownVehicle | null>(null);
   const [mergePair, setMergePair] = useState<{ a: KnownVehicle; b: KnownVehicle } | null>(null);
 
-  const load = useCallback(() => run(async () => setRows(await engine.known())), [run]);
+  /** Every change replaces the rows through here, so the page and its parent header agree on the count. */
+  const setAll = useCallback((next: KnownVehicle[]) => { setRows(next); onCount?.(next.length); }, [onCount]);
+  const load = useCallback(() => run(async () => setAll(await engine.known())), [run, setAll]);
   useEffect(() => {
     void load();
   }, [load]);
@@ -171,13 +177,13 @@ export function Known({ run, toast }: { run: Runner; toast: Toaster }) {
   const save = (v: KnownVehicle) =>
     run(async () => {
       await engine.saveKnown(v);
-      setRows(await engine.known());
+      setAll(await engine.known());
     });
 
   const remove = (plate: string) =>
     run(async () => {
       await engine.deleteKnown(plate);
-      setRows(await engine.known());
+      setAll(await engine.known());
       toast(t('{plate} removed', { plate }));
     });
 
@@ -252,7 +258,7 @@ export function Known({ run, toast }: { run: Runner; toast: Toaster }) {
         await engine.deleteKnown(b.plate);
       }
 
-      setRows(await engine.known());
+      setAll(await engine.known());
       toast(t('Merged {first} and {second} into {target}', { first: a.plate, second: b.plate, target: targetPlate }), { tone: 'ok' });
       setMergePair(null);
       setMergingFrom(null);
@@ -342,7 +348,7 @@ export function Known({ run, toast }: { run: Runner; toast: Toaster }) {
             onChange={(e) => setSearch(e.target.value)}
           />
           <span className="muted">
-            <b>{shown.length.toLocaleString()}</b> {t("of")} {rows.length.toLocaleString()} {t("vehicles")}</span>
+            <b>{shown.length.toLocaleString()}</b> {t("of")} {rows.length.toLocaleString()} {rows.length === 1 ? t('vehicle') : t('vehicles')}</span>
 
           {selectedPlates.size === 2 && (
             <button type="button" className="primary small" onClick={handleMergeSelected}>
@@ -370,8 +376,8 @@ export function Known({ run, toast }: { run: Runner; toast: Toaster }) {
                 {FIELDS.map((k) => (
                   <input
                     key={k}
-                    aria-label={t(words(k))}
-                    placeholder={t(words(k))}
+                    aria-label={FIELD_LABELS[k]}
+                    placeholder={FIELD_LABELS[k]}
                     value={draft[k] ?? ''}
                     onChange={(e) => setDraft({ ...draft, [k]: e.target.value })}
                   />
@@ -390,7 +396,7 @@ export function Known({ run, toast }: { run: Runner; toast: Toaster }) {
                 <span className="known-col-select" />
                 <span>{t("Plate")}</span>
                 {FIELDS.map((k) => (
-                  <span key={k}>{words(k)}</span>
+                  <span key={k}>{FIELD_LABELS[k]}</span>
                 ))}
                 <span className="known-col-actions">{t("Actions")}</span>
               </div>
@@ -490,7 +496,7 @@ export function Known({ run, toast }: { run: Runner; toast: Toaster }) {
             setConfirmRemoveAll(false);
             void run(async () => {
               const result = await engine.deleteAllKnown();
-              setRows([]);
+              setAll([]);
               toast(tn('{n} known vehicle removed', '{n} known vehicles removed', result.removed, { n: result.removed.toLocaleString() }));
             });
           }}
