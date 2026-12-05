@@ -875,3 +875,128 @@ export function downloadProgress(done, total) {
   const pct = Math.max(0, Math.min(100, Math.round((d / t) * 100)));
   return { known: true, pct, label: `${gb(d)} GB of ${gb(t)} GB · ${pct}%` };
 }
+
+/* ── reader packs: the Settings list, in plain photographer words ───────────
+   A pack row is the engine's `pack_row` (`models_status.catalogue`): name,
+   `reads`, size, video memory, published flag and disk truth. Everything below
+   is pure so the same labels and button rules are unit-tested. The stock model
+   never appears here: it is the fallback, not a reader a photographer picks. */
+
+export const PACK_AUTO = 'auto';
+export const PACK_SECTION = {
+  title: 'Reader packs',
+  sub: "Each reader is trained for one kind of subject. Conrod picks one from the album's shoot type.",
+};
+
+/** The reader rows, in catalogue order, with the stock fallback removed. */
+export function readerPacks(rows = []) {
+  return arr(rows).filter((row) => row && row.pack && row.isStock !== true);
+}
+
+/** "Reads cars, motorcycles, trucks and buses." The row's own subject nouns. */
+export function packReads(row) {
+  const reads = arr(row && row.reads).filter(Boolean).map(String);
+  return reads.length ? `Reads ${joinNames(reads)}.` : '';
+}
+
+/** A pack's size in one decimal of decimal GB ("2.7 GB", "640 MB"). */
+export function packSizeWords(bytes) {
+  const b = Number(bytes) || 0;
+  return b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.round(b / 1e6)} MB`;
+}
+
+/** The size and memory line under a pack, from the same helpers as the built-in
+ *  rows: "About 2.7 GB download · needs about 3.4 GB of video memory". */
+export function packNeedsLine(row, { installed = false } = {}) {
+  return needsLine((row && (row.pack || row.id)) || '', row, { installed });
+}
+
+/** The pack that will read right now: the Settings choice when it is installed,
+ *  else the default reader the engine uses (the vehicles pair when present). */
+export function activePackId(settings = {}, rows = []) {
+  const list = readerPacks(rows);
+  const word = String((settings && settings.vlm_pack) || '').trim();
+  if (word && word.toLowerCase() !== PACK_AUTO) {
+    return list.some((row) => row.pack === word) ? word : null;
+  }
+  const fallback = list.find((row) => row.pack === 'vehicles' && row.downloaded);
+  return fallback ? fallback.pack : null;
+}
+
+/** One pack's plain state. `install` is `models_status.install` (the active
+ *  download), `queue` its waiting row ids. Words match the Settings copy:
+ *  Not out yet, Queued, Downloading 42%, Not downloaded, Ready, In use,
+ *  Download failed. */
+export function packState(row, { install = null, queue = [], activeId = null } = {}) {
+  if (!row) return { state: 'unavailable', word: 'Not out yet', pct: null, detail: '', inUse: false };
+  if (row.published === false || row.available === false) {
+    return { state: 'unavailable', word: 'Not out yet', pct: null, detail: '', inUse: false };
+  }
+  if (install && install.id === row.id && install.error) {
+    return { state: 'failed', word: 'Download failed', pct: null, detail: briefReason(install.error), inUse: false };
+  }
+  if (install && install.id === row.id) {
+    const prog = downloadProgress(install.done, install.total);
+    const pct = prog.known ? prog.pct : null;
+    return {
+      state: 'downloading',
+      word: pct == null ? 'Downloading' : `Downloading ${pct}%`,
+      pct,
+      detail: prog.label,
+      inUse: false,
+    };
+  }
+  if (arr(queue).includes(row.id)) {
+    return { state: 'queued', word: 'Queued', pct: null, detail: '', inUse: false };
+  }
+  if (row.downloaded) {
+    const inUse = Boolean(activeId) && row.pack === activeId;
+    return { state: inUse ? 'in-use' : 'installed', word: inUse ? 'In use' : 'Ready', pct: null, detail: '', inUse };
+  }
+  return { state: 'missing', word: 'Not downloaded', pct: null, detail: '', inUse: false };
+}
+
+/** Whether any install is running or waiting: the shared busy rule. */
+export function packsBusy({ install = null, queue = [] } = {}) {
+  return Boolean(install && !install.error) || arr(queue).length > 0;
+}
+
+/** Which buttons a pack row shows. A download or a retry starts work, so the
+ *  card disables it while another install is running. Delete stays available
+ *  for an installed pack that is not the one reading. */
+export function packActions(row, view, { busy = false } = {}) {
+  const state = view && view.state;
+  const none = { download: false, use: false, remove: false, retry: false, disabled: false };
+  if (!row || state === 'unavailable' || state === 'downloading' || state === 'queued') return none;
+  if (state === 'failed') return { ...none, retry: true, disabled: busy };
+  if (state === 'installed' || state === 'in-use') {
+    return { ...none, use: state !== 'in-use', remove: state !== 'in-use', disabled: false };
+  }
+  return { ...none, download: true, disabled: busy };
+}
+
+/** The published readers still missing, for Download all. */
+export function missingPacks(rows = []) {
+  return readerPacks(rows).filter((row) => row.published !== false && row.available !== false && !row.downloaded);
+}
+
+/** "Download all (2.7 GB)", or plain "Download all" when nothing is missing. */
+export function downloadAllLabel(rows = []) {
+  const total = missingPacks(rows).reduce((sum, row) => sum + (Number(row.total_bytes) || 0), 0);
+  return total > 0 ? `Download all (${packSizeWords(total)})` : 'Download all';
+}
+
+/** The row ids Download all sends, in catalogue order. */
+export function downloadAllIds(rows = []) {
+  return missingPacks(rows).map((row) => row.id);
+}
+
+/** The Reader control's options: automatic first, then every published reader. */
+export function readerOptions(rows = []) {
+  return [
+    { id: PACK_AUTO, name: 'Choose from the shoot type' },
+    ...readerPacks(rows)
+      .filter((row) => row.published !== false && row.available !== false)
+      .map((row) => ({ id: row.pack, name: row.name || row.pack })),
+  ];
+}

@@ -372,6 +372,20 @@ pub fn pack_rows() -> Value {
     )
 }
 
+/// Every reader pack in the table, published or not, for the Settings list.
+/// Unpublished entries carry `published: false` and the "Not trained yet"
+/// detail, so the card can show them without offering a download. The stock
+/// model stays out: it is the fallback, not a reader.
+pub fn pack_catalogue() -> Value {
+    Value::Array(
+        packs::PACKS
+            .iter()
+            .filter(|pack| !pack.is_stock())
+            .map(pack_row)
+            .collect(),
+    )
+}
+
 /// The opt-in quality model: honest about its placeholder pin (not available).
 pub fn quality_row() -> Value {
     let manifest = assets::manifest();

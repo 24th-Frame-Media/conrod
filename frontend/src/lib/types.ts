@@ -222,11 +222,17 @@ export type Settings = Record<string, SettingValue> & {
   /** Allow OCR, Decision, and Vision to run concurrently in parallel. */
   identify_parallel?: boolean;
 };
-export type ModelInfo = { id?: string; name: string; file: string; ready: boolean; detail?: string; /** Opt-in (the decision model): not counted against the machine when missing. */ optional?: boolean; /** Disk truth: the files are installed (independent of serving/on state). */ downloaded?: boolean; /** False when no trustworthy pinned source exists yet ("not available yet"). */ available?: boolean; /** The manifest assets a Download fetches (the built-in vision row names its two GGUF files). */ assets?: string[]; /** Bytes still missing for this row, and its full size. */ bytes?: number; total_bytes?: number; /** Video memory (bytes) a local model needs free. */ vramBytes?: number };
+export type ModelInfo = { id?: string; name: string; file: string; ready: boolean; detail?: string; /** Opt-in (the decision model): not counted against the machine when missing. */ optional?: boolean; /** Disk truth: the files are installed (independent of serving/on state). */ downloaded?: boolean; /** False when no trustworthy pinned source exists yet ("not available yet"). */ available?: boolean; /** The manifest assets a Download fetches (the built-in vision row names its two GGUF files). */ assets?: string[]; /** Bytes still missing for this row, and its full size. */ bytes?: number; total_bytes?: number; /** Video memory (bytes) a local model needs free. */ vramBytes?: number; /** Reader pack key (stable, never shown) and what it reads. */ pack?: string; reads?: string[]; published?: boolean; isStock?: boolean; progressId?: string };
 
 /** `models_status`: live local-model rows plus the install in flight (real bytes). */
 export type ModelsStatus = {
   rows: ModelInfo[];
+  /** Published reader packs, the same rows as `catalogue` filtered. */
+  packs?: ModelInfo[];
+  /** Every reader in the table, including the ones not out yet (`published:false`). */
+  catalogue?: ModelInfo[];
+  /** Download row ids waiting their turn ("pack:vehicles"). */
+  queue?: string[];
   install: { id: string; done: number; total: number; error?: string | null } | null;
   /** GPU VRAM fit metadata, recomputed for the current settings. */
   identifyVram?: IdentifyVram | null;

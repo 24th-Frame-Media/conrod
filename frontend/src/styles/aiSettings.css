@@ -350,3 +350,42 @@
 .ai-settings .ai-adv-body { padding-top: 12px; }
 
 @media (max-width: 900px) { .ai-settings .ai-choices { grid-template-columns: 1fr; } }
+
+/* ---- reader packs: the plain list in the On this PC card and Advanced ----
+   Neutral chrome only. State words carry meaning; colour is not the signal. */
+.ai-settings .rp { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line-soft); }
+.ai-settings .rp.compact { margin-top: 6px; padding-top: 6px; border-top: 0; }
+.ai-settings .rp-head h3 { font-size: 12px; font-weight: 500; color: var(--text-dim); letter-spacing: .02em; }
+.ai-settings .rp-sub, .ai-settings .rp-hint { font-size: 11px; color: var(--text-mute); line-height: 1.45; margin: 2px 0 8px; }
+.ai-settings .rp-select { display: flex; align-items: center; gap: var(--space-2); margin-bottom: 2px; }
+.ai-settings .rp-select label { flex: none; width: 62px; font-size: 11px; color: var(--text-dim); }
+.ai-settings .rp-select select {
+  flex: 1; min-width: 0; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-sm);
+  padding: var(--space-1) var(--space-2); font-size: 11px; color: var(--text); cursor: pointer;
+}
+.ai-settings .rp-select select:hover { border-color: var(--line-hover); }
+.ai-settings .rp-bulk { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; margin: 8px 0; }
+.ai-settings .rp-licence { font-size: 11px; color: var(--text-mute); }
+.ai-settings .rp-list { display: grid; gap: 6px; }
+.ai-settings .rp-row {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-2);
+  background: var(--fill-1); border: 1px solid var(--line-soft); border-radius: var(--radius);
+  padding: var(--space-2) var(--space-3);
+}
+.ai-settings .rp-row.unavailable { background: transparent; border-style: dashed; }
+.ai-settings .rp-main { flex: 1; min-width: 0; }
+.ai-settings .rp-title { display: flex; align-items: baseline; gap: var(--space-2); flex-wrap: wrap; }
+.ai-settings .rp-name { font-size: 12px; font-weight: 500; color: var(--text); }
+.ai-settings .rp-state { font-size: 11px; color: var(--text-dim); white-space: nowrap; }
+.ai-settings .rp-state.in-use { color: var(--text); font-weight: 500; }
+.ai-settings .rp-state.unavailable { color: var(--text-mute); }
+.ai-settings .rp-state.failed { color: var(--bad); }
+.ai-settings .rp-reads { font-size: 11px; line-height: 1.4; color: var(--text-mute); margin-top: 1px; }
+.ai-settings .rp-meta { font-size: 11px; line-height: 1.4; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.ai-settings .rp-progress { height: 4px; border-radius: var(--radius-sm); background: var(--surface-3); overflow: hidden; margin-top: 6px; }
+.ai-settings .rp-progress > span { display: block; height: 100%; border-radius: var(--radius-sm); background: var(--good); transition: width .4s var(--ease); }
+.ai-settings .rp-fail { font-size: 11px; line-height: 1.4; color: var(--bad); margin-top: 2px; }
+.ai-settings .rp-act { flex: none; display: flex; align-items: center; gap: var(--space-2); padding-top: 1px; }
+.ai-settings .rp-confirm { display: inline-flex; align-items: center; gap: var(--space-2); font-size: 11px; color: var(--text-dim); white-space: nowrap; }
+
+@media (max-width: 700px) { .ai-settings .rp-row { flex-direction: column; } .ai-settings .rp-act { align-self: flex-end; } }

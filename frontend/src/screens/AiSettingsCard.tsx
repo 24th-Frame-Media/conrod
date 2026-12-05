@@ -7,7 +7,8 @@ import {
   costLine, decisionCandidates, decisionFlag, decisionMeta, decisionServices, downloadProgress, helperView, isPicked, localJudgeEnabled, modelLine,
   localModelNeeds, momentsStatus, needsLine, onlineChoice, patchService, pcChoice, plainSize, poolCount, removeService, servingFor,
   setBuiltinVision, setSharing, sharingValue, summaryText, visionCandidates, visionServices, vramNotice, vramWords,
-  type AiHelper, type HelperFacts, type BuiltinModel, type Opt, type ServiceCard,
+  PACK_AUTO, PACK_SECTION, activePackId, downloadAllIds, downloadAllLabel, packActions, packNeedsLine, packReads, packsBusy, packState, readerOptions, readerPacks,
+  type AiHelper, type HelperFacts, type BuiltinModel, type Opt, type ReaderPackRow, type ServiceCard,
 } from '../lib/aiCard.mjs';
 import type { IdentifyVram, ModelInfo, ModelsStatus, SettingValue, Settings as SettingsMap, Toaster } from '../lib/types';
 import { sizeWords } from '../lib/decider.mjs';
@@ -78,6 +79,13 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
   const [liveRows, setLiveRows] = useState<ModelInfo[] | null>(null);
   const [installInfo, setInstallInfo] = useState<ModelsStatus['install']>(null);
   const [dlError, setDlError] = useState<Record<string, string>>({});
+  // Reader packs: every entry in the engine's table, the waiting queue, and the
+  // one pack command we just sent (before its tracker entry lands).
+  const [packRows, setPackRows] = useState<ModelInfo[]>([]);
+  const [packQueue, setPackQueue] = useState<string[]>([]);
+  const [packDl, setPackDl] = useState<string | null>(null);
+  const [packError, setPackError] = useState<Record<string, string>>({});
+  const [confirmDel, setConfirmDel] = useState<string | null>(null);
   // A bundled helper's missing files, fetched from its row (one install at a time).
   const [helperDl, setHelperDl] = useState<string | null>(null);
   const [helperDlError, setHelperDlError] = useState<Record<string, string>>({});
@@ -245,10 +253,14 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
       if (!aliveRef.current) return;
       setLiveRows(res.rows || []);
       setInstallInfo(res.install ?? null);
+      setPackRows((res.catalogue ?? res.packs ?? []) as ModelInfo[]);
+      setPackQueue(res.queue ?? []);
       if (res.install && res.install.id) sawInstallRef.current = true;
       // An install already in flight (started here, or before the card opened)
       // keeps its live progress polling; a finished or failed one stops it.
-      if (res.install && !res.install.error) {
+      // A waiting queue keeps polling too, so a queued pack starts on its own.
+      const queued = (res.queue ?? []).length > 0;
+      if ((res.install && !res.install.error) || queued) {
         if (pollRef.current == null) pollRef.current = window.setInterval(() => { void refreshLive(); }, 1000);
       } else if (downloading == null) {
         stopPolling();
@@ -307,6 +319,90 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
     const reason = String(installInfo.error);
     setDlError((s) => (s[cardId] === reason ? s : { ...s, [cardId]: reason }));
   }, [installInfo, downloading]);
+
+  /* A reader-pack download ends on disk truth, or with the engine's own reason. */
+  useEffect(() => {
+    if (!packDl) return;
+    const row = packRows.find((p) => p.id === packDl);
+    if (row?.downloaded) {
+      setPackDl(null);
+      setPackError((s) => { const n = { ...s }; delete n[packDl]; return n; });
+      toast(`${row.name} is ready on this PC.`, { tone: 'ok' });
+      onModelsChanged?.();
+      return;
+    }
+    if (installInfo?.error && installInfo.id === packDl) {
+      const reason = String(installInfo.error);
+      setPackDl(null);
+      setPackError((s) => ({ ...s, [packDl]: reason }));
+      toast(`Download failed: ${reason}`, { tone: 'error' });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [packRows, installInfo, packDl]);
+
+  /* ---------- reader packs: real engine commands ---------- */
+  const downloadPack = (row: ReaderPackRow) => {
+    const rowId = row.id;
+    if (!rowId || packsBusy({ install: installInfo, queue: packQueue }) || packDl) return;
+    if (row.published === false || row.available === false || row.downloaded) return;
+    setPackDl(rowId);
+    setPackError((s) => { const n = { ...s }; delete n[rowId]; return n; });
+    setConfirmDel(null);
+    void Promise.resolve(engine.installModels([rowId])).then(
+      () => {
+        if (!aliveRef.current) return;
+        stopPolling();
+        pollRef.current = window.setInterval(() => { void refreshLive(); }, 1000);
+        void refreshLive();
+      },
+      (err) => {
+        if (!aliveRef.current) return;
+        stopPolling();
+        setPackDl(null);
+        const { reason } = checkOutcome(null, err);
+        setPackError((s) => ({ ...s, [rowId]: reason }));
+        toast(`Download failed: ${reason}`, { tone: 'error' });
+      },
+    );
+  };
+  const downloadAllPacks = () => {
+    const ids = downloadAllIds(packRows);
+    if (!ids.length || packsBusy({ install: installInfo, queue: packQueue }) || packDl) return;
+    setConfirmDel(null);
+    void Promise.resolve(engine.installModels(ids)).then(
+      () => {
+        if (!aliveRef.current) return;
+        stopPolling();
+        pollRef.current = window.setInterval(() => { void refreshLive(); }, 1000);
+        void refreshLive();
+      },
+      (err) => {
+        if (!aliveRef.current) return;
+        toast(`Download failed: ${checkOutcome(null, err).reason}`, { tone: 'error' });
+      },
+    );
+  };
+  const usePack = (row: ReaderPackRow) => {
+    if (!row.pack) return;
+    onChange('vlm_pack', row.pack);
+    if (!row.downloaded) downloadPack(row);
+  };
+  const removePack = (row: ReaderPackRow) => {
+    if (!row.pack) return;
+    setConfirmDel(null);
+    void Promise.resolve(engine.removePack(row.pack)).then(
+      () => {
+        if (!aliveRef.current) return;
+        toast(`${row.name} reader removed.`, { tone: 'ok' });
+        void refreshLive();
+        onModelsChanged?.();
+      },
+      (err) => {
+        if (!aliveRef.current) return;
+        toast(checkOutcome(null, err).reason, { tone: 'error' });
+      },
+    );
+  };
 
   /* ---------- settings write-through ---------- */
   const applyPatch = (p: { vlm_services: unknown[]; moments_services: unknown[] }) => {
@@ -524,6 +620,88 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
     );
   };
 
+  /* ---------- reader packs: one plain list, shared by the plain card and Advanced ---------- */
+  const readerPacksBlock = (compact = false) => {
+    const rows = readerPacks(packRows);
+    if (!rows.length) return null;
+    const selectId = `reader-pack-select-${compact ? 'advanced' : 'plain'}`;
+    const options = readerOptions(packRows);
+    const word = String(draft.vlm_pack ?? PACK_AUTO).trim() || PACK_AUTO;
+    const selected = options.some((o) => o.id === word) ? word : PACK_AUTO;
+    const active = activePackId(draft, packRows);
+    const busy = packDl !== null || packsBusy({ install: installInfo, queue: packQueue });
+    const ids = downloadAllIds(packRows);
+    return (
+      <div className={`rp${compact ? ' compact' : ''}`}>
+        <div className="rp-head"><h3>{PACK_SECTION.title}</h3></div>
+        {!compact && <p className="rp-sub">{PACK_SECTION.sub}</p>}
+        <div className="rp-select">
+          <label htmlFor={selectId}>Reader</label>
+          <select id={selectId} value={selected} onChange={(e) => onChange('vlm_pack', e.target.value)}>
+            {options.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+          </select>
+        </div>
+        <p className="rp-hint">Applies to every album. An album's shoot type still decides unless you pick one here.</p>
+        <div className="rp-bulk">
+          <button type="button" className="btn small primary" disabled={!ids.length || busy} onClick={downloadAllPacks}>
+            {downloadAllLabel(packRows)}
+          </button>
+          <span className="rp-licence">Each under its own licence.</span>
+        </div>
+        <div className="rp-list">
+          {rows.map((row) => {
+            const key = row.id || row.pack || row.name;
+            const view = packState(row, { install: installInfo, queue: packQueue, activeId: active });
+            const act = packActions(row, view, { busy });
+            const known = row.published !== false && row.available !== false;
+            const failed = view.state === 'failed' ? (packError[key] || view.detail) : null;
+            return (
+              <div className={`rp-row ${view.state}`} key={key}>
+                <div className="rp-main">
+                  <div className="rp-title">
+                    <span className="rp-name">{row.name}</span>
+                    <span className={`rp-state ${view.state}`}>{view.word}</span>
+                  </div>
+                  <p className="rp-reads">{packReads(row)}</p>
+                  {known && <p className="rp-meta">{packNeedsLine(row, { installed: Boolean(row.downloaded) })}</p>}
+                  {view.state === 'downloading' && view.pct != null && (
+                    <div className="rp-progress" role="progressbar" aria-valuenow={view.pct} aria-valuemin={0} aria-valuemax={100} aria-label={`Downloading ${row.name || 'reader'}`}>
+                      <span style={{ width: `${view.pct}%` }} />
+                    </div>
+                  )}
+                  {failed && <p className="rp-fail" role="status">{failed}</p>}
+                </div>
+                <div className="rp-act">
+                  {act.retry && (
+                    <button type="button" className="btn small primary" disabled={act.disabled} onClick={() => downloadPack(row)}>
+                      Retry
+                    </button>
+                  )}
+                  {act.download && (
+                    <button type="button" className="btn small primary" disabled={act.disabled} onClick={() => downloadPack(row)}>
+                      Download
+                    </button>
+                  )}
+                  {act.use && <button type="button" className="btn small" onClick={() => usePack(row)}>Use this one</button>}
+                  {act.remove && confirmDel !== key && (
+                    <button type="button" className="link danger" onClick={() => setConfirmDel(key)}>Delete</button>
+                  )}
+                  {act.remove && confirmDel === key && (
+                    <span className="rp-confirm">
+                      Remove?
+                      <button type="button" className="link danger" onClick={() => removePack(row)}>Remove</button>
+                      <button type="button" className="link" onClick={() => setConfirmDel(null)}>Keep</button>
+                    </span>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
+
   const builtinCard = () => (
     <section className="service" data-card="builtin">
       <div className="c-head"><span className="dot ok" /><h4>{BUILTIN.name}</h4><span className="tag own">{BUILTIN.tag}</span></div>
@@ -531,6 +709,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
       <p className="cost-line">Free. Nothing is uploaded.</p>
       <div className="mo-scroll">
         <h3 className="mo-group">Reads photos</h3>
+        {readerPacksBlock(true)}
         {BUILTIN.models.filter((m) => m.role === 'vision').map(builtinRow)}
         <h3 className="mo-group">Makes decisions</h3>
         {momentSt.path === 'cloud' && (
@@ -853,6 +1032,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
                 </>
               : null}
       </div>
+      {readerPacksBlock()}
     </article>
   );
 

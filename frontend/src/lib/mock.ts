@@ -49,9 +49,26 @@ let mockInstall: MockInstall | null = null;
 let installTimer: number | null = null;
 let dlSeedStarted = false;
 
-function startMockInstall(id: 'builtin-vision' | 'decider', opts: { fail?: boolean; slow?: boolean } = {}) {
+/** Reader packs for the Settings list. The engine publishes only `vehicles`
+ *  today; the mock marks `people` published too so the card can show an
+ *  installed reader and a downloading one at the same time, with the rest
+ *  honestly "Not out yet". */
+const MOCK_PACKS = [
+  { pack: 'vehicles', name: 'Cars and bikes', reads: ['cars', 'motorcycles', 'trucks', 'buses'], published: true },
+  { pack: 'people', name: 'People', reads: ['people', 'faces', 'expressions', 'pets'], published: true },
+  { pack: 'sport', name: 'Sport', reads: ['athletes', 'ball', 'horse and rider'], published: false },
+  { pack: 'wildlife', name: 'Wildlife', reads: ['birds', 'mammals'], published: false },
+  { pack: 'architecture', name: 'Buildings', reads: ['rooms', 'exteriors', 'defects'], published: false },
+  { pack: 'general', name: 'General reader', reads: ['anything'], published: false },
+];
+const PACK_TOTAL = 2_653_821_304;
+const PACK_VRAM = 3.5 * 2 ** 30;
+let installedPacks = new Set<string>(['vehicles']);
+let packDlSeed = false;
+
+function startMockInstall(id: string, opts: { fail?: boolean; slow?: boolean } = {}) {
   if (installTimer != null) window.clearInterval(installTimer);
-  const total = id === 'builtin-vision' ? VISION_TOTAL : DECIDER_TOTAL;
+  const total = id === 'builtin-vision' ? VISION_TOTAL : id === 'decider' ? DECIDER_TOTAL : PACK_TOTAL;
   const failAt = opts.fail ? Math.round(total * 0.3) : null;
   mockInstall = { id, done: 0, total, error: null };
   const step = Math.round(total / (opts.slow ? 400 : 40));
@@ -65,7 +82,9 @@ function startMockInstall(id: 'builtin-vision' | 'decider', opts: { fail?: boole
       return;
     }
     if (mockInstall.done >= total) {
-      if (id === 'builtin-vision') visionInstalled = true; else decisionInstalled = true;
+      if (id === 'builtin-vision') visionInstalled = true;
+      else if (id === 'decider') decisionInstalled = true;
+      else if (id.startsWith('pack:')) installedPacks.add(id.slice(5));
       mockInstall = null;
       if (installTimer != null) window.clearInterval(installTimer);
       installTimer = null;
@@ -103,6 +122,25 @@ function localRows() {
       detail: 'Not available yet: no pinned source to download it from.',
     },
   ];
+}
+
+/** The reader-pack rows, shaped exactly like the engine's `pack_row`. */
+function packCatalogue() {
+  return MOCK_PACKS.map((p) => {
+    const id = `pack:${p.pack}`;
+    const downloaded = installedPacks.has(p.pack);
+    const running = mockInstall?.id === id;
+    const done = running ? mockInstall!.done : 0;
+    const total = p.published ? PACK_TOTAL : 0;
+    return {
+      id, name: p.name, file: `${p.pack}.gguf`, ready: downloaded, downloaded, optional: true,
+      available: p.published, assets: p.published ? [`${p.pack}.gguf`, `mmproj-${p.pack}.gguf`] : [],
+      bytes: downloaded ? 0 : Math.max(0, total - done), total_bytes: total,
+      pack: p.pack, reads: p.reads, licence: 'Apache-2.0', source: 'https://huggingface.co/kapsikkum',
+      version: 'v1', published: p.published, vramBytes: PACK_VRAM, progressId: id, isStock: false,
+      detail: !p.published ? 'Not trained yet.' : downloaded ? 'On this PC.' : 'Not downloaded yet (2.7 GB).',
+    };
+  });
 }
 
 /** `?mock=1&page=ingest` (or `page=scan`) plays a ~80 s ingest of album 3: scan lanes, group, pick, vision, done. `page=identify` plays only the vision phase.
@@ -251,6 +289,9 @@ function makeDb(): Db {
   };
   const settings: Settings = {
     scan_profile: params().get('profile') ?? 'motorsport', detect_conf: 0.35, min_box_fraction: 0.04, max_vehicles_per_frame: 8, include_cars: true, include_bikes: true, include_trucks: false,
+    // `&vlmpack=auto` shows the shoot-type choice; the default mock picks the
+    // installed reader so the card can show "In use" and a second pack downloading.
+    vlm_pack: params().get('vlmpack') ?? 'vehicles',
     sharp_at: 0.8, blurred_below: 0.5, blur_strictness: 'moderate', entry_list: '', auto_reject_below_stars: 0, cull_blurred: true, cull_exposure: true, burst_gap: 1.5, read_plates: true, read_numbers: true, read_text: true,
     use_vlm: true, vlm_provider: 'ollama', vlm_model: 'qwen2.5vl:7b', vlm_host: 'http://localhost:11434', vlm_extra_hosts: '', vlm_api_key: '', vlm_timeout: 120,
     ...(servicesForAi() as unknown as Settings),
@@ -475,7 +516,17 @@ export async function mockCall<T>(action: string, args: unknown): Promise<T> {
           };
         }
       }
-      return out({ rows: localRows(), install: mockInstall, identifyVram: db.identifyVram });
+      // The Settings page opens with one reader installed (Cars and bikes, in
+      // use) and a second one downloading, so the states are all visible.
+      if (!packDlSeed && params().get('page') === 'settings' && !aidl) {
+        packDlSeed = true;
+        startMockInstall('pack:people', { slow: true });
+      }
+      return out({
+        rows: localRows(), packs: packCatalogue().filter((p) => p.published),
+        catalogue: packCatalogue(), queue: [],
+        install: mockInstall, identifyVram: db.identifyVram,
+      });
     }
     case 'health': {
       // `&health=real` seeds the same row shape the engine sends (one row per
@@ -503,6 +554,13 @@ export async function mockCall<T>(action: string, args: unknown): Promise<T> {
       return out({ operation: 'Installing decision model' });
     case 'install_models': {
       const ids = (a.ids as string[]) ?? [];
+      // A pack id is its own install row, so a Download is only "done" once
+      // that pack's files are marked present (never an instant flip).
+      const packId = ids.find((id) => id.startsWith('pack:'));
+      if (packId) {
+        startMockInstall(packId, { fail: aidl === 'failed', slow: params().has('aidownload') });
+        return out({ operation: 'Installing models', queued: false });
+      }
       // Exactly the clicked model's assets; the Setup card's empty list means
       // everything missing (here: the built-in vision pair). The current
       // spotter pair and the older Qwen name both start the same mock install.
@@ -510,6 +568,12 @@ export async function mockCall<T>(action: string, args: unknown): Promise<T> {
         startMockInstall('builtin-vision', { fail: aidl === 'failed', slow: params().has('aidownload') });
       }
       return out({ operation: 'Installing models' });
+    }
+    case 'remove_pack': {
+      const pack = String(a.pack ?? '');
+      installedPacks.delete(pack);
+      if (db.settings.vlm_pack === pack) db.settings = { ...db.settings, vlm_pack: 'auto' };
+      return out({ pack, removed: [] });
     }
     case 'cache_info': return out({total: {files: 64, bytes: 3200000}});
     case 'check_update': return out({ok: true, current: '0.0.0-mock', latest: '0.0.1-mock', newer: true, installable: true});

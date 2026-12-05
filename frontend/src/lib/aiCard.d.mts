@@ -195,6 +195,46 @@ export function builtinRowStates(
 ): Record<string, BuiltinRowState>;
 export function downloadProgress(done: number, total: number): { known: boolean; pct: number | null; label: string };
 
+/** One reader pack row (`models_status.catalogue`), in photographer words. */
+export type ReaderPackRow = {
+  id?: string;
+  pack?: string;
+  name: string;
+  reads?: readonly string[];
+  published?: boolean;
+  available?: boolean;
+  downloaded?: boolean;
+  total_bytes?: number;
+  bytes?: number;
+  vramBytes?: number;
+  isStock?: boolean;
+};
+export type PackView = {
+  state: 'unavailable' | 'failed' | 'downloading' | 'queued' | 'installed' | 'in-use' | 'missing';
+  word: string;
+  pct: number | null;
+  detail: string;
+  inUse: boolean;
+};
+export type PackActions = { download: boolean; use: boolean; remove: boolean; retry: boolean; disabled: boolean };
+export const PACK_AUTO: string;
+export const PACK_SECTION: { title: string; sub: string };
+export function readerPacks(rows?: readonly ReaderPackRow[]): ReaderPackRow[];
+export function packReads(row?: ReaderPackRow | null): string;
+export function packSizeWords(bytes?: number): string;
+export function packNeedsLine(row?: ReaderPackRow | null, options?: { installed?: boolean }): string;
+export function activePackId(settings?: Record<string, unknown>, rows?: readonly ReaderPackRow[]): string | null;
+export function packState(
+  row?: ReaderPackRow | null,
+  context?: { install?: { id?: string; done?: number; total?: number; error?: string | null } | null; queue?: readonly string[]; activeId?: string | null },
+): PackView;
+export function packsBusy(context?: { install?: { id?: string; error?: string | null } | null; queue?: readonly string[] }): boolean;
+export function packActions(row?: ReaderPackRow | null, view?: PackView | null, options?: { busy?: boolean }): PackActions;
+export function missingPacks(rows?: readonly ReaderPackRow[]): ReaderPackRow[];
+export function downloadAllLabel(rows?: readonly ReaderPackRow[]): string;
+export function downloadAllIds(rows?: readonly ReaderPackRow[]): string[];
+export function readerOptions(rows?: readonly ReaderPackRow[]): { id: string; name: string }[];
+
 /** The default view's two plain choices, in photographer words. */
 export type ChoiceState = 'pc' | 'online' | 'both' | 'none';
 export type PcChoiceView = {
