@@ -14,6 +14,7 @@ pub mod grouping;
 pub mod keywords;
 pub mod mapping;
 pub mod marques;
+pub mod model_size;
 pub mod model_updates;
 pub mod models;
 pub mod moments;
