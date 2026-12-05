@@ -1374,7 +1374,6 @@
   "Needs more video memory than this card has free.": "このカードの空きビデオメモリより多くが必要です。",
   "Needs more video memory, has {card}.": "さらにビデオメモリが必要ですが、{card} しかありません。",
   "Needs more video memory, no usable graphics card.": "さらにビデオメモリが必要ですが、使用できるグラフィックカードがありません。",
-  "Needs review": "要確認",
   "New": "新規",
   "New albums": "新しいアルバム",
   "new host": "新しいホスト",
@@ -1427,7 +1426,6 @@
   "No models in the pool. Enable a service and pick its models.": "プールにモデルがありません。サービスを有効にしてモデルを選んでください。",
   "No moments spotted yet": "瞬間はまだ見つかっていません",
   "No next frame or burst pick to compare against": "比較できる次のコマや連写のピックがありません",
-  "no number": "番号なし",
   "No online helper is set up.": "オンラインヘルパーが設定されていません。",
   "No other photo found, try again": "他の写真が見つかりません。もう一度お試しください",
   "No packages waiting": "待機中のパッケージはありません",
@@ -2619,5 +2617,16 @@
   "Suggested keeper": "提案",
   "The model read {read}; the entry list says otherwise.": "モデルは {read} と読みましたが、エントリーリストと違います。",
   "This number is not in the entry list, so the read is unsure. Check it, or correct the number.": "この番号はエントリーリストにないため、読み取りは不確かです。確認するか、番号を修正してください。",
-  "Undo limit reached. The oldest decisions can no longer be undone.": "元に戻せる上限に達しました。古い判断は元に戻せません。"
+  "Undo limit reached. The oldest decisions can no longer be undone.": "元に戻せる上限に達しました。古い判断は元に戻せません。",
+  "{culled} of {count} frames in this burst are culled. The rest are still in play.": "この連写の {count} 枚中 {culled} 枚が除外されています。残りはまだ候補です。",
+  "Culled {culled}/{count}": "除外 {culled}/{count}",
+  "Every photo in this album": "このアルバムのすべての写真",
+  "Keepers (incl. suggested)": "キープ (提案を含む)",
+  "No 4-star pick": "4 つ星の選択なし",
+  "No keeper, suggested pick or rejection yet": "キープ、提案、除外はまだありません",
+  "People boxes are shown but people reading is off for this album": "人物の枠は表示されていますが、このアルバムでは人物の読み取りがオフです",
+  "Photos with a vehicle that has no number or plate read, or a shaky group match": "番号もナンバープレートも読めていない車両、またはグループ照合が不確かな写真",
+  "Photos you kept, plus the engine's suggested pick in each burst. Undecided does not count either.": "キープした写真と、各連写でエンジンが提案した写真。未決定も含みません。",
+  "Photos you rejected, or the engine culled": "除外した写真、またはエンジンが除外した写真",
+  "The three best-ranked frames of every burst": "各連写で上位 3 枚の写真"
 }

@@ -529,13 +529,18 @@ export function IngestScreen({
                   const conf = car.number ? confidencePercent(car.number_conf) : null;
                   const tone = confidenceTone(car.number_conf);
                   const thumb = asset(car.thumb_path ?? car.preview_path ?? car.path);
+                  // One state line, never three: the number when read, else "No number" (or "Reading…" while it runs),
+                  // and the make/model only when the vision model actually read it.
+                  const make = [car.make, car.model].filter(Boolean).join(' ');
+                  const read = make || car.plate || '';
+                  const state = car.number ? null : live ? t('Reading…') : t('No number');
                   return (
                     <button type="button" className={`id-card ing-card subject${picked?.kind === 'car' && picked.id === car.detection_id ? ' sel' : ''}`} key={item.key}
                       title={[car.make, car.model, car.team].filter(Boolean).join(' · ') || t('Subject read')} onClick={() => pickCar(car.detection_id)}>
                       <StripThumb src={thumb} />
-                      <span className="id-card-num">{hash(car.number)}</span>
-                      <span className="id-card-make">{vehicleName(car.make, car.model) || car.plate || (visionOff ? t('Vision off') : t(subject.fields.notRead))}</span>
-                      <span className={`id-card-conf ${car.number ? (car.entry === 'not_listed' ? 'warn' : tone) : 'none'}`} title={car.entry === 'not_listed' ? t('Not in the entry list') : undefined}>{car.number && entryConfidence(car) ? entryConfidence(car) : conf != null ? `${conf}%` : car.number ? t('not sure') : t('no number')}</span>
+                      <span className="id-card-num">{car.number ? hash(car.number) : state}</span>
+                      <span className="id-card-make">{vehicleName(car.make, car.model) || car.plate || (visionOff ? t('Vision off') : subject.fields.notRead)}</span>
+                      <span className={`id-card-conf ${car.number ? (car.entry === 'not_listed' ? 'warn' : tone) : 'none'}`} title={car.entry === 'not_listed' ? t('Not in the entry list') : undefined}>{car.number && entryConfidence(car) ? entryConfidence(car) : conf != null ? `${conf}%` : car.number ? t('not sure') : ' '}</span>
                     </button>
                   );
                 }

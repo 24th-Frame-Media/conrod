@@ -8,6 +8,7 @@ test('stored view prefs are repaired: unknown values fall back, legacy view ids 
   assert.equal(normalisePrefs({ view: 'picks' }).view, 'keepers');
   assert.equal(normalisePrefs({ view: 'kept' }).view, 'keepers');
   assert.equal(normalisePrefs({ view: 'stacks' }).view, 'all');
+  assert.equal(normalisePrefs({ view: 'review' }).view, 'undecided', 'the removed duplicate view falls back to its twin');
   assert.equal(normalisePrefs({ grouping: 'nonsense', sort: 7, minStars: 9 }).grouping, 'bursts');
   assert.equal(normalisePrefs({ minStars: 9 }).minStars, 0);
 });

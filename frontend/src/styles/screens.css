@@ -326,9 +326,11 @@
 .decision-seg.keep.on { background: var(--keeper); color: var(--on-keeper); }
 .decision-seg.cull.on { background: var(--bad); color: var(--overlay-text); }
 .card .focus.stars, .burst-strip .focus.stars { right: 60px; }
-/* "No 4★+": the best live frame in the stack is below four stars (independent of the "No keeper" pill). */
+/* "No 4-star pick": the best live frame in the stack is below four stars (independent of the "No keeper" pill). */
 .low-stars { position: absolute; top: 32px; right: 8px; z-index: 2; padding: 2px var(--space-2); border-radius: var(--radius-sm); background: rgba(0, 0, 0, .55); backdrop-filter: blur(4px); color: var(--overlay-text-dim); font: var(--fs-xs)/15px var(--ui); white-space: nowrap; }
 .low-stars.inline { position: static; padding: 0; background: none; color: var(--text-mute); }
+/* A partly culled burst keeps its normal tone, so it says how many frames are gone rather than only tinting the edge. */
+.culled-count { position: absolute; top: 8px; left: 8px; z-index: 2; padding: 2px var(--space-2); border-radius: var(--radius-sm); background: rgba(0, 0, 0, .55); backdrop-filter: blur(4px); color: var(--overlay-bad); font: var(--fs-xs)/15px var(--ui); white-space: nowrap; }
 .keeper-mark { position: absolute; left: 8px; bottom: 8px; z-index: 2; display: grid; place-items: center; width: 24px; height: 24px; border-radius: var(--radius-sm); background: rgba(0, 0, 0, .55); color: var(--overlay-keeper); pointer-events: none; }
 /* The one state mark on a frame set aside: small, red, legible over a busy photo; the frame is dimmed too. */
 .state-mark { position: absolute; left: 8px; bottom: 8px; z-index: 3; display: inline-flex; align-items: center; gap: var(--space-1); height: 22px; padding: 0 var(--space-2); border-radius: var(--radius-sm); background: rgba(0, 0, 0, .66); backdrop-filter: blur(4px); font: var(--fs-xs)/1 var(--ui); }
@@ -379,6 +381,7 @@
 .insp-section h3 { margin: 0; }
 .insp-path { margin: var(--space-1) 0 0; font-size: var(--fs-xs); overflow-wrap: anywhere; }
 .insp-ident { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.insp-people-note { margin: 0; font-size: var(--fs-xs); line-height: 1.45; }
 .insp-burst-head { margin: 0; display: flex; align-items: center; gap: var(--space-2); font-size: var(--fs-sm); color: var(--text-dim); }
 .insp-burst-actions { display: flex; gap: var(--space-2); flex-wrap: wrap; }
 .insp-burst-actions kbd { margin-left: var(--space-1); font-size: 11px; padding: 0 4px; }
@@ -1060,7 +1063,7 @@
 .burst-caption { display: grid; gap: 2px; padding: 0 var(--space-1); }
 .burst-caption b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-sm); }
 .burst-caption span { min-height: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-mute); font-size: var(--fs-xs); }
-.burst-expanded { position: absolute; left: 0; right: 0; box-sizing: border-box; overflow: visible; min-width: 0; padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-2); }
+.burst-expanded { position: absolute; left: 0; width: fit-content; max-width: 100%; box-sizing: border-box; overflow: visible; min-width: 0; padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-2); }
 .burst-expanded-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin-bottom: var(--space-2); }
 .stack-hint { margin-left: var(--space-2); color: var(--text-dim); font-size: var(--fs-xs); white-space: nowrap; }
 /* One row above the strip: how the whole stack stands, then its two bulk decisions. */
@@ -1071,7 +1074,7 @@
 .stack-kept.none { color: var(--text-mute); }
 .reviewed-count { align-self: center; color: var(--text-mute); font: var(--fs-xs)/16px var(--ui); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .burst-strip { display: flex; gap: var(--space-2); overflow-x: auto; padding: 2px 2px var(--space-2); }
-.burst-strip-item { position: relative; flex: 0 0 190px; }
+.burst-strip-item { position: relative; flex: 0 0 var(--strip-item, 190px); }
 .burst-strip-item > button { position: relative; width: 100%; padding: 0; overflow: hidden; text-align: left; background: var(--surface); }
 .burst-strip-item.selected > button { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
 .burst-strip .image-load { width: 100%; aspect-ratio: 3 / 2; }

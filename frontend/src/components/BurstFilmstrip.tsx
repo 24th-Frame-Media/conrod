@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type CSSProperties } from 'react';
 import { LoadableImage } from './Media';
 import { KeeperMark, RankBadge, StarPill } from './Stars';
 import { DecisionPill } from './DecisionPill';
@@ -9,11 +9,13 @@ import type { Frame, MarkValues } from '../lib/types';
 import { t } from '../lib/i18n.mjs';
 
 /** The `burst-strip` markup shared with `StackGrid`'s expanded card: a horizontal scroller of one burst's frames, in shooting order. */
-export function BurstFilmstrip({ frames, keeperIds, selectedId, culled, rankOf, composition, onSelect, onOpen, onDecide }: {
+export function BurstFilmstrip({ frames, keeperIds, selectedId, culled, rankOf, composition, onSelect, onOpen, onDecide, itemWidth }: {
   frames: Frame[]; keeperIds: ReadonlySet<number>; selectedId: number | null;
   culled: (frame: Frame) => boolean; rankOf?: (frame: Frame) => number | undefined;
   /** Show each frame's background against the stack's own median (the expanded stack strip does; the loupe and compare strips are compact). */
   composition?: boolean;
+  /** Width of one frame, in px. The expanded stack passes the grid's own cell width so opening a burst does not shrink it. */
+  itemWidth?: number;
   onSelect: (id: number) => void; onOpen?: () => void;
   /** Keep or cull one frame from its pill; the pill stops the click, so it never selects or opens the frame. */
   onDecide?: (id: number, values: MarkValues) => void;
@@ -30,7 +32,7 @@ export function BurstFilmstrip({ frames, keeperIds, selectedId, culled, rankOf, 
     else if (item.offsetLeft + item.offsetWidth > el.scrollLeft + el.clientWidth) el.scrollLeft = item.offsetLeft + item.offsetWidth - el.clientWidth + 4;
   }, [selectedId]);
   return (
-    <div className="burst-strip" ref={strip}>
+    <div className="burst-strip" ref={strip} style={itemWidth ? ({ '--strip-item': `${itemWidth}px` } as CSSProperties) : undefined}>
       {frames.map((frame) => {
         const isBest = keeperIds.has(frame.id);
         const isCulled = culled(frame);

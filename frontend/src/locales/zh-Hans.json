@@ -1374,7 +1374,6 @@
   "Needs more video memory than this card has free.": "需要的显存超过此显卡的可用显存。",
   "Needs more video memory, has {card}.": "需要更多显存，但只有 {card}。",
   "Needs more video memory, no usable graphics card.": "需要更多显存，但没有可用的显卡。",
-  "Needs review": "需要审阅",
   "New": "新建",
   "New albums": "新相册",
   "new host": "新主机",
@@ -1427,7 +1426,6 @@
   "No models in the pool. Enable a service and pick its models.": "池中没有模型。启用一个服务并选择其模型。",
   "No moments spotted yet": "尚未发现瞬间",
   "No next frame or burst pick to compare against": "没有可比较的下一帧或连拍选择",
-  "no number": "无编号",
   "No online helper is set up.": "未设置在线助手。",
   "No other photo found, try again": "未找到其他照片，请重试",
   "No packages waiting": "没有等待中的包",
@@ -2619,5 +2617,16 @@
   "Suggested keeper": "建议保留",
   "The model read {read}; the entry list says otherwise.": "模型读作 {read}，参赛名单与此不符。",
   "This number is not in the entry list, so the read is unsure. Check it, or correct the number.": "此号码不在参赛名单中，因此读数不确定。请核对或更正号码。",
-  "Undo limit reached. The oldest decisions can no longer be undone.": "已达到撤销上限，最早的决定无法再撤销。"
+  "Undo limit reached. The oldest decisions can no longer be undone.": "已达到撤销上限，最早的决定无法再撤销。",
+  "{culled} of {count} frames in this burst are culled. The rest are still in play.": "此连拍中 {count} 张有 {culled} 张已排除，其余仍在候选。",
+  "Culled {culled}/{count}": "已排除 {culled}/{count}",
+  "Every photo in this album": "此相册中的全部照片",
+  "Keepers (incl. suggested)": "保留（含建议）",
+  "No 4-star pick": "没有 4 星选择",
+  "No keeper, suggested pick or rejection yet": "尚无保留、建议或排除",
+  "People boxes are shown but people reading is off for this album": "已显示人物框，但此相册的人物读取已关闭",
+  "Photos with a vehicle that has no number or plate read, or a shaky group match": "车辆未读到号码或车牌，或分组匹配不确定的照片",
+  "Photos you kept, plus the engine's suggested pick in each burst. Undecided does not count either.": "你保留的照片，加上每次连拍中引擎建议的照片。未决定也不计入。",
+  "Photos you rejected, or the engine culled": "你排除的，或引擎排除的照片",
+  "The three best-ranked frames of every burst": "每次连拍中排名前三的照片"
 }

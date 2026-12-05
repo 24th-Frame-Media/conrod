@@ -419,7 +419,7 @@ export type Attributes = Partial<Record<AttributeKey, string>> & { colour_hex?: 
   entry?: 'confirmed' | 'not_listed'; entry_conflict?: string[]; read_make?: string | null; read_model?: string | null; read_team?: string | null; read_driver?: string | null; hand?: string[] };
 export type KnownVehicle = { plate: string; old_plate?: string; make?: string; model?: string; colour?: string; team?: string; race_number?: string; driver?: string; country?: string };
 export type Page = 'Library' | 'Scan' | 'Identify' | 'Review' | 'Known vehicles' | 'Settings';
-export type View = 'all' | 'keepers' | 'undecided' | 'rejected' | 'top3' | 'review' | 'needsLook';
+export type View = 'all' | 'keepers' | 'undecided' | 'rejected' | 'top3' | 'needsLook';
 export type Sort = 'review' | 'best' | 'worst' | 'frame' | 'pick' | 'taste';
 /** Which subjects identification reads: the suggested keeper of each burst, or every subject. */
 export type Scope = 'keepers' | 'everything';

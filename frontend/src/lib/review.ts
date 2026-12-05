@@ -273,9 +273,9 @@ export function visibleFrames(frames: Frame[], facts: Map<number, FrameFacts>, f
     if (f.facet && !facetValues(x, f.facet.kind)?.includes(f.facet.value)) return false;
     if (f.label && frameLabel(frame, { keeper: keepers.has(frame.id), pickLabel }) !== f.label) return false;
     if (f.view === 'rejected') return decisionOf(frame, x) === 'rejected';
-    if (f.view === 'undecided') return decisionOf(frame, x) === 'undecided';
+    // Keepers includes the engine's suggestions; the two views must not both count a frame.
+    if (f.view === 'undecided') return !keepers.has(frame.id) && decisionOf(frame, x) === 'undecided';
     if (f.view === 'keepers') return keepers.has(frame.id);
-    if (f.view === 'review') return !x?.cull && !x?.reviewed;
     if (f.view === 'top3') return Boolean(top3?.has(frame.id));
     if (f.view === 'needsLook') return !x?.cull && needsLook(x);
     return true;

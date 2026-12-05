@@ -1374,7 +1374,6 @@
   "Needs more video memory than this card has free.": "Braucht mehr Grafikspeicher, als diese Karte frei hat.",
   "Needs more video memory, has {card}.": "Braucht mehr Grafikspeicher, hat {card}.",
   "Needs more video memory, no usable graphics card.": "Braucht mehr Grafikspeicher, keine nutzbare Grafikkarte.",
-  "Needs review": "Muss geprüft werden",
   "New": "Neu",
   "New albums": "Neue Alben",
   "new host": "neuer Host",
@@ -1427,7 +1426,6 @@
   "No models in the pool. Enable a service and pick its models.": "Keine Modelle im Pool. Aktiviere einen Dienst und wähle seine Modelle.",
   "No moments spotted yet": "Noch keine Momente erkannt",
   "No next frame or burst pick to compare against": "Kein nächster Frame oder Serienkandidat zum Vergleichen",
-  "no number": "keine Nummer",
   "No online helper is set up.": "Es ist kein Online-Helfer eingerichtet.",
   "No other photo found, try again": "Kein anderes Foto gefunden, versuch es erneut",
   "No packages waiting": "Keine Pakete warten",
@@ -2619,5 +2617,16 @@
   "Suggested keeper": "Vorgeschlagen",
   "The model read {read}; the entry list says otherwise.": "Das Modell las {read}; die Startliste sagt etwas anderes.",
   "This number is not in the entry list, so the read is unsure. Check it, or correct the number.": "Diese Nummer steht nicht in der Startliste, die Lesung ist also unsicher. Prüfe sie oder korrigiere die Nummer.",
-  "Undo limit reached. The oldest decisions can no longer be undone.": "Rückgängig-Limit erreicht. Die ältesten Entscheidungen lassen sich nicht mehr rückgängig machen."
+  "Undo limit reached. The oldest decisions can no longer be undone.": "Rückgängig-Limit erreicht. Die ältesten Entscheidungen lassen sich nicht mehr rückgängig machen.",
+  "{culled} of {count} frames in this burst are culled. The rest are still in play.": "{culled} von {count} Fotos dieser Serie sind verworfen. Die übrigen sind noch im Spiel.",
+  "Culled {culled}/{count}": "Verworfen {culled}/{count}",
+  "Every photo in this album": "Jedes Foto in diesem Album",
+  "Keepers (incl. suggested)": "Behalten (inkl. vorgeschlagen)",
+  "No 4-star pick": "Keine 4-Sterne-Wahl",
+  "No keeper, suggested pick or rejection yet": "Noch kein Behalten, Vorschlag oder Verwerfen",
+  "People boxes are shown but people reading is off for this album": "Personenrahmen werden angezeigt, aber das Lesen von Personen ist für dieses Album aus",
+  "Photos with a vehicle that has no number or plate read, or a shaky group match": "Fotos mit einem Fahrzeug ohne gelesene Nummer oder Kennzeichen, oder mit unsicherer Gruppenzuordnung",
+  "Photos you kept, plus the engine's suggested pick in each burst. Undecided does not count either.": "Fotos, die du behalten hast, plus der Vorschlag des Motors in jeder Serie. Offene zählen ebenfalls nicht.",
+  "Photos you rejected, or the engine culled": "Fotos, die du verworfen hast, oder die der Motor verworfen hat",
+  "The three best-ranked frames of every burst": "Die drei bestbewerteten Fotos jeder Serie"
 }
