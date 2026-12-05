@@ -49,7 +49,7 @@ export function ReviewSidebar({ view, onView, filters, patch, show, showCounts, 
             {STAR_STEPS.map((n) => (
               <button key={n} type="button" className={`side-chip${filters.minStars === n ? ' on' : ''}`} aria-pressed={filters.minStars === n} title={n === 5 ? t('Five stars') : n === 0 ? t('Any rating') : t('{stars} stars or more', { stars: n })}
                 onClick={() => patch({ minStars: n })}>
-                {starLabel(n)}{n > 0 && <span className="chip-star" aria-hidden="true">{'\u2605'}</span>}<span className="side-count">{(starCounts[n] ?? 0).toLocaleString()}</span>
+                {t(starLabel(n))}{n > 0 && <span className="chip-star" aria-hidden="true">{'\u2605'}</span>}<span className="side-count">{(starCounts[n] ?? 0).toLocaleString()}</span>
               </button>
             ))}
           </div>
