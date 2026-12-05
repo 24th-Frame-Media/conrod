@@ -1,7 +1,8 @@
 name: Release (Rust)
 
 # Tag-triggered: push v1.0.0 and this builds the Windows installer and a portable
-# zip and attaches them, with checksums, to a GitHub Release. A tag with a suffix
+# zip, the Linux Flatpak bundle and tarball, and attaches them, with checksums,
+# to a GitHub Release. A tag with a suffix
 # (v1.0.0-beta.1) is published as a pre-release, which is not "latest".
 on:
   push:
@@ -65,15 +66,49 @@ jobs:
       # by --selftest below), so it is left out here; clippy still compiles it.
       - run: cargo test --release --workspace --exclude conrod-app
 
-  # Builds and publishes in one job: contents: write is needed for the two
-  # softprops/action-gh-release steps at the end, so it is granted here.
+  # The same gate on Linux (WebGPU instead of DirectML, WebKitGTK 4.1). The
+  # packages mirror .github/workflows/check.yml.
+  test-linux:
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Install the Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config curl file patchelf \
+            libwebkit2gtk-4.1-dev libsoup-3.0-dev libgtk-3-dev \
+            libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev \
+            libvulkan-dev libimage-exiftool-perl libarchive-tools
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build the frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+      - name: Test the frontend
+        working-directory: frontend
+        run: npm test
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --release --workspace --exclude conrod-app
+
+  # Builds the Windows assets and hands them to the publish job below.
   build-windows:
     needs: [test]
     # An if: on a job replaces the implicit success() check, so ask for it.
     if: needs.test.result == 'success' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: windows-latest
-    permissions:
-      contents: write
     timeout-minutes: 90
     steps:
       # Full history and tags: scripts/release-notes.mjs walks commits between tags to write the
@@ -238,6 +273,142 @@ jobs:
             dist/Conrod-*-win64-setup.exe
             dist/SHA256SUMS.txt
             dist/latest.json
+            dist/release-body.md
+
+  # The Linux assets: the Flatpak bundle the kapsikkum/apps Flatpak repo
+  # imports, and a tarball of the same binaries. packaging/flatpak/build.sh
+  # compiles inside the org.gnome.Sdk//51 container, so the binaries link the
+  # glibc, WebKitGTK 4.1 and libsoup 3 of the runtime the Flatpak runs on, then
+  # packages them with flatpak-builder. The tarball therefore needs glibc 2.44.
+  # No Linux entry goes into latest.json: Tauri's updater installs only
+  # AppImages on Linux, and a Flatpak updates from its repo.
+  build-linux:
+    needs: [test-linux]
+    if: needs.test-linux.result == 'success' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Work out the version
+        id: version
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "value=$INPUT_VERSION" >> "$GITHUB_OUTPUT"
+          else
+            echo "value=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check the version everywhere
+        env:
+          VERSION: v${{ steps.version.outputs.value }}
+        run: node scripts/check-version.mjs "$VERSION"
+
+      - name: Install the packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            flatpak flatpak-builder appstream desktop-file-utils \
+            patchelf zstd imagemagick
+          # Ubuntu 24.04 keeps unprivileged user namespaces behind AppArmor;
+          # bubblewrap (flatpak run, flatpak-builder) needs them.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          key: flatpak-gnome-51
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build the frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Build the Flatpak and the tarball
+        run: packaging/flatpak/build.sh
+
+      # Installs the bundle the way a user would and runs the shipped
+      # conrod-cli inside the sandbox: --selftest downloads the models, loads
+      # each one (on the CPU here; runners have no GPU), puts a frame through
+      # the detector, sharpness and OCR, runs ExifTool and opens a database.
+      - name: Self-test the Flatpak
+        env:
+          VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          flatpak install --user --noninteractive --bundle "dist/Conrod-$VERSION-x86_64.flatpak"
+          flatpak run --command=sh com.kapsikkum.Conrod -c \
+            'for f in /app/bin/Conrod /app/bin/conrod-cli /app/lib/conrod/*.so* /app/lib/conrod/llama-server; do ldd "$f" | grep "not found" && exit 1; done; true'
+          flatpak run --env=CONROD_HOME="$RUNNER_TEMP/conrod-home" \
+            --command=conrod-cli com.kapsikkum.Conrod selftest
+
+      - name: Checksums
+        working-directory: dist
+        env:
+          VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          sha256sum "Conrod-$VERSION-x86_64.flatpak" "conrod-$VERSION-x86_64-linux.tar.zst" > SHA256SUMS-linux.txt
+          cat SHA256SUMS-linux.txt
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: Conrod-linux
+          path: |
+            dist/Conrod-*-x86_64.flatpak
+            dist/conrod-*-x86_64-linux.tar.zst
+            dist/SHA256SUMS-linux.txt
+
+  # Publishes once both platforms built, so a release never goes out with half
+  # its assets. contents: write is needed for the softprops steps, so it is
+  # granted here only.
+  publish:
+    needs: [build-windows, build-linux]
+    if: needs.build-windows.result == 'success' && needs.build-linux.result == 'success' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    timeout-minutes: 30
+    steps:
+      - name: Work out the version
+        id: version
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "value=$INPUT_VERSION" >> "$GITHUB_OUTPUT"
+          else
+            echo "value=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: dist
+          merge-multiple: true
+
+      # One SHA256SUMS.txt for every asset (the in-app updater reads the
+      # installer's line), and a Linux paragraph under the Windows one.
+      - name: Merge the checksums and the release body
+        working-directory: dist
+        env:
+          VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          cat SHA256SUMS-linux.txt >> SHA256SUMS.txt
+          rm SHA256SUMS-linux.txt
+          cat SHA256SUMS.txt
+          {
+            echo
+            echo "**Linux:** the Flatpak (\`Conrod-$VERSION-x86_64.flatpak\`, GNOME 51 runtime) installs from"
+            echo "the kapsikkum-apps Flatpak repo or by itself with \`flatpak install --user Conrod-$VERSION-x86_64.flatpak\`."
+            echo "The tarball (\`conrod-$VERSION-x86_64-linux.tar.zst\`) needs glibc 2.44 or newer and the distro's WebKitGTK 4.1."
+          } >> release-body.md
 
       - name: Publish the release
         if: startsWith(github.ref, 'refs/tags/')
@@ -247,6 +418,8 @@ jobs:
           files: |
             dist/Conrod-*-win64.zip
             dist/Conrod-*-win64-setup.exe
+            dist/Conrod-*-x86_64.flatpak
+            dist/conrod-*-x86_64-linux.tar.zst
             dist/SHA256SUMS.txt
             dist/latest.json
           generate_release_notes: true

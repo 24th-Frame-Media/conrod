@@ -2,16 +2,39 @@
 <component type="desktop-application">
   <id>com.kapsikkum.Conrod</id>
   <name>Conrod</name>
-  <summary>Cull, review and keyword your photographs</summary>
+  <summary>Cull a shoot and keep only your best frames</summary>
+  <developer id="com.kapsikkum">
+    <name>kapsikkum</name>
+  </developer>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>AGPL-3.0-only</project_license>
   <description>
-    <p>Conrod culls a shoot for you: it finds the subjects, judges sharpness and framing, groups bursts and picks the keepers, then keywords the rest. Models run locally on your GPU.</p>
+    <p>Conrod goes through a shoot with you. It finds the subjects, checks focus, blur and closed eyes, groups bursts and picks the strongest frame of each, so you start from a short list instead of thousands of photos.</p>
+    <p>It also reads number plates, race numbers and livery text, names the people you have taught it, and writes ratings, labels and keywords that Lightroom and other editors pick up.</p>
+    <ul>
+      <li>Works with RAW and JPEG files straight from the card, a disk or a network share</li>
+      <li>Runs on your own graphics card; your photos never leave your computer</li>
+      <li>Optional built-in AI models name makes, models and moments</li>
+    </ul>
   </description>
   <launchable type="desktop-id">com.kapsikkum.Conrod.desktop</launchable>
   <url type="homepage">https://github.com/24th-Frame-Media/conrod</url>
+  <url type="bugtracker">https://github.com/24th-Frame-Media/conrod/issues</url>
+  <categories>
+    <category>Graphics</category>
+    <category>Photography</category>
+  </categories>
+  <requires>
+    <display_length compare="ge">900</display_length>
+  </requires>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
   <content_rating type="oars-1.1" />
   <releases>
-    <release version="1.0.0-beta.8" date="2026-11-29" />
+    <release version="1.0.2" date="2026-12-05" />
+    <release version="1.0.1" date="2026-12-05" />
+    <release version="1.0.0" date="2026-12-05" />
   </releases>
 </component>
