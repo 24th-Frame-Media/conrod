@@ -6,6 +6,7 @@ import type { Runner } from '../state/hooks';
 import { t } from '../lib/i18n.mjs';
 
 import { tx } from '../lib/i18n.mjs';
+import { engineText } from '../lib/engineText.mjs';
 type PoolId = 'cull' | 'detect' | 'preview' | 'identify';
 
 export type LocalConcurrency = {
@@ -116,7 +117,7 @@ export function WorkerPanel({
           const l = limits[poolId];
           return (
             <li key={p.id}>
-              <span className="wp-name"><b>{t(p.label)}</b><small className="muted">{t(l.hint ?? p.hint)}</small></span>
+              <span className="wp-name"><b>{t(p.label)}</b><small className="muted">{l.hint ? engineText(l.hint) : t(p.hint)}</small></span>
               <span className="wp-step">
                 <button className="ghost small" aria-label={t('Fewer {pool} workers', { pool: t(p.label).toLowerCase() })} disabled={l.current <= l.min} onClick={() => set(p.key, poolId, l.current - 1)}>−</button>
                 <span className="mono wp-n" aria-live="polite" title={t('{min}–{max}, default {default}', { min: l.min, max: l.max, default: l.default })}>{l.current}</span>

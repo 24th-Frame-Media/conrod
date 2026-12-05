@@ -18,6 +18,9 @@ import { t, tn } from './i18n.mjs';
 
 /** Fixed engine phrases, each translated when it is asked for, not at import. */
 const EXACT = {
+  // Worker limits.
+  'One at a time: detector sessions share one graphics context on this system.': () =>
+    t('One at a time: detector sessions share one graphics context on this system.'),
   // Task-hub labels.
   'Finding photos': () => t('Finding photos'),
   'Reading capture times': () => t('Reading capture times'),
