@@ -2408,6 +2408,7 @@
   "Undecided": "Undecided",
   "Undo": "Undo",
   "undo / redo the last decision (a stack action is one step)": "undo / redo the last decision (a stack action is one step)",
+  "Undo limit reached. The oldest decisions can no longer be undone.": "Undo limit reached. The oldest decisions can no longer be undone.",
   "Undo reject": "Undo reject",
   "Undo reject (U)": "Undo reject (U)",
   "Undo reject (X)": "Undo reject (X)",

@@ -3,9 +3,11 @@ import { call, engine } from '../lib/api';
 import { buildFacets, buildFacts, defaultFilters, keeperIds, visibleFrames, type Filters } from '../lib/review';
 import { defaultPrefs, parsePrefs, prefsKey, type Grouping } from '../lib/album.mjs';
 import { nearestVisible } from '../lib/stacks.mjs';
-import { capture, record, redo as redoHistory, undo as undoHistory, type UndoEntry } from '../lib/undo.mjs';
+import { atLimit, capture, record, redo as redoHistory, undo as undoHistory, type UndoEntry } from '../lib/undo.mjs';
+import { createCullQueue } from '../lib/cullQueue.mjs';
 import type { Frame, MarkValues, Review } from '../lib/types';
 import type { Runner } from './hooks';
+import { useToast } from './toast';
 
 const emptyReview: Review = { frames: [], detections: [] };
 
@@ -40,9 +42,18 @@ const filtersFor = (jobId: number | null): Filters => {
  */
 export function useReview(jobId: number | null, run: Runner) {
   const [review, setReview] = useState<Review>(emptyReview);
+  /** The newest payload, including optimistic patches, for key presses that land before React renders. */
+  const reviewRef = useRef(review);
+  reviewRef.current = review;
   /** True while the album's first payload is in flight, so an empty grid can say it is loading, not empty. */
   const [loading, setLoading] = useState(jobId != null);
-  const [selected, setSelected] = useState<number | null>(null);
+  const [selected, setSelectedState] = useState<number | null>(null);
+  /** The selection current at keydown: a press must never act on the frame of the previous render. */
+  const selectedRef = useRef<number | null>(null);
+  const select = useCallback((id: number | null) => { selectedRef.current = id; setSelectedState(id); }, []);
+  /** How many decisions have aged out of the undo history, so the screen can say the limit was reached once. */
+  const [undoLimitHit, setUndoLimitHit] = useState(0);
+  const toast = useToast();
   const [filters, setFilters] = useState<Filters>(() => filtersFor(jobId));
   const [grouping, setGrouping] = useState<Grouping>(() => loadPrefs(jobId).grouping);
   /** The frame a stack was opened on; the open stack is whichever one holds it now, so regrouping cannot close it. */
@@ -55,7 +66,8 @@ export function useReview(jobId: number | null, run: Runner) {
     setViewJob(jobId);
     setFilters(filtersFor(jobId));
     setGrouping(loadPrefs(jobId).grouping);
-    setReview(emptyReview); setSelected(null); setExpanded(null); setLoading(jobId != null);
+    setReview(emptyReview); reviewRef.current = emptyReview;
+    selectedRef.current = null; setSelectedState(null); setExpanded(null); setLoading(jobId != null);
   }
 
   useEffect(() => {
@@ -69,6 +81,7 @@ export function useReview(jobId: number | null, run: Runner) {
     try {
       const r = await engine.review(jobId);
       if (current.current !== jobId) return; // the album changed while this was in flight
+      reviewRef.current = r;
       setReview(r);
     } finally {
       if (current.current === jobId) setLoading(false);
@@ -95,31 +108,45 @@ export function useReview(jobId: number | null, run: Runner) {
     const visible = new Set(frames.map((f) => f.id));
     const before = previous.current;
     previous.current = frames.map((f) => f.id);
-    setSelected((id) => {
-      if (id != null && visible.has(id)) return id;
-      if (id != null) return nearestVisible(before, visible, id) ?? frames[0]?.id ?? null;
-      return frames[0]?.id ?? null;
-    });
-  }, [frames]);
+    const id = selectedRef.current;
+    if (id != null && visible.has(id)) return;
+    select(id != null ? nearestVisible(before, visible, id) ?? frames[0]?.id ?? null : frames[0]?.id ?? null);
+  }, [frames, select]);
 
   const step = useCallback((delta: number) => {
-    setSelected((currentId) => {
-      if (!frames.length) return null;
-      const currentIndex = frames.findIndex((f) => f.id === currentId);
-      const origin = currentIndex < 0 ? (delta < 0 ? frames.length : -1) : currentIndex;
-      const index = Math.max(0, Math.min(frames.length - 1, origin + delta));
-      return frames[index]?.id ?? currentId;
-    });
-  }, [frames]);
+    if (!frames.length) { select(null); return; }
+    const currentId = selectedRef.current;
+    const currentIndex = frames.findIndex((f) => f.id === currentId);
+    const origin = currentIndex < 0 ? (delta < 0 ? frames.length : -1) : currentIndex;
+    const index = Math.max(0, Math.min(frames.length - 1, origin + delta));
+    select(frames[index]?.id ?? currentId);
+  }, [frames, select]);
 
   /** The changes this visit can step back through, newest last; a new mark clears the redo side. */
   const past = useRef<UndoEntry[]>([]);
   const future = useRef<UndoEntry[]>([]);
-  /** One engine call per frame, then one local patch for the whole list: a burst decision costs n marks, not n reloads. */
-  const applyMany = useCallback((changes: { id: number; values: MarkValues }[]) => run(async () => {
-    for (const change of changes) await engine.mark(change.id, change.values);
-    setReview((r) => changes.reduce((next, change) => patchReview(next, change.id, change.values), r));
-  }), [run]);
+  /** Engine writes run in the background, one at a time: a press never waits for the last save to finish. */
+  const saves = useRef<ReturnType<typeof createCullQueue> | null>(null);
+  const refreshNow = useRef(refresh);
+  refreshNow.current = refresh;
+  if (!saves.current) {
+    saves.current = createCullQueue({
+      save: async (id, values) => { await engine.mark(id, values); },
+      // The engine refused a write: reload its truth rather than keep an optimistic value it never stored.
+      onError: (error) => { toast(String(error), { tone: 'error' }); void refreshNow.current(); },
+    });
+  }
+  /**
+   * Apply a whole change list locally at once, then store it in the background. The grid and the cursor are
+   * truthful immediately; a second press sees the first decision even if its engine call is still in flight.
+   */
+  const applyMany = useCallback((changes: { id: number; values: MarkValues }[]) => {
+    if (!changes.length) return;
+    const patched = changes.reduce((next, change) => patchReview(next, change.id, change.values), reviewRef.current);
+    reviewRef.current = patched;
+    setReview(patched);
+    for (const change of changes) void saves.current!.enqueue(change.id, change.values);
+  }, []);
 
   /**
    * One undo step for any number of frames. The previous state of each frame is captured here, because the engine's
@@ -127,20 +154,21 @@ export function useReview(jobId: number | null, run: Runner) {
    */
   const markMany = useCallback((changes: { id: number; values: MarkValues }[]) => {
     if (loading || !changes.length) return Promise.resolve(undefined);
+    // At the cap the oldest decision stops being undoable; say so once instead of letting undo go quiet.
+    if (atLimit(past.current)) setUndoLimitHit((n) => n + 1);
     const entries = changes.map((change) => ({
       id: change.id,
-      restore: capture(review.frames.find((f) => f.id === change.id) ?? null, change.values),
+      restore: capture(reviewRef.current.frames.find((f) => f.id === change.id) ?? null, change.values),
       after: change.values,
     }));
     past.current = record(past.current, { id: entries[0].id, changes: entries });
     future.current = [];
     return applyMany(changes);
-  }, [loading, review.frames, applyMany]);
+  }, [loading, applyMany]);
 
-  const mark = useCallback((values: MarkValues, id: number | null = selected) => {
-    if (loading || id == null) return Promise.resolve(undefined);
+  const mark = useCallback((values: MarkValues, id: number) => {
     return markMany([{ id, values }]);
-  }, [loading, selected, markMany]);
+  }, [markMany]);
 
   /** Undo one decision (a single mark or a whole stack action); returns the frame the view can go back to. */
   const undo = useCallback((): number | null => {
@@ -159,6 +187,15 @@ export function useReview(jobId: number | null, run: Runner) {
     return step.entry.id;
   }, [applyMany]);
 
-  return { review, refresh, loading, pickLabel, setPickLabel, selected, setSelected, filters, patchFilters, grouping, setGrouping, expanded, setExpanded, facts, facets, keepers, frames, frame, step, mark, markMany, undo, redo };
+  /** The frame focused right now, even if the last render still shows an older one. */
+  const frameNow = useCallback((): Frame | null => {
+    const id = selectedRef.current;
+    return id == null ? null : reviewRef.current.frames.find((f) => f.id === id) ?? null;
+  }, []);
+
+  return {
+    review, refresh, loading, pickLabel, setPickLabel, selected, setSelected: select, selectedNow: () => selectedRef.current, frameNow,
+    filters, patchFilters, grouping, setGrouping, expanded, setExpanded, facts, facets, keepers, frames, frame, step, mark, markMany, undo, redo, undoLimitHit,
+  };
 }
 export type ReviewModel = ReturnType<typeof useReview>;

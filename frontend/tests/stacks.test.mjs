@@ -208,3 +208,13 @@ test('scroll target only moves when the stack is out of view and never jumps to 
   const open = stackLayout({ count: 100, cols: 4, rowH: 200, gap: 20, pad: 10, expandedIndex: 40, expandedH: 700 });
   assert.equal(scrollTopFor(open, 40, 0, 600, 10), open.rowTop(10) - 10, 'row + strip taller than the view: align the row to the top');
 });
+
+test('a sticky toolbar is never allowed to cover the focused stack', () => {
+  const layout = stackLayout({ count: 100, cols: 4, rowH: 200, gap: 20, pad: 10 });
+  // Row 1 starts at 10 + 220 = 230. At scrollTop 200 it sits 30 px down, under a 96 px toolbar.
+  assert.equal(scrollTopFor(layout, 4, 200, 600, 10, 96), 230 - 96 - 10);
+  // Fully below the toolbar already: no move.
+  assert.equal(scrollTopFor(layout, 4, 0, 600, 10, 96), null);
+  // Scrolling back up: the first row still lands below the toolbar, at the top of the scroller.
+  assert.equal(scrollTopFor(layout, 0, 3000, 600, 10, 96), 0);
+});

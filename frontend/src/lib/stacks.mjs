@@ -237,12 +237,14 @@ export function visibleRows(layout, scrollTop, viewH, overscan = 1) {
   return [Math.max(0, lo - overscan), Math.min(layout.rows, last + overscan)];
 }
 
-/** New scrollTop that brings stack `index` (and its strip, if open) into view, or null when it already is. */
-export function scrollTopFor(layout, index, scrollTop, viewH, pad) {
+/** New scrollTop that brings stack `index` (and its strip, if open) into view, or null when it already is.
+ *  `chrome` is the height of the toolbar above the scroller: the row must land below it, never under it. */
+export function scrollTopFor(layout, index, scrollTop, viewH, pad, chrome = 0) {
   const row = Math.floor(index / layout.cols);
   const top = layout.rowTop(row);
   const bottom = layout.expandedRow === row ? layout.expandedTop + layout.expandedH : top + layout.rowH;
-  if (top < scrollTop) return Math.max(0, top - pad);
-  if (bottom > scrollTop + viewH) return bottom - top + pad > viewH ? Math.max(0, top - pad) : bottom - viewH + pad;
+  const usable = Math.max(1, viewH - chrome);
+  if (top < scrollTop + chrome) return Math.max(0, top - chrome - pad);
+  if (bottom > scrollTop + viewH) return bottom - top + pad > usable ? Math.max(0, top - chrome - pad) : bottom - viewH + pad;
   return null;
 }

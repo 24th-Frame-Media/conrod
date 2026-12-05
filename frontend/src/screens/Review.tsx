@@ -1,4 +1,4 @@
-import { useMemo, useEffect, useState, useRef, type MutableRefObject } from 'react';
+import { useMemo, useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } from 'react';
 import { Confirm, Empty, Icon, Modal } from '../components/basics';
 import { Facets } from '../components/Facets';
 import { ReviewSidebar } from '../components/ReviewSidebar';
@@ -211,6 +211,20 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
   const [autoAdvance, setAutoAdvance] = useLocalFlag('conrod.autoAdvance', true);
   const [crossStacks, setCrossStacks] = useLocalFlag('conrod.crossStacks', true);
   const [cols, setCols] = useState(4);
+  /** The toolbar and decide strip above the grid: the grid scrolls under them, so "into view" starts below them. */
+  const chromeTop = useRef<HTMLDivElement>(null);
+  const [gridChrome, setGridChrome] = useState(96);
+  useLayoutEffect(() => {
+    const el = chromeTop.current;
+    if (!el) return;
+    const measure = () => setGridChrome(Math.ceil(el.getBoundingClientRect().height));
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    measure();
+    return () => observer.disconnect();
+  }, []);
+  /** Frames this burst of presses has already decided, so a repeat never moves back onto one of them. */
+  const settled = useRef(new Set<number>());
   const run = useRun();
   const toast = useToast();
   useEffect(() => { void engine.known().then(setKnown); }, [jobId]);
@@ -254,6 +268,13 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
     if (flashTimer.current) window.clearTimeout(flashTimer.current);
     flashTimer.current = window.setTimeout(() => setFlashId(null), 240);
   };
+  // The undo history holds 500 decisions; say once when the oldest starts dropping, never silently.
+  const undoWarned = useRef(false);
+  useEffect(() => {
+    if (!rv.undoLimitHit || undoWarned.current) return;
+    undoWarned.current = true;
+    toast(t('Undo limit reached. The oldest decisions can no longer be undone.'));
+  }, [rv.undoLimitHit, toast]);
   const nameOf = (id: number | null) => {
     const f = id == null ? null : rv.review.frames.find((x) => x.id === id);
     return f ? filename(f.path) : 'photo';
@@ -410,7 +431,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
     const stack = stackOf.get(id);
     if (!stack) return null;
     if (values.rejected) {
-      const within = nextUndecided(stack.frames, id, (f) => f.id !== id && undecided(f), { wrap: false });
+      const within = nextUndecided(stack.frames, id, (f) => f.id !== id && !settled.current.has(f.id) && undecided(f), { wrap: false });
       if (within != null) return within;
     }
     const next = stepStack(navStacks, id, 1);
@@ -428,9 +449,10 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
    */
   const stackAction = (mode: 'keep' | 'cull', stack?: StackView) => {
     if (!canAct()) return;
+    const here = rv.selectedNow();
     const target = stack
-      ? stack.frames.find((f) => f.id === selected) ?? stack.lead
-      : view === 'compare' ? activeCompareFrame : frame;
+      ? stack.frames.find((f) => f.id === here) ?? stack.lead
+      : view === 'compare' ? activeCompareFrame : rv.frameNow();
     if (!target) return;
     const members = stack ? stack.frames : stackFramesOf(target);
     const changes = stackDecision(members, mode === 'keep' ? target.id : 'cull');
@@ -518,8 +540,10 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
     },
     mark: (values) => {
       if (!canAct()) return;
-      const target = view === 'compare' ? activeCompareFrame : frame;
+      // Read the selection and the frame now: keys can arrive faster than React renders during a cull.
+      const target = view === 'compare' ? activeCompareFrame : rv.frameNow();
       if (!target) return;
+      settled.current.add(target.id);
       const next = autoAdvance && !compareTwo && (values.picked === true || values.rejected === true) ? advanceFrom(target.id, values) : null;
       decide(values, target.id);
       if (next != null) flash(next);
@@ -927,7 +951,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
 
   return (
     <div className="review">
-      <div className={`review-under top${view !== 'grid' ? ' away' : ''}`} aria-hidden={view !== 'grid' ? true : undefined}>
+      <div className={`review-under top${view !== 'grid' ? ' away' : ''}`} aria-hidden={view !== 'grid' ? true : undefined} ref={chromeTop}>
       <div className="toolbar">
         <div className="screen-bar-title">
           <h1 title={currentJob?.root}>{currentJob?.label ?? t('Album')}</h1>
@@ -1192,11 +1216,13 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
       <div className="review-main" aria-busy={rv.loading || undefined}>
         {stacked
           ? <StackGrid stacks={shown} selectedKey={selectedKey} selectedId={selected} expandedKey={expandedKey} keeperIds={keepers} facts={facts} suggestions={suggestions} softBursts={softBursts} flashId={flashId}
+              chrome={gridChrome}
               culled={(f) => Boolean(facts.get(f.id)?.cull)} onToggle={toggleStack} onSelect={selectFrame} onOpen={openViewer} onPick={acceptSuggestion}
               onDecide={(id, values) => decide(values, id)} onReject={(id, rejected) => decide({ rejected }, id)} onStackAction={(stack, mode) => stackAction(mode, stack)}
               ariaLabel={groupingNow === 'dupes' ? 'Duplicate stacks' : groupingNow === 'vehicles' ? 'Vehicle stacks' : 'Burst stacks'} minW={cell}
               empty={emptyState} />
           : <PhotoGrid frames={frames} facts={facts} ranks={ranks} keepers={keepers} singletons={singletons} suggestions={suggestions} selected={selected} flashId={flashId} onSelect={selectFrame} onOpen={openViewer} onCols={setCols} minW={Math.round(cell * 0.75)}
+              chrome={gridChrome}
               onReject={(id, rejected) => decide({ rejected }, id)} onPick={acceptSuggestion} onDecide={(id, values) => decide(values, id)} empty={emptyState} />}
         {rv.loading && (
           <div className="grid-loading" role="status" aria-live="polite">

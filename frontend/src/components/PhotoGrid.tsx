@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { asset } from '../lib/api';
 import { filename, type FrameFacts } from '../lib/review';
 import type { Frame, MarkValues } from '../lib/types';
@@ -88,12 +88,14 @@ type Props = {
   onDecide?: (id: number, values: MarkValues) => void;
   /** Cards per row, so up/down can move one row. */
   onCols?: (cols: number) => void;
+  /** Height of the toolbar above the scroller: "into view" starts below it, never under it. */
+  chrome?: number;
   /** The narrowest a card may be, from the size slider. */
   minW?: number;
 };
 
 /** Windowed grid: only the rows in view are mounted, so a 5 000-frame album scrolls like a 50-frame one. */
-export function PhotoGrid({ frames, facts, ranks, keepers, singletons, suggestions, selected, flashId, empty, onSelect, onOpen, onReject, onPick, onDecide, checked, onToggle, onCols, minW = MIN_W }: Props) {
+export function PhotoGrid({ frames, facts, ranks, keepers, singletons, suggestions, selected, flashId, empty, onSelect, onOpen, onReject, onPick, onDecide, checked, onToggle, onCols, minW = MIN_W, chrome = 0 }: Props) {
   const wrap = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 900, h: 600 });
@@ -130,21 +132,21 @@ export function PhotoGrid({ frames, facts, ranks, keepers, singletons, suggestio
   const last = Math.min(rows, Math.ceil((top + size.h) / rowH) + 1);
 
   // Keep the selected card in view when the selection moves, not when the list refreshes.
-  const layout = useRef({ frames, cols, rowH });
-  useEffect(() => { layout.current = { frames, cols, rowH }; });
+  const layout = useRef({ frames, cols, rowH, chrome });
+  useEffect(() => { layout.current = { frames, cols, rowH, chrome }; });
   useEffect(() => {
-    const { frames: list, cols: c, rowH: h } = layout.current;
+    const { frames: list, cols: c, rowH: h, chrome: chromeH } = layout.current;
     const i = list.findIndex((f) => f.id === selected);
     const el = wrap.current;
     if (i < 0 || !el) return;
     const y = Math.floor(i / c) * h;
     const behavior = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
-    if (y < el.scrollTop) el.scrollTo({ top: y, behavior });
+    if (y < el.scrollTop + chromeH) el.scrollTo({ top: Math.max(0, y - chromeH - PAD), behavior });
     else if (y + h + PAD * 2 > el.scrollTop + el.clientHeight) el.scrollTo({ top: y + h + PAD * 2 - el.clientHeight, behavior });
   }, [selected]);
 
   return (
-    <div className="grid-wrap" ref={wrap} onScroll={onScroll}>
+    <div className="grid-wrap" ref={wrap} onScroll={onScroll} style={{ '--review-chrome': `${chrome}px` } as CSSProperties}>
       <div className="grid-inner" ref={inner} role="listbox" aria-label={t("Photographs")} style={{ height: Math.max(0, rows * rowH - GAP) }}>
         {frames.slice(first * cols, last * cols).map((f, n) => {
           const i = first * cols + n;

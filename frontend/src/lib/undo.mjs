@@ -12,8 +12,16 @@ export function capture(frame, values) {
   return restore;
 }
 
-/** Keep at most `limit` entries; the newest is last. */
-export function record(past, entry, limit = 100) {
+/** How many decisions one visit can step back through. A cull of 300 frames must fit; 500 costs little memory. */
+export const UNDO_LIMIT = 500;
+
+/** True when the history is full, so the next decision makes the oldest one un-undoable. */
+export function atLimit(past, limit = UNDO_LIMIT) {
+  return (past?.length ?? 0) >= limit;
+}
+
+/** Keep at most `limit` entries; the newest is last. At the cap the oldest decision is dropped, never the newest. */
+export function record(past, entry, limit = UNDO_LIMIT) {
   const next = [...(past ?? []), entry];
   return next.length > limit ? next.slice(next.length - limit) : next;
 }

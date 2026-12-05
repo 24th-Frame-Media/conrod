@@ -123,8 +123,10 @@ const StackCard = memo(function StackCard({ stack, selected, open, suggestion, s
  * Shared renderer for grouped-photo grids (burst, duplicate or vehicle stacks). Windowed: only the rows near the
  * viewport are mounted, so a 3 000-frame shoot costs what a 50-frame one does. The open stack's strip sits under its row.
  */
-export function StackGrid({ stacks, selectedKey, selectedId, expandedKey, keeperIds, facts, suggestions, softBursts, culled, flashId, onToggle, onSelect, onOpen, onPick, onDecide, onReject, onStackAction, ariaLabel, empty, minW = MIN_W }: {
+export function StackGrid({ stacks, selectedKey, selectedId, expandedKey, keeperIds, facts, suggestions, softBursts, culled, chrome = 0, flashId, onToggle, onSelect, onOpen, onPick, onDecide, onReject, onStackAction, ariaLabel, empty, minW = MIN_W }: {
   stacks: StackView[]; selectedKey: string | null; selectedId: number | null; expandedKey: string | null; keeperIds: ReadonlySet<number>;
+  /** Height of the toolbar above the scroller: "into view" starts below it, never under it. */
+  chrome?: number;
   /** A frame a decision just moved to: the card holding it gets a brief highlight. */
   flashId?: number | null;
   /** What each card knows about its frames: chips, panning, the cull reason. */
@@ -195,13 +197,13 @@ export function StackGrid({ stacks, selectedKey, selectedId, expandedKey, keeper
 
   // Bring the focused stack into view when the focus moves, not when the list refreshes underneath it.
   const selectedIndex = useMemo(() => (selectedKey == null ? -1 : stacks.findIndex((s) => s.key === selectedKey)), [stacks, selectedKey]);
-  const latest = useRef({ layout, selectedIndex, size });
-  useEffect(() => { latest.current = { layout, selectedIndex, size }; });
+  const latest = useRef({ layout, selectedIndex, size, chrome });
+  useEffect(() => { latest.current = { layout, selectedIndex, size, chrome }; });
   useEffect(() => {
-    const { layout: l, selectedIndex: index, size: s } = latest.current;
+    const { layout: l, selectedIndex: index, size: s, chrome: c } = latest.current;
     const el = wrap.current;
     if (index < 0 || !el) return;
-    const next = scrollTopFor(l, index, el.scrollTop, s.h, PAD);
+    const next = scrollTopFor(l, index, el.scrollTop, s.h, PAD, c);
     if (next != null) el.scrollTo({ top: next, behavior: 'auto' });
   }, [selectedKey, expandedKey]);
 
@@ -215,7 +217,7 @@ export function StackGrid({ stacks, selectedKey, selectedId, expandedKey, keeper
   const openKept = openFrames.filter((f) => f.picked && !f.rejected).length;
 
   return (
-    <div className="burst-grid" ref={wrap} onScroll={onScroll}>
+    <div className="burst-grid" ref={wrap} onScroll={onScroll} style={{ '--review-chrome': `${chrome}px` } as CSSProperties}>
       <div className="burst-grid-inner" ref={inner} role="list" aria-label={ariaLabel} style={{ height: layout.height }}>
         {items.map((stack, n) => {
           const i = first * layout.cols + n;

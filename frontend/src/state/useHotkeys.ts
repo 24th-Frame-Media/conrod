@@ -1,6 +1,6 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { applyDecision } from '../lib/decisions.mjs';
-import { ownsActivationKeys } from '../lib/hotkeyScope.mjs';
+import { isEditableTarget, ownsActivationKeys } from '../lib/hotkeyScope.mjs';
 import type { MarkValues, Page } from '../lib/types';
 
 export type Hotkeys = {
@@ -43,11 +43,13 @@ export type Hotkeys = {
 /** One window-level key handler; it always sees the latest props and never fires from a text field. */
 export function useHotkeys(keys: Hotkeys) {
   const latest = useRef(keys);
-  useEffect(() => { latest.current = keys; });
+  useLayoutEffect(() => { latest.current = keys; });
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
-      if (target?.closest?.('input,textarea,select') || e.altKey) return;
+      // Typing fields own every key; a button in the toolbar or sidebar does not. Navigation keys stay live there,
+      // so Shift+Tab goes back a burst even after focus has landed on a chrome button.
+      if (isEditableTarget(target) || e.altKey) return;
       const h = latest.current;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'i' && !e.shiftKey) { e.preventDefault(); h.openImport(); return; }
       // Undo and redo are the only shortcuts with a modifier.
@@ -70,7 +72,8 @@ export function useHotkeys(keys: Hotkeys) {
       if (k === 'f8') { e.preventDefault(); h.togglePanel('insp'); return; }
       if (k === '\\' && !document.querySelector('dialog[open]')) { e.preventDefault(); h.toggleAllPanels(); return; }
       if (h.page !== 'Review') return;
-      if (k === 'tab' && !target?.closest?.('.toolbar, .sidebar, .inspector')) { e.preventDefault(); h.nextBurst(e.shiftKey ? -1 : 1); return; }
+      // Navigation keys work from the grid and from a chrome button; only a typing field keeps them (guarded above).
+      if (k === 'tab') { e.preventDefault(); h.nextBurst(e.shiftKey ? -1 : 1); return; }
       if (k === 'arrowright' || k === 'j') { e.preventDefault(); h.stepFrame(1, e.repeat); }
       else if (k === 'arrowleft' || k === 'k') { e.preventDefault(); h.stepFrame(-1, e.repeat); }
       else if (k === 'arrowdown') { e.preventDefault(); h.stepBurst(1); }
