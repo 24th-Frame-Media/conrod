@@ -1594,6 +1594,7 @@
   "On this PC (built-in).": "En este PC (integrado).",
   "On this PC (runtime installs automatically when enabled).": "En este PC (el entorno de ejecución se instala solo al activarlo).",
   "On this PC.": "En este PC.",
+  "One at a time: detector sessions share one graphics context on this system.": "De una en una: las sesiones del detector comparten un contexto gráfico en este sistema.",
   "One car at a time, clean and sharp": "Un coche a la vez, limpio y nítido",
   "One download that picks up where it left off. It carries on after setup.": "Una descarga que continúa donde se quedó. Sigue después de la configuración.",
   "One key, many model makers. The decision routers can see photos too.": "Una clave, muchos fabricantes de modelos. Los enrutadores de decisión también ven fotos.",

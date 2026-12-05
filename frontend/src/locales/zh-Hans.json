@@ -1559,6 +1559,7 @@
   "On this PC (built-in).": "此电脑（内置）。",
   "On this PC (runtime installs automatically when enabled).": "此电脑（启用后运行时会自动安装）。",
   "On this PC.": "此电脑。",
+  "One at a time: detector sessions share one graphics context on this system.": "一次一个：检测器会话在此系统上共享一个图形上下文。",
   "One car at a time, clean and sharp": "一次一辆车，干净清晰",
   "One download that picks up where it left off. It carries on after setup.": "一次下载，会从上次中断处继续。设置完成后也会继续。",
   "One key, many model makers. The decision routers can see photos too.": "一个密钥，多家模型厂商。决策路由也能看图。",

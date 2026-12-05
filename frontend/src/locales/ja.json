@@ -1559,6 +1559,7 @@
   "On this PC (built-in).": "この PC（内蔵）。",
   "On this PC (runtime installs automatically when enabled).": "この PC（有効にするとランタイムが自動でインストールされます）。",
   "On this PC.": "この PC。",
+  "One at a time: detector sessions share one graphics context on this system.": "1 つずつ：このシステムでは検出セッションが 1 つのグラフィックスコンテキストを共有します。",
   "One car at a time, clean and sharp": "1 台ずつ、きれいでシャープに",
   "One download that picks up where it left off. It carries on after setup.": "中断した場所から再開する 1 回のダウンロードです。セットアップ後も続きます。",
   "One key, many model makers. The decision routers can see photos too.": "1 つのキーで多数のモデル提供元を利用できます。判断ルーターも写真を見られます。",
