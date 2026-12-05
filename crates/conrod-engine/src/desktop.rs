@@ -3620,9 +3620,15 @@ mod tests {
     #[test]
     fn a_flatpak_is_recognised_by_its_marker_or_its_id() {
         assert_eq!(install_kind_with(None, false), "standard");
-        assert_eq!(install_kind_with(Some("app.conrod.Conrod"), false), "flatpak");
+        assert_eq!(
+            install_kind_with(Some("app.conrod.Conrod"), false),
+            "flatpak"
+        );
         assert_eq!(install_kind_with(None, true), "flatpak");
-        assert_eq!(install_kind_with(Some("app.conrod.Conrod"), true), "flatpak");
+        assert_eq!(
+            install_kind_with(Some("app.conrod.Conrod"), true),
+            "flatpak"
+        );
     }
 
     #[test]
