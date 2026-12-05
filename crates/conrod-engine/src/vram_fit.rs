@@ -15,6 +15,7 @@
 //! A card that "fits" on paper can still spill, so the numbers err toward
 //! serial.
 
+use conrod_core::model_size::{ModelSize, SizedModel};
 use conrod_core::models;
 use conrod_core::packs::{self, VisionPack};
 use conrod_core::profile::ShootPreset;
@@ -26,6 +27,9 @@ use serde_json::{json, Value};
 /// The decision model (Conrod Decider): 2.17 GB weights, 0.82 GB projector, KV
 /// and compute buffers. Measured 3.96 GiB resident on an RX 6700 XT (Vulkan/RADV).
 pub const DECIDER_2B_BYTES: u64 = 4 * GIB;
+/// The decision model's Smaller build: 1.36 GB weights, 0.45 GB 8-bit
+/// projector. Measured 3.04 GiB resident.
+pub const DECIDER_SMALL_BYTES: u64 = 304 * GIB / 100;
 /// qwen3-vl:8b Q4_K_M plus its projector, with `num_ctx` 8192.
 pub const VISION_BYTES: u64 = 6 * GIB;
 /// The spotter (Qwen3-VL-2B fine-tune, Q8_0 + F16 projector) behind the
@@ -114,22 +118,30 @@ pub fn fit(card_bytes: u64, decision_bytes: u64, vision_bytes: u64) -> Fit {
     }
 }
 
-/// The footprint of the decision model: its files plus the context allowance,
-/// never less than the documented size.
+/// The footprint of the decision model in the size it uses: its files plus
+/// the context allowance, never less than that size's measured footprint.
 pub fn decider_bytes() -> u64 {
-    let mut total = 0u64;
-    for name in [models::DECIDER_2B, models::DECIDER_2B_MMPROJ] {
-        let Some(path) = models::find(name) else {
-            return DECIDER_2B_BYTES;
-        };
-        let Ok(meta) = std::fs::metadata(path) else {
-            return DECIDER_2B_BYTES;
-        };
-        total = total.saturating_add(meta.len());
+    let size = crate::decider::service().size();
+    let variant = SizedModel::Decider.variant(size);
+    let files = models::variant_files(variant).and_then(|(weights, mmproj)| {
+        let weights = std::fs::metadata(weights).ok()?.len();
+        let mmproj = std::fs::metadata(mmproj).ok()?.len();
+        Some(weights.saturating_add(mmproj))
+    });
+    decider_bytes_for(size, files)
+}
+
+/// [`decider_bytes`] from numbers: one size, and its files' bytes when they
+/// are on disk.
+pub fn decider_bytes_for(size: ModelSize, files: Option<u64>) -> u64 {
+    let floor = match size {
+        ModelSize::Best => DECIDER_2B_BYTES,
+        ModelSize::Small => DECIDER_SMALL_BYTES,
+    };
+    match files {
+        Some(bytes) => bytes.saturating_add(CONTEXT_ALLOWANCE).max(floor),
+        None => floor,
     }
-    total
-        .saturating_add(CONTEXT_ALLOWANCE)
-        .max(DECIDER_2B_BYTES)
 }
 
 /// The vision service identify would call when it runs on this machine.
@@ -176,7 +188,8 @@ pub fn local_vision(settings: &Settings) -> Option<(String, String)> {
 }
 
 /// What the built-in vision server holds for `pack`: a developer override's
-/// real file size when set, else the pack's measured footprint.
+/// real file size when set, else the pack's measured footprint (for the
+/// Spotter, the size in use).
 pub fn builtin_vision_bytes_for(pack: &VisionPack) -> u64 {
     if let Some(model) = models::vlm_override().and_then(|o| o.model) {
         let mmproj = models::vlm_override().and_then(|o| o.mmproj);
@@ -187,7 +200,7 @@ pub fn builtin_vision_bytes_for(pack: &VisionPack) -> u64 {
             .unwrap_or(0);
         return weights + projector;
     }
-    pack.vram_bytes
+    models::pack_vram(pack)
 }
 
 /// What the built-in vision server holds for today's default pack (the shim's
@@ -332,6 +345,37 @@ mod tests {
         const { assert!(DECIDER_2B_BYTES <= conrod_decider::gating::VRAM_NEEDED) };
         let bytes = decider_bytes();
         assert!(bytes >= DECIDER_2B_BYTES);
+    }
+
+    #[test]
+    fn the_fit_uses_the_size_in_use_for_both_models() {
+        // Each size's footprint, floor first, real files when larger.
+        assert_eq!(decider_bytes_for(ModelSize::Best, None), DECIDER_2B_BYTES);
+        assert_eq!(
+            decider_bytes_for(ModelSize::Small, None),
+            DECIDER_SMALL_BYTES
+        );
+        let big = 5 * GIB;
+        let got = decider_bytes_for(ModelSize::Small, Some(big));
+        assert_eq!(got, big + CONTEXT_ALLOWANCE);
+        const { assert!(DECIDER_SMALL_BYTES < DECIDER_2B_BYTES) };
+        use conrod_decider::gating::VRAM_NEEDED_SMALL;
+        const { assert!(DECIDER_SMALL_BYTES <= VRAM_NEEDED_SMALL) };
+        // A 6 GiB card: both Best models do not fit together, both Smaller do.
+        let spotter = |size| SizedModel::Spotter.variant(size).vram_bytes;
+        let best = fit(6 * GIB, DECIDER_2B_BYTES, spotter(ModelSize::Best));
+        assert!(!best.fits_both);
+        assert_eq!(best.mode, Mode::Serial);
+        let small = fit(6 * GIB, DECIDER_SMALL_BYTES, spotter(ModelSize::Small));
+        assert!(small.fits_both);
+        assert_eq!(small.mode, Mode::Concurrent);
+        // A 3 GiB card holds the Smaller Spotter alone, never the Best one.
+        assert!(fit(3 * GIB, 0, spotter(ModelSize::Small)).vision_fits);
+        assert!(!fit(3 * GIB, 0, spotter(ModelSize::Best)).vision_fits);
+        // The Best Spotter is the pack's figure.
+        let vehicles = packs::pack_for_id("vehicles").unwrap();
+        assert_eq!(spotter(ModelSize::Best), vehicles.vram_bytes);
+        assert_eq!(spotter(ModelSize::Best), SPOTTER_BYTES);
     }
 
     #[test]

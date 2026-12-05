@@ -1054,6 +1054,14 @@ impl Desktop {
                 Some(pack) => crate::setup::remove_pack(self, pack),
                 None => Err(format!("There is no reader called {}.", a.pack)),
             },
+            Command::RemoveModelSize(a) => {
+                let model = conrod_core::model_size::SizedModel::parse(&a.model);
+                let size = conrod_core::model_size::ModelSize::parse(&a.size);
+                match (model, size) {
+                    (Some(model), Some(size)) => crate::sizes::remove(model, size),
+                    _ => Err(format!("There is no {} {} model.", a.size, a.model)),
+                }
+            }
             Command::CheckModelUpdates {} => crate::updates::check_now(self),
             Command::InstallModelUpdate(a) => crate::updates::install(self, &a.id),
             Command::ModelsStatus {} => Ok(self.models_status()),
@@ -1367,6 +1375,8 @@ impl Desktop {
             // Newer builds of the Spotter and the Decider: the last check's
             // answer, whether one is running, and whether the daily one is on.
             "updates": crate::updates::snapshot(&settings),
+            // Best quality or Smaller and faster, for each built-in model.
+            "sizes": crate::sizes::snapshot(&settings),
         })
     }
 

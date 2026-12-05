@@ -301,7 +301,8 @@ pub fn hold_size(model: SizedModel, size: Option<ModelSize>) {
     HELD.lock().unwrap_or_else(|e| e.into_inner())[slot(model)] = size;
 }
 
-fn held_size(model: SizedModel) -> Option<ModelSize> {
+/// The size a model is loaded with right now, if it is.
+pub fn held_size(model: SizedModel) -> Option<ModelSize> {
     HELD.lock().unwrap_or_else(|e| e.into_inner())[slot(model)]
 }
 

@@ -90,6 +90,15 @@ pub struct RemovePackArgs {
     pub pack: String,
 }
 
+/// Which size of which built-in model to remove ("Remove the other size").
+#[derive(Debug, Deserialize)]
+pub struct ModelSizeArgs {
+    /// `spotter` or `decider`.
+    pub model: String,
+    /// `best` or `small`.
+    pub size: String,
+}
+
 /// Which offered model update to install: its id from the `updates` snapshot.
 #[derive(Debug, Deserialize)]
 pub struct ModelUpdateArgs {
@@ -570,6 +579,8 @@ pub enum Command {
     InstallModels(InstallModelsArgs),
     /// Remove one installed reader pack's two files and their parts.
     RemovePack(RemovePackArgs),
+    /// Remove the size of a built-in model that is not in use, to free disk.
+    RemoveModelSize(ModelSizeArgs),
     /// Look for newer builds of Conrod's own models now, in the background.
     CheckModelUpdates {},
     /// Download, verify and switch to one offered model update.
@@ -727,6 +738,15 @@ mod tests {
         };
         assert_eq!(a.pack, "vehicles");
         assert!(Command::parse("remove_pack", json!({})).is_err());
+        let Ok(Command::RemoveModelSize(a)) = Command::parse(
+            "remove_model_size",
+            json!({"model": "spotter", "size": "best"}),
+        ) else {
+            panic!()
+        };
+        assert_eq!((a.model.as_str(), a.size.as_str()), ("spotter", "best"));
+        let missing = Command::parse("remove_model_size", json!({"model": "spotter"}));
+        assert!(missing.is_err());
         assert!(matches!(
             Command::parse("check_model_updates", Value::Null),
             Ok(Command::CheckModelUpdates {})

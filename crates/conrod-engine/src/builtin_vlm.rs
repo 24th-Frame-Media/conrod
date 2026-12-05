@@ -25,6 +25,7 @@
 //!   a crash.
 
 use crate::lock;
+use conrod_core::model_size::{SizeChoice, SizedModel};
 use conrod_core::models;
 use conrod_core::packs::{self, VisionPack};
 use std::collections::VecDeque;
@@ -453,9 +454,17 @@ pub fn apply_settings(settings: &conrod_core::settings::Settings) {
     }
     let changed = models::vlm_override() != over;
     models::set_vlm_override(over);
-    if changed {
+    // The size setting: the next read loads the other size's files.
+    models::set_free_vram_probe(free_vram);
+    let resized = models::set_size_choice(SizeChoice::parse(&settings.model_size));
+    if changed || resized {
         service().unload();
     }
+}
+
+/// The card's free video memory, for choosing a model size.
+fn free_vram() -> Option<u64> {
+    conrod_decider::vram::query().map(|gpu| gpu.free)
 }
 
 /// Held while one request is in flight against the built-in server.
@@ -617,6 +626,7 @@ impl Service {
         if let Some(mut r) = taken {
             r.proc.stop();
         }
+        models::hold_size(SizedModel::Spotter, None);
         self.changed.notify_all();
     }
 
@@ -645,6 +655,7 @@ impl Service {
         };
         if let Some(mut r) = taken {
             r.proc.stop();
+            models::hold_size(SizedModel::Spotter, None);
         }
     }
 }
@@ -701,6 +712,11 @@ fn spawn_server(mut cmd: Command) -> std::io::Result<std::process::Child> {
 
 /// Spawn `llama-server`, put it under the app's job, and wait for `/health`.
 fn start_process(cancel: &StartCancel) -> Result<Started, String> {
+    // Settle the Spotter's size before it takes the card: while it runs, the
+    // free memory it uses must not make the other size look better.
+    models::hold_size(SizedModel::Spotter, None);
+    let size = models::current_size(SizedModel::Spotter);
+    models::hold_size(SizedModel::Spotter, Some(size));
     let paths = BuiltinPaths::probe_default()?;
     let port = pick_ephemeral_port()?;
     let base_url = format!("http://127.0.0.1:{port}");

@@ -5,6 +5,7 @@
 
 use crate::desktop::Desktop;
 use crate::lock;
+use conrod_core::model_size::{self, SizedModel};
 use conrod_core::models;
 use conrod_core::packs::{self, VisionPack};
 use conrod_core::tasks::TaskHub;
@@ -35,9 +36,22 @@ pub const VISION: &[&str] = &[models::VISION, models::VISION_MMPROJ];
 /// on disk, so a Download of "the built-in vision model" fetches these.
 pub const SPOTTER: &[&str] = &[models::SPOTTER, models::SPOTTER_MMPROJ];
 
-/// The two manifest files a reader pack installs.
+/// The two manifest files a reader pack installs: for the Spotter, the size
+/// this PC uses (or would download).
 pub fn pack_assets(pack: &VisionPack) -> [&'static str; 2] {
-    [pack.weights, pack.mmproj]
+    let (weights, mmproj) = models::vision_pair(pack);
+    [weights, mmproj]
+}
+
+/// Every file a reader pack may have on disk: both sizes for the Spotter.
+fn pack_files_all(pack: &VisionPack) -> Vec<&'static str> {
+    let mut files = vec![pack.weights, pack.mmproj];
+    if let Some(model) = SizedModel::for_best_weights(pack.weights) {
+        files.extend(model.variants().iter().flat_map(|variant| variant.files()));
+    }
+    let mut seen = std::collections::HashSet::new();
+    files.retain(|file| seen.insert(*file));
+    files
 }
 
 /// The rows of the Setup card: what a person would name it, and the assets it needs.
@@ -67,6 +81,9 @@ pub fn group_id(name: &str) -> &'static str {
 /// attribute to the button that was clicked. A file tagged with a pack, or one
 /// of the reader pack's own files, reads as `pack:<id>`.
 pub fn row_id_for(asset_id: &str) -> String {
+    if crate::sizes::parse_row_id(asset_id).is_some() {
+        return asset_id.to_string();
+    }
     if let Some(rest) = asset_id.strip_prefix("pack:") {
         if packs::pack_for_id(rest).is_some() {
             return format!("pack:{rest}");
@@ -83,6 +100,8 @@ pub fn row_id_for(asset_id: &str) -> String {
     if [
         models::DECIDER_2B,
         models::DECIDER_2B_MMPROJ,
+        models::DECIDER_SMALL,
+        models::DECIDER_SMALL_MMPROJ,
         models::DECIDER_RUNTIME,
     ]
     .contains(&asset_id)
@@ -286,22 +305,22 @@ pub fn vision_row() -> Value {
     };
     // Name the weights, not the slot: the v4 spotter is what ships, and the
     // stock Qwen3-VL-8B is only the fallback when no spotter pair is on disk.
-    let name = if weights == models::SPOTTER {
+    // Either size of the Spotter counts, with its own memory figure.
+    let spotter = model_size::variant_for_weights(weights)
+        .filter(|variant| variant.model == SizedModel::Spotter);
+    let name = if spotter.is_some() {
         "Spotter 2B (built-in)"
     } else {
         "Vision model (built-in)"
     };
-    let vram_bytes = if weights == models::SPOTTER {
-        crate::vram_fit::SPOTTER_BYTES
-    } else {
-        crate::vram_fit::VISION_BYTES
-    };
+    let vram_bytes = spotter.map_or(crate::vram_fit::VISION_BYTES, |variant| variant.vram_bytes);
     json!({
         "id": "builtin-vision", "name": name, "file": weights,
         "ready": downloaded, "downloaded": downloaded, "optional": true,
         "available": available, "detail": detail,
         "assets": [weights, mmproj], "bytes": missing_bytes, "total_bytes": total_bytes,
         "vramBytes": vram_bytes,
+        "size": spotter.map(|variant| variant.size.word()),
     })
 }
 
@@ -345,6 +364,9 @@ pub fn pack_row(pack: &VisionPack) -> Value {
             missing_bytes as f64 / (1u64 << 30) as f64
         )
     };
+    // The Spotter's pack says which of its two sizes is in use.
+    let size = SizedModel::for_best_weights(pack.weights)
+        .map(|model| models::current_size(model).word());
     json!({
         "id": format!("pack:{}", pack.id), "name": pack.name, "file": weights,
         "ready": downloaded, "downloaded": downloaded, "optional": true,
@@ -354,7 +376,8 @@ pub fn pack_row(pack: &VisionPack) -> Value {
         // primary view.
         "pack": pack.id, "reads": pack.reads, "presets": pack.presets.iter().map(|p| p.name()).collect::<Vec<_>>(),
         "licence": pack.licence, "source": pack.source, "version": pack.version,
-        "published": pack.published, "vramBytes": pack.vram_bytes,
+        "published": pack.published, "vramBytes": models::pack_vram(pack),
+        "size": size,
         "progressId": format!("pack:{}", pack.id),
         "isStock": pack.is_stock(),
     })
@@ -555,7 +578,18 @@ pub fn dequeue(row: &str) -> bool {
 fn expand_ids(ids: Vec<String>) -> (Vec<String>, Option<String>) {
     let mut files = Vec::with_capacity(ids.len() + 1);
     let mut row = None;
+    let mut decider = false;
     for id in ids {
+        // One size of a built-in model: exactly its two files (a file the
+        // other size already put on disk is skipped by the install).
+        if let Some((model, size)) = crate::sizes::parse_row_id(&id) {
+            files.extend(model.variant(size).files().iter().map(|f| f.to_string()));
+            decider |= model == SizedModel::Decider;
+            if row.is_none() {
+                row = Some(id);
+            }
+            continue;
+        }
         if let Some(rest) = id.strip_prefix("pack:") {
             if let Some(pack) = packs::pack_for_id(rest) {
                 files.extend(pack_assets(pack).iter().map(|id| id.to_string()));
@@ -574,10 +608,9 @@ fn expand_ids(ids: Vec<String>) -> (Vec<String>, Option<String>) {
                 .iter()
                 .any(|pack| pack.weights == id.as_str() || pack.mmproj == id.as_str())
     });
-    if builtin
-        && models::vision_server().is_none()
-        && !files.iter().any(|id| id == models::DECIDER_RUNTIME)
-    {
+    let runtime_missing = (builtin && models::vision_server().is_none())
+        || (decider && models::decider_runtime().is_none());
+    if runtime_missing && !files.iter().any(|id| id == models::DECIDER_RUNTIME) {
         files.push(models::DECIDER_RUNTIME.to_string());
     }
     // One install per file: a pack id and a file id can name the same asset.
@@ -703,7 +736,9 @@ fn remove_pack_with(
     release();
     let manifest = assets::manifest();
     let mut removed = Vec::new();
-    for id in pack_assets(pack) {
+    // Both sizes of the Spotter: removing the reader removes all of it.
+    let files = pack_files_all(pack);
+    for id in files.iter().copied() {
         match manifest.iter().find(|asset| asset.id() == id) {
             Some(asset) => assets::remove_asset(asset)?,
             None => remove_loose_model(id),
@@ -711,7 +746,15 @@ fn remove_pack_with(
         removed.push(id);
     }
     // A newer build an update installed under another name goes too.
-    crate::updates::forget_pack_files(&pack_assets(pack));
+    crate::updates::forget_pack_files(&files);
+    if let Some(model) = SizedModel::for_best_weights(pack.weights) {
+        let roles: Vec<&str> = model
+            .variants()
+            .iter()
+            .flat_map(|variant| [variant.weights_role, variant.mmproj_role])
+            .collect();
+        crate::updates::forget_roles(&roles);
+    }
     Ok(json!({"pack": pack.id, "removed": removed}))
 }
 
@@ -1098,6 +1141,44 @@ mod tests {
     }
 
     #[test]
+    fn a_size_id_expands_to_that_sizes_files_and_reports_against_its_own_row() {
+        let _guard = HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _home = Home::new("expand-size");
+        let (ids, row) = expand_ids(vec!["size:spotter:small".into()]);
+        assert_eq!(row.as_deref(), Some("size:spotter:small"));
+        assert_eq!(ids[0], models::SPOTTER_SMALL);
+        assert_eq!(ids[1], models::SPOTTER_MMPROJ, "the shared projector");
+        let (ids, row) = expand_ids(vec!["size:decider:small".into()]);
+        assert_eq!(row.as_deref(), Some("size:decider:small"));
+        assert_eq!(ids[0], models::DECIDER_SMALL);
+        assert_eq!(ids[1], models::DECIDER_SMALL_MMPROJ);
+        assert_eq!(row_id_for("size:decider:small"), "size:decider:small");
+        assert_eq!(row_id_for(models::DECIDER_SMALL), "decider");
+        assert_eq!(row_id_for(models::SPOTTER_SMALL), "pack:vehicles");
+        // The new files are pinned, opt-in, and come from the public repos.
+        let manifest = assets::manifest();
+        for name in [
+            models::SPOTTER_SMALL,
+            models::DECIDER_SMALL,
+            models::DECIDER_SMALL_MMPROJ,
+        ] {
+            let asset = manifest.iter().find(|a| a.id() == name).expect(name);
+            assert!(asset.pinned() && asset.optional, "{name}");
+            assert!(!everything().iter().any(|id| id == name), "{name}");
+        }
+        // The variant table's byte counts are the manifest's.
+        for variant in model_size::all_variants() {
+            for (name, bytes) in [
+                (variant.weights, variant.weights_bytes),
+                (variant.mmproj, variant.mmproj_bytes),
+            ] {
+                let asset = manifest.iter().find(|a| a.id() == name).expect(name);
+                assert_eq!(asset.size, bytes, "{name}");
+            }
+        }
+    }
+
+    #[test]
     fn queued_jobs_wait_and_a_queued_one_can_be_dropped() {
         let lib = crate::testkit::Lib::new("install-queue");
         let job = |row: &str| PackJob {
@@ -1135,6 +1216,7 @@ mod tests {
         for name in [
             models::SPOTTER,
             models::SPOTTER_MMPROJ,
+            models::SPOTTER_SMALL,
             models::VISION,
             models::VISION_MMPROJ,
         ] {
@@ -1157,6 +1239,10 @@ mod tests {
         assert_eq!(out["pack"], "vehicles");
         assert!(!models_dir.join(models::SPOTTER).exists());
         assert!(!models_dir.join(models::SPOTTER_MMPROJ).exists());
+        assert!(
+            !models_dir.join(models::SPOTTER_SMALL).exists(),
+            "both sizes go with the reader"
+        );
         assert!(!models_dir
             .join(format!("{}.part", models::SPOTTER))
             .exists());

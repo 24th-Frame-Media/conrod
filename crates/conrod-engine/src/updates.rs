@@ -20,6 +20,7 @@
 use crate::desktop::Desktop;
 use crate::lock;
 use crate::setup;
+use conrod_core::model_size::{self, ModelSize, SizedModel};
 use conrod_core::model_updates::{self as mu, Installed, Kind, ModelUpdate, Tracked};
 use conrod_core::models;
 use conrod_core::settings::{data_root, Settings};
@@ -253,7 +254,24 @@ fn installed(dir: &Path, model: &Tracked, stop: &AtomicBool) -> Option<Installed
         mmproj: file_name(&mmproj)?,
         weights_sha256: hash_of(dir, &weights, stop),
         mmproj_sha256: hash_of(dir, &mmproj, stop),
+        extra: smaller_files(model),
     })
+}
+
+/// The Smaller build's files of this model that are on this PC.
+fn smaller_files(model: &Tracked) -> Vec<String> {
+    let Some(sized) = SizedModel::parse(model.id) else {
+        return Vec::new();
+    };
+    let variant = sized.variant(ModelSize::Small);
+    [
+        (variant.weights_role, variant.weights),
+        (variant.mmproj_role, variant.mmproj),
+    ]
+    .into_iter()
+    .filter_map(|(role, name)| models::find_role(role, name))
+    .filter_map(|path| file_name(&path))
+    .collect()
 }
 
 // ── the check ────────────────────────────────────────────────────────────
@@ -550,10 +568,12 @@ fn apply(d: &Desktop, update: &ModelUpdate, stop: &AtomicBool, dir: &Path) -> Re
         }
     }
     release_models();
+    // The Smaller build installs beside the Best one: nothing is superseded.
+    let adds_size = update.adds_size();
     let fresh: Vec<&str> = update.files.iter().map(|f| f.name.as_str()).collect();
     let superseded: Vec<String> = before
         .into_iter()
-        .filter(|name| !fresh.contains(&name.as_str()))
+        .filter(|name| !adds_size && !fresh.contains(&name.as_str()))
         .collect();
     let (scanning, reading, _) = activity(d);
     let leftover: Vec<String> = if scanning || reading {
@@ -565,8 +585,13 @@ fn apply(d: &Desktop, update: &ModelUpdate, stop: &AtomicBool, dir: &Path) -> Re
             .collect()
     };
     change_state(|state| {
-        // Every offer for this model was measured against the old files.
-        state.updates.retain(|u| u.model != update.model);
+        // Every offer for this model was measured against the old files. An
+        // added size changed nothing else, so only its own offer goes.
+        if adds_size {
+            state.updates.retain(|u| u.id != update.id);
+        } else {
+            state.updates.retain(|u| u.model != update.model);
+        }
         state.updated = Some(Updated {
             model: update.model.clone(),
             name: update.name.clone(),
@@ -585,11 +610,18 @@ fn apply(d: &Desktop, update: &ModelUpdate, stop: &AtomicBool, dir: &Path) -> Re
     Ok(())
 }
 
-/// Whether a file is what some model uses right now.
+/// Whether a file is what some model uses right now, in either size (the
+/// Spotter's sizes share a projector, so an update to Best must not delete it).
 fn in_use(name: &str) -> bool {
-    mu::TRACKED
+    let tracked = mu::TRACKED
         .iter()
-        .any(|m| models::current_name(m.weights) == name || models::current_name(m.mmproj) == name)
+        .any(|m| models::current_name(m.weights) == name || models::current_name(m.mmproj) == name);
+    // A size counts only while both of its files are on disk.
+    let named = |path: &Path| file_name(path).as_deref() == Some(name);
+    let sized = model_size::all_variants()
+        .filter_map(models::variant_files)
+        .any(|(weights, mmproj)| named(&weights) || named(&mmproj));
+    tracked || sized
 }
 
 /// Delete one superseded file from the data folder's models (never a bundled
@@ -620,15 +652,18 @@ pub fn tidy(d: &Desktop) {
 /// A reader pack was removed: its files may be a newer build the pointer
 /// names. Delete those too and drop their roles, so the pack really is gone.
 pub fn forget_pack_files(names: &[&str]) {
+    let roles: Vec<&str> = names.iter().copied().filter_map(models::role_of).collect();
+    forget_roles(&roles);
+}
+
+/// Drop these pointer roles and delete the newer builds they named.
+pub fn forget_roles(names: &[&str]) {
     let path = models::pointer_path();
     let mut roles = models::read_pointer(&path);
     let dir = models_dir();
     let mut changed = false;
-    for name in names {
-        let Some(role) = models::role_of(name) else {
-            continue;
-        };
-        if let Some(file) = roles.remove(role) {
+    for role in names {
+        if let Some(file) = roles.remove(*role) {
             changed = true;
             if mu::plain_file_name(&file) {
                 let _ = std::fs::remove_file(dir.join(&file));
@@ -687,6 +722,7 @@ mod tests {
                 mmproj: models::SPOTTER_MMPROJ.into(),
                 weights_sha256: Some(sha('a')),
                 mmproj_sha256: Some(sha('b')),
+                extra: Vec::new(),
             },
         )
     }
@@ -729,6 +765,7 @@ mod tests {
                 mmproj: models::DECIDER_2B_MMPROJ.into(),
                 weights_sha256: Some(sha('d')),
                 mmproj_sha256: Some(sha('e')),
+                extra: Vec::new(),
             },
         );
         let down = Fixture {
