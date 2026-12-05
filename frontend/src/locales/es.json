@@ -2671,5 +2671,17 @@
   "Sharp photo: {name}.": "Foto nítida: {name}.",
   "Sharp photo: {name}, best of its burst.": "Foto nítida: {name}, la mejor de su ráfaga.",
   "No sharp photo in this frame: {name}.": "No hay foto nítida en este fotograma: {name}.",
-  "Bursts reviewed: {reviewed} of {total}": "Ráfagas revisadas: {reviewed} de {total}"
+  "Bursts reviewed: {reviewed} of {total}": "Ráfagas revisadas: {reviewed} de {total}",
+  "Find cars again": "Buscar coches de nuevo",
+  "Find subjects again": "Buscar sujetos de nuevo",
+  "Check sharpness again": "Comprobar nitidez de nuevo",
+  "Read cars again": "Leer coches de nuevo",
+  "Read subjects again": "Leer sujetos de nuevo",
+  "Judge moments again": "Juzgar momentos de nuevo",
+  "Pick best of bursts again": "Elegir la mejor de cada ráfaga de nuevo",
+  "Look for subjects in every frame again; your reads, stars and marks stay": "Busca sujetos en cada fotograma de nuevo; tus lecturas, estrellas y marcas se mantienen",
+  "Re-measure sharpness from the pixels; a hand star is never lowered": "Vuelve a medir la nitidez desde los píxeles; una estrella manual nunca baja",
+  "Read numbers, plates and details on the new subjects only": "Lee números, matrículas y detalles solo en los sujetos nuevos",
+  "Ask the judge about each keeper frame again, then choose the keepers": "Pregunta de nuevo al juez por cada foto conservada y luego elige las conservadas",
+  "Choose the best frame of each burst again; a hand pick always wins": "Elige de nuevo el mejor fotograma de cada ráfaga; una elección manual siempre gana"
 }

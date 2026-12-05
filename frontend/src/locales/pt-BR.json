@@ -1961,7 +1961,7 @@
   "Rooms and exteriors": "Interiores e exteriores",
   "Roping catch": "Laço certeiro",
   "Round robin": "Rodízio",
-  "Run again": "Rodar de novo",
+  "Run again": "Executar de novo",
   "Run benchmark": "Rodar teste comparativo",
   "Run OCR, Decider and Vision at the same time": "Rodar OCR, Decider e Vision ao mesmo tempo",
   "Run one step again": "Executar uma etapa de novo",
@@ -2671,5 +2671,17 @@
   "Sharp photo: {name}.": "Foto nítida: {name}.",
   "Sharp photo: {name}, best of its burst.": "Foto nítida: {name}, a melhor da rajada.",
   "No sharp photo in this frame: {name}.": "Nenhuma foto nítida neste quadro: {name}.",
-  "Bursts reviewed: {reviewed} of {total}": "Rajadas revisadas: {reviewed} de {total}"
+  "Bursts reviewed: {reviewed} of {total}": "Rajadas revisadas: {reviewed} de {total}",
+  "Find cars again": "Encontrar carros de novo",
+  "Find subjects again": "Encontrar assuntos de novo",
+  "Check sharpness again": "Verificar nitidez de novo",
+  "Read cars again": "Ler carros de novo",
+  "Read subjects again": "Ler assuntos de novo",
+  "Judge moments again": "Julgar momentos de novo",
+  "Pick best of bursts again": "Escolher a melhor de cada rajada de novo",
+  "Look for subjects in every frame again; your reads, stars and marks stay": "Procura assuntos em cada quadro de novo; suas leituras, estrelas e marcas ficam",
+  "Re-measure sharpness from the pixels; a hand star is never lowered": "Mede a nitidez de novo a partir dos pixels; uma estrela manual nunca desce",
+  "Read numbers, plates and details on the new subjects only": "Lê números, placas e detalhes apenas nos assuntos novos",
+  "Ask the judge about each keeper frame again, then choose the keepers": "Pergunta ao juiz sobre cada foto conservada de novo e depois escolhe as conservadas",
+  "Choose the best frame of each burst again; a hand pick always wins": "Escolhe de novo o melhor quadro de cada rajada; uma escolha manual sempre vence"
 }

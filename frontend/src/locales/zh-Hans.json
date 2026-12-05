@@ -1925,7 +1925,7 @@
   "Rooms and exteriors": "室内和外观",
   "Roping catch": "套索套住",
   "Round robin": "轮询",
-  "Run again": "再次运行",
+  "Run again": "重新运行",
   "Run benchmark": "运行基准测试",
   "Run OCR, Decider and Vision at the same time": "同时运行 OCR、Decider 和 Vision",
   "Run one step again": "再运行一个步骤",
@@ -2632,5 +2632,17 @@
   "Sharp photo: {name}.": "清晰照片：{name}。",
   "Sharp photo: {name}, best of its burst.": "清晰照片：{name}，其连拍中的最佳。",
   "No sharp photo in this frame: {name}.": "此帧中没有清晰照片：{name}。",
-  "Bursts reviewed: {reviewed} of {total}": "已审阅的连拍：{total} 中 {reviewed}"
+  "Bursts reviewed: {reviewed} of {total}": "已审阅的连拍：{total} 中 {reviewed}",
+  "Find cars again": "重新查找车辆",
+  "Find subjects again": "重新查找主体",
+  "Check sharpness again": "重新检查清晰度",
+  "Read cars again": "重新读取车辆",
+  "Read subjects again": "重新读取主体",
+  "Judge moments again": "重新判断瞬间",
+  "Pick best of bursts again": "重新挑选每次连拍的最佳",
+  "Look for subjects in every frame again; your reads, stars and marks stay": "重新查找每帧中的主体；你的读数、星级和标记保持不变",
+  "Re-measure sharpness from the pixels; a hand star is never lowered": "从像素重新测量清晰度；手动星级绝不会降低",
+  "Read numbers, plates and details on the new subjects only": "仅读取新主体上的号码、车牌和细节",
+  "Ask the judge about each keeper frame again, then choose the keepers": "重新让评判器查看每张保留照片，然后选择保留照片",
+  "Choose the best frame of each burst again; a hand pick always wins": "重新选择每次连拍的最佳画面；手动选择始终优先"
 }

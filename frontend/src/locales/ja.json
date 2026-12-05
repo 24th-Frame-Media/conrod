@@ -2632,5 +2632,17 @@
   "Sharp photo: {name}.": "シャープな写真: {name}。",
   "Sharp photo: {name}, best of its burst.": "シャープな写真: {name}（連写の最良）。",
   "No sharp photo in this frame: {name}.": "このコマにシャープな写真はありません: {name}。",
-  "Bursts reviewed: {reviewed} of {total}": "レビュー済みの連写: {total} 中 {reviewed}"
+  "Bursts reviewed: {reviewed} of {total}": "レビュー済みの連写: {total} 中 {reviewed}",
+  "Find cars again": "車をもう一度探す",
+  "Find subjects again": "被写体をもう一度探す",
+  "Check sharpness again": "シャープさを再確認",
+  "Read cars again": "車を再読み取り",
+  "Read subjects again": "被写体を再読み取り",
+  "Judge moments again": "瞬間をもう一度判定",
+  "Pick best of bursts again": "各連写の最良をもう一度選ぶ",
+  "Look for subjects in every frame again; your reads, stars and marks stay": "各コマで被写体をもう一度探します。読み取り、星、マークは残ります",
+  "Re-measure sharpness from the pixels; a hand star is never lowered": "ピクセルからシャープさを測り直します。手動の星は下がりません",
+  "Read numbers, plates and details on the new subjects only": "新しい被写体だけの番号、ナンバー、詳細を読み取ります",
+  "Ask the judge about each keeper frame again, then choose the keepers": "キープした各写真を審査役にもう一度尋ね、キープを選び直します",
+  "Choose the best frame of each burst again; a hand pick always wins": "各連写の最良のコマをもう一度選びます。手動の選択が常に優先します"
 }

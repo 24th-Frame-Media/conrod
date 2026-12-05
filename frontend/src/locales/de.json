@@ -2632,5 +2632,17 @@
   "Sharp photo: {name}.": "Scharfes Foto: {name}.",
   "Sharp photo: {name}, best of its burst.": "Scharfes Foto: {name}, bestes seiner Serie.",
   "No sharp photo in this frame: {name}.": "Kein scharfes Foto in diesem Frame: {name}.",
-  "Bursts reviewed: {reviewed} of {total}": "Geprüfte Serien: {reviewed} von {total}"
+  "Bursts reviewed: {reviewed} of {total}": "Geprüfte Serien: {reviewed} von {total}",
+  "Find cars again": "Autos erneut finden",
+  "Find subjects again": "Motive erneut finden",
+  "Check sharpness again": "Schärfe erneut prüfen",
+  "Read cars again": "Autos erneut lesen",
+  "Read subjects again": "Motive erneut lesen",
+  "Judge moments again": "Momente erneut beurteilen",
+  "Pick best of bursts again": "Bestes jeder Serie erneut wählen",
+  "Look for subjects in every frame again; your reads, stars and marks stay": "Sucht Motive in jedem Frame erneut; deine Lesungen, Sterne und Markierungen bleiben",
+  "Re-measure sharpness from the pixels; a hand star is never lowered": "Misst die Schärfe erneut aus den Pixeln; ein manueller Stern wird nie gesenkt",
+  "Read numbers, plates and details on the new subjects only": "Liest Nummern, Kennzeichen und Details nur bei neuen Motiven",
+  "Ask the judge about each keeper frame again, then choose the keepers": "Fragt den Richter erneut zu jedem behaltenen Foto und wählt dann die Favoriten",
+  "Choose the best frame of each burst again; a hand pick always wins": "Wählt erneut das beste Foto jeder Serie; eine manuelle Wahl gewinnt immer"
 }

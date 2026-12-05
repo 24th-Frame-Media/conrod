@@ -274,7 +274,7 @@
 .review-note { flex: none; margin: var(--space-3) var(--space-5) 0; padding: var(--space-3) var(--space-4); border: 1px solid var(--line); border-left: 3px solid var(--text-mute); border-radius: var(--radius); background: var(--surface-2); color: var(--text-dim); font-size: var(--fs-sm); }
 .review-main { position: relative; flex: 1; min-height: 0; display: flex; }
 /* A real hit-blocker, not just a label: no card, strip or header under this may take a click while the album loads. */
-.grid-loading { position: absolute; inset: 0; z-index: 5; display: flex; align-items: center; justify-content: center; gap: var(--space-3); background: rgba(10, 10, 12, .56); backdrop-filter: blur(2px); color: var(--text-dim); font-size: var(--fs-sm); cursor: progress; pointer-events: auto; }
+.grid-loading { position: absolute; inset: 0; z-index: 5; display: flex; align-items: center; justify-content: center; gap: var(--space-3); background: rgba(10, 10, 12, .78); color: var(--text-dim); font-size: var(--fs-sm); cursor: progress; pointer-events: auto; }
 .grid-loading .image-spinner { position: static; margin: 0; flex: none; }
 .facet-list { list-style: none; margin: 0; padding: 0; }
 .facet-list { max-height: 260px; overflow-y: auto; }

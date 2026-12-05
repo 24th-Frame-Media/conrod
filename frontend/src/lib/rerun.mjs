@@ -1,5 +1,5 @@
 import { engineText } from './engineText.mjs';
-import { t } from './i18n.mjs';
+import { t, tx } from './i18n.mjs';
 /* Running one pipeline stage again on a finished album: the plain labels, the busy/running state read from the engine's operation keys, and the done toast. Pure, so node --test can import it. */
 
 /** The stages a rerun can name, in the order the scan runs them. */
@@ -9,19 +9,19 @@ export const RERUN_STAGES = ['detect', 'rate', 'identify', 'moments', 'pick'];
 export const RERUN_KIND = 'Rerunning';
 
 const LABELS = {
-  detect: { vehicles: 'Find cars again', subjects: 'Find subjects again' },
-  rate: { vehicles: 'Check sharpness again', subjects: 'Check sharpness again' },
-  identify: { vehicles: 'Read cars again', subjects: 'Read subjects again' },
-  moments: { vehicles: 'Judge moments again', subjects: 'Judge moments again' },
-  pick: { vehicles: 'Pick best of bursts again', subjects: 'Pick best of bursts again' },
+  detect: { vehicles: tx('Find cars again'), subjects: tx('Find subjects again') },
+  rate: { vehicles: tx('Check sharpness again'), subjects: tx('Check sharpness again') },
+  identify: { vehicles: tx('Read cars again'), subjects: tx('Read subjects again') },
+  moments: { vehicles: tx('Judge moments again'), subjects: tx('Judge moments again') },
+  pick: { vehicles: tx('Pick best of bursts again'), subjects: tx('Pick best of bursts again') },
 };
 
 const HINTS = {
-  detect: 'Look for subjects in every frame again; your reads, stars and marks stay',
-  rate: 'Re-measure sharpness from the pixels; a hand star is never lowered',
-  identify: 'Read numbers, plates and details on the new subjects only',
-  moments: 'Ask the judge about each keeper frame again, then choose the keepers',
-  pick: 'Choose the best frame of each burst again; a hand pick always wins',
+  detect: tx('Look for subjects in every frame again; your reads, stars and marks stay'),
+  rate: tx('Re-measure sharpness from the pixels; a hand star is never lowered'),
+  identify: tx('Read numbers, plates and details on the new subjects only'),
+  moments: tx('Ask the judge about each keeper frame again, then choose the keepers'),
+  pick: tx('Choose the best frame of each burst again; a hand pick always wins'),
 };
 
 /** Whatever was stored (or nothing) becomes a stage the rest of the UI can switch on, or null. */
@@ -32,13 +32,14 @@ export function rerunStageOf(value) {
 /** The plain button label for a stage. A shoot with no vehicles reads "subjects", not "cars". */
 export function rerunLabel(stage, { vehicles = true } = {}) {
   const entry = LABELS[rerunStageOf(stage)];
-  if (!entry) return 'Run again';
-  return vehicles ? entry.vehicles : entry.subjects;
+  if (!entry) return t(tx('Run again'));
+  return t(vehicles ? entry.vehicles : entry.subjects);
 }
 
 /** The menu hint for a stage; an unknown stage has none. */
 export function rerunHint(stage) {
-  return HINTS[rerunStageOf(stage)] ?? '';
+  const hint = HINTS[rerunStageOf(stage)];
+  return hint ? t(hint) : '';
 }
 
 /** The engine operation key a stage rerun runs under. */

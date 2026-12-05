@@ -2632,5 +2632,17 @@
   "Sharp photo: {name}.": "Net fotoğraf: {name}.",
   "Sharp photo: {name}, best of its burst.": "Net fotoğraf: {name}, serisinin en iyisi.",
   "No sharp photo in this frame: {name}.": "Bu karede net fotoğraf yok: {name}.",
-  "Bursts reviewed: {reviewed} of {total}": "İncelenen seriler: {total} içinde {reviewed}"
+  "Bursts reviewed: {reviewed} of {total}": "İncelenen seriler: {total} içinde {reviewed}",
+  "Find cars again": "Arabaları yeniden bul",
+  "Find subjects again": "Özneleri yeniden bul",
+  "Check sharpness again": "Netliği yeniden kontrol et",
+  "Read cars again": "Arabaları yeniden oku",
+  "Read subjects again": "Özneleri yeniden oku",
+  "Judge moments again": "Anları yeniden değerlendir",
+  "Pick best of bursts again": "Her serinin en iyisini yeniden seç",
+  "Look for subjects in every frame again; your reads, stars and marks stay": "Her karede özneleri yeniden arar; okumaların, yıldızların ve işaretlerin kalır",
+  "Re-measure sharpness from the pixels; a hand star is never lowered": "Netliği piksellerden yeniden ölçer; elle verilen yıldız asla düşmez",
+  "Read numbers, plates and details on the new subjects only": "Yalnızca yeni öznelerde numara, plaka ve ayrıntıları okur",
+  "Ask the judge about each keeper frame again, then choose the keepers": "Her tutulan fotoğrafı hakeme yeniden sorar, sonra tutulanları seçer",
+  "Choose the best frame of each burst again; a hand pick always wins": "Her serinin en iyi karesini yeniden seçer; elle seçim her zaman kazanır"
 }
