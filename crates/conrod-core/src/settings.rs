@@ -624,6 +624,9 @@ pub struct Settings {
     pub min_rating: i64,
     pub require_label: String,
     pub close_to_tray: bool,
+    /// Look for newer builds of Conrod's own models on Hugging Face once a
+    /// day, in the background. Off, only "Check now" looks.
+    pub check_model_updates: bool,
     pub write_sidecar_for_raw: bool,
     pub overwrite_caption: bool,
     pub keyword_prefix: String,
@@ -838,6 +841,7 @@ impl Default for Settings {
             min_rating: 0,
             require_label: String::new(),
             close_to_tray: true,
+            check_model_updates: true,
             write_sidecar_for_raw: true,
             overwrite_caption: false,
             keyword_prefix: String::new(),

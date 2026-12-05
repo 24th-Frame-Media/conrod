@@ -14,6 +14,7 @@
 //! an earlier install may have left behind for the two plate models.
 
 use crate::settings::data_root;
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
@@ -126,12 +127,95 @@ fn candidates(name: &str) -> Vec<PathBuf> {
     dirs
 }
 
-/// The full path of a model file, if it exists anywhere we look.
+/// The full path of a model file, if it exists anywhere we look. A file a
+/// model update replaced (see [`ROLES`]) resolves to its newer build when
+/// the pointer file names one that is on disk.
 pub fn find(name: &str) -> Option<PathBuf> {
+    match role_of(name) {
+        Some(_) => resolve(&read_pointer(&pointer_path()), name, find_exact),
+        None => find_exact(name),
+    }
+}
+
+fn find_exact(name: &str) -> Option<PathBuf> {
     candidates(name)
         .into_iter()
         .map(|d| d.join(name))
         .find(|p| p.is_file())
+}
+
+/// The model files an update may replace with a newer build under another
+/// name: (role in the pointer file, compiled-in file name).
+pub const ROLES: [(&str, &str); 4] = [
+    ("spotter", SPOTTER),
+    ("spotter-mmproj", SPOTTER_MMPROJ),
+    ("decider", DECIDER_2B),
+    ("decider-mmproj", DECIDER_2B_MMPROJ),
+];
+
+/// The role a compiled-in file name fills, if an update may replace it.
+pub fn role_of(name: &str) -> Option<&'static str> {
+    ROLES
+        .iter()
+        .find(|(_, file)| *file == name)
+        .map(|(role, _)| *role)
+}
+
+/// `<data>/models/current.json`: which file each role uses after an update.
+pub fn pointer_path() -> PathBuf {
+    data_root().join("models").join("current.json")
+}
+
+/// The role -> file name map in the pointer file. A missing or unreadable
+/// file, and any entry that is not a bare file name, count as absent: the
+/// compiled-in names stand, so an install from before updates keeps working.
+pub fn read_pointer(path: &Path) -> BTreeMap<String, String> {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return BTreeMap::new();
+    };
+    let value: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+    let Some(roles) = value["roles"].as_object() else {
+        return BTreeMap::new();
+    };
+    roles
+        .iter()
+        .filter_map(|(role, file)| {
+            let file = file.as_str()?;
+            crate::model_updates::plain_file_name(file)
+                .then(|| (role.clone(), file.to_string()))
+        })
+        .collect()
+}
+
+/// Replace the pointer file in one rename, so a reader never sees half of it.
+pub fn write_pointer(path: &Path, roles: &BTreeMap<String, String>) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let text = serde_json::to_string_pretty(&serde_json::json!({ "roles": roles }))?;
+    let staged = path.with_extension("json.tmp");
+    std::fs::write(&staged, text)?;
+    std::fs::rename(&staged, path)
+}
+
+/// The pointer's choice for `name` when `locate` finds it, else `name` itself.
+fn resolve(
+    roles: &BTreeMap<String, String>,
+    name: &str,
+    locate: impl Fn(&str) -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    let chosen = role_of(name).and_then(|role| roles.get(role));
+    chosen
+        .and_then(|file| locate(file.as_str()))
+        .or_else(|| locate(name))
+}
+
+/// The file name a compiled-in model name stands for on this PC right now:
+/// the pointer's newer build when it is on disk, else the name itself.
+pub fn current_name(name: &str) -> String {
+    find(name)
+        .and_then(|path| path.file_name().map(|f| f.to_string_lossy().into_owned()))
+        .unwrap_or_else(|| name.to_string())
 }
 
 /// The folder holding the OCR models (PP-OCRv4, else the older v3), which the
@@ -649,6 +733,62 @@ mod tests {
         let env = root.join("mine/tar");
         touch(&env);
         assert_eq!(pick(Some(&env)), Some(env.canonicalize().unwrap()));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_pointer_names_a_newer_build_and_falls_back_to_the_compiled_in_name() {
+        let root = scratch("pointer");
+        let v5 = "conrod-spotter-2b-v5-q8_0.gguf";
+        touch(&root.join(SPOTTER));
+        let locate = |name: &str| Some(root.join(name)).filter(|p| p.is_file());
+        // No pointer: the compiled-in name.
+        let none = BTreeMap::new();
+        assert_eq!(resolve(&none, SPOTTER, locate), Some(root.join(SPOTTER)));
+        // A pointer to a file that is not there (a failed or deleted update):
+        // still the compiled-in name, never "missing".
+        let mut roles = BTreeMap::new();
+        roles.insert("spotter".to_string(), v5.to_string());
+        assert_eq!(resolve(&roles, SPOTTER, locate), Some(root.join(SPOTTER)));
+        // The newer build on disk wins.
+        touch(&root.join(v5));
+        assert_eq!(resolve(&roles, SPOTTER, locate), Some(root.join(v5)));
+        // Only the role's own name is redirected.
+        assert_eq!(resolve(&roles, DETECTOR, locate), None);
+        assert_eq!(
+            resolve(&roles, SPOTTER_MMPROJ, locate),
+            None,
+            "the projector has its own role"
+        );
+        // With the old file gone the newer build still answers.
+        std::fs::remove_file(root.join(SPOTTER)).unwrap();
+        assert_eq!(resolve(&roles, SPOTTER, locate), Some(root.join(v5)));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_pointer_file_round_trips_and_ignores_anything_but_bare_file_names() {
+        let root = scratch("pointer-file");
+        let path = root.join("models").join("current.json");
+        assert!(read_pointer(&path).is_empty(), "no file is no pointer");
+        let mut roles = BTreeMap::new();
+        roles.insert("decider".to_string(), "conrod-decider-2b-v5-q8_0.gguf".to_string());
+        write_pointer(&path, &roles).unwrap();
+        assert_eq!(read_pointer(&path), roles);
+        assert!(!path.with_extension("json.tmp").exists());
+        std::fs::write(
+            &path,
+            r#"{"roles":{"spotter":"../../etc/passwd","decider":"/tmp/x.gguf","decider-mmproj":7,"spotter-mmproj":"ok.gguf"}}"#,
+        )
+        .unwrap();
+        let read = read_pointer(&path);
+        assert_eq!(read.len(), 1, "{read:?}");
+        assert_eq!(read.get("spotter-mmproj").map(String::as_str), Some("ok.gguf"));
+        std::fs::write(&path, "not json").unwrap();
+        assert!(read_pointer(&path).is_empty());
+        assert_eq!(role_of(SPOTTER), Some("spotter"));
+        assert_eq!(role_of(DECIDER_2B_MMPROJ), Some("decider-mmproj"));
+        assert_eq!(role_of(VISION), None);
         std::fs::remove_dir_all(&root).unwrap();
     }
 

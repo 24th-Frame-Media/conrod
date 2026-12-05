@@ -1303,6 +1303,7 @@ fn settings_match_snapshot() {
         m.remove("cull_exposure"); // Rust-only: blown / crushed frames are culled
         m.remove("lightroom_bridge"); // Rust-only: the plug-in installer
         m.remove("auto_apply"); // Rust-only: stars and picks applied at album finish
+        m.remove("check_model_updates"); // Rust-only: the daily model update check
         m.remove("vlm_reasoning"); // Rust-only: whether the vision model may think
                                    // Rust-only: developer model overrides do not exist in the
                                    // Python app's settings snapshot.
