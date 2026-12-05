@@ -2616,5 +2616,15 @@
   "What Conrod read is a suggestion until you accept it.": "Lo que Conrod leyó es una sugerencia hasta que lo aceptes.",
   "Write ratings and picks to XMP as it scans": "Escribir valoraciones y selecciones en XMP mientras analiza",
   "No number": "Sin número",
-  "No {subjects} found in this photo": "No se encontraron {subjects} en esta foto"
+  "No {subjects} found in this photo": "No se encontraron {subjects} en esta foto",
+  "album": "álbum",
+  "albums": "álbumes",
+  "copy": "copia",
+  "copies": "copias",
+  "frame": "fotograma",
+  "frames": "fotogramas",
+  "photo": "foto",
+  "photos": "fotos",
+  "setting": "ajuste",
+  "settings": "ajustes"
 }

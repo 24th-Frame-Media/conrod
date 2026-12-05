@@ -2577,5 +2577,15 @@
   "What Conrod read is a suggestion until you accept it.": "Conrod 读取的内容在你接受之前只是建议。",
   "Write ratings and picks to XMP as it scans": "扫描时将评分和精选写入 XMP",
   "No number": "无号码",
-  "No {subjects} found in this photo": "此照片中没有{subjects}"
+  "No {subjects} found in this photo": "此照片中没有{subjects}",
+  "album": "相册",
+  "albums": "相册",
+  "copy": "副本",
+  "copies": "副本",
+  "frame": "帧",
+  "frames": "帧",
+  "photo": "照片",
+  "photos": "照片",
+  "setting": "设置",
+  "settings": "设置"
 }

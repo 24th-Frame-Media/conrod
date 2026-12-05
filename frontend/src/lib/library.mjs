@@ -21,6 +21,14 @@ export const SORT_OPTIONS = [
 ];
 
 // ── tiny formatters (mirrors of format.ts) ──
+/** The count nouns, marked for the catalog tool: they reach t() through `plural()`
+ *  as variables, so the extractor cannot see them at the call sites. */
+export const COUNT_NOUNS = Object.freeze({
+  album: tx('album'), albums: tx('albums'), copy: tx('copy'), copies: tx('copies'),
+  frame: tx('frame'), frames: tx('frames'), photo: tx('photo'), photos: tx('photos'),
+  setting: tx('setting'), settings: tx('settings'),
+});
+
 export const plural = (n, one, many = `${one}s`) => t('{count} {noun}', { count: fmtNumber(n), noun: t(n === 1 ? one : many) });
 export const pct = (done, total) => (total > 0 ? Math.min(100, Math.round((done * 100) / total)) : 0);
 export const shortDate = (unix) => fmtDate(unix * 1000);

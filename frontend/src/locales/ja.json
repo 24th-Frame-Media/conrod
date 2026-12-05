@@ -2577,5 +2577,15 @@
   "What Conrod read is a suggestion until you accept it.": "Conrod が読み取った内容は、承認するまで提案です。",
   "Write ratings and picks to XMP as it scans": "スキャン中に評価とピックを XMP に書き込む",
   "No number": "番号なし",
-  "No {subjects} found in this photo": "この写真には{subjects}がありません"
+  "No {subjects} found in this photo": "この写真には{subjects}がありません",
+  "album": "アルバム",
+  "albums": "アルバム",
+  "copy": "コピー",
+  "copies": "コピー",
+  "frame": "コマ",
+  "frames": "コマ",
+  "photo": "写真",
+  "photos": "写真",
+  "setting": "設定",
+  "settings": "設定"
 }
