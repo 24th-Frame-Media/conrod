@@ -37,7 +37,7 @@ export type SizeRow = {
 export function sizeRow(
   model: ModelSizeModel | null | undefined,
   option: ModelSizeOption | null | undefined,
-  opts?: { choice?: string; install?: InstallInfo | null; queue?: readonly string[]; recommended?: string | null },
+  opts?: { choice?: string; install?: InstallInfo | null; queue?: readonly string[]; recommended?: string | null; active?: boolean },
 ): SizeRow;
 export function sizeStateWord(row: SizeRow | null | undefined): string;
 export function otherSizeToRemove(
@@ -66,4 +66,10 @@ export function wizardSizeChoice(
   models: readonly (ModelSizeModel | null | undefined)[],
   freeBytes: number | null | undefined,
 ): SizeChoiceWord;
+export type SimpleSizeOption = WizardSizeOption & { size: SizeChoiceWord };
+export function simpleSizeOptions(
+  models: readonly (ModelSizeModel | null | undefined)[],
+  freeBytes: number | null | undefined,
+  choice?: string,
+): SimpleSizeOption[];
 export function setSize(size: string): { model_size: SizeChoiceWord };

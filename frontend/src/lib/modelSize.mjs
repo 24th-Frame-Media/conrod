@@ -127,11 +127,13 @@ export function sizesBusy({ install = null, queue = [] } = {}) {
  * (or Try again), Use, and nothing while it downloads. A download is disabled
  * while any install runs, and when the card cannot hold the size.
  */
-export function sizeRow(model, option, { choice = SIZE_AUTO, install = null, queue = [], recommended = null } = {}) {
+export function sizeRow(model, option, { choice = SIZE_AUTO, install = null, queue = [], recommended = null, active = true } = {}) {
   const size = option && option.size;
   const id = option && (option.progressId || sizeRowId((model && model.id) || '', size));
   const busy = sizesBusy({ install, queue });
-  const inUse = Boolean(option && option.installed && model && model.active === size);
+  // `active` is the model's own switch (the Decider can be installed and off):
+  // a row is "in use" only while that switch is on.
+  const inUse = Boolean(active && option && option.installed && model && model.active === size);
   const base = {
     size, label: sizeLabel(size, option && option.vramBytes), download: sizeDownloadWords(option),
     selected: choice === size, recommended: recommended === size, inUse,
@@ -149,7 +151,7 @@ export function sizeRow(model, option, { choice = SIZE_AUTO, install = null, que
   }
   if (arr(queue).includes(id)) return { ...base, state: 'queued' };
   if (option.installed) {
-    return { ...base, state: inUse ? 'in-use' : 'installed', actions: { ...base.actions, use: !inUse && choice !== size } };
+    return { ...base, state: inUse ? 'in-use' : 'installed', actions: { ...base.actions, use: active && !inUse && choice !== size } };
   }
   if (option.fits === false) return { ...base, state: 'too-big' };
   return { ...base, state: 'missing', actions: { ...base.actions, download: true, disabled: busy } };
@@ -229,6 +231,42 @@ export function wizardSizeChoice(choice, models, freeBytes) {
     if (!known || largestNeed(models, choice) <= Number(freeBytes)) return choice;
   }
   return recommended ?? (SIZES.includes(choice) ? choice : SIZE_AUTO);
+}
+
+/**
+ * The Settings card's three choices in order: Automatic, Best quality, Smaller
+ * and faster. Unlike the wizard, Automatic stays its own selected row: the
+ * radio follows the saved word exactly, and the recommendation is a tag on the
+ * concrete size Automatic would pick. Labels carry the largest need of the two
+ * models, the same figure the status line uses.
+ */
+export function simpleSizeOptions(models, freeBytes, choice = SIZE_AUTO) {
+  const recommended = recommendForCard(freeBytes, models);
+  const known = freeBytes != null && Number.isFinite(Number(freeBytes));
+  const auto = {
+    size: SIZE_AUTO,
+    label: sizeName(SIZE_AUTO),
+    detail: recommended
+      ? t('Picks what fits this card. Here: {name}.', { name: sizeName(recommended) })
+      : t('Picks what fits this card. Neither size fits this card.'),
+    ready: true,
+    recommended: false,
+    selected: choice === SIZE_AUTO,
+  };
+  return [auto, ...SIZES.map((size) => {
+    const need = largestNeed(models, size);
+    const ready = !known || need <= Number(freeBytes);
+    return {
+      size,
+      label: sizeLabel(size, need),
+      detail: size === recommended
+        ? t('Recommended for your card')
+        : ready ? '' : t('Needs more video memory than this card has free.'),
+      ready,
+      recommended: size === recommended,
+      selected: choice === size,
+    };
+  })];
 }
 
 /** The settings patch for a choice. */

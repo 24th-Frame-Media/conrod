@@ -3,19 +3,51 @@ import { call } from '../lib/api';
 import { Confirm } from './basics';
 import { SettingsRow } from './SettingsFields';
 import { useRun } from '../state/hooks';
+import { useToast } from '../state/toast';
 import { t } from '../lib/i18n.mjs';
 import { engineText } from '../lib/engineText.mjs';
+
+type CacheEntry = { files: number; bytes: number };
+type CacheInfo = { thumbs: CacheEntry; previews: CacheEntry; crops: CacheEntry; orphaned: CacheEntry; total: CacheEntry };
+
+const mb = (bytes: number) => `${(Number(bytes) / (1024 * 1024)).toFixed(1)} MB`;
 
 /** Diagnostics, cache and the library reset. The Settings page supplies the heading. */
 export function Maintenance() {
   const run = useRun();
-  const [cache, setCache] = useState<{ total: { files: number; bytes: number } } | null>(null);
+  const toast = useToast();
+  const [cache, setCache] = useState<CacheInfo | null>(null);
   const [health, setHealth] = useState<{ name: string; ready: boolean; detail?: string }[]>([]);
   const [clear, setClear] = useState<string | null>(null);
 
   useEffect(() => {
-    void call<{ total: { files: number; bytes: number } }>('cache_info').then(setCache).catch(() => {});
+    void call<CacheInfo>('cache_info').then(setCache).catch(() => {});
   }, []);
+
+  const cacheHint = cache
+    ? t('{files} cached files · {size} MB · {thumbs} thumbnails · {previews} previews · {crops} crops · {orphaned} unused', {
+      files: cache.total.files.toLocaleString(),
+      size: (cache.total.bytes / (1024 * 1024)).toFixed(1),
+      thumbs: cache.thumbs.files.toLocaleString(),
+      previews: cache.previews.files.toLocaleString(),
+      crops: cache.crops.files.toLocaleString(),
+      orphaned: cache.orphaned.files.toLocaleString(),
+    })
+    : t('See how much space thumbnails, previews and temporary files use.');
+
+  const clearCache = (what: 'orphaned' | 'previews') => {
+    void run(async () => {
+      const result = await call<{ removed: number; freed: number }>('cache_clear', { [what]: true });
+      setCache(await call<CacheInfo>('cache_info'));
+      const removed = Number(result?.removed) || 0;
+      if (removed > 0) {
+        toast(t('Removed {files} files · freed {size}', { files: removed.toLocaleString(), size: mb(result.freed) }), { tone: 'ok' });
+      } else {
+        toast(t('Nothing to clear.'), { tone: 'ok' });
+      }
+    });
+    setClear(null);
+  };
 
   return (
     <div className="maintenance-group">
@@ -54,20 +86,18 @@ export function Maintenance() {
 
       <SettingsRow
         label={t("Cache and storage")}
-        hint={cache
-          ? t('{files} cached thumbnails and previews · {size} MB', { files: cache.total.files.toLocaleString(), size: (cache.total.bytes / (1024 * 1024)).toFixed(1) })
-          : t('See how much space thumbnails, previews and temporary files use.')}
+        hint={cacheHint}
         control={(
           <div className="maintenance-btn-row">
             <button
               type="button"
               className="ghost small"
-              onClick={() => void run(async () => setCache(await call('cache_info')))}
+              onClick={() => void run(async () => setCache(await call<CacheInfo>('cache_info')))}
             >
               {t("Refresh usage")}</button>
-            <button type="button" className="ghost small" onClick={() => setClear('orphaned')}>
+            <button type="button" className="ghost small" disabled={Boolean(cache && cache.orphaned.files === 0)} onClick={() => setClear('orphaned')}>
               {t("Clear unused cache")}</button>
-            <button type="button" className="ghost small" onClick={() => setClear('previews')}>
+            <button type="button" className="ghost small" disabled={Boolean(cache && cache.previews.files === 0)} onClick={() => setClear('previews')}>
               {t("Clear previews")}</button>
           </div>
         )}
@@ -89,11 +119,15 @@ export function Maintenance() {
           action={clear === 'all' ? t('Reset everything') : t('Clear cache')}
           onCancel={() => setClear(null)}
           onConfirm={() => {
-            void run(async () => {
-              await call(clear === 'all' ? 'reset_all' : 'cache_clear', { [clear]: true });
-              setCache(await call('cache_info'));
-            });
-            setClear(null);
+            if (clear === 'all') {
+              void run(async () => {
+                await call('reset_all');
+                setCache(await call<CacheInfo>('cache_info'));
+              });
+              setClear(null);
+            } else if (clear === 'orphaned' || clear === 'previews') {
+              clearCache(clear);
+            }
           }}
         >
           <p>

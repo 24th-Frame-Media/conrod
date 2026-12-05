@@ -790,7 +790,7 @@ export function builtinRowStates(models = [], useDecider = false, useBuiltinVisi
   };
 }
 
-/* ── the plain choice view: On this PC / Online helper ─────────────────────
+/* ── the plain choice view: On this PC / Other helper ──────────────────────
    The default Settings card shows two choices in photographer words. Every
    model id, dropdown, sharing mode and per-service switch stays behind the
    Advanced disclosure; the answers below are the only default-view copy. */
@@ -800,8 +800,8 @@ export const PC_CHOICE = {
   cost: tx('Free. Nothing leaves your computer.'),
 };
 export const ONLINE_CHOICE = {
-  title: tx('Online helper'),
-  cost: tx('Paid per photo. Your photos are sent to the helper.'),
+  title: tx('Other helper'),
+  cost: tx('Paid per photo for an online service. A service on this PC is free.'),
 };
 
 /** Which choice is doing the work: both may run at once (work is shared). */
@@ -813,12 +813,23 @@ export function choiceState({ pc = false, online = false } = {}) {
 }
 /** One plain line for the state above. No model names. `pcInstalled` says the
  *  built-in models are on disk but their switch is off, so "nothing is set up"
- *  would be wrong. */
-export function choiceLine(state, { pcInstalled = false } = {}) {
+ *  would be wrong. `helpers` are the active "other helper" rows, so the line
+ *  names the source actually picked instead of assuming it is online. */
+export function choiceLine(state, { pcInstalled = false, helpers = [] } = {}) {
+  const active = (Array.isArray(helpers) ? helpers : []).filter((h) => h && h.name);
+  const names = joinNames(active.map((h) => String(h.name)));
+  const allLocal = active.length > 0 && active.every((h) => h.local);
   switch (state) {
     case 'pc': return t('Photos are read on this PC.');
-    case 'online': return t('Photos are read by your online helper.');
-    case 'both': return t('Photos are read on this PC and by your online helper.');
+    case 'online':
+      if (!names) return t('Photos are read by your online helper.');
+      return allLocal
+        ? t('Photos are read by {helper} on this PC.', { helper: names })
+        : t('Photos are read by {helper}.', { helper: names });
+    case 'both':
+      return names
+        ? t('Photos are read on this PC and by {helper}.', { helper: names })
+        : t('Photos are read on this PC and by your online helper.');
     default: return pcInstalled
       ? t('The helper on this PC is downloaded but switched off.')
       : t('Nothing is set up yet. Pick one of the two below.');
@@ -834,9 +845,12 @@ export function plainSize(bytes) {
 
 /** The plain state of the built-in model on this PC. `action` tells the card
  *  which one control to show: download / retry / the on-off switch / none. */
-export function pcChoice({ downloaded = false, on = false, available = true, running = false, failed = null, size = null, progress = null, vram = '' } = {}) {
+export function pcChoice({ downloaded = false, on = false, available = true, running = false, failed = null, size = null, progress = null, vram = '', both = false } = {}) {
   // `vram` is a plain figure such as "3.5 GB" (see vramWords); without it the line says nothing about memory.
-  const memory = vram ? t('needs about {vram} of video memory', { vram }) : '';
+  // `both` says the figure covers the Spotter and the Decider, so no smaller single-model number appears.
+  const memory = vram
+    ? (both ? t('needs up to {vram} with both models', { vram }) : t('needs about {vram} of video memory', { vram }))
+    : '';
   const sizeLine = [size ? t('About {size} download', { size }) : t('Free to use'), memory].filter(Boolean).join(' · ');
   if (running) return {
     state: 'busy', status: t('Downloading'),
@@ -849,9 +863,21 @@ export function pcChoice({ downloaded = false, on = false, available = true, run
   return { state: 'missing', status: t('Not downloaded'), detail: sizeLine, action: 'download' };
 }
 
+/** True for an Ollama-style host on this machine: localhost, 127.x or ::1. */
+export function isLoopbackHost(host) {
+  const raw = String(host || '').trim().toLowerCase();
+  if (!raw) return false;
+  const bare = raw.replace(/^[a-z]+:\/\//, '');
+  const name = bare.startsWith('[')
+    ? bare.slice(1, bare.indexOf(']'))
+    : bare.split('/')[0].split(':')[0];
+  return name === 'localhost' || name === '::1' || name === '0.0.0.0' || /^127\./.test(name);
+}
+
 /** The plain rows for the Online helper card: service name and its cost line,
  *  with the model ids left out. `active` means at least one enabled service is
- *  set up (key or host) and has a model picked, so it can do the work. */
+ *  set up (key or host) and has a model picked, so it can do the work. `local`
+ *  marks a host on this PC, never called online. */
 export function onlineChoice(cards = []) {
   const services = (Array.isArray(cards) ? cards : [])
     .filter((c) => c && SERVICE_TYPES[c.type])
@@ -864,6 +890,7 @@ export function onlineChoice(cards = []) {
       return {
         key: c.key,
         name: def.name,
+        local: c.type === 'ollama' && isLoopbackHost(c.host),
         cost: picks.length ? costLine(picks) : t('Nothing picked yet, so no cost.'),
         needsKey: !setUp,
         active: c.enabled !== false && picks.length > 0 && setUp,

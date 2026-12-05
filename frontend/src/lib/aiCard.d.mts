@@ -245,11 +245,12 @@ export type PcChoiceView = {
   detail: string;
   action: 'download' | 'retry' | 'switch' | 'none';
 };
-export type OnlineService = { key: string; name: string; cost: string; needsKey: boolean; active: boolean };
+export type OnlineService = { key: string; name: string; cost: string; needsKey: boolean; active: boolean; local: boolean };
 export const PC_CHOICE: { title: string; cost: string };
 export const ONLINE_CHOICE: { title: string; cost: string };
 export function choiceState(input?: { pc?: boolean; online?: boolean }): ChoiceState;
-export function choiceLine(state: ChoiceState, options?: { pcInstalled?: boolean }): string;
+export function choiceLine(state: ChoiceState, options?: { pcInstalled?: boolean; helpers?: readonly { name: string; local?: boolean }[] }): string;
+export function isLoopbackHost(host: string): boolean;
 export function plainSize(bytes: number): string;
 export function pcChoice(input?: {
   downloaded?: boolean;
@@ -261,5 +262,7 @@ export function pcChoice(input?: {
   progress?: string | null;
   /** A plain figure such as "3.5 GB" (see vramWords). */
   vram?: string;
+  /** The figure covers both models, said as "up to X with both models". */
+  both?: boolean;
 }): PcChoiceView;
 export function onlineChoice(cards?: readonly ServiceCard[]): { services: OnlineService[]; active: boolean };

@@ -16,7 +16,7 @@ import { placeAnchoredMenu } from '../lib/anchoredMenu.mjs';
 import { IdentifyConcurrency } from '../components/IdentifyConcurrency';
 import { ModelUpdates } from '../components/ModelUpdates';
 import { ModelSizeChoice } from '../components/ModelSizeChoice';
-import { setSize, sizeChoice, sizeDownloadBytes, sizeDownloadIds, sizeName, sizeOption, sizeToInstall, wizardSizeOptions } from '../lib/modelSize.mjs';
+import { largestNeed, recommendForCard, setSize, simpleSizeOptions, sizeChoice, sizeDownloadBytes, sizeDownloadIds, sizeName, sizeOption, sizeToInstall } from '../lib/modelSize.mjs';
 import { updatedLine } from '../lib/modelUpdates.mjs';
 import { Icon } from '../components/basics';
 import '../styles/aiSettings.css';
@@ -485,6 +485,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
       freeBytes={sizes?.freeBytes}
       install={installInfo}
       queue={packQueue}
+      modelOn={modelId === 'spotter' ? true : Boolean(draft.use_decider)}
       onChoose={chooseSize}
       onDownload={(size) => downloadSize(modelId, size)}
       onRemove={(size) => removeSize(modelId, size)}
@@ -734,7 +735,21 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
 
   const builtinRow = (m: BuiltinModel) => {
     const st = builtinRows[m.id] || { on: false, downloaded: false, available: true };
-    const missing = !st.downloaded;
+    // The size choice covers both models: the Decider's chosen size can be on
+    // disk while the engine's model row still says it is not downloaded.
+    const sizeModel = m.role === 'vision' ? sizes?.spotter : sizes?.decider;
+    const sizeTarget = sizeModel
+      ? (sizeChoice(draft) === 'auto'
+        ? recommendForCard(sizes?.freeBytes, [sizes?.spotter, sizes?.decider])
+        : sizeChoice(draft))
+      : null;
+    const sized = sizeModel && sizeTarget ? sizeOption(sizeModel, sizeTarget) : null;
+    const onDisk = m.role === 'decisions' ? Boolean(st.downloaded || sized?.installed) : Boolean(st.downloaded);
+    // "In use" only when the switch is on AND the chosen size is installed.
+    const inUse = m.role === 'decisions'
+      ? Boolean(st.on && (!sizeModel || sized?.installed))
+      : Boolean(st.on && st.downloaded);
+    const missing = !onDisk;
     // The plain card's warning already says the photo helper does not fit; its own Download must not invite it.
     const noRoom = m.role === 'vision' && identifyVram?.visionFits === false;
     const engineId = BUILTIN_ROW_ID[m.id];
@@ -751,9 +766,13 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
     const size = m.dl ?? (needs.download > 0 ? sizeWords(needs.download) : null);
     const meta = st.available === false ? t('not out yet')
       : running ? (prog ? t(prog.label) : t('Downloading…'))
-        : missing ? (size ? t('{size} · not downloaded', { size }) : t('not downloaded'))
-          : m.role === 'vision' ? t('on this PC · built-in')
-            : t('on this PC');
+        : m.role === 'decisions'
+          ? (inUse ? t('on this PC')
+            : onDisk ? t('Downloaded, switched off')
+              : (size ? t('{size} · not downloaded', { size }) : t('not downloaded')))
+          : missing ? (size ? t('{size} · not downloaded', { size }) : t('not downloaded'))
+            : m.role === 'vision' ? t('on this PC · built-in')
+              : t('on this PC');
     let ctl;
     if (st.available === false) {
       // No pinned source exists: never offer a Download that cannot work.
@@ -897,7 +916,6 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
           <p className="mo-served">{t('Moments are judged by {helper}', { helper: momentSt.label })}{t(". The download below is only for this PC's local model.")}</p>
         )}
         {BUILTIN.models.filter((m) => m.role === 'decisions').map(builtinRow)}
-        {updatesBlock(true)}
       </div>
       <div className="svc-foot">
         <span className="foot-label">{t("Always available")}</span>
@@ -1175,6 +1193,15 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
     ? { download: sizeDownloadBytes(pcSpotSize), vram: Number(pcSpotSize.vramBytes) || 0 }
     : pcModel ? localModelNeeds(pcModel.id, pcEngineRow) : { download: 0, vram: 0 };
   const pcSize = pcNeeds.download > 0 ? plainSize(pcNeeds.download) : (pcModel?.dl ?? null);
+  // The simple card's three radios, and the one "up to" figure the status line
+  // uses: the largest need of the Spotter and the Decider for the chosen size.
+  const sizeModels = sizes ? [sizes.spotter, sizes.decider] : [];
+  const simpleChoices = sizes ? simpleSizeOptions(sizeModels, sizes.freeBytes, sizeChoice(draft)) : [];
+  const chosenWord = sizeChoice(draft);
+  const chosenSize = sizes
+    ? (chosenWord === 'auto' ? recommendForCard(sizes.freeBytes, sizeModels) : chosenWord)
+    : null;
+  const bothVram = chosenSize ? largestNeed(sizeModels, chosenSize) : 0;
   const pcView = pcChoice({
     downloaded: pcRow.downloaded,
     on: pcRow.on,
@@ -1183,10 +1210,13 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
     failed: pcModel ? dlError[pcModel.id] : null,
     size: pcSize,
     progress: pcProg?.known && pcProg.pct != null ? t('{percent}% downloaded', { percent: pcProg.pct }) : null,
-    vram: pcNeeds.vram > 0 ? vramWords(pcNeeds.vram) : '',
+    vram: bothVram > 0 ? vramWords(bothVram) : '',
+    both: true,
   });
   const anyInstall = downloading !== null || Boolean(installInfo && !installInfo.error);
   const online = onlineChoice(cards);
+  // The summary names the helper actually picked, and calls a loopback service local.
+  const activeHelpers = online.services.filter((s) => s.active).map((s) => ({ name: s.name, local: s.local }));
   const choice = choiceState({ pc: pcRow.downloaded && pcRow.on, online: online.active });
   const vram = vramNotice(identifyVram);
   const noRoom = Boolean(vram && !vram.visionFits);
@@ -1205,7 +1235,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
       {sizes && (
         <fieldset className="ai-size">
           <legend>{t("Model size")}</legend>
-          {wizardSizeOptions([sizes.spotter, sizes.decider], sizes.freeBytes, sizeChoice(draft)).map((option) => (
+          {simpleChoices.map((option) => (
             <label key={option.size} className={`ai-size-row${option.selected ? ' on' : ''}${option.ready ? '' : ' off'}`}>
               <input type="radio" name="ai-model-size" checked={option.selected} disabled={!option.ready} onChange={() => chooseSize(option.size)} />
               <span>
@@ -1249,9 +1279,9 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
       <p className="ai-choice-cost">{t(ONLINE_CHOICE.cost)}</p>
       {online.services.length === 0 ? (
         <>
-          <p className="ai-choice-detail">{t("No online helper is set up.")}</p>
+          <p className="ai-choice-detail">{t("No other helper is set up.")}</p>
           <div className="ai-choice-act">
-            <button className="btn small" onClick={() => setAdvanced(true)}>{t("Add an online helper")}</button>
+            <button className="btn small" onClick={() => setAdvanced(true)}>{t("Add a helper service")}</button>
           </div>
         </>
       ) : (
@@ -1260,6 +1290,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
             {online.services.map((s) => (
               <div className="ai-choice-service" key={s.key}>
                 <span className="ai-choice-service-name">{t(s.name)}</span>
+                {s.local && <span className="ai-choice-needs">{t("Runs on this PC")}</span>}
                 <span className="ai-choice-service-cost">{s.cost}</span>
                 {s.needsKey && <span className="ai-choice-needs">{t("Needs a key")}</span>}
               </div>
@@ -1275,7 +1306,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
     <section className="ai-settings">
       <div className="ai-plain">
         <h2>{t("How Conrod reads photos")}</h2>
-        <p className="ai-plain-state">{choiceLine(choice, { pcInstalled: pcRow.downloaded })}</p>
+        <p className="ai-plain-state">{choiceLine(choice, { pcInstalled: pcRow.downloaded, helpers: activeHelpers })}</p>
         {vram && (
           <p className="ai-vram-note" role="status">
             <span>{vram.text}{vram.detail ? ` ${vram.detail}` : ''}</span>
@@ -1317,7 +1348,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
             <span className="share-hint">{t(SHARING_HINT)}</span>
             <span className="spacer" />
             <span className="pool">
-              {pool.n ? <>{t('{n} model in the pool · {services}', { n: tn('{n} model', '{n} models', pool.n, { n: pool.n }), services: tn('{n} service', '{n} services', pool.svc, { n: pool.svc }) })}</> : t("Nothing in the pool yet")}
+              {pool.n ? <>{t('{models} in the pool · {services}', { models: tn('{n} model', '{n} models', pool.n, { n: pool.n }), services: tn('{n} service', '{n} services', pool.svc, { n: pool.svc }) })}</> : t("Nothing in the pool yet")}
             </span>
           </div>
 

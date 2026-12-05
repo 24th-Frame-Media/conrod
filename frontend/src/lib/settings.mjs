@@ -282,7 +282,7 @@ export const FIELDS = {
   overwrite_rating: { label: tx('Overwrite existing stars'), kind: 'toggle', hint: tx('Off keeps the rating already in the file.') },
   overwrite_label: { label: tx('Overwrite existing colour labels'), kind: 'toggle' },
   overwrite_caption: { label: tx('Overwrite existing captions'), kind: 'toggle' },
-  close_to_tray: { label: tx('Keep running in the tray when closed'), kind: 'toggle' },
+  close_to_tray: { label: tx('Keep running in the tray when closed'), kind: 'toggle', hint: tx('Only if your desktop shows a tray icon; there is no tray on GNOME by default.') },
   check_model_updates: {
     label: tx('Check for model updates once a day'), kind: 'toggle',
     hint: tx('Conrod only asks huggingface.co, where its models come from, for the list of model files. Nothing about you or your photos is sent. Check now works even when this is off.'),
@@ -291,7 +291,7 @@ export const FIELDS = {
   // ── applied automatically ──
   auto_apply: {
     label: tx('Apply stars and picks automatically'), kind: 'toggle',
-    hint: tx('When an album finishes, write its stars and its suggested picks to the files. A pick flag cannot live in an XMP file, so the pick is written as a colour label (Blue by default) that Lightroom reads on Metadata, Read Metadata from File, or when the photos are imported.'),
+    hint: tx('When an album finishes, write its stars and its suggested picks to the files. With this on, the same write also happens during the scan, not only on export. A pick flag cannot live in an XMP file, so the pick is written as a colour label (Blue by default) that Lightroom reads on Metadata, Read Metadata from File, or when the photos are imported.'),
   },
   pick_label: {
     label: tx('Colour for suggested picks'), kind: 'segmented',
@@ -363,8 +363,8 @@ export const SECTIONS = [
     keys: ['identify_parallel', 'identify_order'],
   },
   {
-    id: 'metadata-write', tab: 'metadata', title: tx('Written on export'),
-    hint: tx('Decisions are written as XMP sidecars, or into the file. Your originals are never modified.'),
+    id: 'metadata-write', tab: 'metadata', title: tx('What Conrod writes'),
+    hint: tx('Stars, labels and captions go into XMP sidecars, or into the file, during a scan and on export. Your originals are never modified.'),
     keys: ['write_rating', 'write_label', 'write_caption', 'write_plate_keyword', 'write_sidecar_for_raw', 'keyword_prefix'],
   },
   {

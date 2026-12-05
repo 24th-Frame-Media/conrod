@@ -7,6 +7,7 @@ import {
   SIMPLE_CONTROLS, THINK_HINT,
   addService, builtinRowStates, builtinVisionEnabled, cardsFromDraft, checkOutcome, choiceLine, choiceState, costLine,
   decisionCandidates, decisionModels, defaultThinking, downloadProgress, fmtUsd, helperView, isPicked, makeCard,
+  isLoopbackHost,
   briefReason, decisionServices, localJudgeEnabled, visionServices, modelLine, momentsStatus, onlineChoice, patchService, pcChoice, photoCost, plainSize, poolCount, providerToType,
   removeService, servingFor, setBuiltinVision, setSharing, sharingValue, summaryText, visionCandidates,
   vramConsequence, vramNeedReason, vramNotice,
@@ -514,7 +515,7 @@ test('built-in vision toggle writes provider:builtin to vlm_services without cre
 /* ── the plain default view: two choices, photographer words, no model ids ── */
 test('the two plain choices are named in photographer words', () => {
   assert.equal(PC_CHOICE.title, 'On this PC');
-  assert.equal(ONLINE_CHOICE.title, 'Online helper');
+  assert.equal(ONLINE_CHOICE.title, 'Other helper');
   assert.match(PC_CHOICE.cost, /Free/);
   assert.match(PC_CHOICE.cost, /Nothing leaves your computer/);
   assert.match(ONLINE_CHOICE.cost, /Paid per photo/);
@@ -540,6 +541,10 @@ test('which choice is active: pc / online / both / none, with one plain line', (
   // Installed but switched off is not "nothing is set up".
   assert.equal(choiceLine('none', { pcInstalled: true }), 'The helper on this PC is downloaded but switched off.');
   assert.equal(choiceLine('none', { pcInstalled: false }), 'Nothing is set up yet. Pick one of the two below.');
+  // The summary names the actual source, and never calls a loopback service online.
+  assert.equal(choiceLine('online', { helpers: [{ name: 'Local Ollama', local: true }] }), 'Photos are read by Local Ollama on this PC.');
+  assert.equal(choiceLine('online', { helpers: [{ name: 'OpenCode', local: false }] }), 'Photos are read by OpenCode.');
+  assert.equal(choiceLine('both', { helpers: [{ name: 'Local Ollama', local: true }] }), 'Photos are read on this PC and by Local Ollama.');
 });
 
 test('plain download size rounds the way the card says it', () => {
@@ -599,6 +604,11 @@ test('the Online helper card lists services by name with the existing cost line'
   const host = onlineChoice([{ key: 'ollama-1', type: 'ollama', enabled: true, host: 'http://h:11434', visionSel: 'qwen3-vl:8b', decisionSel: 'none' }]);
   assert.equal(host.active, true);
   assert.match(host.services[0].cost, /Free/);
+  assert.equal(host.services[0].local, false, 'a host elsewhere is not this PC');
+  const local = onlineChoice([{ key: 'ollama-1', type: 'ollama', enabled: true, host: 'http://localhost:11434', visionSel: 'qwen3-vl:8b', decisionSel: 'none' }]);
+  assert.equal(local.services[0].local, true);
+  assert.equal(isLoopbackHost('http://127.0.0.1:11434'), true);
+  assert.equal(isLoopbackHost('http://192.168.1.5:11434'), false);
 
   // Nothing set up: no rows, no active helper, and no invented cost.
   assert.deepEqual(onlineChoice([]), { services: [], active: false });

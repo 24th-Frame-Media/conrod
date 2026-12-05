@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   SIZE_AUTO, SIZES, autoRow, largestNeed, otherSizeToRemove, recommendForCard, recommendSize, setSize,
+  simpleSizeOptions,
   sizeChoice, sizeDownloadBytes, sizeDownloadIds, sizeDownloadWords, sizeLabel, sizeName, sizeNeedsWords, sizeOption,
   sizeRow, sizeRowId, sizeStateWord, sizeToInstall, sizesBusy, wizardSizeChoice, wizardSizeOptions,
 } from '../src/lib/modelSize.mjs';
@@ -229,6 +230,38 @@ test('the wizard preselects the size for this card and marks that same radio', (
   assert.ok(unknown.every((o) => o.ready));
   assert.equal(unknown.find((o) => o.recommended).size, 'best');
   assert.equal(unknown.find((o) => o.selected).size, 'best');
+});
+
+test('the settings card keeps Automatic as its own row and tags the size it picks', () => {
+  const both = [model('spotter'), model('decider')];
+  const auto = simpleSizeOptions(both, 8 * GIB, 'auto');
+  assert.deepEqual(auto.map((o) => o.size), ['auto', 'best', 'small']);
+  assert.equal(auto[0].selected, true, 'Automatic follows the saved word');
+  assert.equal(auto[0].detail, 'Picks what fits this card. Here: Best quality.');
+  assert.equal(auto[0].label, 'Automatic');
+  assert.equal(auto[1].label, 'Best quality (needs about 4.3 GB of video memory)');
+  assert.equal(auto[2].label, 'Smaller and faster (needs about 3.3 GB of video memory)');
+  assert.equal(auto[1].recommended, true, 'the tag stays on the size Automatic picks');
+  assert.equal(auto[1].selected, false);
+
+  const saved = simpleSizeOptions(both, 8 * GIB, 'small');
+  assert.equal(saved.find((o) => o.selected).size, 'small');
+  assert.equal(saved.find((o) => o.recommended).size, 'best', 'the recommendation stays on the concrete size');
+
+  const tight = simpleSizeOptions(both, 3.6 * GIB, 'auto');
+  assert.equal(tight[0].selected, true);
+  assert.equal(tight.find((o) => o.size === 'best').ready, false);
+  assert.equal(tight.find((o) => o.size === 'small').recommended, true);
+});
+
+test('an installed size with the model switched off is not "in use"', () => {
+  const decider = model('decider', { installed: ['best'], active: 'best' });
+  const off = sizeRow(decider, sizeOption(decider, 'best'), { choice: 'auto', active: false });
+  assert.equal(off.state, 'installed');
+  assert.equal(off.inUse, false);
+  assert.equal(off.actions.use, false, 'picking a size does not switch the model on');
+  const on = sizeRow(decider, sizeOption(decider, 'best'), { choice: 'auto', active: true });
+  assert.equal(on.state, 'in-use');
 });
 
 test('the setup wizard draws one download size, one hint per model, and no second skip', () => {

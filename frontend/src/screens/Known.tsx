@@ -160,6 +160,7 @@ export function Known({ run, toast, onCount }: { run: Runner; toast: Toaster; on
   const [rows, setRows] = useState<KnownVehicle[]>([]);
   const [search, setSearch] = useState('');
   const [draft, setDraft] = useState<KnownVehicle>({ plate: '' });
+  const [addOpen, setAddOpen] = useState(false);
   const [confirmRemoveAll, setConfirmRemoveAll] = useState(false);
 
   // Merge state
@@ -202,6 +203,7 @@ export function Known({ run, toast, onCount }: { run: Runner; toast: Toaster; on
     await save({ ...draft, plate: cleanPlate });
     toast(t('{plate} saved', { plate: cleanPlate }), { tone: 'ok' });
     setDraft({ plate: '' });
+    setAddOpen(false);
   };
 
   const handleEditPlate = async (vehicle: KnownVehicle, newPlateRaw: string) => {
@@ -361,33 +363,44 @@ export function Known({ run, toast, onCount }: { run: Runner; toast: Toaster; on
             </button>
           )}
 
-          <details className="known-add">
-            <summary>{t("+ Add vehicle")}</summary>
-            <form className="known-zone" onSubmit={add}>
-              <div className="known-row">
-                <span />
-                <input
-                  aria-label={t("Plate")}
-                  required
-                  placeholder={t("Plate")}
-                  value={draft.plate}
-                  onChange={(e) => setDraft({ ...draft, plate: e.target.value })}
-                />
-                {FIELDS.map((k) => (
-                  <input
-                    key={k}
-                    aria-label={FIELD_LABELS[k]}
-                    placeholder={FIELD_LABELS[k]}
-                    value={draft[k] ?? ''}
-                    onChange={(e) => setDraft({ ...draft, [k]: e.target.value })}
-                  />
-                ))}
-                <button type="submit" className="primary" disabled={!draft.plate.trim()}>
-                  {t("Add")}</button>
-              </div>
-            </form>
-          </details>
+          <button
+            type="button"
+            className="known-add"
+            aria-expanded={addOpen}
+            onClick={() => setAddOpen((open) => !open)}
+          >
+            {t("+ Add vehicle")}</button>
         </div>
+
+        {addOpen && (
+          <form className="known-zone" onSubmit={add}>
+            <label className="known-field">
+              <span>{t("Plate")}</span>
+              <input
+                required
+                placeholder={t("Plate")}
+                value={draft.plate}
+                onChange={(e) => setDraft({ ...draft, plate: e.target.value })}
+              />
+            </label>
+            {FIELDS.map((k) => (
+              <label className="known-field" key={k}>
+                <span>{FIELD_LABELS[k]}</span>
+                <input
+                  placeholder={FIELD_LABELS[k]}
+                  value={draft[k] ?? ''}
+                  onChange={(e) => setDraft({ ...draft, [k]: e.target.value })}
+                />
+              </label>
+            ))}
+            <div className="known-zone-actions">
+              <button type="button" className="ghost small" onClick={() => { setAddOpen(false); setDraft({ plate: '' }); }}>
+                {t("Cancel")}</button>
+              <button type="submit" className="primary small" disabled={!draft.plate.trim()}>
+                {t("Add")}</button>
+            </div>
+          </form>
+        )}
 
         {rows.length ? (
           <div className="known-table-wrap">
