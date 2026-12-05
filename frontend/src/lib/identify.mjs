@@ -1,5 +1,5 @@
 /* Which subjects identification reads (the suggested keeper of each burst, or everything) and the counts behind its labels. Pure, so node --test can import it. */
-import { t } from './i18n.mjs';
+import { t, tn, tx } from './i18n.mjs';
 import { subjectExcluded } from '../review.mjs';
 
 export const IDENTIFY_SCOPES = ['keepers', 'everything'];
@@ -7,8 +7,8 @@ export const DEFAULT_IDENTIFY_SCOPE = 'keepers';
 
 /** The two choices, in the order the pickers list them: the same words in the shoot settings, the import sheet and the toolbar. */
 export const IDENTIFY_SCOPE_OPTIONS = [
-  { id: 'keepers', label: 'Keepers (suggested)', hint: 'The keeper you picked, or the suggested keeper of each burst.' },
-  { id: 'everything', label: 'Everything', hint: 'Every subject, including frames you have not kept.' },
+  { id: 'keepers', label: tx('Keepers (suggested)'), hint: tx('The keeper you picked, or the suggested keeper of each burst.') },
+  { id: 'everything', label: tx('Everything'), hint: tx('Every subject, including frames you have not kept.') },
 ];
 
 /** Whatever was stored (or nothing) becomes a scope the rest of the UI can switch on. */
@@ -88,5 +88,5 @@ export function hasReadings(frames, facts) {
  */
 export function identifyNewLabel(n) {
   const count = Number.isFinite(n) ? Number(n) : 0;
-  return t('Identify {count} unread {subjects}', { count: count.toLocaleString(), subjects: t(count === 1 ? 'car' : 'cars') });
+  return t('Identify {count} unread {subjects}', { count: count.toLocaleString(), subjects: tn('car', 'cars', count) });
 }

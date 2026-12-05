@@ -131,7 +131,7 @@ export function IdentifyLane({ worker, item, live, name = 'Worker', ocrOnly = fa
       ) : null}
       {item?.failures?.length ? <span className="id-failures">{item.failures.map(engineText).join(' · ')}</span> : null}
       {offAction && onVisionAction && (
-        <button type="button" className="ghost small id-vision-action" onClick={(e) => { e.stopPropagation(); onVisionAction(offAction.id); }}>{offAction.label}</button>
+        <button type="button" className="ghost small id-vision-action" onClick={(e) => { e.stopPropagation(); onVisionAction(offAction.id); }}>{t(offAction.label)}</button>
       )}
     </div>
   );

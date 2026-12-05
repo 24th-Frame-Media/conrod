@@ -6,6 +6,7 @@ import { InSide, InSideTop } from './ShellSlots';
 import { SideSection } from './SideSection';
 import { t } from '../lib/i18n';
 
+import { tx } from '../lib/i18n.mjs';
 type Props = {
   view: ReviewView; onView: (view: ReviewView) => void;
   filters: Filters; patch: (patch: Partial<Filters>) => void;
@@ -17,7 +18,7 @@ type Props = {
 };
 
 const MODES: { id: ReviewView; label: string; key: string }[] = [
-  { id: 'grid', label: 'Grid', key: 'G' }, { id: 'loupe', label: 'Loupe', key: 'E' }, { id: 'compare', label: 'Compare', key: 'C' },
+  { id: 'grid', label: tx('Grid'), key: 'G' }, { id: 'loupe', label: tx('Loupe'), key: 'E' }, { id: 'compare', label: tx('Compare'), key: 'C' },
 ];
 
 /** What Review puts in the sidebar: the mode tabs on top, then Show, Stars, Colour label and the facets. */

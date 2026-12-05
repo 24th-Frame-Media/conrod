@@ -1,15 +1,16 @@
+import { tx } from './i18n.mjs';
 /* What the Review sidebar offers to filter by, and the counts behind each choice. Pure, so node --test can pin it. */
 
 /** The photo views, in the order the Show section lists them. `needsLook` is only offered where there are cars to read. */
 export const SHOW_VIEWS = [
-  { id: 'all', label: 'All photos' },
-  { id: 'keepers', label: 'Keepers' },
-  { id: 'undecided', label: 'Undecided' },
-  { id: 'rejected', label: 'Rejected' },
-  { id: 'top3', label: 'Top 3 per burst' },
-  { id: 'review', label: 'Needs review' },
+  { id: 'all', label: tx('All photos') },
+  { id: 'keepers', label: tx('Keepers') },
+  { id: 'undecided', label: tx('Undecided') },
+  { id: 'rejected', label: tx('Rejected') },
+  { id: 'top3', label: tx('Top 3 per burst') },
+  { id: 'review', label: tx('Needs review') },
 ];
-const NEEDS_LOOK = { id: 'needsLook', label: 'Needs a look' };
+const NEEDS_LOOK = { id: 'needsLook', label: tx('Needs a look') };
 
 export function showOptions({ vehicleBrowse = false, current = 'all' } = {}) {
   return vehicleBrowse || current === 'needsLook' ? [...SHOW_VIEWS, NEEDS_LOOK] : SHOW_VIEWS;
@@ -20,8 +21,9 @@ export const STAR_STEPS = [0, 1, 2, 3, 4, 5];
 export const starLabel = (n) => (n === 0 ? 'Any' : n === 5 ? '5' : `${n}+`);
 
 /** The five Lightroom colour labels, Conrod's keeper blue first. */
+const LABEL_NAMES = { blue: tx('Blue'), red: tx('Red'), yellow: tx('Yellow'), green: tx('Green'), purple: tx('Purple') };
 export const LABELS = ['blue', 'red', 'yellow', 'green', 'purple'];
-export const labelName = (id) => id.charAt(0).toUpperCase() + id.slice(1);
+export const labelName = (id) => LABEL_NAMES[id] ?? id.charAt(0).toUpperCase() + id.slice(1);
 
 /** The colour a frame carries: the label read back from Lightroom, else the keeper colour Conrod writes for a keeper. */
 export function frameLabel(frame, { keeper = false, pickLabel = null } = {}) {

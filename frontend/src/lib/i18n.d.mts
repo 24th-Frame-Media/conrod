@@ -16,6 +16,7 @@ export function setLocale(code: LocaleChoice): LocaleCode;
 export function interpolate(text: string, vars?: Vars): string;
 export function keyFor(text: string, context?: string): string;
 export function pluralKeyFor(one: string, other: string, context?: string): string;
+export function tx(text: string): string;
 export function t(text: string, vars?: Vars, context?: string): string;
 export function tn(one: string, other: string, n: number, vars?: Vars, context?: string): string;
 export function fmtNumber(n: number, options?: Intl.NumberFormatOptions): string;

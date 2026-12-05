@@ -1,12 +1,12 @@
 import { PROFILE_GROUPS, profileParent } from '../lib/types';
-import { t } from '../lib/i18n';
+import { t, tx } from '../lib/i18n';
 
 const KNOWN = new Set(PROFILE_GROUPS.flatMap((g) => [g.id, ...g.children.map((c) => c.id)]));
 
 type Props = { value: string; onChange: (profile: string) => void; id?: string; label?: string };
 
 /** The one shoot-type control: every preset in one list, grouped. Used by the import sheet and the album's shoot settings. */
-export function ShootTypeSelect({ value, onChange, id, label = 'Shoot type' }: Props) {
+export function ShootTypeSelect({ value, onChange, id, label = tx('Shoot type') }: Props) {
   const current = KNOWN.has(value) ? value : profileParent(value);
   const group = PROFILE_GROUPS.find((g) => g.id === profileParent(current));
   const chosen = PROFILE_GROUPS.flatMap((g) => g.children).find((child) => child.id === current);

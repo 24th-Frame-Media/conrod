@@ -5,6 +5,7 @@ import type { Settings, WorkerLimits } from '../lib/types';
 import type { Runner } from '../state/hooks';
 import { t } from '../lib/i18n';
 
+import { tx } from '../lib/i18n.mjs';
 type PoolId = 'cull' | 'detect' | 'preview' | 'identify';
 
 export type LocalConcurrency = {
@@ -88,16 +89,16 @@ export function WorkerPanel({
         {
           id: 'decision' as const,
           key: concurrency?.seats?.decisionKey ?? 'identify_decision_workers',
-          label: 'Decision',
-          hint: 'Decision model queue',
+          label: tx('Decision'),
+          hint: tx('Decision model queue'),
           defaultCount: 1,
           current: clampWorkers(seats.decision, seatLimit(seats.decision, 1)),
         },
         {
           id: 'vision' as const,
           key: concurrency?.seats?.visionKey ?? 'identify_vision_workers',
-          label: 'Vision',
-          hint: 'Vision model workers',
+          label: tx('Vision'),
+          hint: tx('Vision model workers'),
           defaultCount: 2,
           current: clampWorkers(seats.vision, seatLimit(seats.vision, 2)),
         },

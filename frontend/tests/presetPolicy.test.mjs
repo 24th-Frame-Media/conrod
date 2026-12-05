@@ -27,8 +27,8 @@ test('Auto is a picker entry of its own, first, with an honest hint and no child
   const autoAt = group.indexOf("id: 'auto'");
   assert.ok(autoAt >= 0 && autoAt < group.indexOf("id: 'motorsport'"), 'Auto comes before the shoot groups');
   const entry = group.slice(autoAt, group.indexOf("id: 'motorsport'"));
-  assert.match(entry, /title: 'Auto'/);
-  assert.match(entry, /hint: '[^']*suggest[^']*'/i, 'the hint says the decision model suggests a type');
+  assert.match(entry, /title: (?:tx\()?'Auto'\)?/);
+  assert.match(entry, /hint: (?:tx\()?'[^']*suggest[^']*'\)?/i, 'the hint says the decision model suggests a type');
   assert.match(entry, /children: \[\]/, 'Auto has no children: it is a state, not a group');
 });
 

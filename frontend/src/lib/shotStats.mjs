@@ -5,6 +5,7 @@
 import {
   formatAperture, formatBytes, formatDuration, formatFocal, formatShutter, formatTaken,
 } from './shot.mjs';
+import { tx } from './i18n.mjs';
 
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
 const numOr = (v) => (isNum(v) ? v : null);
@@ -105,7 +106,7 @@ export function catalogTile(stats) {
   const percent = sharePercent(match.matched, compared);
   return {
     key: 'catalog',
-    label: 'Matched LR picks',
+    label: tx('Matched LR picks'),
     value: percent == null ? 'None' : `${percent}%`,
     sub: `${count(match.matched)} / ${count(compared)}`,
   };
@@ -121,7 +122,7 @@ export function shootTiles(stats) {
     const hidden = numOr(stats.copies_hidden);
     tiles.push({
       key: 'frames',
-      label: 'Frames',
+      label: tx('Frames'),
       value: count(frames),
       sub: hidden != null && hidden > 0 ? `${count(hidden)} hidden` : null,
     });
@@ -132,7 +133,7 @@ export function shootTiles(stats) {
     const average = averageBytes(stats.size_bytes, frames);
     tiles.push({
       key: 'size',
-      label: 'Size',
+      label: tx('Size'),
       value: size,
       sub: average == null ? null : `${formatBytes(average)} average`,
     });
@@ -144,7 +145,7 @@ export function shootTiles(stats) {
     const range = takenRange(from, to);
     tiles.push({
       key: 'duration',
-      label: 'Duration',
+      label: tx('Duration'),
       value: formatDuration(to - from),
       sub: range,
     });
@@ -157,7 +158,7 @@ export function shootTiles(stats) {
     if (rejected != null) sub.push(`${count(rejected)} rejected`);
     const bursts = numOr(stats.bursts);
     if (bursts != null && bursts > 0) sub.push(`${count(bursts)} bursts`);
-    tiles.push({ key: 'keepers', label: 'Keepers', value: count(keepers), sub: sub.join(' · ') || null });
+    tiles.push({ key: 'keepers', label: tx('Keepers'), value: count(keepers), sub: sub.join(' · ') || null });
   }
 
   const catalog = catalogTile(stats);
@@ -255,9 +256,9 @@ export function exposureChips(stats) {
 /** Sharp, soft and blurred subjects as stacked segments, biggest story first. */
 export function qualityParts(stats) {
   return stackedSegments([
-    { key: 'sharp', label: 'Sharp', tone: 'good', count: stats?.sharp },
-    { key: 'soft', label: 'Soft', tone: 'warn', count: stats?.soft },
-    { key: 'blurred', label: 'Blurred', tone: 'bad', count: stats?.blurred },
+    { key: 'sharp', label: tx('Sharp'), tone: 'good', count: stats?.sharp },
+    { key: 'soft', label: tx('Soft'), tone: 'warn', count: stats?.soft },
+    { key: 'blurred', label: tx('Blurred'), tone: 'bad', count: stats?.blurred },
   ]);
 }
 
@@ -266,10 +267,10 @@ export function afParts(stats) {
   const af = stats?.af;
   if (!af || !(numOr(af.frames) > 0)) return null;
   const items = [
-    { key: 'off', label: 'off subject', count: af.off_subject },
-    { key: 'no-subject', label: 'no subject', count: af.no_subject },
-    { key: 'missing', label: 'no AF', count: af.missing },
-    { key: 'soft', label: 'soft', count: af.soft },
+    { key: 'off', label: tx('off subject'), count: af.off_subject },
+    { key: 'no-subject', label: tx('no subject'), count: af.no_subject },
+    { key: 'missing', label: tx('no AF'), count: af.missing },
+    { key: 'soft', label: tx('soft'), count: af.soft },
   ]
     .filter((item) => numOr(item.count) > 0)
     .map((item) => ({ ...item, count: numOr(item.count), countLabel: count(item.count) }));
@@ -281,10 +282,10 @@ export function afParts(stats) {
 export function shootMiniStats(stats) {
   const items = [];
   const pans = numOr(stats?.pans);
-  if (pans != null && pans > 0) items.push({ key: 'pans', label: 'Pans', value: count(pans) });
+  if (pans != null && pans > 0) items.push({ key: 'pans', label: tx('Pans'), value: count(pans) });
   const bursts = numOr(stats?.bursts);
-  if (bursts != null && bursts > 0) items.push({ key: 'bursts', label: 'Bursts', value: count(bursts) });
+  if (bursts != null && bursts > 0) items.push({ key: 'bursts', label: tx('Bursts'), value: count(bursts) });
   const af = afParts(stats);
-  if (af != null && af.misses > 0) items.push({ key: 'af-misses', label: 'AF misses', value: af.missesLabel });
+  if (af != null && af.misses > 0) items.push({ key: 'af-misses', label: tx('AF misses'), value: af.missesLabel });
   return items;
 }

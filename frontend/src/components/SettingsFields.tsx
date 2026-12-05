@@ -4,7 +4,7 @@ import { fieldsOf, moveIdentifyStage, normalizeIdentifyOrder } from '../lib/sett
 import type { SettingValue } from '../lib/types';
 import { ShootTypeSelect } from './ShootTypeSelect';
 import { Icon } from './basics';
-import { t, tn } from '../lib/i18n';
+import { t, tn, tx } from '../lib/i18n';
 
 type SegmentedProps = {
   options: readonly SettingsFieldOption[];
@@ -159,7 +159,7 @@ export function SettingRow({ field, value, changed, onChange }: SettingRowProps)
     );
   } else if (field.kind === 'workflow') {
     const order = normalizeIdentifyOrder(Array.isArray(value) ? value : null);
-    const names: Record<string, string> = { ocr: 'OCR', decision: 'Decider', vision: 'Vision' };
+    const names: Record<string, string> = { ocr: tx('OCR'), decision: tx('Decider'), vision: tx('Vision') };
     control = (
       <div className="wf-inline-order" role="group" aria-labelledby={labelId}>
         {order.map((stage, i) => (

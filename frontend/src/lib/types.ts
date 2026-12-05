@@ -1,3 +1,4 @@
+import { t, tx } from './i18n.mjs';
 export type Job = {
   id: number; label: string; root: string; status: string; total: number; done: number; copies?: number;
   created_at: number; scan_profile?: string; include_people?: boolean; settings_json?: string | null; burst_gap?: number;
@@ -400,66 +401,66 @@ export const PROFILE_GROUPS: readonly ProfileGroup[] = [
     // stage samples the frames and suggests one of the 24 groups; accepting it
     // stores a normal preset. It comes first because an import that has not
     // been classified starts here.
-    id: 'auto', title: 'Auto', hint: 'No shoot type yet. The decision model suggests one after the scan', children: [],
+    id: 'auto', title: tx('Auto'), hint: tx('No shoot type yet. The decision model suggests one after the scan'), children: [],
   },
   {
-    id: 'motorsport', title: 'Motorsport', hint: 'Numbers, pans and moments', children: [
-      { id: 'motorsport-track', title: 'Track days', hint: 'Road cars on a circuit' },
-      { id: 'motorsport-rally', title: 'Rallies', hint: 'Stages, service parks, spectators' },
-      { id: 'motorsport-bike-road', title: 'Bike racing', hint: 'Road and circuit racing, numbers on the fairing' },
-      { id: 'motorsport-bike-dirt', title: 'Motocross', hint: 'Dirt tracks, jumps, mud and dust' },
-      { id: 'motorsport-drift', title: 'Drifting', hint: 'Sideways cars, tyre smoke, tandem runs' },
-      { id: 'motorsport-drag', title: 'Drag racing', hint: 'Launches, burnouts and the finish line' },
-      { id: 'motorsport-burnouts', title: 'Burnouts', hint: 'Smoke, crowds, comps' },
-      { id: 'motorsport-bike-stunt', title: 'Bike stunts', hint: 'Wheelies, stoppies and tricks' },
+    id: 'motorsport', title: tx('Motorsport'), hint: tx('Numbers, pans and moments'), children: [
+      { id: 'motorsport-track', title: tx('Track days'), hint: tx('Road cars on a circuit') },
+      { id: 'motorsport-rally', title: tx('Rallies'), hint: tx('Stages, service parks, spectators') },
+      { id: 'motorsport-bike-road', title: tx('Bike racing'), hint: tx('Road and circuit racing, numbers on the fairing') },
+      { id: 'motorsport-bike-dirt', title: tx('Motocross'), hint: tx('Dirt tracks, jumps, mud and dust') },
+      { id: 'motorsport-drift', title: tx('Drifting'), hint: tx('Sideways cars, tyre smoke, tandem runs') },
+      { id: 'motorsport-drag', title: tx('Drag racing'), hint: tx('Launches, burnouts and the finish line') },
+      { id: 'motorsport-burnouts', title: tx('Burnouts'), hint: tx('Smoke, crowds, comps') },
+      { id: 'motorsport-bike-stunt', title: tx('Bike stunts'), hint: tx('Wheelies, stoppies and tricks') },
     ],
   },
   {
-    id: 'heavy-vehicle', title: 'Vehicles', hint: 'Trucks, buses and heavy gear', generalTitle: 'Heavy vehicles', children: [
-      { id: 'motorsport-meet', title: 'Meet (Cars)', hint: 'Parked cars or bikes, owners and badges' },
-      { id: 'motorsport-bike-meet', title: 'Meet (Bikes)', hint: 'Parked bikes, owners and badges' },
-      { id: 'auto-dealer', title: 'Dealership stock', hint: 'One car at a time, clean and sharp' },
-      { id: 'rail', title: 'Trains', hint: 'Locomotives, rolling stock and stations' },
-      { id: 'maritime', title: 'Boats', hint: 'Boats, harbours and crews' },
-      { id: 'aviation', title: 'Aviation', hint: 'Air shows and spotting' },
+    id: 'heavy-vehicle', title: tx('Vehicles'), hint: tx('Trucks, buses and heavy gear'), generalTitle: tx('Heavy vehicles'), children: [
+      { id: 'motorsport-meet', title: tx('Meet (Cars)'), hint: tx('Parked cars or bikes, owners and badges') },
+      { id: 'motorsport-bike-meet', title: tx('Meet (Bikes)'), hint: tx('Parked bikes, owners and badges') },
+      { id: 'auto-dealer', title: tx('Dealership stock'), hint: tx('One car at a time, clean and sharp') },
+      { id: 'rail', title: tx('Trains'), hint: tx('Locomotives, rolling stock and stations') },
+      { id: 'maritime', title: tx('Boats'), hint: tx('Boats, harbours and crews') },
+      { id: 'aviation', title: tx('Aviation'), hint: tx('Air shows and spotting') },
     ],
   },
   {
-    id: 'portrait', title: 'Portraits', hint: 'People and pets, faces on', children: [
-      { id: 'portrait-group', title: 'Group photos', hint: 'Everyone looking at once' },
-      { id: 'portrait-couple', title: 'Couple photos', hint: 'Two people, one moment' },
-      { id: 'portrait-pets', title: 'Pets', hint: 'Eyes, play and expression' },
+    id: 'portrait', title: tx('Portraits'), hint: tx('People and pets, faces on'), children: [
+      { id: 'portrait-group', title: tx('Group photos'), hint: tx('Everyone looking at once') },
+      { id: 'portrait-couple', title: tx('Couple photos'), hint: tx('Two people, one moment') },
+      { id: 'portrait-pets', title: tx('Pets'), hint: tx('Eyes, play and expression') },
     ],
   },
   {
-    id: 'event', title: 'Events & sport', hint: 'Crowds, action, stage and arenas', children: [
-      { id: 'event-shows', title: 'Live shows (performers)', hint: 'Performers, animals and prizes, not car shows' },
-      { id: 'event-parties', title: 'Parties', hint: 'Candids and celebrations' },
-      { id: 'wedding', title: 'Weddings', hint: 'Couple, guests, expressions' },
-      { id: 'concert', title: 'Concerts', hint: 'Stage light, dark frames are fine' },
-      { id: 'sport-field', title: 'Field sports', hint: 'Football, rugby, cricket' },
-      { id: 'sport-court', title: 'Court sports', hint: 'Basketball, netball, volleyball' },
-      { id: 'sport-cycling', title: 'Cycling', hint: 'Riders, bikes and the race' },
-      { id: 'sport-action', title: 'Action sports', hint: 'Riders, boards and tricks' },
-      { id: 'sport-rodeo', title: 'Rodeo', hint: 'Rider and animal' },
-      { id: 'sport-equestrian', title: 'Equestrian', hint: 'Horse and rider' },
+    id: 'event', title: tx('Events & sport'), hint: tx('Crowds, action, stage and arenas'), children: [
+      { id: 'event-shows', title: tx('Live shows (performers)'), hint: tx('Performers, animals and prizes, not car shows') },
+      { id: 'event-parties', title: tx('Parties'), hint: tx('Candids and celebrations') },
+      { id: 'wedding', title: tx('Weddings'), hint: tx('Couple, guests, expressions') },
+      { id: 'concert', title: tx('Concerts'), hint: tx('Stage light, dark frames are fine') },
+      { id: 'sport-field', title: tx('Field sports'), hint: tx('Football, rugby, cricket') },
+      { id: 'sport-court', title: tx('Court sports'), hint: tx('Basketball, netball, volleyball') },
+      { id: 'sport-cycling', title: tx('Cycling'), hint: tx('Riders, bikes and the race') },
+      { id: 'sport-action', title: tx('Action sports'), hint: tx('Riders, boards and tricks') },
+      { id: 'sport-rodeo', title: tx('Rodeo'), hint: tx('Rider and animal') },
+      { id: 'sport-equestrian', title: tx('Equestrian'), hint: tx('Horse and rider') },
     ],
   },
   {
-    id: 'mix', title: 'Mixed', hint: 'Street, landscape, wildlife, property', children: [
-      { id: 'street', title: 'Street', hint: 'City life and candid moments' },
-      { id: 'landscape', title: 'Landscape', hint: 'Horizon, foreground, sky' },
-      { id: 'nature-macro', title: 'Macro', hint: 'Close-ups of insects and small details' },
-      { id: 'wildlife-birds', title: 'Birds', hint: 'Animals and birds in flight' },
-      { id: 'wildlife-mammals', title: 'Mammals', hint: 'Eyes, movement and behaviour' },
-      { id: 'astro', title: 'Astro', hint: 'Stars, meteors, aurora' },
-      { id: 'property-listing', title: 'Property listing', hint: 'Rooms and exteriors' },
-      { id: 'property-report', title: 'Condition report', hint: 'Every detail, nothing culled for taste' },
+    id: 'mix', title: tx('Mixed'), hint: tx('Street, landscape, wildlife, property'), children: [
+      { id: 'street', title: tx('Street'), hint: tx('City life and candid moments') },
+      { id: 'landscape', title: tx('Landscape'), hint: tx('Horizon, foreground, sky') },
+      { id: 'nature-macro', title: tx('Macro'), hint: tx('Close-ups of insects and small details') },
+      { id: 'wildlife-birds', title: tx('Birds'), hint: tx('Animals and birds in flight') },
+      { id: 'wildlife-mammals', title: tx('Mammals'), hint: tx('Eyes, movement and behaviour') },
+      { id: 'astro', title: tx('Astro'), hint: tx('Stars, meteors, aurora') },
+      { id: 'property-listing', title: tx('Property listing'), hint: tx('Rooms and exteriors') },
+      { id: 'property-report', title: tx('Condition report'), hint: tx('Every detail, nothing culled for taste') },
     ],
   },
 ];
 
-export const MIXED_PROFILE = { id: 'mix', title: 'Mixed', hint: 'Global, unspecialised defaults' } as const;
+export const MIXED_PROFILE = { id: 'mix', title: tx('Mixed'), hint: tx('Global, unspecialised defaults') } as const;
 
 export function profileParent(id: string): string {
   return PROFILE_GROUPS.find((group) => group.id === id || group.children.some((child) => child.id === id))?.id ?? MIXED_PROFILE.id;
@@ -470,7 +471,7 @@ export function profileLabel(id: string): string {
   for (const group of PROFILE_GROUPS) {
     if (group.id === id) return group.title;
     const child = group.children.find((option) => option.id === id);
-    if (child) return `${group.title} · ${child.title}`;
+    if (child) return t('{group} · {type}', { group: group.title, type: child.title });
   }
   return id;
 }

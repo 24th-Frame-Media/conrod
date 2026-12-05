@@ -5,7 +5,7 @@ import { placeAnchoredMenu } from '../lib/anchoredMenu.mjs';
 import type { DropdownJob, Job, ModelInfo, Status, Task } from '../lib/types';
 import { stageName } from '../lib/stageState.mjs';
 import { Icon } from './basics';
-import { t } from '../lib/i18n';
+import { t, tx } from '../lib/i18n';
 import { engineText } from '../lib/engineText.mjs';
 
 /** Engine health rows carry wire-format provider ids as `name` and use
@@ -14,14 +14,14 @@ import { engineText } from '../lib/engineText.mjs';
  *  where a state belongs (the row still has its readiness dot and the section
  *  still has its ready/total count). */
 const HEALTH_NAMES: Record<string, string> = {
-  in_process: 'Local (this PC)',
-  'opencode-go': 'OpenCode (pay-as-you-go credits)',
-  opencode: 'OpenCode (pay-as-you-go credits)',
-  openrouter: 'OpenRouter',
-  ollama: 'Ollama',
-  gemini: 'Gemini',
-  anthropic: 'Anthropic',
-  openai: 'OpenAI',
+  in_process: tx('Local (this PC)'),
+  'opencode-go': tx('OpenCode (pay-as-you-go credits)'),
+  opencode: tx('OpenCode (pay-as-you-go credits)'),
+  openrouter: tx('OpenRouter'),
+  ollama: tx('Ollama'),
+  gemini: tx('Gemini'),
+  anthropic: tx('Anthropic'),
+  openai: tx('OpenAI'),
 };
 const healthName = (m: ModelInfo) => t(HEALTH_NAMES[m.name] ?? m.name);
 const healthState = (m: ModelInfo) => {
@@ -33,8 +33,8 @@ export type StatusActions = { pause: () => void; resume: () => void; /** Resume 
 
 /** The running step in a photographer's words: the album name is already the block's title. */
 const STEP_WORDS: [RegExp, string][] = [
-  [/^Scanning/i, 'Importing'], [/^Culling/i, 'Picking keepers'], [/^Grouping/i, 'Grouping bursts'],
-  [/^Loading/i, 'Loading'], [/^Writing/i, 'Writing files'], [/^Rerunning/i, 'Running a step again'],
+  [/^Scanning/i, tx('Importing')], [/^Culling/i, tx('Picking keepers')], [/^Grouping/i, tx('Grouping bursts')],
+  [/^Loading/i, tx('Loading')], [/^Writing/i, tx('Writing files')], [/^Rerunning/i, tx('Running a step again')],
 ];
 const stepWord = (label: string) => t(STEP_WORDS.find(([re]) => re.test(label))?.[1] ?? workLabel(label));
 

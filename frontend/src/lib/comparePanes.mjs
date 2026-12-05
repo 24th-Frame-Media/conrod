@@ -1,5 +1,6 @@
 /* Compare shows 1, 2 or 4 photos. Two is the default and keeps its old rules: the left pane is the selected frame, the
    right pane is the one the arrow keys move. Four adds the next frames of the burst. Pure, so node --test can pin it. */
+import { tx } from './i18n.mjs';
 
 export const PANE_COUNTS = [1, 2, 4];
 export const DEFAULT_PANES = 2;
@@ -33,6 +34,6 @@ export const clampFocus = (focus, panes) => Math.min(Math.max(0, focus), Math.ma
 /** The words for the pane foot's state. */
 export function paneState(frame, excluded) {
   if (!frame) return '';
-  if (frame.picked) return 'Keeper';
-  return excluded ? 'Rejected' : 'Undecided';
+  if (frame.picked) return tx('Keeper');
+  return excluded ? tx('Rejected') : tx('Undecided');
 }

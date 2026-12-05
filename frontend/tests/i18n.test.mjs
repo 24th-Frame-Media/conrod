@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import {
   AUTO, LOCALES, LOCALE_CODES, __setCatalogForTests, detectLocale, fmtDuration, fmtNumber,
-  getLocale, getLocaleChoice, normalizeLocale, setLocale, t, tn,
+  getLocale, getLocaleChoice, normalizeLocale, setLocale, t, tn, tx,
 } from '../src/lib/i18n.mjs';
 import { buildEnglish, checkCatalog, placeholders, scanSource } from '../../scripts/i18n.mjs';
 
@@ -22,6 +22,13 @@ test('English is the source: t() returns the text unchanged', () => {
   reset();
   assert.equal(t('Settings'), 'Settings');
   assert.equal(t('Reading photos'), 'Reading photos');
+});
+
+test('tx() marks a data-table source and returns it unchanged', () => {
+  reset();
+  assert.equal(tx('Newest first'), 'Newest first');
+  assert.equal(t(tx('Newest first')), 'Newest first');
+  assert.ok('Newest first' in english, 'the extractor sees tx() literals');
 });
 
 test('placeholders fill from vars, and a missing value stays visible', () => {

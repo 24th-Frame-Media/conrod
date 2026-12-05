@@ -3,7 +3,7 @@
 // keeper rate, which albums carry gear data) are testable without a DOM.
 
 import { formatDuration } from './shot.mjs';
-import { t } from './i18n.mjs';
+import { t, tx } from './i18n.mjs';
 import { cameraRows, lensRows, sharePercent } from './shotStats.mjs';
 
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
@@ -43,7 +43,7 @@ export function globalTiles(stats) {
   const frameSub = [];
   if (albums != null && albums > 0) frameSub.push(albumsLabel(albums));
   if (hidden != null && hidden > 0) frameSub.push(`${count(hidden)} hidden`);
-  tiles.push({ key: 'frames', label: 'Frames', value: count(frames), sub: frameSub.join(' · ') || null });
+  tiles.push({ key: 'frames', label: tx('Frames'), value: count(frames), sub: frameSub.join(' · ') || null });
 
   const timed = numOr(stats.timed_albums);
   // The hero value is one line: "11 h 26 min" does not fit a 163 px tile, so
@@ -53,7 +53,7 @@ export function globalTiles(stats) {
     const average = formatDuration(stats.average_shoot_seconds);
     tiles.push({
       key: 'time',
-      label: 'Time shooting',
+      label: tx('Time shooting'),
       value: total,
       sub: average == null ? null : `avg ${average} per shoot`,
     });
@@ -63,7 +63,7 @@ export function globalTiles(stats) {
   if (rate != null) {
     tiles.push({
       key: 'hit-rate',
-      label: 'Hit rate',
+      label: tx('Hit rate'),
       value: `${rate}%`,
       sub: `${count(stats.sharp)} of ${count(measuredSubjects(stats))} subjects sharp`,
     });
@@ -76,7 +76,7 @@ export function globalTiles(stats) {
     if (kept != null) sub.push(`${kept}% of frames kept`);
     const rejected = numOr(stats.rejected);
     if (rejected != null && rejected > 0) sub.push(`${count(rejected)} rejected`);
-    tiles.push({ key: 'keepers', label: 'Keepers', value: count(keepers), sub: sub.join(' · ') || null });
+    tiles.push({ key: 'keepers', label: tx('Keepers'), value: count(keepers), sub: sub.join(' · ') || null });
   }
 
   return tiles;

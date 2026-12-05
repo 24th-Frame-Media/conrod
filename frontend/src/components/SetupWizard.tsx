@@ -9,7 +9,7 @@ import {
 import type { DeciderStatus, ModelInfo, Settings } from '../lib/types';
 import { Icon, Portal } from './basics';
 import { StrictnessSlider } from './StrictnessSlider';
-import { t } from '../lib/i18n';
+import { t, tx } from '../lib/i18n';
 
 type Props = {
   visible: boolean;
@@ -22,7 +22,7 @@ type Props = {
   toast: (message: string, options?: { tone?: 'ok' | 'error' }) => void;
 };
 
-const STEPS = ['What you shoot', 'People and reading', 'How picky', 'This computer', 'All set'] as const;
+const STEPS = [tx('What you shoot'), tx('People and reading'), tx('How picky'), tx('This computer'), tx('All set')] as const;
 const gb = (bytes: number) => (bytes / 2 ** 30).toFixed(1) + ' GB';
 
 /**

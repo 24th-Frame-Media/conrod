@@ -2,14 +2,15 @@
 // helpers the page needs (search, dirty state, per-album override counts).
 // Setting names are the engine's wire format and must never change here.
 
+import { tx } from './i18n.mjs';
 export const TABS = [
-  { id: 'culling', label: 'Culling', hint: 'What counts as a keeper' },
-  { id: 'identification', label: 'Identification', hint: 'Plates, numbers and photo reading' },
-  { id: 'workflow', label: 'Workflow', hint: 'The order Conrod reads in', hidden: true },
-  { id: 'metadata', label: 'Metadata', hint: 'What is written next to your files' },
-  { id: 'lightroom', label: 'Lightroom', hint: 'Stars, picks and labels in your files' },
-  { id: 'system', label: 'System', hint: 'Downloads, saved previews and library data' },
-  { id: 'about', label: 'About', hint: 'App updates, this library and album overrides' },
+  { id: 'culling', label: tx('Culling'), hint: tx('What counts as a keeper') },
+  { id: 'identification', label: tx('Identification'), hint: tx('Plates, numbers and photo reading') },
+  { id: 'workflow', label: tx('Workflow'), hint: tx('The order Conrod reads in'), hidden: true },
+  { id: 'metadata', label: tx('Metadata'), hint: tx('What is written next to your files') },
+  { id: 'lightroom', label: tx('Lightroom'), hint: tx('Stars, picks and labels in your files') },
+  { id: 'system', label: tx('System'), hint: tx('Downloads, saved previews and library data') },
+  { id: 'about', label: tx('About'), hint: tx('App updates, this library and album overrides') },
 ];
 
 /** The tabs a photographer sees. Hidden tabs live under System > Advanced. */
@@ -22,14 +23,14 @@ export function visibleTabs() {
  * so a link or a remembered tab from before keeps working. Section ids are the engine-free names the page shows.
  */
 export const NAV = [
-  { id: 'culling', label: 'Culling', hint: 'What counts as a keeper', aliases: ['culling'] },
-  { id: 'new-imports', label: 'New imports', hint: 'What a new album starts with', aliases: [] },
-  { id: 'photo-reading', label: 'AI models', hint: 'What reads your photos, and what it reads', aliases: ['car-names', 'photo-reading', 'identification'] },
-  { id: 'files', label: 'Files and metadata', hint: 'What is written next to your files', aliases: ['metadata'] },
-  { id: 'lightroom', label: 'Lightroom', hint: 'Stars, picks and labels in your files', aliases: ['lightroom'] },
-  { id: 'maintenance', label: 'Maintenance', hint: 'Downloads, saved previews and library data', aliases: ['system'] },
-  { id: 'about', label: 'About Conrod', hint: 'Updates, set up, this library and album overrides', aliases: ['about'] },
-  { id: 'advanced', label: 'Advanced', hint: 'Step order and developer options', aliases: ['workflow'] },
+  { id: 'culling', label: tx('Culling'), hint: tx('What counts as a keeper'), aliases: ['culling'] },
+  { id: 'new-imports', label: tx('New imports'), hint: tx('What a new album starts with'), aliases: [] },
+  { id: 'photo-reading', label: tx('AI models'), hint: tx('What reads your photos, and what it reads'), aliases: ['car-names', 'photo-reading', 'identification'] },
+  { id: 'files', label: tx('Files and metadata'), hint: tx('What is written next to your files'), aliases: ['metadata'] },
+  { id: 'lightroom', label: tx('Lightroom'), hint: tx('Stars, picks and labels in your files'), aliases: ['lightroom'] },
+  { id: 'maintenance', label: tx('Maintenance'), hint: tx('Downloads, saved previews and library data'), aliases: ['system'] },
+  { id: 'about', label: tx('About Conrod'), hint: tx('Updates, set up, this library and album overrides'), aliases: ['about'] },
+  { id: 'advanced', label: tx('Advanced'), hint: tx('Step order and developer options'), aliases: ['workflow'] },
 ];
 
 /** A section whose home differs from its old tab's. */
@@ -60,7 +61,7 @@ export function dirtyNav(draft, saved) {
 export const DEFAULT_IDENTIFY_ORDER = ['ocr', 'decision', 'vision'];
 
 /** One line shown wherever parallel identify is offered: sequential is the default, and why. */
-export const PARALLEL_NOTE = 'Reading all at once can change results. One after another is the default.';
+export const PARALLEL_NOTE = tx('Reading all at once can change results. One after another is the default.');
 
 /** Normalise a configured Identify stage order into a valid 3-stage permutation of ['ocr', 'decision', 'vision']. */
 export function normalizeIdentifyOrder(order) {
@@ -92,219 +93,219 @@ export function moveIdentifyStage(order, stage, delta) {
 export const FIELDS = {
   // ── culling ──
   blur_strictness: {
-    label: 'Blur strictness', kind: 'segmented', album: true,
-    hint: 'How much softness to accept before a photo is rated soft or culled. Moderate suits long-lens and heat-haze shots; strict flags any softness.',
-    options: [{ id: 'critical', name: 'Critical' }, { id: 'strict', name: 'Strict' }, { id: 'moderate', name: 'Moderate' }, { id: 'lenient', name: 'Lenient' }],
+    label: tx('Blur strictness'), kind: 'segmented', album: true,
+    hint: tx('How much softness to accept before a photo is rated soft or culled. Moderate suits long-lens and heat-haze shots; strict flags any softness.'),
+    options: [{ id: 'critical', name: tx('Critical') }, { id: 'strict', name: tx('Strict') }, { id: 'moderate', name: tx('Moderate') }, { id: 'lenient', name: tx('Lenient') }],
   },
   burst_gap: {
-    label: 'Burst gap', kind: 'number', album: true, unit: 's',
-    hint: 'Photos taken closer together than this form one burst.',
+    label: tx('Burst gap'), kind: 'number', album: true, unit: 's',
+    hint: tx('Photos taken closer together than this form one burst.'),
   },
   sharp_at: {
-    label: 'Sharp at', kind: 'number',
-    hint: 'A subject scoring at or above this counts as sharp.',
+    label: tx('Sharp at'), kind: 'number',
+    hint: tx('A subject scoring at or above this counts as sharp.'),
   },
   blurred_below: {
-    label: 'Blurred below', kind: 'number',
-    hint: 'A subject scoring below this is treated as blurred.',
+    label: tx('Blurred below'), kind: 'number',
+    hint: tx('A subject scoring below this is treated as blurred.'),
   },
   auto_reject_below_stars: {
-    label: 'Auto-reject below (stars)', kind: 'number',
-    hint: '0 never rejects on its own.',
+    label: tx('Auto-reject below (stars)'), kind: 'number',
+    hint: tx('0 never rejects on its own.'),
   },
   cull_blurred: {
-    label: 'Cull blurred frames', kind: 'toggle',
-    hint: 'Marked as culled. Nothing is deleted.',
+    label: tx('Cull blurred frames'), kind: 'toggle',
+    hint: tx('Marked as culled. Nothing is deleted.'),
   },
   cull_exposure: {
-    label: 'Cull blown or crushed frames', kind: 'toggle',
-    hint: 'Photos blown out or crushed to black beyond what a raw file can recover are marked as culled. Nothing is deleted. Night, stage and high-key shoots are exempt.',
+    label: tx('Cull blown or crushed frames'), kind: 'toggle',
+    hint: tx('Photos blown out or crushed to black beyond what a raw file can recover are marked as culled. Nothing is deleted. Night, stage and high-key shoots are exempt.'),
   },
   scan_profile: {
-    label: 'Default shoot type', kind: 'profile', album: true,
-    hint: 'The import sheet starts on this. Each album can choose another.',
+    label: tx('Default shoot type'), kind: 'profile', album: true,
+    hint: tx('The import sheet starts on this. Each album can choose another.'),
   },
-  include_cars: { label: 'Cars', kind: 'toggle' },
-  include_bikes: { label: 'Bikes', kind: 'toggle' },
-  include_trucks: { label: 'Trucks', kind: 'toggle' },
+  include_cars: { label: tx('Cars'), kind: 'toggle' },
+  include_bikes: { label: tx('Bikes'), kind: 'toggle' },
+  include_trucks: { label: tx('Trucks'), kind: 'toggle' },
   include_people: {
-    label: 'People', kind: 'toggle',
-    hint: 'Find people for culling, faces and crowds.',
+    label: tx('People'), kind: 'toggle',
+    hint: tx('Find people for culling, faces and crowds.'),
   },
   detect_conf: {
-    label: 'Detection confidence', kind: 'number',
-    hint: 'Lower finds more vehicles, and more false ones.',
+    label: tx('Detection confidence'), kind: 'number',
+    hint: tx('Lower finds more vehicles, and more false ones.'),
   },
   min_box_fraction: {
-    label: 'Smallest subject', kind: 'number',
-    hint: 'As a fraction of the frame. Smaller values find more distant subjects.',
+    label: tx('Smallest subject'), kind: 'number',
+    hint: tx('As a fraction of the frame. Smaller values find more distant subjects.'),
   },
   max_vehicles_per_frame: {
-    label: 'Vehicles per frame', kind: 'number',
-    hint: 'Ignore extra subjects beyond this in one frame.',
+    label: tx('Vehicles per frame'), kind: 'number',
+    hint: tx('Ignore extra subjects beyond this in one frame.'),
   },
 
   // ── identification ──
   moments_backend: {
-    label: 'Judge moments with', kind: 'segmented',
-    hint: 'The vision model names what it sees but cannot say how sure it is, so its moments are marked unverified. A moments helper gives real odds, on this PC or online, as set under Advanced.',
-    options: [{ id: 'vlm', name: 'Vision model' }, { id: 'decider', name: 'Decision model' }],
+    label: tx('Judge moments with'), kind: 'segmented',
+    hint: tx('The vision model names what it sees but cannot say how sure it is, so its moments are marked unverified. A moments helper gives real odds, on this PC or online, as set under Advanced.'),
+    options: [{ id: 'vlm', name: tx('Vision model') }, { id: 'decider', name: tx('Decision model') }],
   },
   moments_threshold: {
-    label: 'Moment confidence', kind: 'number', album: true,
-    hint: 'A moment must be this likely (0.5 to 1) before it is shown as sure or can lift a frame. Below it, down to 0.5, it shows as maybe and never changes ranking.',
+    label: tx('Moment confidence'), kind: 'number', album: true,
+    hint: tx('A moment must be this likely (0.5 to 1) before it is shown as sure or can lift a frame. Below it, down to 0.5, it shows as maybe and never changes ranking.'),
   },
   moments_transport: {
-    label: 'Where it runs', kind: 'segmented',
-    hint: 'Local uses this PC’s graphics card, with no account or internet. OpenCode sends each question to JEV, its decision model, in the cloud, charged per use to your OpenCode credits. OpenRouter sends them to a smaller decision model.',
-    options: [{ id: 'auto', name: 'Auto' }, { id: 'in_process', name: 'Local (this PC)' }, { id: 'opencode', name: 'OpenCode (JEV)' }, { id: 'openrouter', name: 'OpenRouter' }],
+    label: tx('Where it runs'), kind: 'segmented',
+    hint: tx('Local uses this PC’s graphics card, with no account or internet. OpenCode sends each question to JEV, its decision model, in the cloud, charged per use to your OpenCode credits. OpenRouter sends them to a smaller decision model.'),
+    options: [{ id: 'auto', name: tx('Auto') }, { id: 'in_process', name: tx('Local (this PC)') }, { id: 'opencode', name: tx('OpenCode (JEV)') }, { id: 'openrouter', name: tx('OpenRouter') }],
   },
-  moments_openrouter_model: { label: 'OpenRouter model', kind: 'text', hint: 'Model id used for the decision model through OpenRouter.' },
-  moments_openrouter_key: { label: 'OpenRouter key', kind: 'text', hint: 'Shared with an OpenRouter vision service if you add one. Stored in your settings file; never written to logs.' },
+  moments_openrouter_model: { label: tx('OpenRouter model'), kind: 'text', hint: tx('Model id used for the decision model through OpenRouter.') },
+  moments_openrouter_key: { label: tx('OpenRouter key'), kind: 'text', hint: tx('Shared with an OpenRouter vision service if you add one. Stored in your settings file; never written to logs.') },
   moments_opencode_model: {
-    label: 'JEV model', kind: 'segmented',
-    hint: 'JEV is OpenCode’s decision model and reads a photo as well as text. Paid is charged to your Console credits ($0.042 per million input tokens; output free). Free costs nothing but OpenCode only allows it after you turn on free endpoints that train on request data; the paid model works straight away.',
-    options: [{ id: 'jev-1.13-free', name: 'JEV Free' }, { id: 'jev-1.13', name: 'JEV Paid' }],
+    label: tx('JEV model'), kind: 'segmented',
+    hint: tx('JEV is OpenCode’s decision model and reads a photo as well as text. Paid is charged to your Console credits ($0.042 per million input tokens; output free). Free costs nothing but OpenCode only allows it after you turn on free endpoints that train on request data; the paid model works straight away.'),
+    options: [{ id: 'jev-1.13-free', name: tx('JEV Free') }, { id: 'jev-1.13', name: tx('JEV Paid') }],
   },
-  moments_opencode_key: { label: 'OpenCode key', kind: 'text', hint: 'The OpenCode Console key, charged per use to your pay-as-you-go credits. Do not paste an OpenCode Go coding-subscription key. Leave blank to reuse the key of an OpenCode vision service. Stored in your settings file; never written to logs.' },
+  moments_opencode_key: { label: tx('OpenCode key'), kind: 'text', hint: tx('The OpenCode Console key, charged per use to your pay-as-you-go credits. Do not paste an OpenCode Go coding-subscription key. Leave blank to reuse the key of an OpenCode vision service. Stored in your settings file; never written to logs.') },
   read_plates: {
-    label: 'Read number plates', kind: 'toggle', album: true,
-    hint: 'Reads the letters and numbers on plates.',
+    label: tx('Read number plates'), kind: 'toggle', album: true,
+    hint: tx('Reads the letters and numbers on plates.'),
   },
   read_numbers: {
-    label: 'Read race numbers', kind: 'toggle', album: true,
-    hint: 'Competition numbers wherever they appear.',
+    label: tx('Read race numbers'), kind: 'toggle', album: true,
+    hint: tx('Competition numbers wherever they appear.'),
   },
   read_text: {
-    label: 'Read other text', kind: 'toggle',
-    hint: 'Signage, sponsor boards and anything else in frame.',
+    label: tx('Read other text'), kind: 'toggle',
+    hint: tx('Signage, sponsor boards and anything else in frame.'),
   },
   read_action: {
-    label: 'Read action', kind: 'toggle', album: true,
-    hint: 'Dust, tyre smoke, airborne, flames and contact, read by the vision model.',
+    label: tx('Read action'), kind: 'toggle', album: true,
+    hint: tx('Dust, tyre smoke, airborne, flames and contact, read by the vision model.'),
   },
   use_known_vehicles: {
-    label: 'Use known vehicles', kind: 'toggle',
-    hint: 'Fill blanks from cars you have met before.',
+    label: tx('Use known vehicles'), kind: 'toggle',
+    hint: tx('Fill blanks from cars you have met before.'),
   },
   normalise_names: {
-    label: 'Tidy make and model names', kind: 'toggle',
-    hint: 'Fixes spelling and capitals, so the same car is written the same way.',
+    label: tx('Tidy make and model names'), kind: 'toggle',
+    hint: tx('Fixes spelling and capitals, so the same car is written the same way.'),
   },
   entry_list: {
-    label: 'Entry list', kind: 'text',
-    hint: 'Optional CSV or JSON (number, team, drivers, make, model, sponsors). Team and drivers are filled from the car number instead of guessed.',
+    label: tx('Entry list'), kind: 'text',
+    hint: tx('Optional CSV or JSON (number, team, drivers, make, model, sponsors). Team and drivers are filled from the car number instead of guessed.'),
   },
   vlm_strategy: {
-    label: 'Load balancing', kind: 'segmented',
-    hint: 'How work is shared between your online helpers.',
-    options: [{ id: 'least_busy', name: 'Least busy' }, { id: 'round_robin', name: 'Round robin' }, { id: 'random', name: 'Random' }],
+    label: tx('Load balancing'), kind: 'segmented',
+    hint: tx('How work is shared between your online helpers.'),
+    options: [{ id: 'least_busy', name: tx('Least busy') }, { id: 'round_robin', name: tx('Round robin') }, { id: 'random', name: tx('Random') }],
   },
   moments_strategy: {
-    label: 'How work is shared', kind: 'segmented',
-    hint: 'How moment questions are spread across the enabled services. Least busy uses the shortest queue; round robin takes turns.',
-    options: [{ id: 'least_busy', name: 'Least busy' }, { id: 'round_robin', name: 'Round robin' }, { id: 'random', name: 'Random' }],
+    label: tx('How work is shared'), kind: 'segmented',
+    hint: tx('How moment questions are spread across the enabled services. Least busy uses the shortest queue; round robin takes turns.'),
+    options: [{ id: 'least_busy', name: tx('Least busy') }, { id: 'round_robin', name: tx('Round robin') }, { id: 'random', name: tx('Random') }],
   },
   moments_vlm_fallback: {
-    label: 'Use the vision model if no moment service answers', kind: 'toggle',
-    hint: 'When every moment service fails, let the vision model judge the frame. Its readings stay unverified.',
+    label: tx('Use the vision model if no moment service answers'), kind: 'toggle',
+    hint: tx('When every moment service fails, let the vision model judge the frame. Its readings stay unverified.'),
   },
   use_vlm: {
-    label: 'Read subjects', kind: 'toggle',
-    hint: 'Ask a vision model what the subject is: make or name, colour and team.',
+    label: tx('Read subjects'), kind: 'toggle',
+    hint: tx('Ask a vision model what the subject is: make or name, colour and team.'),
   },
   vlm_reasoning: {
-    label: 'Thinking', kind: 'toggle',
-    hint: 'Some models think step by step before answering. Off keeps photo reading fast and cheap. Not all services support this.',
+    label: tx('Thinking'), kind: 'toggle',
+    hint: tx('Some models think step by step before answering. Off keeps photo reading fast and cheap. Not all services support this.'),
   },
   use_decider: {
-    label: 'Use the decision model', kind: 'toggle',
-    hint: 'Judges moments on this PC. When it is off, or the graphics card is too small, scans run as they would without it.',
+    label: tx('Use the decision model'), kind: 'toggle',
+    hint: tx('Judges moments on this PC. When it is off, or the graphics card is too small, scans run as they would without it.'),
   },
   use_quality_score: {
-    label: 'Break ties by quality', kind: 'toggle',
-    hint: 'Scores each subject for quality, only to break a tie between equally sharp photos. Needs its own small download.',
+    label: tx('Break ties by quality'), kind: 'toggle',
+    hint: tx('Scores each subject for quality, only to break a tie between equally sharp photos. Needs its own small download.'),
   },
-  vlm_timeout: { label: 'Timeout', kind: 'number', unit: 's', hint: 'Give up on one request after this long.' },
-  vlm_max_retries: { label: 'Retries', kind: 'number', hint: 'How many times to retry a failed request.' },
+  vlm_timeout: { label: tx('Timeout'), kind: 'number', unit: 's', hint: tx('Give up on one request after this long.') },
+  vlm_max_retries: { label: tx('Retries'), kind: 'number', hint: tx('How many times to retry a failed request.') },
   vlm_input_edge: {
-    label: 'Longest image edge', kind: 'number', unit: 'px',
-    hint: 'Photos are made smaller to fit this before they are sent.',
+    label: tx('Longest image edge'), kind: 'number', unit: 'px',
+    hint: tx('Photos are made smaller to fit this before they are sent.'),
   },
   // Developer overrides. Shown only under System → Developer options.
   vlm_override_model: {
-    label: 'Spotter model', kind: 'text',
-    hint: 'Local GGUF path or a file name already in the model folder. Empty uses the built-in model.',
+    label: tx('Spotter model'), kind: 'text',
+    hint: tx('Local GGUF path or a file name already in the model folder. Empty uses the built-in model.'),
   },
   vlm_override_mmproj: {
-    label: 'Spotter mmproj', kind: 'text',
-    hint: 'The vision projector that matches the spotter override.',
+    label: tx('Spotter mmproj'), kind: 'text',
+    hint: tx('The vision projector that matches the spotter override.'),
   },
   vlm_override_prompt: {
-    label: 'Spotter prompt file', kind: 'text',
-    hint: 'A text prompt file for the spotter. The file replaces the built-in prompt.',
+    label: tx('Spotter prompt file'), kind: 'text',
+    hint: tx('A text prompt file for the spotter. The file replaces the built-in prompt.'),
   },
   vlm_override_name: {
-    label: 'Spotter display name', kind: 'text',
-    hint: 'Optional name shown in the status line.',
+    label: tx('Spotter display name'), kind: 'text',
+    hint: tx('Optional name shown in the status line.'),
   },
   decider_override_model: {
-    label: 'Decider model', kind: 'text',
-    hint: 'Local GGUF path for the in-process decision model. Empty uses the built-in Conrod Decider.',
+    label: tx('Decider model'), kind: 'text',
+    hint: tx('Local GGUF path for the in-process decision model. Empty uses the built-in Conrod Decider.'),
   },
   decider_override_mmproj: {
-    label: 'Decider mmproj', kind: 'text',
-    hint: 'The vision projector that matches the decider override.',
+    label: tx('Decider mmproj'), kind: 'text',
+    hint: tx('The vision projector that matches the decider override.'),
   },
   decider_override_name: {
-    label: 'Decider display name', kind: 'text',
-    hint: 'Optional name shown in the status line.',
+    label: tx('Decider display name'), kind: 'text',
+    hint: tx('Optional name shown in the status line.'),
   },
 
   // ── workflow ──
   identify_parallel: {
-    label: 'Run OCR, Decider and Vision at the same time', kind: 'toggle',
-    hint: 'Runs CPU OCR, the decision model and the vision model concurrently when your hardware allows it. On a single GPU that fits only one local model at a time, CPU OCR still runs in parallel while Decider and Vision take turns. Parallel can change results and is slower to verify.',
+    label: tx('Run OCR, Decider and Vision at the same time'), kind: 'toggle',
+    hint: tx('Runs CPU OCR, the decision model and the vision model concurrently when your hardware allows it. On a single GPU that fits only one local model at a time, CPU OCR still runs in parallel while Decider and Vision take turns. Parallel can change results and is slower to verify.'),
   },
   identify_order: {
-    label: 'Identify stage order', kind: 'workflow',
-    hint: 'Order in which OCR, Decider and Vision run sequentially (and the GPU handoff order when a card runs local models serially).',
+    label: tx('Identify stage order'), kind: 'workflow',
+    hint: tx('Order in which OCR, Decider and Vision run sequentially (and the GPU handoff order when a card runs local models serially).'),
   },
 
   // ── metadata ──
-  write_rating: { label: 'Write star rating', kind: 'toggle', hint: 'An XMP rating that Lightroom reads.' },
-  write_label: { label: 'Write colour label', kind: 'toggle' },
-  write_caption: { label: 'Write caption', kind: 'toggle' },
-  write_plate_keyword: { label: 'Write plate as a keyword', kind: 'toggle' },
-  write_sidecar_for_raw: { label: 'Write sidecars next to RAW files', kind: 'toggle' },
-  keyword_prefix: { label: 'Keyword prefix', kind: 'text', hint: 'Prepended to every keyword Conrod writes.' },
-  overwrite_rating: { label: 'Overwrite existing stars', kind: 'toggle', hint: 'Off keeps the rating already in the file.' },
-  overwrite_label: { label: 'Overwrite existing colour labels', kind: 'toggle' },
-  overwrite_caption: { label: 'Overwrite existing captions', kind: 'toggle' },
-  close_to_tray: { label: 'Keep running in the tray when closed', kind: 'toggle' },
+  write_rating: { label: tx('Write star rating'), kind: 'toggle', hint: tx('An XMP rating that Lightroom reads.') },
+  write_label: { label: tx('Write colour label'), kind: 'toggle' },
+  write_caption: { label: tx('Write caption'), kind: 'toggle' },
+  write_plate_keyword: { label: tx('Write plate as a keyword'), kind: 'toggle' },
+  write_sidecar_for_raw: { label: tx('Write sidecars next to RAW files'), kind: 'toggle' },
+  keyword_prefix: { label: tx('Keyword prefix'), kind: 'text', hint: tx('Prepended to every keyword Conrod writes.') },
+  overwrite_rating: { label: tx('Overwrite existing stars'), kind: 'toggle', hint: tx('Off keeps the rating already in the file.') },
+  overwrite_label: { label: tx('Overwrite existing colour labels'), kind: 'toggle' },
+  overwrite_caption: { label: tx('Overwrite existing captions'), kind: 'toggle' },
+  close_to_tray: { label: tx('Keep running in the tray when closed'), kind: 'toggle' },
   check_model_updates: {
-    label: 'Check for model updates once a day', kind: 'toggle',
-    hint: 'Conrod only asks huggingface.co, where its models come from, for the list of model files. Nothing about you or your photos is sent. Check now works even when this is off.',
+    label: tx('Check for model updates once a day'), kind: 'toggle',
+    hint: tx('Conrod only asks huggingface.co, where its models come from, for the list of model files. Nothing about you or your photos is sent. Check now works even when this is off.'),
   },
 
   // ── applied automatically ──
   auto_apply: {
-    label: 'Apply stars and picks automatically', kind: 'toggle',
-    hint: 'When an album finishes, write its stars and its suggested picks to the files. A pick flag cannot live in an XMP file, so the pick is written as a colour label (Blue by default) that Lightroom reads on Metadata, Read Metadata from File, or when the photos are imported.',
+    label: tx('Apply stars and picks automatically'), kind: 'toggle',
+    hint: tx('When an album finishes, write its stars and its suggested picks to the files. A pick flag cannot live in an XMP file, so the pick is written as a colour label (Blue by default) that Lightroom reads on Metadata, Read Metadata from File, or when the photos are imported.'),
   },
   pick_label: {
-    label: 'Colour for suggested picks', kind: 'segmented',
-    hint: 'Lightroom shows this colour on the frames Conrod suggests keeping. None leaves the colour label alone.',
+    label: tx('Colour for suggested picks'), kind: 'segmented',
+    hint: tx('Lightroom shows this colour on the frames Conrod suggests keeping. None leaves the colour label alone.'),
     options: [
-      { id: 'None', name: 'None' }, { id: 'Red', name: 'Red' }, { id: 'Yellow', name: 'Yellow' },
-      { id: 'Green', name: 'Green' }, { id: 'Blue', name: 'Blue' }, { id: 'Purple', name: 'Purple' },
+      { id: 'None', name: tx('None') }, { id: 'Red', name: tx('Red') }, { id: 'Yellow', name: tx('Yellow') },
+      { id: 'Green', name: tx('Green') }, { id: 'Blue', name: tx('Blue') }, { id: 'Purple', name: tx('Purple') },
     ],
   },
 
   // ── lightroom ──
   lightroom_bridge: {
-    label: 'Install the Conrod Bridge plug-in', kind: 'toggle',
-    hint: 'Copies the plug-in into Lightroom Classic and keeps it current. Optional: Conrod reads and writes the files without it.',
+    label: tx('Install the Conrod Bridge plug-in'), kind: 'toggle',
+    hint: tx('Copies the plug-in into Lightroom Classic and keeps it current. Optional: Conrod reads and writes the files without it.'),
   },
 };
 
@@ -314,23 +315,23 @@ for (const [key, field] of Object.entries(FIELDS)) field.key = key;
 /** Page order. `advanced` sections are folded until opened. */
 export const SECTIONS = [
   {
-    id: 'culling', tab: 'culling', title: 'Culling',
-    hint: 'How soft a frame may be before it is rated soft or culled.',
+    id: 'culling', tab: 'culling', title: tx('Culling'),
+    hint: tx('How soft a frame may be before it is rated soft or culled.'),
     keys: ['blur_strictness', 'burst_gap', 'cull_blurred', 'cull_exposure'],
   },
   {
-    id: 'new-scans', tab: 'culling', title: 'New albums',
-    hint: 'Where the import sheet starts.',
+    id: 'new-scans', tab: 'culling', title: tx('New albums'),
+    hint: tx('Where the import sheet starts.'),
     keys: ['scan_profile'],
   },
   {
-    id: 'detection-tuning', tab: 'culling', title: 'Detection tuning', advanced: true,
-    hint: 'Scores and fractions for rare cases. Blur strictness covers everyday use.',
+    id: 'detection-tuning', tab: 'culling', title: tx('Detection tuning'), advanced: true,
+    hint: tx('Scores and fractions for rare cases. Blur strictness covers everyday use.'),
     keys: ['sharp_at', 'blurred_below', 'auto_reject_below_stars', 'detect_conf', 'min_box_fraction', 'max_vehicles_per_frame'],
   },
   {
-    id: 'ai-models', tab: 'identification', title: 'Photo helpers',
-    hint: 'What Conrod finds, checks and reads in your photos.',
+    id: 'ai-models', tab: 'identification', title: tx('Photo helpers'),
+    hint: tx('What Conrod finds, checks and reads in your photos.'),
      keys: [
       'include_cars', 'include_bikes', 'include_trucks',
       'read_plates', 'read_numbers', 'read_text', 'include_people',
@@ -342,60 +343,60 @@ export const SECTIONS = [
     ],
   },
   {
-    id: 'moments-tuning', tab: 'identification', title: 'Moment confidence', advanced: true,
-    hint: 'How sure a moment must be before it is shown as sure or can lift a frame.',
+    id: 'moments-tuning', tab: 'identification', title: tx('Moment confidence'), advanced: true,
+    hint: tx('How sure a moment must be before it is shown as sure or can lift a frame.'),
     keys: ['moments_threshold'],
   },
   {
-    id: 'known-fill', tab: 'identification', title: 'Known vehicles and names',
-    hint: 'Fill in what Conrod could not read, without overwriting a fresh reading.',
+    id: 'known-fill', tab: 'identification', title: tx('Known vehicles and names'),
+    hint: tx('Fill in what Conrod could not read, without overwriting a fresh reading.'),
     keys: ['use_known_vehicles', 'normalise_names', 'entry_list'],
   },
   {
-    id: 'vision-limits', tab: 'identification', title: 'Vision limits', advanced: true,
-    hint: 'Only worth changing when a helper is slow or turns away large photos.',
+    id: 'vision-limits', tab: 'identification', title: tx('Vision limits'), advanced: true,
+    hint: tx('Only worth changing when a helper is slow or turns away large photos.'),
     keys: ['vlm_timeout', 'vlm_max_retries', 'vlm_input_edge'],
   },
   {
-    id: 'identify-workflow', tab: 'workflow', title: 'Reading order',
-    hint: 'Choose the order numbers, moments and subjects are read in, or read them all at once.',
+    id: 'identify-workflow', tab: 'workflow', title: tx('Reading order'),
+    hint: tx('Choose the order numbers, moments and subjects are read in, or read them all at once.'),
     keys: ['identify_parallel', 'identify_order'],
   },
   {
-    id: 'metadata-write', tab: 'metadata', title: 'Written on export',
-    hint: 'Decisions are written as XMP sidecars, or into the file. Your originals are never modified.',
+    id: 'metadata-write', tab: 'metadata', title: tx('Written on export'),
+    hint: tx('Decisions are written as XMP sidecars, or into the file. Your originals are never modified.'),
     keys: ['write_rating', 'write_label', 'write_caption', 'write_plate_keyword', 'write_sidecar_for_raw', 'keyword_prefix'],
   },
   {
-    id: 'metadata-overwrite', tab: 'metadata', title: 'Overwrite existing metadata', advanced: true,
-    hint: 'Off keeps whatever is already in the file.',
+    id: 'metadata-overwrite', tab: 'metadata', title: tx('Overwrite existing metadata'), advanced: true,
+    hint: tx('Off keeps whatever is already in the file.'),
     keys: ['overwrite_rating', 'overwrite_label', 'overwrite_caption'],
   },
   {
-    id: 'desktop', tab: 'metadata', title: 'Desktop',
+    id: 'desktop', tab: 'metadata', title: tx('Desktop'),
     keys: ['close_to_tray'],
   },
   {
-    id: 'auto-apply', tab: 'lightroom', title: 'Write stars, picks and colour labels to your photos',
-    hint: 'Conrod writes its stars and its suggested picks into the files you already have, so Lightroom sees them with or without the plug-in. Never over your own stars or labels.',
+    id: 'auto-apply', tab: 'lightroom', title: tx('Write stars, picks and colour labels to your photos'),
+    hint: tx('Conrod writes its stars and its suggested picks into the files you already have, so Lightroom sees them with or without the plug-in. Never over your own stars or labels.'),
     keys: ['auto_apply', 'pick_label'],
   },
   {
-    id: 'lightroom', tab: 'lightroom', title: 'Lightroom plug-in',
-    hint: 'Optional. Adds live flags and labels inside Lightroom Classic without re-reading metadata. Conrod reads and writes the files fine without it.',
+    id: 'lightroom', tab: 'lightroom', title: tx('Lightroom plug-in'),
+    hint: tx('Optional. Adds live flags and labels inside Lightroom Classic without re-reading metadata. Conrod reads and writes the files fine without it.'),
     keys: ['lightroom_bridge'],
   },
 ];
 
 /** Settings an album can carry its own value for, in the order the sidebar lists them. */
 export const OVERRIDABLE = [
-  { key: 'scan_profile', label: 'Shoot type' },
-  { key: 'blur_strictness', label: 'Blur strictness' },
-  { key: 'burst_gap', label: 'Burst gap' },
-  { key: 'read_plates', label: 'Number plates' },
-  { key: 'read_numbers', label: 'Race numbers' },
-  { key: 'read_action', label: 'Action effects' },
-  { key: 'moments_threshold', label: 'Moment confidence' },
+  { key: 'scan_profile', label: tx('Shoot type') },
+  { key: 'blur_strictness', label: tx('Blur strictness') },
+  { key: 'burst_gap', label: tx('Burst gap') },
+  { key: 'read_plates', label: tx('Number plates') },
+  { key: 'read_numbers', label: tx('Race numbers') },
+  { key: 'read_action', label: tx('Action effects') },
+  { key: 'moments_threshold', label: tx('Moment confidence') },
 ];
 
 /** Whole objects that behave like one field on the page, and the tab they dirty. */

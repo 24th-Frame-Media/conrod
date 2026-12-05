@@ -1,3 +1,4 @@
+import { tx } from './i18n.mjs';
 /** What the splash shows while the engine starts: the running step, the finished ones, a bar.
  *  The engine sends one snapshot shape both as the `startup-progress` event and from the
  *  `startup_status` command, so the splash can always replace what it holds. */
@@ -80,14 +81,14 @@ export function startupSettled({ status, unavailable = false, waitedMs = 0, limi
   return unavailable || status?.ready === true || waitedMs >= limitMs;
 }
 
-const MOCK_FILE = { name: 'Car and person detector', file: 'yolo11s-960.onnx', bytes: 38_400_000 };
+const MOCK_FILE = { name: tx('Car and person detector'), file: 'yolo11s-960.onnx', bytes: 38_400_000 };
 /** The steps the mock plays; mirrors what the engine really runs at start. */
 export const MOCK_STEPS = [
-  { step: 'library', label: 'Opening your library', detail: '3 albums' },
-  { step: 'albums', label: 'Checking for unfinished scans', detail: 'Nothing to resume' },
-  { step: 'models', label: 'Checking models', detail: 'All 11 models are on disk', model: MOCK_FILE },
-  { step: 'exiftool', label: 'Looking for ExifTool', detail: 'Bundled with Conrod' },
-  { step: 'gpu', label: 'Checking the graphics card', detail: 'NVIDIA GeForce RTX 4070, 12 GB' },
+  { step: 'library', label: tx('Opening your library'), detail: '3 albums' },
+  { step: 'albums', label: tx('Checking for unfinished scans'), detail: 'Nothing to resume' },
+  { step: 'models', label: tx('Checking models'), detail: 'All 11 models are on disk', model: MOCK_FILE },
+  { step: 'exiftool', label: tx('Looking for ExifTool'), detail: 'Bundled with Conrod' },
+  { step: 'gpu', label: tx('Checking the graphics card'), detail: 'NVIDIA GeForce RTX 4070, 12 GB' },
 ];
 
 /** Dev mock: what start-up looks like `elapsedMs` into a run of `durationMs` (even steps). */
@@ -97,7 +98,7 @@ export function mockStartup(elapsedMs, durationMs = 2000) {
   const completed = MOCK_STEPS.slice(0, index).map(({ model: _model, ...step }) => step);
   const total = MOCK_STEPS.length;
   if (index >= total) {
-    return { step: 'ready', label: 'Ready', detail: null, model: null, error: null, done: total, total, ready: true, completed };
+    return { step: 'ready', label: tx('Ready'), detail: null, model: null, error: null, done: total, total, ready: true, completed };
   }
   const now = MOCK_STEPS[index];
   return { step: now.step, label: now.label, detail: null, model: now.model ?? null, error: null, done: index, total, ready: false, completed };

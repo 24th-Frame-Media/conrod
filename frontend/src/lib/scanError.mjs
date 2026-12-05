@@ -1,14 +1,14 @@
 // A scan that did not finish, in the words a photographer can act on. The engine sends one raw
 // error string; this turns it into a kind, a plain reason and a Resume prompt, so the scan screen
 // can keep it in view instead of a six-second toast.
-import { t } from './i18n.mjs';
+import { t, tx } from './i18n.mjs';
 
 const KIND_TITLES = {
-  disk_full: 'The disk is full',
-  folder_missing: 'Conrod lost the folder',
-  nas_unreachable: 'The network drive is offline',
-  model_failed: 'Conrod could not start reading',
-  unknown: 'The scan did not finish',
+  disk_full: tx('The disk is full'),
+  folder_missing: tx('Conrod lost the folder'),
+  nas_unreachable: tx('The network drive is offline'),
+  model_failed: tx('Conrod could not start reading'),
+  unknown: tx('The scan did not finish'),
 };
 
 /** The last path segment, so a long root reads as "Bathurst 1000", not the whole path. */

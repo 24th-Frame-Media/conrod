@@ -7,22 +7,22 @@ import { stageStatus } from './scan.mjs';
 import { SUBJECT_WORDS } from './subjects.mjs';
 import policies from './presetPolicies.mjs';
 import { normalizeIdentifyOrder } from './settings.mjs';
-import { t } from './i18n.mjs';
+import { t, tn, tx } from './i18n.mjs';
 
 /** Identify substage wire ids in flow order. `key` is the short name; `settingsKey`
  *  is the resolved setting that determines whether the step is on for this album. */
 export const IDENTIFY_SUBSTAGES = Object.freeze([
   {
-    id: 'identify:ocr', key: 'ocr', label: 'OCR', name: 'OCR', settingsKey: 'identify_ocr',
-    purpose: 'Reads plates, numbers and visible text',
+    id: 'identify:ocr', key: 'ocr', label: tx('OCR'), name: tx('OCR'), settingsKey: 'identify_ocr',
+    purpose: tx('Reads plates, numbers and visible text'),
   },
   {
-    id: 'identify:decision', key: 'decision', label: 'Decision', name: 'Decision', settingsKey: 'identify_decision',
-    purpose: 'Judges moments and suggests the shoot type',
+    id: 'identify:decision', key: 'decision', label: tx('Decision'), name: tx('Decision'), settingsKey: 'identify_decision',
+    purpose: tx('Judges moments and suggests the shoot type'),
   },
   {
-    id: 'identify:vision', key: 'vision', label: 'Vision', name: 'Vision', settingsKey: 'use_vlm',
-    purpose: 'Reads each subject with the vision model',
+    id: 'identify:vision', key: 'vision', label: tx('Vision'), name: tx('Vision'), settingsKey: 'use_vlm',
+    purpose: tx('Reads each subject with the vision model'),
   },
 ]);
 
@@ -41,17 +41,17 @@ export function flowOrder(identifyOrder = null) {
 export const FLOW_ORDER = flowOrder(null);
 
 const PLAIN_LABELS = Object.freeze({
-  read: 'Read', detect: 'Detect', sharpness: 'Sharpness', faces: 'Faces', group: 'Group', pick: 'Pick',
+  read: tx('Read'), detect: tx('Detect'), sharpness: tx('Sharpness'), faces: tx('Faces'), group: tx('Group'), pick: tx('Pick'),
 });
 const PLAIN_PURPOSE = Object.freeze({
-  read: 'Opens each RAW', faces: 'Finds faces and closed eyes',
-  group: 'Groups frames of one moment', pick: 'Suggests one keeper per burst',
+  read: tx('Opens each RAW'), faces: tx('Finds faces and closed eyes'),
+  group: tx('Groups frames of one moment'), pick: tx('Suggests one keeper per burst'),
 });
 
 /** Canonical status vocabulary for a stage node. */
 export const STAGE_WORDS = Object.freeze(['pending', 'running', 'paused', 'skipped', 'done', 'failed']);
 const STAGE_WORD_LABEL = Object.freeze({
-  pending: 'Pending', running: 'Running', paused: 'Paused', skipped: 'Skipped', done: 'Done', failed: 'Failed',
+  pending: tx('Pending'), running: tx('Running'), paused: tx('Paused'), skipped: tx('Skipped'), done: tx('Done'), failed: tx('Failed'),
 });
 
 /** Per-stage engine commands, invoked as `{ action, args: { jobId, stage } }`. */
@@ -312,16 +312,16 @@ export function typeSuggestionView(album = null, settings = null) {
     isAuto, shown: Boolean(shown), type: type ?? null, typeLabel,
     confidence, confidencePct: Math.round(clamp01(confidence) * 100), accepted: Boolean(accepted),
     canAccept: Boolean(shown) && Boolean(type),
-    note: 'Your chosen shoot type always wins. Accepting only changes the vision reads that have not run yet; nothing already finished is re-run.',
+    note: tx('Your chosen shoot type always wins. Accepting only changes the vision reads that have not run yet; nothing already finished is re-run.'),
   };
 }
 
 // ---- Manage shoot per-stage toggles ----
 
 export const STAGE_TOGGLES = Object.freeze([
-  { key: 'ocr', settingsKey: 'identify_ocr', label: 'Read plates, numbers and text (OCR)', hint: 'A separate first pass. When it is off, the vision model reads numbers on its own.' },
-  { key: 'decision', settingsKey: 'identify_decision', label: 'Judge moments with the decision model', hint: 'Asks what matters in this shoot, suggests a shoot type for mixed albums, and compares each burst for its peak.' },
-  { key: 'vision', settingsKey: 'use_vlm', label: 'Read each subject with the vision model', hint: 'Reads make, model, colour and team. Off keeps the OCR and Decision results.' },
+  { key: 'ocr', settingsKey: 'identify_ocr', label: tx('Read plates, numbers and text (OCR)'), hint: tx('A separate first pass. When it is off, the vision model reads numbers on its own.') },
+  { key: 'decision', settingsKey: 'identify_decision', label: tx('Judge moments with the decision model'), hint: tx('Asks what matters in this shoot, suggests a shoot type for mixed albums, and compares each burst for its peak.') },
+  { key: 'vision', settingsKey: 'use_vlm', label: tx('Read each subject with the vision model'), hint: tx('Reads make, model, colour and team. Off keeps the OCR and Decision results.') },
 ]);
 
 // ---- The whole surface ----
@@ -351,7 +351,7 @@ function plainNode(id, stage, ctx) {
   const sub = isFailed ? reason : off ? offReasonForPlain(id) : purpose;
   const count = !off && stage && total > 0 ? t('{done} / {total}', { done: n(done), total: n(total) }) : '';
   const fails = !off && Number(stage?.errors ?? 0) > 0 ? t('{count} failed', { count: n(stage.errors) }) : '';
-  const crew = workers > 0 ? (finalWord === 'done' ? t('{count} {workers}', { count: workers, workers: t(workers === 1 ? 'worker' : 'workers') }) : t('{busy}/{total} busy', { busy, total: workers })) : '';
+  const crew = workers > 0 ? (finalWord === 'done' ? t('{count} {workers}', { count: workers, workers: tn('worker', 'workers', workers) }) : t('{busy}/{total} busy', { busy, total: workers })) : '';
   const meta = off ? '' : [count, fails, crew, stage?.model].filter(Boolean).join(' · ');
   const unskippable = id === 'read' || id === 'detect' || id === 'sharpness';
   const unrerunnable = id === 'read' || id === 'faces';

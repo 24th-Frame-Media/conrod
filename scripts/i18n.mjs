@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Translation tooling for the Conrod frontend.
 //
-//   node scripts/i18n.mjs extract   scan frontend/src for t()/tn() calls and
-//                                   write frontend/src/locales/en.json
+//   node scripts/i18n.mjs extract   scan frontend/src for t()/tn()/tx() calls
+//                                   and write frontend/src/locales/en.json
 //   node scripts/i18n.mjs check     compare every catalog against en.json:
 //                                   missing keys, extra keys, placeholder drift
 //
@@ -68,9 +68,15 @@ export function scanSource(dir = SRC) {
       const callee = node.expression;
       if (!ts.isIdentifier(callee)) return;
       const name = callee.text;
-      if (name !== 't' && name !== 'tn') return;
+      if (name !== 't' && name !== 'tn' && name !== 'tx') return;
       const args = node.arguments;
       if (args.length === 0) return;
+      if (name === 'tx') {
+        const message = literal(args[0]);
+        if (message === null) return;
+        found.set(message, message);
+        return;
+      }
       if (name === 't') {
         const message = literal(args[0]);
         if (message === null) return;

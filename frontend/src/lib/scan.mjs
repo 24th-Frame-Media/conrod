@@ -1,5 +1,5 @@
 // Pure logic for the scan screen: which stage is the bottleneck, whether an ETA can be trusted, and the words around them.
-import { t } from './i18n.mjs';
+import { t, tn, tx } from './i18n.mjs';
 
 /** The stages in flow order; the engine's own order is used when it sends something else.
  *  Identify runs as three first-class stages in order (OCR → DECISION → VISION) before
@@ -210,10 +210,10 @@ export function summaryLine(total, found) {
   const parts = [
     total === 1 ? t('1 frame') : t('{n} frames', { n: n(total) }),
     f.bursts === 1 ? t('1 burst') : t('{n} bursts', { n: n(f.bursts) }),
-    t('{n} suggested {keepers}', { n: n(f.keepers), keepers: t(f.keepers === 1 ? 'keeper' : 'keepers') }),
+    t('{n} suggested {keepers}', { n: n(f.keepers), keepers: tn('keeper', 'keepers', f.keepers) }),
     t('{n} soft', { n: n(f.soft) }),
   ];
-  if ((f.closed_eyes ?? 0) > 0) parts.push(t('{n} closed {eyes}', { n: n(f.closed_eyes), eyes: t(f.closed_eyes === 1 ? 'eye' : 'eyes') }));
+  if ((f.closed_eyes ?? 0) > 0) parts.push(t('{n} closed {eyes}', { n: n(f.closed_eyes), eyes: tn('eye', 'eyes', f.closed_eyes) }));
   return parts.join(' · ');
 }
 
@@ -226,8 +226,8 @@ export function clampWorkers(value, limit) {
 
 /** Which settings key holds each pool, and what the pool does, for the worker panel. */
 export const WORKER_POOLS = [
-  { id: 'cull', key: 'workers', label: 'Frames', hint: 'The pipeline: read to faces' },
-  { id: 'detect', key: 'detect_workers', label: 'Detector', hint: 'Subject detector sessions' },
-  { id: 'preview', key: 'preview_workers', label: 'Previews', hint: 'Previews and thumbnails' },
-  { id: 'identify', key: 'analysis_workers', label: 'Identify', hint: 'Vision model calls' },
+  { id: 'cull', key: 'workers', label: tx('Frames'), hint: tx('The pipeline: read to faces') },
+  { id: 'detect', key: 'detect_workers', label: tx('Detector'), hint: tx('Subject detector sessions') },
+  { id: 'preview', key: 'preview_workers', label: tx('Previews'), hint: tx('Previews and thumbnails') },
+  { id: 'identify', key: 'analysis_workers', label: tx('Identify'), hint: tx('Vision model calls') },
 ];

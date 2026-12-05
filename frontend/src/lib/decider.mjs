@@ -1,13 +1,13 @@
 // Pure logic for the decision model's two surfaces: the DECIDER node of the ingest flowchart (and its lane) and the
 // Settings card. The engine fills `DeciderLive` / `DeciderStatus`; see crates/conrod-engine/src/decider.rs.
-import { t } from './i18n.mjs';
+import { t, tx } from './i18n.mjs';
 
 /** States in which the model cannot run on this machine as things stand: the node is drawn dimmed. */
 const UNAVAILABLE = new Set(['off', 'not_installed', 'installing', 'no_gpu', 'no_vram']);
 
 const WORDS = {
-  off: 'off', not_installed: 'not downloaded', installing: 'installing', no_gpu: 'no GPU', no_vram: 'low VRAM',
-  ready: 'ready', loading: 'loading', running: 'deciding', error: 'error',
+  off: tx('off'), not_installed: tx('not downloaded'), installing: tx('installing'), no_gpu: tx('no GPU'), no_vram: tx('low VRAM'),
+  ready: tx('ready'), loading: tx('loading'), running: tx('deciding'), error: tx('error'),
 };
 
 /** The short word for a state, as the node's subline. */
@@ -81,7 +81,7 @@ export function deciderNode(live, serving = null, phase = null) {
   // the node stays pending until the run is continued.
   const tick = run ? (run.state === 'done' ? 'done' : run.state === 'stopped' ? 'pending' : 'active') : busy ? 'active' : answered > 0 ? 'done' : 'pending';
   return {
-    id: 'decider', number: '', label: 'Decider', sub, meta, title,
+    id: 'decider', number: '', label: tx('Decider'), sub, meta, title,
     state: tick, off, filter: 'decider',
   };
 }

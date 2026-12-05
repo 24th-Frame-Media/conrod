@@ -1,7 +1,7 @@
 // One readiness model for the whole app: the health badge, its popover and Library's Setup card
 // all read these helpers. A model row's `file` is "vlm" when it is a vision service (Ollama,
 // OpenRouter, …), not a file Library's "Install missing" can fetch.
-import { t } from './i18n.mjs';
+import { t, tx } from './i18n.mjs';
 
 const VISION = 'vlm';
 
@@ -65,18 +65,18 @@ export function healthStatus({ tasks = [], models = [] } = {}) {
     };
   }
   const failed = (tasks ?? []).find((task) => task.state === 'failed');
-  if (failed) return { tone: 'error', label: 'Failed', detail: failed.error || failed.label || '' };
+  if (failed) return { tone: 'error', label: tx('Failed'), detail: failed.error || failed.label || '' };
 
   const groups = modelGroups(models);
   const missing = groups.local.filter((model) => !model.ready);
   if (missing.length) {
     return {
       tone: 'warn',
-      label: 'Setup needed',
+      label: tx('Setup needed'),
       detail: `${missing.length} of ${groups.local.length} models are not downloaded yet. Get them from Library, Setup.`,
     };
   }
   const visionOff = groups.vision.length > 0 && !groups.vision.some((model) => model.ready && !/disabled in settings/i.test(model.detail ?? ''));
-  if (visionOff) return { tone: 'warn', label: 'Ready · photos not read', detail: visionDetail(groups.vision) };
-  return { tone: 'ok', label: 'Ready', detail: '' };
+  if (visionOff) return { tone: 'warn', label: tx('Ready · photos not read'), detail: visionDetail(groups.vision) };
+  return { tone: 'ok', label: tx('Ready'), detail: '' };
 }

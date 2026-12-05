@@ -1,8 +1,9 @@
+import { tn, tx } from './i18n.mjs';
 // Composition labels for the review payload's `comp_*` fields. Pure, so node tests reach the same thresholds the UI shows.
 // Nothing here is a cull: a label describes how a frame sits in its frame. Cross-frame claims are relative only: a stack's
 // own median background. A frame with none of the fields measured returns no labels at all (never a "not measured" one).
 
-const MODES = { centre: 'Centre', thirds: 'Thirds', phi: 'Golden ratio' };
+const MODES = { centre: tx('Centre'), thirds: tx('Thirds'), phi: tx('Golden ratio') };
 /** How far off the frame's centre line a heavy side may sit and still read as balanced. */
 const BALANCE_DEAD = 0.15;
 
@@ -16,17 +17,17 @@ function placement(frame) {
   const p = frame.comp_placement;
   if (p == null || p < 0.5) return null;
   const mode = MODES[frame.comp_mode];
-  if (p >= 0.75) return label('placement', mode ?? 'Well placed', 'good');
-  return label('placement', mode ?? 'Framing average', 'ok');
+  if (p >= 0.75) return label('placement', mode ?? tx('Well placed'), 'good');
+  return label('placement', mode ?? tx('Framing average'), 'ok');
 }
 
 /** Which way the frame leans; both axes inside the dead zone is the only "Balanced". */
 function balance(frame) {
   const x = frame.comp_balance_x, y = frame.comp_balance_y;
-  if (x != null && y != null && Math.abs(x) <= BALANCE_DEAD && Math.abs(y) <= BALANCE_DEAD) return [label('balance', 'Balanced', 'good')];
+  if (x != null && y != null && Math.abs(x) <= BALANCE_DEAD && Math.abs(y) <= BALANCE_DEAD) return [label('balance', tx('Balanced'), 'good')];
   const out = [];
-  if (x != null && Math.abs(x) > BALANCE_DEAD) out.push(label('balance-x', x < 0 ? 'Heavy left' : 'Heavy right', 'ok'));
-  if (y != null && Math.abs(y) > BALANCE_DEAD) out.push(label('balance-y', y < 0 ? 'Top heavy' : 'Bottom heavy', 'ok'));
+  if (x != null && Math.abs(x) > BALANCE_DEAD) out.push(label('balance-x', x < 0 ? tx('Heavy left') : tx('Heavy right'), 'ok'));
+  if (y != null && Math.abs(y) > BALANCE_DEAD) out.push(label('balance-y', y < 0 ? tx('Top heavy') : tx('Bottom heavy'), 'ok'));
   return out;
 }
 
@@ -34,22 +35,22 @@ function balance(frame) {
 function clutter(frame) {
   const c = frame.comp_clutter;
   if (c == null) return null;
-  if (c <= 0.55) return label('clutter', 'Clean background', 'good');
-  if (c >= 0.85) return label('clutter', 'Busy background', 'warn');
+  if (c <= 0.55) return label('clutter', tx('Clean background'), 'good');
+  if (c >= 0.85) return label('clutter', tx('Busy background'), 'warn');
   return null;
 }
 
 function symmetry(frame) {
   const s = frame.comp_symmetry;
-  return s != null && s >= 0.7 ? label('symmetry', 'Symmetric', 'good') : null;
+  return s != null && s >= 0.7 ? label('symmetry', tx('Symmetric'), 'good') : null;
 }
 
 /** One to three lines lead the eye; more than that is a tangle. None is simply no label. */
 function leadingLines(frame) {
   const n = frame.comp_lines;
   if (n == null || n < 1) return null;
-  if (n <= 3) return label('lines', `${n} leading line${n === 1 ? '' : 's'}`, 'good');
-  return label('lines', 'Cluttered lines', 'warn');
+  if (n <= 3) return label('lines', tn('{n} leading line', '{n} leading lines', n, { n }), 'good');
+  return label('lines', tx('Cluttered lines'), 'warn');
 }
 
 /** Every label the frame earns, in a fixed order: placement, balance, background, symmetry, leading lines. */

@@ -1,3 +1,4 @@
+import { t, tx } from './i18n.mjs';
 /* The album's workflow choice (cull, identify or both) and what the stepper and actions make of it. Pure, so node --test can import it. */
 
 export const WORKFLOW_MODES = ['both', 'cull', 'identify'];
@@ -5,9 +6,9 @@ export const DEFAULT_WORKFLOW = 'both';
 
 /** The three choices, in the order the pickers list them: the same words in the review toolbar and the import sheet. */
 export const WORKFLOW_OPTIONS = [
-  { id: 'both', label: 'Identify + cull', hint: 'Rate and reject soft frames, then read numbers, plates and vehicle data on the keepers.' },
-  { id: 'cull', label: 'Cull only', hint: 'Rate and reject soft frames. Nothing is identified.' },
-  { id: 'identify', label: 'Identify only', hint: 'Keep every photo and identify all subjects. No automatic culls.' },
+  { id: 'both', label: tx('Identify + cull'), hint: tx('Rate and reject soft frames, then read numbers, plates and vehicle data on the keepers.') },
+  { id: 'cull', label: tx('Cull only'), hint: tx('Rate and reject soft frames. Nothing is identified.') },
+  { id: 'identify', label: tx('Identify only'), hint: tx('Keep every photo and identify all subjects. No automatic culls.') },
 ];
 
 /**
@@ -17,7 +18,7 @@ export const WORKFLOW_OPTIONS = [
 export function workflowHint(value, { vehicles = true } = {}) {
   const mode = workflowModeOf(value);
   if (mode === 'both' && !vehicles) {
-    return 'Rate and reject soft frames, then read the names, numbers and details Conrod can see on the keepers.';
+    return t('Rate and reject soft frames, then read the names, numbers and details Conrod can see on the keepers.');
   }
   return (WORKFLOW_OPTIONS.find((option) => option.id === mode) ?? WORKFLOW_OPTIONS[0]).hint;
 }
@@ -50,10 +51,10 @@ export function workflowIncludesIdentify(value) {
 export function pipelineSteps(mode, state) {
   const now = state ?? {};
   const scanned = Boolean(now.scanned) && !now.scanning;
-  const steps = [{ key: 'scan', label: 'Scanned', done: scanned, active: Boolean(now.scanning) }];
-  if (workflowIncludesCull(mode)) steps.push({ key: 'cull', label: 'Culled', done: scanned, active: false });
+  const steps = [{ key: 'scan', label: tx('Scanned'), done: scanned, active: Boolean(now.scanning) }];
+  if (workflowIncludesCull(mode)) steps.push({ key: 'cull', label: tx('Culled'), done: scanned, active: false });
   if (workflowIncludesIdentify(mode)) {
-    steps.push({ key: 'identify', label: 'Identified', done: Boolean(now.identified) && !now.identifying, active: Boolean(now.identifying) });
+    steps.push({ key: 'identify', label: tx('Identified'), done: Boolean(now.identified) && !now.identifying, active: Boolean(now.identifying) });
   }
   return steps;
 }

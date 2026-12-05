@@ -1,14 +1,15 @@
+import { tx } from './i18n.mjs';
 // Generated from the Rust policy table (conrod-core profile.rs). Do not edit:
 // UPDATE_PRESET_POLICIES=1 cargo test -p conrod-core presets_match_the_frontend_copy
 export default {
   "portrait": {
     "preset": "portrait",
-    "label": "Portraits",
+    "label": tx("Portraits"),
     "profile": "portrait",
     "detects": [
       {
         "key": "vehicles",
-        "label": "Cars & bikes",
+        "label": tx("Cars & bikes"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -17,7 +18,7 @@ export default {
       },
       {
         "key": "people",
-        "label": "People",
+        "label": tx("People"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -26,7 +27,7 @@ export default {
       },
       {
         "key": "faces",
-        "label": "Faces & eyes",
+        "label": tx("Faces & eyes"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -35,7 +36,7 @@ export default {
       },
       {
         "key": "animals",
-        "label": "Animals",
+        "label": tx("Animals"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -46,7 +47,7 @@ export default {
     "reads": [
       {
         "key": "numbers",
-        "label": "Race numbers",
+        "label": tx("Race numbers"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -55,7 +56,7 @@ export default {
       },
       {
         "key": "plates",
-        "label": "Number plates",
+        "label": tx("Number plates"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -64,7 +65,7 @@ export default {
       },
       {
         "key": "make_model",
-        "label": "Make & model",
+        "label": tx("Make & model"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -73,7 +74,7 @@ export default {
       },
       {
         "key": "sponsors",
-        "label": "Sponsors & livery",
+        "label": tx("Sponsors & livery"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -82,7 +83,7 @@ export default {
       },
       {
         "key": "names",
-        "label": "Names (from faces)",
+        "label": tx("Names (from faces)"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -93,7 +94,7 @@ export default {
     "moments": {
       "detect": {
         "key": "moments_detect",
-        "label": "Spot moments",
+        "label": tx("Spot moments"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -102,7 +103,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": "Let moments lift ranking",
+        "label": tx("Let moments lift ranking"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -112,22 +113,22 @@ export default {
       "vocabulary": [
         {
           "key": "genuine_smile",
-          "label": "Genuine smile",
+          "label": tx("Genuine smile"),
           "weight": 0.8
         },
         {
           "key": "laughter",
-          "label": "Laughter",
+          "label": tx("Laughter"),
           "weight": 0.8
         },
         {
           "key": "eye_contact",
-          "label": "Eye contact",
+          "label": tx("Eye contact"),
           "weight": 0.6
         },
         {
           "key": "candid",
-          "label": "Candid moment",
+          "label": tx("Candid moment"),
           "weight": 0.5
         }
       ]
@@ -141,12 +142,12 @@ export default {
   },
   "portrait-group": {
     "preset": "portrait-group",
-    "label": "Group photos",
+    "label": tx("Group photos"),
     "profile": "portrait",
     "detects": [
       {
         "key": "vehicles",
-        "label": "Cars & bikes",
+        "label": tx("Cars & bikes"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -155,7 +156,7 @@ export default {
       },
       {
         "key": "people",
-        "label": "People",
+        "label": tx("People"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -164,7 +165,7 @@ export default {
       },
       {
         "key": "faces",
-        "label": "Faces & eyes",
+        "label": tx("Faces & eyes"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -173,7 +174,7 @@ export default {
       },
       {
         "key": "animals",
-        "label": "Animals",
+        "label": tx("Animals"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -184,7 +185,7 @@ export default {
     "reads": [
       {
         "key": "numbers",
-        "label": "Race numbers",
+        "label": tx("Race numbers"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -193,7 +194,7 @@ export default {
       },
       {
         "key": "plates",
-        "label": "Number plates",
+        "label": tx("Number plates"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -202,7 +203,7 @@ export default {
       },
       {
         "key": "make_model",
-        "label": "Make & model",
+        "label": tx("Make & model"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -211,7 +212,7 @@ export default {
       },
       {
         "key": "sponsors",
-        "label": "Sponsors & livery",
+        "label": tx("Sponsors & livery"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -220,7 +221,7 @@ export default {
       },
       {
         "key": "names",
-        "label": "Names (from faces)",
+        "label": tx("Names (from faces)"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -231,7 +232,7 @@ export default {
     "moments": {
       "detect": {
         "key": "moments_detect",
-        "label": "Spot moments",
+        "label": tx("Spot moments"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -240,7 +241,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": "Let moments lift ranking",
+        "label": tx("Let moments lift ranking"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -250,17 +251,17 @@ export default {
       "vocabulary": [
         {
           "key": "everyone_looking",
-          "label": "Everyone looking",
+          "label": tx("Everyone looking"),
           "weight": 0.8
         },
         {
           "key": "genuine_smile",
-          "label": "Genuine smile",
+          "label": tx("Genuine smile"),
           "weight": 0.8
         },
         {
           "key": "laughter",
-          "label": "Laughter",
+          "label": tx("Laughter"),
           "weight": 0.8
         }
       ]
@@ -274,12 +275,12 @@ export default {
   },
   "portrait-couple": {
     "preset": "portrait-couple",
-    "label": "Couple photos",
+    "label": tx("Couple photos"),
     "profile": "portrait",
     "detects": [
       {
         "key": "vehicles",
-        "label": "Cars & bikes",
+        "label": tx("Cars & bikes"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -288,7 +289,7 @@ export default {
       },
       {
         "key": "people",
-        "label": "People",
+        "label": tx("People"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -297,7 +298,7 @@ export default {
       },
       {
         "key": "faces",
-        "label": "Faces & eyes",
+        "label": tx("Faces & eyes"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -306,7 +307,7 @@ export default {
       },
       {
         "key": "animals",
-        "label": "Animals",
+        "label": tx("Animals"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -317,7 +318,7 @@ export default {
     "reads": [
       {
         "key": "numbers",
-        "label": "Race numbers",
+        "label": tx("Race numbers"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -326,7 +327,7 @@ export default {
       },
       {
         "key": "plates",
-        "label": "Number plates",
+        "label": tx("Number plates"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -335,7 +336,7 @@ export default {
       },
       {
         "key": "make_model",
-        "label": "Make & model",
+        "label": tx("Make & model"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -344,7 +345,7 @@ export default {
       },
       {
         "key": "sponsors",
-        "label": "Sponsors & livery",
+        "label": tx("Sponsors & livery"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -353,7 +354,7 @@ export default {
       },
       {
         "key": "names",
-        "label": "Names (from faces)",
+        "label": tx("Names (from faces)"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -364,7 +365,7 @@ export default {
     "moments": {
       "detect": {
         "key": "moments_detect",
-        "label": "Spot moments",
+        "label": tx("Spot moments"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -373,7 +374,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": "Let moments lift ranking",
+        "label": tx("Let moments lift ranking"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -383,22 +384,22 @@ export default {
       "vocabulary": [
         {
           "key": "embrace",
-          "label": "Embrace",
+          "label": tx("Embrace"),
           "weight": 0.7
         },
         {
           "key": "laughing_together",
-          "label": "Laughing together",
+          "label": tx("Laughing together"),
           "weight": 0.8
         },
         {
           "key": "eye_contact",
-          "label": "Eye contact",
+          "label": tx("Eye contact"),
           "weight": 0.6
         },
         {
           "key": "kiss",
-          "label": "Kiss",
+          "label": tx("Kiss"),
           "weight": 0.8
         }
       ]
@@ -412,12 +413,12 @@ export default {
   },
   "portrait-pets": {
     "preset": "portrait-pets",
-    "label": "Pets",
+    "label": tx("Pets"),
     "profile": "portrait",
     "detects": [
       {
         "key": "vehicles",
-        "label": "Cars & bikes",
+        "label": tx("Cars & bikes"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -426,7 +427,7 @@ export default {
       },
       {
         "key": "people",
-        "label": "People",
+        "label": tx("People"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -435,7 +436,7 @@ export default {
       },
       {
         "key": "faces",
-        "label": "Faces & eyes",
+        "label": tx("Faces & eyes"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -444,7 +445,7 @@ export default {
       },
       {
         "key": "animals",
-        "label": "Animals",
+        "label": tx("Animals"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -455,7 +456,7 @@ export default {
     "reads": [
       {
         "key": "numbers",
-        "label": "Race numbers",
+        "label": tx("Race numbers"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -464,7 +465,7 @@ export default {
       },
       {
         "key": "plates",
-        "label": "Number plates",
+        "label": tx("Number plates"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -473,7 +474,7 @@ export default {
       },
       {
         "key": "make_model",
-        "label": "Make & model",
+        "label": tx("Make & model"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -482,7 +483,7 @@ export default {
       },
       {
         "key": "sponsors",
-        "label": "Sponsors & livery",
+        "label": tx("Sponsors & livery"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -491,7 +492,7 @@ export default {
       },
       {
         "key": "names",
-        "label": "Names (from faces)",
+        "label": tx("Names (from faces)"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -502,7 +503,7 @@ export default {
     "moments": {
       "detect": {
         "key": "moments_detect",
-        "label": "Spot moments",
+        "label": tx("Spot moments"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -511,7 +512,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": "Let moments lift ranking",
+        "label": tx("Let moments lift ranking"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -521,32 +522,32 @@ export default {
       "vocabulary": [
         {
           "key": "pet_eye_contact",
-          "label": "Eye contact",
+          "label": tx("Eye contact"),
           "weight": 0.7
         },
         {
           "key": "playful_action",
-          "label": "Playful action",
+          "label": tx("Playful action"),
           "weight": 0.8
         },
         {
           "key": "happy_face",
-          "label": "Happy face",
+          "label": tx("Happy face"),
           "weight": 0.5
         },
         {
           "key": "catching_toy",
-          "label": "Catching toy",
+          "label": tx("Catching toy"),
           "weight": 0.8
         },
         {
           "key": "water_shake",
-          "label": "Water shake",
+          "label": tx("Water shake"),
           "weight": 0.7
         },
         {
           "key": "owner_bond",
-          "label": "Owner bond",
+          "label": tx("Owner bond"),
           "weight": 0.6
         }
       ]
@@ -560,12 +561,12 @@ export default {
   },
   "motorsport": {
     "preset": "motorsport",
-    "label": "Motorsport",
+    "label": tx("Motorsport"),
     "profile": "motorsport",
     "detects": [
       {
         "key": "vehicles",
-        "label": "Cars & bikes",
+        "label": tx("Cars & bikes"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -574,7 +575,7 @@ export default {
       },
       {
         "key": "people",
-        "label": "People",
+        "label": tx("People"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -583,7 +584,7 @@ export default {
       },
       {
         "key": "faces",
-        "label": "Faces & eyes",
+        "label": tx("Faces & eyes"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -592,7 +593,7 @@ export default {
       },
       {
         "key": "animals",
-        "label": "Animals",
+        "label": tx("Animals"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -603,7 +604,7 @@ export default {
     "reads": [
       {
         "key": "numbers",
-        "label": "Race numbers",
+        "label": tx("Race numbers"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -612,7 +613,7 @@ export default {
       },
       {
         "key": "plates",
-        "label": "Number plates",
+        "label": tx("Number plates"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -621,7 +622,7 @@ export default {
       },
       {
         "key": "make_model",
-        "label": "Make & model",
+        "label": tx("Make & model"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -630,7 +631,7 @@ export default {
       },
       {
         "key": "sponsors",
-        "label": "Sponsors & livery",
+        "label": tx("Sponsors & livery"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -639,7 +640,7 @@ export default {
       },
       {
         "key": "names",
-        "label": "Names (from faces)",
+        "label": tx("Names (from faces)"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -650,7 +651,7 @@ export default {
     "moments": {
       "detect": {
         "key": "moments_detect",
-        "label": "Spot moments",
+        "label": tx("Spot moments"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -659,7 +660,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": "Let moments lift ranking",
+        "label": tx("Let moments lift ranking"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -669,112 +670,112 @@ export default {
       "vocabulary": [
         {
           "key": "tyre_smoke",
-          "label": "Tyre smoke",
+          "label": tx("Tyre smoke"),
           "weight": 0.6
         },
         {
           "key": "flames",
-          "label": "Flames",
+          "label": tx("Flames"),
           "weight": 0.7
         },
         {
           "key": "sparks",
-          "label": "Sparks",
+          "label": tx("Sparks"),
           "weight": 0.6
         },
         {
           "key": "kerb_strike",
-          "label": "Kerb strike",
+          "label": tx("Kerb strike"),
           "weight": 0.5
         },
         {
           "key": "wheel_lift",
-          "label": "Wheel lift",
+          "label": tx("Wheel lift"),
           "weight": 0.6
         },
         {
           "key": "knee_down",
-          "label": "Knee down",
+          "label": tx("Knee down"),
           "weight": 0.6
         },
         {
           "key": "elbow_down",
-          "label": "Elbow down",
+          "label": tx("Elbow down"),
           "weight": 0.5
         },
         {
           "key": "close_racing",
-          "label": "Close racing",
+          "label": tx("Close racing"),
           "weight": 0.7
         },
         {
           "key": "contact",
-          "label": "Contact",
+          "label": tx("Contact"),
           "weight": 0.9
         },
         {
           "key": "crash",
-          "label": "Crash or spin",
+          "label": tx("Crash or spin"),
           "weight": 1.0
         },
         {
           "key": "chequered_flag",
-          "label": "Chequered flag",
+          "label": tx("Chequered flag"),
           "weight": 0.7
         },
         {
           "key": "podium",
-          "label": "Podium",
+          "label": tx("Podium"),
           "weight": 0.6
         },
         {
           "key": "glowing_brakes",
-          "label": "Glowing brakes",
+          "label": tx("Glowing brakes"),
           "weight": 0.8
         },
         {
           "key": "brake_lockup",
-          "label": "Brake lockup",
+          "label": tx("Brake lockup"),
           "weight": 0.7
         },
         {
           "key": "overtake",
-          "label": "Overtake",
+          "label": tx("Overtake"),
           "weight": 0.8
         },
         {
           "key": "start_launch",
-          "label": "Start launch",
+          "label": tx("Start launch"),
           "weight": 0.7
         },
         {
           "key": "wet_spray",
-          "label": "Wet spray",
+          "label": tx("Wet spray"),
           "weight": 0.6
         },
         {
           "key": "night_headlights",
-          "label": "Night headlights",
+          "label": tx("Night headlights"),
           "weight": 0.6
         },
         {
           "key": "safety_car_or_flag",
-          "label": "Safety car or flag",
+          "label": tx("Safety car or flag"),
           "weight": 0.5
         },
         {
           "key": "mechanical_failure",
-          "label": "Mechanical failure",
+          "label": tx("Mechanical failure"),
           "weight": 0.7
         },
         {
           "key": "driver_celebration",
-          "label": "Driver celebration",
+          "label": tx("Driver celebration"),
           "weight": 0.7
         },
         {
           "key": "driver_wave",
-          "label": "Driver waving",
+          "label": tx("Driver waving"),
           "weight": 0.7
         }
       ]
@@ -788,12 +789,12 @@ export default {
   },
   "motorsport-burnouts": {
     "preset": "motorsport-burnouts",
-    "label": "Burnouts",
+    "label": tx("Burnouts"),
     "profile": "motorsport",
     "detects": [
       {
         "key": "vehicles",
-        "label": "Cars & bikes",
+        "label": tx("Cars & bikes"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -802,7 +803,7 @@ export default {
       },
       {
         "key": "people",
-        "label": "People",
+        "label": tx("People"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -811,7 +812,7 @@ export default {
       },
       {
         "key": "faces",
-        "label": "Faces & eyes",
+        "label": tx("Faces & eyes"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -820,7 +821,7 @@ export default {
       },
       {
         "key": "animals",
-        "label": "Animals",
+        "label": tx("Animals"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -831,7 +832,7 @@ export default {
     "reads": [
       {
         "key": "numbers",
-        "label": "Race numbers",
+        "label": tx("Race numbers"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -840,7 +841,7 @@ export default {
       },
       {
         "key": "plates",
-        "label": "Number plates",
+        "label": tx("Number plates"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -849,7 +850,7 @@ export default {
       },
       {
         "key": "make_model",
-        "label": "Make & model",
+        "label": tx("Make & model"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -858,7 +859,7 @@ export default {
       },
       {
         "key": "sponsors",
-        "label": "Sponsors & livery",
+        "label": tx("Sponsors & livery"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -867,7 +868,7 @@ export default {
       },
       {
         "key": "names",
-        "label": "Names (from faces)",
+        "label": tx("Names (from faces)"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -878,7 +879,7 @@ export default {
     "moments": {
       "detect": {
         "key": "moments_detect",
-        "label": "Spot moments",
+        "label": tx("Spot moments"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -887,7 +888,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": "Let moments lift ranking",
+        "label": tx("Let moments lift ranking"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -897,47 +898,47 @@ export default {
       "vocabulary": [
         {
           "key": "smoke_cloud",
-          "label": "Smoke cloud",
+          "label": tx("Smoke cloud"),
           "weight": 0.7
         },
         {
           "key": "flames",
-          "label": "Flames",
+          "label": tx("Flames"),
           "weight": 0.7
         },
         {
           "key": "tyre_burst",
-          "label": "Tyre burst",
+          "label": tx("Tyre burst"),
           "weight": 0.7
         },
         {
           "key": "sparks",
-          "label": "Sparks",
+          "label": tx("Sparks"),
           "weight": 0.6
         },
         {
           "key": "crowd_reaction",
-          "label": "Crowd reaction",
+          "label": tx("Crowd reaction"),
           "weight": 0.5
         },
         {
           "key": "night_headlights",
-          "label": "Night headlights",
+          "label": tx("Night headlights"),
           "weight": 0.6
         },
         {
           "key": "mechanical_failure",
-          "label": "Mechanical failure",
+          "label": tx("Mechanical failure"),
           "weight": 0.7
         },
         {
           "key": "driver_celebration",
-          "label": "Driver celebration",
+          "label": tx("Driver celebration"),
           "weight": 0.7
         },
         {
           "key": "driver_wave",
-          "label": "Driver waving",
+          "label": tx("Driver waving"),
           "weight": 0.7
         }
       ]
@@ -951,12 +952,12 @@ export default {
   },
   "motorsport-track": {
     "preset": "motorsport-track",
-    "label": "Track days",
+    "label": tx("Track days"),
     "profile": "motorsport",
     "detects": [
       {
         "key": "vehicles",
-        "label": "Cars & bikes",
+        "label": tx("Cars & bikes"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -965,7 +966,7 @@ export default {
       },
       {
         "key": "people",
-        "label": "People",
+        "label": tx("People"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -974,7 +975,7 @@ export default {
       },
       {
         "key": "faces",
-        "label": "Faces & eyes",
+        "label": tx("Faces & eyes"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -983,7 +984,7 @@ export default {
       },
       {
         "key": "animals",
-        "label": "Animals",
+        "label": tx("Animals"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -994,7 +995,7 @@ export default {
     "reads": [
       {
         "key": "numbers",
-        "label": "Race numbers",
+        "label": tx("Race numbers"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -1003,7 +1004,7 @@ export default {
       },
       {
         "key": "plates",
-        "label": "Number plates",
+        "label": tx("Number plates"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -1012,7 +1013,7 @@ export default {
       },
       {
         "key": "make_model",
-        "label": "Make & model",
+        "label": tx("Make & model"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -1021,7 +1022,7 @@ export default {
       },
       {
         "key": "sponsors",
-        "label": "Sponsors & livery",
+        "label": tx("Sponsors & livery"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -1030,7 +1031,7 @@ export default {
       },
       {
         "key": "names",
-        "label": "Names (from faces)",
+        "label": tx("Names (from faces)"),
         "on": false,
         "default": true,
         "overridden": false,
@@ -1041,7 +1042,7 @@ export default {
     "moments": {
       "detect": {
         "key": "moments_detect",
-        "label": "Spot moments",
+        "label": tx("Spot moments"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -1050,7 +1051,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": "Let moments lift ranking",
+        "label": tx("Let moments lift ranking"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -1060,107 +1061,107 @@ export default {
       "vocabulary": [
         {
           "key": "tyre_smoke",
-          "label": "Tyre smoke",
+          "label": tx("Tyre smoke"),
           "weight": 0.6
         },
         {
           "key": "sparks",
-          "label": "Sparks",
+          "label": tx("Sparks"),
           "weight": 0.6
         },
         {
           "key": "kerb_strike",
-          "label": "Kerb strike",
+          "label": tx("Kerb strike"),
           "weight": 0.5
         },
         {
           "key": "wheel_lift",
-          "label": "Wheel lift",
+          "label": tx("Wheel lift"),
           "weight": 0.6
         },
         {
           "key": "knee_down",
-          "label": "Knee down",
+          "label": tx("Knee down"),
           "weight": 0.6
         },
         {
           "key": "elbow_down",
-          "label": "Elbow down",
+          "label": tx("Elbow down"),
           "weight": 0.5
         },
         {
           "key": "foot_down",
-          "label": "Foot down",
+          "label": tx("Foot down"),
           "weight": 0.5
         },
         {
           "key": "close_racing",
-          "label": "Close racing",
+          "label": tx("Close racing"),
           "weight": 0.7
         },
         {
           "key": "contact",
-          "label": "Contact",
+          "label": tx("Contact"),
           "weight": 0.9
         },
         {
           "key": "crash",
-          "label": "Crash or spin",
+          "label": tx("Crash or spin"),
           "weight": 1.0
         },
         {
           "key": "pit_lane",
-          "label": "Pit lane work",
+          "label": tx("Pit lane work"),
           "weight": 0.4
         },
         {
           "key": "flames",
-          "label": "Flames",
+          "label": tx("Flames"),
           "weight": 0.7
         },
         {
           "key": "glowing_brakes",
-          "label": "Glowing brakes",
+          "label": tx("Glowing brakes"),
           "weight": 0.8
         },
         {
           "key": "brake_lockup",
-          "label": "Brake lockup",
+          "label": tx("Brake lockup"),
           "weight": 0.7
         },
         {
           "key": "overtake",
-          "label": "Overtake",
+          "label": tx("Overtake"),
           "weight": 0.8
         },
         {
           "key": "start_launch",
-          "label": "Start launch",
+          "label": tx("Start launch"),
           "weight": 0.7
         },
         {
           "key": "wet_spray",
-          "label": "Wet spray",
+          "label": tx("Wet spray"),
           "weight": 0.6
         },
         {
           "key": "night_headlights",
-          "label": "Night headlights",
+          "label": tx("Night headlights"),
           "weight": 0.6
         },
         {
           "key": "safety_car_or_flag",
-          "label": "Safety car or flag",
+          "label": tx("Safety car or flag"),
           "weight": 0.5
         },
         {
           "key": "mechanical_failure",
-          "label": "Mechanical failure",
+          "label": tx("Mechanical failure"),
           "weight": 0.7
         },
         {
           "key": "driver_wave",
-          "label": "Driver waving",
+          "label": tx("Driver waving"),
           "weight": 0.7
         }
       ]
@@ -1174,12 +1175,12 @@ export default {
   },
   "motorsport-rally": {
     "preset": "motorsport-rally",
-    "label": "Rallies",
+    "label": tx("Rallies"),
     "profile": "motorsport",
     "detects": [
       {
         "key": "vehicles",
-        "label": "Cars & bikes",
+        "label": tx("Cars & bikes"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -1188,7 +1189,7 @@ export default {
       },
       {
         "key": "people",
-        "label": "People",
+        "label": tx("People"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -1197,7 +1198,7 @@ export default {
       },
       {
         "key": "faces",
-        "label": "Faces & eyes",
+        "label": tx("Faces & eyes"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -1206,7 +1207,7 @@ export default {
       },
       {
         "key": "animals",
-        "label": "Animals",
+        "label": tx("Animals"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -1217,7 +1218,7 @@ export default {
     "reads": [
       {
         "key": "numbers",
-        "label": "Race numbers",
+        "label": tx("Race numbers"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -1226,7 +1227,7 @@ export default {
       },
       {
         "key": "plates",
-        "label": "Number plates",
+        "label": tx("Number plates"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -1235,7 +1236,7 @@ export default {
       },
       {
         "key": "make_model",
-        "label": "Make & model",
+        "label": tx("Make & model"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -1244,7 +1245,7 @@ export default {
       },
       {
         "key": "sponsors",
-        "label": "Sponsors & livery",
+        "label": tx("Sponsors & livery"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -1253,7 +1254,7 @@ export default {
       },
       {
         "key": "names",
-        "label": "Names (from faces)",
+        "label": tx("Names (from faces)"),
         "on": false,
         "default": true,
         "overridden": false,
@@ -1264,7 +1265,7 @@ export default {
     "moments": {
       "detect": {
         "key": "moments_detect",
-        "label": "Spot moments",
+        "label": tx("Spot moments"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -1273,7 +1274,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": "Let moments lift ranking",
+        "label": tx("Let moments lift ranking"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -1283,72 +1284,72 @@ export default {
       "vocabulary": [
         {
           "key": "airborne",
-          "label": "Airborne",
+          "label": tx("Airborne"),
           "weight": 0.9
         },
         {
           "key": "dust",
-          "label": "Dust",
+          "label": tx("Dust"),
           "weight": 0.6
         },
         {
           "key": "water_splash",
-          "label": "Water splash",
+          "label": tx("Water splash"),
           "weight": 0.7
         },
         {
           "key": "sideways",
-          "label": "Sideways",
+          "label": tx("Sideways"),
           "weight": 0.7
         },
         {
           "key": "wheel_lift",
-          "label": "Wheel lift",
+          "label": tx("Wheel lift"),
           "weight": 0.6
         },
         {
           "key": "foot_down",
-          "label": "Foot down",
+          "label": tx("Foot down"),
           "weight": 0.5
         },
         {
           "key": "crash",
-          "label": "Crash or spin",
+          "label": tx("Crash or spin"),
           "weight": 1.0
         },
         {
           "key": "crowd_reaction",
-          "label": "Crowd reaction",
+          "label": tx("Crowd reaction"),
           "weight": 0.5
         },
         {
           "key": "roost_gravel",
-          "label": "Gravel roost",
+          "label": tx("Gravel roost"),
           "weight": 0.7
         },
         {
           "key": "wet_spray",
-          "label": "Wet spray",
+          "label": tx("Wet spray"),
           "weight": 0.6
         },
         {
           "key": "night_headlights",
-          "label": "Night headlights",
+          "label": tx("Night headlights"),
           "weight": 0.6
         },
         {
           "key": "mechanical_failure",
-          "label": "Mechanical failure",
+          "label": tx("Mechanical failure"),
           "weight": 0.7
         },
         {
           "key": "driver_celebration",
-          "label": "Driver celebration",
+          "label": tx("Driver celebration"),
           "weight": 0.7
         },
         {
           "key": "driver_wave",
-          "label": "Driver waving",
+          "label": tx("Driver waving"),
           "weight": 0.7
         }
       ]
@@ -1362,12 +1363,12 @@ export default {
   },
   "motorsport-meet": {
     "preset": "motorsport-meet",
-    "label": "Meet (Cars)",
+    "label": tx("Meet (Cars)"),
     "profile": "motorsport",
     "detects": [
       {
         "key": "vehicles",
-        "label": "Cars & bikes",
+        "label": tx("Cars & bikes"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -1376,7 +1377,7 @@ export default {
       },
       {
         "key": "people",
-        "label": "People",
+        "label": tx("People"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -1385,7 +1386,7 @@ export default {
       },
       {
         "key": "faces",
-        "label": "Faces & eyes",
+        "label": tx("Faces & eyes"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -1394,7 +1395,7 @@ export default {
       },
       {
         "key": "animals",
-        "label": "Animals",
+        "label": tx("Animals"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -1405,7 +1406,7 @@ export default {
     "reads": [
       {
         "key": "numbers",
-        "label": "Race numbers",
+        "label": tx("Race numbers"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -1414,7 +1415,7 @@ export default {
       },
       {
         "key": "plates",
-        "label": "Number plates",
+        "label": tx("Number plates"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -1423,7 +1424,7 @@ export default {
       },
       {
         "key": "make_model",
-        "label": "Make & model",
+        "label": tx("Make & model"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -1432,7 +1433,7 @@ export default {
       },
       {
         "key": "sponsors",
-        "label": "Sponsors & livery",
+        "label": tx("Sponsors & livery"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -1441,7 +1442,7 @@ export default {
       },
       {
         "key": "names",
-        "label": "Names (from faces)",
+        "label": tx("Names (from faces)"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -1452,7 +1453,7 @@ export default {
     "moments": {
       "detect": {
         "key": "moments_detect",
-        "label": "Spot moments",
+        "label": tx("Spot moments"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -1461,7 +1462,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": "Let moments lift ranking",
+        "label": tx("Let moments lift ranking"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -1471,37 +1472,37 @@ export default {
       "vocabulary": [
         {
           "key": "owner_with_car",
-          "label": "Owner with car",
+          "label": tx("Owner with car"),
           "weight": 0.5
         },
         {
           "key": "badge_detail",
-          "label": "Badge detail",
+          "label": tx("Badge detail"),
           "weight": 0.4
         },
         {
           "key": "engine_bay",
-          "label": "Engine bay",
+          "label": tx("Engine bay"),
           "weight": 0.4
         },
         {
           "key": "interior",
-          "label": "Interior",
+          "label": tx("Interior"),
           "weight": 0.4
         },
         {
           "key": "wheel_detail",
-          "label": "Wheel detail",
+          "label": tx("Wheel detail"),
           "weight": 0.3
         },
         {
           "key": "night_headlights",
-          "label": "Night headlights",
+          "label": tx("Night headlights"),
           "weight": 0.6
         },
         {
           "key": "driver_wave",
-          "label": "Driver waving",
+          "label": tx("Driver waving"),
           "weight": 0.7
         }
       ]
@@ -1515,12 +1516,12 @@ export default {
   },
   "event": {
     "preset": "event",
-    "label": "Events & sport",
+    "label": tx("Events & sport"),
     "profile": "event",
     "detects": [
       {
         "key": "vehicles",
-        "label": "Cars & bikes",
+        "label": tx("Cars & bikes"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -1529,7 +1530,7 @@ export default {
       },
       {
         "key": "people",
-        "label": "People",
+        "label": tx("People"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -1538,7 +1539,7 @@ export default {
       },
       {
         "key": "faces",
-        "label": "Faces & eyes",
+        "label": tx("Faces & eyes"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -1547,7 +1548,7 @@ export default {
       },
       {
         "key": "animals",
-        "label": "Animals",
+        "label": tx("Animals"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -1558,7 +1559,7 @@ export default {
     "reads": [
       {
         "key": "numbers",
-        "label": "Race numbers",
+        "label": tx("Race numbers"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -1567,7 +1568,7 @@ export default {
       },
       {
         "key": "plates",
-        "label": "Number plates",
+        "label": tx("Number plates"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -1576,7 +1577,7 @@ export default {
       },
       {
         "key": "make_model",
-        "label": "Make & model",
+        "label": tx("Make & model"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -1585,7 +1586,7 @@ export default {
       },
       {
         "key": "sponsors",
-        "label": "Sponsors & livery",
+        "label": tx("Sponsors & livery"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -1594,7 +1595,7 @@ export default {
       },
       {
         "key": "names",
-        "label": "Names (from faces)",
+        "label": tx("Names (from faces)"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -1605,7 +1606,7 @@ export default {
     "moments": {
       "detect": {
         "key": "moments_detect",
-        "label": "Spot moments",
+        "label": tx("Spot moments"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -1614,7 +1615,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": "Let moments lift ranking",
+        "label": tx("Let moments lift ranking"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -1624,32 +1625,32 @@ export default {
       "vocabulary": [
         {
           "key": "speaker_gesture",
-          "label": "Speaker gesture",
+          "label": tx("Speaker gesture"),
           "weight": 0.6
         },
         {
           "key": "crowd_reaction",
-          "label": "Crowd reaction",
+          "label": tx("Crowd reaction"),
           "weight": 0.5
         },
         {
           "key": "presentation",
-          "label": "Presentation",
+          "label": tx("Presentation"),
           "weight": 0.5
         },
         {
           "key": "laughter",
-          "label": "Laughter",
+          "label": tx("Laughter"),
           "weight": 0.8
         },
         {
           "key": "fireworks",
-          "label": "Fireworks",
+          "label": tx("Fireworks"),
           "weight": 0.7
         },
         {
           "key": "parade_or_float",
-          "label": "Parade or float",
+          "label": tx("Parade or float"),
           "weight": 0.6
         }
       ]
@@ -1663,12 +1664,12 @@ export default {
   },
   "event-shows": {
     "preset": "event-shows",
-    "label": "Live shows (performers)",
+    "label": tx("Live shows (performers)"),
     "profile": "event",
     "detects": [
       {
         "key": "vehicles",
-        "label": "Cars & bikes",
+        "label": tx("Cars & bikes"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -1677,7 +1678,7 @@ export default {
       },
       {
         "key": "people",
-        "label": "People",
+        "label": tx("People"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -1686,7 +1687,7 @@ export default {
       },
       {
         "key": "faces",
-        "label": "Faces & eyes",
+        "label": tx("Faces & eyes"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -1695,7 +1696,7 @@ export default {
       },
       {
         "key": "animals",
-        "label": "Animals",
+        "label": tx("Animals"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -1706,7 +1707,7 @@ export default {
     "reads": [
       {
         "key": "numbers",
-        "label": "Race numbers",
+        "label": tx("Race numbers"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -1715,7 +1716,7 @@ export default {
       },
       {
         "key": "plates",
-        "label": "Number plates",
+        "label": tx("Number plates"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -1724,7 +1725,7 @@ export default {
       },
       {
         "key": "make_model",
-        "label": "Make & model",
+        "label": tx("Make & model"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -1733,7 +1734,7 @@ export default {
       },
       {
         "key": "sponsors",
-        "label": "Sponsors & livery",
+        "label": tx("Sponsors & livery"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -1742,7 +1743,7 @@ export default {
       },
       {
         "key": "names",
-        "label": "Names (from faces)",
+        "label": tx("Names (from faces)"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -1753,7 +1754,7 @@ export default {
     "moments": {
       "detect": {
         "key": "moments_detect",
-        "label": "Spot moments",
+        "label": tx("Spot moments"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -1762,7 +1763,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": "Let moments lift ranking",
+        "label": tx("Let moments lift ranking"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -1772,37 +1773,37 @@ export default {
       "vocabulary": [
         {
           "key": "performer_peak",
-          "label": "Performer at peak",
+          "label": tx("Performer at peak"),
           "weight": 0.7
         },
         {
           "key": "crowd_reaction",
-          "label": "Crowd reaction",
+          "label": tx("Crowd reaction"),
           "weight": 0.5
         },
         {
           "key": "animal_in_motion",
-          "label": "Animal in motion",
+          "label": tx("Animal in motion"),
           "weight": 0.6
         },
         {
           "key": "animal_portrait",
-          "label": "Animal portrait",
+          "label": tx("Animal portrait"),
           "weight": 0.6
         },
         {
           "key": "prize_moment",
-          "label": "Prize moment",
+          "label": tx("Prize moment"),
           "weight": 0.5
         },
         {
           "key": "fireworks",
-          "label": "Fireworks",
+          "label": tx("Fireworks"),
           "weight": 0.7
         },
         {
           "key": "parade_or_float",
-          "label": "Parade or float",
+          "label": tx("Parade or float"),
           "weight": 0.6
         }
       ]
@@ -1816,12 +1817,12 @@ export default {
   },
   "event-parties": {
     "preset": "event-parties",
-    "label": "Parties",
+    "label": tx("Parties"),
     "profile": "event",
     "detects": [
       {
         "key": "vehicles",
-        "label": "Cars & bikes",
+        "label": tx("Cars & bikes"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -1830,7 +1831,7 @@ export default {
       },
       {
         "key": "people",
-        "label": "People",
+        "label": tx("People"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -1839,7 +1840,7 @@ export default {
       },
       {
         "key": "faces",
-        "label": "Faces & eyes",
+        "label": tx("Faces & eyes"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -1848,7 +1849,7 @@ export default {
       },
       {
         "key": "animals",
-        "label": "Animals",
+        "label": tx("Animals"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -1859,7 +1860,7 @@ export default {
     "reads": [
       {
         "key": "numbers",
-        "label": "Race numbers",
+        "label": tx("Race numbers"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -1868,7 +1869,7 @@ export default {
       },
       {
         "key": "plates",
-        "label": "Number plates",
+        "label": tx("Number plates"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -1877,7 +1878,7 @@ export default {
       },
       {
         "key": "make_model",
-        "label": "Make & model",
+        "label": tx("Make & model"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -1886,7 +1887,7 @@ export default {
       },
       {
         "key": "sponsors",
-        "label": "Sponsors & livery",
+        "label": tx("Sponsors & livery"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -1895,7 +1896,7 @@ export default {
       },
       {
         "key": "names",
-        "label": "Names (from faces)",
+        "label": tx("Names (from faces)"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -1906,7 +1907,7 @@ export default {
     "moments": {
       "detect": {
         "key": "moments_detect",
-        "label": "Spot moments",
+        "label": tx("Spot moments"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -1915,7 +1916,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": "Let moments lift ranking",
+        "label": tx("Let moments lift ranking"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -1925,37 +1926,37 @@ export default {
       "vocabulary": [
         {
           "key": "laughter",
-          "label": "Laughter",
+          "label": tx("Laughter"),
           "weight": 0.8
         },
         {
           "key": "toast",
-          "label": "Toast",
+          "label": tx("Toast"),
           "weight": 0.6
         },
         {
           "key": "dancing",
-          "label": "Dancing",
+          "label": tx("Dancing"),
           "weight": 0.7
         },
         {
           "key": "hug",
-          "label": "Hug",
+          "label": tx("Hug"),
           "weight": 0.6
         },
         {
           "key": "candid",
-          "label": "Candid moment",
+          "label": tx("Candid moment"),
           "weight": 0.5
         },
         {
           "key": "cake_candles",
-          "label": "Cake and candles",
+          "label": tx("Cake and candles"),
           "weight": 0.7
         },
         {
           "key": "fireworks",
-          "label": "Fireworks",
+          "label": tx("Fireworks"),
           "weight": 0.7
         }
       ]
@@ -1969,12 +1970,12 @@ export default {
   },
   "mix": {
     "preset": "mix",
-    "label": "Mixed",
+    "label": tx("Mixed"),
     "profile": "mix",
     "detects": [
       {
         "key": "vehicles",
-        "label": "Cars & bikes",
+        "label": tx("Cars & bikes"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -1983,7 +1984,7 @@ export default {
       },
       {
         "key": "people",
-        "label": "People",
+        "label": tx("People"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -1992,7 +1993,7 @@ export default {
       },
       {
         "key": "faces",
-        "label": "Faces & eyes",
+        "label": tx("Faces & eyes"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -2001,7 +2002,7 @@ export default {
       },
       {
         "key": "animals",
-        "label": "Animals",
+        "label": tx("Animals"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -2012,7 +2013,7 @@ export default {
     "reads": [
       {
         "key": "numbers",
-        "label": "Race numbers",
+        "label": tx("Race numbers"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -2021,7 +2022,7 @@ export default {
       },
       {
         "key": "plates",
-        "label": "Number plates",
+        "label": tx("Number plates"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -2030,7 +2031,7 @@ export default {
       },
       {
         "key": "make_model",
-        "label": "Make & model",
+        "label": tx("Make & model"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -2039,7 +2040,7 @@ export default {
       },
       {
         "key": "sponsors",
-        "label": "Sponsors & livery",
+        "label": tx("Sponsors & livery"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -2048,7 +2049,7 @@ export default {
       },
       {
         "key": "names",
-        "label": "Names (from faces)",
+        "label": tx("Names (from faces)"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -2059,7 +2060,7 @@ export default {
     "moments": {
       "detect": {
         "key": "moments_detect",
-        "label": "Spot moments",
+        "label": tx("Spot moments"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -2068,7 +2069,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": "Let moments lift ranking",
+        "label": tx("Let moments lift ranking"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -2078,32 +2079,32 @@ export default {
       "vocabulary": [
         {
           "key": "airborne",
-          "label": "Airborne",
+          "label": tx("Airborne"),
           "weight": 0.9
         },
         {
           "key": "tyre_smoke",
-          "label": "Tyre smoke",
+          "label": tx("Tyre smoke"),
           "weight": 0.6
         },
         {
           "key": "flames",
-          "label": "Flames",
+          "label": tx("Flames"),
           "weight": 0.7
         },
         {
           "key": "laughter",
-          "label": "Laughter",
+          "label": tx("Laughter"),
           "weight": 0.8
         },
         {
           "key": "celebration",
-          "label": "Celebration",
+          "label": tx("Celebration"),
           "weight": 0.7
         },
         {
           "key": "crowd_reaction",
-          "label": "Crowd reaction",
+          "label": tx("Crowd reaction"),
           "weight": 0.5
         }
       ]
@@ -2117,12 +2118,12 @@ export default {
   },
   "sport-field": {
     "preset": "sport-field",
-    "label": "Field sports",
+    "label": tx("Field sports"),
     "profile": "event",
     "detects": [
       {
         "key": "vehicles",
-        "label": "Cars & bikes",
+        "label": tx("Cars & bikes"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -2131,7 +2132,7 @@ export default {
       },
       {
         "key": "people",
-        "label": "People",
+        "label": tx("People"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -2140,7 +2141,7 @@ export default {
       },
       {
         "key": "faces",
-        "label": "Faces & eyes",
+        "label": tx("Faces & eyes"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -2149,7 +2150,7 @@ export default {
       },
       {
         "key": "animals",
-        "label": "Animals",
+        "label": tx("Animals"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -2160,7 +2161,7 @@ export default {
     "reads": [
       {
         "key": "numbers",
-        "label": "Jersey numbers",
+        "label": tx("Jersey numbers"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -2169,7 +2170,7 @@ export default {
       },
       {
         "key": "plates",
-        "label": "Number plates",
+        "label": tx("Number plates"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -2178,7 +2179,7 @@ export default {
       },
       {
         "key": "make_model",
-        "label": "Make & model",
+        "label": tx("Make & model"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -2187,7 +2188,7 @@ export default {
       },
       {
         "key": "sponsors",
-        "label": "Sponsors & livery",
+        "label": tx("Sponsors & livery"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -2196,7 +2197,7 @@ export default {
       },
       {
         "key": "names",
-        "label": "Names (from faces)",
+        "label": tx("Names (from faces)"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -2207,7 +2208,7 @@ export default {
     "moments": {
       "detect": {
         "key": "moments_detect",
-        "label": "Spot moments",
+        "label": tx("Spot moments"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -2216,7 +2217,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": "Let moments lift ranking",
+        "label": tx("Let moments lift ranking"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -2226,47 +2227,47 @@ export default {
       "vocabulary": [
         {
           "key": "ball_contact",
-          "label": "Ball contact",
+          "label": tx("Ball contact"),
           "weight": 0.8
         },
         {
           "key": "goal_or_try",
-          "label": "Goal or try",
+          "label": tx("Goal or try"),
           "weight": 1.0
         },
         {
           "key": "celebration",
-          "label": "Celebration",
+          "label": tx("Celebration"),
           "weight": 0.7
         },
         {
           "key": "tackle",
-          "label": "Tackle",
+          "label": tx("Tackle"),
           "weight": 0.8
         },
         {
           "key": "peak_jump",
-          "label": "Peak of a jump",
+          "label": tx("Peak of a jump"),
           "weight": 0.8
         },
         {
           "key": "diving_save",
-          "label": "Diving save",
+          "label": tx("Diving save"),
           "weight": 0.9
         },
         {
           "key": "kick_or_strike",
-          "label": "Kick or strike",
+          "label": tx("Kick or strike"),
           "weight": 0.8
         },
         {
           "key": "header",
-          "label": "Header",
+          "label": tx("Header"),
           "weight": 0.8
         },
         {
           "key": "face_off_or_scrum",
-          "label": "Face-off or scrum",
+          "label": tx("Face-off or scrum"),
           "weight": 0.6
         }
       ]
@@ -2280,12 +2281,12 @@ export default {
   },
   "sport-court": {
     "preset": "sport-court",
-    "label": "Court sports",
+    "label": tx("Court sports"),
     "profile": "event",
     "detects": [
       {
         "key": "vehicles",
-        "label": "Cars & bikes",
+        "label": tx("Cars & bikes"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -2294,7 +2295,7 @@ export default {
       },
       {
         "key": "people",
-        "label": "People",
+        "label": tx("People"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -2303,7 +2304,7 @@ export default {
       },
       {
         "key": "faces",
-        "label": "Faces & eyes",
+        "label": tx("Faces & eyes"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -2312,7 +2313,7 @@ export default {
       },
       {
         "key": "animals",
-        "label": "Animals",
+        "label": tx("Animals"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -2323,7 +2324,7 @@ export default {
     "reads": [
       {
         "key": "numbers",
-        "label": "Jersey numbers",
+        "label": tx("Jersey numbers"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -2332,7 +2333,7 @@ export default {
       },
       {
         "key": "plates",
-        "label": "Number plates",
+        "label": tx("Number plates"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -2341,7 +2342,7 @@ export default {
       },
       {
         "key": "make_model",
-        "label": "Make & model",
+        "label": tx("Make & model"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -2350,7 +2351,7 @@ export default {
       },
       {
         "key": "sponsors",
-        "label": "Sponsors & livery",
+        "label": tx("Sponsors & livery"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -2359,7 +2360,7 @@ export default {
       },
       {
         "key": "names",
-        "label": "Names (from faces)",
+        "label": tx("Names (from faces)"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -2370,7 +2371,7 @@ export default {
     "moments": {
       "detect": {
         "key": "moments_detect",
-        "label": "Spot moments",
+        "label": tx("Spot moments"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -2379,7 +2380,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": "Let moments lift ranking",
+        "label": tx("Let moments lift ranking"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -2389,42 +2390,42 @@ export default {
       "vocabulary": [
         {
           "key": "shot_release",
-          "label": "Shot release",
+          "label": tx("Shot release"),
           "weight": 0.8
         },
         {
           "key": "dunk_or_spike",
-          "label": "Dunk or spike",
+          "label": tx("Dunk or spike"),
           "weight": 1.0
         },
         {
           "key": "celebration",
-          "label": "Celebration",
+          "label": tx("Celebration"),
           "weight": 0.7
         },
         {
           "key": "block",
-          "label": "Block",
+          "label": tx("Block"),
           "weight": 0.8
         },
         {
           "key": "peak_jump",
-          "label": "Peak of a jump",
+          "label": tx("Peak of a jump"),
           "weight": 0.8
         },
         {
           "key": "racket_impact",
-          "label": "Racket impact",
+          "label": tx("Racket impact"),
           "weight": 0.8
         },
         {
           "key": "diving_dig",
-          "label": "Diving dig",
+          "label": tx("Diving dig"),
           "weight": 0.8
         },
         {
           "key": "serve_toss",
-          "label": "Serve toss",
+          "label": tx("Serve toss"),
           "weight": 0.6
         }
       ]
@@ -2438,12 +2439,12 @@ export default {
   },
   "sport-rodeo": {
     "preset": "sport-rodeo",
-    "label": "Rodeo",
+    "label": tx("Rodeo"),
     "profile": "event",
     "detects": [
       {
         "key": "vehicles",
-        "label": "Cars & bikes",
+        "label": tx("Cars & bikes"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -2452,7 +2453,7 @@ export default {
       },
       {
         "key": "people",
-        "label": "People",
+        "label": tx("People"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -2461,7 +2462,7 @@ export default {
       },
       {
         "key": "faces",
-        "label": "Faces & eyes",
+        "label": tx("Faces & eyes"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -2470,7 +2471,7 @@ export default {
       },
       {
         "key": "animals",
-        "label": "Animals",
+        "label": tx("Animals"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -2481,7 +2482,7 @@ export default {
     "reads": [
       {
         "key": "numbers",
-        "label": "Race numbers",
+        "label": tx("Race numbers"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -2490,7 +2491,7 @@ export default {
       },
       {
         "key": "plates",
-        "label": "Number plates",
+        "label": tx("Number plates"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -2499,7 +2500,7 @@ export default {
       },
       {
         "key": "make_model",
-        "label": "Make & model",
+        "label": tx("Make & model"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -2508,7 +2509,7 @@ export default {
       },
       {
         "key": "sponsors",
-        "label": "Sponsors & livery",
+        "label": tx("Sponsors & livery"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -2517,7 +2518,7 @@ export default {
       },
       {
         "key": "names",
-        "label": "Names (from faces)",
+        "label": tx("Names (from faces)"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -2528,7 +2529,7 @@ export default {
     "moments": {
       "detect": {
         "key": "moments_detect",
-        "label": "Spot moments",
+        "label": tx("Spot moments"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -2537,7 +2538,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": "Let moments lift ranking",
+        "label": tx("Let moments lift ranking"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -2547,37 +2548,37 @@ export default {
       "vocabulary": [
         {
           "key": "rider_airborne",
-          "label": "Rider airborne",
+          "label": tx("Rider airborne"),
           "weight": 0.9
         },
         {
           "key": "bucking_peak",
-          "label": "Bucking peak",
+          "label": tx("Bucking peak"),
           "weight": 1.0
         },
         {
           "key": "dismount_or_fall",
-          "label": "Dismount or fall",
+          "label": tx("Dismount or fall"),
           "weight": 0.8
         },
         {
           "key": "clown_action",
-          "label": "Rodeo clown",
+          "label": tx("Rodeo clown"),
           "weight": 0.5
         },
         {
           "key": "dust_kickup",
-          "label": "Arena dust kickup",
+          "label": tx("Arena dust kickup"),
           "weight": 0.6
         },
         {
           "key": "roping_catch",
-          "label": "Roping catch",
+          "label": tx("Roping catch"),
           "weight": 0.8
         },
         {
           "key": "chute_exit",
-          "label": "Chute exit",
+          "label": tx("Chute exit"),
           "weight": 0.7
         }
       ]
@@ -2591,12 +2592,12 @@ export default {
   },
   "sport-equestrian": {
     "preset": "sport-equestrian",
-    "label": "Equestrian",
+    "label": tx("Equestrian"),
     "profile": "event",
     "detects": [
       {
         "key": "vehicles",
-        "label": "Cars & bikes",
+        "label": tx("Cars & bikes"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -2605,7 +2606,7 @@ export default {
       },
       {
         "key": "people",
-        "label": "People",
+        "label": tx("People"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -2614,7 +2615,7 @@ export default {
       },
       {
         "key": "faces",
-        "label": "Faces & eyes",
+        "label": tx("Faces & eyes"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -2623,7 +2624,7 @@ export default {
       },
       {
         "key": "animals",
-        "label": "Animals",
+        "label": tx("Animals"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -2634,7 +2635,7 @@ export default {
     "reads": [
       {
         "key": "numbers",
-        "label": "Race numbers",
+        "label": tx("Race numbers"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -2643,7 +2644,7 @@ export default {
       },
       {
         "key": "plates",
-        "label": "Number plates",
+        "label": tx("Number plates"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -2652,7 +2653,7 @@ export default {
       },
       {
         "key": "make_model",
-        "label": "Make & model",
+        "label": tx("Make & model"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -2661,7 +2662,7 @@ export default {
       },
       {
         "key": "sponsors",
-        "label": "Sponsors & livery",
+        "label": tx("Sponsors & livery"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -2670,7 +2671,7 @@ export default {
       },
       {
         "key": "names",
-        "label": "Names (from faces)",
+        "label": tx("Names (from faces)"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -2681,7 +2682,7 @@ export default {
     "moments": {
       "detect": {
         "key": "moments_detect",
-        "label": "Spot moments",
+        "label": tx("Spot moments"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -2690,7 +2691,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": "Let moments lift ranking",
+        "label": tx("Let moments lift ranking"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -2700,42 +2701,42 @@ export default {
       "vocabulary": [
         {
           "key": "jump_apex",
-          "label": "Jump apex",
+          "label": tx("Jump apex"),
           "weight": 1.0
         },
         {
           "key": "hooves_off_ground",
-          "label": "All hooves off ground",
+          "label": tx("All hooves off ground"),
           "weight": 0.9
         },
         {
           "key": "landing",
-          "label": "Landing",
+          "label": tx("Landing"),
           "weight": 0.6
         },
         {
           "key": "rider_focus",
-          "label": "Rider focus",
+          "label": tx("Rider focus"),
           "weight": 0.4
         },
         {
           "key": "water_jump_splash",
-          "label": "Water jump splash",
+          "label": tx("Water jump splash"),
           "weight": 0.8
         },
         {
           "key": "dressage_extension",
-          "label": "Dressage extension",
+          "label": tx("Dressage extension"),
           "weight": 0.7
         },
         {
           "key": "finish_stretch",
-          "label": "Finish stretch",
+          "label": tx("Finish stretch"),
           "weight": 0.8
         },
         {
           "key": "horse_portrait",
-          "label": "Horse portrait",
+          "label": tx("Horse portrait"),
           "weight": 0.5
         }
       ]
@@ -2749,12 +2750,12 @@ export default {
   },
   "sport-cycling": {
     "preset": "sport-cycling",
-    "label": "Cycling",
+    "label": tx("Cycling"),
     "profile": "motorsport",
     "detects": [
       {
         "key": "vehicles",
-        "label": "Bicycles",
+        "label": tx("Bicycles"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -2763,7 +2764,7 @@ export default {
       },
       {
         "key": "people",
-        "label": "People",
+        "label": tx("People"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -2772,7 +2773,7 @@ export default {
       },
       {
         "key": "faces",
-        "label": "Faces & eyes",
+        "label": tx("Faces & eyes"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -2781,7 +2782,7 @@ export default {
       },
       {
         "key": "animals",
-        "label": "Animals",
+        "label": tx("Animals"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -2792,7 +2793,7 @@ export default {
     "reads": [
       {
         "key": "numbers",
-        "label": "Race numbers",
+        "label": tx("Race numbers"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -2801,7 +2802,7 @@ export default {
       },
       {
         "key": "plates",
-        "label": "Number plates",
+        "label": tx("Number plates"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -2810,7 +2811,7 @@ export default {
       },
       {
         "key": "make_model",
-        "label": "Make & model",
+        "label": tx("Make & model"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -2819,7 +2820,7 @@ export default {
       },
       {
         "key": "sponsors",
-        "label": "Sponsors & livery",
+        "label": tx("Sponsors & livery"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -2828,7 +2829,7 @@ export default {
       },
       {
         "key": "names",
-        "label": "Names (from faces)",
+        "label": tx("Names (from faces)"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -2839,7 +2840,7 @@ export default {
     "moments": {
       "detect": {
         "key": "moments_detect",
-        "label": "Spot moments",
+        "label": tx("Spot moments"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -2848,7 +2849,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": "Let moments lift ranking",
+        "label": tx("Let moments lift ranking"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -2858,42 +2859,42 @@ export default {
       "vocabulary": [
         {
           "key": "airborne",
-          "label": "Airborne",
+          "label": tx("Airborne"),
           "weight": 0.9
         },
         {
           "key": "sprint_finish",
-          "label": "Sprint finish",
+          "label": tx("Sprint finish"),
           "weight": 1.0
         },
         {
           "key": "crash",
-          "label": "Crash or spin",
+          "label": tx("Crash or spin"),
           "weight": 1.0
         },
         {
           "key": "peloton",
-          "label": "Peloton",
+          "label": tx("Peloton"),
           "weight": 0.5
         },
         {
           "key": "climb_effort",
-          "label": "Climbing effort",
+          "label": tx("Climbing effort"),
           "weight": 0.5
         },
         {
           "key": "corner_lean",
-          "label": "Corner lean",
+          "label": tx("Corner lean"),
           "weight": 0.7
         },
         {
           "key": "gravel_or_mud_spray",
-          "label": "Gravel or mud spray",
+          "label": tx("Gravel or mud spray"),
           "weight": 0.7
         },
         {
           "key": "podium_or_celebration",
-          "label": "Victory celebration",
+          "label": tx("Victory celebration"),
           "weight": 0.8
         }
       ]
@@ -2907,12 +2908,12 @@ export default {
   },
   "sport-action": {
     "preset": "sport-action",
-    "label": "Action sports",
+    "label": tx("Action sports"),
     "profile": "motorsport",
     "detects": [
       {
         "key": "vehicles",
-        "label": "Bikes",
+        "label": tx("Bikes"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -2921,7 +2922,7 @@ export default {
       },
       {
         "key": "people",
-        "label": "People",
+        "label": tx("People"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -2930,7 +2931,7 @@ export default {
       },
       {
         "key": "faces",
-        "label": "Faces & eyes",
+        "label": tx("Faces & eyes"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -2939,7 +2940,7 @@ export default {
       },
       {
         "key": "animals",
-        "label": "Animals",
+        "label": tx("Animals"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -2950,7 +2951,7 @@ export default {
     "reads": [
       {
         "key": "numbers",
-        "label": "Race numbers",
+        "label": tx("Race numbers"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -2959,7 +2960,7 @@ export default {
       },
       {
         "key": "plates",
-        "label": "Number plates",
+        "label": tx("Number plates"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -2968,7 +2969,7 @@ export default {
       },
       {
         "key": "make_model",
-        "label": "Make & model",
+        "label": tx("Make & model"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -2977,7 +2978,7 @@ export default {
       },
       {
         "key": "sponsors",
-        "label": "Sponsors & livery",
+        "label": tx("Sponsors & livery"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -2986,7 +2987,7 @@ export default {
       },
       {
         "key": "names",
-        "label": "Names (from faces)",
+        "label": tx("Names (from faces)"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -2997,7 +2998,7 @@ export default {
     "moments": {
       "detect": {
         "key": "moments_detect",
-        "label": "Spot moments",
+        "label": tx("Spot moments"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -3006,7 +3007,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": "Let moments lift ranking",
+        "label": tx("Let moments lift ranking"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -3016,47 +3017,47 @@ export default {
       "vocabulary": [
         {
           "key": "airborne",
-          "label": "Airborne",
+          "label": tx("Airborne"),
           "weight": 0.9
         },
         {
           "key": "trick_peak",
-          "label": "Trick at its peak",
+          "label": tx("Trick at its peak"),
           "weight": 1.0
         },
         {
           "key": "spray_or_dust",
-          "label": "Spray or dust",
+          "label": tx("Spray or dust"),
           "weight": 0.6
         },
         {
           "key": "crash",
-          "label": "Crash or spin",
+          "label": tx("Crash or spin"),
           "weight": 1.0
         },
         {
           "key": "grab",
-          "label": "Grab",
+          "label": tx("Grab"),
           "weight": 0.7
         },
         {
           "key": "barrel_wave",
-          "label": "Barrel wave",
+          "label": tx("Barrel wave"),
           "weight": 0.9
         },
         {
           "key": "rail_or_ledge_grind",
-          "label": "Rail or ledge grind",
+          "label": tx("Rail or ledge grind"),
           "weight": 0.8
         },
         {
           "key": "inverted_flip",
-          "label": "Inverted flip",
+          "label": tx("Inverted flip"),
           "weight": 0.9
         },
         {
           "key": "powder_slash",
-          "label": "Powder slash",
+          "label": tx("Powder slash"),
           "weight": 0.8
         }
       ]
@@ -3070,12 +3071,12 @@ export default {
   },
   "property-listing": {
     "preset": "property-listing",
-    "label": "Property listing",
+    "label": tx("Property listing"),
     "profile": "mix",
     "detects": [
       {
         "key": "vehicles",
-        "label": "Cars & bikes",
+        "label": tx("Cars & bikes"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3084,7 +3085,7 @@ export default {
       },
       {
         "key": "people",
-        "label": "People",
+        "label": tx("People"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3093,7 +3094,7 @@ export default {
       },
       {
         "key": "faces",
-        "label": "Faces & eyes",
+        "label": tx("Faces & eyes"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3102,7 +3103,7 @@ export default {
       },
       {
         "key": "animals",
-        "label": "Animals",
+        "label": tx("Animals"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3113,7 +3114,7 @@ export default {
     "reads": [
       {
         "key": "numbers",
-        "label": "Race numbers",
+        "label": tx("Race numbers"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3122,7 +3123,7 @@ export default {
       },
       {
         "key": "plates",
-        "label": "Number plates",
+        "label": tx("Number plates"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3131,7 +3132,7 @@ export default {
       },
       {
         "key": "make_model",
-        "label": "Make & model",
+        "label": tx("Make & model"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3140,7 +3141,7 @@ export default {
       },
       {
         "key": "sponsors",
-        "label": "Sponsors & livery",
+        "label": tx("Sponsors & livery"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3149,7 +3150,7 @@ export default {
       },
       {
         "key": "names",
-        "label": "Names (from faces)",
+        "label": tx("Names (from faces)"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3160,7 +3161,7 @@ export default {
     "moments": {
       "detect": {
         "key": "moments_detect",
-        "label": "Spot moments",
+        "label": tx("Spot moments"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3169,7 +3170,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": "Let moments lift ranking",
+        "label": tx("Let moments lift ranking"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3187,12 +3188,12 @@ export default {
   },
   "property-report": {
     "preset": "property-report",
-    "label": "Condition report",
+    "label": tx("Condition report"),
     "profile": "mix",
     "detects": [
       {
         "key": "vehicles",
-        "label": "Cars & bikes",
+        "label": tx("Cars & bikes"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3201,7 +3202,7 @@ export default {
       },
       {
         "key": "people",
-        "label": "People",
+        "label": tx("People"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3210,7 +3211,7 @@ export default {
       },
       {
         "key": "faces",
-        "label": "Faces & eyes",
+        "label": tx("Faces & eyes"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3219,7 +3220,7 @@ export default {
       },
       {
         "key": "animals",
-        "label": "Animals",
+        "label": tx("Animals"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3230,7 +3231,7 @@ export default {
     "reads": [
       {
         "key": "numbers",
-        "label": "Race numbers",
+        "label": tx("Race numbers"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3239,7 +3240,7 @@ export default {
       },
       {
         "key": "plates",
-        "label": "Number plates",
+        "label": tx("Number plates"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3248,7 +3249,7 @@ export default {
       },
       {
         "key": "make_model",
-        "label": "Make & model",
+        "label": tx("Make & model"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3257,7 +3258,7 @@ export default {
       },
       {
         "key": "sponsors",
-        "label": "Sponsors & livery",
+        "label": tx("Sponsors & livery"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3266,7 +3267,7 @@ export default {
       },
       {
         "key": "names",
-        "label": "Names (from faces)",
+        "label": tx("Names (from faces)"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3277,7 +3278,7 @@ export default {
     "moments": {
       "detect": {
         "key": "moments_detect",
-        "label": "Spot moments",
+        "label": tx("Spot moments"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3286,7 +3287,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": "Let moments lift ranking",
+        "label": tx("Let moments lift ranking"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3304,12 +3305,12 @@ export default {
   },
   "auto-dealer": {
     "preset": "auto-dealer",
-    "label": "Dealership stock",
+    "label": tx("Dealership stock"),
     "profile": "motorsport",
     "detects": [
       {
         "key": "vehicles",
-        "label": "Cars & bikes",
+        "label": tx("Cars & bikes"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -3318,7 +3319,7 @@ export default {
       },
       {
         "key": "people",
-        "label": "People",
+        "label": tx("People"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3327,7 +3328,7 @@ export default {
       },
       {
         "key": "faces",
-        "label": "Faces & eyes",
+        "label": tx("Faces & eyes"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3336,7 +3337,7 @@ export default {
       },
       {
         "key": "animals",
-        "label": "Animals",
+        "label": tx("Animals"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3347,7 +3348,7 @@ export default {
     "reads": [
       {
         "key": "numbers",
-        "label": "Race numbers",
+        "label": tx("Race numbers"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3356,7 +3357,7 @@ export default {
       },
       {
         "key": "plates",
-        "label": "Number plates",
+        "label": tx("Number plates"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -3365,7 +3366,7 @@ export default {
       },
       {
         "key": "make_model",
-        "label": "Make & model",
+        "label": tx("Make & model"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -3374,7 +3375,7 @@ export default {
       },
       {
         "key": "sponsors",
-        "label": "Sponsors & livery",
+        "label": tx("Sponsors & livery"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3383,7 +3384,7 @@ export default {
       },
       {
         "key": "names",
-        "label": "Names (from faces)",
+        "label": tx("Names (from faces)"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3394,7 +3395,7 @@ export default {
     "moments": {
       "detect": {
         "key": "moments_detect",
-        "label": "Spot moments",
+        "label": tx("Spot moments"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3403,7 +3404,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": "Let moments lift ranking",
+        "label": tx("Let moments lift ranking"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3421,12 +3422,12 @@ export default {
   },
   "wedding": {
     "preset": "wedding",
-    "label": "Weddings",
+    "label": tx("Weddings"),
     "profile": "event",
     "detects": [
       {
         "key": "vehicles",
-        "label": "Cars & bikes",
+        "label": tx("Cars & bikes"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3435,7 +3436,7 @@ export default {
       },
       {
         "key": "people",
-        "label": "People",
+        "label": tx("People"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -3444,7 +3445,7 @@ export default {
       },
       {
         "key": "faces",
-        "label": "Faces & eyes",
+        "label": tx("Faces & eyes"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -3453,7 +3454,7 @@ export default {
       },
       {
         "key": "animals",
-        "label": "Animals",
+        "label": tx("Animals"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3464,7 +3465,7 @@ export default {
     "reads": [
       {
         "key": "numbers",
-        "label": "Race numbers",
+        "label": tx("Race numbers"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3473,7 +3474,7 @@ export default {
       },
       {
         "key": "plates",
-        "label": "Number plates",
+        "label": tx("Number plates"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3482,7 +3483,7 @@ export default {
       },
       {
         "key": "make_model",
-        "label": "Make & model",
+        "label": tx("Make & model"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3491,7 +3492,7 @@ export default {
       },
       {
         "key": "sponsors",
-        "label": "Sponsors & livery",
+        "label": tx("Sponsors & livery"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3500,7 +3501,7 @@ export default {
       },
       {
         "key": "names",
-        "label": "Names (from faces)",
+        "label": tx("Names (from faces)"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -3511,7 +3512,7 @@ export default {
     "moments": {
       "detect": {
         "key": "moments_detect",
-        "label": "Spot moments",
+        "label": tx("Spot moments"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -3520,7 +3521,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": "Let moments lift ranking",
+        "label": tx("Let moments lift ranking"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -3530,52 +3531,52 @@ export default {
       "vocabulary": [
         {
           "key": "first_kiss",
-          "label": "First kiss",
+          "label": tx("First kiss"),
           "weight": 1.0
         },
         {
           "key": "ring_exchange",
-          "label": "Ring exchange",
+          "label": tx("Ring exchange"),
           "weight": 0.9
         },
         {
           "key": "vows",
-          "label": "Vows",
+          "label": tx("Vows"),
           "weight": 0.8
         },
         {
           "key": "first_dance",
-          "label": "First dance",
+          "label": tx("First dance"),
           "weight": 0.8
         },
         {
           "key": "confetti",
-          "label": "Confetti",
+          "label": tx("Confetti"),
           "weight": 0.7
         },
         {
           "key": "tears_or_laughter",
-          "label": "Tears or laughter",
+          "label": tx("Tears or laughter"),
           "weight": 0.8
         },
         {
           "key": "bouquet_toss",
-          "label": "Bouquet toss",
+          "label": tx("Bouquet toss"),
           "weight": 0.7
         },
         {
           "key": "walk_aisle",
-          "label": "Walk down the aisle",
+          "label": tx("Walk down the aisle"),
           "weight": 0.8
         },
         {
           "key": "couple_portrait",
-          "label": "Couple portrait",
+          "label": tx("Couple portrait"),
           "weight": 0.7
         },
         {
           "key": "dress_or_detail",
-          "label": "Dress or detail",
+          "label": tx("Dress or detail"),
           "weight": 0.5
         }
       ]
@@ -3589,12 +3590,12 @@ export default {
   },
   "concert": {
     "preset": "concert",
-    "label": "Concerts",
+    "label": tx("Concerts"),
     "profile": "event",
     "detects": [
       {
         "key": "vehicles",
-        "label": "Cars & bikes",
+        "label": tx("Cars & bikes"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3603,7 +3604,7 @@ export default {
       },
       {
         "key": "people",
-        "label": "People",
+        "label": tx("People"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -3612,7 +3613,7 @@ export default {
       },
       {
         "key": "faces",
-        "label": "Faces & eyes",
+        "label": tx("Faces & eyes"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -3621,7 +3622,7 @@ export default {
       },
       {
         "key": "animals",
-        "label": "Animals",
+        "label": tx("Animals"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3632,7 +3633,7 @@ export default {
     "reads": [
       {
         "key": "numbers",
-        "label": "Race numbers",
+        "label": tx("Race numbers"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3641,7 +3642,7 @@ export default {
       },
       {
         "key": "plates",
-        "label": "Number plates",
+        "label": tx("Number plates"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3650,7 +3651,7 @@ export default {
       },
       {
         "key": "make_model",
-        "label": "Make & model",
+        "label": tx("Make & model"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3659,7 +3660,7 @@ export default {
       },
       {
         "key": "sponsors",
-        "label": "Sponsors & livery",
+        "label": tx("Sponsors & livery"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3668,7 +3669,7 @@ export default {
       },
       {
         "key": "names",
-        "label": "Names (from faces)",
+        "label": tx("Names (from faces)"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -3679,7 +3680,7 @@ export default {
     "moments": {
       "detect": {
         "key": "moments_detect",
-        "label": "Spot moments",
+        "label": tx("Spot moments"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -3688,7 +3689,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": "Let moments lift ranking",
+        "label": tx("Let moments lift ranking"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -3698,42 +3699,42 @@ export default {
       "vocabulary": [
         {
           "key": "jump",
-          "label": "Jump",
+          "label": tx("Jump"),
           "weight": 0.8
         },
         {
           "key": "crowd_surf",
-          "label": "Crowd surfing",
+          "label": tx("Crowd surfing"),
           "weight": 0.8
         },
         {
           "key": "pyro",
-          "label": "Pyro",
+          "label": tx("Pyro"),
           "weight": 0.9
         },
         {
           "key": "guitar_raised",
-          "label": "Guitar raised",
+          "label": tx("Guitar raised"),
           "weight": 0.7
         },
         {
           "key": "singer_crowd",
-          "label": "Singer and crowd",
+          "label": tx("Singer and crowd"),
           "weight": 0.7
         },
         {
           "key": "dramatic_stage_beams",
-          "label": "Stage light beams",
+          "label": tx("Stage light beams"),
           "weight": 0.7
         },
         {
           "key": "close_emotion",
-          "label": "Performer emotion",
+          "label": tx("Performer emotion"),
           "weight": 0.7
         },
         {
           "key": "drum_or_instrument_action",
-          "label": "Instrument peak action",
+          "label": tx("Instrument peak action"),
           "weight": 0.6
         }
       ]
@@ -3747,12 +3748,12 @@ export default {
   },
   "wildlife-birds": {
     "preset": "wildlife-birds",
-    "label": "Birds",
+    "label": tx("Birds"),
     "profile": "mix",
     "detects": [
       {
         "key": "vehicles",
-        "label": "Cars & bikes",
+        "label": tx("Cars & bikes"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3761,7 +3762,7 @@ export default {
       },
       {
         "key": "people",
-        "label": "People",
+        "label": tx("People"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3770,7 +3771,7 @@ export default {
       },
       {
         "key": "faces",
-        "label": "Faces & eyes",
+        "label": tx("Faces & eyes"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3779,7 +3780,7 @@ export default {
       },
       {
         "key": "animals",
-        "label": "Animals",
+        "label": tx("Animals"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -3790,7 +3791,7 @@ export default {
     "reads": [
       {
         "key": "numbers",
-        "label": "Race numbers",
+        "label": tx("Race numbers"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3799,7 +3800,7 @@ export default {
       },
       {
         "key": "plates",
-        "label": "Number plates",
+        "label": tx("Number plates"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3808,7 +3809,7 @@ export default {
       },
       {
         "key": "make_model",
-        "label": "Make & model",
+        "label": tx("Make & model"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3817,7 +3818,7 @@ export default {
       },
       {
         "key": "sponsors",
-        "label": "Sponsors & livery",
+        "label": tx("Sponsors & livery"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3826,7 +3827,7 @@ export default {
       },
       {
         "key": "names",
-        "label": "Names (from faces)",
+        "label": tx("Names (from faces)"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3837,7 +3838,7 @@ export default {
     "moments": {
       "detect": {
         "key": "moments_detect",
-        "label": "Spot moments",
+        "label": tx("Spot moments"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -3846,7 +3847,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": "Let moments lift ranking",
+        "label": tx("Let moments lift ranking"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -3856,47 +3857,47 @@ export default {
       "vocabulary": [
         {
           "key": "in_flight",
-          "label": "In flight",
+          "label": tx("In flight"),
           "weight": 0.8
         },
         {
           "key": "catch",
-          "label": "Catch",
+          "label": tx("Catch"),
           "weight": 0.9
         },
         {
           "key": "animal_eye_contact",
-          "label": "Eye contact",
+          "label": tx("Eye contact"),
           "weight": 0.7
         },
         {
           "key": "wings_apex",
-          "label": "Wings at apex",
+          "label": tx("Wings at apex"),
           "weight": 0.8
         },
         {
           "key": "interaction",
-          "label": "Interaction",
+          "label": tx("Interaction"),
           "weight": 0.6
         },
         {
           "key": "water_takeoff_splash",
-          "label": "Water takeoff splash",
+          "label": tx("Water takeoff splash"),
           "weight": 0.8
         },
         {
           "key": "perched_clean",
-          "label": "Clean perch",
+          "label": tx("Clean perch"),
           "weight": 0.5
         },
         {
           "key": "mating_or_threat_display",
-          "label": "Courtship or threat display",
+          "label": tx("Courtship or threat display"),
           "weight": 0.8
         },
         {
           "key": "feeding_young",
-          "label": "Feeding young",
+          "label": tx("Feeding young"),
           "weight": 0.8
         }
       ]
@@ -3910,12 +3911,12 @@ export default {
   },
   "landscape": {
     "preset": "landscape",
-    "label": "Landscape",
+    "label": tx("Landscape"),
     "profile": "mix",
     "detects": [
       {
         "key": "vehicles",
-        "label": "Cars & bikes",
+        "label": tx("Cars & bikes"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3924,7 +3925,7 @@ export default {
       },
       {
         "key": "people",
-        "label": "People",
+        "label": tx("People"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3933,7 +3934,7 @@ export default {
       },
       {
         "key": "faces",
-        "label": "Faces & eyes",
+        "label": tx("Faces & eyes"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3942,7 +3943,7 @@ export default {
       },
       {
         "key": "animals",
-        "label": "Animals",
+        "label": tx("Animals"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3953,7 +3954,7 @@ export default {
     "reads": [
       {
         "key": "numbers",
-        "label": "Race numbers",
+        "label": tx("Race numbers"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3962,7 +3963,7 @@ export default {
       },
       {
         "key": "plates",
-        "label": "Number plates",
+        "label": tx("Number plates"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3971,7 +3972,7 @@ export default {
       },
       {
         "key": "make_model",
-        "label": "Make & model",
+        "label": tx("Make & model"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3980,7 +3981,7 @@ export default {
       },
       {
         "key": "sponsors",
-        "label": "Sponsors & livery",
+        "label": tx("Sponsors & livery"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3989,7 +3990,7 @@ export default {
       },
       {
         "key": "names",
-        "label": "Names (from faces)",
+        "label": tx("Names (from faces)"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -4000,7 +4001,7 @@ export default {
     "moments": {
       "detect": {
         "key": "moments_detect",
-        "label": "Spot moments",
+        "label": tx("Spot moments"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -4009,7 +4010,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": "Let moments lift ranking",
+        "label": tx("Let moments lift ranking"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -4019,42 +4020,42 @@ export default {
       "vocabulary": [
         {
           "key": "golden_hour",
-          "label": "Golden hour",
+          "label": tx("Golden hour"),
           "weight": 0.6
         },
         {
           "key": "dramatic_light",
-          "label": "Dramatic light",
+          "label": tx("Dramatic light"),
           "weight": 0.7
         },
         {
           "key": "mirror_reflection",
-          "label": "Mirror reflection",
+          "label": tx("Mirror reflection"),
           "weight": 0.7
         },
         {
           "key": "fog_or_mist",
-          "label": "Fog or mist",
+          "label": tx("Fog or mist"),
           "weight": 0.7
         },
         {
           "key": "rainbow_or_lightning",
-          "label": "Rainbow or lightning",
+          "label": tx("Rainbow or lightning"),
           "weight": 0.9
         },
         {
           "key": "waterfall_or_surf_motion",
-          "label": "Waterfall or surf motion",
+          "label": tx("Waterfall or surf motion"),
           "weight": 0.6
         },
         {
           "key": "alpenglow",
-          "label": "Alpenglow",
+          "label": tx("Alpenglow"),
           "weight": 0.8
         },
         {
           "key": "leading_lines_vista",
-          "label": "Leading-lines vista",
+          "label": tx("Leading-lines vista"),
           "weight": 0.5
         }
       ]
@@ -4068,12 +4069,12 @@ export default {
   },
   "astro": {
     "preset": "astro",
-    "label": "Astro",
+    "label": tx("Astro"),
     "profile": "mix",
     "detects": [
       {
         "key": "vehicles",
-        "label": "Cars & bikes",
+        "label": tx("Cars & bikes"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -4082,7 +4083,7 @@ export default {
       },
       {
         "key": "people",
-        "label": "People",
+        "label": tx("People"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -4091,7 +4092,7 @@ export default {
       },
       {
         "key": "faces",
-        "label": "Faces & eyes",
+        "label": tx("Faces & eyes"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -4100,7 +4101,7 @@ export default {
       },
       {
         "key": "animals",
-        "label": "Animals",
+        "label": tx("Animals"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -4111,7 +4112,7 @@ export default {
     "reads": [
       {
         "key": "numbers",
-        "label": "Race numbers",
+        "label": tx("Race numbers"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -4120,7 +4121,7 @@ export default {
       },
       {
         "key": "plates",
-        "label": "Number plates",
+        "label": tx("Number plates"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -4129,7 +4130,7 @@ export default {
       },
       {
         "key": "make_model",
-        "label": "Make & model",
+        "label": tx("Make & model"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -4138,7 +4139,7 @@ export default {
       },
       {
         "key": "sponsors",
-        "label": "Sponsors & livery",
+        "label": tx("Sponsors & livery"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -4147,7 +4148,7 @@ export default {
       },
       {
         "key": "names",
-        "label": "Names (from faces)",
+        "label": tx("Names (from faces)"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -4158,7 +4159,7 @@ export default {
     "moments": {
       "detect": {
         "key": "moments_detect",
-        "label": "Spot moments",
+        "label": tx("Spot moments"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -4167,7 +4168,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": "Let moments lift ranking",
+        "label": tx("Let moments lift ranking"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -4177,37 +4178,37 @@ export default {
       "vocabulary": [
         {
           "key": "milky_way_core",
-          "label": "Milky Way core",
+          "label": tx("Milky Way core"),
           "weight": 0.9
         },
         {
           "key": "meteor",
-          "label": "Meteor",
+          "label": tx("Meteor"),
           "weight": 0.9
         },
         {
           "key": "aurora",
-          "label": "Aurora",
+          "label": tx("Aurora"),
           "weight": 1.0
         },
         {
           "key": "star_trails",
-          "label": "Star trails",
+          "label": tx("Star trails"),
           "weight": 0.8
         },
         {
           "key": "deep_sky_object",
-          "label": "Deep-sky object",
+          "label": tx("Deep-sky object"),
           "weight": 0.8
         },
         {
           "key": "eclipse_or_lunar_detail",
-          "label": "Eclipse or lunar detail",
+          "label": tx("Eclipse or lunar detail"),
           "weight": 0.9
         },
         {
           "key": "foreground_silhouette",
-          "label": "Foreground silhouette",
+          "label": tx("Foreground silhouette"),
           "weight": 0.7
         }
       ]
@@ -4221,12 +4222,12 @@ export default {
   },
   "aviation": {
     "preset": "aviation",
-    "label": "Aviation",
+    "label": tx("Aviation"),
     "profile": "motorsport",
     "detects": [
       {
         "key": "vehicles",
-        "label": "Aircraft",
+        "label": tx("Aircraft"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -4235,7 +4236,7 @@ export default {
       },
       {
         "key": "people",
-        "label": "People",
+        "label": tx("People"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -4244,7 +4245,7 @@ export default {
       },
       {
         "key": "faces",
-        "label": "Faces & eyes",
+        "label": tx("Faces & eyes"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -4253,7 +4254,7 @@ export default {
       },
       {
         "key": "animals",
-        "label": "Animals",
+        "label": tx("Animals"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -4264,7 +4265,7 @@ export default {
     "reads": [
       {
         "key": "numbers",
-        "label": "Race numbers",
+        "label": tx("Race numbers"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -4273,7 +4274,7 @@ export default {
       },
       {
         "key": "plates",
-        "label": "Registrations",
+        "label": tx("Registrations"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -4282,7 +4283,7 @@ export default {
       },
       {
         "key": "make_model",
-        "label": "Aircraft type",
+        "label": tx("Aircraft type"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -4291,7 +4292,7 @@ export default {
       },
       {
         "key": "sponsors",
-        "label": "Operator & livery",
+        "label": tx("Operator & livery"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -4300,7 +4301,7 @@ export default {
       },
       {
         "key": "names",
-        "label": "Names (from faces)",
+        "label": tx("Names (from faces)"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -4311,7 +4312,7 @@ export default {
     "moments": {
       "detect": {
         "key": "moments_detect",
-        "label": "Spot moments",
+        "label": tx("Spot moments"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -4320,7 +4321,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": "Let moments lift ranking",
+        "label": tx("Let moments lift ranking"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -4330,82 +4331,82 @@ export default {
       "vocabulary": [
         {
           "key": "vapour",
-          "label": "Vapour",
+          "label": tx("Vapour"),
           "weight": 0.6
         },
         {
           "key": "afterburner",
-          "label": "Afterburner",
+          "label": tx("Afterburner"),
           "weight": 0.9
         },
         {
           "key": "formation",
-          "label": "Formation",
+          "label": tx("Formation"),
           "weight": 0.8
         },
         {
           "key": "gear_down",
-          "label": "Gear down",
+          "label": tx("Gear down"),
           "weight": 0.5
         },
         {
           "key": "landing_flare",
-          "label": "Landing flare",
+          "label": tx("Landing flare"),
           "weight": 0.6
         },
         {
           "key": "knife_edge",
-          "label": "Banked hard",
+          "label": tx("Banked hard"),
           "weight": 0.7
         },
         {
           "key": "touchdown_smoke",
-          "label": "Touchdown smoke",
+          "label": tx("Touchdown smoke"),
           "weight": 0.8
         },
         {
           "key": "takeoff_rotation",
-          "label": "Takeoff rotation",
+          "label": tx("Takeoff rotation"),
           "weight": 0.7
         },
         {
           "key": "aerobatic_smoke",
-          "label": "Aerobatic smoke",
+          "label": tx("Aerobatic smoke"),
           "weight": 0.8
         },
         {
           "key": "low_pass",
-          "label": "Low pass",
+          "label": tx("Low pass"),
           "weight": 0.8
         },
         {
           "key": "prop_or_rotor_blur",
-          "label": "Prop or rotor blur",
+          "label": tx("Prop or rotor blur"),
           "weight": 0.6
         },
         {
           "key": "wet_runway_spray",
-          "label": "Wet runway spray",
+          "label": tx("Wet runway spray"),
           "weight": 0.7
         },
         {
           "key": "reverse_thrust_spoilers",
-          "label": "Spoilers or reversers",
+          "label": tx("Spoilers or reversers"),
           "weight": 0.5
         },
         {
           "key": "head_on_or_belly",
-          "label": "Head-on or topside bank",
+          "label": tx("Head-on or topside bank"),
           "weight": 0.6
         },
         {
           "key": "cockpit_pilot",
-          "label": "Pilot in cockpit",
+          "label": tx("Pilot in cockpit"),
           "weight": 0.6
         },
         {
           "key": "night_or_beacon",
-          "label": "Night or beacon lights",
+          "label": tx("Night or beacon lights"),
           "weight": 0.6
         }
       ]
@@ -4419,12 +4420,12 @@ export default {
   },
   "motorsport-drift": {
     "preset": "motorsport-drift",
-    "label": "Drifting",
+    "label": tx("Drifting"),
     "profile": "motorsport",
     "detects": [
       {
         "key": "vehicles",
-        "label": "Cars & bikes",
+        "label": tx("Cars & bikes"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -4433,7 +4434,7 @@ export default {
       },
       {
         "key": "people",
-        "label": "People",
+        "label": tx("People"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -4442,7 +4443,7 @@ export default {
       },
       {
         "key": "faces",
-        "label": "Faces & eyes",
+        "label": tx("Faces & eyes"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -4451,7 +4452,7 @@ export default {
       },
       {
         "key": "animals",
-        "label": "Animals",
+        "label": tx("Animals"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -4462,7 +4463,7 @@ export default {
     "reads": [
       {
         "key": "numbers",
-        "label": "Race numbers",
+        "label": tx("Race numbers"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -4471,7 +4472,7 @@ export default {
       },
       {
         "key": "plates",
-        "label": "Number plates",
+        "label": tx("Number plates"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -4480,7 +4481,7 @@ export default {
       },
       {
         "key": "make_model",
-        "label": "Make & model",
+        "label": tx("Make & model"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -4489,7 +4490,7 @@ export default {
       },
       {
         "key": "sponsors",
-        "label": "Sponsors & livery",
+        "label": tx("Sponsors & livery"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -4498,7 +4499,7 @@ export default {
       },
       {
         "key": "names",
-        "label": "Names (from faces)",
+        "label": tx("Names (from faces)"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -4509,7 +4510,7 @@ export default {
     "moments": {
       "detect": {
         "key": "moments_detect",
-        "label": "Spot moments",
+        "label": tx("Spot moments"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -4518,7 +4519,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": "Let moments lift ranking",
+        "label": tx("Let moments lift ranking"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -4528,62 +4529,62 @@ export default {
       "vocabulary": [
         {
           "key": "drift_tandem",
-          "label": "Tandem drift",
+          "label": tx("Tandem drift"),
           "weight": 0.8
         },
         {
           "key": "tyre_smoke",
-          "label": "Tyre smoke",
+          "label": tx("Tyre smoke"),
           "weight": 0.6
         },
         {
           "key": "smoke_cloud",
-          "label": "Smoke cloud",
+          "label": tx("Smoke cloud"),
           "weight": 0.7
         },
         {
           "key": "sideways",
-          "label": "Sideways",
+          "label": tx("Sideways"),
           "weight": 0.7
         },
         {
           "key": "sparks",
-          "label": "Sparks",
+          "label": tx("Sparks"),
           "weight": 0.6
         },
         {
           "key": "flames",
-          "label": "Flames",
+          "label": tx("Flames"),
           "weight": 0.7
         },
         {
           "key": "contact",
-          "label": "Contact",
+          "label": tx("Contact"),
           "weight": 0.9
         },
         {
           "key": "crash",
-          "label": "Crash or spin",
+          "label": tx("Crash or spin"),
           "weight": 1.0
         },
         {
           "key": "crowd_reaction",
-          "label": "Crowd reaction",
+          "label": tx("Crowd reaction"),
           "weight": 0.5
         },
         {
           "key": "night_headlights",
-          "label": "Night headlights",
+          "label": tx("Night headlights"),
           "weight": 0.6
         },
         {
           "key": "driver_celebration",
-          "label": "Driver celebration",
+          "label": tx("Driver celebration"),
           "weight": 0.7
         },
         {
           "key": "driver_wave",
-          "label": "Driver waving",
+          "label": tx("Driver waving"),
           "weight": 0.7
         }
       ]
@@ -4597,12 +4598,12 @@ export default {
   },
   "motorsport-drag": {
     "preset": "motorsport-drag",
-    "label": "Drag racing",
+    "label": tx("Drag racing"),
     "profile": "motorsport",
     "detects": [
       {
         "key": "vehicles",
-        "label": "Cars & bikes",
+        "label": tx("Cars & bikes"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -4611,7 +4612,7 @@ export default {
       },
       {
         "key": "people",
-        "label": "People",
+        "label": tx("People"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -4620,7 +4621,7 @@ export default {
       },
       {
         "key": "faces",
-        "label": "Faces & eyes",
+        "label": tx("Faces & eyes"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -4629,7 +4630,7 @@ export default {
       },
       {
         "key": "animals",
-        "label": "Animals",
+        "label": tx("Animals"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -4640,7 +4641,7 @@ export default {
     "reads": [
       {
         "key": "numbers",
-        "label": "Race numbers",
+        "label": tx("Race numbers"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -4649,7 +4650,7 @@ export default {
       },
       {
         "key": "plates",
-        "label": "Number plates",
+        "label": tx("Number plates"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -4658,7 +4659,7 @@ export default {
       },
       {
         "key": "make_model",
-        "label": "Make & model",
+        "label": tx("Make & model"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -4667,7 +4668,7 @@ export default {
       },
       {
         "key": "sponsors",
-        "label": "Sponsors & livery",
+        "label": tx("Sponsors & livery"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -4676,7 +4677,7 @@ export default {
       },
       {
         "key": "names",
-        "label": "Names (from faces)",
+        "label": tx("Names (from faces)"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -4687,7 +4688,7 @@ export default {
     "moments": {
       "detect": {
         "key": "moments_detect",
-        "label": "Spot moments",
+        "label": tx("Spot moments"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -4696,7 +4697,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": "Let moments lift ranking",
+        "label": tx("Let moments lift ranking"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -4706,62 +4707,62 @@ export default {
       "vocabulary": [
         {
           "key": "start_launch",
-          "label": "Start launch",
+          "label": tx("Start launch"),
           "weight": 0.7
         },
         {
           "key": "drag_wheelstand",
-          "label": "Drag wheelstand",
+          "label": tx("Drag wheelstand"),
           "weight": 0.9
         },
         {
           "key": "parachute_deploy",
-          "label": "Parachute deploy",
+          "label": tx("Parachute deploy"),
           "weight": 0.8
         },
         {
           "key": "tyre_smoke",
-          "label": "Tyre smoke",
+          "label": tx("Tyre smoke"),
           "weight": 0.6
         },
         {
           "key": "flames",
-          "label": "Flames",
+          "label": tx("Flames"),
           "weight": 0.7
         },
         {
           "key": "sparks",
-          "label": "Sparks",
+          "label": tx("Sparks"),
           "weight": 0.6
         },
         {
           "key": "tyre_burst",
-          "label": "Tyre burst",
+          "label": tx("Tyre burst"),
           "weight": 0.7
         },
         {
           "key": "crash",
-          "label": "Crash or spin",
+          "label": tx("Crash or spin"),
           "weight": 1.0
         },
         {
           "key": "night_headlights",
-          "label": "Night headlights",
+          "label": tx("Night headlights"),
           "weight": 0.6
         },
         {
           "key": "mechanical_failure",
-          "label": "Mechanical failure",
+          "label": tx("Mechanical failure"),
           "weight": 0.7
         },
         {
           "key": "driver_celebration",
-          "label": "Driver celebration",
+          "label": tx("Driver celebration"),
           "weight": 0.7
         },
         {
           "key": "driver_wave",
-          "label": "Driver waving",
+          "label": tx("Driver waving"),
           "weight": 0.7
         }
       ]
@@ -4775,12 +4776,12 @@ export default {
   },
   "motorsport-bike-road": {
     "preset": "motorsport-bike-road",
-    "label": "Bike racing",
+    "label": tx("Bike racing"),
     "profile": "motorsport",
     "detects": [
       {
         "key": "vehicles",
-        "label": "Cars & bikes",
+        "label": tx("Cars & bikes"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -4789,7 +4790,7 @@ export default {
       },
       {
         "key": "people",
-        "label": "People",
+        "label": tx("People"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -4798,7 +4799,7 @@ export default {
       },
       {
         "key": "faces",
-        "label": "Faces & eyes",
+        "label": tx("Faces & eyes"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -4807,7 +4808,7 @@ export default {
       },
       {
         "key": "animals",
-        "label": "Animals",
+        "label": tx("Animals"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -4818,7 +4819,7 @@ export default {
     "reads": [
       {
         "key": "numbers",
-        "label": "Race numbers",
+        "label": tx("Race numbers"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -4827,7 +4828,7 @@ export default {
       },
       {
         "key": "plates",
-        "label": "Number plates",
+        "label": tx("Number plates"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -4836,7 +4837,7 @@ export default {
       },
       {
         "key": "make_model",
-        "label": "Make & model",
+        "label": tx("Make & model"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -4845,7 +4846,7 @@ export default {
       },
       {
         "key": "sponsors",
-        "label": "Sponsors & livery",
+        "label": tx("Sponsors & livery"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -4854,7 +4855,7 @@ export default {
       },
       {
         "key": "names",
-        "label": "Names (from faces)",
+        "label": tx("Names (from faces)"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -4865,7 +4866,7 @@ export default {
     "moments": {
       "detect": {
         "key": "moments_detect",
-        "label": "Spot moments",
+        "label": tx("Spot moments"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -4874,7 +4875,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": "Let moments lift ranking",
+        "label": tx("Let moments lift ranking"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -4884,87 +4885,87 @@ export default {
       "vocabulary": [
         {
           "key": "knee_down",
-          "label": "Knee down",
+          "label": tx("Knee down"),
           "weight": 0.6
         },
         {
           "key": "elbow_down",
-          "label": "Elbow down",
+          "label": tx("Elbow down"),
           "weight": 0.5
         },
         {
           "key": "wheel_lift",
-          "label": "Wheel lift",
+          "label": tx("Wheel lift"),
           "weight": 0.6
         },
         {
           "key": "wheelie",
-          "label": "Wheelie",
+          "label": tx("Wheelie"),
           "weight": 0.8
         },
         {
           "key": "stoppie",
-          "label": "Stoppie",
+          "label": tx("Stoppie"),
           "weight": 0.8
         },
         {
           "key": "tyre_smoke",
-          "label": "Tyre smoke",
+          "label": tx("Tyre smoke"),
           "weight": 0.6
         },
         {
           "key": "sparks",
-          "label": "Sparks",
+          "label": tx("Sparks"),
           "weight": 0.6
         },
         {
           "key": "flames",
-          "label": "Flames",
+          "label": tx("Flames"),
           "weight": 0.7
         },
         {
           "key": "close_racing",
-          "label": "Close racing",
+          "label": tx("Close racing"),
           "weight": 0.7
         },
         {
           "key": "contact",
-          "label": "Contact",
+          "label": tx("Contact"),
           "weight": 0.9
         },
         {
           "key": "crash",
-          "label": "Crash or spin",
+          "label": tx("Crash or spin"),
           "weight": 1.0
         },
         {
           "key": "wet_spray",
-          "label": "Wet spray",
+          "label": tx("Wet spray"),
           "weight": 0.6
         },
         {
           "key": "rider_lookback",
-          "label": "Rider lookback",
+          "label": tx("Rider lookback"),
           "weight": 0.6
         },
         {
           "key": "pit_or_grid",
-          "label": "Pit or grid",
+          "label": tx("Pit or grid"),
           "weight": 0.5
         },
         {
           "key": "chequered_flag",
-          "label": "Chequered flag",
+          "label": tx("Chequered flag"),
           "weight": 0.7
         },
         {
           "key": "podium",
-          "label": "Podium",
+          "label": tx("Podium"),
           "weight": 0.6
         },
         {
           "key": "rider_wave",
-          "label": "Rider waving",
+          "label": tx("Rider waving"),
           "weight": 0.7
         }
       ]
@@ -4978,12 +4979,12 @@ export default {
   },
   "motorsport-bike-dirt": {
     "preset": "motorsport-bike-dirt",
-    "label": "Motocross",
+    "label": tx("Motocross"),
     "profile": "motorsport",
     "detects": [
       {
         "key": "vehicles",
-        "label": "Cars & bikes",
+        "label": tx("Cars & bikes"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -4992,7 +4993,7 @@ export default {
       },
       {
         "key": "people",
-        "label": "People",
+        "label": tx("People"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -5001,7 +5002,7 @@ export default {
       },
       {
         "key": "faces",
-        "label": "Faces & eyes",
+        "label": tx("Faces & eyes"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -5010,7 +5011,7 @@ export default {
       },
       {
         "key": "animals",
-        "label": "Animals",
+        "label": tx("Animals"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -5021,7 +5022,7 @@ export default {
     "reads": [
       {
         "key": "numbers",
-        "label": "Race numbers",
+        "label": tx("Race numbers"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -5030,7 +5031,7 @@ export default {
       },
       {
         "key": "plates",
-        "label": "Number plates",
+        "label": tx("Number plates"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -5039,7 +5040,7 @@ export default {
       },
       {
         "key": "make_model",
-        "label": "Make & model",
+        "label": tx("Make & model"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -5048,7 +5049,7 @@ export default {
       },
       {
         "key": "sponsors",
-        "label": "Sponsors & livery",
+        "label": tx("Sponsors & livery"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -5057,7 +5058,7 @@ export default {
       },
       {
         "key": "names",
-        "label": "Names (from faces)",
+        "label": tx("Names (from faces)"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -5068,7 +5069,7 @@ export default {
     "moments": {
       "detect": {
         "key": "moments_detect",
-        "label": "Spot moments",
+        "label": tx("Spot moments"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -5077,7 +5078,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": "Let moments lift ranking",
+        "label": tx("Let moments lift ranking"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -5087,77 +5088,77 @@ export default {
       "vocabulary": [
         {
           "key": "airborne",
-          "label": "Airborne",
+          "label": tx("Airborne"),
           "weight": 0.9
         },
         {
           "key": "motocross_whip",
-          "label": "Motocross whip",
+          "label": tx("Motocross whip"),
           "weight": 0.9
         },
         {
           "key": "roost",
-          "label": "Dirt roost",
+          "label": tx("Dirt roost"),
           "weight": 0.7
         },
         {
           "key": "berm_lean",
-          "label": "Berm lean",
+          "label": tx("Berm lean"),
           "weight": 0.7
         },
         {
           "key": "dust",
-          "label": "Dust",
+          "label": tx("Dust"),
           "weight": 0.6
         },
         {
           "key": "foot_down",
-          "label": "Foot down",
+          "label": tx("Foot down"),
           "weight": 0.5
         },
         {
           "key": "wheel_lift",
-          "label": "Wheel lift",
+          "label": tx("Wheel lift"),
           "weight": 0.6
         },
         {
           "key": "wheelie",
-          "label": "Wheelie",
+          "label": tx("Wheelie"),
           "weight": 0.8
         },
         {
           "key": "water_splash",
-          "label": "Water splash",
+          "label": tx("Water splash"),
           "weight": 0.7
         },
         {
           "key": "wet_spray",
-          "label": "Wet spray",
+          "label": tx("Wet spray"),
           "weight": 0.6
         },
         {
           "key": "close_racing",
-          "label": "Close racing",
+          "label": tx("Close racing"),
           "weight": 0.7
         },
         {
           "key": "contact",
-          "label": "Contact",
+          "label": tx("Contact"),
           "weight": 0.9
         },
         {
           "key": "crash",
-          "label": "Crash or spin",
+          "label": tx("Crash or spin"),
           "weight": 1.0
         },
         {
           "key": "pit_or_grid",
-          "label": "Pit or grid",
+          "label": tx("Pit or grid"),
           "weight": 0.5
         },
         {
           "key": "rider_wave",
-          "label": "Rider waving",
+          "label": tx("Rider waving"),
           "weight": 0.7
         }
       ]
@@ -5171,12 +5172,12 @@ export default {
   },
   "motorsport-bike-stunt": {
     "preset": "motorsport-bike-stunt",
-    "label": "Bike stunts",
+    "label": tx("Bike stunts"),
     "profile": "motorsport",
     "detects": [
       {
         "key": "vehicles",
-        "label": "Cars & bikes",
+        "label": tx("Cars & bikes"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -5185,7 +5186,7 @@ export default {
       },
       {
         "key": "people",
-        "label": "People",
+        "label": tx("People"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -5194,7 +5195,7 @@ export default {
       },
       {
         "key": "faces",
-        "label": "Faces & eyes",
+        "label": tx("Faces & eyes"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -5203,7 +5204,7 @@ export default {
       },
       {
         "key": "animals",
-        "label": "Animals",
+        "label": tx("Animals"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -5214,7 +5215,7 @@ export default {
     "reads": [
       {
         "key": "numbers",
-        "label": "Race numbers",
+        "label": tx("Race numbers"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -5223,7 +5224,7 @@ export default {
       },
       {
         "key": "plates",
-        "label": "Number plates",
+        "label": tx("Number plates"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -5232,7 +5233,7 @@ export default {
       },
       {
         "key": "make_model",
-        "label": "Make & model",
+        "label": tx("Make & model"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -5241,7 +5242,7 @@ export default {
       },
       {
         "key": "sponsors",
-        "label": "Sponsors & livery",
+        "label": tx("Sponsors & livery"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -5250,7 +5251,7 @@ export default {
       },
       {
         "key": "names",
-        "label": "Names (from faces)",
+        "label": tx("Names (from faces)"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -5261,7 +5262,7 @@ export default {
     "moments": {
       "detect": {
         "key": "moments_detect",
-        "label": "Spot moments",
+        "label": tx("Spot moments"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -5270,7 +5271,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": "Let moments lift ranking",
+        "label": tx("Let moments lift ranking"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -5280,57 +5281,57 @@ export default {
       "vocabulary": [
         {
           "key": "wheelie",
-          "label": "Wheelie",
+          "label": tx("Wheelie"),
           "weight": 0.8
         },
         {
           "key": "stoppie",
-          "label": "Stoppie",
+          "label": tx("Stoppie"),
           "weight": 0.8
         },
         {
           "key": "tyre_smoke",
-          "label": "Tyre smoke",
+          "label": tx("Tyre smoke"),
           "weight": 0.6
         },
         {
           "key": "smoke_cloud",
-          "label": "Smoke cloud",
+          "label": tx("Smoke cloud"),
           "weight": 0.7
         },
         {
           "key": "flames",
-          "label": "Flames",
+          "label": tx("Flames"),
           "weight": 0.7
         },
         {
           "key": "sparks",
-          "label": "Sparks",
+          "label": tx("Sparks"),
           "weight": 0.6
         },
         {
           "key": "airborne",
-          "label": "Airborne",
+          "label": tx("Airborne"),
           "weight": 0.9
         },
         {
           "key": "foot_down",
-          "label": "Foot down",
+          "label": tx("Foot down"),
           "weight": 0.5
         },
         {
           "key": "crash",
-          "label": "Crash or spin",
+          "label": tx("Crash or spin"),
           "weight": 1.0
         },
         {
           "key": "crowd_reaction",
-          "label": "Crowd reaction",
+          "label": tx("Crowd reaction"),
           "weight": 0.5
         },
         {
           "key": "rider_wave",
-          "label": "Rider waving",
+          "label": tx("Rider waving"),
           "weight": 0.7
         }
       ]
@@ -5344,12 +5345,12 @@ export default {
   },
   "motorsport-bike-meet": {
     "preset": "motorsport-bike-meet",
-    "label": "Meet (Bikes)",
+    "label": tx("Meet (Bikes)"),
     "profile": "motorsport",
     "detects": [
       {
         "key": "vehicles",
-        "label": "Cars & bikes",
+        "label": tx("Cars & bikes"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -5358,7 +5359,7 @@ export default {
       },
       {
         "key": "people",
-        "label": "People",
+        "label": tx("People"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -5367,7 +5368,7 @@ export default {
       },
       {
         "key": "faces",
-        "label": "Faces & eyes",
+        "label": tx("Faces & eyes"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -5376,7 +5377,7 @@ export default {
       },
       {
         "key": "animals",
-        "label": "Animals",
+        "label": tx("Animals"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -5387,7 +5388,7 @@ export default {
     "reads": [
       {
         "key": "numbers",
-        "label": "Race numbers",
+        "label": tx("Race numbers"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -5396,7 +5397,7 @@ export default {
       },
       {
         "key": "plates",
-        "label": "Number plates",
+        "label": tx("Number plates"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -5405,7 +5406,7 @@ export default {
       },
       {
         "key": "make_model",
-        "label": "Make & model",
+        "label": tx("Make & model"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -5414,7 +5415,7 @@ export default {
       },
       {
         "key": "sponsors",
-        "label": "Sponsors & livery",
+        "label": tx("Sponsors & livery"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -5423,7 +5424,7 @@ export default {
       },
       {
         "key": "names",
-        "label": "Names (from faces)",
+        "label": tx("Names (from faces)"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -5434,7 +5435,7 @@ export default {
     "moments": {
       "detect": {
         "key": "moments_detect",
-        "label": "Spot moments",
+        "label": tx("Spot moments"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -5443,7 +5444,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": "Let moments lift ranking",
+        "label": tx("Let moments lift ranking"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -5453,32 +5454,32 @@ export default {
       "vocabulary": [
         {
           "key": "bike_detail",
-          "label": "Bike detail",
+          "label": tx("Bike detail"),
           "weight": 0.4
         },
         {
           "key": "pit_or_grid",
-          "label": "Pit or paddock",
+          "label": tx("Pit or paddock"),
           "weight": 0.5
         },
         {
           "key": "badge_detail",
-          "label": "Badge detail",
+          "label": tx("Badge detail"),
           "weight": 0.4
         },
         {
           "key": "wheel_detail",
-          "label": "Wheel detail",
+          "label": tx("Wheel detail"),
           "weight": 0.3
         },
         {
           "key": "crowd_reaction",
-          "label": "Crowd reaction",
+          "label": tx("Crowd reaction"),
           "weight": 0.5
         },
         {
           "key": "rider_wave",
-          "label": "Rider waving",
+          "label": tx("Rider waving"),
           "weight": 0.7
         }
       ]
@@ -5492,12 +5493,12 @@ export default {
   },
   "heavy-vehicle": {
     "preset": "heavy-vehicle",
-    "label": "Heavy vehicles",
+    "label": tx("Heavy vehicles"),
     "profile": "motorsport",
     "detects": [
       {
         "key": "vehicles",
-        "label": "Cars & bikes",
+        "label": tx("Cars & bikes"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -5506,7 +5507,7 @@ export default {
       },
       {
         "key": "people",
-        "label": "People",
+        "label": tx("People"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -5515,7 +5516,7 @@ export default {
       },
       {
         "key": "faces",
-        "label": "Faces & eyes",
+        "label": tx("Faces & eyes"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -5524,7 +5525,7 @@ export default {
       },
       {
         "key": "animals",
-        "label": "Animals",
+        "label": tx("Animals"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -5535,7 +5536,7 @@ export default {
     "reads": [
       {
         "key": "numbers",
-        "label": "Race numbers",
+        "label": tx("Race numbers"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -5544,7 +5545,7 @@ export default {
       },
       {
         "key": "plates",
-        "label": "Number plates",
+        "label": tx("Number plates"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -5553,7 +5554,7 @@ export default {
       },
       {
         "key": "make_model",
-        "label": "Make & model",
+        "label": tx("Make & model"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -5562,7 +5563,7 @@ export default {
       },
       {
         "key": "sponsors",
-        "label": "Sponsors & livery",
+        "label": tx("Sponsors & livery"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -5571,7 +5572,7 @@ export default {
       },
       {
         "key": "names",
-        "label": "Names (from faces)",
+        "label": tx("Names (from faces)"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -5582,7 +5583,7 @@ export default {
     "moments": {
       "detect": {
         "key": "moments_detect",
-        "label": "Spot moments",
+        "label": tx("Spot moments"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -5591,7 +5592,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": "Let moments lift ranking",
+        "label": tx("Let moments lift ranking"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -5601,37 +5602,37 @@ export default {
       "vocabulary": [
         {
           "key": "exhaust_stack",
-          "label": "Exhaust stack plume",
+          "label": tx("Exhaust stack plume"),
           "weight": 0.6
         },
         {
           "key": "heavy_haul_oversize",
-          "label": "Heavy haul oversize",
+          "label": tx("Heavy haul oversize"),
           "weight": 0.7
         },
         {
           "key": "mud_or_dust_offroad",
-          "label": "Off-road dust or mud",
+          "label": tx("Off-road dust or mud"),
           "weight": 0.7
         },
         {
           "key": "night_marker_lights",
-          "label": "Night marker lights",
+          "label": tx("Night marker lights"),
           "weight": 0.6
         },
         {
           "key": "convoy_or_meet",
-          "label": "Convoy or truck show",
+          "label": tx("Convoy or truck show"),
           "weight": 0.6
         },
         {
           "key": "working_machinery",
-          "label": "Working machinery",
+          "label": tx("Working machinery"),
           "weight": 0.6
         },
         {
           "key": "badge_or_chrome_detail",
-          "label": "Badge or chrome detail",
+          "label": tx("Badge or chrome detail"),
           "weight": 0.4
         }
       ]
@@ -5645,12 +5646,12 @@ export default {
   },
   "rail": {
     "preset": "rail",
-    "label": "Trains",
+    "label": tx("Trains"),
     "profile": "mix",
     "detects": [
       {
         "key": "vehicles",
-        "label": "Trains",
+        "label": tx("Trains"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -5659,7 +5660,7 @@ export default {
       },
       {
         "key": "people",
-        "label": "People",
+        "label": tx("People"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -5668,7 +5669,7 @@ export default {
       },
       {
         "key": "faces",
-        "label": "Faces & eyes",
+        "label": tx("Faces & eyes"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -5677,7 +5678,7 @@ export default {
       },
       {
         "key": "animals",
-        "label": "Animals",
+        "label": tx("Animals"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -5688,7 +5689,7 @@ export default {
     "reads": [
       {
         "key": "numbers",
-        "label": "Race numbers",
+        "label": tx("Race numbers"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -5697,7 +5698,7 @@ export default {
       },
       {
         "key": "plates",
-        "label": "Number plates",
+        "label": tx("Number plates"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -5706,7 +5707,7 @@ export default {
       },
       {
         "key": "make_model",
-        "label": "Make & model",
+        "label": tx("Make & model"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -5715,7 +5716,7 @@ export default {
       },
       {
         "key": "sponsors",
-        "label": "Sponsors & livery",
+        "label": tx("Sponsors & livery"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -5724,7 +5725,7 @@ export default {
       },
       {
         "key": "names",
-        "label": "Names (from faces)",
+        "label": tx("Names (from faces)"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -5735,7 +5736,7 @@ export default {
     "moments": {
       "detect": {
         "key": "moments_detect",
-        "label": "Spot moments",
+        "label": tx("Spot moments"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -5744,7 +5745,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": "Let moments lift ranking",
+        "label": tx("Let moments lift ranking"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -5754,62 +5755,62 @@ export default {
       "vocabulary": [
         {
           "key": "steam_plume",
-          "label": "Steam plume",
+          "label": tx("Steam plume"),
           "weight": 0.8
         },
         {
           "key": "diesel_exhaust",
-          "label": "Diesel exhaust",
+          "label": tx("Diesel exhaust"),
           "weight": 0.6
         },
         {
           "key": "pantograph_sparks",
-          "label": "Pantograph sparks",
+          "label": tx("Pantograph sparks"),
           "weight": 0.8
         },
         {
           "key": "bridge_or_viaduct",
-          "label": "Bridge or viaduct",
+          "label": tx("Bridge or viaduct"),
           "weight": 0.6
         },
         {
           "key": "curve_consist",
-          "label": "Curving consist",
+          "label": tx("Curving consist"),
           "weight": 0.6
         },
         {
           "key": "passing_meet",
-          "label": "Passing meet",
+          "label": tx("Passing meet"),
           "weight": 0.8
         },
         {
           "key": "headlight_beam",
-          "label": "Headlight beam",
+          "label": tx("Headlight beam"),
           "weight": 0.6
         },
         {
           "key": "snow_plough",
-          "label": "Snow plough",
+          "label": tx("Snow plough"),
           "weight": 0.8
         },
         {
           "key": "tunnel_portal",
-          "label": "Tunnel portal",
+          "label": tx("Tunnel portal"),
           "weight": 0.6
         },
         {
           "key": "level_crossing",
-          "label": "Level crossing",
+          "label": tx("Level crossing"),
           "weight": 0.5
         },
         {
           "key": "station_platform",
-          "label": "Station platform",
+          "label": tx("Station platform"),
           "weight": 0.4
         },
         {
           "key": "double_header",
-          "label": "Double-header",
+          "label": tx("Double-header"),
           "weight": 0.6
         }
       ]
@@ -5823,12 +5824,12 @@ export default {
   },
   "maritime": {
     "preset": "maritime",
-    "label": "Boats",
+    "label": tx("Boats"),
     "profile": "mix",
     "detects": [
       {
         "key": "vehicles",
-        "label": "Boats",
+        "label": tx("Boats"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -5837,7 +5838,7 @@ export default {
       },
       {
         "key": "people",
-        "label": "People",
+        "label": tx("People"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -5846,7 +5847,7 @@ export default {
       },
       {
         "key": "faces",
-        "label": "Faces & eyes",
+        "label": tx("Faces & eyes"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -5855,7 +5856,7 @@ export default {
       },
       {
         "key": "animals",
-        "label": "Animals",
+        "label": tx("Animals"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -5866,7 +5867,7 @@ export default {
     "reads": [
       {
         "key": "numbers",
-        "label": "Race numbers",
+        "label": tx("Race numbers"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -5875,7 +5876,7 @@ export default {
       },
       {
         "key": "plates",
-        "label": "Number plates",
+        "label": tx("Number plates"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -5884,7 +5885,7 @@ export default {
       },
       {
         "key": "make_model",
-        "label": "Make & model",
+        "label": tx("Make & model"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -5893,7 +5894,7 @@ export default {
       },
       {
         "key": "sponsors",
-        "label": "Sponsors & livery",
+        "label": tx("Sponsors & livery"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -5902,7 +5903,7 @@ export default {
       },
       {
         "key": "names",
-        "label": "Names (from faces)",
+        "label": tx("Names (from faces)"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -5913,7 +5914,7 @@ export default {
     "moments": {
       "detect": {
         "key": "moments_detect",
-        "label": "Spot moments",
+        "label": tx("Spot moments"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -5922,7 +5923,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": "Let moments lift ranking",
+        "label": tx("Let moments lift ranking"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -5932,47 +5933,47 @@ export default {
       "vocabulary": [
         {
           "key": "bow_wave_spray",
-          "label": "Bow wave spray",
+          "label": tx("Bow wave spray"),
           "weight": 0.7
         },
         {
           "key": "sailing_heel",
-          "label": "Sailing heel",
+          "label": tx("Sailing heel"),
           "weight": 0.8
         },
         {
           "key": "spinnaker_full",
-          "label": "Full spinnaker",
+          "label": tx("Full spinnaker"),
           "weight": 0.8
         },
         {
           "key": "tug_assist",
-          "label": "Tug assist",
+          "label": tx("Tug assist"),
           "weight": 0.6
         },
         {
           "key": "wake_trail",
-          "label": "Wake trail",
+          "label": tx("Wake trail"),
           "weight": 0.5
         },
         {
           "key": "port_cranes",
-          "label": "Port cranes",
+          "label": tx("Port cranes"),
           "weight": 0.4
         },
         {
           "key": "bridge_or_canal",
-          "label": "Bridge or canal",
+          "label": tx("Bridge or canal"),
           "weight": 0.5
         },
         {
           "key": "naval_formation",
-          "label": "Naval formation",
+          "label": tx("Naval formation"),
           "weight": 0.7
         },
         {
           "key": "sunset_silhouette",
-          "label": "Sunset silhouette",
+          "label": tx("Sunset silhouette"),
           "weight": 0.6
         }
       ]
@@ -5986,12 +5987,12 @@ export default {
   },
   "street": {
     "preset": "street",
-    "label": "Street",
+    "label": tx("Street"),
     "profile": "mix",
     "detects": [
       {
         "key": "vehicles",
-        "label": "Cars & bikes",
+        "label": tx("Cars & bikes"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -6000,7 +6001,7 @@ export default {
       },
       {
         "key": "people",
-        "label": "People",
+        "label": tx("People"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -6009,7 +6010,7 @@ export default {
       },
       {
         "key": "faces",
-        "label": "Faces & eyes",
+        "label": tx("Faces & eyes"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -6018,7 +6019,7 @@ export default {
       },
       {
         "key": "animals",
-        "label": "Animals",
+        "label": tx("Animals"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -6029,7 +6030,7 @@ export default {
     "reads": [
       {
         "key": "numbers",
-        "label": "Race numbers",
+        "label": tx("Race numbers"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -6038,7 +6039,7 @@ export default {
       },
       {
         "key": "plates",
-        "label": "Number plates",
+        "label": tx("Number plates"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -6047,7 +6048,7 @@ export default {
       },
       {
         "key": "make_model",
-        "label": "Make & model",
+        "label": tx("Make & model"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -6056,7 +6057,7 @@ export default {
       },
       {
         "key": "sponsors",
-        "label": "Sponsors & livery",
+        "label": tx("Sponsors & livery"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -6065,7 +6066,7 @@ export default {
       },
       {
         "key": "names",
-        "label": "Names (from faces)",
+        "label": tx("Names (from faces)"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -6076,7 +6077,7 @@ export default {
     "moments": {
       "detect": {
         "key": "moments_detect",
-        "label": "Spot moments",
+        "label": tx("Spot moments"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -6085,7 +6086,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": "Let moments lift ranking",
+        "label": tx("Let moments lift ranking"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -6095,32 +6096,32 @@ export default {
       "vocabulary": [
         {
           "key": "decisive_gesture",
-          "label": "Decisive gesture",
+          "label": tx("Decisive gesture"),
           "weight": 0.8
         },
         {
           "key": "shadow_or_light_play",
-          "label": "Shadow or light play",
+          "label": tx("Shadow or light play"),
           "weight": 0.7
         },
         {
           "key": "reflection_framing",
-          "label": "Reflection framing",
+          "label": tx("Reflection framing"),
           "weight": 0.7
         },
         {
           "key": "urban_motion_blur",
-          "label": "Urban motion blur",
+          "label": tx("Urban motion blur"),
           "weight": 0.6
         },
         {
           "key": "juxtaposition",
-          "label": "Visual juxtaposition",
+          "label": tx("Visual juxtaposition"),
           "weight": 0.7
         },
         {
           "key": "candid_expression",
-          "label": "Candid expression",
+          "label": tx("Candid expression"),
           "weight": 0.7
         }
       ]
@@ -6134,12 +6135,12 @@ export default {
   },
   "nature-macro": {
     "preset": "nature-macro",
-    "label": "Macro",
+    "label": tx("Macro"),
     "profile": "mix",
     "detects": [
       {
         "key": "vehicles",
-        "label": "Cars & bikes",
+        "label": tx("Cars & bikes"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -6148,7 +6149,7 @@ export default {
       },
       {
         "key": "people",
-        "label": "People",
+        "label": tx("People"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -6157,7 +6158,7 @@ export default {
       },
       {
         "key": "faces",
-        "label": "Faces & eyes",
+        "label": tx("Faces & eyes"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -6166,7 +6167,7 @@ export default {
       },
       {
         "key": "animals",
-        "label": "Animals",
+        "label": tx("Animals"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -6177,7 +6178,7 @@ export default {
     "reads": [
       {
         "key": "numbers",
-        "label": "Race numbers",
+        "label": tx("Race numbers"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -6186,7 +6187,7 @@ export default {
       },
       {
         "key": "plates",
-        "label": "Number plates",
+        "label": tx("Number plates"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -6195,7 +6196,7 @@ export default {
       },
       {
         "key": "make_model",
-        "label": "Make & model",
+        "label": tx("Make & model"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -6204,7 +6205,7 @@ export default {
       },
       {
         "key": "sponsors",
-        "label": "Sponsors & livery",
+        "label": tx("Sponsors & livery"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -6213,7 +6214,7 @@ export default {
       },
       {
         "key": "names",
-        "label": "Names (from faces)",
+        "label": tx("Names (from faces)"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -6224,7 +6225,7 @@ export default {
     "moments": {
       "detect": {
         "key": "moments_detect",
-        "label": "Spot moments",
+        "label": tx("Spot moments"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -6233,7 +6234,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": "Let moments lift ranking",
+        "label": tx("Let moments lift ranking"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -6243,27 +6244,27 @@ export default {
       "vocabulary": [
         {
           "key": "insect_in_action",
-          "label": "Insect in action",
+          "label": tx("Insect in action"),
           "weight": 0.8
         },
         {
           "key": "dew_droplets",
-          "label": "Dew droplets",
+          "label": tx("Dew droplets"),
           "weight": 0.7
         },
         {
           "key": "sharp_eye_focus",
-          "label": "Sharp eye focus",
+          "label": tx("Sharp eye focus"),
           "weight": 0.8
         },
         {
           "key": "pollination",
-          "label": "Pollination",
+          "label": tx("Pollination"),
           "weight": 0.7
         },
         {
           "key": "colour_contrast",
-          "label": "Colour contrast",
+          "label": tx("Colour contrast"),
           "weight": 0.6
         }
       ]
@@ -6277,12 +6278,12 @@ export default {
   },
   "wildlife-mammals": {
     "preset": "wildlife-mammals",
-    "label": "Mammals",
+    "label": tx("Mammals"),
     "profile": "mix",
     "detects": [
       {
         "key": "vehicles",
-        "label": "Cars & bikes",
+        "label": tx("Cars & bikes"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -6291,7 +6292,7 @@ export default {
       },
       {
         "key": "people",
-        "label": "People",
+        "label": tx("People"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -6300,7 +6301,7 @@ export default {
       },
       {
         "key": "faces",
-        "label": "Faces & eyes",
+        "label": tx("Faces & eyes"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -6309,7 +6310,7 @@ export default {
       },
       {
         "key": "animals",
-        "label": "Animals",
+        "label": tx("Animals"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -6320,7 +6321,7 @@ export default {
     "reads": [
       {
         "key": "numbers",
-        "label": "Race numbers",
+        "label": tx("Race numbers"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -6329,7 +6330,7 @@ export default {
       },
       {
         "key": "plates",
-        "label": "Number plates",
+        "label": tx("Number plates"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -6338,7 +6339,7 @@ export default {
       },
       {
         "key": "make_model",
-        "label": "Make & model",
+        "label": tx("Make & model"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -6347,7 +6348,7 @@ export default {
       },
       {
         "key": "sponsors",
-        "label": "Sponsors & livery",
+        "label": tx("Sponsors & livery"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -6356,7 +6357,7 @@ export default {
       },
       {
         "key": "names",
-        "label": "Names (from faces)",
+        "label": tx("Names (from faces)"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -6367,7 +6368,7 @@ export default {
     "moments": {
       "detect": {
         "key": "moments_detect",
-        "label": "Spot moments",
+        "label": tx("Spot moments"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -6376,7 +6377,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": "Let moments lift ranking",
+        "label": tx("Let moments lift ranking"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -6386,37 +6387,37 @@ export default {
       "vocabulary": [
         {
           "key": "running_or_leaping",
-          "label": "Running or leaping",
+          "label": tx("Running or leaping"),
           "weight": 0.8
         },
         {
           "key": "hunting_or_feeding",
-          "label": "Hunting or feeding",
+          "label": tx("Hunting or feeding"),
           "weight": 0.9
         },
         {
           "key": "animal_eye_contact",
-          "label": "Eye contact",
+          "label": tx("Eye contact"),
           "weight": 0.7
         },
         {
           "key": "interaction_or_fight",
-          "label": "Interaction or fight",
+          "label": tx("Interaction or fight"),
           "weight": 0.8
         },
         {
           "key": "parent_and_young",
-          "label": "Parent and young",
+          "label": tx("Parent and young"),
           "weight": 0.8
         },
         {
           "key": "water_crossing",
-          "label": "Water crossing",
+          "label": tx("Water crossing"),
           "weight": 0.7
         },
         {
           "key": "environmental_portrait",
-          "label": "Environmental portrait",
+          "label": tx("Environmental portrait"),
           "weight": 0.6
         }
       ]

@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { modelParts, startupCount, startupFraction, startupHeadline, visibleSteps } from '../lib/startup.mjs';
 import { SPLASH_VERSION } from '../lib/devInfo.mjs';
 import type { DevInfo, StartupStatus } from '../lib/types';
-import { t } from '../lib/i18n';
+import { t, tx } from '../lib/i18n';
 import { engineText } from '../lib/engineText.mjs';
 
 /**
@@ -191,28 +191,28 @@ export function Modal({ label, className, onClose, children }: { label: string; 
 }
 
 const KEYS: [string, string][] = [
-  ['←  /  →', 'Previous or next photo in the burst, and on into the next stack (flat view: previous or next photo)'],
-  ['↑  /  ↓', 'Previous or next burst (flat view: one row up or down)'],
-  ['Tab  /  Shift+Tab', 'Done with this burst: next or previous burst'],
-  ['N', 'Next undecided burst or photo'],
-  ['Enter', 'Open the burst in place; Enter again opens the full frame'],
-  ['Esc', 'Close the full frame, then collapse the burst'],
-  ['P', 'Keep this photo (click the keep segment again to clear it)'],
-  ['X  /  Del', 'Cull this photo'],
-  ['U', 'Clear stars, reject and keeper on this photo'],
-  ['B  /  Shift+B', 'keep this photo and cull its stack / cull the whole stack'],
-  ['1 – 5', 'give it that many stars'],
-  ['0', 'clear the stars, back to the measured rating'],
-  ['Ctrl+Z  /  Ctrl+Shift+Z', 'undo / redo the last decision (a stack action is one step)'],
-  ['G  /  E  /  C', 'grid, full frame, compare the burst side by side'],
-  ['O', 'show or hide the outlines on the full frame'],
-  ['L  /  Z  /  F', 'full frame: box labels, 1:1 zoom, zoom to the subject'],
-  ['+  /  -', 'bigger or smaller photos in the grid; zoom in the full frame'],
-  ['Home  /  End', 'full frame: first or last photo of the burst'],
-  ['F6  /  F7  /  F8', 'show or hide the filmstrip, the sidebar, the inspector'],
-  ['\\', 'hide or bring back every panel'],
-  ['Ctrl+I', 'import photos'],
-  ['?', 'this list'],
+  ['←  /  →', tx('Previous or next photo in the burst, and on into the next stack (flat view: previous or next photo)')],
+  ['↑  /  ↓', tx('Previous or next burst (flat view: one row up or down)')],
+  ['Tab  /  Shift+Tab', tx('Done with this burst: next or previous burst')],
+  ['N', tx('Next undecided burst or photo')],
+  ['Enter', tx('Open the burst in place; Enter again opens the full frame')],
+  ['Esc', tx('Close the full frame, then collapse the burst')],
+  ['P', tx('Keep this photo (click the keep segment again to clear it)')],
+  ['X  /  Del', tx('Cull this photo')],
+  ['U', tx('Clear stars, reject and keeper on this photo')],
+  ['B  /  Shift+B', tx('keep this photo and cull its stack / cull the whole stack')],
+  ['1 – 5', tx('give it that many stars')],
+  ['0', tx('clear the stars, back to the measured rating')],
+  ['Ctrl+Z  /  Ctrl+Shift+Z', tx('undo / redo the last decision (a stack action is one step)')],
+  ['G  /  E  /  C', tx('grid, full frame, compare the burst side by side')],
+  ['O', tx('show or hide the outlines on the full frame')],
+  ['L  /  Z  /  F', tx('full frame: box labels, 1:1 zoom, zoom to the subject')],
+  ['+  /  -', tx('bigger or smaller photos in the grid; zoom in the full frame')],
+  ['Home  /  End', tx('full frame: first or last photo of the burst')],
+  ['F6  /  F7  /  F8', tx('show or hide the filmstrip, the sidebar, the inspector')],
+  ['\\', tx('hide or bring back every panel')],
+  ['Ctrl+I', tx('import photos')],
+  ['?', tx('this list')],
 ];
 
 export function KeysDialog({ onClose }: { onClose: () => void }) {

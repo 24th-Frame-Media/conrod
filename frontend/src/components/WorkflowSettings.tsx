@@ -8,30 +8,30 @@ import {
 import { Icon } from './basics';
 import type { IdentifyVram, SettingValue, Settings as SettingsMap } from '../lib/types';
 import '../styles/workflow.css';
-import { t } from '../lib/i18n';
+import { t, tx } from '../lib/i18n';
 
 const STAGE_META: Record<IdentifyStageKey, { label: string; badge: string; hint: string }> = {
   ocr: {
-    label: 'OCR',
+    label: tx('OCR'),
     badge: 'CPU',
-    hint: 'Reads numbers, plates, and any visible text locally on CPU.',
+    hint: tx('Reads numbers, plates, and any visible text locally on CPU.'),
   },
   decision: {
-    label: 'Decider',
+    label: tx('Decider'),
     badge: 'GPU / Cloud',
-    hint: 'Judges action moments, suggests shoot type, and picks each burst peak.',
+    hint: tx('Judges action moments, suggests shoot type, and picks each burst peak.'),
   },
   vision: {
-    label: 'Vision',
+    label: tx('Vision'),
     badge: 'GPU / LAN / Cloud',
-    hint: 'Reads make, model, colour, team, and action tags with the vision model.',
+    hint: tx('Reads make, model, colour, team, and action tags with the vision model.'),
   },
 };
 
 const PRESETS: { id: string; label: string; order: readonly IdentifyStageKey[] }[] = [
-  { id: 'default', label: 'OCR → Decider → Vision', order: DEFAULT_IDENTIFY_ORDER },
-  { id: 'vision-first', label: 'Vision → OCR → Decider', order: ['vision', 'ocr', 'decision'] },
-  { id: 'decider-first', label: 'Decider → Vision → OCR', order: ['decision', 'vision', 'ocr'] },
+  { id: 'default', label: tx('OCR → Decider → Vision'), order: DEFAULT_IDENTIFY_ORDER },
+  { id: 'vision-first', label: tx('Vision → OCR → Decider'), order: ['vision', 'ocr', 'decision'] },
+  { id: 'decider-first', label: tx('Decider → Vision → OCR'), order: ['decision', 'vision', 'ocr'] },
 ];
 
 type Props = {

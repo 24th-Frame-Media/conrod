@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { Settings } from '../lib/types';
 import { t } from '../lib/i18n';
 
+import { tx } from '../lib/i18n.mjs';
 /** The album grouping choices, in the engine's own (snake_case) settings keys. */
 export type GroupingValues = {
   grouping_stacks: boolean;
@@ -23,13 +24,13 @@ export const GROUPING_DEFAULTS: GroupingValues = {
 };
 
 const SENSITIVITIES: { id: GroupingSensitivity; name: string; hint: string }[] = [
-  { id: 'off', name: 'Off', hint: 'One stack per burst: a burst of shooting is never cut. Stacking stays on, so this is not the same as Stack photos off.' },
-  { id: 'gentle', name: 'Gentle', hint: 'Only a big change of subject starts a new stack: fewer, longer stacks.' },
-  { id: 'normal', name: 'Normal', hint: 'The measured balance between a change of subject and a new stack.' },
-  { id: 'eager', name: 'Eager', hint: 'The smallest change of subject starts a new stack: more, shorter stacks.' },
+  { id: 'off', name: tx('Off'), hint: tx('One stack per burst: a burst of shooting is never cut. Stacking stays on, so this is not the same as Stack photos off.') },
+  { id: 'gentle', name: tx('Gentle'), hint: tx('Only a big change of subject starts a new stack: fewer, longer stacks.') },
+  { id: 'normal', name: tx('Normal'), hint: tx('The measured balance between a change of subject and a new stack.') },
+  { id: 'eager', name: tx('Eager'), hint: tx('The smallest change of subject starts a new stack: more, shorter stacks.') },
 ];
 
-const PAUSE_HINT = 'Frames further apart than this start a new stack, if the picture also changed. 0 never splits on a pause.';
+const PAUSE_HINT = tx('Frames further apart than this start a new stack, if the picture also changed. 0 never splits on a pause.');
 
 /** The five grouping choices from a settings blob (an album's, the defaults, or an older payload), always complete. */
 export function groupingOf(settings: Settings | Record<string, unknown> | null | undefined): GroupingValues {

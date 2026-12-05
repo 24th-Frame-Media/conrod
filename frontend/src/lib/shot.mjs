@@ -2,6 +2,7 @@
 // settings card and the full-frame viewer read the same. Pure, so node tests reach the same
 // rounding the UI shows. Every value is optional: a file with no EXIF yields null, never "null".
 
+import { tx } from './i18n.mjs';
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
 const numOr = (v) => (isNum(v) ? v : null);
 /** 5.60 -> "5.6", 4.00 -> "4": one decimal at most, no padded zero. */
@@ -102,15 +103,15 @@ export function shotRows(frame) {
   const push = (label, value) => {
     if (value != null && value !== '') rows.push({ label, value });
   };
-  push('Camera', text(frame.camera));
-  push('Lens', text(frame.lens));
-  push('Focal length', formatFocal(frame.focal_length));
-  push('Aperture', formatAperture(frame.f_number));
-  push('Shutter', formatShutter(frame.exposure_time));
-  push('ISO', count(frame.iso));
-  push('Exposure bias', formatEv(frame.exposure_bias));
-  push('Focus distance', formatDistance(frame.focus_distance));
-  push('File size', formatBytes(frame.file_size));
-  push('Taken', formatTaken(frame.taken_at));
+  push(tx('Camera'), text(frame.camera));
+  push(tx('Lens'), text(frame.lens));
+  push(tx('Focal length'), formatFocal(frame.focal_length));
+  push(tx('Aperture'), formatAperture(frame.f_number));
+  push(tx('Shutter'), formatShutter(frame.exposure_time));
+  push(tx('ISO'), count(frame.iso));
+  push(tx('Exposure bias'), formatEv(frame.exposure_bias));
+  push(tx('Focus distance'), formatDistance(frame.focus_distance));
+  push(tx('File size'), formatBytes(frame.file_size));
+  push(tx('Taken'), formatTaken(frame.taken_at));
   return rows;
 }

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Icon } from './basics';
-import { t } from '../lib/i18n';
+import { t, tx } from '../lib/i18n';
 
 /** One flowchart node from the ONE surface model (surface.mjs / §6.8). Plain
  *  stages stay filter buttons; the three identify sub-nodes carry a status
@@ -55,7 +55,7 @@ export function FlowNode({ node, first, filter, onFilter, onStageControl, onAcce
       <span className="flow-off-reason">{node.offReason}</span>
       {onOpenShootSettings && (
         <button type="button" className="flow-shortcut" onClick={onOpenShootSettings}>
-          {t(node.offShortcut?.label ?? 'Open Manage shoot')}
+          {t(node.offShortcut?.label ?? tx('Open Manage shoot'))}
         </button>
       )}
     </div>

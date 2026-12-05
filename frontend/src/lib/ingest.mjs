@@ -1,6 +1,6 @@
 // Pure logic for the unified ingest screen: one flowchart for scan + group + pick + vision, lane state words,
 // which lanes the grid shows, and the single progress bar. The contract the engine fills is in docs/plans/ingest-live-contract.md.
-import { t } from './i18n.mjs';
+import { t, tn, tx } from './i18n.mjs';
 import { deciderNode } from './decider.mjs';
 import { deciderStepNode, flowNodes } from './identifyFlow.mjs';
 import { STAGE_ORDER, etaLabel, orderStages, stageStatus } from './scan.mjs';
@@ -39,13 +39,13 @@ export function stagePlace(nodes, headId) {
 const SCAN_NODE_IDS = ['read', 'detect', 'sharpness', 'faces', 'group', 'pick'];
 /** Sentence case for an engine label that arrives in capitals; acronyms (OCR) stay as they are. */
 const sentence = (s) => (s.length > 3 && s === s.toUpperCase() ? s[0] + s.slice(1).toLowerCase() : s);
-const NODE_LABELS = { read: 'Read', detect: 'Detect', sharpness: 'Sharpness', faces: 'Faces', group: 'Group', pick: 'Pick' };
+const NODE_LABELS = { read: tx('Read'), detect: tx('Detect'), sharpness: tx('Sharpness'), faces: tx('Faces'), group: tx('Group'), pick: tx('Pick') };
 /** What each stage is for, in a photographer's words; the model's own file name lives in the title. */
 const NODE_PURPOSE = {
-  read: 'Opens each RAW',
-  faces: 'Finds faces and closed eyes',
-  group: 'Groups frames of one moment',
-  pick: 'Suggests one keeper per burst',
+  read: tx('Opens each RAW'),
+  faces: tx('Finds faces and closed eyes'),
+  group: tx('Groups frames of one moment'),
+  pick: tx('Suggests one keeper per burst'),
 };
 /** The detect and sharpness lines, in the album's own subject words ("main vehicle", "main animal"). */
 function stagePurpose(id, subject) {
@@ -88,7 +88,7 @@ function scanNode(id, stage, finished, subject, failures = {}) {
   const sub = isFailed ? reason : off ? t('not used') : purpose;
   const count = !off && stage && stage.total > 0 ? `${n(stage.done)} / ${n(stage.total)}` : '';
   const progress = !off && PHASES.has(id) ? (state === 'done' ? t('done') : state === 'active' ? t('working') : t('queued')) : '';
-  const crew = workers > 0 ? (state === 'done' ? t('{count} {workers}', { count: workers, workers: t(workers === 1 ? 'worker' : 'workers') }) : t('{busy}/{total} busy', { busy, total: workers })) : '';
+  const crew = workers > 0 ? (state === 'done' ? t('{count} {workers}', { count: workers, workers: tn('worker', 'workers', workers) }) : t('{busy}/{total} busy', { busy, total: workers })) : '';
   const failed = off ? '' : failedWords(stage?.errors);
   const meta = off ? '' : [count, progress, failed, crew, model].filter(Boolean).join(' · ');
   return {
@@ -113,7 +113,7 @@ function visionNode(identify, identifyStage, model, finished, subject) {
   const service = visionModelWords(shownModel);
   const sub = reason ? visionNodeSub(reason) : service ? t('Reading {subjects}: {service}', { subjects: subject.many, service }) : t('Reading {subjects}', { subjects: subject.many });
   const count = !reason && total > 0 ? t('{done} / {total} {subjects}', { done: n(done), total: n(total), subjects: subject.many }) : '';
-  const meta = [count, !reason && state === 'pending' && total === 0 ? t('waiting') : '', workers > 0 ? t('{count} {workers}', { count: workers, workers: t(workers === 1 ? 'worker' : 'workers') }) : ''].filter(Boolean).join(' · ');
+  const meta = [count, !reason && state === 'pending' && total === 0 ? t('waiting') : '', workers > 0 ? t('{count} {workers}', { count: workers, workers: tn('worker', 'workers', workers) }) : ''].filter(Boolean).join(' · ');
   return { id: 'vision', number: '', label: t('Vision'), sub, meta, title: [sub, shownModel, meta].filter(Boolean).join(' · '), state, off: Boolean(reason), filter: 'vision' };
 }
 
@@ -199,12 +199,12 @@ export function phaseRunning(phase) {
   return phase === 'starting' || phase === 'scan' || phase === 'group' || phase === 'pick' || phase === 'vision' || phase === 'peaks';
 }
 
-const PHASE_WORDS = { starting: 'Starting', scan: 'Scanning', group: 'Grouping', pick: 'Picking', vision: 'Identifying', peaks: 'Comparing bursts', done: 'Complete', stopped: 'Stopped', error: 'Failed', idle: 'Idle' };
+const PHASE_WORDS = { starting: tx('Starting'), scan: tx('Scanning'), group: tx('Grouping'), pick: tx('Picking'), vision: tx('Identifying'), peaks: tx('Comparing bursts'), done: tx('Complete'), stopped: tx('Stopped'), error: tx('Failed'), idle: tx('Idle') };
 
 /** The word next to the status dot: "Scanning", "Paused" while a running phase is frozen. */
 export function phaseWord(phase, paused = false) {
   if (paused && phaseRunning(phase) && phase !== 'starting') return t('Paused');
-  return t(PHASE_WORDS[phase] ?? 'Idle');
+  return t(PHASE_WORDS[phase] ?? tx('Idle'));
 }
 
 /** The dot's colour class: `running`, `done`, `stopped` (also paused) or `error`. */
@@ -269,8 +269,8 @@ export function laneState(worker, paused = false) {
 }
 
 const WAITING_WORDS = {
-  gpu: 'waiting for detector', detector: 'waiting for detector', faces: 'waiting for faces', lock: 'waiting for a lock',
-  writer: 'waiting for the database', disk: 'waiting for the disk', ollama: 'waiting for the model',
+  gpu: tx('waiting for detector'), detector: tx('waiting for detector'), faces: tx('waiting for faces'), lock: tx('waiting for a lock'),
+  writer: tx('waiting for the database'), disk: tx('waiting for the disk'), ollama: tx('waiting for the model'),
 };
 
 /** The words next to the lane's name: "detect", "waiting for detector", "paused", "idle". */
@@ -279,12 +279,12 @@ export function laneText(worker, paused = false) {
   if (state === 'idle') return t('idle');
   if (state === 'paused') return t('paused');
   if (state === 'stalled') return worker.current?.step ?? worker.step ?? t('no recent report');
-  if (state === 'waiting') return t(WAITING_WORDS[worker.waiting_for] ?? 'waiting');
+  if (state === 'waiting') return t(WAITING_WORDS[worker.waiting_for] ?? tx('waiting'));
   return worker.current?.step ?? worker.step ?? t('working');
 }
 
 /** A step's name in full, for the one stage line under a lane's frame (never an ellipsised fragment). */
-export const STEP_LABELS = { read: 'Read', decode: 'Decode', detect: 'Detect', sharpness: 'Sharpness', faces: 'Faces', persist: 'Saving' };
+export const STEP_LABELS = { read: tx('Read'), decode: tx('Decode'), detect: tx('Detect'), sharpness: tx('Sharpness'), faces: tx('Faces'), persist: tx('Saving') };
 
 /**
  * Where a lane is in its scan steps: `{ at, total, label, steps }` with `label` like "Sharpness · 4 of 6" and `steps` the
@@ -309,9 +309,9 @@ export function boxLegend(boxes, af) {
   const list = Array.isArray(boxes) ? boxes : [];
   const roles = list.map((b, i) => boxRole(b, i, list, af));
   const out = [];
-  if (roles.includes('main')) out.push({ kind: 'main', label: 'main' });
-  if (Array.isArray(af) && af.length >= 4) out.push({ kind: 'af', label: 'AF' });
-  if (roles.includes('background') || list.some((b, i) => !roles[i] && b?.box)) out.push({ kind: 'other', label: 'other' });
+  if (roles.includes('main')) out.push({ kind: 'main', label: tx('main') });
+  if (Array.isArray(af) && af.length >= 4) out.push({ kind: 'af', label: tx('AF') });
+  if (roles.includes('background') || list.some((b, i) => !roles[i] && b?.box)) out.push({ kind: 'other', label: tx('other') });
   return out;
 }
 
@@ -372,7 +372,7 @@ export function starsText(stars) {
   return '★'.repeat(s) + '☆'.repeat(5 - s);
 }
 
-const VERDICT_WORDS = { sharp: 'Sharp', soft: 'Soft', blurred: 'Blurred' };
+const VERDICT_WORDS = { sharp: tx('Sharp'), soft: tx('Soft'), blurred: tx('Blurred') };
 
 /** "Sharp · pan"; '' while the frame has no verdict. */
 export function verdictText(verdict, panning = false) {
@@ -479,8 +479,8 @@ export function boxRole(box, index, boxes, af) {
 
 /** The box's tag with its role: `MAIN · AF`, `MAIN · biggest`, `background`, or the class and confidence. */
 export function roleLabel(box, role, byAf = false) {
-  if (role === 'main') return byAf ? 'MAIN · AF' : 'MAIN · biggest';
-  if (role === 'background') return 'background';
+  if (role === 'main') return byAf ? tx('MAIN · AF') : tx('MAIN · biggest');
+  if (role === 'background') return tx('background');
   return boxLabel(box);
 }
 

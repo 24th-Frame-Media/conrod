@@ -18,7 +18,7 @@ import { ModelUpdates } from '../components/ModelUpdates';
 import { updatedLine } from '../lib/modelUpdates.mjs';
 import { Icon } from '../components/basics';
 import '../styles/aiSettings.css';
-import { t } from '../lib/i18n';
+import { t, tn } from '../lib/i18n';
 import { engineText } from '../lib/engineText.mjs';
 
 type Props = {
@@ -690,7 +690,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
     }
     return (
       <div className={`mo${st.on && st.downloaded ? '' : ' off'}`} key={m.id}>
-        <div className="mo-line">{ctl}<div className="mo-name"><span className="mono">{m.name}</span><span className="mo-meta">{meta}</span></div></div>
+        <div className="mo-line">{ctl}<div className="mo-name"><span className="mono">{t(m.name)}</span><span className="mo-meta">{meta}</span></div></div>
         {running && prog?.known && (
           <div className="mo-progress" role="progressbar" aria-valuenow={prog.pct ?? 0} aria-valuemin={0} aria-valuemax={100} aria-label={t('Downloading {model}', { model: m.id })}>
             <span style={{ width: `${prog.pct}%` }} />
@@ -885,7 +885,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
           return (
             <button type="button" key={type} disabled={added}
               onClick={(e) => { e.stopPropagation(); if (!added) doAdd(type); }}>
-              <span className="am-name">{SERVICE_TYPES[type].name}</span>
+              <span className="am-name">{t(SERVICE_TYPES[type].name)}</span>
               <span className="am-desc">{t(ADD_DESC[type])}</span>
               {added && <span className="am-added"><Icon name="check" size={12} /> {t("Added")}</span>}
             </button>
@@ -1155,7 +1155,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
           <div className="ai-choice-services">
             {online.services.map((s) => (
               <div className="ai-choice-service" key={s.key}>
-                <span className="ai-choice-service-name">{s.name}</span>
+                <span className="ai-choice-service-name">{t(s.name)}</span>
                 <span className="ai-choice-service-cost">{s.cost}</span>
                 {s.needsKey && <span className="ai-choice-needs">{t("Needs a key")}</span>}
               </div>
@@ -1213,7 +1213,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
             <span className="share-hint">{t(SHARING_HINT)}</span>
             <span className="spacer" />
             <span className="pool">
-              {pool.n ? <>{t('{n} model in the pool · {services}', { n: t(pool.n === 1 ? '{n} model' : '{n} models', { n: pool.n }), services: t(pool.svc === 1 ? '{n} service' : '{n} services', { n: pool.svc }) })}</> : t("Nothing in the pool yet")}
+              {pool.n ? <>{t('{n} model in the pool · {services}', { n: tn('{n} model', '{n} models', pool.n, { n: pool.n }), services: tn('{n} service', '{n} services', pool.svc, { n: pool.svc }) })}</> : t("Nothing in the pool yet")}
             </span>
           </div>
 

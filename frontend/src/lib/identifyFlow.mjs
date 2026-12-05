@@ -1,7 +1,7 @@
 // Pure logic for the identify live screen: the flow row, the image to show, the confidence meter and the words around them.
 import { msWords, percent } from './decider.mjs';
 import { SUBJECT_WORDS } from './subjects.mjs';
-import { t } from './i18n.mjs';
+import { t, tx } from './i18n.mjs';
 import { visionModelWords, visionNodeSub, visionOffReason } from './vision.mjs';
 
 /** The stages the `identify-progress` event reports, in the order they happen. */
@@ -12,12 +12,12 @@ export const IDENTIFY_STAGES = ['read', 'crop', 'vision', 'merge', 'done'];
  * read, VISION is the model's own answer, so both glow while the model is working.
  */
 export const FLOW_NODES = [
-  { number: '01', label: 'Load', sub: 'RAW', stage: 'read' },
-  { number: '02', label: 'Crop', sub: 'subject', stage: 'crop' },
-  { number: '03', label: 'Read', sub: 'plate + OCR', stage: 'vision' },
-  { number: '04', label: 'Vision', sub: 'model', stage: 'vision' },
-  { number: '05', label: 'Entry list', sub: 'candidates', stage: 'merge' },
-  { number: '06', label: 'Result', sub: 'number + fields', stage: 'done' },
+  { number: '01', label: tx('Load'), sub: tx('RAW'), stage: 'read' },
+  { number: '02', label: tx('Crop'), sub: tx('subject'), stage: 'crop' },
+  { number: '03', label: tx('Read'), sub: tx('plate + OCR'), stage: 'vision' },
+  { number: '04', label: tx('Vision'), sub: tx('model'), stage: 'vision' },
+  { number: '05', label: tx('Entry list'), sub: tx('candidates'), stage: 'merge' },
+  { number: '06', label: tx('Result'), sub: tx('number + fields'), stage: 'done' },
 ];
 
 /** The first node index of a stage; before the first car, and for an unknown stage, that is the start. */
@@ -61,7 +61,7 @@ export function flowNodes(live, model, stage, subject = SUBJECT_WORDS.subjects) 
 const DECIDER_OFF = new Set(['off', 'not_installed', 'installing', 'no_gpu', 'no_vram']);
 
 /** The words for each run-level phase. */
-const PHASE_WORDS = { ocr: 'Reading plates and numbers', moments: 'Judging moments', peaks: 'Comparing bursts' };
+const PHASE_WORDS = { ocr: tx('Reading plates and numbers'), moments: tx('Judging moments'), peaks: tx('Comparing bursts') };
 
 /**
  * A run-level phase as the header and the DECIDER node say it: "Comparing bursts 12/214".
@@ -200,9 +200,9 @@ export function workerGridMode(count, { soloDecider = false, density = 'auto' } 
 
 /** Human labels for the vision model's action tags. */
 const ACTION_LABELS = {
-  airborne: 'Airborne', dust: 'Dust', tyre_smoke: 'Tyre smoke', spray: 'Spray',
-  flames: 'Flames', sparks: 'Sparks', contact: 'Contact', wheel_lift: 'Wheel lift',
-  knee_down: 'Knee down', elbow_down: 'Elbow down', foot_down: 'Foot down',
+  airborne: tx('Airborne'), dust: tx('Dust'), tyre_smoke: tx('Tyre smoke'), spray: tx('Spray'),
+  flames: tx('Flames'), sparks: tx('Sparks'), contact: tx('Contact'), wheel_lift: tx('Wheel lift'),
+  knee_down: tx('Knee down'), elbow_down: tx('Elbow down'), foot_down: tx('Foot down'),
 };
 export function actionLabel(id) {
   return ACTION_LABELS[id] ?? String(id ?? '');
@@ -266,7 +266,7 @@ export function prettyReply(reply) {
   try { return JSON.stringify(reply, null, 2) ?? ''; } catch { return ''; }
 }
 
-const SOURCE_WORDS = { vlm: 'VLM', ocr: 'OCR', entry: 'entry', entrylist: 'entry', manual: 'manual', plate: 'plate', text: 'text' };
+const SOURCE_WORDS = { vlm: tx('VLM'), ocr: tx('OCR'), entry: tx('entry'), entrylist: tx('entry'), manual: tx('manual'), plate: tx('plate'), text: tx(tx('text')) };
 
 /** The number's provenance as a chip: "vlm" -> "VLM", "ocr+entry" -> "OCR+entry". */
 export function sourceLabel(source) {

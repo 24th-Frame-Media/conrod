@@ -61,7 +61,7 @@ export function BurstFilmstrip({ frames, keeperIds, selectedId, culled, rankOf, 
                 <span className="comp-labels">
                   {cleanest && <span className="tag cleanest" title={t("Calmest background of the frames measured in this stack")}>{t("Cleanest background")}</span>}
                   {cleaner && <span className="tag" title={t("At least a tenth calmer than this stack's median background")}>{t("Cleaner background")}</span>}
-                  {labels.map((label) => <span key={label.id} className={label.tone === 'ok' ? 'tag' : `tag ${label.tone}`}>{label.text}</span>)}
+                  {labels.map((label) => <span key={label.id} className={label.tone === 'ok' ? 'tag' : `tag ${label.tone}`}>{t(label.text)}</span>)}
                 </span>
               )}
             </button>

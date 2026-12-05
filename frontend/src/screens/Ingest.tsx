@@ -29,7 +29,7 @@ import type { IdentifyLive, Job, RunSnapshot, ScanRecentFrame, Settings, Status 
 import { scanFailureFor, type ScanFailure } from '../lib/scanError.mjs';
 import type { Runner } from '../state/hooks';
 import type { ScanLive } from '../state/useScanProgress';
-import { t, tn } from '../lib/i18n';
+import { t, tn, tx } from '../lib/i18n';
 import { engineText } from '../lib/engineText.mjs';
 
 export type IngestProps = {
@@ -508,7 +508,7 @@ export function IngestScreen({
                   <button type="button" className={`id-card ing-card frame ${f.verdict}${picked?.kind === 'frame' && picked.id === f.image_id ? ' sel' : ''}`} key={item.key}
                     title={[f.file, verdictText(f.verdict, f.panning)].filter(Boolean).join(' · ') || t('Frame')} onClick={() => pickFrame(f.image_id)}>
                     {f.thumb_url ? <img src={asset(f.thumb_url)} alt="" loading="lazy" draggable={false} /> : <span className="id-card-noimg" aria-hidden="true" />}
-                    <span className="id-card-num">{t(verdictText(f.verdict, f.panning) || 'Frame')}</span>
+                    <span className="id-card-num">{t(verdictText(f.verdict, f.panning) || tx('Frame'))}</span>
                     <span className="id-card-make">{f.label || t('Not read')}</span>
                     <span className="id-card-conf">{starsText(f.stars) || ' '}</span>
                   </button>

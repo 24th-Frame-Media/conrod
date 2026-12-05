@@ -2,6 +2,7 @@
 // (`preset_policy`); this is the pure logic around its answer: applying an album's switches,
 // the plain-language notes, and which Review sidebar tabs the shoot can fill. Pure, so node --test can import it.
 import policies from './presetPolicies.mjs';
+import { t } from './i18n.mjs';
 
 /** Detector and reader keys, as the engine stores them in the album's `overrides`. */
 export const DETECT_KEYS = ['vehicles', 'people', 'faces', 'animals'];
@@ -64,12 +65,12 @@ const BLUR_WORDS = { critical: 'critical', strict: 'strict', moderate: 'moderate
 /** The settings that are not switches, as short plain sentences. */
 export function noteList(summary) {
   const notes = [];
-  notes.push(summary.panForgiven ? 'Panning blur is forgiven' : 'Soft backgrounds are not forgiven');
-  notes.push(`Blur check: ${BLUR_WORDS[summary.blur] ?? 'moderate'}`);
-  if (summary.levelCheck) notes.push('Horizon and verticals checked');
-  if (summary.darkOk) notes.push('Dark frames are fine');
-  if (summary.highKeyOk) notes.push('Bright, high-key frames are fine');
-  if (summary.deliverMost) notes.push('Keeps nearly everything');
+  notes.push(summary.panForgiven ? t('Panning blur is forgiven') : t('Soft backgrounds are not forgiven'));
+  notes.push(t('Blur check: {level}', { level: BLUR_WORDS[summary.blur] ?? 'moderate' }));
+  if (summary.levelCheck) notes.push(t('Horizon and verticals checked'));
+  if (summary.darkOk) notes.push(t('Dark frames are fine'));
+  if (summary.highKeyOk) notes.push(t('Bright, high-key frames are fine'));
+  if (summary.deliverMost) notes.push(t('Keeps nearly everything'));
   return notes;
 }
 
@@ -77,7 +78,7 @@ export function noteList(summary) {
 export function needsLabel(summary, row) {
   if (!row.requires) return '';
   const need = rowsOf(summary).find((r) => r.key === row.requires);
-  return need ? `needs ${need.label}` : '';
+  return need ? t('needs {label}', { label: need.label }) : '';
 }
 
 /** Sidebar tabs the shoot can fill, from what it reads: numbers, plates, makes, teams (sponsors), people, subjects, moments. */

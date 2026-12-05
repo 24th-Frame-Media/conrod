@@ -12,6 +12,8 @@
 //   tn('1 photo', '{n} photos', n, vars) -> key "1 photo|{n} photos", value
 //                                           {"one": "...", "other": "..."} and
 //                                           any further CLDR categories.
+//   tx('Newest first')                   -> no-op marker for a data-table source
+//                                           that a screen translates later with t()
 // A plural key with a context is "<context>|<one>|<other>".
 //
 // Missing key, missing plural category, bad catalog or no catalog: the English
@@ -185,6 +187,15 @@ export function keyFor(text, context) {
 /** Catalog key for a tn() call. */
 export function pluralKeyFor(one, other, context) {
   return context ? `${context}|${one}|${other}` : `${one}|${other}`;
+}
+
+/**
+ * Mark English `text` for translation. This is a no-op at runtime: it returns
+ * its argument unchanged. Use it in data tables whose values reach the screen
+ * through `t(variable)` later, so the extractor sees the English source text.
+ */
+export function tx(text) {
+  return text;
 }
 
 /**

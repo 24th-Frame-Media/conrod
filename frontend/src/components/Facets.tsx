@@ -5,14 +5,14 @@ import { facetText } from '../lib/sideFilters.mjs';
 import type { FacetItem } from '../lib/review';
 import type { Facet } from '../lib/types';
 import { SideSection } from './SideSection';
-import { t } from '../lib/i18n';
+import { t, tx } from '../lib/i18n';
 
 type Props = { preset: string; overrides?: Record<string, boolean>; facets: Record<FacetKind, FacetItem[]>; facet: Facet | null; onPick: (facet: Facet | null) => void };
 
-const TITLES: Record<FacetKind, string> = { number: 'Numbers', plate: 'Plates', make: 'Makes', team: 'Teams', person: 'People', subject: 'Subjects', moment: 'Moments' };
+const TITLES: Record<FacetKind, string> = { number: tx('Numbers'), plate: tx('Plates'), make: tx('Makes'), team: tx('Teams'), person: tx('People'), subject: tx('Subjects'), moment: tx('Moments') };
 const EMPTY: Record<FacetKind, string> = {
-  number: 'No race numbers read yet', plate: 'No plates read yet', make: 'No makes read yet', team: 'No teams read yet',
-  person: 'No people found yet. Turn on people for this album', subject: 'No subjects found yet', moment: 'No moments spotted yet',
+  number: tx('No race numbers read yet'), plate: tx('No plates read yet'), make: tx('No makes read yet'), team: tx('No teams read yet'),
+  person: tx('No people found yet. Turn on people for this album'), subject: tx('No subjects found yet'), moment: tx('No moments spotted yet'),
 };
 
 /** What this kind of shoot can be browsed by, one sidebar section per kind that has entries in the album. Pick one to narrow the grid to it. */

@@ -7,38 +7,38 @@
 // Snapshot prices are $ per million input/output tokens; one photo is estimated
 // at ~900 tokens in + ~250 out. An unknown live model's price is reported as
 // "varies" rather than invented.
-import { t } from './i18n.mjs';
+import { t, tn, tx } from './i18n.mjs';
 
 const arr = (value) => (Array.isArray(value) ? value : []);
 
 /** The seven helpers, in reading order. `capability` marks the two whose
  *  models are served by configured AI services; the rest always run on this PC. */
 export const HELPERS = [
-  { id: 'cars-people', title: 'Finds cars & people', desc: 'Spots the cars, bikes, trucks and people to check in each photo.', keys: ['include_cars', 'include_bikes', 'include_trucks'] },
-  { id: 'sharpness', title: 'Checks sharpness', desc: 'Flags soft photos and helps choose the sharpest frame in a burst.', keys: ['use_quality_score'] },
-  { id: 'faces', title: 'Finds faces', desc: "Checks faces and closed eyes, so a blink can lower a portrait's rating.", keys: ['include_people'] },
-  { id: 'plates', title: 'Reads plates', desc: 'Finds number plates and reads their letters and numbers.', keys: ['read_plates'] },
-  { id: 'race-numbers', title: 'Reads race numbers', desc: 'Reads competition numbers, and can also read signs and sponsor boards.', keys: ['read_numbers', 'read_text'] },
-  { id: 'reads-cars', title: 'Reads subjects', desc: "Tells you what the subject is: its make or name, colour and team, and confirms its number.", capability: 'vision' },
-  { id: 'moments', title: 'Spots moments', desc: 'Finds things like tyre smoke, a kiss or the peak of a jump, to help choose between sharp frames.', capability: 'decision' },
+  { id: 'cars-people', title: tx('Finds cars & people'), desc: tx('Spots the cars, bikes, trucks and people to check in each photo.'), keys: ['include_cars', 'include_bikes', 'include_trucks'] },
+  { id: 'sharpness', title: tx('Checks sharpness'), desc: tx('Flags soft photos and helps choose the sharpest frame in a burst.'), keys: ['use_quality_score'] },
+  { id: 'faces', title: tx('Finds faces'), desc: tx("Checks faces and closed eyes, so a blink can lower a portrait's rating."), keys: ['include_people'] },
+  { id: 'plates', title: tx('Reads plates'), desc: tx('Finds number plates and reads their letters and numbers.'), keys: ['read_plates'] },
+  { id: 'race-numbers', title: tx('Reads race numbers'), desc: tx('Reads competition numbers, and can also read signs and sponsor boards.'), keys: ['read_numbers', 'read_text'] },
+  { id: 'reads-cars', title: tx('Reads subjects'), desc: tx("Tells you what the subject is: its make or name, colour and team, and confirms its number."), capability: 'vision' },
+  { id: 'moments', title: tx('Spots moments'), desc: tx('Finds things like tyre smoke, a kiss or the peak of a jump, to help choose between sharp frames.'), capability: 'decision' },
 ];
 
 /** The real settings keys each Photo helper switch reads and writes. */
 export const SIMPLE_CONTROLS = {
   'cars-people': [
-    { key: 'include_cars', label: 'Cars' },
-    { key: 'include_bikes', label: 'Bikes' },
-    { key: 'include_trucks', label: 'Trucks' },
+    { key: 'include_cars', label: tx('Cars') },
+    { key: 'include_bikes', label: tx('Bikes') },
+    { key: 'include_trucks', label: tx('Trucks') },
   ],
-  sharpness: [{ key: 'use_quality_score', label: 'Use an extra quality check to break ties' }],
-  faces: [{ key: 'include_people', label: 'Check faces and closed eyes' }],
-  plates: [{ key: 'read_plates', label: 'Read number plates' }],
+  sharpness: [{ key: 'use_quality_score', label: tx('Use an extra quality check to break ties') }],
+  faces: [{ key: 'include_people', label: tx('Check faces and closed eyes') }],
+  plates: [{ key: 'read_plates', label: tx('Read number plates') }],
   'race-numbers': [
-    { key: 'read_numbers', label: 'Read race numbers' },
-    { key: 'read_text', label: 'Also read signs and sponsor boards' },
+    { key: 'read_numbers', label: tx('Read race numbers') },
+    { key: 'read_text', label: tx('Also read signs and sponsor boards') },
   ],
-  'reads-cars': [{ key: 'use_vlm', label: 'Read subjects' }],
-  moments: [{ key: 'identify_decision', label: 'Judge moments' }],
+  'reads-cars': [{ key: 'use_vlm', label: tx('Read subjects') }],
+  moments: [{ key: 'identify_decision', label: tx('Judge moments') }],
 };
 
 export const IN_TOK = 900, OUT_TOK = 250;
@@ -49,9 +49,9 @@ export const IN_TOK = 900, OUT_TOK = 250;
  *  $/million input/output tokens (-1 = varies, 0 = free tier). */
 export const SERVICE_TYPES = {
   opencode: {
-    name: 'OpenCode', tag: 'Pay per photo', dot: 'amber', kind: 'key', decisions: true, thinking: true,
+    name: tx('OpenCode'), tag: tx('Pay per photo'), dot: 'amber', kind: 'key', decisions: true, thinking: true,
     keyPlaceholder: 'Paste your OpenCode key',
-    note: 'Buy credits in the OpenCode Console. Conrod never logs your key.',
+    note: tx('Buy credits in the OpenCode Console. Conrod never logs your key.'),
     models: [
       { id: 'glm-5.3-flash', role: 'vision', img: true, pM: 0.15, cM: 0.5, on: true },
       { id: 'jev-1.13', role: 'decisions', img: true, pM: 0.042, cM: 0, on: true },
@@ -61,9 +61,9 @@ export const SERVICE_TYPES = {
     ],
   },
   openrouter: {
-    name: 'OpenRouter', tag: 'Pay per photo', dot: 'amber', kind: 'key', decisions: true, thinking: true,
+    name: tx('OpenRouter'), tag: tx('Pay per photo'), dot: 'amber', kind: 'key', decisions: true, thinking: true,
     keyPlaceholder: 'Paste your OpenRouter key',
-    note: 'One key, many model makers. The decision routers can see photos too.',
+    note: tx('One key, many model makers. The decision routers can see photos too.'),
     models: [
       { id: 'qwen/qwen2.5-vl-72b-instruct', role: 'vision', img: true, pM: 0.8, cM: 1, on: true },
       { id: 'qwen/qwen3-vl-30b-a3b-instruct', role: 'vision', img: true, pM: 0.15, cM: 0.6, on: false },
@@ -74,8 +74,8 @@ export const SERVICE_TYPES = {
     ],
   },
   ollama: {
-    name: 'Local Ollama', tag: 'Your network', dot: 'amber', kind: 'host', decisions: false, thinking: true,
-    note: 'A host on your network. Its vision models join photo reading and moments.',
+    name: tx('Local Ollama'), tag: tx('Your network'), dot: 'amber', kind: 'host', decisions: false, thinking: true,
+    note: tx('A host on your network. Its vision models join photo reading and moments.'),
     models: [
       { id: 'qwen3-vl:8b', role: 'vision', local: true, img: true, on: true },
       { id: 'qwen3-vl:4b', role: 'vision', local: true, img: true, on: true },
@@ -83,27 +83,27 @@ export const SERVICE_TYPES = {
     ],
   },
   gemini: {
-    name: 'Gemini', tag: 'Pay per photo', dot: 'amber', kind: 'key', decisions: true, thinking: true,
+    name: tx('Gemini'), tag: tx('Pay per photo'), dot: 'amber', kind: 'key', decisions: true, thinking: true,
     keyPlaceholder: 'Paste your Google AI key',
-    note: "Google's models, billed to your Google AI key. They read photos and decide.",
+    note: tx("Google's models, billed to your Google AI key. They read photos and decide."),
     models: [
       { id: 'gemini-4-hydrogen', role: 'both', img: true, pM: 1.5, cM: 7.5, on: true },
       { id: 'gemini-3.8-flash', role: 'both', img: true, pM: 0.825, cM: 4.125, on: false },
     ],
   },
   anthropic: {
-    name: 'Anthropic', tag: 'Pay per photo', dot: 'amber', kind: 'key', decisions: true, thinking: true,
+    name: tx('Anthropic'), tag: tx('Pay per photo'), dot: 'amber', kind: 'key', decisions: true, thinking: true,
     keyPlaceholder: 'Paste your Anthropic key',
-    note: 'Claude models, billed to your Anthropic key. They read photos and decide.',
+    note: tx('Claude models, billed to your Anthropic key. They read photos and decide.'),
     models: [
       { id: 'claude-haiku-5.5', role: 'both', img: true, pM: 0.1, cM: 0.5, on: true },
       { id: 'claude-sonnet-5.5', role: 'both', img: true, pM: 2, cM: 10, on: false },
     ],
   },
   openai: {
-    name: 'OpenAI', tag: 'Pay per photo', dot: 'amber', kind: 'key', decisions: true, thinking: true,
+    name: tx('OpenAI'), tag: tx('Pay per photo'), dot: 'amber', kind: 'key', decisions: true, thinking: true,
     keyPlaceholder: 'Paste your OpenAI key',
-    note: 'GPT models, billed to your OpenAI key. They read photos and decide.',
+    note: tx('GPT models, billed to your OpenAI key. They read photos and decide.'),
     models: [
       { id: 'gpt-6-luna', role: 'both', img: true, pM: 0.1, cM: 0.5, on: true },
       { id: 'gpt-6.1-terra', role: 'both', img: true, pM: 1, cM: 5, on: false },
@@ -123,16 +123,16 @@ export const THINK_HINT = 'Models reason step by step before answering. Off keep
  *  `assets` names the manifest files a Download installs (exactly those, never
  *  the whole set); the decision model has its own engine installer instead. */
 export const BUILTIN = {
-  name: 'On this PC', tag: 'Own PC',
-  note: 'Runs on this PC. Nothing is uploaded.',
+  name: tx('On this PC'), tag: tx('Own PC'),
+  note: tx('Runs on this PC. Nothing is uploaded.'),
   models: [
     {
-      id: 'conrod-spotter-2b', name: 'Conrod Spotter', role: 'vision', group: 'Reads photos', on: true,
+      id: 'conrod-spotter-2b', name: tx('Conrod Spotter'), role: 'vision', group: 'Reads photos', on: true,
       // The pair and its size come from the engine row (`builtin-vision`), so the
       // Download fetches whatever the server would actually load.
       dl: null, assets: null,
     },
-    { id: 'conrod-decider-local', name: 'Conrod Decider', role: 'decisions', group: 'Makes decisions', dl: null, on: false, assets: null },
+    { id: 'conrod-decider-local', name: tx('Conrod Decider'), role: 'decisions', group: 'Makes decisions', dl: null, on: false, assets: null },
   ],
 };
 
@@ -156,9 +156,9 @@ export const BUILTIN_ROW_ID = {
 /** One global "How work is shared" control. Its value is the engine's
  *  round_robin / least_busy / random and is written to BOTH strategy keys. */
 export const SHARING = [
-  { id: 'round_robin', name: 'Round robin' },
-  { id: 'least_busy', name: 'Least busy' },
-  { id: 'random', name: 'Random' },
+  { id: 'round_robin', name: tx('Round robin') },
+  { id: 'least_busy', name: tx('Least busy') },
+  { id: 'random', name: tx('Random') },
 ];
 export const SHARING_HINT = 'Across every enabled service and picked model. Switched-off cards sit out.';
 export function sharingValue(settings) {
@@ -679,7 +679,7 @@ export function summaryText(ctx = {}) {
   const p = poolCount(ctx);
   const routing = (SHARING.find((s) => s.id === ctx.routing) || SHARING[0]).name.toLowerCase();
   if (!p.n) return { text: t('No models in the pool. Enable a service and pick its models.'), dot: 'amber' };
-  return { text: t('{models} ready across {services}, shared {routing}', { models: t(p.n === 1 ? '{n} model' : '{n} models', { n: p.n }), services: t(p.svc === 1 ? '{n} service' : '{n} services', { n: p.svc }), routing }), dot: 'ok' };
+  return { text: t('{models} ready across {services}, shared {routing}', { models: tn('{n} model', '{n} models', p.n, { n: p.n }), services: tn('{n} service', '{n} services', p.svc, { n: p.svc }), routing }), dot: 'ok' };
 }
 
 /* ── interpreting the REAL engine check commands ──────────────────────────
@@ -796,12 +796,12 @@ export function builtinRowStates(models = [], useDecider = false, useBuiltinVisi
    Advanced disclosure; the answers below are the only default-view copy. */
 
 export const PC_CHOICE = {
-  title: 'On this PC',
-  cost: 'Free. Nothing leaves your computer.',
+  title: tx('On this PC'),
+  cost: tx('Free. Nothing leaves your computer.'),
 };
 export const ONLINE_CHOICE = {
-  title: 'Online helper',
-  cost: 'Paid per photo. Your photos are sent to the helper.',
+  title: tx('Online helper'),
+  cost: tx('Paid per photo. Your photos are sent to the helper.'),
 };
 
 /** Which choice is doing the work: both may run at once (work is shared). */
@@ -891,8 +891,8 @@ export function downloadProgress(done, total) {
 
 export const PACK_AUTO = 'auto';
 export const PACK_SECTION = {
-  title: 'Reader packs',
-  sub: "Each reader is trained for one kind of subject. Conrod picks one from the album's shoot type.",
+  title: tx('Reader packs'),
+  sub: tx("Each reader is trained for one kind of subject. Conrod picks one from the album's shoot type."),
 };
 
 /** The reader rows, in catalogue order, with the stock fallback removed. */

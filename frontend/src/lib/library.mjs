@@ -2,22 +2,22 @@
 // Self-contained on purpose: no imports, so `node --test` can load it without a
 // bundler and the grouping / filtering / label logic stays easy to pin down in
 // tests. The small formatters mirror frontend/src/lib/format.ts.
-import { fmtDate, fmtNumber, t } from './i18n.mjs';
+import { fmtDate, fmtNumber, t, tx } from './i18n.mjs';
 
 export const STATUS_OPTIONS = [
-  { value: 'all', label: 'All statuses' },
-  { value: 'ready', label: 'Ready to review' },
-  { value: 'scanning', label: 'Scanning' },
-  { value: 'queued', label: 'Queued' },
-  { value: 'stopped', label: 'Stopped' },
-  { value: 'retry', label: 'Some photos failed' },
+  { value: 'all', label: tx('All statuses') },
+  { value: 'ready', label: tx('Ready to review') },
+  { value: 'scanning', label: tx('Scanning') },
+  { value: 'queued', label: tx('Queued') },
+  { value: 'stopped', label: tx('Stopped') },
+  { value: 'retry', label: tx('Some photos failed') },
 ];
 
 export const SORT_OPTIONS = [
-  { value: 'newest', label: 'Newest first' },
-  { value: 'oldest', label: 'Oldest first' },
-  { value: 'name', label: 'Name A–Z' },
-  { value: 'photos', label: 'Most photos' },
+  { value: 'newest', label: tx('Newest first') },
+  { value: 'oldest', label: tx('Oldest first') },
+  { value: 'name', label: tx('Name A–Z') },
+  { value: 'photos', label: tx('Most photos') },
 ];
 
 // ── tiny formatters (mirrors of format.ts) ──

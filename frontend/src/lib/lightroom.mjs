@@ -5,7 +5,7 @@
  * Folder layout and package shapes: docs/plans/lightroom-bridge.md.
  */
 
-import { t } from './i18n.mjs';
+import { t, tn } from './i18n.mjs';
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
 const num = (v) => (isNum(v) ? v : null);
 const text = (v) => (typeof v === 'string' && v.trim() !== '' ? v.trim() : null);
@@ -79,7 +79,7 @@ export function packageLine(pkg) {
 export function pendingLine(list) {
   const n = Array.isArray(list) ? list.length : 0;
   if (n === 0) return t('No packages waiting');
-  return t('{n} {packages} waiting', { n, packages: t(n === 1 ? 'package' : 'packages') });
+  return t('{n} {packages} waiting', { n, packages: tn('package', 'packages', n) });
 }
 
 const SECRET = /\bsk-[A-Za-z0-9_-]{8,}\b/g;

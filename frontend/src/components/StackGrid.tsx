@@ -10,7 +10,7 @@ import { FrameChips } from './FrameChips';
 import { Icon } from './basics';
 import { LoadableImage } from './Media';
 import { KeeperMark, StarPill } from './Stars';
-import { t } from '../lib/i18n';
+import { t, tx } from '../lib/i18n';
 
 export type StackView = Stack<Frame> & { title: string; subtitle: string; photoWord?: string; ranks?: Map<number, number> };
 
@@ -56,9 +56,9 @@ const StackCard = memo(function StackCard({ stack, selected, open, suggestion, s
   const decided = stack.frames.every((f) => f.picked || f.rejected || culled(f));
   const tone = single ? null : allCulled ? 'culled' : decided && stack.keepers.length ? 'kept' : 'mixed';
   const toneTitle = tone === 'kept'
-    ? 'Every frame in this stack is kept or culled, and it has a keeper'
-    : tone === 'culled' ? 'Every frame in this stack is culled'
-    : 'Some frames in this stack are still undecided';
+    ? tx('Every frame in this stack is kept or culled, and it has a keeper')
+    : tone === 'culled' ? tx('Every frame in this stack is culled')
+    : tx('Some frames in this stack are still undecided');
   const state = single ? (lead.rejected ? ' rejected' : fact?.cull ? ' culled' : '') : '';
   const cls = `burst-stack${single ? ' singleton' : ''}${open ? ' open' : ''}${selected ? ' selected' : ''}${suggested ? ' suggested' : ''}${state}${flash ? ' flash' : ''}${tone ? ` tone-${tone}` : ''}`;
   return (

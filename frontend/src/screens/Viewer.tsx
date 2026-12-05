@@ -8,7 +8,7 @@ import { ZoomImage, type ZoomImageHandle } from '../components/ZoomImage';
 import type { DetectionState } from '../components/Inspector';
 import { Icon } from '../components/basics';
 import { useIdle } from '../state/useIdle';
-import { t } from '../lib/i18n';
+import { t, tx } from '../lib/i18n';
 
 type Props = {
   rv: ReviewModel;
@@ -88,7 +88,7 @@ export function Viewer({ rv, run, showBoxes, onToggleBoxes, onStep, position, de
           categoryFilter={detection.categoryFilter}
         />
         {(rejected || kept) && (
-          <span className={`loupe-state ${rejected ? 'rejected' : 'keeper'}`} title={rejected ? t(fact?.cullDetail ?? 'Rejected') : t('Keeper')}>
+          <span className={`loupe-state ${rejected ? 'rejected' : 'keeper'}`} title={rejected ? t(fact?.cullDetail ?? tx('Rejected')) : t('Keeper')}>
             <Icon name={rejected ? 'x' : 'check'} size={13} />{rejected ? t("Rejected") : t("Keeper")}
           </span>
         )}

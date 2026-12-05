@@ -13,7 +13,7 @@ import { orderStages, stageStatus } from './scan.mjs';
 import { selectLanes } from './ingest.mjs';
 import { buildSurface, stageFailureReason, toneFor } from './surface.mjs';
 import { parkedStageIds, scanPausedFrom } from './stageState.mjs';
-import { t } from './i18n.mjs';
+import { t, tx } from './i18n.mjs';
 
 // Re-export ordering and shared surface primitives so consumers need one import.
 export { orderWins, makeClock, applySnapshot, stageFailureReason, toneFor };
@@ -74,17 +74,17 @@ export function activeWorkers(workers, options = {}) {
 // ---- Shared status vocabulary for flowchart, badge, and dropdown ----
 
 export const RUN_WORDS = Object.freeze({
-  running: 'Running', queued: 'Queued', paused: 'Paused', stopped: 'Stopped',
-  failed: 'Failed', error: 'Failed', done: 'Done', done_errors: 'Done',
+  running: tx('Running'), queued: tx('Queued'), paused: tx('Paused'), stopped: tx('Stopped'),
+  failed: tx('Failed'), error: tx('Failed'), done: tx('Done'), done_errors: tx('Done'),
   // A stage the photographer parked while the scan itself keeps running.
-  stage_paused: 'Stage paused',
+  stage_paused: tx('Stage paused'),
   // Stored statuses that mean "not actually running any more".
-  scanning: 'Stopped', indexed: 'Stopped', incomplete: 'Stopped', idle: 'Idle',
+  scanning: tx('Stopped'), indexed: tx('Stopped'), incomplete: tx('Stopped'), idle: tx('Idle'),
 });
 
 /** The one canonical short word for a run state. */
 export function runStateWord(state) {
-  return t(RUN_WORDS[String(state ?? '').toLowerCase()] ?? 'Idle');
+  return t(RUN_WORDS[String(state ?? '').toLowerCase()] ?? tx('Idle'));
 }
 
 /**

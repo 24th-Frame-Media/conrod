@@ -7,12 +7,12 @@
 // moments"), so the task list alone cannot tell them apart; the stage controls
 // can. Pure, so node --test can pin it.
 import { albumSetting } from './album.mjs';
-import { t } from './i18n.mjs';
+import { t, tn, tx } from './i18n.mjs';
 
 /** Plain names for the wire stage ids, for chips and buttons. */
 export const STAGE_NAMES = Object.freeze({
-  read: 'Read', detect: 'Detect', sharpness: 'Sharpness', faces: 'Faces', group: 'Group', pick: 'Pick',
-  'identify:ocr': 'OCR', 'identify:decision': 'Decision', 'identify:vision': 'Vision',
+  read: tx('Read'), detect: tx('Detect'), sharpness: tx('Sharpness'), faces: tx('Faces'), group: tx('Group'), pick: tx('Pick'),
+  'identify:ocr': tx('OCR'), 'identify:decision': tx('Decision'), 'identify:vision': tx('Vision'),
 });
 
 /** The three identify sub-stages. */
@@ -71,7 +71,7 @@ export function parkedSentence(parked) {
   const names = (Array.isArray(parked) ? parked : []).map(stageName);
   if (!names.length) return '';
   const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0];
-  return t(names.length > 1 ? '{stages} are paused' : '{stages} is paused', { stages: list });
+  return t('{stages} {paused}', { stages: list, paused: tn('is paused', 'are paused', names.length) });
 }
 
 /**

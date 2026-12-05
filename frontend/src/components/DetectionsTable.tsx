@@ -10,21 +10,21 @@ import {
   type Frame,
   type KnownVehicle,
 } from '../lib/types';
-import { t, tn } from '../lib/i18n';
+import { t, tn, tx } from '../lib/i18n';
 
 export type CategoryFilter = 'all' | 'vehicles' | 'animals' | 'people' | 'landmarks';
 
 export const LABELS: Record<string, string> = {
-  plate: 'Plate',
-  race_number: 'No.',
-  make: 'Make',
-  model: 'Model',
-  colour: 'Colour',
-  team: 'Team',
-  driver: 'Driver',
-  country: 'Country',
-  plate_state: 'State',
-  body_type: 'Body',
+  plate: tx('Plate'),
+  race_number: tx('No.'),
+  make: tx('Make'),
+  model: tx('Model'),
+  colour: tx('Colour'),
+  team: tx('Team'),
+  driver: tx('Driver'),
+  country: tx('Country'),
+  plate_state: tx('State'),
+  body_type: tx('Body'),
 };
 
 const EVIDENCE_FIELDS = ['plate', 'race_number', 'make', 'model', 'team', 'driver', 'country'] as const;

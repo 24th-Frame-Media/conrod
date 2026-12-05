@@ -4,7 +4,7 @@
 // default for the shoot type, then the type's own policy; see `Lanes::resolve_with`); this builds the profile and
 // previews its effect with the same rules. Pure, so node --test can import it.
 import { applyOverrides, defaultSummary, READ_KEYS } from './presetPolicy.mjs';
-import { t } from './i18n.mjs';
+import { t, tx } from './i18n.mjs';
 
 /**
  * What the wizard offers, grouped exactly as the Import sheet groups it (types.ts `PROFILE_GROUPS`): the same
@@ -17,55 +17,55 @@ import { t } from './i18n.mjs';
  * Import sheet still offers Auto per album.
  */
 export const WIZARD_GROUPS = [
-  { id: 'motorsport', title: 'Motorsport', hint: 'Numbers, pans and moments', choices: [
-    { id: 'motorsport', title: 'Motorsport', hint: 'Numbers, pans and moments' },
-    { id: 'motorsport-track', title: 'Track days', hint: 'Road cars on a circuit' },
-    { id: 'motorsport-rally', title: 'Rallies', hint: 'Stages, service parks, spectators' },
-    { id: 'motorsport-bike-road', title: 'Bike racing', hint: 'Road and circuit racing, numbers on the fairing' },
-    { id: 'motorsport-bike-dirt', title: 'Motocross', hint: 'Dirt tracks, jumps, mud and dust' },
-    { id: 'motorsport-drift', title: 'Drifting', hint: 'Sideways cars, tyre smoke, tandem runs' },
-    { id: 'motorsport-drag', title: 'Drag racing', hint: 'Launches, burnouts and the finish line' },
-    { id: 'motorsport-burnouts', title: 'Burnouts', hint: 'Smoke, crowds, comps' },
-    { id: 'motorsport-bike-stunt', title: 'Bike stunts', hint: 'Wheelies, stoppies and tricks' },
+  { id: 'motorsport', title: tx('Motorsport'), hint: tx('Numbers, pans and moments'), choices: [
+    { id: 'motorsport', title: tx('Motorsport'), hint: tx('Numbers, pans and moments') },
+    { id: 'motorsport-track', title: tx('Track days'), hint: tx('Road cars on a circuit') },
+    { id: 'motorsport-rally', title: tx('Rallies'), hint: tx('Stages, service parks, spectators') },
+    { id: 'motorsport-bike-road', title: tx('Bike racing'), hint: tx('Road and circuit racing, numbers on the fairing') },
+    { id: 'motorsport-bike-dirt', title: tx('Motocross'), hint: tx('Dirt tracks, jumps, mud and dust') },
+    { id: 'motorsport-drift', title: tx('Drifting'), hint: tx('Sideways cars, tyre smoke, tandem runs') },
+    { id: 'motorsport-drag', title: tx('Drag racing'), hint: tx('Launches, burnouts and the finish line') },
+    { id: 'motorsport-burnouts', title: tx('Burnouts'), hint: tx('Smoke, crowds, comps') },
+    { id: 'motorsport-bike-stunt', title: tx('Bike stunts'), hint: tx('Wheelies, stoppies and tricks') },
   ] },
-  { id: 'heavy-vehicle', title: 'Vehicles', hint: 'Trucks, buses and heavy gear', generalTitle: 'Heavy vehicles', choices: [
-    { id: 'heavy-vehicle', title: 'Heavy vehicles', hint: 'Trucks, buses and heavy gear' },
-    { id: 'motorsport-meet', title: 'Meet (Cars)', hint: 'Parked cars or bikes, owners and badges' },
-    { id: 'motorsport-bike-meet', title: 'Meet (Bikes)', hint: 'Parked bikes, owners and badges' },
-    { id: 'auto-dealer', title: 'Dealership stock', hint: 'One car at a time, clean and sharp' },
-    { id: 'rail', title: 'Trains', hint: 'Locomotives, rolling stock and stations' },
-    { id: 'maritime', title: 'Boats', hint: 'Boats, harbours and crews' },
-    { id: 'aviation', title: 'Aviation', hint: 'Air shows and spotting' },
+  { id: 'heavy-vehicle', title: tx('Vehicles'), hint: tx('Trucks, buses and heavy gear'), generalTitle: tx('Heavy vehicles'), choices: [
+    { id: 'heavy-vehicle', title: tx('Heavy vehicles'), hint: tx('Trucks, buses and heavy gear') },
+    { id: 'motorsport-meet', title: tx('Meet (Cars)'), hint: tx('Parked cars or bikes, owners and badges') },
+    { id: 'motorsport-bike-meet', title: tx('Meet (Bikes)'), hint: tx('Parked bikes, owners and badges') },
+    { id: 'auto-dealer', title: tx('Dealership stock'), hint: tx('One car at a time, clean and sharp') },
+    { id: 'rail', title: tx('Trains'), hint: tx('Locomotives, rolling stock and stations') },
+    { id: 'maritime', title: tx('Boats'), hint: tx('Boats, harbours and crews') },
+    { id: 'aviation', title: tx('Aviation'), hint: tx('Air shows and spotting') },
   ] },
-  { id: 'portrait', title: 'Portraits', hint: 'People and pets, faces on', choices: [
-    { id: 'portrait', title: 'Portraits', hint: 'People and pets, faces on' },
-    { id: 'portrait-group', title: 'Group photos', hint: 'Everyone looking at once' },
-    { id: 'portrait-couple', title: 'Couple photos', hint: 'Two people, one moment' },
-    { id: 'portrait-pets', title: 'Pets', hint: 'Eyes, play and expression' },
+  { id: 'portrait', title: tx('Portraits'), hint: tx('People and pets, faces on'), choices: [
+    { id: 'portrait', title: tx('Portraits'), hint: tx('People and pets, faces on') },
+    { id: 'portrait-group', title: tx('Group photos'), hint: tx('Everyone looking at once') },
+    { id: 'portrait-couple', title: tx('Couple photos'), hint: tx('Two people, one moment') },
+    { id: 'portrait-pets', title: tx('Pets'), hint: tx('Eyes, play and expression') },
   ] },
-  { id: 'event', title: 'Events & sport', hint: 'Crowds, action, stage and arenas', choices: [
-    { id: 'event', title: 'Events & sport', hint: 'Crowds, action, stage and arenas' },
-    { id: 'event-shows', title: 'Live shows (performers)', hint: 'Performers, animals and prizes, not car shows' },
-    { id: 'event-parties', title: 'Parties', hint: 'Candids and celebrations' },
-    { id: 'wedding', title: 'Weddings', hint: 'Couple, guests, expressions' },
-    { id: 'concert', title: 'Concerts', hint: 'Stage light, dark frames are fine' },
-    { id: 'sport-field', title: 'Field sports', hint: 'Football, rugby, cricket' },
-    { id: 'sport-court', title: 'Court sports', hint: 'Basketball, netball, volleyball' },
-    { id: 'sport-cycling', title: 'Cycling', hint: 'Riders, bikes and the race' },
-    { id: 'sport-action', title: 'Action sports', hint: 'Riders, boards and tricks' },
-    { id: 'sport-rodeo', title: 'Rodeo', hint: 'Rider and animal' },
-    { id: 'sport-equestrian', title: 'Equestrian', hint: 'Horse and rider' },
+  { id: 'event', title: tx('Events & sport'), hint: tx('Crowds, action, stage and arenas'), choices: [
+    { id: 'event', title: tx('Events & sport'), hint: tx('Crowds, action, stage and arenas') },
+    { id: 'event-shows', title: tx('Live shows (performers)'), hint: tx('Performers, animals and prizes, not car shows') },
+    { id: 'event-parties', title: tx('Parties'), hint: tx('Candids and celebrations') },
+    { id: 'wedding', title: tx('Weddings'), hint: tx('Couple, guests, expressions') },
+    { id: 'concert', title: tx('Concerts'), hint: tx('Stage light, dark frames are fine') },
+    { id: 'sport-field', title: tx('Field sports'), hint: tx('Football, rugby, cricket') },
+    { id: 'sport-court', title: tx('Court sports'), hint: tx('Basketball, netball, volleyball') },
+    { id: 'sport-cycling', title: tx('Cycling'), hint: tx('Riders, bikes and the race') },
+    { id: 'sport-action', title: tx('Action sports'), hint: tx('Riders, boards and tricks') },
+    { id: 'sport-rodeo', title: tx('Rodeo'), hint: tx('Rider and animal') },
+    { id: 'sport-equestrian', title: tx('Equestrian'), hint: tx('Horse and rider') },
   ] },
-  { id: 'mix', title: 'Mixed', hint: 'Street, landscape, wildlife, property', choices: [
-    { id: 'mix', title: 'Mixed', hint: 'Street, landscape, wildlife, property' },
-    { id: 'street', title: 'Street', hint: 'City life and candid moments' },
-    { id: 'landscape', title: 'Landscape', hint: 'Horizon, foreground, sky' },
-    { id: 'nature-macro', title: 'Macro', hint: 'Close-ups of insects and small details' },
-    { id: 'wildlife-birds', title: 'Birds', hint: 'Animals and birds in flight' },
-    { id: 'wildlife-mammals', title: 'Mammals', hint: 'Eyes, movement and behaviour' },
-    { id: 'astro', title: 'Astro', hint: 'Stars, meteors, aurora' },
-    { id: 'property-listing', title: 'Property listing', hint: 'Rooms and exteriors' },
-    { id: 'property-report', title: 'Condition report', hint: 'Every detail, nothing culled for taste' },
+  { id: 'mix', title: tx('Mixed'), hint: tx('Street, landscape, wildlife, property'), choices: [
+    { id: 'mix', title: tx('Mixed'), hint: tx('Street, landscape, wildlife, property') },
+    { id: 'street', title: tx('Street'), hint: tx('City life and candid moments') },
+    { id: 'landscape', title: tx('Landscape'), hint: tx('Horizon, foreground, sky') },
+    { id: 'nature-macro', title: tx('Macro'), hint: tx('Close-ups of insects and small details') },
+    { id: 'wildlife-birds', title: tx('Birds'), hint: tx('Animals and birds in flight') },
+    { id: 'wildlife-mammals', title: tx('Mammals'), hint: tx('Eyes, movement and behaviour') },
+    { id: 'astro', title: tx('Astro'), hint: tx('Stars, meteors, aurora') },
+    { id: 'property-listing', title: tx('Property listing'), hint: tx('Rooms and exteriors') },
+    { id: 'property-report', title: tx('Condition report'), hint: tx('Every detail, nothing culled for taste') },
   ] },
 ];
 
@@ -89,18 +89,18 @@ export const PEOPLE_PRESETS = [
 
 /** The three answers to "who is in your pictures". `around` is Conrod's own default for these types. */
 export const PEOPLE_ANSWERS = [
-  { id: 'none', title: 'Just the cars', hint: 'Skip people altogether. Fastest.' },
-  { id: 'around', title: 'Pit lane, paddock and crowd', hint: 'Finds people, but leaves faces alone. The usual choice.' },
-  { id: 'faces', title: 'Drivers and crew too', hint: 'Find faces and eyes, and suggest names.' },
+  { id: 'none', title: tx('Just the cars'), hint: tx('Skip people altogether. Fastest.') },
+  { id: 'around', title: tx('Pit lane, paddock and crowd'), hint: tx('Finds people, but leaves faces alone. The usual choice.') },
+  { id: 'faces', title: tx('Drivers and crew too'), hint: tx('Find faces and eyes, and suggest names.') },
 ];
 
 /** How readers are named on the wizard screen. The engine's own rows say "Race numbers" or "Jersey numbers" per type. */
 export const READ_LABELS = {
-  numbers: 'Race and jersey numbers',
-  plates: 'Number plates',
-  make_model: 'Make and model',
-  sponsors: 'Sponsors and livery',
-  names: 'Names, from faces',
+  numbers: tx('Race and jersey numbers'),
+  plates: tx('Number plates'),
+  make_model: tx('Make and model'),
+  sponsors: tx('Sponsors and livery'),
+  names: tx('Names, from faces'),
 };
 
 export { READ_KEYS };
@@ -264,7 +264,7 @@ export function summaryLines(profile) {
       title: choiceTitle(preset),
       looks: names(s.detects),
       reads: names(s.reads),
-      moments: s.moments.detect.on ? (s.moments.rank.on ? 'spots moments and lets them lift frames' : 'spots moments, never lifts frames') : '',
+      moments: s.moments.detect.on ? (s.moments.rank.on ? tx('spots moments and lets them lift frames') : tx('spots moments, never lifts frames')) : '',
       blur: p.blur ?? s.blur,
     };
   });

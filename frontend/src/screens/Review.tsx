@@ -48,6 +48,7 @@ import { Compare } from './Compare';
 import { t, tn } from '../lib/i18n';
 import { engineText } from '../lib/engineText.mjs';
 
+import { tx } from '../lib/i18n.mjs';
 /** G/E/C hotkeys switch between the grid, the loupe (Viewer) and the compare view. */
 export type ReviewView = 'grid' | 'loupe' | 'compare';
 /** How App's global hotkey handler reaches into whichever view Review currently owns. */
@@ -554,7 +555,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
   }
   const filtered = filters.search !== '' || filters.facet !== null || filters.view !== 'all' || filters.minStars > 0 || filters.label !== null;
   const emptyState = (
-    <Empty icon="images" title={t(review.frames.length ? 'Nothing matches these filters' : rv.loading ? 'Loading this album…' : scanning ? 'Waiting for the first frames…' : 'No photos yet')}>
+    <Empty icon="images" title={t(review.frames.length ? tx('Nothing matches these filters') : rv.loading ? tx('Loading this album…') : scanning ? tx('Waiting for the first frames…') : tx('No photos yet'))}>
       {filtered && <button className="ghost" onClick={() => patchFilters({ ...defaultFilters })}>{t("Clear filters")}</button>}
     </Empty>
   );
@@ -653,8 +654,8 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
     },
     {
       id: 'rescore',
-      label: 'Re-rate sharpness',
-      hint: 'Re-measure every subject at the album\u2019s blur strictness; keeps boxes, readings and your edits',
+      label: tx('Re-rate sharpness'),
+      hint: tx('Re-measure every subject at the album\u2019s blur strictness; keeps boxes, readings and your edits'),
       disabled: rerunBusy,
       onClick: () => {
         void run(async () => {
@@ -666,8 +667,8 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
     },
     {
       id: 'rescan',
-      label: 'Rescan from pixels…',
-      hint: 'Re-read every photo and re-measure sharpness; keeps your edits',
+      label: tx('Rescan from pixels…'),
+      hint: tx('Re-read every photo and re-measure sharpness; keeps your edits'),
       disabled: rerunBusy,
       onClick: () => setConfirmReset('rescan'),
     },
@@ -724,8 +725,8 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
   const actionItems: MenuItem[] = [
     ...(workflowIncludesCull(workflow) ? [{
       id: 'cull',
-      label: 'Suggest culls',
-      hint: 'Check sharpness and keepers again for the photos not yet decided',
+      label: tx('Suggest culls'),
+      hint: tx('Check sharpness and keepers again for the photos not yet decided'),
       badge: pending > 0 ? pending : undefined,
       disabled: busy || pending === 0,
       onClick: onCull,
@@ -742,65 +743,65 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
       {
         id: 'identify_everything',
         label: identifyLabels.everything,
-        hint: 'Read every subject, culled frames included; bystanders skipped',
+        hint: tx('Read every subject, culled frames included; bystanders skipped'),
         badge: everythingEligible > 0 ? everythingEligible.toLocaleString() : undefined,
         disabled: busy || identifying || everythingEligible === 0,
         onClick: () => onIdentify('everything', true),
       },
       {
         id: 'skip_identify',
-        label: 'Skip identify',
-        hint: 'Accept what is on disk as it stands and go to Review; nothing is read',
+        label: tx('Skip identify'),
+        hint: tx('Accept what is on disk as it stands and go to Review; nothing is read'),
         badge: scopeEligible > 0 ? scopeEligible.toLocaleString() : undefined,
         disabled: busy || identifying || !hasRead || scopeEligible === 0,
         onClick: onSkipAlbumIdentify,
       },
       {
         id: 'identified',
-        label: 'Identifications…',
-        hint: 'See what was read on each photo, and accept it one by one',
+        label: tx('Identifications…'),
+        hint: tx('See what was read on each photo, and accept it one by one'),
         disabled: !review.detections.some((d) => d.number || d.plate || (d.attributes && d.attributes !== '{}')),
         onClick: () => setIdsOpen(true),
       },
       {
         id: 'accept_all',
-        label: 'Accept all identifications',
-        hint: 'Accept everything found in this album that you have not checked',
+        label: tx('Accept all identifications'),
+        hint: tx('Accept everything found in this album that you have not checked'),
         disabled: !review.detections.some((d) => !d.reviewed),
         onClick: onAcceptAll,
       },
     ] : []),
     {
       id: 'write',
-      label: 'Export…',
-      hint: 'Review what leaves Conrod, then write XMP sidecars',
+      label: tx('Export…'),
+      hint: tx('Review what leaves Conrod, then write XMP sidecars'),
       onClick: () => setExportOpen(true),
     },
     {
       id: 'dry_run',
-      label: 'Preview what would be written',
-      hint: 'List what would be written without touching files on disk',
+      label: tx('Preview what would be written'),
+      hint: tx('List what would be written without touching files on disk'),
       onClick: () => onWrite(true),
     },
   ];
 
   const groupChoices = [
-    { id: 'bursts', label: 'Burst stacks' },
-    ...(vehicleBrowse ? [{ id: 'vehicles', label: 'By vehicle' }] : []),
-    { id: 'dupes', label: 'Duplicates' },
-    { id: 'flat', label: 'Individual photos' },
+    { id: 'bursts', label: tx('Burst stacks') },
+    ...(vehicleBrowse ? [{ id: 'vehicles', label: tx('By vehicle') }] : []),
+    { id: 'dupes', label: tx('Duplicates') },
+    { id: 'flat', label: tx('Individual photos') },
   ];
   const orderNow = !review.tasteHead && filters.sort === 'taste' ? 'frame' : filters.sort;
   const orderChoices = [
-    { id: 'frame', label: 'Filename order' }, { id: 'best', label: 'Highest rated first' },
-    { id: 'worst', label: 'Lowest rated first' }, { id: 'pick', label: 'Keepers first' },
-    ...(review.tasteHead ? [{ id: 'taste', label: 'Your taste' }] : []),
+    { id: 'frame', label: tx('Filename order') }, { id: 'best', label: tx('Highest rated first') },
+    { id: 'worst', label: tx('Lowest rated first') }, { id: 'pick', label: tx('Keepers first') },
+    ...(review.tasteHead ? [{ id: 'taste', label: tx('Your taste') }] : []),
   ];
   const viewItems: MenuItem[] = [
-    { type: 'header', label: 'Group' },
+    { type: 'header', label: tx('Group') },
     ...groupChoices.map((o) => ({ type: 'checkbox' as const, radio: true, id: `group_${o.id}`, label: o.label, checked: groupingNow === o.id, onChange: () => rv.setGrouping(o.id as typeof grouping) })),
     { type: 'divider' },
-    { type: 'header', label: 'Order' },
+    { type: 'header', label: tx('Order') },
     ...orderChoices.map((o) => ({ type: 'checkbox' as const, radio: true, id: `order_${o.id}`, label: o.label, checked: orderNow === o.id, onChange: () => patchFilters({ sort: o.id as typeof filters.sort }) })),
   ];
 
@@ -809,7 +810,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
     { type: 'note', text: applyLine({ autoApply: settings.auto_apply !== false, status: currentJob?.status, pickLabel: typeof settings.pick_label === 'string' ? settings.pick_label : null }) },
     ...(identifying ? [
       { type: 'divider' as const },
-      { id: 'watch_identify', label: 'Watch identification', hint: 'Watch Conrod read this album', onClick: onWatchIdentify },
+      { id: 'watch_identify', label: tx('Watch identification'), hint: tx('Watch Conrod read this album'), onClick: onWatchIdentify },
     ] : []),
     ...(hasRead && !identifying && (newToRead > 0 || identifyStale) ? [
       { type: 'divider' as const },
@@ -817,74 +818,74 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
         newToRead > 0 ? t('{count} new {subjects} to read', { count: newToRead.toLocaleString(), subjects: newToRead === 1 ? subject.one : subject.many }) : null,
         identifyStale ? 'reader settings changed' : null,
       ].filter(Boolean).join(' · ') },
-      ...(newToRead > 0 ? [{ id: 'identify_new', label: 'Identify new only', onClick: () => onIdentify(identifyScope, true) }] : []),
-      { id: 'skip_new', label: 'Skip', hint: 'Keep what is on disk as it stands', onClick: onSkipAlbumIdentify },
+      ...(newToRead > 0 ? [{ id: 'identify_new', label: tx('Identify new only'), onClick: () => onIdentify(identifyScope, true) }] : []),
+      { id: 'skip_new', label: tx('Skip'), hint: tx('Keep what is on disk as it stands'), onClick: onSkipAlbumIdentify },
     ] : []),
     { type: 'divider' },
-    { type: 'header', label: 'Workflow' },
+    { type: 'header', label: tx('Workflow') },
     ...WORKFLOW_OPTIONS.map((option) => ({ type: 'checkbox' as const, radio: true, id: `workflow_${option.id}`, label: option.label, checked: workflow === option.id, onChange: () => pickWorkflow(option.id) })),
-    ...(rerunItems.length > 0 ? [{ type: 'divider' as const }, { type: 'header' as const, label: 'Run one step again' }, ...rerunItems] : []),
+    ...(rerunItems.length > 0 ? [{ type: 'divider' as const }, { type: 'header' as const, label: tx('Run one step again') }, ...rerunItems] : []),
   ];
 
   const manageItems: MenuItem[] = [
     {
       id: 'shoot_settings',
-      label: 'Shoot type and settings…',
+      label: tx('Shoot type and settings…'),
       hint: t('Shoot type: {type}', { type: t(profileLabel(currentProfile)) }),
       onClick: () => setShootSettingsOpen(true),
     },
     { type: 'divider' },
-    { type: 'header', label: 'Culling' },
+    { type: 'header', label: tx('Culling') },
     {
       type: 'checkbox',
       id: 'toggle_auto_advance',
-      label: 'Auto-advance after P and X',
-      hint: 'P goes to the next burst, X to the next undecided frame',
+      label: tx('Auto-advance after P and X'),
+      hint: tx('P goes to the next burst, X to the next undecided frame'),
       checked: autoAdvance,
       onChange: (checked) => setAutoAdvance(checked),
     },
     {
       type: 'checkbox',
       id: 'toggle_cross_stacks',
-      label: 'Arrow keys continue into the next stack',
-      hint: '→ on a stack\u2019s last frame opens the next stack; ← on its first goes back',
+      label: tx('Arrow keys continue into the next stack'),
+      hint: tx('→ on a stack\u2019s last frame opens the next stack; ← on its first goes back'),
       checked: crossStacks,
       onChange: (checked) => setCrossStacks(checked),
     },
     { type: 'divider' },
-    { type: 'header', label: 'Album resets' },
+    { type: 'header', label: tx('Album resets') },
     {
       id: 'reset_ratings',
-      label: 'Remove all ratings…',
-      hint: "Clears the stars you gave and puts back Conrod's",
+      label: tx('Remove all ratings…'),
+      hint: tx("Clears the stars you gave and puts back Conrod's"),
       danger: true,
       onClick: () => setConfirmReset('reset_ratings'),
     },
     {
       id: 'reset_identifications',
-      label: 'Remove all identifications…',
-      hint: 'Clears plates, numbers, and detected subject names',
+      label: tx('Remove all identifications…'),
+      hint: tx('Clears plates, numbers, and detected subject names'),
       danger: true,
       onClick: () => setConfirmReset('reset_identifications'),
     },
     {
       id: 'reset_detections',
-      label: 'Reset detections & crops…',
-      hint: 'Removes the boxes and saved crops',
+      label: tx('Reset detections & crops…'),
+      hint: tx('Removes the boxes and saved crops'),
       danger: true,
       onClick: () => setConfirmReset('reset_detections'),
     },
     {
       id: 'reset_all',
-      label: 'Reset all…',
+      label: tx('Reset all…'),
       danger: true,
-      hint: 'Back to the moment this album was created. Deletes every measurement, star, pick and identification here.',
+      hint: tx('Back to the moment this album was created. Deletes every measurement, star, pick and identification here.'),
       onClick: () => setConfirmReset('reset_album'),
     },
     { type: 'divider' },
     {
       id: 'rename',
-      label: 'Rename album…',
+      label: tx('Rename album…'),
       onClick: () => {
         const currentName = currentJob?.label ?? '';
         const next = window.prompt(t('Rename album to:'), currentName);
@@ -899,14 +900,14 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
     },
     {
       id: 'stats',
-      label: 'Album statistics…',
-      hint: 'Frames, gear, exposure and quality',
+      label: tx('Album statistics…'),
+      hint: tx('Frames, gear, exposure and quality'),
       onClick: () => setStatsOpen(true),
     },
     {
       id: 'lightroom_import',
-      label: 'Import from Lightroom…',
-      hint: 'Read the flags, stars and colour labels you gave this shoot in Lightroom Classic',
+      label: tx('Import from Lightroom…'),
+      hint: tx('Read the flags, stars and colour labels you gave this shoot in Lightroom Classic'),
       onClick: () => setLightroomOpen(true),
     },
   ];
@@ -940,7 +941,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
                 <span className="steps-seg active"><span className="work-spinner" />{rerunLabel(running, { vehicles: vehicleBrowse })}…</span>
               ) : (
                 steps.map((step) => (
-                  <span key={step.key} className={`steps-seg${step.done ? ' done' : ''}${step.active ? ' active' : ''}`} title={step.label}>
+                  <span key={step.key} className={`steps-seg${step.done ? ' done' : ''}${step.active ? ' active' : ''}`} title={t(step.label)}>
                     {step.active ? <span className="work-spinner" /> : step.done ? <Icon name="check" size={12} /> : <span className="steps-open" />}
                     <span className="steps-label">{t(step.label)}</span>
                   </span>
@@ -1019,17 +1020,17 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
           // There is no single engine call for the whole patch, so run the parts in order, stop at the first
           // failure and report exactly what was saved: never half-applied in silence.
           let rescan = false;
-          const steps: SaveStep[] = [{ label: 'Shoot settings', run: () => engine.updateJobSettings(jobId, rest) }];
+          const steps: SaveStep[] = [{ label: tx('Shoot settings'), run: () => engine.updateJobSettings(jobId, rest) }];
           // Each changed detector or reader goes through `set_feature`: it re-rates, and finds faces for a shoot that had none.
           for (const key of new Set([...Object.keys(wanted), ...Object.keys(albumOverrides)])) {
             if (wanted[key] === albumOverrides[key]) continue;
             steps.push({ label: featureLabel(key), run: async () => { const result = await engine.setFeature(jobId, key, wanted[key] ?? null); rescan = rescan || result.needsRescan; } });
           }
           // A grouping choice only shows once the album is regrouped; a preset or detection change is safe to regroup too.
-          steps.push({ label: 'Regroup stacks', run: () => call('regroup', { jobId }) });
+          steps.push({ label: tx('Regroup stacks'), run: () => call('regroup', { jobId }) });
           // Stars are stored at the strictness they were measured with: a new one only shows once the album is re-scored.
           const rerate = typeof rest.blur_strictness === 'string';
-          if (rerate) steps.push({ label: 'Re-rate sharpness', run: () => call('rescore', { jobId }) });
+          if (rerate) steps.push({ label: tx('Re-rate sharpness'), run: () => call('rescore', { jobId }) });
           const outcome = await runSaveSteps(steps);
           // Whatever did save is real: refresh so the screen shows it, then tell the modal why it stays open.
           await Promise.resolve(onJobsChanged()).catch(() => undefined);
@@ -1103,7 +1104,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
             void run(async () => {
               await call('reset_identifications', { jobId });
               await rv.refresh();
-              toast(subject.fields.removedDone);
+              toast(t(subject.fields.removedDone));
             });
             setConfirmReset(null);
           }}

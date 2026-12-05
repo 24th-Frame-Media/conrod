@@ -48,7 +48,7 @@ import { useScanStatus } from './state/useScanStatus';
 import { useStartup } from './state/useStartup';
 import { useWhatsNew } from './state/useWhatsNew';
 import { useWizard } from './state/useWizard';
-import { t, tn, useLocale } from './lib/i18n';
+import { t, tn, tx, useLocale } from './lib/i18n';
 
 /** Wires the engine hooks to the screens; every screen is a plain component that gets what it shows as props. */
 export function App() {
@@ -326,7 +326,7 @@ export function App() {
       return;
     }
     if (duplicates > 0) {
-      toast(added ? t('{skipped} already-imported photos were skipped; {added} new {frames} added.', { skipped: duplicates.toLocaleString(), added, frames: t(added === 1 ? 'frame' : 'frames') }) : t('{skipped} already-imported photos were skipped.', { skipped: duplicates.toLocaleString() }), { tone: 'ok' });
+      toast(added ? t('{skipped} already-imported photos were skipped; {added} new {frames} added.', { skipped: duplicates.toLocaleString(), added, frames: tn('frame', 'frames', added) }) : t('{skipped} already-imported photos were skipped.', { skipped: duplicates.toLocaleString() }), { tone: 'ok' });
     }
     setPage('Scan');
     if (inTauri) void getCurrentWindow().requestUserAttention(UserAttentionType.Informational);
@@ -409,12 +409,12 @@ export function App() {
     },
   });
   const crumbs: Crumb[] = (() => {
-    const library: Crumb = { label: 'Library', onClick: () => setPage('Library') };
-    if (page === 'Library') return [{ label: 'Library' }];
-    if (page === 'Settings') return [library, { label: 'Settings' }];
-    const album = { label: currentAlbum?.label ?? 'Album', onClick: () => setPage('Review') };
+    const library: Crumb = { label: tx('Library'), onClick: () => setPage('Library') };
+    if (page === 'Library') return [{ label: tx('Library') }];
+    if (page === 'Settings') return [library, { label: tx('Settings') }];
+    const album = { label: currentAlbum?.label ?? tx('Album'), onClick: () => setPage('Review') };
     if (page === 'Review') return rv.frame ? [library, album, { label: filename(rv.frame.path), mono: true }] : [library, album];
-    return [library, { ...album, onClick: () => setPage('Review') }, { label: page === 'Scan' ? 'Import' : 'Identify' }];
+    return [library, { ...album, onClick: () => setPage('Review') }, { label: page === 'Scan' ? tx('Import') : tx('Identify') }];
   })();
 
   return (

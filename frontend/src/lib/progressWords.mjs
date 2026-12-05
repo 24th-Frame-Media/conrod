@@ -1,7 +1,7 @@
 // Pure wording for the progress page (scan and identify): the photographer's names for each step,
 // the one header sentence, the words under the status dot, and the time-left phrase.
 // No engine or DOM here, so node --test can import it.
-import { fmtNumber, t } from './i18n.mjs';
+import { fmtNumber, t, tx } from './i18n.mjs';
 
 /**
  * Each scan/ingest stage id as the page names it for a photographer. The ids are the engine's
@@ -9,31 +9,31 @@ import { fmtNumber, t } from './i18n.mjs';
  * the header sentence uses it once the run has finished.
  */
 export const STEP_NAMES = Object.freeze({
-  read: 'Reading photos',
-  detect: 'Finding subjects',
-  sharpness: 'Checking sharpness',
-  faces: 'Finding faces',
-  'identify:ocr': 'Reading numbers',
-  'identify:decision': 'Spotting moments',
-  'identify:vision': 'Naming subjects',
-  identify: 'Naming subjects',
-  vision: 'Naming subjects',
-  decider: 'Spotting moments',
-  group: 'Grouping bursts',
-  pick: 'Picking keepers',
-  done: 'All photos read',
-  starting: 'Getting ready',
+  read: tx('Reading photos'),
+  detect: tx('Finding subjects'),
+  sharpness: tx('Checking sharpness'),
+  faces: tx('Finding faces'),
+  'identify:ocr': tx('Reading numbers'),
+  'identify:decision': tx('Spotting moments'),
+  'identify:vision': tx('Naming subjects'),
+  identify: tx('Naming subjects'),
+  vision: tx('Naming subjects'),
+  decider: tx('Spotting moments'),
+  group: tx('Grouping bursts'),
+  pick: tx('Picking keepers'),
+  done: tx('All photos read'),
+  starting: tx('Getting ready'),
 });
 
 /** The identify-only flow row uses its own node ids (identifyFlow's FLOW_NODES), so it gets its own names. */
 export const IDENTIFY_STEP_NAMES = Object.freeze({
-  load: 'Opening photos',
-  crop: 'Cropping each subject',
-  read: 'Reading numbers',
-  vision: 'Naming subjects',
-  decider: 'Spotting moments',
-  'entry list': 'Checking entries',
-  result: 'Finished',
+  load: tx('Opening photos'),
+  crop: tx('Cropping each subject'),
+  read: tx('Reading numbers'),
+  vision: tx('Naming subjects'),
+  decider: tx('Spotting moments'),
+  'entry list': tx('Checking entries'),
+  result: tx('Finished'),
 });
 
 const RUNNING = new Set(['scan', 'group', 'pick', 'vision', 'peaks']);
