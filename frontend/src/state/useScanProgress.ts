@@ -2,11 +2,11 @@ import { listen } from '@tauri-apps/api/event';
 import { useEffect, useState } from 'react';
 import { mocked } from '../lib/api';
 import { clock, orderWins } from '../lib/snapshotOrder.mjs';
-import { etaStable, overallEta, pushEtaSample, type EtaSample } from '../lib/scan.mjs';
+import { overallCount, pushEtaSample, type EtaSample } from '../lib/scan.mjs';
 import type { ScanProgress } from '../lib/types';
 
-/** The newest `scan-progress` snapshot of an album, and whether its ETA has settled enough to print. */
-export type ScanLive = { progress: ScanProgress; stable: boolean; history: EtaSample[]; at: number };
+/** The newest `scan-progress` snapshot of an album, the rate samples behind its ETA, and when this run was first seen. */
+export type ScanLive = { progress: ScanProgress; stable: boolean; history: EtaSample[]; startedAt: number; at: number };
 
 /** Albums kept in memory at once: the running one and the most recent summaries. */
 export const LIVE_LIMIT = 8;
@@ -31,8 +31,15 @@ export function useScanProgress(activeJob: number | null = null): Record<number,
         const incoming = { at, source: 'live' };
         // A slow/older read never replaces a newer event for the same album.
         if (!orderWins(current, incoming)) return all;
-        const history = p.state === 'running' ? pushEtaSample(all[p.job_id]?.history, at, overallEta(p.pipeline.stages), p.done, p.total) : [];
-        const next: Record<number, ScanLive> = { ...all, [p.job_id]: { progress: p, history, stable: p.state === 'running' && etaStable(history), at } };
+        const prev = all[p.job_id];
+        const count = overallCount(p);
+        const lastDone = prev?.history?.length ? prev.history[prev.history.length - 1].done ?? 0 : null;
+        // A new run starts its clock again; a resumed stream keeps it. A done count that went backwards is a restart.
+        const restarted = prev?.progress.state === 'running' && lastDone != null && count.done < lastDone;
+        const startedAt = p.state === 'running' ? (prev?.progress.state === 'running' && !restarted ? prev.startedAt : at) : prev?.startedAt ?? at;
+        // The engine's guess is not the ETA any more; the history only needs this event's weighted count and stage.
+        const history = p.state === 'running' ? pushEtaSample(restarted ? [] : prev?.history, at, 0, count.done, count.total, p.stage) : [];
+        const next: Record<number, ScanLive> = { ...all, [p.job_id]: { progress: p, history, stable: false, startedAt, at } };
         const ids = Object.keys(next).map(Number);
         if (ids.length > LIVE_LIMIT) {
           // Never evict the album the engine is actively scanning (P3-1).

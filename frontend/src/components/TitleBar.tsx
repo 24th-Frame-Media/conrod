@@ -3,7 +3,9 @@ import { getCurrentWindow, type Window } from '@tauri-apps/api/window';
 import { inTauri, mocked } from '../lib/api';
 import { pct, plural } from '../lib/format';
 import { applyTheme, storedTheme } from '../lib/theme.mjs';
+import { overallCount } from '../lib/scan.mjs';
 import type { DevInfo, Job, ReloadState, Status } from '../lib/types';
+import type { ScanLive } from '../state/useScanProgress';
 import { DevCluster } from './DevStatus';
 import { Icon, Mark } from './basics';
 import { t } from '../lib/i18n.mjs';
@@ -37,11 +39,14 @@ function WindowControls() {
 
 export type Crumb = { label: string; onClick?: () => void; mono?: boolean };
 
-type Props = { crumbs: Crumb[]; jobs: Job[]; status: Status; dev: DevInfo | null; reloadState: ReloadState };
+type Props = { crumbs: Crumb[]; jobs: Job[]; status: Status; dev: DevInfo | null; reloadState: ReloadState; scan?: ScanLive };
 
 /** The 40px title bar: brand, where you are (Library › Album › Photo), library counts, theme and the window controls. Drag it to move the window. */
-export function TitleBar({ crumbs, jobs, status, dev, reloadState }: Props) {
+export function TitleBar({ crumbs, jobs, status, dev, reloadState, scan }: Props) {
   const active = status.tasks.find((t) => t.state === 'running' || t.state === 'paused');
+  // The thin bar follows the same overall counter as the Scan screen: no second percent from a task's frames.
+  const scanPercent = scan?.progress ? overallCount(scan.progress).percent : null;
+  const barPercent = scanPercent ?? (active && active.total > 0 ? pct(active.done, active.total) : null);
   const photos = jobs.reduce((n, j) => n + j.total, 0);
   const [theme, setTheme] = useState(storedTheme);
   return (
@@ -78,7 +83,7 @@ export function TitleBar({ crumbs, jobs, status, dev, reloadState }: Props) {
         <Icon name={theme === 'dark' ? 'sun' : 'moon'} />
       </button>
       <WindowControls />
-      {active && active.total > 0 && <i className="topbar-progress" style={{ width: `${pct(active.done, active.total)}%` }} />}
+      {barPercent != null && <i className="topbar-progress" style={{ width: `${barPercent}%` }} />}
     </header>
   );
 }

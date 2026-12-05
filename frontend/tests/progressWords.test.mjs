@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { IDENTIFY_STEP_NAMES, STEP_NAMES, driveNote, heroSentence, leftWords, photoSteps, statusWord, stepName, waitingLine } from '../src/lib/progressWords.mjs';
+import { IDENTIFY_STEP_NAMES, STEP_NAMES, driveNote, heroSentence, leftWords, photoSteps, statusWord, stepName, stepStripStates, waitingLine } from '../src/lib/progressWords.mjs';
 
 test('every scan stage has the glossary photographer name, whatever the mode says', () => {
   const expected = {
@@ -36,6 +36,20 @@ test('the steps strip drops DONE and names each real step', () => {
   const identify = photoSteps([{ id: 'load', state: 'done' }, { id: 'read', state: 'active' }, { id: 'result', state: 'pending' }], 'identify');
   assert.deepEqual(identify.map((s) => s.name), ['Opening photos', 'Reading numbers', 'Finished']);
   assert.deepEqual(photoSteps(null), []);
+});
+
+test('the step strip lights only the stage the header names, never every busy stage', () => {
+  const steps = [
+    { id: 'read', name: 'Reading photos', state: 'active', off: false },
+    { id: 'detect', name: 'Finding subjects', state: 'active', off: false },
+    { id: 'sharpness', name: 'Checking sharpness', state: 'active', off: false },
+    { id: 'faces', name: 'Finding faces', state: 'pending', off: true },
+    { id: 'group', name: 'Grouping bursts', state: 'pending', off: false },
+  ];
+  assert.deepEqual(stepStripStates(steps, 'detect').map((s) => s.state), ['done', 'active', 'pending', 'pending', 'pending']);
+  assert.deepEqual(stepStripStates(steps, 'done').map((s) => s.state), ['done', 'done', 'done', 'pending', 'done'], 'off stays off');
+  assert.deepEqual(stepStripStates(steps, 'starting').map((s) => s.state), ['pending', 'pending', 'pending', 'pending', 'pending']);
+  assert.deepEqual(stepStripStates(steps, 'mystery').map((s) => s.state), ['active', 'active', 'active', 'pending', 'pending'], 'an unknown id leaves the engine states alone');
 });
 
 test('the header sentence is "step · done of total · time left", with only the parts it has', () => {

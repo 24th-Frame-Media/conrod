@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { edgeFrameId, nextStackIndex, stepInStack } from '../src/lib/navigation.mjs';
+import { edgeFrameId, nextStackIndex, reviewAfterScan, stepInStack } from '../src/lib/navigation.mjs';
 
 const stack = (key, ids) => ({ key, frames: ids.map((id) => ({ id })) });
 
@@ -50,6 +50,17 @@ test('a one-frame stack is a single frame: → lands on it, the next → crosses
   assert.deepEqual(stepInStack(list, 1, 9, 'forward', cross), { stackIndex: 2 }, '→ again moves to the next stack');
   assert.deepEqual(stepInStack(list, 1, 9, 'back', cross), { stackIndex: 0 }, '← from the lone frame moves to the previous stack');
   assert.equal(stepInStack(list, 1, 9, 'forward', { crossStacks: false }), null, 'with cross-stack arrows off, the lone frame is the edge');
+});
+
+test('a finished scan opens Review only from its own Scan screen; elsewhere it offers a toast', () => {
+  assert.equal(reviewAfterScan({ state: 'done', page: 'Scan', jobId: 7, finishedJobId: 7 }), 'open');
+  assert.equal(reviewAfterScan({ state: 'done_errors', page: 'Scan', jobId: 7, finishedJobId: 7 }), 'open');
+  assert.equal(reviewAfterScan({ state: 'done', page: 'Library', jobId: 7, finishedJobId: 7 }), 'toast', 'navigated away');
+  assert.equal(reviewAfterScan({ state: 'done', page: 'Scan', jobId: 8, finishedJobId: 7 }), 'toast', 'watching another album');
+  assert.equal(reviewAfterScan({ state: 'done', page: 'Review', jobId: 7, finishedJobId: 7 }), null, 'already there');
+  assert.equal(reviewAfterScan({ state: 'stopped', page: 'Scan', jobId: 7, finishedJobId: 7 }), null, 'a stop is not a finish');
+  assert.equal(reviewAfterScan({ state: 'error', page: 'Scan', jobId: 7, finishedJobId: 7 }), null);
+  assert.equal(reviewAfterScan({ state: 'done', page: 'Scan' }), null, 'no album, nothing to open');
 });
 
 test('a frame outside the stack and an empty stack move nowhere', () => {

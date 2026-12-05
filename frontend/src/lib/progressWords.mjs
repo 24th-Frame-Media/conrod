@@ -36,6 +36,26 @@ export const IDENTIFY_STEP_NAMES = Object.freeze({
   result: tx('Finished'),
 });
 
+/**
+ * The strip lights the one stage the run is on. The engine can keep several stage counters moving at once
+ * (frames overlap stages), so the strip cannot trust every stage's own state; it follows the header's stage
+ * and marks the stages before it done, the stage after it pending. A finished run marks them all done.
+ */
+export function stepStripStates(steps, currentId) {
+  const list = Array.isArray(steps) ? steps : [];
+  if (currentId === 'done') return list.map((step) => (step.off ? step : { ...step, state: 'done' }));
+  if (currentId === 'starting' || !currentId) return list.map((step) => (step.off ? step : { ...step, state: 'pending' }));
+  const at = list.findIndex((step) => step.id === currentId);
+  if (at < 0) return list;
+  return list.map((step, i) => {
+    if (step.off) return step;
+    // A stage that failed or was skipped keeps that word: only the overlap of healthy stages is collapsed.
+    if (step.state === 'failed' || step.state === 'skipped') return step;
+    const state = i < at ? 'done' : i === at ? 'active' : 'pending';
+    return step.state === state ? step : { ...step, state };
+  });
+}
+
 const RUNNING = new Set(['scan', 'group', 'pick', 'vision', 'peaks']);
 
 /**

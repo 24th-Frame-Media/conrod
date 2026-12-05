@@ -3,7 +3,8 @@ import { asset, call } from '../lib/api';
 import { Confirm, Empty, Icon } from '../components/basics';
 import { GlobalStatsModal } from '../components/GlobalStatsModal';
 import { coverTint, etaText, pct } from '../lib/format';
-import { overallEta, overallFraction } from '../lib/scan.mjs';
+import { estimateEta, overallCount } from '../lib/scan.mjs';
+import { stepName } from '../lib/progressWords.mjs';
 import {
   STATUS_OPTIONS, SORT_OPTIONS, albumCount, cardView, groupAlbums, groupTitle,
   matchesStatus, stripWork, visibleJobs,
@@ -36,9 +37,13 @@ function JobCard({ job, active, live, queue, scanningElsewhere, onOpen, onResume
 }) {
   // While this album scans, follow the live pipeline: overall progress, not just frames written.
   const prog = active ? live?.progress : undefined;
-  const percent = prog ? Math.round(overallFraction(prog.pipeline.stages) * 100) : pct(job.done, job.total);
-  const stage = prog?.pipeline.stages.find((s) => s.id === prog.stage)?.label;
-  const eta = prog && live?.stable ? etaText(overallEta(prog.pipeline.stages)) : '';
+  const count = prog ? overallCount(prog) : null;
+  const percent = count ? count.percent : pct(job.done, job.total);
+  const stage = prog ? stepName(prog.stage) || prog.pipeline.stages.find((s) => s.id === prog.stage)?.label : undefined;
+  const etaLeft = prog && count && live
+    ? estimateEta(live.history, { now: Date.now(), startedAt: live.startedAt, done: count.done, total: count.total, stage: prog.stage })
+    : null;
+  const eta = etaLeft != null ? etaText(etaLeft) : '';
   const view = cardView(job, { queue, scanningElsewhere, percent, stage, eta, queuePosition: queue.indexOf(job.id) });
 
   const [cover, setCover] = useState<string>();
@@ -114,9 +119,13 @@ export function Library({ jobs, scanning, live, activeJob, queue, cell, onCell, 
   const aScanIsRunning = scanning || scanJob != null;
   const scanLive = scanJob ? live[scanJob.id] : undefined;
   const scanProg = scanLive?.progress;
-  const scanPercent = scanProg ? Math.round(overallFraction(scanProg.pipeline.stages) * 100) : scanJob ? pct(scanJob.done, scanJob.total) : 0;
-  const scanStage = scanProg?.pipeline.stages.find((s) => s.id === scanProg.stage)?.label;
-  const scanEta = scanProg && scanLive?.stable ? etaText(overallEta(scanProg.pipeline.stages)) : '';
+  const scanCount = scanProg ? overallCount(scanProg) : null;
+  const scanPercent = scanCount ? scanCount.percent : scanJob ? pct(scanJob.done, scanJob.total) : 0;
+  const scanStage = scanProg ? stepName(scanProg.stage) || scanProg.pipeline.stages.find((s) => s.id === scanProg.stage)?.label : undefined;
+  const scanEtaLeft = scanProg && scanCount && scanLive
+    ? estimateEta(scanLive.history, { now: Date.now(), startedAt: scanLive.startedAt, done: scanCount.done, total: scanCount.total, stage: scanProg.stage })
+    : null;
+  const scanEta = scanEtaLeft != null ? etaText(scanEtaLeft) : '';
   const scan = scanJob ? { label: scanJob.label, percent: scanPercent, stage: scanStage, eta: scanEta } : null;
   const queueLabels = queue.map((id) => jobs.find((j) => j.id === id)?.label).filter((l): l is string => Boolean(l));
   const errorJob = jobs.find((j) => j.status === 'error');

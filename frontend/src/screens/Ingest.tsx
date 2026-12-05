@@ -18,13 +18,13 @@ import {
   type WorkerDensity,
 } from '../lib/identifyFlow.mjs';
 import {
-  identifyEta, identifyNodes, ingestFraction, ingestIdentify, ingestNodes, ingestPhase, laneKey, laneState,
+  identifyEta, identifyNodes, ingestIdentify, ingestNodes, ingestPhase, laneKey, laneState,
   phaseRunning, phaseTone, starsText, stripItems, verdictText, visionExpected,
 } from '../lib/ingest.mjs';
-import { driveNote, heroSentence, leftWords, photoSteps, statusWord, stepName, waitingLine } from '../lib/progressWords.mjs';
+import { driveNote, heroSentence, leftWords, photoSteps, statusWord, stepName, stepStripStates, waitingLine } from '../lib/progressWords.mjs';
 import { activeWorkers, scanSeedFor } from '../lib/runSnapshot.mjs';
 import { visionHeader, visionOffReason, type VisionAction } from '../lib/vision.mjs';
-import { etaLabel, etaRemaining, orderStages, overallEta, overallFraction, summaryLine } from '../lib/scan.mjs';
+import { estimateEta, etaLabel, orderStages, overallCount, summaryLine } from '../lib/scan.mjs';
 import type { IdentifyLive, Job, RunSnapshot, ScanRecentFrame, Settings, Status } from '../lib/types';
 import { scanFailureFor, type ScanFailure } from '../lib/scanError.mjs';
 import type { Runner } from '../state/hooks';
@@ -103,6 +103,32 @@ function Found({ entries }: { entries: [string, number][] }) {
         ))}
       </dl>
     </div>
+  );
+}
+
+/** A finished frame's thumbnail, with the same folder placeholder until the file is actually on disk and decoded. */
+function StripThumb({ src }: { src?: string | null }) {
+  const [loaded, setLoaded] = useState(false);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => { setLoaded(false); setFailed(false); }, [src]);
+  // A thumbnail written just after its card arrives may 404 for a moment: retry until it exists.
+  useEffect(() => {
+    if (!failed || !src) return undefined;
+    const timer = window.setTimeout(() => setFailed(false), 1500);
+    return () => window.clearTimeout(timer);
+  }, [failed, src]);
+  const placeholder = (
+    <span className="id-card-making" role="img" aria-label={t('Making the thumbnail')}>
+      <Icon name="folder" size={14} /><span>{t('Making the thumbnail')}</span>
+    </span>
+  );
+  if (!src || failed) return <span className="id-card-noimg id-card-thumb">{placeholder}</span>;
+  return (
+    <span className="id-card-thumb">
+      <img className={loaded ? '' : 'pending'} src={src} alt="" loading="lazy" draggable={false}
+        onLoad={() => setLoaded(true)} onError={() => setFailed(true)} />
+      {!loaded && <span className="id-card-noimg" aria-hidden="true">{placeholder}</span>}
+    </span>
   );
 }
 
@@ -259,9 +285,11 @@ export function IngestScreen({
   const phaseCounts = Boolean(activePhase && (activePhase.total ?? 0) > 0 && (done === 0 || activePhase.name === 'peaks' || !reads));
   const shownDone = phaseCounts ? (activePhase?.done ?? 0) : done;
   const shownTotal = phaseCounts ? (activePhase?.total ?? 0) : idTotal;
-  const scanFrac = p ? (scanState === 'done' ? 1 : overallFraction(stages, p.overall)) : 0;
+  // One counter and one bar from the same weights: the engine's overall work units when it sends them.
+  const scanCount = p ? overallCount(p) : null;
   const frac = mode === 'identify' ? progressPercent(shownDone, shownTotal) / 100
-    : phase === 'done' ? 1 : ingestFraction({ scanFraction: scanFrac, identify: idLive, vision });
+    : identifying && shownTotal > 0 ? shownDone / shownTotal
+      : phase === 'done' ? 1 : (scanCount?.percent ?? 0) / 100;
   const pct = Math.round(frac * 100);
   // When the run snapshot is active, render its derived surface nodes (identify
   // sub-nodes, disabled steps, controls, status words); otherwise fall back to
@@ -298,7 +326,9 @@ export function IngestScreen({
   const deciderLayout: 'hero' | 'card' | 'tile' = gridMode === 'hero' ? 'hero' : laneLayout;
 
   const total = stages[0]?.total || p?.total || job.total;
-  const smoothed = scan ? etaRemaining(scan.history) : null;
+  const smoothed = scan && p && scanCount
+    ? estimateEta(scan.history, { now: Date.now(), startedAt: scan.startedAt, done: scanCount.done, total: scanCount.total, stage: p.stage })
+    : null;
   const idProgressLive = idLive && phaseCounts ? { ...idLive, done: shownDone, total: shownTotal } : idLive;
   // The one header sentence: the step in photographer words, the count it is on, and the time left.
   // It is the only place the page says what is happening; the old second "then identify" line is gone.
@@ -308,12 +338,12 @@ export function IngestScreen({
         ? (activePhase?.name === 'ocr' ? 'identify:ocr'
           : activePhase?.name === 'moments' || activePhase?.name === 'peaks' || !reads ? 'identify:decision' : 'identify:vision')
         : (head?.id ?? p?.stage ?? '');
-  const heroDone = identifying ? shownDone : (p?.done ?? 0);
-  const heroTotal = identifying ? shownTotal : (p?.total ?? 0);
+  const heroDone = phase === 'done' ? (p?.done ?? 0) : identifying ? shownDone : (scanCount?.done ?? p?.done ?? 0);
+  const heroTotal = phase === 'done' ? (p?.total ?? 0) : identifying ? shownTotal : (scanCount?.total ?? p?.total ?? 0);
   const heroEta = phase === 'done' || phase === 'stopped' ? null
     : identifying || mode === 'identify' ? identifyEta(idProgressLive)
-      : smoothed ?? (p ? overallEta(stages, p.overall) : null);
-  const heroStable = identifying || mode === 'identify' ? shownDone >= 3 : Boolean(scan?.stable) || heroDone >= 6;
+      : smoothed;
+  const heroStable = identifying || mode === 'identify' ? shownDone >= 3 : smoothed != null;
   const sentence = phase === 'done'
     ? heroSentence({ step: mode === 'identify' ? t('All {subjects} named', { subjects: t(subject.many) }) : t('All photos read'), done: heroDone, total: heroTotal })
     : heroSentence({ step: stepName(heroStep, mode), done: heroDone, total: heroTotal, left: phase === 'stopped' ? '' : leftWords(etaLabel(heroEta, heroStable)) });
@@ -331,7 +361,7 @@ export function IngestScreen({
       ...(vision ? [[t('Numbers'), p.found.numbers ?? 0], [t('Plates'), p.found.plates ?? 0]] as [string, number][] : []),
     ]
     : identifying ? [[t('{subject} read', { subject: t(subject.title) }), shownDone], [t('Still to read'), Math.max(0, shownTotal - shownDone)]] : [];
-  const steps = photoSteps(nodes, mode);
+  const steps = stepStripStates(photoSteps(nodes, mode), heroStep);
   const activeIdentifyStage = !identifying ? null
     : activePhase?.name === 'ocr' ? { id: 'identify:ocr', label: stepName('identify:ocr') }
       : activePhase?.name === 'moments' || activePhase?.name === 'peaks' || !reads ? { id: 'identify:decision', label: stepName('identify:decision') }
@@ -391,8 +421,10 @@ export function IngestScreen({
           </div>
           {live && (
             <div className="ing-hero-bar-row">
+              <span className="ing-hero-overall">{t('Overall')}</span>
               <div className="bar ing-hero-bar" role="progressbar" aria-valuenow={phase === 'starting' ? undefined : pct} aria-valuemin={0} aria-valuemax={100}
-                aria-label={mode === 'identify' ? t('Identification progress') : t('Import progress')}>
+                aria-label={mode === 'identify' ? t('Identification progress') : t('Overall progress')}
+                title={mode === 'identify' ? t('Identification progress') : t('Every step counted by its cost, so the bar and the count agree.')}>
                 {phase === 'starting' ? <div className="fill indeterminate" /> : <div className="fill" style={{ width: `${pct}%` }} />}
               </div>
               <span className="ing-hero-pct">{phase === 'starting' ? '' : `${pct}%`}</span>
@@ -496,7 +528,7 @@ export function IngestScreen({
                   return (
                     <button type="button" className={`id-card ing-card subject${picked?.kind === 'car' && picked.id === car.detection_id ? ' sel' : ''}`} key={item.key}
                       title={[car.make, car.model, car.team].filter(Boolean).join(' · ') || t('Subject read')} onClick={() => pickCar(car.detection_id)}>
-                      {thumb ? <img src={thumb} alt="" loading="lazy" draggable={false} /> : <span className="id-card-noimg" aria-hidden="true" />}
+                      <StripThumb src={thumb} />
                       <span className="id-card-num">{hash(car.number)}</span>
                       <span className="id-card-make">{[car.make, car.model].filter(Boolean).join(' ') || car.plate || (visionOff ? t('Vision off') : t(subject.fields.notRead))}</span>
                       <span className={`id-card-conf ${car.number ? tone : 'none'}`}>{conf != null ? `${conf}%` : car.number ? t('not sure') : t('no number')}</span>
@@ -507,7 +539,7 @@ export function IngestScreen({
                 return (
                   <button type="button" className={`id-card ing-card frame ${f.verdict}${picked?.kind === 'frame' && picked.id === f.image_id ? ' sel' : ''}`} key={item.key}
                     title={[f.file, verdictText(f.verdict, f.panning)].filter(Boolean).join(' · ') || t('Frame')} onClick={() => pickFrame(f.image_id)}>
-                    {f.thumb_url ? <img src={asset(f.thumb_url)} alt="" loading="lazy" draggable={false} /> : <span className="id-card-noimg" aria-hidden="true" />}
+                    <StripThumb src={f.thumb_url ? asset(f.thumb_url) : null} />
                     <span className="id-card-num">{t(verdictText(f.verdict, f.panning) || tx('Frame'))}</span>
                     <span className="id-card-make">{f.label || t('Not read')}</span>
                     <span className="id-card-conf">{starsText(f.stars) || ' '}</span>

@@ -12,6 +12,19 @@ export function openJobPage(job, activeJob = null) {
 }
 
 /**
+ * What to do when a scan's live state turns terminal. If the user is still on that album's Scan screen,
+ * open Review for it; if they are already in that album's Review, do nothing; anywhere else, offer the
+ * toast action instead of yanking them away. `state` is the scan progress state, so a stop or an error
+ * never counts as a finish.
+ */
+export function reviewAfterScan({ state, page, jobId, finishedJobId } = {}) {
+  if (finishedJobId == null || (state !== 'done' && state !== 'done_errors')) return null;
+  if (page === 'Review' && jobId === finishedJobId) return null;
+  if (page === 'Scan' && jobId === finishedJobId) return 'open';
+  return 'toast';
+}
+
+/**
  * The first stack after `from` in `direction` (+1 forward, -1 back) that holds at least one frame,
  * or null at the end of the album. Empty stacks are skipped; there is no wrap.
  */

@@ -154,14 +154,71 @@ export function formatRate(rate) {
 const KEEP = 12;
 const MIN_SAMPLES = 6;
 
+/** No ETA before this long, and no ETA before this share of the work has finished. */
+const ETA_MIN_SECONDS = 10;
+const ETA_MIN_FRACTION = 0.15;
+/** Rate samples older than this many entries are dropped: a stage's first seconds are not its pace. */
+const RATE_KEEP = 10;
+
 /**
- * Remember the engine's ETA guesses, as projected finish times (now + eta), so a wandering estimate can be
- * told from a settled one. Samples with no ETA, or before any progress, reset the history.
+ * Remember one progress event for the ETA. `finish` is the engine's own guess (kept for the old stability
+ * tests); `done`/`total`/`stage` are what the rate estimator reads. No ETA, or no progress, resets the history.
  */
-export function pushEtaSample(history, nowMs, etaS, done, total) {
+export function pushEtaSample(history, nowMs, etaS, done, total, stage = '') {
   if (etaS == null || !Number.isFinite(etaS) || etaS < 0 || !(done > 0) || !(total > 0)) return [];
-  const next = [...(history ?? []), { finish: nowMs + etaS * 1000, now: nowMs }];
+  const next = [...(history ?? []), { finish: nowMs + etaS * 1000, now: nowMs, done, total, stage: String(stage ?? '') }];
   return next.slice(-KEEP);
+}
+
+/**
+ * The honest time left for a scan: null until it has watched the first max(10 s, 15 %) of the work, then the
+ * remaining weighted work divided by the median of recent rates from the CURRENT stage. A stage change starts a
+ * fresh rate window, so a slow stage's pace never leaks into a fast one, and a zero-progress pause is skipped.
+ * The result is clamped to `2 x elapsed x remaining/done`: no estimate may claim the rest will take more than
+ * twice as long as the work already done, per item. Pure; the caller supplies the clock.
+ */
+export function estimateEta(history, { now, startedAt, done, total, stage } = {}) {
+  const nowMs = Number(now), started = Number(startedAt);
+  const current = Number(done), whole = Number(total);
+  if (!Number.isFinite(nowMs) || !Number.isFinite(started) || !(whole > 0) || !(current > 0)) return null;
+  const elapsed = Math.max(0, (nowMs - started) / 1000);
+  if (elapsed < ETA_MIN_SECONDS || current / whole < ETA_MIN_FRACTION) return null;
+  const currentStage = String(stage ?? '');
+  const samples = (Array.isArray(history) ? history : [])
+    .filter((s) => s && Number.isFinite(s.now) && Number.isFinite(s.done) && s.now <= nowMs);
+  const rates = [];
+  for (let i = 1; i < samples.length; i += 1) {
+    const a = samples[i - 1], b = samples[i];
+    // Both ends of a rate must be the stage running now: the boundary sample belongs to the old stage.
+    if (String(a.stage ?? '') !== currentStage || String(b.stage ?? '') !== currentStage) continue;
+    const dt = (b.now - a.now) / 1000;
+    const step = b.done - a.done;
+    if (dt > 0 && step > 0) rates.push(step / dt);
+  }
+  if (rates.length < 2) return null;
+  const rate = median(rates.slice(-RATE_KEEP));
+  if (!(rate > 0)) return null;
+  const remaining = Math.max(0, whole - current);
+  const cap = 2 * elapsed * (remaining / current);
+  return Math.max(0, Math.min(remaining / rate, cap));
+}
+
+/**
+ * The count and the percent from the SAME weights. The engine's `overall` is weighted work units, so its
+ * `done`/`total` and its `fraction` describe the same thing; the bar and the "x of y" cannot disagree. A payload
+ * without `overall` falls back to plain frames, where done/total is already both. `percent` is recomputed from
+ * the rounded pair so the printed count and the printed number always agree.
+ */
+export function overallCount(progress, stages) {
+  const overall = progress?.overall;
+  if (overall && Number.isFinite(overall.done) && Number.isFinite(overall.total) && overall.total > 0) {
+    const done = Math.max(0, Math.round(overall.done));
+    const total = Math.max(done, Math.round(overall.total));
+    return { done, total, percent: percent(done, total), weighted: true };
+  }
+  const done = Math.max(0, Math.round(Number(progress?.done) || 0));
+  const total = Math.max(done, Math.round(Number(progress?.total) || 0));
+  return { done, total, percent: percent(done, total), weighted: false };
 }
 
 function median(xs) {
