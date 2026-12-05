@@ -456,7 +456,7 @@ export function Settings({ settings, identifyVram = null, onSaved, run, toast, j
             <header className="settings-head">
               <div className="settings-title">
                 <h2>{searching ? t("Settings") : t(nav.label)}</h2>
-                <p className="lede settings-scope-line">{t("Defaults for new imports. Albums keep their own choices.")}</p>
+                {nav.id !== 'about' && <p className="lede settings-scope-line">{t("Defaults for new imports. Albums keep their own choices.")}</p>}
               </div>
             </header>
 
