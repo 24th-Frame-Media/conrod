@@ -232,9 +232,9 @@ test('the last screen says what Conrod will do for each type', () => {
   assert.equal(track.blur, 'strict');
   assert.equal(wedding.title, 'Weddings');
   assert.deepEqual(wedding.reads, ['names (from faces)']);
-  assert.match(wedding.moments, /lets them lift frames/);
+  assert.match(wedding.moments, /lets them help choose keepers/);
   const off = summaryLines(buildProfile({ selected: ['wedding'], momentsRank: false }))[0];
-  assert.match(off.moments, /never lifts frames/);
+  assert.match(off.moments, /never lets them choose keepers/);
   assert.deepEqual(summaryLines(undefined), []);
   assert.equal(listWords(['a', 'b', 'c']), 'a, b and c');
   assert.equal(listWords(['a']), 'a');

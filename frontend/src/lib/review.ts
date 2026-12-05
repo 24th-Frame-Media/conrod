@@ -4,7 +4,7 @@ import { tasteOrder } from './taste.mjs';
 import { frameLabel } from './sideFilters.mjs';
 import { sureTags } from './moments.mjs';
 import { t } from './i18n.mjs';
-import { entryState, numberCars, numberWho, vehicleName } from './entryCheck.mjs';
+import { entryState, numberCars, numberKey, numberWho, vehicleName } from './entryCheck.mjs';
 import type { AttributeKey, Attributes, Detection, Facet, Frame, Review, Sort, View } from './types';
 
 export { filename, frameStars, frameExcluded, decisionOf, keeperIds };
@@ -70,8 +70,8 @@ function mainDetection(dets: Detection[]): Detection | null {
   return candidates.find((d) => d.burst_pick) ?? [...candidates].sort((a, b) => (b.rating ?? b.sharpness) - (a.rating ?? a.sharpness))[0];
 }
 
-/** "the #32 car" / "the Porsche 911" / "the car", from what was read. */
-function subjectName(d: Detection): string {
+/** The name a subject was read as, or null when nothing identified it. */
+function readSubjectName(d: Detection): string | null {
   const attrs = parseAttributes(d);
   const number = attrs.race_number ?? d.number;
   if (number) return t('the #{number} car', { number });
@@ -80,7 +80,13 @@ function subjectName(d: Detection): string {
   const plate = attrs.plate ?? d.plate;
   if (plate) return t('the car with plate {plate}', { plate });
   if (d.region_type === 'face') return t('the face');
-  return (d.region_type ?? 'vehicle') === 'vehicle' ? t('the car') : t('the subject');
+  return null;
+}
+
+/** "the #32 car" / "the Porsche 911" / "the car", from what was read. */
+function subjectName(d: Detection): string {
+  return readSubjectName(d)
+    ?? ((d.region_type ?? 'vehicle') === 'vehicle' ? t('the car') : t('the subject'));
 }
 
 /** One plain sentence for a culled subject's stored reason; never says "culled". */
@@ -114,12 +120,15 @@ function whyNote(frame: Frame, dets: Detection[], burstSize: number): string | n
     return main ? t('No sharp photo in this frame: {name}.', { name: subjectName(main) }) : t('Nothing in this frame is sharp enough.');
   }
   if (!main) return dets.length ? t('Kept: no subject found, but the focus is sharp.') : null;
-  const name = subjectName(main);
+  const named = readSubjectName(main);
+  const name = named ?? subjectName(main);
   const panned = dets.some((d) => d.panning);
   const verdict = main.rating_verdict ?? '';
   const pick = Boolean(main.burst_pick || frame.burst_pick);
-  if (pick) return burstSize > 1 ? t('Sharp photo: {name}, best of its burst.', { name }) : t('Sharp photo: {name}.', { name });
-  if (verdict === 'good') return t('Sharp photo: {name}.', { name });
+  if (pick) return burstSize > 1
+    ? (named ? t('Sharp photo: {name}, best of its burst.', { name: named }) : t('Sharp photo, best of its burst.'))
+    : (named ? t('Sharp photo: {name}.', { name: named }) : t('Sharp photo.'));
+  if (verdict === 'good') return named ? t('Sharp photo: {name}.', { name: named }) : t('Sharp photo.');
   if (panned) return t('Kept: {name} is blurred against a panning background.', { name });
   return t('Kept: {name} is sharp enough.', { name });
 }
@@ -208,7 +217,7 @@ export function buildFacets(frames: Frame[], facts: Map<number, FrameFacts>): Re
   for (const f of frames) {
     const x = facts.get(f.id);
     if (!x) continue;
-    x.numbers.forEach((n) => bump(bucket.number, n, x.vehicle));
+    new Set(x.numbers.map(numberKey).filter((n): n is string => n != null)).forEach((n) => bump(bucket.number, n, x.vehicle));
     x.plates.forEach((p) => bump(bucket.plate, p, x.vehicle));
     x.makes.forEach((m) => bump(bucket.make, m, null));
     x.teams.forEach((t) => bump(bucket.team, t, null));

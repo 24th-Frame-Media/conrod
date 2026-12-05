@@ -237,6 +237,8 @@ const TABLE = new Set([
   "subject.fields.group",
   "subject.fields.link",
   "subject.fields.readData",
+  "subject.fields.notRead",
+  "subject.fields.removed",
   "subject.fields.removedDone",
   "subject.many",
   "subject.one",

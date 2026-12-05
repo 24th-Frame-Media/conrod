@@ -52,7 +52,7 @@ function Pane({ frame, run, rv, showBoxes, onToggleBoxes, active, onActivate, zo
           </div>
         </>
       ) : (
-        <div className="empty muted">{t("No next frame or burst pick to compare against")}</div>
+        <div className="empty muted">{t("No other frame in this view to compare with.")}</div>
       )}
     </div>
   );

@@ -103,7 +103,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": tx("Let moments lift ranking"),
+        "label": tx("Let moments help choose keepers"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -241,7 +241,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": tx("Let moments lift ranking"),
+        "label": tx("Let moments help choose keepers"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -374,7 +374,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": tx("Let moments lift ranking"),
+        "label": tx("Let moments help choose keepers"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -512,7 +512,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": tx("Let moments lift ranking"),
+        "label": tx("Let moments help choose keepers"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -660,7 +660,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": tx("Let moments lift ranking"),
+        "label": tx("Let moments help choose keepers"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -888,7 +888,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": tx("Let moments lift ranking"),
+        "label": tx("Let moments help choose keepers"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -1051,7 +1051,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": tx("Let moments lift ranking"),
+        "label": tx("Let moments help choose keepers"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -1274,7 +1274,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": tx("Let moments lift ranking"),
+        "label": tx("Let moments help choose keepers"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -1462,7 +1462,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": tx("Let moments lift ranking"),
+        "label": tx("Let moments help choose keepers"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -1615,7 +1615,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": tx("Let moments lift ranking"),
+        "label": tx("Let moments help choose keepers"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -1763,7 +1763,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": tx("Let moments lift ranking"),
+        "label": tx("Let moments help choose keepers"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -1916,7 +1916,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": tx("Let moments lift ranking"),
+        "label": tx("Let moments help choose keepers"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -2069,7 +2069,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": tx("Let moments lift ranking"),
+        "label": tx("Let moments help choose keepers"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -2217,7 +2217,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": tx("Let moments lift ranking"),
+        "label": tx("Let moments help choose keepers"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -2380,7 +2380,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": tx("Let moments lift ranking"),
+        "label": tx("Let moments help choose keepers"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -2538,7 +2538,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": tx("Let moments lift ranking"),
+        "label": tx("Let moments help choose keepers"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -2691,7 +2691,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": tx("Let moments lift ranking"),
+        "label": tx("Let moments help choose keepers"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -2849,7 +2849,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": tx("Let moments lift ranking"),
+        "label": tx("Let moments help choose keepers"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -3007,7 +3007,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": tx("Let moments lift ranking"),
+        "label": tx("Let moments help choose keepers"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -3170,7 +3170,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": tx("Let moments lift ranking"),
+        "label": tx("Let moments help choose keepers"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3287,7 +3287,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": tx("Let moments lift ranking"),
+        "label": tx("Let moments help choose keepers"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3404,7 +3404,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": tx("Let moments lift ranking"),
+        "label": tx("Let moments help choose keepers"),
         "on": false,
         "default": false,
         "overridden": false,
@@ -3521,7 +3521,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": tx("Let moments lift ranking"),
+        "label": tx("Let moments help choose keepers"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -3689,7 +3689,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": tx("Let moments lift ranking"),
+        "label": tx("Let moments help choose keepers"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -3847,7 +3847,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": tx("Let moments lift ranking"),
+        "label": tx("Let moments help choose keepers"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -4010,7 +4010,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": tx("Let moments lift ranking"),
+        "label": tx("Let moments help choose keepers"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -4168,7 +4168,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": tx("Let moments lift ranking"),
+        "label": tx("Let moments help choose keepers"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -4321,7 +4321,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": tx("Let moments lift ranking"),
+        "label": tx("Let moments help choose keepers"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -4519,7 +4519,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": tx("Let moments lift ranking"),
+        "label": tx("Let moments help choose keepers"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -4697,7 +4697,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": tx("Let moments lift ranking"),
+        "label": tx("Let moments help choose keepers"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -4875,7 +4875,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": tx("Let moments lift ranking"),
+        "label": tx("Let moments help choose keepers"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -5078,7 +5078,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": tx("Let moments lift ranking"),
+        "label": tx("Let moments help choose keepers"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -5271,7 +5271,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": tx("Let moments lift ranking"),
+        "label": tx("Let moments help choose keepers"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -5444,7 +5444,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": tx("Let moments lift ranking"),
+        "label": tx("Let moments help choose keepers"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -5592,7 +5592,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": tx("Let moments lift ranking"),
+        "label": tx("Let moments help choose keepers"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -5745,7 +5745,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": tx("Let moments lift ranking"),
+        "label": tx("Let moments help choose keepers"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -5923,7 +5923,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": tx("Let moments lift ranking"),
+        "label": tx("Let moments help choose keepers"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -6086,7 +6086,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": tx("Let moments lift ranking"),
+        "label": tx("Let moments help choose keepers"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -6234,7 +6234,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": tx("Let moments lift ranking"),
+        "label": tx("Let moments help choose keepers"),
         "on": true,
         "default": true,
         "overridden": false,
@@ -6377,7 +6377,7 @@ export default {
       },
       "rank": {
         "key": "moments_rank",
-        "label": tx("Let moments lift ranking"),
+        "label": tx("Let moments help choose keepers"),
         "on": true,
         "default": true,
         "overridden": false,

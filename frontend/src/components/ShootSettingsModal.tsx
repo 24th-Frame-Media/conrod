@@ -212,7 +212,7 @@ export function ShootSettingsModal({
           <div className="field-group">
             <label className="field-label" htmlFor="shoot-moments-threshold">{t("Moment confidence")}</label>
             <input id="shoot-moments-threshold" type="number" min={0.5} max={1} step={0.05} value={momentsThreshold} disabled={saving} onChange={(e) => setMomentsThreshold(e.target.value)} />
-            <small className="muted">{t("A moment must be this likely before it is shown as sure or can lift a frame. Below it, it shows as maybe and never changes ranking.")}</small>
+            <small className="muted">{t("A moment must be this likely before it is shown as sure or can make a frame a stronger pick. Below it, it shows as maybe and never changes which frame is kept.")}</small>
           </div>
 
           <div className="field-group toggles-group">

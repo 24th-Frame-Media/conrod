@@ -75,6 +75,13 @@ export function entryConfidence(attrs) {
 
 const makeKey = (name) => (text(name) ?? '').split(/\s+/)[0].toLowerCase();
 
+/** A race number without leading zeros, so a read of 02 and a read of 2 are one number. */
+export function numberKey(n) {
+  const s = text(n);
+  if (!s) return null;
+  return /^\d+$/.test(s) ? String(Number(s)) : s;
+}
+
 /**
  * Every car each race number was seen on in the album. `listed` is the entry-list car (null when the number is
  * not in the list); `others` are the other cars read under the same number, one per make, which are not in the
@@ -83,7 +90,7 @@ const makeKey = (name) => (text(name) ?? '').split(/\s+/)[0].toLowerCase();
 export function numberCars(rows) {
   const out = new Map();
   for (const attrs of rows ?? []) {
-    const number = text(attrs?.race_number);
+    const number = numberKey(attrs?.race_number);
     if (!number) continue;
     const info = out.get(number) ?? { listed: null, others: [], unsure: true };
     const state = entryState(attrs);

@@ -55,10 +55,10 @@ export function updateWhat(update) {
       const bits = quantBits(to.quant);
       const fromBits = quantBits(from.quant);
       if (bits && fromBits && bits < fromBits) {
-        return t('{bits} build: smaller and needs less video memory, and may read a little less exactly.', { bits: quantWords(to.quant) });
+        return t('Uses less video memory, and may read a little less exactly.');
       }
       if (bits && fromBits && bits > fromBits) {
-        return t('{bits} build: larger and needs more video memory, and may read a little more exactly.', { bits: quantWords(to.quant) });
+        return t('Uses more video memory, and may read a little more exactly.');
       }
       return t('The same version, built another way.');
     }

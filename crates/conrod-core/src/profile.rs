@@ -1071,7 +1071,7 @@ impl Feature {
             (Feature::Sponsors, _) => "Sponsors & livery",
             (Feature::Names, _) => "Names (from faces)",
             (Feature::MomentsDetect, _) => "Spot moments",
-            (Feature::MomentsRank, _) => "Let moments lift ranking",
+            (Feature::MomentsRank, _) => "Let moments help choose keepers",
         }
     }
 

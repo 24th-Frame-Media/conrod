@@ -20,7 +20,7 @@ import { tasteStacks } from '../lib/taste.mjs';
 import { albumSetting } from '../lib/album.mjs';
 import { albumVisionChoice, albumVisionOn } from '../lib/vision.mjs';
 import { WORKFLOW_OPTIONS, pipelineSteps, workflowIncludesCull, workflowIncludesIdentify, workflowLabel, workflowModeOf, type PipelineStep } from '../lib/workflow.mjs';
-import { everythingCount, hasReadings, identifyActionLabel, identifyNewLabel, identifyScopeOf, keeperCount } from '../lib/identify.mjs';
+import { everythingCount, hasReadings, identifyActionLabel, identifyScopeOf, keeperCount } from '../lib/identify.mjs';
 import { RERUN_STAGES, anyRerunRunning, rerunDoneText, rerunHint, rerunLabel, rerunStartedText, runningRerun, type RerunStage } from '../lib/rerun.mjs';
 import { call, engine } from '../lib/api';
 import { applyLine } from '../lib/apply.mjs';
@@ -326,7 +326,12 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
     setPicking(true);
   };
   const clearPicked = () => { setPicked(clearSelection()); pickAnchor.current = null; };
-  const toggleSelectionMode = () => { if (view === 'grid' && !stacked) setPicking((v) => !v); };
+  /** Selection needs one tile per photo; say why a stacked grid cannot start it. */
+  const toggleSelectionMode = () => {
+    if (view !== 'grid') return;
+    if (stacked) { toast(t('Switch Group to Individual photos to select several photos.')); return; }
+    setPicking((v) => !v);
+  };
   /** One batch through the selection bar: optimistic, parallel, and one undo step for the lot. */
   const bulkApply = (values: MarkValues) => {
     if (!canAct()) return;
@@ -810,7 +815,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
       }
     : !busy && scopeEligible > 0 && workflowIncludesIdentify(workflow)
     ? {
-        label: hasRead ? identifyNewLabel(scopeEligible) : identifyActionLabel(identifyScope, scopeEligible),
+        label: t('Identify {count}', { count: scopeEligible.toLocaleString() }),
         onClick: () => onIdentify(identifyScope, true),
         title: hasRead
           ? tn('{n} subject found since this album was identified; read only those', '{n} subjects found since this album was identified; read only those', scopeEligible, { n: scopeEligible.toLocaleString() })
@@ -1105,8 +1110,8 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
           <Icon name="x" size={13} />{currentExcluded ? t("Undo reject") : t("Reject")}
         </button>
         <StarControl value={frame ? frameStars(frame) : 0} onChange={(n) => frame && decide({ stars: n }, frame.id)} />
-        <button type="button" className={`ghost small decide-select${picking ? ' on' : ''}`} aria-pressed={picking}
-          title={t('Select several photos for a bulk edit (S)')} onClick={toggleSelectionMode}>
+        <button type="button" className={`ghost small decide-select${picking ? ' on' : ''}`} aria-pressed={picking} disabled={stacked}
+          title={stacked ? t('Switch Group to Individual photos to select several photos.') : t('Select several photos for a bulk edit (S)')} onClick={toggleSelectionMode}>
           <Icon name="check" size={13} />{t('Select')}<kbd>S</kbd>
         </button>
         <span className="spacer" />
@@ -1222,7 +1227,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
             setConfirmReset(null);
           }}
         >
-          <p>{t('This removes all {fields} detected or assigned in this album. Original photograph files and photo ratings remain untouched.', { fields: subject.fields.removed })}</p>
+          <p>{t('This removes all {fields} detected or assigned in this album. Original photograph files and photo ratings remain untouched.', { fields: t(subject.fields.removed) })}</p>
         </Confirm>
       )}
       {confirmReset === 'reset_detections' && (

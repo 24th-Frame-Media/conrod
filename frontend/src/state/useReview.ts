@@ -5,6 +5,7 @@ import { defaultPrefs, parsePrefs, prefsKey, type Grouping } from '../lib/album.
 import { nearestVisible } from '../lib/stacks.mjs';
 import { atLimit, capture, record, recordBatch, redo as redoHistory, undo as undoHistory, type UndoEntry } from '../lib/undo.mjs';
 import { createCullQueue } from '../lib/cullQueue.mjs';
+import { useLocale } from './useLocale';
 import type { Frame, MarkValues, Review } from '../lib/types';
 import type { Runner } from './hooks';
 import { useToast } from './toast';
@@ -92,7 +93,9 @@ export function useReview(jobId: number | null, run: Runner) {
     if (jobId != null) void run(async () => { await refresh(); await call('filling', {jobId}); });
   }, [jobId, refresh, run]);
 
-  const facts = useMemo(() => buildFacts(review), [review]);
+  // The facts carry the frame's plain-language notes, so a language switch rebuilds them.
+  const locale = useLocale();
+  const facts = useMemo(() => buildFacts(review), [review, locale]);
   const facets = useMemo(() => buildFacets(review.frames, facts), [review.frames, facts]);
   /** Every burst's keeper: manual picks if any, else the engine's pick. Always over the whole album. */
   const keepers = useMemo(() => keeperIds(review.frames, facts), [review.frames, facts]);

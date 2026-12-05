@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { asset } from '../lib/api';
 import { parseAttributes } from '../lib/review';
-import { entryNote, numberCars, readAlternative, sharedNumberNote, vehicleName } from '../lib/entryCheck.mjs';
+import { entryNote, numberCars, numberKey, readAlternative, sharedNumberNote, vehicleName } from '../lib/entryCheck.mjs';
 import { Icon, type IconName } from './basics';
 import { KeeperMark } from './Stars';
 import {
@@ -281,7 +281,7 @@ export function DetectionsTable({
             const isHovered = hoveredId === d.id;
             const vehicleTitle = vehicleName(a.make, a.model);
             const entry = entryNote(a);
-            const shared = a.race_number ? sharedNumberNote(a.race_number, carsByNumber.get(a.race_number)) : null;
+            const shared = a.race_number ? sharedNumberNote(numberKey(a.race_number) ?? a.race_number, carsByNumber.get(numberKey(a.race_number) ?? a.race_number)) : null;
             /** The model's own reading of a field the entry list replaced, shown beside it. */
             const alt = (field: string) => {
               const read = readAlternative(a, field);

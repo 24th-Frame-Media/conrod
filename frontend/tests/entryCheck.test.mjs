@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  carCount, entryConfidence, entryNote, modelWithoutMake, numberCars, numberWho, readAlternative, sharedNumberNote, vehicleName,
+  carCount, entryConfidence, entryNote, modelWithoutMake, numberCars, numberKey, numberWho, readAlternative, sharedNumberNote, vehicleName,
 } from '../src/lib/entryCheck.mjs';
 import { readOf } from '../src/lib/identified.mjs';
 
@@ -72,11 +72,11 @@ test('one number on several cars: the entry car first, the others named as not i
     '#1 was read on 4 different cars in this album. The entry list has it as Toyota GR Supra; Ford Mustang, Porsche 911 GT3 R, Subaru Crosstrek are not in the entry list.',
   );
 
-  const unknown = cars.get('021');
+  const unknown = cars.get('21');
   assert.equal(unknown.listed, null);
   assert.equal(unknown.unsure, true);
   assert.equal(numberWho(unknown), 'Ford Falcon +1');
-  assert.equal(sharedNumberNote('021', unknown), '#021 was read on 2 different cars in this album, and none is in the entry list.');
+  assert.equal(sharedNumberNote('21', unknown), '#21 was read on 2 different cars in this album, and none is in the entry list.');
 
   const eight = cars.get('8');
   assert.equal(numberWho(eight), 'Toyota GR Supra');
@@ -89,4 +89,20 @@ test('with no entry list nothing is marked unsure', () => {
   assert.equal(five.unsure, false);
   assert.equal(numberWho(five), 'Ford Falcon');
   assert.equal(sharedNumberNote('5', five), null);
+});
+
+
+test('a leading zero is the same race number', () => {
+  assert.equal(numberKey('02'), '2');
+  assert.equal(numberKey('2'), '2');
+  assert.equal(numberKey('007'), '7');
+  assert.equal(numberKey('1A'), '1A');
+  assert.equal(numberKey(''), null);
+  const cars = numberCars([
+    { race_number: '2', entry: 'confirmed', make: 'Toyota', model: 'GR Supra' },
+    { race_number: '02', entry: 'confirmed', make: 'Toyota', model: 'GR Supra' },
+  ]);
+  assert.equal(cars.size, 1);
+  assert.equal(cars.get('2').listed, 'Toyota GR Supra');
+  assert.deepEqual(cars.get('2').others, []);
 });

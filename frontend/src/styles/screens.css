@@ -99,11 +99,11 @@
 .note p { margin: 0; font-size: var(--fs-xs); }
 
 /* ── review ── */
-.review { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.review { flex: 1; min-height: 0; display: flex; flex-direction: column; container-type: inline-size; }
 /* One 48px bar: title and status line, the steps pill, then search, filters, size and the actions. */
-.toolbar { display: flex; align-items: center; flex-wrap: nowrap; gap: var(--space-2); height: var(--bar-h); padding: 0 var(--space-4); flex: none; background: var(--bg); border-bottom: 1px solid var(--line-soft); min-width: 0; }
+.toolbar { display: flex; align-items: center; align-content: center; flex-wrap: wrap; gap: 4px var(--space-2); height: auto; min-height: var(--bar-h); padding: 4px var(--space-4); flex: none; background: var(--bg); border-bottom: 1px solid var(--line-soft); min-width: 0; }
 .toolbar > * { flex: none; }
-.toolbar > .screen-bar-title { flex: 0 1 auto; max-width: 320px; }
+.toolbar > .screen-bar-title { flex: 0 1 auto; min-width: 96px; max-width: 320px; }
 .toolbar .screen-bar-title h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .toolbar > .spacer { flex: 1 1 0; min-width: 0; }
 /* One control height for every box in the bar, so the row reads as a single line. */
@@ -151,7 +151,7 @@
 .toolbar .reviewed-count { font: inherit; font-size: var(--fs-xs); white-space: nowrap; color: inherit; }
 .bar-narrow { display: inline-block; }
 .toolbar select.bar-wide { display: none; }
-@media (min-width: 1400px) { .toolbar select.bar-wide { display: block; } .bar-narrow { display: none; } }
+@container (min-width: 1400px) { .toolbar select.bar-wide { display: block; } .bar-narrow { display: none; } }
 
 /* The steps pill: what has been done to this album, and the menu behind it (workflow, run a step again, new cars to name). */
 .steps-pill > .menu-trigger { height: 32px; gap: var(--space-2); background: var(--fill-2); border-color: var(--line-soft); border-radius: 999px; padding: 0 var(--space-3); font-size: var(--fs-xs); color: var(--text-dim); }
@@ -167,6 +167,7 @@
 .steps-open { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid var(--text-mute); }
 .menu-note { margin: 0; padding: var(--space-2) var(--space-3); font-size: var(--fs-xs); color: var(--text-mute); max-width: 36ch; line-height: 1.4; }
 @media (max-width: 1500px) { .toolbar .reviewed-count, .toolbar .size-slider { display: none; } }
+@container (max-width: 1500px) { .review .reviewed-count, .review .size-slider { display: none; } }
 
 /* split button */
 .split-button { display: inline-flex; align-items: stretch; border-radius: var(--radius); overflow: hidden; vertical-align: middle; }

@@ -7,7 +7,7 @@ import { t } from './i18n.mjs';
 /** Detector and reader keys, as the engine stores them in the album's `overrides`. */
 export const DETECT_KEYS = ['vehicles', 'people', 'faces', 'animals'];
 export const READ_KEYS = ['numbers', 'plates', 'make_model', 'sponsors', 'names'];
-/** The moment judge's two switches: spot moments, and let them lift ranking. */
+/** The moment judge's two switches: spot moments, and let them help choose keepers. */
 export const MOMENT_KEYS = ['moments_detect', 'moments_rank'];
 
 const rowsOf = (summary) => [...summary.detects, ...summary.reads, summary.moments.detect, summary.moments.rank];

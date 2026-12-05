@@ -32,7 +32,7 @@ test('each kind of update has a plain headline with its size', () => {
 test('the one line says what changed without jargon', () => {
   assert.equal(updateWhat(newer), 'Version 4 to version 5. Your settings stay as they are.');
   assert.match(updateWhat(changed), /improved build of the version you have/);
-  assert.match(updateWhat(smaller), /^4-bit build: smaller and needs less video memory/);
+  assert.match(updateWhat(smaller), /^Uses less video memory/);
   for (const u of [newer, changed, smaller]) {
     assert.ok(!/q8_0|q4_k_m|gguf|sha/i.test(updateWhat(u) + updateHeadline(u)), 'no file jargon');
     assert.ok(!(updateWhat(u) + updateHeadline(u)).includes('\u2014'), 'no em dashes');

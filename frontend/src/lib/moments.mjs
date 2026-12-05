@@ -48,7 +48,7 @@ export function momentsOf(stored, vocabulary = [], threshold = DEFAULT_THRESHOLD
   };
 }
 
-/** Why a frame was lifted, in the photographer's words, or '' when nothing lifts it. `rankOn` is the album's switch;
+/** Why a frame ranks higher, in the photographer's words, or '' when no moment raises it. `rankOn` is the album's switch;
  *  a tag the album ranks on is preferred, but a confident tag outside the request list still lifts: a meet album
  *  ranks on both vehicle vocabularies while its request list is only the album preset's own, so a car-meet frame
  *  lifted by `bike_detail` must still explain itself. */
@@ -63,7 +63,7 @@ export function liftNote(stored, vocabulary, threshold, rankOn) {
   const bits = [];
   if (best) bits.push(t(best.label).toLowerCase());
   if (peak) bits.push(t('peak of the burst'));
-  return bits.length ? t('Lifted: {reasons}', { reasons: bits.join(', ') }) : '';
+  return bits.length ? t('This makes the frame a stronger pick: {reasons}', { reasons: bits.join(', ') }) : '';
 }
 
 /** One frame's confident tags, for the facet list. */

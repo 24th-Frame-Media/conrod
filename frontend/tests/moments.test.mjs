@@ -35,15 +35,15 @@ test('thresholds the engine would refuse fall back to the default', () => {
 });
 
 test('the lift is explained, and only with ranking on', () => {
-  assert.equal(liftNote(stored, vocab, 0.85, true), 'Lifted: first kiss, peak of the burst');
+  assert.equal(liftNote(stored, vocab, 0.85, true), 'This makes the frame a stronger pick: first kiss, peak of the burst');
   assert.equal(liftNote(stored, vocab, 0.85, false), '');
   assert.equal(liftNote(JSON.stringify({ readings: [{ tag: 'confetti', p: 0.7 }] }), vocab, 0.85, true), '');
   // A confident tag outside the request list still lifts, named from its tag: the
   // engine may rank on a list the summary does not carry (a meet's other vehicle).
-  assert.equal(liftNote(JSON.stringify({ readings: [{ tag: 'tyre_smoke', p: 0.99 }] }), vocab, 0.85, true), 'Lifted: tyre smoke');
+  assert.equal(liftNote(JSON.stringify({ readings: [{ tag: 'tyre_smoke', p: 0.99 }] }), vocab, 0.85, true), 'This makes the frame a stronger pick: tyre smoke');
   // The strongest tag is the one named.
   const two = JSON.stringify({ readings: [{ tag: 'confetti', p: 0.95 }, { tag: 'first_kiss', p: 0.95 }] });
-  assert.equal(liftNote(two, vocab, 0.85, true), 'Lifted: first kiss');
+  assert.equal(liftNote(two, vocab, 0.85, true), 'This makes the frame a stronger pick: first kiss');
 });
 
 test('a meet album explains a lift by the other vehicle vocabulary', () => {
@@ -52,10 +52,10 @@ test('a meet album explains a lift by the other vehicle vocabulary', () => {
   assert.ok(!carMeet.some((v) => v.key === 'bike_detail'), 'the car meet asks car questions');
   const bike = bikeMeet.find((v) => v.key === 'bike_detail');
   const carFrame = JSON.stringify({ readings: [{ tag: 'bike_detail', p: 0.93, calibrated: true }] });
-  assert.equal(liftNote(carFrame, carMeet, 0.85, true), `Lifted: ${bike.label.toLowerCase()}`);
+  assert.equal(liftNote(carFrame, carMeet, 0.85, true), `This makes the frame a stronger pick: ${bike.label.toLowerCase()}`);
   // A tag the request list knows is still preferred, even below an unknown one.
   const mixed = JSON.stringify({ readings: [{ tag: 'bike_detail', p: 0.99 }, { tag: 'engine_bay', p: 0.9 }] });
-  assert.equal(liftNote(mixed, carMeet, 0.85, true), `Lifted: ${carMeet.find((v) => v.key === 'engine_bay').label.toLowerCase()}`);
+  assert.equal(liftNote(mixed, carMeet, 0.85, true), `This makes the frame a stronger pick: ${carMeet.find((v) => v.key === 'engine_bay').label.toLowerCase()}`);
 });
 
 test('an unverified vision-model reading says so', () => {

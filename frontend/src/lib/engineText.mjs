@@ -95,6 +95,7 @@ const EXACT = {
   'Checking models': () => t('Checking models'),
   'Looking for ExifTool': () => t('Looking for ExifTool'),
   'Checking the graphics card': () => t('Checking the graphics card'),
+  'Ready': () => t('Ready'),
   'No albums yet': () => t('No albums yet'),
   'Nothing to resume': () => t('Nothing to resume'),
   'Unfinished scans ready to resume': () => t('Unfinished scans ready to resume'),

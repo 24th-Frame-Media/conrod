@@ -292,7 +292,7 @@ export function summaryLines(profile) {
       title: choiceTitle(preset),
       looks: names(s.detects),
       reads: names(s.reads),
-      moments: s.moments.detect.on ? (s.moments.rank.on ? tx('spots moments and lets them lift frames') : tx('spots moments, never lifts frames')) : '',
+      moments: s.moments.detect.on ? (s.moments.rank.on ? tx('spots moments and lets them help choose keepers') : tx('spots moments, never lets them choose keepers')) : '',
       blur: p.blur ?? s.blur,
     };
   });

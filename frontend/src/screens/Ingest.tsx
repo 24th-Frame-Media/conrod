@@ -566,7 +566,7 @@ export function IngestScreen({
                       title={[car.make, car.model, car.team].filter(Boolean).join(' · ') || t('Subject read')} onClick={() => pickCar(car.detection_id)}>
                       <StripThumb src={thumb} />
                       <span className="id-card-num">{car.number ? hash(car.number) : state}</span>
-                      <span className="id-card-make">{vehicleName(car.make, car.model) || car.plate || (visionOff ? t('Vision off') : subject.fields.notRead)}</span>
+                      <span className="id-card-make">{vehicleName(car.make, car.model) || car.plate || (visionOff ? t('Vision off') : t(subject.fields.notRead))}</span>
                       <span className={`id-card-conf ${car.number ? (car.entry === 'not_listed' ? 'warn' : tone) : 'none'}`} title={car.entry === 'not_listed' ? t('Not in the entry list') : undefined}>{car.number && entryConfidence(car) ? entryConfidence(car) : conf != null ? `${conf}%` : car.number ? t('not sure') : ' '}</span>
                     </button>
                   );

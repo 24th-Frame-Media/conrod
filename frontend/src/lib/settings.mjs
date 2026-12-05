@@ -153,7 +153,7 @@ export const FIELDS = {
   },
   moments_threshold: {
     label: tx('Moment confidence'), kind: 'number', album: true,
-    hint: tx('A moment must be this likely (0.5 to 1) before it is shown as sure or can lift a frame. Below it, down to 0.5, it shows as maybe and never changes ranking.'),
+    hint: tx('A moment must be this likely (0.5 to 1) before it is shown as sure or can make a frame a stronger pick. Below it, down to 0.5, it shows as maybe and never changes which frame is kept.'),
   },
   moments_transport: {
     label: tx('Where it runs'), kind: 'segmented',
@@ -344,7 +344,7 @@ export const SECTIONS = [
   },
   {
     id: 'moments-tuning', tab: 'identification', title: tx('Moment confidence'), advanced: true,
-    hint: tx('How sure a moment must be before it is shown as sure or can lift a frame.'),
+    hint: tx('How sure a moment must be before it is shown as sure or can make a frame a stronger pick.'),
     keys: ['moments_threshold'],
   },
   {

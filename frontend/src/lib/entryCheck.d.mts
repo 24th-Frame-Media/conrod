@@ -9,6 +9,7 @@ export function readVehicle(attrs: EntryAttrs | null | undefined): string;
 export function readAlternative(attrs: EntryAttrs | null | undefined, field: string): string | null;
 export function entryNote(attrs: EntryAttrs | null | undefined): { kind: 'confirmed' | 'conflict' | 'not_listed'; label: string; title: string } | null;
 export function entryConfidence(attrs: EntryAttrs | null | undefined): string | null;
+export function numberKey(n: string | null | undefined): string | null;
 export function numberCars(rows: readonly (EntryAttrs | null | undefined)[]): Map<string, NumberCars>;
 export function carCount(info: NumberCars | null | undefined): number;
 export function numberWho(info: NumberCars | null | undefined): string;

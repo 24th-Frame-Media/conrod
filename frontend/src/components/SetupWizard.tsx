@@ -299,7 +299,7 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
                 <label className="wizard-radio">
                   <input type="checkbox" checked={momentsRank} onChange={(e) => setMomentsRank(e.target.checked)} />
                   <span>
-                    <b>{t("Let moments lift frames")}</b>
+                    <b>{t("Let moments help choose keepers")}</b>
                     <small>
                       {t("Conrod spots a first kiss, tyre smoke or a jump at its peak, and uses it to choose between frames that are equally sharp.\n                      It can be wrong, so a moment it is not sure about is only labelled Maybe. It never rescues a blurred frame and never pushes a sharp one down.")}</small>
                   </span>
