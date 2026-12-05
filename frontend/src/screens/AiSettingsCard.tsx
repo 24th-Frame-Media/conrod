@@ -884,8 +884,8 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
       <p className="cost-line">{t("Free. Nothing is uploaded.")}</p>
       <div className="mo-scroll">
         <h3 className="mo-group">{t("Reads photos")}</h3>
-        {readerPacksBlock(true)}
         {BUILTIN.models.filter((m) => m.role === 'vision').map(builtinRow)}
+        {readerPacksBlock(true)}
         <h3 className="mo-group">{t("Makes decisions")}</h3>
         {momentSt.path === 'cloud' && (
           <p className="mo-served">{t('Moments are judged by {helper}', { helper: momentSt.label })}{t(". The download below is only for this PC's local model.")}</p>

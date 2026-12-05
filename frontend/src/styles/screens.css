@@ -2520,11 +2520,11 @@
 .settings-scroll { flex: 1; min-width: 0; overflow-y: auto; }
 .settings-page {
   width: 100%;
-  max-width: calc(760px + var(--space-8) * 2);
+  max-width: calc(980px + var(--space-8) * 2);
   box-sizing: border-box;
   padding: var(--space-6) var(--space-8) var(--space-8);
 }
-.settings-tab-content, .settings-search { max-width: 760px; }
+.settings-tab-content, .settings-search { max-width: 980px; }
 .settings-head { display: block; margin-bottom: var(--space-4); }
 .settings-main { min-width: 0; max-width: none; }
 .settings-sidebar { width: auto; margin-left: 0; padding-top: var(--space-5); top: 20px; }
