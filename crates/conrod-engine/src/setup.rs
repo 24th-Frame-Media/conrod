@@ -458,7 +458,11 @@ fn ensure_rows(
             }
         };
         match assets::install(asset, &asset.folder(), stop, &mut report) {
-            Ok(_) => task.finish(),
+            Ok(_) => {
+                // The update check compares against this verified hash.
+                crate::updates::record_install(asset);
+                task.finish();
+            }
             Err(e) => {
                 task.fail(e.clone());
                 progress_error(&row_id, &e);
@@ -706,6 +710,8 @@ fn remove_pack_with(
         }
         removed.push(id);
     }
+    // A newer build an update installed under another name goes too.
+    crate::updates::forget_pack_files(&pack_assets(pack));
     Ok(json!({"pack": pack.id, "removed": removed}))
 }
 

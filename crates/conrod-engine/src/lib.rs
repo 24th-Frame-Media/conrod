@@ -157,6 +157,7 @@ pub mod taste;
 mod testkit;
 #[cfg(test)]
 mod vlmeval;
+pub mod updates;
 pub mod vram_fit;
 pub mod watching;
 
