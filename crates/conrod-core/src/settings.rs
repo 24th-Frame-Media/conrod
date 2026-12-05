@@ -1057,12 +1057,28 @@ impl Settings {
         data_root().join("settings.json")
     }
 
-    /// Read settings. A missing file is the defaults -- that is a first run.
-    /// A file that will not parse is not silently replaced: it is moved aside
-    /// as `settings.json.corrupt-<unix millis>` and the returned settings carry
+    /// The settings a brand-new install starts with: the built-in reader, never
+    /// the legacy Ollama service. An existing file keeps its own provider (see
+    /// [`Settings::load`]); this is only the starting point when none exists.
+    pub fn fresh() -> Settings {
+        let mut settings = Settings {
+            vlm_provider: "builtin".into(),
+            vlm_model: "conrod-spotter-2b".into(),
+            vlm_host: String::new(),
+            ..Settings::default()
+        };
+        settings.seed_vlm_services();
+        settings
+    }
+
+    /// Read settings. A missing file starts on the built-in reader -- that is a
+    /// first run. An existing file keeps the provider it names. A file that will
+    /// not parse is not silently replaced: it is moved aside as
+    /// `settings.json.corrupt-<unix millis>` and the returned settings carry
     /// [`Settings::corrupt`], so the screen can say so and the person never
     /// loses keys to a crash-truncated write without being told.
     pub fn load(path: &Path) -> Settings {
+        let mut fresh = false;
         let (mut stored, corrupt) = match std::fs::read_to_string(path) {
             Ok(text) => match serde_json::from_str::<Value>(&text) {
                 Ok(Value::Object(map)) => (map, None),
@@ -1072,10 +1088,14 @@ impl Settings {
                 }
                 Err(e) => (Map::new(), set_aside(path, &e.to_string())),
             },
-            // A missing file is the ordinary first run. Anything else (a
+            // A missing file is the ordinary first run: it starts on the
+            // built-in reader, not the legacy Ollama service. Anything else (a
             // permission problem, a directory in its place) is left alone and
             // not reported as corruption: nothing was lost by this read.
-            Err(_) => (Map::new(), None),
+            Err(e) => {
+                fresh = e.kind() == std::io::ErrorKind::NotFound;
+                (Map::new(), None)
+            }
         };
         // A file written by an older build: its 4.0 burst gap meant the default
         // (1.5 s), not four seconds. Rewrite it once, in place. A file from
@@ -1091,7 +1111,11 @@ impl Settings {
             // once and rewrite the file.
             migrated |= drop_builtin_vision_services(&mut stored);
         }
-        let mut settings = Settings::default().apply(&stored);
+        let mut settings = if fresh {
+            Settings::fresh()
+        } else {
+            Settings::default().apply(&stored)
+        };
         // One spelling of the moment strategy, whatever the file holds: a
         // missing or nonsense word is the default, least busy.
         settings.moments_strategy = moments_strategy_word(&settings.moments_strategy).to_string();
@@ -1947,6 +1971,32 @@ mod tests {
         });
         assert_eq!(settings.vision_model(), "glm-5.3-flash");
         assert!(settings.has_vision_service());
+    }
+
+    #[test]
+    fn a_fresh_settings_seeds_the_builtin_reader_not_ollama() {
+        let settings = Settings::fresh();
+        assert_eq!(settings.vlm_services.len(), 1);
+        let only = &settings.vlm_services[0];
+        assert_eq!(only.provider, "builtin");
+        assert_eq!(only.model, "conrod-spotter-2b");
+        assert!(only.enabled);
+        assert_eq!(settings.vision_model(), "conrod-spotter-2b");
+    }
+
+    #[test]
+    fn a_missing_settings_file_starts_on_the_builtin_reader() {
+        let root = std::env::temp_dir().join(format!("conrod-fresh-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("settings.json");
+        let _ = std::fs::remove_file(&path);
+        let settings = Settings::load(&path);
+        assert_eq!(settings.vlm_services.len(), 1);
+        assert_eq!(settings.vlm_services[0].provider, "builtin");
+        assert_eq!(settings.vlm_services[0].model, "conrod-spotter-2b");
+        assert!(settings.vlm_services[0].enabled);
+        assert!(settings.vlm_services[0].host.is_empty());
+        std::fs::remove_dir_all(&root).ok();
     }
 
     fn services_of(map: &Map<String, Value>) -> Vec<(String, String, String, bool)> {

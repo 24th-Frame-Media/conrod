@@ -18,6 +18,7 @@ fn settings_for(provider: &str) -> Settings {
     let mut settings = Settings::default();
     match provider {
         "ollama" => {
+            settings.vlm_provider = "ollama".into();
             settings.vlm_model = "qwen2.5vl:7b".into();
             settings.vlm_host = "http://127.0.0.1:11434".into();
         }
@@ -624,6 +625,7 @@ fn ollama_carries_the_think_flag_on_the_wire() {
 
     let (base, server) = capture_once();
     let settings = Settings {
+        vlm_provider: "ollama".into(),
         vlm_host: base,
         ..Settings::default()
     };
