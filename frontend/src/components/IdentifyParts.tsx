@@ -27,7 +27,7 @@ function VisionWhy({ reason, onAction }: { reason: VisionOffReason; onAction?: (
 /** The photo the subject was read from, by file name; a crop's own file name says nothing. */
 const caption = (item: IdentifyItem) => item.path?.split(/[\\/]/).pop() || fileName(item);
 
-export const hash = (number: string | null | undefined) => (number ? (number.startsWith('#') ? number : `#${number}`) : t('None'));
+export const hash = (number: string | null | undefined) => (number ? (number.startsWith('#') ? number : `#${number}`) : t('No number'));
 
 /** A field chip under the model's reply, only when the engine read something. */
 export function Chips({ item }: { item: IdentifyItem }) {
