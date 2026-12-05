@@ -1,6 +1,7 @@
 // What a judge saw in a frame (the engine stores it as JSON on the image), split the way ranking splits it:
 // a moment that reaches the album's threshold is sure and may lift the frame; below it, down to 0.5, it is
 // only a "maybe". Pure, so node --test can import it.
+import { t } from './i18n.mjs';
 
 export const DEFAULT_THRESHOLD = 0.85;
 export const MAYBE_FLOOR = 0.5;
@@ -60,9 +61,9 @@ export function liftNote(stored, vocabulary, threshold, rankOn) {
   const pool = counted.length ? counted : sure;
   const best = pool.length ? pool.reduce((a, b) => (weightOf(b.tag) > weightOf(a.tag) ? b : a)) : null;
   const bits = [];
-  if (best) bits.push(best.label.toLowerCase());
-  if (peak) bits.push('peak of the burst');
-  return bits.length ? `Lifted: ${bits.join(', ')}` : '';
+  if (best) bits.push(t(best.label).toLowerCase());
+  if (peak) bits.push(t('peak of the burst'));
+  return bits.length ? t('Lifted: {reasons}', { reasons: bits.join(', ') }) : '';
 }
 
 /** One frame's confident tags, for the facet list. */
@@ -72,5 +73,5 @@ export function sureTags(stored, threshold = DEFAULT_THRESHOLD) {
 
 /** One line for a tooltip or chip: "First kiss 96%" and, when the judge is only a vision model, "(unverified)". */
 export function describe(moment) {
-  return `${moment.label} ${Math.round(moment.p * 100)}%${moment.calibrated ? '' : ' (unverified)'}`;
+  return t('{moment} {percent}%{unverified}', { moment: t(moment.label), percent: Math.round(moment.p * 100), unverified: moment.calibrated ? '' : ` ${t('(unverified)')}` });
 }

@@ -229,13 +229,13 @@ export function StackGrid({ stacks, selectedKey, selectedId, expandedKey, keeper
             <div className="burst-expanded-head">
               <b>{openStack.title} · {openStack.frames.length} {openStack.photoWord ?? 'frames'}{openStack.total > openStack.frames.length ? ` of ${openStack.total}` : ''}</b>
               {!openStack.keepers.length && openStack.lead.burst_key != null && softBursts?.get(openStack.lead.burst_key) && (
-                <span className="no-keeper-note">· No keeper: all {softBursts.get(openStack.lead.burst_key)!.size} frames are soft</span>
+                <span className="no-keeper-note">{t('· No keeper: all {frames} frames are soft', { frames: softBursts.get(openStack.lead.burst_key)!.size })}</span>
               )}
               <span className="stack-hint">{t("In shooting order · ← → to move, Esc to close")}</span>
             </div>
             <div className="stack-actions">
-              <span className={`stack-kept${openKept ? ' has' : ' none'}`} title={`${openKept} of ${openFrames.length} frames in this stack are kept`}>kept {openKept} / {openFrames.length}</span>
-              {openLowStar && <span className="low-stars inline" title={`No highly rated frame in this burst (best is ${openBest}★)`}>{openLowStar}</span>}
+              <span className={`stack-kept${openKept ? ' has' : ' none'}`} title={t('{kept} of {frames} frames in this stack are kept', { kept: openKept, frames: openFrames.length })}>{t('kept {kept} / {frames}', { kept: openKept, frames: openFrames.length })}</span>
+              {openLowStar && <span className="low-stars inline" title={t('No highly rated frame in this burst (best is {best}★)', { best: openBest })}>{openLowStar}</span>}
               <button type="button" className="ghost small" title={t("Keep the focused frame and cull every other frame of this stack (B)")}
                 onClick={() => onStackAction?.(openStack, 'keep')}>{t("Keep this, cull rest")}</button>
               <button type="button" className="ghost small" title={t("Cull every frame of this stack (Shift+B)")}

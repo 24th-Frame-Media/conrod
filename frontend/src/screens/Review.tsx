@@ -91,10 +91,10 @@ function IdentificationBanner({ task, settings, title, onSkip }: { task: Task; s
           <span className="identify-strip-pct">{percent}%</span>
           <span className="identify-strip-sep">·</span>
           <span className="identify-strip-file selectable" title={task.detail}>{currentItem(task)}</span>
-          <span className="identify-strip-count selectable">({task.done.toLocaleString()} of {task.total.toLocaleString()})</span>
+          <span className="identify-strip-count selectable">{t('({done} of {total})', { done: task.done.toLocaleString(), total: task.total.toLocaleString() })}</span>
         </div>
         <div className="identify-strip-right">
-          {models.length > 0 && <span className="identify-strip-models selectable">Using {models.join(' · ')}</span>}
+          {models.length > 0 && <span className="identify-strip-models selectable">{t('Using {models}', { models: models.join(' · ') })}</span>}
           <button
             type="button"
             className="ghost small identify-strip-skip"
@@ -147,7 +147,7 @@ function describe(stack: Stack<Frame>, facts: Map<number, FrameFacts>, ranks: Ma
   const x = facts.get(stack.lead.id);
   const title = x?.vehicle || x?.plate || (x?.number && `#${x.number}`) || filename(stack.lead.path);
   const n = stack.frames.length;
-  const photos = n === stack.total ? `${n} photo${n === 1 ? '' : 's'}` : `${n} of ${stack.total} photos`;
+  const photos = n === stack.total ? (n === 1 ? t('1 photo') : t('{n} photos', { n })) : t('{n} of {total} photos', { n, total: stack.total });
   return { ...stack, title, subtitle: `${photos}${x?.plate ? ` · ${x.plate}` : ''}${x?.number ? ` · #${x.number}` : ''}${x?.team ? ` · ${x.team}` : ''}`, ranks };
 }
 
@@ -530,7 +530,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
     if (!frame) return '';
     if (!viewerStack) return `${(frames.findIndex((f) => f.id === frame.id) + 1).toLocaleString()} / ${frames.length.toLocaleString()}`;
     const i = viewerStack.frames.findIndex((f) => f.id === frame.id);
-    return `Frame ${i + 1} of ${viewerStack.frames.length} · burst ${(navStacks.indexOf(viewerStack) + 1).toLocaleString()} of ${navStacks.length.toLocaleString()}`;
+    return t('Frame {index} of {frames} · burst {burst} of {bursts}', { index: i + 1, frames: viewerStack.frames.length, burst: (navStacks.indexOf(viewerStack) + 1).toLocaleString(), bursts: navStacks.length.toLocaleString() });
   })();
   const toggleStack = (stack: StackView) => {
     const here = selected != null && stack.frames.some((f) => f.id === selected);
@@ -639,8 +639,8 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
     ...(rerunStageItems.length > 0 ? [{ type: 'divider' as const }] : []),
     {
       id: 'group',
-      label: `Regroup ${subject.many}`,
-      hint: `Group the same ${subject.many} across bursts`,
+      label: t('Regroup {subjects}', { subjects: subject.many }),
+      hint: t('Group the same {subjects} across bursts', { subjects: subject.many }),
       disabled: rerunBusy,
       onClick: () => {
         void run(async () => {
@@ -733,7 +733,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
       {
         id: 'identify_keepers',
         label: identifyLabels.keepers,
-        hint: `Read plates, numbers and the ${subject.one} on your keeper, or the suggested one`,
+        hint: t('Read plates, numbers and the {subject} on your keeper, or the suggested one', { subject: subject.one }),
         badge: keeperEligible > 0 ? keeperEligible.toLocaleString() : undefined,
         disabled: busy || identifying || keeperEligible === 0,
         onClick: () => onIdentify('keepers', true),
@@ -813,7 +813,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
     ...(hasRead && !identifying && (newToRead > 0 || identifyStale) ? [
       { type: 'divider' as const },
       { type: 'header' as const, label: [
-        newToRead > 0 ? `${newToRead.toLocaleString()} new ${newToRead === 1 ? subject.one : subject.many} to read` : null,
+        newToRead > 0 ? t('{count} new {subjects} to read', { count: newToRead.toLocaleString(), subjects: newToRead === 1 ? subject.one : subject.many }) : null,
         identifyStale ? 'reader settings changed' : null,
       ].filter(Boolean).join(' · ') },
       ...(newToRead > 0 ? [{ id: 'identify_new', label: 'Identify new only', onClick: () => onIdentify(identifyScope, true) }] : []),
@@ -829,7 +829,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
     {
       id: 'shoot_settings',
       label: 'Shoot type and settings…',
-      hint: `Shoot type: ${profileLabel(currentProfile)}`,
+      hint: t('Shoot type: {type}', { type: t(profileLabel(currentProfile)) }),
       onClick: () => setShootSettingsOpen(true),
     },
     { type: 'divider' },
@@ -886,7 +886,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
       label: 'Rename album…',
       onClick: () => {
         const currentName = currentJob?.label ?? '';
-        const next = window.prompt('Rename album to:', currentName);
+        const next = window.prompt(t('Rename album to:'), currentName);
         if (next && next.trim() && next.trim() !== currentName) {
           void run(async () => {
             await call('rename_job', { jobId, label: next.trim() });
@@ -915,16 +915,16 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
       <div className={`review-under top${view !== 'grid' ? ' away' : ''}`} aria-hidden={view !== 'grid' ? true : undefined}>
       <div className="toolbar">
         <div className="screen-bar-title">
-          <h1 title={currentJob?.root}>{currentJob?.label ?? 'Album'}</h1>
+          <h1 title={currentJob?.root}>{currentJob?.label ?? t('Album')}</h1>
           <span className="screen-bar-sub">
             {currentProfile && (
-              <button type="button" className="bar-link" title={`Shoot type: ${profileLabel(currentProfile)}. Click to change it or the detection options.`} onClick={() => setShootSettingsOpen(true)}>
+              <button type="button" className="bar-link" title={t('Shoot type: {type}. Click to change it or the detection options.', { type: t(profileLabel(currentProfile)) })} onClick={() => setShootSettingsOpen(true)}>
                 {profileLabel(currentProfile)}
               </button>
             )}
             {stacked && workflow !== 'identify' && (
               <span className="reviewed-count" title={t("Bursts where every frame is kept or culled, over the whole album")}>
-                {currentProfile ? t(" · ") : ''}{progress.reviewed.toLocaleString()} of {progress.total.toLocaleString()} {t("bursts reviewed")}</span>
+                {currentProfile ? t(" · ") : ''}{t('{reviewed} of {total} {bursts}', { reviewed: progress.reviewed.toLocaleString(), total: progress.total.toLocaleString(), bursts: t("bursts reviewed") })}</span>
             )}
           </span>
         </div>
@@ -1107,7 +1107,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
             setConfirmReset(null);
           }}
         >
-          <p>This removes all {subject.fields.removed} detected or assigned in this album. Original photograph files and photo ratings remain untouched.</p>
+          <p>{t('This removes all {fields} detected or assigned in this album. Original photograph files and photo ratings remain untouched.', { fields: subject.fields.removed })}</p>
         </Confirm>
       )}
       {confirmReset === 'reset_detections' && (
@@ -1165,8 +1165,8 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
             <div className="identify-title">
               <Icon name="eye" size={16} />
               <div>
-                <b>{t("Scan in progress")}{scanTask && scanTask.total > 0 ? ` · ${pct(scanTask.done, scanTask.total)}% of this step` : ''}</b>
-                <span>{t("Review is showing the frames already measured. Verdicts on finished bursts can still change; more frames arrive as the scan runs.")}{scanTask?.eta != null ? ` About ${etaText(scanTask.eta)} left in this stage.` : ''}</span>
+                <b>{t("Scan in progress")}{scanTask && scanTask.total > 0 ? ` · ${t('{percent}% of this step', { percent: pct(scanTask.done, scanTask.total) })}` : ''}</b>
+                <span>{t("Review is showing the frames already measured. Verdicts on finished bursts can still change; more frames arrive as the scan runs.")}{scanTask?.eta != null ? ` ${t('About {eta} left in this stage.', { eta: etaText(scanTask.eta) })}` : ''}</span>
               </div>
               <button className="ghost small" onClick={onWatchScan}>{t("Watch scan")}</button>
             </div>
@@ -1185,7 +1185,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
               onReject={(id, rejected) => decide({ rejected }, id)} onPick={acceptSuggestion} onDecide={(id, values) => decide(values, id)} empty={emptyState} />}
       </div>
       <div className="grid-hint">
-        <kbd>P</kbd> keep · <kbd>X</kbd> reject · <kbd>1–5</kbd> stars · <kbd>Tab</kbd> {t("next burst")}{onHelp && <> · <button type="button" className="link-btn" onClick={onHelp}><kbd>?</kbd> all keys</button></>}
+        <kbd>P</kbd> {t("keep")} · <kbd>X</kbd> {t("reject")} · <kbd>1–5</kbd> {t("stars")} · <kbd>Tab</kbd> {t("next burst")}{onHelp && <> · <button type="button" className="link-btn" onClick={onHelp}><kbd>?</kbd> {t("all keys")}</button></>}
       </div>
       </div>
       <ReviewSidebar view={view} onView={(v) => { verbs.current.setView(v); if (v === 'loupe') onOpenViewer(); }} filters={filters} patch={patchFilters}

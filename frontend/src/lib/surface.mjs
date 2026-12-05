@@ -215,10 +215,10 @@ export function vramView(identifyVram = null) {
   const showWarning = !fitsBoth && identifyVram != null;
   const warning = !fitsBoth
     ? (numbers.decision && numbers.vision && numbers.card
-      ? `This PC can hold one model at a time: Decision ${numbers.decision} + Vision ${numbers.vision} > ${numbers.card}.`
-      : 'This PC can only hold one of the two models at a time.')
+      ? t('This PC can hold one model at a time: Decision {decision} + Vision {vision} > {card}.', { decision: numbers.decision, vision: numbers.vision, card: numbers.card })
+      : t('This PC can only hold one of the two models at a time.'))
     : '';
-  const serialExplanation = 'Conrod finishes every frame with the first model before loading the second.';
+  const serialExplanation = t('Conrod finishes every frame with the first model before loading the second.');
   return { present: identifyVram != null, cardBytes, decisionBytes, visionBytes, fitsBoth, mode, numbers, showWarning, warning, serialExplanation };
 }
 
@@ -289,8 +289,8 @@ export function concurrencyView(identifyVram = null, settings = {}) {
   };
   const mode = v.fitsBoth ? v.mode : 'serial';
   const explanation = !v.fitsBoth ? v.serialExplanation
-    : mode === 'serial' ? 'Stages stay in order: Decision finishes before Vision loads.'
-      : 'Both models fit. The seat preference sets how many workers each stage uses; the stages still run in order.';
+    : mode === 'serial' ? t('Stages stay in order: Decision finishes before Vision loads.')
+      : t('Both models fit. The seat preference sets how many workers each stage uses; the stages still run in order.');
   return { ...v, ...local, seats, visible: local.bothLocal, mode, explanation };
 }
 

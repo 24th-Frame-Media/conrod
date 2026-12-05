@@ -196,8 +196,8 @@ export function App() {
     // A skip is stored on the album and read by every later run: say so, and say how to undo it.
     if (action === 'stage_skip') {
       toast(extra?.skip === false
-        ? `${stageName(stage)} will run again on later runs of this album.`
-        : `${stageName(stage)} skipped. It stays skipped on later runs of this album until you undo it.`, { tone: 'ok' });
+        ? t('{stage} will run again on later runs of this album.', { stage: stageName(stage) })
+        : t('{stage} skipped. It stays skipped on later runs of this album until you undo it.', { stage: stageName(stage) }), { tone: 'ok' });
     }
   });
   /** Resume one parked stage (not the scan): the stage control, never `resume_scan`. */
@@ -427,7 +427,7 @@ export function App() {
         activity={<ActivityBlock status={status} jobs={eng.jobs} models={eng.models} health={health} actions={actions} defaultOpen={dev?.popover ?? false}
           scanRows={runSnapshot.jobs} activeJobId={runSnapshot.activeJob ?? status.activeJob} onOpenJob={openJob} scanPaused={runSnapshot.paused} parkedStages={runSnapshot.parkedStages} />}
         onImport={() => setShowImport(true)} onSettings={() => setPage('Settings')} onHelp={() => setHelp(true)} />
-      {!layout.sideHidden && <PanelResizer edge="right" size={layout.sideW} onSize={layout.setSideW} onReset={layout.resetSideW} label="Resize the sidebar" />}
+      {!layout.sideHidden && <PanelResizer edge="right" size={layout.sideW} onSize={layout.setSideW} onReset={layout.resetSideW} label={t("Resize the sidebar")} />}
       <button type="button" className={`edge-btn side${layout.sideHidden ? ' off' : ''}`} onClick={() => layout.toggle('side')}
         title={layout.sideHidden ? t('Show the sidebar (F7)') : t('Hide the sidebar (F7)')} aria-label={layout.sideHidden ? t('Show the sidebar') : t('Hide the sidebar')}>
         <Icon name={layout.sideHidden ? 'chevRight' : 'chevLeft'} size={12} />
@@ -516,7 +516,7 @@ export function App() {
       {page === 'Review' && (
         <>
           <aside className="insp" ref={setInspEl} aria-label={t("Photo details")} />
-          {!layout.inspHidden && <PanelResizer edge="left" size={layout.inspW} onSize={layout.setInspW} onReset={layout.resetInspW} label="Resize the inspector" />}
+          {!layout.inspHidden && <PanelResizer edge="left" size={layout.inspW} onSize={layout.setInspW} onReset={layout.resetInspW} label={t("Resize the inspector")} />}
           <button type="button" className={`edge-btn insp${layout.inspHidden ? ' off' : ''}`} onClick={() => layout.toggle('insp')}
             title={layout.inspHidden ? t('Show the inspector (F8)') : t('Hide the inspector (F8)')} aria-label={layout.inspHidden ? t('Show the inspector') : t('Hide the inspector')}>
             <Icon name={layout.inspHidden ? 'chevLeft' : 'chevRight'} size={12} />

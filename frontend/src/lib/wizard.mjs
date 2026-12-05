@@ -4,6 +4,7 @@
 // default for the shoot type, then the type's own policy; see `Lanes::resolve_with`); this builds the profile and
 // previews its effect with the same rules. Pure, so node --test can import it.
 import { applyOverrides, defaultSummary, READ_KEYS } from './presetPolicy.mjs';
+import { t } from './i18n.mjs';
 
 /**
  * What the wizard offers, grouped exactly as the Import sheet groups it (types.ts `PROFILE_GROUPS`): the same
@@ -257,7 +258,7 @@ export function summaryLines(profile) {
   const shoots = Array.isArray(p.shoots) ? p.shoots.filter((id) => WIZARD_PRESETS.includes(id)) : [];
   return shoots.map((preset) => {
     const s = summaryFor(preset, profileDefaults(p, preset));
-    const names = (rows) => rows.filter((r) => r.on).map((r) => r.label.toLowerCase());
+    const names = (rows) => rows.filter((r) => r.on).map((r) => t(r.label).toLowerCase());
     return {
       preset,
       title: choiceTitle(preset),
@@ -272,5 +273,5 @@ export function summaryLines(profile) {
 /** "a, b and c" */
 export function listWords(items) {
   if (items.length <= 1) return items.join('');
-  return `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
+  return t('{list} and {last}', { list: items.slice(0, -1).join(', '), last: items[items.length - 1] });
 }

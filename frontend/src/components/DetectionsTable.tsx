@@ -370,7 +370,7 @@ export function DetectionsTable({
                       <div className="det-seen-box">
                         <div className="det-seen-text">
                           <span className="det-seen-badge">
-                            {t("Seen before")}{evidence.seen.similarity ? ` · ${Math.round(evidence.seen.similarity * 100)}% match` : ''}
+                            {t("Seen before")}{evidence.seen.similarity ? <>{' '}{t('· {percent}% match', { percent: Math.round(evidence.seen.similarity * 100) })}</> : ''}
                           </span>
                           <span className="det-seen-name selectable">
                             {evidence.seen.plate} {[evidence.seen.make, evidence.seen.model].filter(Boolean).join(' ')}
@@ -440,7 +440,7 @@ export function DetectionsTable({
                             {d.known_person_match.name}
                             {d.known_person_match.country ? ` · ${d.known_person_match.country}` : ''}
                             {d.known_person_match.similarity
-                              ? ` · ${Math.round(d.known_person_match.similarity * 100)}% match`
+                              ? <>{' '}{t('· {percent}% match', { percent: Math.round(d.known_person_match.similarity * 100) })}</>
                               : ''}
                           </span>
                         </div>
@@ -492,7 +492,7 @@ export function DetectionsTable({
                                 return (
                                   <label className="det-edit-field" key={`${d.id}-${key}-${val}`}>
                                     <span className="det-edit-lbl">
-                                      {LABELS[key]}
+                                      {t(LABELS[key])}
                                       {key === 'model' && modelSuggested && (
                                         <span
                                           className="tag suggested"

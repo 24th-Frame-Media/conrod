@@ -1,4 +1,5 @@
 // Pure logic for the scan screen: which stage is the bottleneck, whether an ETA can be trusted, and the words around them.
+import { t } from './i18n.mjs';
 
 /** The stages in flow order; the engine's own order is used when it sends something else.
  *  Identify runs as three first-class stages in order (OCR → DECISION → VISION) before
@@ -107,14 +108,14 @@ function derivedEta(stages) {
 
 /** Why a worker is not working, in the words the lane shows. */
 export function waitingText(worker) {
-  if (!worker || worker.state === 'idle') return 'idle';
-  if (worker.state !== 'waiting') return 'working';
+  if (!worker || worker.state === 'idle') return t('idle');
+  if (worker.state !== 'waiting') return t('working');
   switch (worker.waiting_for) {
-    case 'gpu': return 'waiting for the GPU';
-    case 'lock': return 'waiting for a lock';
-    case 'ollama': return 'waiting for Ollama';
-    case 'paused': return 'paused';
-    default: return 'waiting';
+    case 'gpu': return t('waiting for the GPU');
+    case 'lock': return t('waiting for a lock');
+    case 'ollama': return t('waiting for Ollama');
+    case 'paused': return t('paused');
+    default: return t('waiting');
   }
 }
 
@@ -192,9 +193,9 @@ export function etaRemaining(history) {
 
 /** What the header says under "Time left": "estimating…" until the ETA is stable, then "about 2 min 05 s". */
 export function etaLabel(etaS, stable) {
-  if (etaS == null || !Number.isFinite(etaS) || !stable) return 'estimating…';
-  if (etaS < 2) return 'almost done';
-  return `about ${formatDuration(etaS)}`;
+  if (etaS == null || !Number.isFinite(etaS) || !stable) return t('estimating…');
+  if (etaS < 2) return t('almost done');
+  return t('about {duration}', { duration: formatDuration(etaS) });
 }
 
 /** 0..100, never past 100 and never NaN. */
@@ -206,14 +207,13 @@ export function percent(done, total) {
 export function summaryLine(total, found) {
   const n = (v) => (v ?? 0).toLocaleString('en-US');
   const f = found ?? {};
-  const noun = (v, one, many) => `${n(v)} ${v === 1 ? one : many}`;
   const parts = [
-    noun(total, 'frame', 'frames'),
-    noun(f.bursts, 'burst', 'bursts'),
-    `${n(f.keepers)} suggested ${f.keepers === 1 ? 'keeper' : 'keepers'}`,
-    `${n(f.soft)} soft`,
+    total === 1 ? t('1 frame') : t('{n} frames', { n: n(total) }),
+    f.bursts === 1 ? t('1 burst') : t('{n} bursts', { n: n(f.bursts) }),
+    t('{n} suggested {keepers}', { n: n(f.keepers), keepers: t(f.keepers === 1 ? 'keeper' : 'keepers') }),
+    t('{n} soft', { n: n(f.soft) }),
   ];
-  if ((f.closed_eyes ?? 0) > 0) parts.push(`${n(f.closed_eyes)} closed ${f.closed_eyes === 1 ? 'eye' : 'eyes'}`);
+  if ((f.closed_eyes ?? 0) > 0) parts.push(t('{n} closed {eyes}', { n: n(f.closed_eyes), eyes: t(f.closed_eyes === 1 ? 'eye' : 'eyes') }));
   return parts.join(' · ');
 }
 

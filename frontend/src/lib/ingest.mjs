@@ -50,7 +50,7 @@ const NODE_PURPOSE = {
 /** The detect and sharpness lines, in the album's own subject words ("main vehicle", "main animal"). */
 function stagePurpose(id, subject) {
   if (id === 'detect') return detectorPurpose(subject);
-  if (id === 'sharpness') return `Checks the main ${subject.one} is in focus`;
+  if (id === 'sharpness') return t('Checks the main {subject} is in focus', { subject: subject.one });
   return NODE_PURPOSE[id] ?? null;
 }
 /** Stages that have no per-item progress: they run once over the whole album. */
@@ -70,7 +70,7 @@ export function visionExpected(stages, identify) {
 /** "2 failed" for the frames that came to nothing inside a stage; '' for none (and for engines that do not count them). */
 export function failedWords(errors) {
   const count = Math.max(0, Math.round(Number(errors) || 0));
-  return count > 0 ? `${count.toLocaleString('en-GB')} failed` : '';
+  return count > 0 ? t('{count} failed', { count: count.toLocaleString('en-GB') }) : '';
 }
 
 function scanNode(id, stage, finished, subject, failures = {}) {
@@ -85,14 +85,14 @@ function scanNode(id, stage, finished, subject, failures = {}) {
   const busy = stage?.workers_busy ?? 0;
   const model = stage?.model ?? '';
   const purpose = stagePurpose(id, subject) ?? stage?.label ?? id;
-  const sub = isFailed ? reason : off ? 'not used' : purpose;
+  const sub = isFailed ? reason : off ? t('not used') : purpose;
   const count = !off && stage && stage.total > 0 ? `${n(stage.done)} / ${n(stage.total)}` : '';
-  const progress = !off && PHASES.has(id) ? (state === 'done' ? 'done' : state === 'active' ? 'working' : 'queued') : '';
-  const crew = workers > 0 ? (state === 'done' ? `${workers} ${workers === 1 ? 'worker' : 'workers'}` : `${busy}/${workers} busy`) : '';
+  const progress = !off && PHASES.has(id) ? (state === 'done' ? t('done') : state === 'active' ? t('working') : t('queued')) : '';
+  const crew = workers > 0 ? (state === 'done' ? t('{count} {workers}', { count: workers, workers: t(workers === 1 ? 'worker' : 'workers') }) : t('{busy}/{total} busy', { busy, total: workers })) : '';
   const failed = off ? '' : failedWords(stage?.errors);
   const meta = off ? '' : [count, progress, failed, crew, model].filter(Boolean).join(' · ');
   return {
-    id, number: '', label: stage?.label ? sentence(String(stage.label)) : NODE_LABELS[id] ?? sentence(String(id)),
+    id, number: '', label: t(stage?.label ? sentence(String(stage.label)) : NODE_LABELS[id] ?? sentence(String(id))),
     sub, meta, title: [sub, count, progress, failed, crew, model, stage?.device].filter(Boolean).join(' · '), state, off,
     failed: isFailed, reason,
     filter: off || PHASES.has(id) ? null : id,
@@ -111,10 +111,10 @@ function visionNode(identify, identifyStage, model, finished, subject) {
   const done = identify ? identify.done : identifyStage?.done ?? 0;
   const workers = identify?.workers ?? identifyStage?.workers_total ?? 0;
   const service = visionModelWords(shownModel);
-  const sub = reason ? visionNodeSub(reason) : service ? `Reading ${subject.many}: ${service}` : `Reading ${subject.many}`;
-  const count = !reason && total > 0 ? `${n(done)} / ${n(total)} ${subject.many}` : '';
-  const meta = [count, !reason && state === 'pending' && total === 0 ? 'waiting' : '', workers > 0 ? `${workers} ${workers === 1 ? 'worker' : 'workers'}` : ''].filter(Boolean).join(' · ');
-  return { id: 'vision', number: '', label: 'Vision', sub, meta, title: [sub, shownModel, meta].filter(Boolean).join(' · '), state, off: Boolean(reason), filter: 'vision' };
+  const sub = reason ? visionNodeSub(reason) : service ? t('Reading {subjects}: {service}', { subjects: subject.many, service }) : t('Reading {subjects}', { subjects: subject.many });
+  const count = !reason && total > 0 ? t('{done} / {total} {subjects}', { done: n(done), total: n(total), subjects: subject.many }) : '';
+  const meta = [count, !reason && state === 'pending' && total === 0 ? t('waiting') : '', workers > 0 ? t('{count} {workers}', { count: workers, workers: t(workers === 1 ? 'worker' : 'workers') }) : ''].filter(Boolean).join(' · ');
+  return { id: 'vision', number: '', label: t('Vision'), sub, meta, title: [sub, shownModel, meta].filter(Boolean).join(' · '), state, off: Boolean(reason), filter: 'vision' };
 }
 
 /**
@@ -138,7 +138,7 @@ export function ingestNodes({ stages, identify = null, model = '', finished = fa
     if (stage === 'vision' && reads && visionExpected(ordered, identify)) nodes.push(visionNode(identify, byId.get('identify'), model, finished, subject));
   }
   nodes.push({
-    id: 'done', number: '', label: 'Done', sub: finished ? 'ready to review' : 'review opens', meta: '', title: '',
+    id: 'done', number: '', label: t('Done'), sub: finished ? t('ready to review') : t('review opens'), meta: '', title: '',
     state: finished ? 'done' : 'pending', off: false, filter: null,
   });
   return nodes.map((node, i) => ({ ...node, number: two(i) }));
@@ -376,8 +376,8 @@ const VERDICT_WORDS = { sharp: 'Sharp', soft: 'Soft', blurred: 'Blurred' };
 
 /** "Sharp · pan"; '' while the frame has no verdict. */
 export function verdictText(verdict, panning = false) {
-  const word = VERDICT_WORDS[verdict] ?? '';
-  return word ? (panning ? `${word} · pan` : word) : panning ? 'pan' : '';
+  const word = VERDICT_WORDS[verdict] ? t(VERDICT_WORDS[verdict]) : '';
+  return word ? (panning ? t('{verdict} · pan', { verdict: word }) : word) : panning ? t('pan') : '';
 }
 
 /** Pixels a 9.5 px mono tag needs for `text`: its glyphs plus the padding. */
@@ -400,7 +400,7 @@ export const TAG_HEIGHT = 15;
 
 /** The autofocus tag's words: a grid's union is not a point, so it says so. */
 export function afLabel(kind) {
-  return kind === 'grid' ? 'AF grid' : 'AF';
+  return kind === 'grid' ? t('AF grid') : 'AF';
 }
 
 const rectsMeet = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
@@ -492,12 +492,12 @@ export function roleLabel(box, role, byAf = false) {
 export function etaLines({ vision = false, scanDone = false, scanEta = null, scanStable = false, identify = null, subject = SUBJECT_WORDS.subjects } = {}) {
   const plain = (label) => label.replace(/ 00 s left$/, ' left');
   if (!vision) return [plain(leftLabel(etaLabel(scanEta, scanStable)))];
-  const scan = scanDone ? 'Scan done' : plain(leftLabel(etaLabel(scanEta, scanStable)));
+  const scan = scanDone ? t('Scan done') : plain(leftLabel(etaLabel(scanEta, scanStable)));
   const total = Math.max(0, Number(identify?.total) || 0);
   const done = Math.max(0, Number(identify?.done) || 0);
   const many = total > 0 ? ` (${n(total)} ${total === 1 ? subject.one : subject.many})` : '';
-  const when = scanDone ? 'Identify' : 'Then identify';
-  const id = identify?.state === 'done' ? 'Identify done' : `${when} ${leftLabel(etaLabel(identifyEta(identify), done >= 3))}${many}`;
+  const when = scanDone ? t('Identify') : t('Then identify');
+  const id = identify?.state === 'done' ? t('Identify done') : t('{when} {time}{subjects}', { when, time: leftLabel(etaLabel(identifyEta(identify), done >= 3)), subjects: many });
   return [scan, id];
 }
 

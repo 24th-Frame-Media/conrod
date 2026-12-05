@@ -151,7 +151,7 @@ export function ActivityBlock({
   const running = activeTasks.length > 0 || status.activeJob != null || identifyingId != null;
   const openId = activeJobId ?? status.activeJob ?? identifyingId;
   const runMeta = summaryTask
-    ? [summaryTask.total > 0 ? `${summaryTask.done.toLocaleString()} of ${summaryTask.total.toLocaleString()}` : '', summaryTask.eta != null ? etaText(summaryTask.eta) : ''].filter(Boolean).join(' · ')
+    ? [summaryTask.total > 0 ? t('{done} of {total}', { done: summaryTask.done.toLocaleString(), total: summaryTask.total.toLocaleString() }) : '', summaryTask.eta != null ? etaText(summaryTask.eta) : ''].filter(Boolean).join(' · ')
     : '';
   const busyNow = activeTasks.length > 0 || status.activeJob != null || status.operations.length > 0;
 
@@ -166,7 +166,7 @@ export function ActivityBlock({
         >
           <span className="light" aria-hidden="true" />
           <span className="act-text">
-            <b className="act-title">{running ? (jobs.find((j) => j.id === (status.activeJob ?? identifyingId))?.label ?? health.label) : health.label}</b>
+            <b className="act-title">{running ? (jobs.find((j) => j.id === (status.activeJob ?? identifyingId))?.label ?? t(health.label)) : t(health.label)}</b>
             {running && <span className="act-step">{summaryTask ? stepWord(summaryTask.label) : t('Working')}</span>}
             {!running && waiting.length > 0 && <span className="act-step">{t('{count} waiting', { count: plural(waiting.length, 'album') })}</span>}
             {running && runMeta && <span className="act-step num">{runMeta}</span>}
@@ -204,7 +204,7 @@ export function ActivityBlock({
               </button>
             </div>
             <span className={`act-pill state ${tone === 'busy' ? 'running' : tone === 'error' ? 'failed' : tone === 'warn' ? 'paused' : 'done'}`}>
-              {health.label}
+              {t(health.label)}
             </span>
           </div>
 
@@ -386,11 +386,11 @@ export function ActivityBlock({
               <details className="activity-history">
                 <summary>{t('Recent activity ({count})', { count: finishedTasks.length })}</summary>
                 <div className="activity-history-list">
-                  {finishedTasks.map((t) => (
-                    <div className="task" key={t.id}>
-                      <div className="task-row"><b>{t.label}</b><span className={`state ${t.state}`}>{t.state}</span></div>
-                      {(t.error || t.detail || t.total > 0) && (
-                        <small className="muted selectable">{t.error || t.detail || `${t.done.toLocaleString()} of ${t.total.toLocaleString()}`}</small>
+                  {finishedTasks.map((task) => (
+                    <div className="task" key={task.id}>
+                      <div className="task-row"><b>{task.label}</b><span className={`state ${task.state}`}>{task.state}</span></div>
+                      {(task.error || task.detail || task.total > 0) && (
+                        <small className="muted selectable">{task.error || task.detail || t('{done} of {total}', { done: task.done.toLocaleString(), total: task.total.toLocaleString() })}</small>
                       )}
                     </div>
                   ))}

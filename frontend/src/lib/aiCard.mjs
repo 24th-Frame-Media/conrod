@@ -441,13 +441,16 @@ export function briefReason(message) {
   return `${(space > 30 ? cut.slice(0, space) : cut.slice(0, 57)).replace(/[\s,.:;]+$/, '')}...`;
 }
 
-const OFF_VIEW = { word: 'Off', tone: 'quiet', reason: 'Switched off. Conrod skips this.', hover: 'Switched off. Conrod skips this.', action: null, note: false };
-const KEEP_OPEN = 'Keep Conrod open while it downloads.';
-const NOT_OUT = ' A moments helper for this PC is not out yet.';
-const downloading = (pct) => (pct == null ? 'Downloading' : `Downloading ${pct}%`);
-const dlLabel = (size) => (size ? `Download ${size}` : 'Download');
+const offView = () => {
+  const reason = t('Switched off. Conrod skips this.');
+  return { word: t('Off'), tone: 'quiet', reason, hover: reason, action: null, note: false };
+};
+const KEEP_OPEN = () => t('Keep Conrod open while it downloads.');
+const NOT_OUT = () => t('A moments helper for this PC is not out yet.');
+const downloading = (pct) => (pct == null ? t('Downloading') : t('Downloading {pct}%', { pct }));
+const dlLabel = (size) => (size ? t('Download {size}', { size }) : t('Download'));
 const joinNames = (names) => names.length <= 1 ? (names[0] || '')
-  : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+  : t('{list} and {last}', { list: names.slice(0, -1).join(', '), last: names[names.length - 1] });
 
 /* ── video memory: the numbers on a row, and what Conrod does instead ─────
    The engine reports a per-model fit; a wanted model with no room gets one
@@ -482,8 +485,10 @@ export function localModelNeeds(id, row) {
 export function needsLine(id, row, { installed = false } = {}) {
   const { download, vram } = localModelNeeds(id, row);
   const parts = [];
-  if (!installed && download > 0) parts.push(`About ${downloadWords(download)} download`);
-  if (vram > 0) parts.push(`${parts.length ? 'n' : 'N'}eeds about ${vramWords(vram)} of video memory`);
+  if (!installed && download > 0) parts.push(t('About {size} download', { size: downloadWords(download) }));
+  if (vram > 0) parts.push(parts.length
+    ? t('needs about {size} of video memory', { size: vramWords(vram) })
+    : t('Needs about {size} of video memory', { size: vramWords(vram) }));
   return parts.join(' · ');
 }
 
@@ -491,9 +496,10 @@ export function needsLine(id, row, { installed = false } = {}) {
 export function vramNeedReason(bytes, cardBytes) {
   const need = Number(bytes) || 0;
   const card = Number(cardBytes) || 0;
-  const needLine = need > 0 ? `Needs ${vramGb(need)} of video memory,` : 'Needs more video memory,';
-  const cardLine = card > 0 ? `has ${vramGb(card)}.` : 'no usable graphics card.';
-  return `${needLine} ${cardLine}`;
+  if (need > 0 && card > 0) return t('Needs {need} of video memory, has {card}.', { need: vramGb(need), card: vramGb(card) });
+  if (need > 0) return t('Needs {need} of video memory, no usable graphics card.', { need: vramGb(need) });
+  if (card > 0) return t('Needs more video memory, has {card}.', { card: vramGb(card) });
+  return t('Needs more video memory, no usable graphics card.');
 }
 
 /** The one-sentence consequence when a built-in model does not fit. */
@@ -515,10 +521,10 @@ export function vramNotice(vram) {
   const decisionFits = vram.decisionFits !== false;
   if (visionFits && decisionFits) return null;
   const card = Number(vram.cardBytes) || 0;
-  const has = card > 0 ? `this PC has ${vramWords(card)}.` : 'this PC has no usable graphics card.';
+  const has = card > 0 ? t('this PC has {size}.', { size: vramWords(card) }) : t('this PC has no usable graphics card.');
   const detail = [
-    visionFits ? '' : `The photo helper needs about ${vramWords(LOCAL_MODEL_FACTS['conrod-spotter-2b'].vram)} of video memory; ${has}`,
-    decisionFits ? '' : `The moment judge needs about ${vramWords(LOCAL_MODEL_FACTS['conrod-decider-local'].vram)} of video memory; ${has}`,
+    visionFits ? '' : t('The photo helper needs about {size} of video memory; {has}', { size: vramWords(LOCAL_MODEL_FACTS['conrod-spotter-2b'].vram), has }),
+    decisionFits ? '' : t('The moment judge needs about {size} of video memory; {has}', { size: vramWords(LOCAL_MODEL_FACTS['conrod-decider-local'].vram), has }),
   ].filter(Boolean).join(' ');
   return { visionFits, decisionFits, text: vramConsequence({ visionFits, decisionFits }), detail };
 }
@@ -536,56 +542,56 @@ export function vramNotice(vram) {
  * small text; `hover` is the reason in full (a failure's whole message).
  */
 export function helperView(helperId, f = {}) {
-  if (!f.on) return OFF_VIEW;
+  if (!f.on) return offView();
   const online = Array.isArray(f.online) ? f.online : [];
   const readyOnline = [...new Set(online.filter((s) => s.ready).map((s) => s.service))];
   const keyless = online.find((s) => !s.ready);
   const view = (word, tone, reason, action = null, note = true, hover = reason) => ({ word, tone, reason, hover, action, note });
-  const failedView = (error) => view('Download failed', 'warn', briefReason(error), { kind: 'retry', label: 'Try again' }, true, String(error || '').trim() || briefReason(error));
+  const failedView = (error) => view(t('Download failed'), 'warn', briefReason(error), { kind: 'retry', label: t('Try again') }, true, String(error || '').trim() || briefReason(error));
   // A wanted model that the card cannot hold gets the real numbers, in the
   // amber warn tone. It is not a failed download, and its switch still works.
   const memoryWarn = f.vram && f.vram.fits === false && Number(f.vram.bytes) > 0
-    ? view('Needs more memory', 'warn', vramNeedReason(f.vram.bytes, f.vram.card))
+    ? view(t('Needs more memory'), 'warn', vramNeedReason(f.vram.bytes, f.vram.card))
     : null;
 
   if (helperId === DECISION_HELPER) {
-    const later = f.unreleased ? NOT_OUT : '';
+    const later = f.unreleased ? ` ${NOT_OUT()}` : '';
     if (f.pcJudge && memoryWarn) return memoryWarn;
-    if (f.pcJudge && readyOnline.length) return view('Ready', 'ok', `Judged on this PC, with ${joinNames(readyOnline)} as backup.`, null, false);
-    if (f.pcJudge) return view('Ready', 'ok', 'Judged on this PC.', null, false);
-    if (readyOnline.length) return view('Ready', 'ok', `Judged by ${joinNames(readyOnline)}.`, null, false);
+    if (f.pcJudge && readyOnline.length) return view(t('Ready'), 'ok', t('Judged on this PC, with {services} as backup.', { services: joinNames(readyOnline) }), null, false);
+    if (f.pcJudge) return view(t('Ready'), 'ok', t('Judged on this PC.'), null, false);
+    if (readyOnline.length) return view(t('Ready'), 'ok', t('Judged by {services}.', { services: joinNames(readyOnline) }), null, false);
     if (f.carReader) {
-      const key = keyless ? ` Add your ${keyless.service} key under Advanced to use it instead.` : '';
-      return view('Uses photo reader', 'ok', `The photo reader judges moments for now.${later}${key}`);
+      const key = keyless ? ` ${t('Add your {service} key under Advanced to use it instead.', { service: keyless.service })}` : '';
+      return view(t('Uses photo reader'), 'ok', `${t('The photo reader judges moments for now.')}${later}${key}`);
     }
-    if (keyless) return view('Needs a key', 'quiet', `Add your ${keyless.service} key under Advanced to judge moments.`, { kind: 'key', label: 'Add key' });
-    return view('Skipped for now', 'quiet', `Nothing can judge moments yet. Switch on Reads subjects, or add an online helper.${later}`);
+    if (keyless) return view(t('Needs a key'), 'quiet', t('Add your {service} key under Advanced to judge moments.', { service: keyless.service }), { kind: 'key', label: t('Add key') });
+    return view(t('Skipped for now'), 'quiet', `${t('Nothing can judge moments yet. Switch on Reads subjects, or add an online helper.')}${later}`);
   }
 
   if (helperId === VISION_HELPER) {
     const pc = f.pc || { state: 'missing' };
     const pcReady = pc.state === 'ready';
     if (pcReady && memoryWarn) return memoryWarn;
-    if (pcReady && readyOnline.length) return view('Ready', 'ok', `Reads subjects on this PC and through ${joinNames(readyOnline)}.`, null, false);
-    if (pcReady) return view('Ready', 'ok', 'Reads subjects on this PC.', null, false);
-    if (readyOnline.length) return view('Ready', 'ok', `Reads subjects through ${joinNames(readyOnline)}.`, null, false);
-    if (pc.state === 'downloading') return view(downloading(pc.pct), 'quiet', KEEP_OPEN);
+    if (pcReady && readyOnline.length) return view(t('Ready'), 'ok', t('Reads subjects on this PC and through {services}.', { services: joinNames(readyOnline) }), null, false);
+    if (pcReady) return view(t('Ready'), 'ok', t('Reads subjects on this PC.'), null, false);
+    if (readyOnline.length) return view(t('Ready'), 'ok', t('Reads subjects through {services}.', { services: joinNames(readyOnline) }), null, false);
+    if (pc.state === 'downloading') return view(downloading(pc.pct), 'quiet', KEEP_OPEN());
     if (pc.state === 'failed') return failedView(pc.error);
-    if (keyless) return view('Needs a key', 'quiet', `Add your ${keyless.service} key under Advanced to read photos.`, { kind: 'key', label: 'Add key' });
-    if (pc.state === 'off') return view('', 'quiet', 'The reader on this PC is switched off.', { kind: 'use-pc', label: 'Use this PC' });
-    if (pc.state === 'unavailable') return view('Online only', 'quiet', 'This PC cannot read photos yet. An online helper can.', { kind: 'add-helper', label: 'Add helper' });
-    return view('', 'quiet', 'Reads subjects on this PC after a one-time download, or add an online helper.', { kind: 'download', label: dlLabel(pc.size) });
+    if (keyless) return view(t('Needs a key'), 'quiet', t('Add your {service} key under Advanced to read photos.', { service: keyless.service }), { kind: 'key', label: t('Add key') });
+    if (pc.state === 'off') return view('', 'quiet', t('The reader on this PC is switched off.'), { kind: 'use-pc', label: t('Use this PC') });
+    if (pc.state === 'unavailable') return view(t('Online only'), 'quiet', t('This PC cannot read photos yet. An online helper can.'), { kind: 'add-helper', label: t('Add helper') });
+    return view('', 'quiet', t('Reads subjects on this PC after a one-time download, or add an online helper.'), { kind: 'download', label: dlLabel(pc.size) });
   }
 
   // Bundled helpers: Conrod's own models on this PC.
   if (f.ready) {
-    const reason = f.qualityPending ? 'Runs on this PC. The extra tie-break check is not out yet.' : 'Runs on this PC.';
-    return view('Ready', 'ok', reason, null, false);
+    const reason = f.qualityPending ? t('Runs on this PC. The extra tie-break check is not out yet.') : t('Runs on this PC.');
+    return view(t('Ready'), 'ok', reason, null, false);
   }
   const install = f.install || {};
-  if (install.running) return view(downloading(install.pct), 'quiet', KEEP_OPEN);
+  if (install.running) return view(downloading(install.pct), 'quiet', KEEP_OPEN());
   if (install.failed) return failedView(install.failed);
-  return view('', 'quiet', 'Needs a one-time download to run on this PC.', { kind: 'download', label: dlLabel(install.size) });
+  return view('', 'quiet', t('Needs a one-time download to run on this PC.'), { kind: 'download', label: dlLabel(install.size) });
 }
 
 /* ── who is actually doing the moments (decisions) job ─────────────────────
@@ -642,14 +648,14 @@ export function momentsStatus(settings = {}, localInstalled = false) {
     const first = cloud[0];
     return {
       path: 'cloud', service: first.service, model: first.model,
-      label: `${first.model} via ${first.service}`,
-      status: first.ready ? 'Ready' : 'Needs a key', ready: first.ready,
-      others: cloud.slice(1).map((c) => `${c.model} via ${c.service}`),
+      label: t('{model} via {service}', { model: first.model, service: first.service }),
+      status: first.ready ? t('Ready') : t('Needs a key'), ready: first.ready,
+      others: cloud.slice(1).map((c) => t('{model} via {service}', { model: c.model, service: c.service })),
     };
   }
   return {
     path: 'local', service: null, model: localInstalled ? 'conrod-decider-local' : null,
-    label: 'On this PC', status: localInstalled ? 'Ready' : 'Not downloaded',
+    label: t('On this PC'), status: localInstalled ? t('Ready') : t('Not downloaded'),
     ready: Boolean(localInstalled), others: [],
   };
 }
@@ -686,7 +692,7 @@ export function summaryText(ctx = {}) {
 export function checkOutcome(res, err) {
   const plain = (v) => {
     if (v == null) return t('The service did not answer.');
-    if (typeof v === 'string') return v.trim() || 'The service did not answer.';
+    if (typeof v === 'string') return v.trim() || t('The service did not answer.');
     if (typeof v === 'object') {
       const field = v.error ?? v.message;
       if (field != null && String(field).trim()) return String(field).trim();
@@ -814,8 +820,8 @@ export function choiceLine(state, { pcInstalled = false } = {}) {
     case 'online': return t('Photos are read by your online helper.');
     case 'both': return t('Photos are read on this PC and by your online helper.');
     default: return pcInstalled
-      ? 'The helper on this PC is downloaded but switched off.'
-      : 'Nothing is set up yet. Pick one of the two below.';
+      ? t('The helper on this PC is downloaded but switched off.')
+      : t('Nothing is set up yet. Pick one of the two below.');
   }
 }
 
@@ -897,7 +903,7 @@ export function readerPacks(rows = []) {
 /** "Reads cars, motorcycles, trucks and buses." The row's own subject nouns. */
 export function packReads(row) {
   const names = packReadNames(row);
-  return names.length ? `Reads ${joinNames(names)}.` : '';
+  return names.length ? t('Reads {names}.', { names: joinNames(names) }) : '';
 }
 
 /** What a reader reads, as plain words ("cars and bikes"), so a screen can put
@@ -941,32 +947,32 @@ export function activePackId(settings = {}, rows = []) {
  *  Not out yet, Queued, Downloading 42%, Not downloaded, Ready, In use,
  *  Download failed. */
 export function packState(row, { install = null, queue = [], activeId = null } = {}) {
-  if (!row) return { state: 'unavailable', word: 'Not out yet', pct: null, detail: '', inUse: false };
+  if (!row) return { state: 'unavailable', word: t('Not out yet'), pct: null, detail: '', inUse: false };
   if (row.published === false || row.available === false) {
-    return { state: 'unavailable', word: 'Not out yet', pct: null, detail: '', inUse: false };
+    return { state: 'unavailable', word: t('Not out yet'), pct: null, detail: '', inUse: false };
   }
   if (install && install.id === row.id && install.error) {
-    return { state: 'failed', word: 'Download failed', pct: null, detail: briefReason(install.error), inUse: false };
+    return { state: 'failed', word: t('Download failed'), pct: null, detail: briefReason(install.error), inUse: false };
   }
   if (install && install.id === row.id) {
     const prog = downloadProgress(install.done, install.total);
     const pct = prog.known ? prog.pct : null;
     return {
       state: 'downloading',
-      word: pct == null ? 'Downloading' : `Downloading ${pct}%`,
+      word: pct == null ? t('Downloading') : t('Downloading {pct}%', { pct }),
       pct,
       detail: prog.label,
       inUse: false,
     };
   }
   if (arr(queue).includes(row.id)) {
-    return { state: 'queued', word: 'Queued', pct: null, detail: '', inUse: false };
+    return { state: 'queued', word: t('Queued'), pct: null, detail: '', inUse: false };
   }
   if (row.downloaded) {
     const inUse = Boolean(activeId) && row.pack === activeId;
-    return { state: inUse ? 'in-use' : 'installed', word: inUse ? 'In use' : 'Ready', pct: null, detail: '', inUse };
+    return { state: inUse ? 'in-use' : 'installed', word: inUse ? t('In use') : t('Ready'), pct: null, detail: '', inUse };
   }
-  return { state: 'missing', word: 'Not downloaded', pct: null, detail: '', inUse: false };
+  return { state: 'missing', word: t('Not downloaded'), pct: null, detail: '', inUse: false };
 }
 
 /** Whether any install is running or waiting: the shared busy rule. */
@@ -996,7 +1002,7 @@ export function missingPacks(rows = []) {
 /** "Download all (2.7 GB)", or plain "Download all" when nothing is missing. */
 export function downloadAllLabel(rows = []) {
   const total = missingPacks(rows).reduce((sum, row) => sum + (Number(row.total_bytes) || 0), 0);
-  return total > 0 ? `Download all (${packSizeWords(total)})` : 'Download all';
+  return total > 0 ? t('Download all ({size})', { size: packSizeWords(total) }) : t('Download all');
 }
 
 /** The row ids Download all sends, in catalogue order. */
@@ -1007,7 +1013,7 @@ export function downloadAllIds(rows = []) {
 /** The Reader control's options: automatic first, then every published reader. */
 export function readerOptions(rows = []) {
   return [
-    { id: PACK_AUTO, name: 'Choose from the shoot type' },
+    { id: PACK_AUTO, name: t('Choose from the shoot type') },
     ...readerPacks(rows)
       .filter((row) => row.published !== false && row.available !== false)
       .map((row) => ({ id: row.pack, name: row.name || row.pack })),

@@ -3,6 +3,7 @@
 // keeper rate, which albums carry gear data) are testable without a DOM.
 
 import { formatDuration } from './shot.mjs';
+import { t } from './i18n.mjs';
 import { cameraRows, lensRows, sharePercent } from './shotStats.mjs';
 
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
@@ -90,7 +91,7 @@ export function completeNote(stats) {
   const albums = numOr(stats?.albums);
   if (complete == null || albums == null) return null;
   if (complete <= 0 || complete >= albums) return null;
-  return `Gear and exposure from ${count(complete)} of ${count(albums)} albums with complete shot data.`;
+  return t('Gear and exposure from {complete} of {albums} albums with complete shot data.', { complete: count(complete), albums: count(albums) });
 }
 
 /**
