@@ -261,7 +261,9 @@ button.crumb:hover { color: var(--text); background: var(--fill-2); }
 .screen-bar-sub { font-size: var(--fs-xs); color: var(--text-mute); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .screen-bar > input, .screen-bar > select, .screen-bar > button { height: 32px; padding-top: 0; padding-bottom: 0; flex: none; }
 .size-slider { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--text-mute); flex: none; cursor: pointer; }
-.size-slider input[type="range"] { width: 96px; height: 28px; padding: 0; margin: 0; border: 0; background: transparent; appearance: none; -webkit-appearance: none; cursor: pointer; }
+/* The track is drawn on the input itself: WebKitGTK does not always paint
+   ::-webkit-slider-runnable-track once the native appearance is off. */
+.size-slider input[type="range"] { width: 96px; height: 28px; padding: 0; margin: 0; border: 0; border-radius: 6px; background: linear-gradient(var(--line-hover), var(--line-hover)) center / 100% 4px no-repeat; appearance: none; -webkit-appearance: none; cursor: pointer; }
 .size-slider input[type="range"]::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: var(--fill-2); }
 .size-slider input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 24px; height: 24px; margin-top: -9px; border: 0; border-radius: 50%; background: var(--text-dim); }
 .size-slider input[type="range"]::-moz-range-track { height: 6px; border-radius: 3px; background: var(--fill-2); }
