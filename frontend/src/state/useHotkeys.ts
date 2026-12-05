@@ -17,7 +17,7 @@ export type Hotkeys = {
   nextBurst: (delta: number) => void;
   /** N: the next frame nobody has decided on yet. */
   nextUndecided: () => void;
-  /** Enter: expand the stack in place, or open the loupe. */
+  /** Enter: open the loupe on the focused photo; on a closed stack it opens the burst in place. */
   enter: () => void;
   mark: (values: MarkValues) => void;
   /** B / Shift+B while culling: decide the whole stack around the focused frame. */

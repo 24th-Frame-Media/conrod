@@ -195,7 +195,7 @@ const KEYS: [string, string][] = [
   ['↑  /  ↓', tx('Previous or next burst (flat view: one row up or down)')],
   ['Tab  /  Shift+Tab', tx('Done with this burst: next or previous burst')],
   ['N', tx('Next undecided burst or photo')],
-  ['Enter', tx('Open the burst in place; Enter again opens the full frame')],
+  ['Enter', tx('Enter opens the focused photo; on a closed stack it opens the burst')],
   ['Esc', tx('Close the full frame, then collapse the burst')],
   ['P', tx('Keep this photo (click the keep segment again to clear it)')],
   ['X  /  Del', tx('Cull this photo')],

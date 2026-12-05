@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_PANES, PANE_COUNTS, clampFocus, paneIds, paneState, parsePanes } from '../src/lib/comparePanes.mjs';
+import { DEFAULT_PANES, PANE_COUNTS, clampFocus, keeperState, paneIds, paneState, parsePanes } from '../src/lib/comparePanes.mjs';
 
 test('two panes is the default and the only counts are 1, 2 and 4', () => {
   assert.deepEqual(PANE_COUNTS, [1, 2, 4]);
@@ -34,9 +34,21 @@ test('the focused pane stays inside the panes that exist', () => {
   assert.equal(clampFocus(5, 0), 0);
 });
 
-test('the pane foot says keeper, rejected or undecided', () => {
+test('the pane foot says keeper, suggested keeper, rejected or undecided', () => {
   assert.equal(paneState({ picked: 1 }, false), 'Keeper');
-  assert.equal(paneState({ picked: 0 }, true), 'Rejected');
+  assert.equal(paneState({ picked: 1 }, false, true), 'Keeper');
+  assert.equal(paneState({ picked: 0 }, false, true), 'Suggested keeper');
+  assert.equal(paneState({ picked: 0 }, true, true), 'Rejected');
   assert.equal(paneState({ picked: 0 }, false), 'Undecided');
   assert.equal(paneState(null, false), '');
+});
+
+test('the state key is also the pane class, and only a manual pick wears the keeper class', () => {
+  assert.equal(keeperState({ picked: 1 }), 'keeper');
+  assert.equal(keeperState({ picked: 0 }, { suggested: true }), 'suggested');
+  assert.equal(keeperState({ picked: 0 }, { excluded: true }), 'rejected');
+  assert.equal(keeperState({ picked: 0 }), 'undecided');
+  assert.equal(keeperState(null), '');
+  // A rejection beats a suggestion, so a culled frame never claims to be the burst's pick.
+  assert.equal(keeperState({ picked: 0 }, { excluded: true, suggested: true }), 'rejected');
 });

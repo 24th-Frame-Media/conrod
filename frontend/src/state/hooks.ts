@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { getVersion } from '@tauri-apps/api/app';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { engine, inTauri } from '../lib/api';
+import { prefetchIds } from '../lib/prefetch.mjs';
 import { useToast } from './toast';
 
 export type Runner = <T>(work: () => Promise<T>) => Promise<T | undefined>;
@@ -32,31 +33,49 @@ export function useLocalFlag(key: string, initial: boolean): [boolean, (v: boole
   return [value, setValue];
 }
 
+/** Preview paths already pulled this visit, by image id: a warm frame costs no engine call and no wait.
+    Capped, so a long cull session cannot grow it without bound. */
+const previews = new Map<number, string>();
+const PREVIEW_KEEP = 48;
+
+function rememberPreview(id: number, path: string): void {
+  previews.delete(id);
+  previews.set(id, path);
+  while (previews.size > PREVIEW_KEEP) {
+    const oldest = previews.keys().next().value;
+    if (oldest == null) break;
+    previews.delete(oldest);
+  }
+}
+
 /**
  * The full-size preview path of one frame, or null while it is being pulled.
- * One request is in flight at a time: moving the selection again while a slow
- * preview is decoding only remembers the newest frame, then pulls that one when
- * the current request finishes. Without this, holding an arrow key queued a
- * request per frame, and the decoder worked through a burst after the user
- * had already moved on.
+ * A path warmed ahead of the arrows is returned on the first render. One
+ * request is in flight at a time: moving the selection again while a slow
+ * preview decodes only remembers the newest frame, then pulls that one when
+ * the current request finishes, so holding an arrow key cannot queue a burst.
  */
 export function usePreview(imageId: number | null, run: Runner): string | null {
-  const [path, setPath] = useState<string | null>(null);
+  const [shot, setShot] = useState<{ id: number; path: string } | null>(null);
   const wanted = useRef<number | null>(imageId);
   const inFlight = useRef(false);
   const alive = useRef(true);
   const pullRef = useRef<() => void>(() => {});
 
-  // The pull loop reads the newest wanted id at call time, so a result that
-  // arrives after the selection moved is dropped, not painted on the wrong frame.
   useEffect(() => {
     pullRef.current = () => {
       if (inFlight.current) return;
       const target = wanted.current;
       if (target == null) return;
+      const cached = previews.get(target);
+      if (cached) {
+        if (alive.current && wanted.current === target) setShot({ id: target, path: cached });
+        return;
+      }
       inFlight.current = true;
       void run(async () => engine.preview(target)).then((p) => {
-        if (alive.current && wanted.current === target) setPath(p ?? null);
+        if (p) rememberPreview(target, p);
+        if (alive.current && wanted.current === target) setShot(p ? { id: target, path: p } : null);
       }).finally(() => {
         inFlight.current = false;
         if (alive.current && wanted.current != null && wanted.current !== target) pullRef.current();
@@ -66,12 +85,50 @@ export function usePreview(imageId: number | null, run: Runner): string | null {
 
   useEffect(() => {
     wanted.current = imageId;
-    setPath(null);
-    if (imageId != null) pullRef.current();
+    if (imageId == null) { setShot(null); return; }
+    const cached = previews.get(imageId);
+    if (cached) { setShot({ id: imageId, path: cached }); return; }
+    setShot(null);
+    pullRef.current();
   }, [imageId]);
 
   useEffect(() => () => { alive.current = false; wanted.current = null; }, []);
-  return path;
+  if (imageId == null) return null;
+  if (shot?.id === imageId) return shot.path;
+  return previews.get(imageId) ?? null;
+}
+
+/**
+ * Warm the previews around the focused frame: the next three, then the previous three, plus any other compare
+ * panes. One at a time after a short pause, so the current frame is never queued behind six decodes, and a new
+ * frame cancels what is left of the queue. A failure stays quiet: the frame itself reports its own.
+ */
+export function usePrefetchPreviews(
+  order: readonly { id: number }[],
+  currentId: number | null,
+  also: readonly (number | null)[] = [],
+  enabled = true,
+): void {
+  const alsoKey = also.filter((id): id is number => id != null).join(',');
+  useEffect(() => {
+    if (!enabled || currentId == null) return;
+    const queue = prefetchIds(order.map((f) => f.id), currentId, {
+      cached: new Set(previews.keys()),
+      also: alsoKey ? alsoKey.split(',').map(Number) : [],
+    });
+    if (!queue.length) return;
+    let live = true;
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        for (const id of queue) {
+          if (!live) return;
+          if (previews.has(id)) continue;
+          try { rememberPreview(id, await engine.preview(id)); } catch { /* the frame reports its own error */ }
+        }
+      })();
+    }, 160);
+    return () => { live = false; window.clearTimeout(timer); };
+  }, [order, currentId, alsoKey, enabled]);
 }
 
 const PHOTO = /\.(cr2|cr3|crw|nef|arw|dng|raf|orf|rw2|jpe?g|png|tiff?|heic)$/i;
