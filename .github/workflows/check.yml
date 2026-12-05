@@ -99,7 +99,7 @@ jobs:
       - name: Test the workspace
         run: |
           cargo test --workspace --no-run
-          lib=$(dirname "$(find target -name 'libwebgpu_dawn.so' -print -quit)")
+          lib=$(dirname "$(find "$PWD/target" -name 'libwebgpu_dawn.so' -print -quit)")
           echo "WebGPU provider: $lib"
           export LD_LIBRARY_PATH="$lib:${LD_LIBRARY_PATH:-}"
           cargo test --workspace
