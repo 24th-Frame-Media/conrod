@@ -1,6 +1,6 @@
 import { autoRow, otherSizeToRemove, sizeRow, sizeStateWord, SIZES } from '../lib/modelSize.mjs';
 import type { InstallInfo, ModelSizeModel } from '../lib/types';
-import { t } from '../lib/i18n';
+import { t } from '../lib/i18n.mjs';
 import { engineText } from '../lib/engineText.mjs';
 
 type Props = {

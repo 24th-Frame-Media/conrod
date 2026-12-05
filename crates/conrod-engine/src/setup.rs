@@ -365,8 +365,8 @@ pub fn pack_row(pack: &VisionPack) -> Value {
         )
     };
     // The Spotter's pack says which of its two sizes is in use.
-    let size = SizedModel::for_best_weights(pack.weights)
-        .map(|model| models::current_size(model).word());
+    let size =
+        SizedModel::for_best_weights(pack.weights).map(|model| models::current_size(model).word());
     json!({
         "id": format!("pack:{}", pack.id), "name": pack.name, "file": weights,
         "ready": downloaded, "downloaded": downloaded, "optional": true,

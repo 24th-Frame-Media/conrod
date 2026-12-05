@@ -194,7 +194,9 @@ mod tests {
         );
         use ModelSize::{Best, Small};
         assert!(removal_refused(true, Best, Small).is_none());
-        assert!(removal_refused(true, Best, Best).unwrap().contains("in use"));
+        assert!(removal_refused(true, Best, Best)
+            .unwrap()
+            .contains("in use"));
         assert!(removal_refused(false, Best, Small)
             .unwrap()
             .contains("only size"));

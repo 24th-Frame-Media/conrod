@@ -121,7 +121,12 @@ impl Installed {
 /// this setting and this much free video memory. See
 /// [`model_size::effective`].
 pub fn size_for(installed: Installed, choice: SizeChoice, free: Option<u64>) -> ModelSize {
-    model_size::effective(SizedModel::Decider, choice, |size| installed.has(size), free)
+    model_size::effective(
+        SizedModel::Decider,
+        choice,
+        |size| installed.has(size),
+        free,
+    )
 }
 
 #[derive(Debug, Clone, PartialEq)]
