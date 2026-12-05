@@ -907,12 +907,15 @@ mod tests {
         assert_eq!(assets.len(), 2);
         assert_eq!(assets[0].pack(), Some("vehicles"));
         assert_eq!(assets[1].pack(), None, "the key is optional");
-        // The committed manifest tags exactly the vehicles pair.
+        // The committed manifest tags the vehicles pair and its smaller weights.
         let tagged: Vec<_> = manifest()
             .into_iter()
             .filter(|a| a.pack() == Some("vehicles"))
             .collect();
-        assert_eq!(tagged.len(), 2, "{tagged:?}");
+        assert_eq!(tagged.len(), 3, "{tagged:?}");
+        assert!(tagged
+            .iter()
+            .any(|a| a.name == conrod_core::models::SPOTTER_SMALL));
         assert!(tagged
             .iter()
             .any(|a| a.name == conrod_core::models::SPOTTER));
