@@ -187,6 +187,10 @@
     },
     "1.0.2": {
       "highlights": "Much faster scans from slow hard drives with live progress, one Conrod Decider model, and a steady sidebar."
+    },
+    "1.0.4": {
+      "highlights": "A calmer first run: the built-in reader starts alone, the sidebar tells the truth, and the review toolbar fits every language and window.",
+      "date": "2026-12-06"
     }
   },
   "commits": {
@@ -1145,6 +1149,56 @@
       "section": "Fixed",
       "text": "The scan progress bar and the time left now come from the same numbers, so they stop disagreeing."
     },
-    "d4f434a": "skip"
+    "d4f434a": "skip",
+    "4e1b072": [
+      {
+        "section": "Improved",
+        "text": "A new install starts on the built-in reader. No separate Ollama service is enabled or loaded behind your back."
+      }
+    ],
+    "f95ce9b": [
+      {
+        "section": "Improved",
+        "text": "While Conrod reads an album, the sidebar count follows the same stage and numbers as the progress page."
+      },
+      {
+        "section": "Fixed",
+        "text": "A finished run no longer shows a red Failed badge because one reader prompt was trimmed. The note stays in the event log."
+      },
+      {
+        "section": "Fixed",
+        "text": "An unreadable photo or a failed write stays with its album and no longer paints the whole app red after the album is removed."
+      }
+    ],
+    "ed34aea": [
+      {
+        "section": "Improved",
+        "text": "The review toolbar folds and wraps, so the album name and every control stay usable in all seven languages and on a narrow window."
+      },
+      {
+        "section": "Improved",
+        "text": "A language switch updates the frame notes at once, without reopening the album."
+      },
+      {
+        "section": "Improved",
+        "text": "The Select button explains that it needs Individual photos when the grid is grouped into burst stacks, instead of doing nothing."
+      },
+      {
+        "section": "Fixed",
+        "text": "Race numbers compare without leading zeros, so a read of #02 and a read of #2 match one entry."
+      },
+      {
+        "section": "Fixed",
+        "text": "Compare says no other frame is in this view when a filter hides the rest of the burst."
+      },
+      {
+        "section": "Fixed",
+        "text": "The photo cards in the reading view and the start-up Ready line are translated in every language."
+      },
+      {
+        "section": "Fixed",
+        "text": "The model update card says a smaller build uses less video memory, without 4-bit or 8-bit jargon."
+      }
+    ]
   }
 }
