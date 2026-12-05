@@ -167,11 +167,16 @@ export function cardView(job, opts = {}) {
   const queuePosition = opts.queuePosition ?? ctx.queue.indexOf(job.id);
   const percent = opts.percent ?? pct(job.done, job.total);
   const left = Math.max(0, job.total - job.done);
+  // A killed identify leaves a finished scan with unread subjects. That is a
+  // reading stop, not a stopped scan: offer the Identify screen, never a rescan.
+  const scanComplete = job.total > 0 && job.done >= job.total;
+  const identifyStopped = bucket === 'stopped' && scanComplete && job.identify_resume_stage != null;
   let chip = { text: '', tone: 'ready' };
   let primary = { label: '', action: 'open', hint: '' };
   let meta = shortDate(job.created_at) + hiddenCopies(job.copies);
   let badge = job.total === 0 ? null : plural(job.total, 'photo');
   let placeholder = false, bar = false;
+  let why = '';
   const scanningElsewhere = Boolean(opts.scanningElsewhere);
 
   switch (bucket) {
@@ -192,14 +197,19 @@ export function cardView(job, opts = {}) {
       meta = t('Starts when the current scan finishes');
       break;
     case 'stopped':
-      chip = { text: t('Stopped at {percent}% · {frames} left', { percent, frames: plural(left, 'frame') }), tone: 'warn' };
-      primary = scanningElsewhere
-        ? { label: t('Add to queue'), action: 'resume', hint: t('Starts when the current scan finishes.') }
-        : { label: t('Resume scan'), action: 'resume', hint: '' };
+      chip = identifyStopped
+        ? { text: t('Identify stopped'), tone: 'warn' }
+        : { text: t('Stopped at {percent}% · {frames} left', { percent, frames: plural(left, 'frame') }), tone: 'warn' };
+      primary = identifyStopped
+        ? { label: t('Resume identify'), action: 'identify', hint: '' }
+        : scanningElsewhere
+          ? { label: t('Add to queue'), action: 'resume', hint: t('Starts when the current scan finishes.') }
+          : { label: t('Resume scan'), action: 'resume', hint: '' };
       break;
     case 'retry':
       chip = { text: t('{photos} could not be read', { photos: plural(job.errors ?? 0, 'photo') }), tone: 'bad' };
       primary = { label: t('Try the failed photos again'), action: 'resume', hint: '' };
+      why = job.error_samples?.[0]?.trim() ?? '';
       break;
     case 'error':
       chip = { text: t('Folder not reachable'), tone: 'bad' };
@@ -216,7 +226,7 @@ export function cardView(job, opts = {}) {
       primary = { label: t('Open review'), action: 'open', hint: '' };
       break;
   }
-  return { bucket, chip, primary, meta, badge, placeholder, bar, percent };
+  return { bucket, chip, primary, meta, badge, placeholder, bar, percent, why };
 }
 
 /**

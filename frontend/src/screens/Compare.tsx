@@ -90,6 +90,12 @@ export function Compare({ rv, run, showBoxes, onToggleBoxes, panes, focus, onFoc
   });
   void labelsOn;
 
+  // Four-up is honest about a short burst: show the panes there are and say how many frames it has.
+  const shortBurst = count >= 4 && panes.length < 4 ? Math.max(1, panes.length) : 0;
+  const shortNote = shortBurst === 1
+    ? t('This burst has one frame; four-up needs four.')
+    : t('This burst has {frames} frames; four-up needs four.', { frames: shortBurst });
+
   return (
     <div className="compare">
       <div className={`compare-view panes-${Math.max(1, panes.length)}`}>
@@ -98,6 +104,7 @@ export function Compare({ rv, run, showBoxes, onToggleBoxes, panes, focus, onFoc
             zoomRef={(handle) => { zooms.current[i] = handle; }} linked={linked} onView={onView} />
         ))}
       </div>
+      {shortBurst > 0 && <div className="compare-note muted">{shortNote}</div>}
       <div className="zoom-tools compare-tools" role="group" aria-label={t("Compare zoom")}>
         <div className="zoom-presets">
           <button type="button" title={t("Fit to view (Space / Z)")} onClick={() => focused()?.fit()}>{t("Fit")}</button>
