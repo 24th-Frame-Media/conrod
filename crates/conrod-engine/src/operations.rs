@@ -2052,7 +2052,7 @@ pub fn write(d: &Arc<Desktop>, job: i64, dry_run: bool, embed_in_raw: bool) -> R
                     settings.write_rating.then_some(rating),
                     label.filter(|_| settings.write_label),
                 )
-                .map_err(err)?;
+                .map_err(|e| format!("{}: {e}", path.display()))?;
             if !result.ok {
                 return Err(format!("{}: {}", path.display(), result.message));
             }

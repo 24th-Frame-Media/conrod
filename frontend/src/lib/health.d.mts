@@ -15,4 +15,5 @@ export function modelGroups(models?: ModelInfo[] | null): ModelGroups;
 export function installableModels(models?: ModelInfo[] | null): ModelInfo[];
 export function modelWord(model: ModelInfo): string;
 export function workLabel(label?: string): string;
+export function isFileWriteFailure(task: Task | null | undefined): boolean;
 export function healthStatus(input?: { tasks?: Task[] | null; models?: ModelInfo[] | null }): HealthStatus;

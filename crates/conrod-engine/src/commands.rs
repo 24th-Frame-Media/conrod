@@ -171,6 +171,19 @@ pub struct ScanArgs {
     /// keeps the saved default.
     #[serde(default)]
     pub identify_scope: Option<String>,
+    /// The import sheet's one XMP tick, written into this album's own settings:
+    /// a star rating, a pick colour label, and the pick keyword while scanning.
+    /// Left out keeps the saved defaults.
+    #[serde(default)]
+    pub write_rating: Option<bool>,
+    #[serde(default)]
+    pub write_label: Option<bool>,
+    #[serde(default)]
+    pub mark_burst_picks: Option<bool>,
+    /// The gate the scan uses before it starts its write pass. The import
+    /// sheet sets it with the same tick, so "nothing is written" is literal.
+    #[serde(default)]
+    pub auto_apply: Option<bool>,
     /// Detector and reader switches for the *new* album (`profile::Feature`
     /// keys to booleans); a missing key follows the shoot type.
     #[serde(default)]

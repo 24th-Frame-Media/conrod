@@ -12,7 +12,7 @@ import { call, chooseFolder } from '../lib/api';
 import { filename } from '../lib/review';
 import { WORKFLOW_OPTIONS, workflowHint, workflowModeOf } from '../lib/workflow.mjs';
 import { IDENTIFY_SCOPE_OPTIONS, identifyScopeOf } from '../lib/identify.mjs';
-import { importActionLabel, importBlockedReason, policySentence } from '../lib/importSheet.mjs';
+import { importActionLabel, importBlockedReason, policySentence, writePromise, writesOnImport } from '../lib/importSheet.mjs';
 import { profileParent, type ScanArgs, type Scope, type Settings, type Status } from '../lib/types';
 import { t } from '../lib/i18n.mjs';
 
@@ -26,6 +26,8 @@ export type ImportDefaults = {
   workflow_mode: string;
   /** `keepers` | `everything`; travels with the scan (as `identifyScope`) and becomes the album's setting. */
   identify_scope: Scope;
+  /** The sheet's one XMP write tick: ratings, a pick label and the pick keyword during the scan. */
+  write_xmp: boolean;
 };
 type Props = {
   draft: ScanDraft; setDraft: (d: ScanDraft) => void; profile: string; setProfile: (p: string) => void;
@@ -48,6 +50,7 @@ export function ImportDialog({ draft, setDraft, profile, setProfile, settings, s
   const [grouping, setGrouping] = useState<GroupingValues>(groupingOf(settings));
   const [workflow, setWorkflow] = useState(() => workflowModeOf(settings.workflow_mode));
   const [identifyScope, setIdentifyScope] = useState<Scope>(() => identifyScopeOf(settings.identify_scope));
+  const [writeXmp, setWriteXmp] = useState(() => writesOnImport(settings));
   const [overrides, setOverrides] = useState<Overrides>({});
   const [policy, setPolicy] = useState<PolicySummary | null>(null);
   const [policyOpen, setPolicyOpen] = useState(false);
@@ -62,6 +65,7 @@ export function ImportDialog({ draft, setDraft, profile, setProfile, settings, s
     setGrouping(groupingOf(settings));
     setWorkflow(workflowModeOf(settings.workflow_mode));
     setIdentifyScope(identifyScopeOf(settings.identify_scope));
+    setWriteXmp(writesOnImport(settings));
     setOverrides({});
     setPolicyOpen(false);
     setEntries('');
@@ -83,7 +87,7 @@ export function ImportDialog({ draft, setDraft, profile, setProfile, settings, s
   const start = () => {
     onStart(
       { root: draft.root.trim(), label: draft.label.trim() || filename(draft.root), profile, recursive, stage: 'all', overrides },
-      { scan_profile: profile, blur_strictness: strictnessTouched ? strictness : undefined, burst_gap: gapOk ? gap : DEFAULT_GAP, ...grouping, workflow_mode: workflow, identify_scope: identifyScope },
+      { scan_profile: profile, blur_strictness: strictnessTouched ? strictness : undefined, burst_gap: gapOk ? gap : DEFAULT_GAP, ...grouping, workflow_mode: workflow, identify_scope: identifyScope, write_xmp: writeXmp },
     );
     onClose();
   };
@@ -95,6 +99,14 @@ export function ImportDialog({ draft, setDraft, profile, setProfile, settings, s
         <div className="import-sheet-body">
           <h2>{t("Import photos")}</h2>
           <p className="lede">{t("Choose a folder and what you shot. Conrod reads, sorts and picks keepers in one go.")}</p>
+          <p className="muted import-write-promise">{writePromise({
+            autoApply: writeXmp, rating: writeXmp, label: writeXmp, picks: writeXmp,
+            colour: typeof settings.pick_label === 'string' ? settings.pick_label : 'Blue',
+          })}</p>
+          <label className="import-check import-write-check">
+            <input type="checkbox" checked={writeXmp} onChange={(e) => setWriteXmp(e.target.checked)} />
+            <span><b>{t('Write ratings and picks to XMP as it scans')}</b></span>
+          </label>
 
           <div className="import-field">
             <label htmlFor="import-folder">{t("Folder")}</label>

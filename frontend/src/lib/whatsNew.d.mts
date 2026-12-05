@@ -41,3 +41,6 @@ export function writeSeen(storage: KeyValueStore | null | undefined, version: st
 
 /** "20 Nov 2026" from YYYY-MM-DD; null for anything else. */
 export function formatDate(date: string | null | undefined): string | null;
+
+/** True when the interface is not English, so the sheet labels its English release notes. */
+export function showsEnglishNotesNotice(locale: string | null | undefined): boolean;

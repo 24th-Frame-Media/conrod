@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { healthStatus, installableModels, modelGroups, modelWord, workLabel } from '../src/lib/health.mjs';
+import { healthStatus, installableModels, isFileWriteFailure, modelGroups, modelWord, workLabel } from '../src/lib/health.mjs';
 
 const models = [
   { name: 'Detector', file: 'yolo.onnx', ready: true },
@@ -54,6 +54,17 @@ test('running and paused tasks win over model setup; a failed task is Error', ()
   const failed = healthStatus({ tasks: [{ id: 2, label: 'Grouping', state: 'failed', error: 'disk full' }], models });
   assert.equal(failed.label, 'Failed');
   assert.equal(failed.tone, 'error');
+});
+
+test('a per-file XMP write failure stays on its album row, never on Setup', () => {
+  const write = { id: 3, label: 'Writing metadata · album 6', state: 'failed', error: '/photos/IMG_1.CR3: Permission denied (os error 13)' };
+  assert.equal(isFileWriteFailure(write), true);
+  assert.equal(isFileWriteFailure({ id: 4, label: 'Grouping', state: 'failed' }), false);
+  // The six setup checks are all present, so the badge must not read Failed.
+  const healthy = [models[0], { name: 'ExifTool', file: 'exiftool', ready: true }];
+  const status = healthStatus({ tasks: [write], models: healthy });
+  assert.equal(status.label, 'Ready');
+  assert.equal(status.tone, 'ok');
 });
 
 test('workLabel drops the album suffix and keeps the stage word', () => {

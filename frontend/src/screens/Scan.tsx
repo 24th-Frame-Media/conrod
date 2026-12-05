@@ -11,9 +11,12 @@ import type { ScanLive } from '../state/useScanProgress';
 import { IngestScreen, ScanFailureBanner } from './Ingest';
 import { t, tn } from '../lib/i18n.mjs';
 import { engineText } from '../lib/engineText.mjs';
+import { writePromiseFor } from '../lib/importSheet.mjs';
 
 type Props = {
   job: Job | undefined; live: ScanLive | undefined; running: boolean; paused: boolean;
+  /** The global settings; an album's own `settings_json` wins for the write promise. */
+  settings?: Settings;
   /** The album's `scan_status` read, so a queued, stopped or finished album still has a page. */
   scanStatus?: ScanHydration | null;
   /** Albums waiting their turn, first to start first. */
@@ -74,7 +77,7 @@ function photos(count: number) {
  * An album's worker screen at any moment. A running scan is the live Ingest page, fed by the snapshot when no event is
  * in hand; a queued, stopped, failed or finished album gets the same screen's summary with the one action that helps.
  */
-export function ScanScreen({ job, live, scanStatus, status, paused, queue, onUnqueue, onResumeJob, onReview, onLibrary, scanError, runSnapshot, onRetryScan, ...rest }: Props) {
+export function ScanScreen({ job, live, scanStatus, status, paused, queue, onUnqueue, onResumeJob, onReview, onLibrary, scanError, runSnapshot, onRetryScan, settings, ...rest }: Props) {
   const view = scanView({ job, live, hydrate: scanStatus, activeJob: status.activeJob });
   // Bind import errors strictly to this album so a null-job failure never
   // appears on an unrelated album.
@@ -121,7 +124,7 @@ export function ScanScreen({ job, live, scanStatus, status, paused, queue, onUnq
       const errors = view.errors;
       const note = errors > 0
         ? t('{reason}. The rest are ready to review; retry the failed frames from Review.', { reason: engineText(view.errorSamples[0] ?? '') || t('Some files could not be read') })
-        : t('Keepers are suggestions. Nothing is rejected or written until you say so.');
+        : writePromiseFor(job, settings);
       return (
         <ScanNotice tone="done" title={errors ? t('{album} · {photos} read · {failed} could not be read', { album: job.label, photos: photos(total), failed: photos(errors) }) : t('{album} · {photos} read', { album: job.label, photos: photos(total) })} note={note}>
           {errors > 0 && (onRetryScan ?? onResumeJob) && <button className="ghost" onClick={onRetryScan ?? onResumeJob}>{t("Retry failed photos")}</button>}
@@ -136,5 +139,5 @@ export function ScanScreen({ job, live, scanStatus, status, paused, queue, onUnq
   const snapshot = view.progress;
   const scanLive = view.source === 'live' && live ? live : snapshot ? { progress: snapshot, stable: false, history: [], startedAt: scanStatus?.at ?? 0, at: scanStatus?.at ?? 0 } : undefined;
   return <IngestScreen {...rest} mode="ingest" scan={scanLive} job={job} status={status} paused={paused} running={view.state === 'running'}
-    queue={queue} onUnqueue={onUnqueue} onReview={onReview} onLibrary={onLibrary} onRetryScan={onRetryScan} scanError={scanError ?? undefined} runSnapshot={runSnapshot} />;
+    settings={settings} queue={queue} onUnqueue={onUnqueue} onReview={onReview} onLibrary={onLibrary} onRetryScan={onRetryScan} scanError={scanError ?? undefined} runSnapshot={runSnapshot} />;
 }

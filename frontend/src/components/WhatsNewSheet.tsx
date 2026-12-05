@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { formatDate, type WhatsNewEntry } from '../lib/whatsNew.mjs';
+import { formatDate, showsEnglishNotesNotice, type WhatsNewEntry } from '../lib/whatsNew.mjs';
 import { Icon, type IconName } from './basics';
 import { Sheet } from './Sheet';
 import { t } from '../lib/i18n.mjs';
+import { useLocale } from '../state/useLocale';
 
 type Props = {
   visible: boolean;
@@ -41,12 +42,16 @@ function EntryBlock({ entry }: { entry: WhatsNewEntry }) {
 /** Newest release first, since the version last opened: Settings → "What's new" reopens it any time. */
 export function WhatsNewSheet({ visible, fresh, earlier, onClose }: Props) {
   const [showEarlier, setShowEarlier] = useState(false);
+  const locale = useLocale();
   if (!visible) return null;
   return (
     <Sheet label={t("What's new")} className="whatsnew-sheet" onClose={onClose}>
           <button type="button" className="close-x" aria-label={t("Close")} onClick={onClose}><Icon name="x" /></button>
           <h2 className="selectable">{t("What's new")}</h2>
           <p className="lede selectable">{t("The highlights since you last opened Conrod.")}</p>
+          {showsEnglishNotesNotice(locale) && (
+            <p className="muted small whatsnew-lang-note">{t("Release notes are in English.")}</p>
+          )}
 
           <div className="whatsnew-list">
             {fresh.map((entry) => <EntryBlock key={entry.version} entry={entry} />)}

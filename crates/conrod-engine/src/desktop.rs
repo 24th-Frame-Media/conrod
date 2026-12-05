@@ -915,6 +915,10 @@ impl Desktop {
             grouping_focus_anchor: None,
             workflow_mode: None,
             identify_scope: None,
+            write_rating: None,
+            write_label: None,
+            mark_burst_picks: None,
+            auto_apply: None,
         })
         .map(|_| ())
     }
@@ -1701,7 +1705,6 @@ impl Desktop {
         // so bad paths or empty folders never drop an unfinished Task into the
         // activity log as "stopped without finishing".
         let base_settings = lock(&self.settings).clone();
-        let auto_apply = base_settings.auto_apply;
         let validated_root = if a.job_id.is_none() {
             let root = dunce::canonicalize(a.root.as_deref().ok_or("Choose a photo folder")?)
                 .map_err(|e| format!("Could not open folder: {e}"))?;
@@ -1923,6 +1926,20 @@ impl Desktop {
                         settings.identify_scope =
                             conrod_core::settings::identify_scope_word(word).to_string();
                     }
+                    // The import sheet's one tick: on writes ratings and picks
+                    // while the scan runs; off leaves the files alone.
+                    if let Some(write) = a.write_rating {
+                        settings.write_rating = write;
+                    }
+                    if let Some(write) = a.write_label {
+                        settings.write_label = write;
+                    }
+                    if let Some(write) = a.mark_burst_picks {
+                        settings.mark_burst_picks = write;
+                    }
+                    if let Some(write) = a.auto_apply {
+                        settings.auto_apply = write;
+                    }
                     let stage_word = match a.stage {
                         ScanStage::Index => "index",
                         ScanStage::All => "all",
@@ -1978,6 +1995,9 @@ impl Desktop {
                 return Err(e);
             }
         };
+        // The album's own auto-apply choice, not the global default: the
+        // import sheet's tick must actually stop the write pass.
+        let auto_apply = settings.auto_apply;
         if let Some(reply) = early {
             task.finish();
             return Ok(reply);
