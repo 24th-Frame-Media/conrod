@@ -1414,8 +1414,9 @@ impl Desktop {
             1,
         );
         if conrod_vision::detect::GPU_PROVIDER == conrod_vision::detect::GpuProvider::WebGpu {
-            detect["hint"] =
-                json!("One at a time: detector sessions share one graphics context on this system.");
+            detect["hint"] = json!(
+                "One at a time: detector sessions share one graphics context on this system."
+            );
         }
         json!({
             "cores": caps.cores,
