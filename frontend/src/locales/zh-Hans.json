@@ -2576,5 +2576,6 @@
   "This album": "此相册",
   "What Conrod read is a suggestion until you accept it.": "Conrod 读取的内容在你接受之前只是建议。",
   "Write ratings and picks to XMP as it scans": "扫描时将评分和精选写入 XMP",
-  "No number": "无号码"
+  "No number": "无号码",
+  "No {subjects} found in this photo": "此照片中没有{subjects}"
 }

@@ -13,6 +13,7 @@ import { Icon } from './basics';
 import { StarControl } from './Stars';
 import { LoadableImage } from './Media';
 import { DetectionsTable, getCategory, type CategoryFilter } from './DetectionsTable';
+import { SUBJECT_WORDS } from '../lib/subjects.mjs';
 import { t, tn } from '../lib/i18n.mjs';
 
 export type ReviewKind = 'portrait' | 'motorsport' | 'motorsport+people' | 'mixed';
@@ -209,7 +210,11 @@ export function Inspector({
               allFrames={allFrames}
               known={known}
               frameBurstKey={frame.burst_key}
-              emptyMessage={frame.status === 'done' ? t('No subjects found in this photo') : undefined}
+              emptyMessage={frame.status === 'done'
+                ? kind === 'motorsport' || detection.categoryFilter === 'vehicles'
+                  ? t('No {subjects} found in this photo', { subjects: SUBJECT_WORDS.vehicles.many })
+                  : t('No subjects found in this photo')
+                : undefined}
             />
           </>
         )}
