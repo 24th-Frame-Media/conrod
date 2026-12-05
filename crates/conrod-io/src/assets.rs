@@ -213,6 +213,124 @@ fn install_with_free(
     ))
 }
 
+/// Download a newer build of a model file from exactly `urls` (no release
+/// mirror: the caller names where it lives). The bytes go to a part named for
+/// the pinned hash (`<name>.<sha12>.part`), so a part left by the build on this
+/// PC is never resumed into the new one. Only a verified file that starts like
+/// a GGUF (when it is one) is moved into place, in one rename over any file of
+/// the same name; every failure leaves what was there untouched.
+pub fn install_revision(
+    asset: &Asset,
+    urls: &[String],
+    into: &Path,
+    stop: &AtomicBool,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(into).map_err(|e| format!("{}: {e}", into.display()))?;
+    install_revision_with_free(asset, urls, into, stop, progress, free_bytes(into))
+}
+
+fn install_revision_with_free(
+    asset: &Asset,
+    urls: &[String],
+    into: &Path,
+    stop: &AtomicBool,
+    progress: &mut dyn FnMut(u64, u64),
+    free: Option<u64>,
+) -> Result<PathBuf, String> {
+    if !asset.pinned() {
+        return Err(format!(
+            "{} has no checksum to check it against, so it is not downloaded.",
+            asset.name
+        ));
+    }
+    if urls.is_empty() {
+        return Err(format!("{} has no download source.", asset.name));
+    }
+    check_space(into, &asset.name, asset.size, free)?;
+    let part = into.join(revision_part(asset));
+    let mut failures = Vec::new();
+    for url in urls {
+        match fetch_resumable(url, &part, &asset.sha256, asset.size, stop, progress) {
+            Ok(()) => return switch_in(asset, &part, into),
+            Err(e) => {
+                if stop.load(Ordering::Relaxed) {
+                    return Err("stopped".into());
+                }
+                failures.push(format!("{url}: {e}"));
+            }
+        }
+    }
+    Err(format!(
+        "could not download {}: {}",
+        asset.name,
+        failures.join("; ")
+    ))
+}
+
+/// The part file a revision downloads into: `<name>.<first 12 of its hash>.part`.
+pub fn revision_part(asset: &Asset) -> String {
+    let stamp = asset.sha256.get(..12).unwrap_or(asset.sha256.as_str());
+    format!("{}.{stamp}.part", asset.name)
+}
+
+/// Whether a file starts with the GGUF magic bytes.
+fn looks_like_gguf(path: &Path) -> bool {
+    let mut magic = [0u8; 4];
+    std::fs::File::open(path)
+        .and_then(|mut file| file.read_exact(&mut magic))
+        .is_ok()
+        && magic == *b"GGUF"
+}
+
+fn switch_in(asset: &Asset, part: &Path, into: &Path) -> Result<PathBuf, String> {
+    if asset.name.ends_with(".gguf") && !looks_like_gguf(part) {
+        let _ = std::fs::remove_file(part);
+        return Err(format!(
+            "{} downloaded, but it is not a model file. Nothing was changed.",
+            asset.name
+        ));
+    }
+    let target = into.join(&asset.name);
+    // One rename replaces the old file (POSIX rename, MoveFileEx with replace
+    // on Windows), so there is no moment without a model. On failure the part
+    // stays for the next try and the old file is untouched.
+    std::fs::rename(part, &target).map_err(|e| format!("{}: {e}", target.display()))?;
+    Ok(target)
+}
+
+/// The SHA-256 of a file on disk, in lower-case hex. `stop` aborts between reads.
+pub fn sha256_file(path: &Path, stop: &AtomicBool) -> Result<String, String> {
+    let mut file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0u8; 1 << 20];
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            return Err("stopped".into());
+        }
+        let n = file.read(&mut buffer).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buffer[..n]);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+/// One small anonymous GET, for a listing such as Hugging Face's model tree:
+/// no token, no cookie, nothing but the URL, and a short timeout.
+pub fn fetch_text(url: &str, timeout: Duration) -> Result<String, String> {
+    let agent = ureq::Agent::config_builder()
+        .timeout_global(Some(timeout))
+        .build()
+        .new_agent();
+    let mut response = agent.get(url).call().map_err(|e| e.to_string())?;
+    response
+        .body_mut()
+        .read_to_string()
+        .map_err(|e| e.to_string())
+}
+
 /// Headroom on top of the file itself: filesystem slack, and the brief moment
 /// where a renamed file and its directory entry both exist.
 const SPACE_HEADROOM: u64 = 64 << 20;
@@ -1014,6 +1132,130 @@ mod tests {
             .find(|a| a.name == conrod_core::models::QUALITY)
             .expect("nima entry");
         assert!(!nima.pinned(), "nima must not pretend to be pinned");
+    }
+}
+
+#[cfg(test)]
+mod revision_tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    /// Serves `body` to `requests` connections, whatever the path.
+    fn serve(body: Vec<u8>, requests: usize) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for _ in 0..requests {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut request = [0u8; 2048];
+                let _ = stream.read(&mut request);
+                let mut reply = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                )
+                .into_bytes();
+                reply.extend_from_slice(&body);
+                let _ = stream.write_all(&reply);
+            }
+        });
+        base
+    }
+
+    fn scratch(tag: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("conrod-revision-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn gguf(name: &str, body: &[u8]) -> Asset {
+        Asset {
+            name: name.into(),
+            dest: "models".into(),
+            extract: false,
+            sha256: format!("{:x}", Sha256::digest(body)),
+            size: body.len() as u64,
+            sources: vec![],
+            strip: 0,
+            os: None,
+            pack: None,
+            optional: true,
+        }
+    }
+
+    #[test]
+    fn a_verified_revision_replaces_the_file_of_the_same_name() {
+        let mut body = b"GGUF".to_vec();
+        body.extend_from_slice(&[3u8; 5_000]);
+        let base = serve(body.clone(), 1);
+        let dir = scratch("ok");
+        std::fs::write(dir.join("m.gguf"), b"GGUF old build").unwrap();
+        let asset = gguf("m.gguf", &body);
+        // A part left by the old build under the plain name is not touched.
+        std::fs::write(dir.join("m.gguf.part"), b"old part").unwrap();
+        let path = install_revision_with_free(
+            &asset,
+            &[format!("{base}/m.gguf")],
+            &dir,
+            &AtomicBool::new(false),
+            &mut |_, _| {},
+            None,
+        )
+        .unwrap();
+        assert_eq!(path, dir.join("m.gguf"));
+        assert_eq!(std::fs::read(&path).unwrap(), body);
+        assert!(!dir.join(revision_part(&asset)).exists());
+        assert_eq!(std::fs::read(dir.join("m.gguf.part")).unwrap(), b"old part");
+        let stop = AtomicBool::new(false);
+        assert_eq!(sha256_file(&path, &stop).unwrap(), asset.sha256);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_bad_hash_or_a_file_that_is_not_a_model_leaves_the_old_one() {
+        let dir = scratch("bad");
+        std::fs::write(dir.join("m.gguf"), b"GGUF old build").unwrap();
+        // The server sends other bytes than the pin.
+        let mut good = b"GGUF".to_vec();
+        good.extend_from_slice(&[1u8; 4_000]);
+        let base = serve(b"GGUF tampered".to_vec(), 1);
+        let err = install_revision_with_free(
+            &gguf("m.gguf", &good),
+            &[format!("{base}/m.gguf")],
+            &dir,
+            &AtomicBool::new(false),
+            &mut |_, _| {},
+            None,
+        )
+        .unwrap_err();
+        assert!(err.contains("does not match"), "{err}");
+        assert_eq!(std::fs::read(dir.join("m.gguf")).unwrap(), b"GGUF old build");
+        // Verified bytes that are not a GGUF are refused too.
+        let html = b"<html>not a model</html>".to_vec();
+        let base = serve(html.clone(), 1);
+        let err = install_revision_with_free(
+            &gguf("m.gguf", &html),
+            &[format!("{base}/m.gguf")],
+            &dir,
+            &AtomicBool::new(false),
+            &mut |_, _| {},
+            None,
+        )
+        .unwrap_err();
+        assert!(err.contains("not a model file"), "{err}");
+        assert_eq!(std::fs::read(dir.join("m.gguf")).unwrap(), b"GGUF old build");
+        assert!(!dir.join(revision_part(&gguf("m.gguf", &html))).exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_revision_part_is_named_for_its_hash() {
+        let asset = gguf("conrod-spotter-2b-v4-q8_0.gguf", b"GGUF");
+        let part = revision_part(&asset);
+        assert!(part.starts_with("conrod-spotter-2b-v4-q8_0.gguf."));
+        assert!(part.ends_with(".part"));
+        assert_eq!(part.len(), asset.name.len() + 1 + 12 + 5);
     }
 }
 
