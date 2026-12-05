@@ -15,6 +15,8 @@ import { sizeWords } from '../lib/decider.mjs';
 import { placeAnchoredMenu } from '../lib/anchoredMenu.mjs';
 import { IdentifyConcurrency } from '../components/IdentifyConcurrency';
 import { ModelUpdates } from '../components/ModelUpdates';
+import { ModelSizeChoice } from '../components/ModelSizeChoice';
+import { setSize, sizeChoice, sizeDownloadIds, sizeName, sizeOption } from '../lib/modelSize.mjs';
 import { updatedLine } from '../lib/modelUpdates.mjs';
 import { Icon } from '../components/basics';
 import '../styles/aiSettings.css';
@@ -66,7 +68,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
   // The dev states that open a row inside Advanced open it too.
   const [advanced, setAdvanced] = useState(() => {
     const p = dev();
-    return p.get('aiadd') === '1' || Boolean(p.get('aipopup')) || p.get('aitest') === '1';
+    return p.get('aiadd') === '1' || Boolean(p.get('aipopup')) || p.get('aitest') === '1' || p.has('size');
   });
   const [addMenuOpen, setAddMenuOpen] = useState(() => dev().get('aiadd') === '1');
   const [openPopup, setOpenPopup] = useState<string | null>(() => dev().get('aipopup') || null);
@@ -96,6 +98,9 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
   // Model updates: the engine's last check, and the update we just asked for.
   const [updates, setUpdates] = useState<ModelsStatus['updates'] | null>(null);
   const [updatePending, setUpdatePending] = useState<string | null>(null);
+  // Model sizes: the engine's facts, and the size download we just asked for.
+  const [sizes, setSizes] = useState<ModelsStatus['sizes'] | null>(null);
+  const [sizeDl, setSizeDl] = useState<string | null>(null);
   const updatingRef = useRef<string | null>(null);
   const pollRef = useRef<number | null>(null);
   const sawInstallRef = useRef(false);
@@ -264,6 +269,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
       setPackRows((res.catalogue ?? res.packs ?? []) as ModelInfo[]);
       setPackQueue(res.queue ?? []);
       setUpdates(res.updates ?? null);
+      setSizes(res.sizes ?? null);
       if (res.install && res.install.id) sawInstallRef.current = true;
       // An install already in flight (started here, or before the card opened)
       // keeps its live progress polling; a finished or failed one stops it.
@@ -414,6 +420,76 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
       },
     );
   };
+
+  /* A size download ends on disk truth, or with the engine's own reason. */
+  useEffect(() => {
+    if (!sizeDl || !sizes) return;
+    const [, modelId, size] = sizeDl.split(':');
+    const model = modelId === 'spotter' ? sizes.spotter : modelId === 'decider' ? sizes.decider : null;
+    const option = sizeOption(model, size);
+    if (option?.installed) {
+      setSizeDl(null);
+      toast(t('{name} is ready on this PC.', { name: sizeName(size) }), { tone: 'ok' });
+      onModelsChanged?.();
+      return;
+    }
+    if (installInfo?.error && installInfo.id === sizeDl) {
+      setSizeDl(null);
+      toast(t('Download failed: {reason}', { reason: String(installInfo.error) }), { tone: 'error' });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sizes, installInfo, sizeDl]);
+
+  /* ---------- model sizes: choose, download one, remove the other ---------- */
+  const chooseSize = (size: string) => onChange('model_size', setSize(size).model_size);
+  const downloadSize = (modelId: 'spotter' | 'decider', size: string) => {
+    const model = sizes?.[modelId];
+    const ids = sizeDownloadIds(modelId, sizeOption(model, size));
+    if (!ids.length || sizeDl || (installInfo && !installInfo.error)) return;
+    // The size just downloaded is the one to use.
+    chooseSize(size);
+    setSizeDl(ids[0]);
+    void Promise.resolve(engine.installModels(ids)).then(
+      () => {
+        if (!aliveRef.current) return;
+        stopPolling();
+        pollRef.current = window.setInterval(() => { void refreshLive(); }, 1000);
+        void refreshLive();
+      },
+      (err) => {
+        if (!aliveRef.current) return;
+        setSizeDl(null);
+        toast(t('Download failed: {reason}', { reason: checkOutcome(null, err).reason }), { tone: 'error' });
+      },
+    );
+  };
+  const removeSize = (modelId: 'spotter' | 'decider', size: string) => {
+    void Promise.resolve(engine.removeModelSize(modelId, size)).then(
+      () => {
+        if (!aliveRef.current) return;
+        toast(t('{name} removed from this PC.', { name: sizeName(size) }), { tone: 'ok' });
+        void refreshLive();
+        onModelsChanged?.();
+      },
+      (err) => {
+        if (!aliveRef.current) return;
+        toast(checkOutcome(null, err).reason, { tone: 'error' });
+      },
+    );
+  };
+  const sizeBlock = (modelId: 'spotter' | 'decider') => (
+    <ModelSizeChoice
+      modelId={modelId}
+      model={sizes?.[modelId]}
+      choice={sizeChoice(draft)}
+      freeBytes={sizes?.freeBytes}
+      install={installInfo}
+      queue={packQueue}
+      onChoose={chooseSize}
+      onDownload={(size) => downloadSize(modelId, size)}
+      onRemove={(size) => removeSize(modelId, size)}
+    />
+  );
 
   /* ---------- model updates: check now, install one ---------- */
   const startPolling = () => {
@@ -698,6 +774,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
         )}
         {st.available !== false && <p className="mo-needs">{needsLine(m.id, engineRow, { installed: !missing })}</p>}
         {failed && <p className="mo-fail" role="status">{engineText(dlError[m.id])}</p>}
+        {st.available !== false && sizeBlock(m.role === 'vision' ? 'spotter' : 'decider')}
       </div>
     );
   };

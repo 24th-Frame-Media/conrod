@@ -400,7 +400,7 @@ export const OVERRIDABLE = [
 ];
 
 /** Whole objects that behave like one field on the page, and the tab they dirty. */
-const EXTRA_KEY_TABS = { vlm_services: 'identification', moments_services: 'identification' };
+const EXTRA_KEY_TABS = { vlm_services: 'identification', moments_services: 'identification', model_size: 'identification' };
 
 const sectionOf = new Map();
 for (const section of SECTIONS) for (const key of section.keys) sectionOf.set(key, section);

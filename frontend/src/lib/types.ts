@@ -231,6 +231,40 @@ export type ModelInfo = { id?: string; name: string; file: string; ready: boolea
 /** The install tracker: one download in flight, or the last one's failure. */
 export type InstallInfo = { id: string; done: number; total: number; error?: string | null };
 
+/** One size of a built-in model (`models_status.sizes.<model>.options`). */
+export type ModelSizeOption = {
+  size: 'best' | 'small';
+  installed: boolean;
+  /** The whole download, and what is still missing (a shared file may be on disk). */
+  downloadBytes: number;
+  missingBytes: number;
+  /** Video memory reserved for it. */
+  vramBytes: number;
+  /** Whether it fits the free video memory; null when no card could be asked. */
+  fits: boolean | null;
+  /** The install id and progress row (`size:spotter:small`). */
+  progressId: string;
+};
+
+/** One built-in model's two sizes. */
+export type ModelSizeModel = {
+  id: 'spotter' | 'decider';
+  /** The size in use, null when neither is on this PC. */
+  active: 'best' | 'small' | null;
+  /** What Automatic would install on this card, and what the setting would. */
+  recommended: 'best' | 'small' | null;
+  install: 'best' | 'small' | null;
+  options: ModelSizeOption[];
+};
+
+/** `models_status.sizes`: the `model_size` setting and both models. */
+export type ModelSizes = {
+  choice: 'auto' | 'best' | 'small';
+  freeBytes: number | null;
+  spotter: ModelSizeModel;
+  decider: ModelSizeModel;
+};
+
 /** One file a model update fetches. */
 export type ModelUpdateFile = { name: string; role: string; size: number; sha256: string; url: string };
 
@@ -278,6 +312,8 @@ export type ModelsStatus = {
   identifyVram?: IdentifyVram | null;
   /** Newer builds of the Spotter and the Decider. */
   updates?: ModelUpdates;
+  /** Best quality or Smaller and faster, for each built-in model. */
+  sizes?: ModelSizes;
 };
 
 /** One developer model override slot, as resolved from the saved settings. */

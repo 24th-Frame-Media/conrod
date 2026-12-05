@@ -404,3 +404,23 @@
 .ai-settings .mu-auto { display: flex; align-items: center; gap: var(--space-2); }
 .ai-settings .mu-auto-label { font-size: 11px; color: var(--text-dim); }
 .ai-settings .mu .rp-hint { margin: 0; }
+
+/* Model size: Automatic, Best quality, Smaller and faster, as calm radio rows
+   under a built-in model, in the reader-pack style. */
+.ai-settings .msz { display: flex; flex-direction: column; gap: var(--space-1); margin: var(--space-2) 0 0 var(--space-12); }
+.ai-settings .msz-row {
+  display: flex; align-items: flex-start; gap: var(--space-2);
+  border: 1px solid var(--line-soft); border-radius: var(--radius); padding: var(--space-1) var(--space-2);
+}
+.ai-settings .msz-row.on { background: var(--fill-1); }
+.ai-settings .msz-row.too-big { border-style: dashed; }
+.ai-settings .msz-row > input { margin-top: 2px; flex: none; }
+.ai-settings .msz-main { flex: 1; min-width: 0; display: flex; flex-direction: column; cursor: pointer; }
+.ai-settings .msz-label { font-size: 12px; color: var(--text); }
+.ai-settings .msz-meta { font-size: 11px; line-height: 1.4; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.ai-settings .msz-row.too-big .msz-meta { color: var(--text-mute); }
+.ai-settings .msz-progress { display: block; height: 4px; border-radius: var(--radius-sm); background: var(--surface-3); overflow: hidden; margin-top: 4px; }
+.ai-settings .msz-progress > span { display: block; height: 100%; border-radius: var(--radius-sm); background: var(--good); transition: width .4s var(--ease); }
+.ai-settings .msz-fail { font-size: 11px; line-height: 1.4; color: var(--bad); }
+.ai-settings .msz-act { flex: none; display: flex; align-items: center; gap: var(--space-2); }
+.ai-settings .msz-remove { display: flex; align-items: baseline; gap: var(--space-2); flex-wrap: wrap; margin: var(--space-1) 0 0; }

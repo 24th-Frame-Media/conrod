@@ -62,6 +62,60 @@ const MOCK_PACKS = [
   { pack: 'general', name: 'General reader', reads: ['anything'], published: false },
 ];
 const PACK_TOTAL = 2_653_821_304;
+
+/** Dev QA: `&size=best|small|auto` seeds the model size choice and what is on
+ *  this PC (pair with `page=settings&tab=identification`, or `wizard=1&wizstep=3`):
+ *  best = Best on this PC and chosen; small = a 4 GB card (3.6 GB free) with Smaller on this PC
+ *  and chosen; auto = Automatic with both Spotter sizes on this PC. The figures
+ *  are the engine's (scripts/assets.json and the variant tables). */
+const sizeParam = params().get('size');
+const GIB_MOCK = 2 ** 30;
+const MOCK_SIZE_FACTS = {
+  spotter: {
+    best: { downloadBytes: 1_834_427_520 + 819_394_784, vramBytes: 3.5 * GIB_MOCK },
+    small: { downloadBytes: 1_107_410_272 + 819_394_784, vramBytes: 2.75 * GIB_MOCK },
+  },
+  decider: {
+    best: { downloadBytes: 2_165_040_512 + 819_394_816, vramBytes: 4.25 * GIB_MOCK },
+    small: { downloadBytes: 1_357_800_832 + 445_053_152, vramBytes: 3.3 * GIB_MOCK },
+  },
+} as const;
+type MockSized = 'spotter' | 'decider';
+type MockSize = 'best' | 'small';
+const mockSizesInstalled: Record<MockSized, Set<MockSize>> = {
+  spotter: new Set<MockSize>(sizeParam === 'small' ? ['small'] : sizeParam === 'auto' ? ['best', 'small'] : ['best']),
+  decider: new Set<MockSize>(sizeParam === 'small' ? ['small'] : ['best']),
+};
+const mockFreeBytes = () => (sizeParam === 'small' ? 3.6 * GIB_MOCK : 7.1 * GIB_MOCK);
+
+function mockSizes() {
+  const word = String(cache?.settings.model_size ?? 'auto');
+  const choice = word === 'best' || word === 'small' ? word : 'auto';
+  const free = mockFreeBytes();
+  const pick = (model: MockSized, sizes: MockSize[]) => sizes.find((size) => MOCK_SIZE_FACTS[model][size].vramBytes <= free) ?? null;
+  const one = (model: MockSized) => {
+    const have = mockSizesInstalled[model];
+    const both = have.has('best') && have.has('small');
+    const active: MockSize | null = both
+      ? (choice === 'small' ? 'small' : choice === 'best' ? 'best' : pick(model, ['best', 'small']) ?? 'small')
+      : have.has('best') ? 'best' : have.has('small') ? 'small' : null;
+    const shared = model === 'spotter' && have.size > 0 ? 819_394_784 : 0;
+    return {
+      id: model, active,
+      recommended: pick(model, ['best', 'small']),
+      install: choice === 'best' || choice === 'small' ? choice : pick(model, ['best', 'small']),
+      options: (['best', 'small'] as MockSize[]).map((size) => ({
+        size, installed: have.has(size),
+        downloadBytes: MOCK_SIZE_FACTS[model][size].downloadBytes,
+        missingBytes: have.has(size) ? 0 : MOCK_SIZE_FACTS[model][size].downloadBytes - shared,
+        vramBytes: MOCK_SIZE_FACTS[model][size].vramBytes,
+        fits: MOCK_SIZE_FACTS[model][size].vramBytes <= free,
+        progressId: `size:${model}:${size}`,
+      })),
+    };
+  };
+  return { choice, freeBytes: free, spotter: one('spotter'), decider: one('decider') };
+}
 const PACK_VRAM = 3.5 * 2 ** 30;
 let installedPacks = new Set<string>(['vehicles']);
 let packDlSeed = false;
@@ -103,7 +157,10 @@ function mockUpdatesSnapshot(): ModelUpdates {
 function startMockInstall(id: string, opts: { fail?: boolean; slow?: boolean } = {}) {
   if (installTimer != null) window.clearInterval(installTimer);
   const update = mockUpdates.find((u) => `update:${u.model}` === id);
-  const total = update ? update.total_bytes : id === 'builtin-vision' ? VISION_TOTAL : id === 'decider' ? DECIDER_TOTAL : PACK_TOTAL;
+  const sized = /^size:(spotter|decider):(best|small)$/.exec(id);
+  const total = update ? update.total_bytes
+    : sized ? MOCK_SIZE_FACTS[sized[1] as MockSized][sized[2] as MockSize].downloadBytes
+      : id === 'builtin-vision' ? VISION_TOTAL : id === 'decider' ? DECIDER_TOTAL : PACK_TOTAL;
   const failAt = opts.fail ? Math.round(total * 0.3) : null;
   mockInstall = { id, done: 0, total, error: null };
   const step = Math.round(total / (opts.slow ? 400 : 40));
@@ -120,6 +177,7 @@ function startMockInstall(id: string, opts: { fail?: boolean; slow?: boolean } =
       if (id === 'builtin-vision') visionInstalled = true;
       else if (id === 'decider') decisionInstalled = true;
       else if (id.startsWith('pack:')) installedPacks.add(id.slice(5));
+      else if (sized) mockSizesInstalled[sized[1] as MockSized].add(sized[2] as MockSize);
       else if (update) {
         mockUpdates = mockUpdates.filter((u) => u.model !== update.model);
         mockUpdated = { model: update.model, name: update.name, to: update.to, at: Math.floor(Date.now() / 1000) };
@@ -331,6 +389,7 @@ function makeDb(): Db {
     // `&vlmpack=auto` shows the shoot-type choice; the default mock picks the
     // installed reader so the card can show "In use" and a second pack downloading.
     vlm_pack: params().get('vlmpack') ?? 'vehicles',
+    model_size: sizeParam === 'best' || sizeParam === 'small' ? sizeParam : 'auto',
     sharp_at: 0.8, blurred_below: 0.5, blur_strictness: 'moderate', entry_list: '', auto_reject_below_stars: 0, cull_blurred: true, cull_exposure: true, burst_gap: 1.5, read_plates: true, read_numbers: true, read_text: true,
     use_vlm: true, vlm_provider: 'ollama', vlm_model: 'qwen2.5vl:7b', vlm_host: 'http://localhost:11434', vlm_extra_hosts: '', vlm_api_key: '', vlm_timeout: 120,
     ...(servicesForAi() as unknown as Settings),
@@ -570,6 +629,7 @@ export async function mockCall<T>(action: string, args: unknown): Promise<T> {
         catalogue: packCatalogue(), queue: [],
         install: mockInstall, identifyVram: db.identifyVram,
         updates: mockUpdatesSnapshot(),
+        sizes: mockSizes(),
       });
     }
     case 'check_model_updates': {
@@ -604,12 +664,25 @@ export async function mockCall<T>(action: string, args: unknown): Promise<T> {
       }));
       return out([...localRows(), ...serviceRows]);
     }
-    case 'decider_status': return out(mockDeciderStatus());
+    case 'decider_status': {
+      // `&size=small` is a 4 GB card running the Smaller Decider.
+      const status = mockDeciderStatus();
+      if (sizeParam === 'small' && status.gpu) {
+        return out({ ...status, gpu: { ...status.gpu, total: 4 * GIB_MOCK, free: mockFreeBytes() }, needs: MOCK_SIZE_FACTS.decider.small.vramBytes });
+      }
+      return out(status);
+    }
     case 'install_decider':
       startMockInstall('decider', { fail: aidl === 'failed' });
       return out({ operation: 'Installing decision model' });
     case 'install_models': {
       const ids = (a.ids as string[]) ?? [];
+      // One size of a built-in model is its own install row too.
+      const sizeId = ids.find((id) => id.startsWith('size:'));
+      if (sizeId) {
+        startMockInstall(sizeId, { fail: aidl === 'failed' });
+        return out({ operation: 'Installing models', queued: false });
+      }
       // A pack id is its own install row, so a Download is only "done" once
       // that pack's files are marked present (never an instant flip).
       const packId = ids.find((id) => id.startsWith('pack:'));
@@ -624,6 +697,16 @@ export async function mockCall<T>(action: string, args: unknown): Promise<T> {
         startMockInstall('builtin-vision', { fail: aidl === 'failed', slow: params().has('aidownload') });
       }
       return out({ operation: 'Installing models' });
+    }
+    case 'remove_model_size': {
+      const model = String(a.model ?? '') as MockSized;
+      const size = String(a.size ?? '') as MockSize;
+      const have = mockSizesInstalled[model];
+      if (!have) throw new Error(`There is no ${size} ${model} model.`);
+      if (!have.has(size === 'best' ? 'small' : 'best')) throw new Error('This is the only size on this PC. Download the other size first.');
+      if (mockSizes()[model].active === size) throw new Error('This size is in use. Choose the other size first, then remove this one.');
+      have.delete(size);
+      return out({ model, size, removed: [] });
     }
     case 'remove_pack': {
       const pack = String(a.pack ?? '');
