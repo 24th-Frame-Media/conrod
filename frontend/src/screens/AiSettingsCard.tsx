@@ -36,7 +36,7 @@ type CardModels = {
   liveOllama: { name: string; vision: boolean }[];
 };
 
-const hostShort = (url: string) => (url || '').replace(/^https?:\/\//, '').replace(/\/$/, '') || 'new host';
+const hostShort = (url: string) => (url || '').replace(/^https?:\/\//, '').replace(/\/$/, '') || t('new host');
 
 function Switch({ on, onChange, ariaLabel, mini }: { on: boolean; onChange: (v: boolean) => void; ariaLabel?: string; mini?: boolean }) {
   return (
@@ -310,11 +310,11 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
     // The install ended (tracker cleared) without the model appearing: it was
     // stopped or died. Only conclude this once we actually saw it running.
     if (!installInfo && sawInstallRef.current) {
-      fail('The download stopped before it could be checked. Check the free disk space, then try again.');
+      fail(t('The download stopped before it could be checked. Check the free disk space, then try again.'));
       return;
     }
     if (!installInfo && !sawInstallRef.current && Date.now() - startedAtRef.current > 15000) {
-      fail('The download did not start. The activity list says why.');
+      fail(t('The download did not start. The activity list says why.'));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [liveRows, installInfo, downloading, draft.use_decider]);
@@ -337,7 +337,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
     if (row?.downloaded) {
       setPackDl(null);
       setPackError((s) => { const n = { ...s }; delete n[packDl]; return n; });
-      toast(`${row.name} is ready on this PC.`, { tone: 'ok' });
+      toast(t('{name} is ready on this PC.', { name: row.name }), { tone: 'ok' });
       onModelsChanged?.();
       return;
     }
@@ -345,7 +345,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
       const reason = String(installInfo.error);
       setPackDl(null);
       setPackError((s) => ({ ...s, [packDl]: reason }));
-      toast(`Download failed: ${reason}`, { tone: 'error' });
+      toast(t('Download failed: {reason}', { reason }), { tone: 'error' });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [packRows, installInfo, packDl]);
@@ -371,7 +371,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
         setPackDl(null);
         const { reason } = checkOutcome(null, err);
         setPackError((s) => ({ ...s, [rowId]: reason }));
-        toast(`Download failed: ${reason}`, { tone: 'error' });
+        toast(t('Download failed: {reason}', { reason }), { tone: 'error' });
       },
     );
   };
@@ -389,7 +389,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
       },
       (err) => {
         if (!aliveRef.current) return;
-        toast(`Download failed: ${checkOutcome(null, err).reason}`, { tone: 'error' });
+        toast(t('Download failed: {reason}', { reason: checkOutcome(null, err).reason }), { tone: 'error' });
       },
     );
   };
@@ -404,7 +404,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
     void Promise.resolve(engine.removePack(row.pack)).then(
       () => {
         if (!aliveRef.current) return;
-        toast(`${row.name} reader removed.`, { tone: 'ok' });
+        toast(t('{name} reader removed.', { name: row.name }), { tone: 'ok' });
         void refreshLive();
         onModelsChanged?.();
       },
@@ -802,7 +802,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
 
   const builtinCard = () => (
     <section className="service" data-card="builtin">
-      <div className="c-head"><span className="dot ok" /><h4>{BUILTIN.name}</h4><span className="tag own">{BUILTIN.tag}</span></div>
+      <div className="c-head"><span className="dot ok" /><h4>{t(BUILTIN.name)}</h4><span className="tag own">{t(BUILTIN.tag)}</span></div>
       <p className="note">{t(BUILTIN.note)}</p>
       <p className="cost-line">{t("Free. Nothing is uploaded.")}</p>
       <div className="mo-scroll">
@@ -811,7 +811,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
         {BUILTIN.models.filter((m) => m.role === 'vision').map(builtinRow)}
         <h3 className="mo-group">{t("Makes decisions")}</h3>
         {momentSt.path === 'cloud' && (
-          <p className="mo-served">Moments are judged by {momentSt.label}{t(". The download below is only for this PC's local model.")}</p>
+          <p className="mo-served">{t('Moments are judged by {helper}', { helper: momentSt.label })}{t(". The download below is only for this PC's local model.")}</p>
         )}
         {BUILTIN.models.filter((m) => m.role === 'decisions').map(builtinRow)}
         {updatesBlock(true)}
@@ -847,13 +847,13 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
               aria-label={t("Ollama host address")} onChange={(e) => patchCard(card.key, { host: e.target.value })} />}
         <p className="cost-line" title={t("Estimate at about 900 tokens in and 250 out per photo, summed over the picked models.")}>{cost}</p>
         {testErrors[card.key]
-          ? <p className="test-reason" role="status">Not connected: {testErrors[card.key]}</p>
+          ? <p className="test-reason" role="status">{t('Not connected: {reason}', { reason: testErrors[card.key] })}</p>
           : null}
         <div className="mo-scroll">
           <h3 className="mo-group">{t("Reads photos")}</h3>
-          {pickRow(card, 'vision', 'Vision')}
+          {pickRow(card, 'vision', t('Vision'))}
           {def.decisions && <h3 className="mo-group">{t("Makes decisions")}</h3>}
-          {def.decisions && pickRow(card, 'decisions', 'Decisions')}
+          {def.decisions && pickRow(card, 'decisions', t('Decisions'))}
         </div>
         {def.thinking && (
           <div className="think-row">
@@ -863,7 +863,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
         )}
         <div className="svc-foot">
           <span className="foot-label">{t("Enabled")}</span>
-          <Switch on={card.enabled} ariaLabel={`Enable ${title}`} onChange={(v) => patchCard(card.key, { enabled: v })} />
+          <Switch on={card.enabled} ariaLabel={t('Enable {service}', { service: title })} onChange={(v) => patchCard(card.key, { enabled: v })} />
           <span className="spacer" />
           <button className="link danger" onClick={() => removeCard(card.key)}>{t("Remove")}</button>
           <button className="btn small" onClick={() => testCard(card)}>{testLabel(card.key)}</button>
@@ -886,8 +886,8 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
             <button type="button" key={type} disabled={added}
               onClick={(e) => { e.stopPropagation(); if (!added) doAdd(type); }}>
               <span className="am-name">{SERVICE_TYPES[type].name}</span>
-              <span className="am-desc">{ADD_DESC[type]}</span>
-              {added && <span className="am-added"><Icon name="check" size={12} /> Added</span>}
+              <span className="am-desc">{t(ADD_DESC[type])}</span>
+              {added && <span className="am-added"><Icon name="check" size={12} /> {t("Added")}</span>}
             </button>
           );
         })}
@@ -1042,7 +1042,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
                 <span className={`hm-more-wrap${open ? ' open' : ''}`}>
                   <button className="hm-more" aria-expanded={open} aria-haspopup="true"
                     onClick={(e) => { e.stopPropagation(); setOpenPopup((cur) => cur === h.id ? null : h.id); }}>
-                    +{line.rest.length} more <svg width="9" height="9" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" /></svg>
+                    +{line.rest.length} {t("more")} <svg width="9" height="9" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" /></svg>
                   </button>
                   {open && <span className="hm-pop" ref={helperPopRef}>
                     <span className="hm-pop-title">{t("Models in use")}</span>
@@ -1063,7 +1063,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
           {modelInfo}
         </div>
         <div className="helper-status" title={view.hover ? engineText(view.hover) : undefined}>
-          {view.word && <><span className={`dot ${dot}`} /><span className={`ph-status ${view.tone}${view.word === 'Off' ? ' off' : ''}`}>{view.word}</span></>}
+          {view.word && <><span className={`dot ${dot}`} /><span className={`ph-status ${view.tone}${view.word === t('Off') ? ' off' : ''}`}>{view.word}</span></>}
           {view.action && (
             <button type="button" className="btn small helper-act" disabled={Boolean(fetches && busy)}
               onClick={() => runAction(h, view.action!.kind)}>{view.action.label}</button>
@@ -1092,7 +1092,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
     running: pcRunning,
     failed: pcModel ? dlError[pcModel.id] : null,
     size: pcSize,
-    progress: pcProg?.known && pcProg.pct != null ? `${pcProg.pct}% downloaded` : null,
+    progress: pcProg?.known && pcProg.pct != null ? t('{percent}% downloaded', { percent: pcProg.pct }) : null,
     vram: pcNeeds.vram > 0 ? vramWords(pcNeeds.vram) : '',
   });
   const anyInstall = downloading !== null || Boolean(installInfo && !installInfo.error);
@@ -1121,13 +1121,13 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
         {pcRunning
           ? <button className="btn small primary" disabled><span className="mo-spin" aria-hidden="true" />{t("Downloading…")}</button>
           : pcView.action === 'download' || pcView.action === 'retry'
-            ? <button className="btn small primary" disabled={anyInstall || noRoom} title={noRoom ? 'The built-in photo helper needs more video memory than this PC has.' : undefined} onClick={() => pcModel && downloadBuiltin(pcModel.id)}>
+            ? <button className="btn small primary" disabled={anyInstall || noRoom} title={noRoom ? t('The built-in photo helper needs more video memory than this PC has.') : undefined} onClick={() => pcModel && downloadBuiltin(pcModel.id)}>
                 {noRoom ? t("Not enough video memory") : pcView.action === 'retry' ? t("Try again") : t("Download")}
               </button>
             : pcView.action === 'switch'
               ? <>
                   <span className="ai-choice-switch-label">{t("Use this PC")}</span>
-                  <Switch mini on={pcRow.on} ariaLabel="Use this PC" onChange={(v) => onChange('vlm_services', setBuiltinVision(draft, v) as unknown as SettingValue)} />
+                  <Switch mini on={pcRow.on} ariaLabel={t('Use this PC')} onChange={(v) => onChange('vlm_services', setBuiltinVision(draft, v) as unknown as SettingValue)} />
                 </>
               : null}
       </div>
@@ -1207,13 +1207,13 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
             <h3>{t("How work is shared")}</h3>
             <div className="seg" role="group" aria-label={t("How work is shared across services")}>
               {SHARING.map((s) => (
-                <button key={s.id} className={routing === s.id ? 'on' : ''} aria-pressed={routing === s.id} onClick={() => chooseSharing(s.id)}>{s.name}</button>
+                <button key={s.id} className={routing === s.id ? 'on' : ''} aria-pressed={routing === s.id} onClick={() => chooseSharing(s.id)}>{t(s.name)}</button>
               ))}
             </div>
             <span className="share-hint">{t(SHARING_HINT)}</span>
             <span className="spacer" />
             <span className="pool">
-              {pool.n ? <><b>{pool.n}</b> model{pool.n === 1 ? '' : 's'} in the pool · {pool.svc} service{pool.svc === 1 ? '' : 's'}</> : t("Nothing in the pool yet")}
+              {pool.n ? <>{t('{n} model in the pool · {services}', { n: t(pool.n === 1 ? '{n} model' : '{n} models', { n: pool.n }), services: t(pool.svc === 1 ? '{n} service' : '{n} services', { n: pool.svc }) })}</> : t("Nothing in the pool yet")}
             </span>
           </div>
 

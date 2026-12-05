@@ -180,23 +180,23 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
       <div className="import-overlay wizard-overlay">
         <div className="import-dialog wizard-sheet" role="dialog" aria-modal="true" aria-labelledby="wizard-title" ref={sheet}>
           <button type="button" className="close-x" aria-label={t("Skip setup")} title={t("Skip setup (Esc)")} onClick={skip} disabled={saving}><Icon name="x" /></button>
-          <p className="wizard-step muted" aria-live="polite">Step {step + 1} of {STEPS.length}</p>
+          <p className="wizard-step muted" aria-live="polite">{t('Step {step} of {total}', { step: step + 1, total: STEPS.length })}</p>
           <ol className="wizard-dots" aria-hidden="true">
             {STEPS.map((name, i) => <li key={name} className={i === step ? 'on' : i < step ? 'done' : ''} />)}
           </ol>
 
           {step === 0 && (
-            <section aria-label={STEPS[0]}>
+            <section aria-label={t(STEPS[0])}>
               <h2 id="wizard-title">{t("What do you shoot?")}</h2>
               <p className="lede">{t("Pick everything you shoot. Conrod uses it to decide what to look for and what to read. Skip it and nothing changes.")}</p>
               {WIZARD_GROUPS.map((group) => (
                 <fieldset className="wizard-group" key={group.id}>
-                  <legend>{group.title}</legend>
+                  <legend>{t(group.title)}</legend>
                   <div className="wizard-chips">
                     {group.choices.map((choice) => (
-                      <label key={choice.id} className={`wizard-chip${selected.includes(choice.id) ? ' on' : ''}`} title={choice.hint ?? group.hint}>
+                      <label key={choice.id} className={`wizard-chip${selected.includes(choice.id) ? ' on' : ''}`} title={t(choice.hint ?? group.hint)}>
                         <input type="checkbox" checked={selected.includes(choice.id)} onChange={() => toggleShoot(choice.id)} />
-                        <span>{choice.title}</span>
+                        <span>{t(choice.title)}</span>
                       </label>
                     ))}
                   </div>
@@ -206,25 +206,25 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
                 <div className="wizard-default">
                   <label htmlFor="wizard-default">{t("New imports start as")}</label>
                   <select id="wizard-default" value={defaultShown ?? ''} onChange={(e) => setDefaultId(e.target.value)}>
-                    {ordered.map((id) => <option key={id} value={id}>{choiceTitle(id)}</option>)}
+                    {ordered.map((id) => <option key={id} value={id}>{t(choiceTitle(id))}</option>)}
                   </select>
                 </div>
               )}
-              {ordered.length === 1 && <p className="muted wizard-note">New imports will start as {choiceTitle(ordered[0])}.</p>}
+              {ordered.length === 1 && <p className="muted wizard-note">{t('New imports will start as {type}.', { type: t(choiceTitle(ordered[0])) })}</p>}
             </section>
           )}
 
           {step === 1 && (
-            <section aria-label={STEPS[1]}>
+            <section aria-label={t(STEPS[1])}>
               <h2 id="wizard-title">{t("People, and what to read")}</h2>
               <p className="lede">{t("Both are optional. Anything you leave alone keeps Conrod's usual choice for that shoot.")}</p>
               {asked.map((id) => (
                 <fieldset className="wizard-ask" key={id}>
-                  <legend>At {choiceTitle(id).toLowerCase()}{t(", who is in your pictures?")}</legend>
+                  <legend>{t('At {type}', { type: t(choiceTitle(id)).toLowerCase() })}{t(", who is in your pictures?")}</legend>
                   {PEOPLE_ANSWERS.map((option) => (
                     <label key={option.id} className="wizard-radio">
                       <input type="radio" name={`people-${id}`} checked={answerFor(id) === option.id} onChange={() => setPeople((cur) => ({ ...cur, [id]: option.id }))} />
-                      <span><b>{option.title}</b><small>{option.hint}</small></span>
+                      <span><b>{t(option.title)}</b><small>{t(option.hint)}</small></span>
                     </label>
                   ))}
                 </fieldset>
@@ -252,7 +252,7 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
           )}
 
           {step === 2 && (
-            <section aria-label={STEPS[2]}>
+            <section aria-label={t(STEPS[2])}>
               <h2 id="wizard-title">{t("How picky should Conrod be?")}</h2>
               <p className="lede">{t("How soft a photo can be before Conrod marks it as blurred.")}</p>
               <fieldset className="wizard-ask">
@@ -290,7 +290,7 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
                 {status && (
                   <>
                     <p><b>{status.gpu ? status.gpu.name : t("No graphics card found")}</b>
-                      {status.gpu && <span className="muted"> {gb(status.gpu.total)} video memory, {gb(status.gpu.free)} free</span>}</p>
+                      {status.gpu && <span className="muted"> {t('{used} video memory, {free} free', { used: gb(status.gpu.total), free: gb(status.gpu.free) })}</span>}</p>
                     {!visionFits && (
                       <>
                         <p className="muted">
@@ -355,7 +355,7 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
                   <ul className="wizard-summary">
                     {lines.map((line, i) => (
                       <li key={line.preset}>
-                        <b>{line.title}</b>{i === 0 && <> <span className="wizard-tag">{t("new imports")}</span></>}
+                        <b>{t(line.title)}</b>{i === 0 && <> <span className="wizard-tag">{t("new imports")}</span></>}
                         <p>
                           {t('Looks for {list}.', { list: listWords(line.looks) || t('nothing in particular') })}
                           {line.reads.length > 0 ? ` ${t('Reads {list}.', { list: listWords(line.reads) })}` : t(' Reads no text.')}

@@ -1,5 +1,5 @@
 import { engineText } from './engineText.mjs';
-
+import { t } from './i18n.mjs';
 /* Running one pipeline stage again on a finished album: the plain labels, the busy/running state read from the engine's operation keys, and the done toast. Pure, so node --test can import it. */
 
 /** The stages a rerun can name, in the order the scan runs them. */
@@ -68,10 +68,10 @@ export function rerunDoneText(stage, detail) {
   const label = rerunLabel(stage);
   const text = typeof detail === 'string' ? detail.trim() : '';
   if (text && rerunStageOf(stage) !== 'identify') return engineText(text);
-  return `${label}: done.`;
+  return t('{label}: done.', { label });
 }
 
 /** The toast when a rerun starts (the work runs in the background). */
 export function rerunStartedText(stage) {
-  return `${rerunLabel(stage)} started. Progress in Activity.`;
+  return t('{label} started. Progress in Activity.', { label: rerunLabel(stage) });
 }

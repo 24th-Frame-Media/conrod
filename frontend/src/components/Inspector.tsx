@@ -191,7 +191,7 @@ export function Inspector({
           <>
             {kind !== 'portrait' && (
               <div className="insp-ident">
-                <button className="ghost small" disabled={guess === 'Asking…'} onClick={() => void identify(frame.path)}
+                <button className="ghost small" disabled={guess === t('Asking…')} onClick={() => void identify(frame.path)}
                   title={t("Ask about this photo. Nothing is saved.")}>{t("Identify")}</button>
                 {guess && <span className="mono selectable" style={{ fontSize: 12 }}>{guess}</span>}
               </div>

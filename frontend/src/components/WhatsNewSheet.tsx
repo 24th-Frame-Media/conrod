@@ -43,7 +43,7 @@ export function WhatsNewSheet({ visible, fresh, earlier, onClose }: Props) {
   const [showEarlier, setShowEarlier] = useState(false);
   if (!visible) return null;
   return (
-    <Sheet label="What's new" className="whatsnew-sheet" onClose={onClose}>
+    <Sheet label={t("What's new")} className="whatsnew-sheet" onClose={onClose}>
           <button type="button" className="close-x" aria-label={t("Close")} onClick={onClose}><Icon name="x" /></button>
           <h2 className="selectable">{t("What's new")}</h2>
           <p className="lede selectable">{t("The highlights since you last opened Conrod.")}</p>

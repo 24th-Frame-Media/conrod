@@ -180,7 +180,7 @@ export function Library({ jobs, scanning, live, activeJob, queue, cell, onCell, 
       <div className="lib-scroll">
       {jobs.length === 0 ? (
         <Empty icon="folder" title={t("No albums yet")}>
-          <p>Drop a folder with photos anywhere on this window, or press <b>{t("Import photos")}</b>{t(". Conrod measures sharpness, groups bursts and suggests keepers.")}</p>
+          <p>{t('Drop a folder with photos anywhere on this window, or press')} <b>{t("Import photos")}</b>{t(". Conrod measures sharpness, groups bursts and suggests keepers.")}</p>
           <div className="actions-row end" style={{ justifyContent: 'center' }}>
             <button className="primary" onClick={onNewScan}><Icon name="plus" size={15} /> {t('Import photos')}</button>
             <button className="ghost" onClick={onSetup}>{t("Set up Conrod")}</button>

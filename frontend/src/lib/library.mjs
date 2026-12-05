@@ -128,44 +128,44 @@ export function cardView(job, opts = {}) {
 
   switch (bucket) {
     case 'empty':
-      chip = { text: 'No photos yet', tone: 'warn' };
-      primary = { label: 'Watch scan', action: 'open', hint: '' };
-      meta = 'Importing · no photos yet';
+      chip = { text: t('No photos yet'), tone: 'warn' };
+      primary = { label: t('Watch scan'), action: 'open', hint: '' };
+      meta = t('Importing · no photos yet');
       placeholder = true;
       break;
     case 'scanning':
-      chip = { text: `Scanning · ${percent}%` + (opts.stage ? ` · ${opts.stage}` : '') + (opts.eta ? ` · ${opts.eta}` : ''), tone: 'busy' };
-      primary = { label: 'Watch scan', action: 'open', hint: '' };
+      chip = { text: t('Scanning · {percent}%', { percent }) + (opts.stage ? ` · ${opts.stage}` : '') + (opts.eta ? ` · ${opts.eta}` : ''), tone: 'busy' };
+      primary = { label: t('Watch scan'), action: 'open', hint: '' };
       bar = true;
       break;
     case 'queued':
       chip = { text: queueLabel(queuePosition < 0 ? 0 : queuePosition), tone: 'warn' };
-      primary = { label: 'Remove from queue', action: 'unqueue', hint: '' };
-      meta = 'Starts when the current scan finishes';
+      primary = { label: t('Remove from queue'), action: 'unqueue', hint: '' };
+      meta = t('Starts when the current scan finishes');
       break;
     case 'stopped':
-      chip = { text: `Stopped at ${percent}% · ${plural(left, 'frame')} left`, tone: 'warn' };
+      chip = { text: t('Stopped at {percent}% · {frames} left', { percent, frames: plural(left, 'frame') }), tone: 'warn' };
       primary = scanningElsewhere
-        ? { label: 'Add to queue', action: 'resume', hint: 'Starts when the current scan finishes.' }
-        : { label: 'Resume scan', action: 'resume', hint: '' };
+        ? { label: t('Add to queue'), action: 'resume', hint: t('Starts when the current scan finishes.') }
+        : { label: t('Resume scan'), action: 'resume', hint: '' };
       break;
     case 'retry':
-      chip = { text: `${plural(job.errors ?? 0, 'photo')} could not be read`, tone: 'bad' };
-      primary = { label: 'Try the failed photos again', action: 'resume', hint: '' };
+      chip = { text: t('{photos} could not be read', { photos: plural(job.errors ?? 0, 'photo') }), tone: 'bad' };
+      primary = { label: t('Try the failed photos again'), action: 'resume', hint: '' };
       break;
     case 'error':
-      chip = { text: 'Folder not reachable', tone: 'bad' };
-      primary = { label: 'Resume scan', action: 'resume', hint: '' };
-      meta = 'Nothing already measured is lost.';
+      chip = { text: t('Folder not reachable'), tone: 'bad' };
+      primary = { label: t('Resume scan'), action: 'resume', hint: '' };
+      meta = t('Nothing already measured is lost.');
       break;
     case 'indexed':
-      chip = { text: 'Ready to cull', tone: 'ready' };
-      primary = { label: 'Suggest culls', action: 'resume', hint: '' };
+      chip = { text: t('Ready to cull'), tone: 'ready' };
+      primary = { label: t('Suggest culls'), action: 'resume', hint: '' };
       break;
     case 'done':
     default:
-      chip = { text: 'Ready to review', tone: 'ready' };
-      primary = { label: 'Open review', action: 'open', hint: '' };
+      chip = { text: t('Ready to review'), tone: 'ready' };
+      primary = { label: t('Open review'), action: 'open', hint: '' };
       break;
   }
   return { bucket, chip, primary, meta, badge, placeholder, bar, percent };

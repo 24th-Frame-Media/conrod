@@ -239,13 +239,13 @@ export function Benchmark({ run, toast, settings, status }: Props) {
                         <tbody>
                           {items.map((it, idx) => {
                             const ans = r.answers[idx];
-                            const t = truth[it.path] || {};
+                            const want = truth[it.path] || {};
                             return (
                               <tr key={it.imageId}>
                                 <td>{it.path.split(/[\\/]/).pop()}</td>
                                 {FIELDS.map((f) => {
-                                  const got = isAnswer(ans) ? (ans[f] || '') : `error: ${ans}`;
-                                  const mismatch = isAnswer(ans) && (t[f] || '').trim() && got.trim().toLowerCase() !== (t[f] || '').trim().toLowerCase();
+                                  const got = isAnswer(ans) ? (ans[f] || '') : t('error: {reason}', { reason: ans });
+                                  const mismatch = isAnswer(ans) && (want[f] || '').trim() && got.trim().toLowerCase() !== (want[f] || '').trim().toLowerCase();
                                   return <td key={f} style={mismatch ? { color: 'var(--danger, #e0605a)' } : undefined}>{got || '-'}</td>;
                                 })}
                               </tr>

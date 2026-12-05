@@ -27,7 +27,7 @@ function VisionWhy({ reason, onAction }: { reason: VisionOffReason; onAction?: (
 /** The photo the subject was read from, by file name; a crop's own file name says nothing. */
 const caption = (item: IdentifyItem) => item.path?.split(/[\\/]/).pop() || fileName(item);
 
-export const hash = (number: string | null | undefined) => (number ? (number.startsWith('#') ? number : `#${number}`) : 'None');
+export const hash = (number: string | null | undefined) => (number ? (number.startsWith('#') ? number : `#${number}`) : t('None'));
 
 /** A field chip under the model's reply, only when the engine read something. */
 export function Chips({ item }: { item: IdentifyItem }) {
@@ -172,7 +172,7 @@ export function IdentifyLane({ worker, item, live, name = 'Worker', ocrOnly = fa
             <span className="id-lane-number mono">{hash(item?.number)}</span>
             <div className="id-lane-facts">
               <b>{title}</b>
-              <span className="muted">{[item?.colour, item?.plate].filter(Boolean).join(' · ') || source || 'None'}</span>
+              <span className="muted">{[item?.colour, item?.plate].filter(Boolean).join(' · ') || source || t('None')}</span>
             </div>
             {conf != null
               ? <span className={`id-lane-conf mono ${tone}`}>{conf}%</span>

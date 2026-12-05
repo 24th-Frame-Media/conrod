@@ -26,7 +26,7 @@ export function Distribution({ title, rows }: { title: string; rows: BucketRow[]
       {rows.map((row) => (
         <div className="shoot-stats-bucket" key={row.value}>
           <div className="shoot-stats-row-head">
-            <span className="shoot-stats-name"><span className="text">{row.label}</span></span>
+            <span className="shoot-stats-name"><span className="text">{t(row.label)}</span></span>
             <span className="shoot-stats-n">{row.countLabel}</span>
           </div>
           <div className="shoot-stats-bar"><i style={{ width: `${row.bar ?? 0}%` }} /></div>
@@ -148,7 +148,7 @@ export function ShootStatsModal({ visible, jobId, jobLabel, onClose, onStatsLoad
                         <div className="shoot-stats-bar"><i style={{ width: `${lens.share ?? 0}%` }} /></div>
                       </div>
                     ))}
-                    {lenses.more > 0 && <p className="muted shoot-stats-more">{lenses.more} more</p>}
+                    {lenses.more > 0 && <p className="muted shoot-stats-more">{t('{n} more', { n: lenses.more })}</p>}
                   </div>
                 )}
               </section>
@@ -212,7 +212,7 @@ export function ShootStatsModal({ visible, jobId, jobLabel, onClose, onStatsLoad
                     {mini.map((item) => (
                       <div key={item.key}>
                         <b>{item.value}</b>
-                        <span>{item.label}</span>
+                        <span>{t(item.label)}</span>
                       </div>
                     ))}
                   </div>

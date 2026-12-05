@@ -152,7 +152,7 @@ export function ActivityBlock({
   const running = activeTasks.length > 0 || status.activeJob != null || identifyingId != null;
   const openId = activeJobId ?? status.activeJob ?? identifyingId;
   const runMeta = summaryTask
-    ? [summaryTask.total > 0 ? `${summaryTask.done.toLocaleString()} of ${summaryTask.total.toLocaleString()}` : '', summaryTask.eta != null ? etaText(summaryTask.eta) : ''].filter(Boolean).join(' · ')
+    ? [summaryTask.total > 0 ? t('{done} of {total}', { done: summaryTask.done.toLocaleString(), total: summaryTask.total.toLocaleString() }) : '', summaryTask.eta != null ? etaText(summaryTask.eta) : ''].filter(Boolean).join(' · ')
     : '';
   const busyNow = activeTasks.length > 0 || status.activeJob != null || status.operations.length > 0;
 
@@ -387,11 +387,11 @@ export function ActivityBlock({
               <details className="activity-history">
                 <summary>{t('Recent activity ({count})', { count: finishedTasks.length })}</summary>
                 <div className="activity-history-list">
-                  {finishedTasks.map((t) => (
-                    <div className="task" key={t.id}>
-                      <div className="task-row"><b>{engineText(t.label)}</b><span className={`state ${t.state}`}>{t.state}</span></div>
-                      {(t.error || t.detail || t.total > 0) && (
-                        <small className="muted selectable">{engineText(t.error || t.detail) || `${t.done.toLocaleString()} of ${t.total.toLocaleString()}`}</small>
+                  {finishedTasks.map((task) => (
+                    <div className="task" key={task.id}>
+                      <div className="task-row"><b>{engineText(task.label)}</b><span className={`state ${task.state}`}>{task.state}</span></div>
+                      {(task.error || task.detail || task.total > 0) && (
+                        <small className="muted selectable">{engineText(task.error || task.detail) || t('{done} of {total}', { done: task.done.toLocaleString(), total: task.total.toLocaleString() })}</small>
                       )}
                     </div>
                   ))}

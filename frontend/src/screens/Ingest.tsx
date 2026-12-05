@@ -219,14 +219,14 @@ export function IngestScreen({
     return mode === 'identify' ? (
       <div className="screen">
         <Empty icon="eye" title={t("No identification is running")}>
-          <p>Start one from an album with <b>{t("Identify")}</b>{t(", or watch a finished one from Review.")}</p>
+          <p>{t('Start one from an album with')} <b>{t("Identify")}</b>{t(", or watch a finished one from Review.")}</p>
           <StageHolds parked={[]} skipped={skippedStageIds({ album: job })} onStageControl={onStageControl} />
           <button className="primary" onClick={onReview}>{t("Back to review")}</button>
         </Empty>
       </div>
     ) : (
       <div className="screen"><Empty icon="images" title={t("No scan is running")}>
-        <p>Start one from the Library with <b>{t("Import photos")}</b>{t(", or open an album to review it.")}</p>
+        <p>{t('Start one from the Library with')} <b>{t("Import photos")}</b>{t(", or open an album to review it.")}</p>
         <button className="primary" onClick={onLibrary}>{t("Back to library")}</button>
       </Empty></div>
     );
@@ -415,10 +415,10 @@ export function IngestScreen({
         {mode === 'ingest' && queue.length > 0 && (
           <div className="ing-lock ing-queue" role="status">
             <Icon name="hourglass" size={13} />
-            <span>Next: {queue[0].label}, {queue.length} waiting</span>
+            <span>{t('Next: {album}, {count} waiting', { album: queue[0].label, count: queue.length })}</span>
             {onUnqueue && queue.map((q) => (
-              <button key={q.id} type="button" className="ghost small" title={`Take ${q.label} out of the queue. Nothing is lost.`}
-                onClick={() => onUnqueue(q)}>Remove {q.label}</button>
+              <button key={q.id} type="button" className="ghost small" title={t('Take {album} out of the queue. Nothing is lost.', { album: q.label })}
+                onClick={() => onUnqueue(q)}>{t('Remove {album}', { album: q.label })}</button>
             ))}
           </div>
         )}
@@ -515,13 +515,13 @@ export function IngestScreen({
                 );
               })}
             </div>
-          ) : <p className="muted id-recent-empty">{mode === 'identify' ? `Finished ${subject.many} appear here, with the number Conrod read.` : `Frames and ${subject.many} appear here as they come through.`}</p>}
+          ) : <p className="muted id-recent-empty">{mode === 'identify' ? t('Finished {subjects} appear here, with the number Conrod read.', { subjects: subject.many }) : t('Frames and {subjects} appear here as they come through.', { subjects: subject.many })}</p>}
         </section>
 
         <details className="ing-details" ref={detailsRef}>
           <summary>{t("Details")}</summary>
           <div className="ing-details-body">
-            <ol className={`id-flow ing-flow${live ? '' : ' still'}`} aria-label={mode === 'identify' ? 'Identification stages' : 'Pipeline stages'}>
+            <ol className={`id-flow ing-flow${live ? '' : ' still'}`} aria-label={mode === 'identify' ? t('Identification stages') : t('Pipeline stages')}>
               {surfaceNodes ? (
                 nodes.map((node, i) => (
                   <FlowNode key={node.id} node={node} first={i === 0} filter={filter}
@@ -539,8 +539,8 @@ export function IngestScreen({
                         {node.state === 'failed' && <Icon name="x" size={12} />}
                         {node.state === 'active' && <i className="id-node-dot" aria-hidden="true" />}
                       </span>
-                      <b>{node.label}</b>
-                      <small className="ing-sub selectable" title={node.title || node.sub}>{node.sub}</small>
+                      <b>{t(node.label)}</b>
+                      <small className="ing-sub selectable" title={node.title || node.sub}>{t(node.sub)}</small>
                       {node.meta && <small className="ing-meta selectable" title={node.meta}>{node.meta}</small>}
                     </>
                   );
@@ -550,7 +550,7 @@ export function IngestScreen({
                       {i > 0 && <span className={`id-link${node.state === 'active' ? ' flow' : node.state === 'done' ? ' done' : ''}`} aria-hidden="true" />}
                       {node.filter ? (
                         <button type="button" className={`${cls} ing-node${filter === node.filter ? ' sel' : ''}`} aria-pressed={filter === node.filter}
-                          title={filter === node.filter ? `Showing ${node.label} workers. Click to show all.` : `Show only the ${node.label} workers`}
+                          title={filter === node.filter ? t('Showing {stage} workers. Click to show all.', { stage: t(node.label) }) : t('Show only the {stage} workers', { stage: t(node.label) })}
                           onClick={() => { setFilter((f) => (f === node.filter ? null : node.filter)); setShowAll(false); setPicked(null); }}>
                           {inner}
                         </button>
@@ -575,13 +575,13 @@ export function IngestScreen({
                       <span>{t("Workers")}</span>
                       {visibleWorkerCount > 0 && (
                         <span className="ing-count-badge mono">
-                          {liveWorkerCount > 0 ? `${liveWorkerCount} live · ` : ''}{visibleWorkerCount} {t("shown")}</span>
+                          {liveWorkerCount > 0 ? `${t('{n} live', { n: liveWorkerCount })} · ` : ''}{visibleWorkerCount} {t("shown")}</span>
                       )}
                     </div>
                     {filter && (
                       <span className="ing-chip">
-                        {t("Showing")}{nodes.find((n) => n.filter === filter)?.label ?? filter}
-                        <button type="button" aria-label={t("Show all workers")} onClick={() => { setFilter(null); setShowAll(false); }}><Icon name="x" size={12} /> Clear</button>
+                        {t('Showing {stage}', { stage: t(nodes.find((n) => n.filter === filter)?.label ?? filter) })}
+                        <button type="button" aria-label={t("Show all workers")} onClick={() => { setFilter(null); setShowAll(false); }}><Icon name="x" size={12} /> {t("Clear")}</button>
                       </span>
                     )}
                     {visibleWorkerCount > 0 && (

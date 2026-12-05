@@ -88,7 +88,7 @@ function MergeDialog({
         <div>
           <h3>{t("Merge vehicles")}</h3>
           <p className="dialog-sub">
-            {t("Merging")}<b>{carA.plate}</b> and <b>{carB.plate}</b>{t(". Pick which values to keep or edit them directly.")}</p>
+            {t("Merging")}<b>{carA.plate}</b> {t("and")} <b>{carB.plate}</b>{t(". Pick which values to keep or edit them directly.")}</p>
         </div>
         <button type="button" className="close-x" onClick={onCancel} aria-label={t("Close")}><Icon name="x" /></button>
       </div>
@@ -326,7 +326,7 @@ export function Known({ run, toast }: { run: Runner; toast: Toaster }) {
         {mergingFrom && (
           <div className="known-merge-banner">
             <span>
-              {t("Merging from")}<b>{mergingFrom.plate}</b>. Click <b>{t("\"Merge with this\"")}</b> {t("on another vehicle to combine.")}</span>
+              {t("Merging from")}<b>{mergingFrom.plate}</b>{t(". Click")} <b>{t("\"Merge with this\"")}</b> {t("on another vehicle to combine.")}</span>
             <button type="button" className="ghost small" onClick={() => setMergingFrom(null)}>
               {t("Cancel")}</button>
           </div>
@@ -342,7 +342,7 @@ export function Known({ run, toast }: { run: Runner; toast: Toaster }) {
             onChange={(e) => setSearch(e.target.value)}
           />
           <span className="muted">
-            <b>{shown.length.toLocaleString()}</b> of {rows.length.toLocaleString()} {t("vehicles")}</span>
+            <b>{shown.length.toLocaleString()}</b> {t("of")} {rows.length.toLocaleString()} {t("vehicles")}</span>
 
           {selectedPlates.size === 2 && (
             <button type="button" className="primary small" onClick={handleMergeSelected}>
@@ -484,7 +484,7 @@ export function Known({ run, toast }: { run: Runner; toast: Toaster }) {
       {confirmRemoveAll && (
         <Confirm
           title={t("Remove all known vehicles?")}
-          action={`Remove ${rows.length.toLocaleString()} vehicles`}
+          action={t('Remove {count} vehicles', { count: rows.length.toLocaleString() })}
           onCancel={() => setConfirmRemoveAll(false)}
           onConfirm={() => {
             setConfirmRemoveAll(false);

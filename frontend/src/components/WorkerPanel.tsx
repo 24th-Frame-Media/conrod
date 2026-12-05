@@ -108,7 +108,7 @@ export function WorkerPanel({
   return (
     <div className="rail-card worker-panel">
       <h4>{t("Workers")}</h4>
-      <p className="muted">{later ? (scanning ? t("Applies next scan. This one keeps the pools it started with.") : t("Applies to the next scan.")) : t("Changes apply right away.")} {limits.cores} cores.</p>
+      <p className="muted">{later ? (scanning ? t("Applies next scan. This one keeps the pools it started with.") : t("Applies to the next scan.")) : t("Changes apply right away.")} {' '}{t('{n} cores', { n: limits.cores })}.</p>
       <ul>
         {pools.map((p) => {
           const poolId = p.id as PoolId;

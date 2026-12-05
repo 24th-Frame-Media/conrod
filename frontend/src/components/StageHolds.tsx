@@ -23,9 +23,9 @@ export function StageHolds({ parked, skipped, onStageControl }: { parked: string
     <div className="stage-holds" role="group" aria-label={t("Stages on hold")}>
       {parked.map((id) => (
         <span className="hold-chip paused" key={`parked:${id}`}>
-          <span>{stageName(id)} is paused</span>
+          <span>{t('{stage} is paused', { stage: stageName(id) })}</span>
           {onStageControl && (
-            <button type="button" onClick={() => onStageControl('stage_pause', id, { paused: false })}>Resume {stageName(id)}</button>
+            <button type="button" onClick={() => onStageControl('stage_pause', id, { paused: false })}>{t('Resume {stage}', { stage: stageName(id) })}</button>
           )}
         </span>
       ))}

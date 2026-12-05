@@ -26,7 +26,7 @@ export function IdentifyConcurrency({ draft, identifyVram = null, onChange, embe
       className={embedded ? 'identify-concurrency embedded' : 'settings-section identify-concurrency'}
       aria-labelledby="identify-concurrency-head"
     >
-      <h3 id="identify-concurrency-head"><Icon name="sliders" size={15} /> Two local models</h3>
+      <h3 id="identify-concurrency-head"><Icon name="sliders" size={15} /> {t("Two local models")}</h3>
       <p className="muted id-concurrency-lede">
         {t("When the decision model and the vision model both run on this PC, you can set how many workers each stage uses.")}</p>
 
@@ -35,13 +35,13 @@ export function IdentifyConcurrency({ draft, identifyVram = null, onChange, embe
           <div className="id-vram-warning-head"><Icon name="hourglass" size={15} /><b>{view.warning}</b></div>
           <span className="muted">{view.serialExplanation}</span>
           <span className="muted id-vram-numbers">
-            {t("Card")}{numbers.card ?? '?'} · Decision {numbers.decision ?? '?'} · Vision {numbers.vision ?? '?'} · together {numbers.sum ?? '?'}
+            {t("Card {card} · Decision {decision} · Vision {vision} · together {sum}", { card: numbers.card ?? '?', decision: numbers.decision ?? '?', vision: numbers.vision ?? '?', sum: numbers.sum ?? '?' })}
           </span>
         </div>
       )}
       {!view.showWarning && view.present && (
         <p className="muted id-vram-numbers">
-          {t("Card")}{numbers.card ?? '?'} · Decision {numbers.decision ?? '?'} · Vision {numbers.vision ?? '?'} {t("· both fit")}</p>
+          {t("Card {card} · Decision {decision} · Vision {vision} · both fit", { card: numbers.card ?? '?', decision: numbers.decision ?? '?', vision: numbers.vision ?? '?' })}</p>
       )}
 
       {view.visible ? (

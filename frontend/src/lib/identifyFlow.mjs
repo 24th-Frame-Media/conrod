@@ -1,6 +1,7 @@
 // Pure logic for the identify live screen: the flow row, the image to show, the confidence meter and the words around them.
 import { msWords, percent } from './decider.mjs';
 import { SUBJECT_WORDS } from './subjects.mjs';
+import { t } from './i18n.mjs';
 import { visionModelWords, visionNodeSub, visionOffReason } from './vision.mjs';
 
 /** The stages the `identify-progress` event reports, in the order they happen. */
@@ -45,7 +46,8 @@ export function flowNodes(live, model, stage, subject = SUBJECT_WORDS.subjects) 
   const reason = visionOffReason(live);
   return FLOW_NODES.map((node, i) => ({
     ...node,
-    sub: node.label !== 'Vision' ? node.sub : reason ? visionNodeSub(reason) : visionModelWords(model) ? `Reading ${subject.many}: ${visionModelWords(model)}` : node.sub,
+    label: t(node.label),
+    sub: node.label !== 'Vision' ? t(node.sub) : reason ? visionNodeSub(reason) : visionModelWords(model) ? t('Reading {subjects}: {service}', { subjects: subject.many, service: visionModelWords(model) }) : t(node.sub),
     off: node.label === 'Vision' && Boolean(reason),
     state: deciderRunning
       ? (i < 3 ? 'done' : 'pending')
@@ -72,7 +74,7 @@ export function phaseLabel(phase) {
   if (!words) return '';
   const done = Math.max(0, Math.round(Number(phase.done) || 0));
   const total = Math.max(0, Math.round(Number(phase.total) || 0));
-  return total > 0 ? `${words} ${done}/${total}` : words;
+  return total > 0 ? t('{words} {done}/{total}', { words: t(words), done, total }) : t(words);
 }
 
 /** A question, shortened for the node's subline; the whole text stays in the node's title. */
@@ -110,15 +112,15 @@ export function deciderStepNode(live, serving = null, phase = null) {
   // A run that stopped mid-phase leaves work undone: the node must not keep
   // pulsing as if the model were still working through it.
   const stopped = run?.state === 'stopped';
-  const sub = off ? 'off' : cloud ? serving : shortAsk(ask) || work || (frames ? `${frames} frames` : 'waiting');
+  const sub = off ? t('off') : cloud ? serving : shortAsk(ask) || work || (frames ? t('{n} frames', { n: frames }) : t('waiting'));
   const per = live.avg_ms ? `${msWords(live.avg_ms)}/frame` : '';
-  const meta = off ? '' : [frames ? `${frames} frames` : '', per, work, answer].filter(Boolean).join(' · ');
+  const meta = off ? '' : [frames ? t('{n} frames', { n: frames }) : '', per, work, answer].filter(Boolean).join(' · ');
   const state = off ? 'pending' : finished ? 'done' : busy || (run && !stopped) ? 'active' : stopped ? 'pending' : frames > 0 ? 'done' : 'pending';
   const title = cloud
     ? [serving, shortAsk(ask), answer].filter(Boolean).join(' · ')
     : [sub, live.message, answer].filter(Boolean).join(' · ');
   return {
-    id: 'decider', number: '', label: 'Decider', sub, meta, title,
+    id: 'decider', number: '', label: t('Decider'), sub, meta, title,
     state, off, filter: null,
   };
 }

@@ -65,7 +65,7 @@ function UpdateSection({ info, upToDate, error, checking, installing, progress, 
         <p className="section-hint selectable">{t("Signed updates install in place. Your library is untouched.")}</p>
       </header>
       <SettingsRow
-        label={version ? `Conrod v${version}` : 'Conrod'}
+        label={version ? t('Conrod v{version}', { version }) : 'Conrod'}
         hint={t("Checks the GitHub release for a signed update and installs it for you.")}
         control={(
           <div className="settings-control-group">
@@ -78,7 +78,7 @@ function UpdateSection({ info, upToDate, error, checking, installing, progress, 
       />
       {info && (
         <SettingsRow
-          label={`Version ${info.version} is ready`}
+          label={t('Version {version} is ready', { version: info.version })}
           hint={(
             <>
               {info.date ? `${info.date.slice(0, 10)}. ` : ''}
@@ -94,7 +94,7 @@ function UpdateSection({ info, upToDate, error, checking, installing, progress, 
             <button type="button" className="secondary small" disabled={installing} onClick={onInstall}>
               {installing
                 ? progress && progress.total > 0
-                  ? `Downloading ${Math.round((progress.done / progress.total) * 100)}%…`
+                  ? t('Downloading {percent}%…', { percent: Math.round((progress.done / progress.total) * 100) })
                   : t('Installing update…')
                 : t('Install update and restart')}
             </button>
@@ -360,7 +360,7 @@ export function Settings({ settings, identifyVram = null, onSaved, run, toast, j
       <span className={`save-state${changedCount ? ' is-dirty' : ''}`} role="status" aria-live="polite">
         <span className="save-dot" aria-hidden="true" />
         {changedCount
-          ? <><b>{tn('{n} unsaved change', '{n} unsaved changes', changedCount, { n: changedCount })}</b><span className="muted"> in {dirtyTabsNamed.map((n) => t(n)).join(', ')}</span></>
+          ? <><b>{tn('{n} unsaved change', '{n} unsaved changes', changedCount, { n: changedCount })}</b><span className="muted"> {t("in")} {dirtyTabsNamed.map((n) => t(n)).join(', ')}</span></>
           : t("All changes saved")}
       </span>
       <span className="spacer" />
@@ -425,10 +425,10 @@ export function Settings({ settings, identifyVram = null, onSaved, run, toast, j
                   aria-controls={selected ? `settings-panel-${entry.id}` : undefined}
                   tabIndex={activeNav === entry.id ? 0 : -1}
                   className={`settings-tab-btn${selected ? ' active' : ''}`}
-                  title={entry.hint}
+                  title={t(entry.hint)}
                   onClick={() => pickTab(entry.id)}
                 >
-                  <span>{entry.label}</span>
+                  <span>{t(entry.label)}</span>
                   {dirtyCount > 0 && <span className="tab-dirty-dot" aria-hidden="true" title={tn('{n} unsaved change', '{n} unsaved changes', dirtyCount, { n: dirtyCount })} />}
                   {dirtyCount > 0 && <span className="sr-only">{tn('{n} unsaved change', '{n} unsaved changes', dirtyCount, { n: dirtyCount })}</span>}
                 </button>
@@ -441,15 +441,15 @@ export function Settings({ settings, identifyVram = null, onSaved, run, toast, j
           <div className="settings-page">
             <header className="settings-head">
               <div className="settings-title">
-                <h2>{searching ? t("Settings") : nav.label}</h2>
+                <h2>{searching ? t("Settings") : t(nav.label)}</h2>
                 <p className="lede settings-scope-line">{t("Defaults for new imports. Albums keep their own choices.")}</p>
               </div>
             </header>
 
             {searching ? (
-              <div className="settings-search" role="region" aria-label={`Settings matching ${query.trim()}`}>
+              <div className="settings-search" role="region" aria-label={t('Settings matching {query}', { query: query.trim() })}>
                 <div className="settings-search-head">
-                  <h3>{results.length ? `${plural(results.length, 'setting')} matching “${query.trim()}”` : `No settings match “${query.trim()}”`}</h3>
+                  <h3>{results.length ? t('{settings} matching “{query}”', { settings: plural(results.length, 'setting'), query: query.trim() }) : t('No settings match “{query}”', { query: query.trim() })}</h3>
                   <button type="button" className="ghost small" onClick={() => setQuery('')}>{t("Clear search")}</button>
                 </div>
                 {resultGroups.length === 0 ? (
@@ -457,8 +457,8 @@ export function Settings({ settings, identifyVram = null, onSaved, run, toast, j
                 ) : resultGroups.map(({ section, matches }) => (
                   <section className="settings-section settings-search-group" key={section.id} aria-labelledby={`settings-search-${section.id}`}>
                     <header className="settings-section-head">
-                      <h3 id={`settings-search-${section.id}`}>{section.title}</h3>
-                      <p className="section-hint">{resolveNav(navOfSection(section)).label}</p>
+                      <h3 id={`settings-search-${section.id}`}>{t(section.title)}</h3>
+                      <p className="section-hint">{t(resolveNav(navOfSection(section)).label)}</p>
                     </header>
                     {matches.map((match) => (
                       <SettingRow

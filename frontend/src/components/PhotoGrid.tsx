@@ -37,7 +37,7 @@ const Card = memo(function Card({ frame, facts, rank, selected, keeper, single, 
     <div className={cls} style={{ left, top, width, height }} role="option" aria-selected={selected}
       onClick={() => onSelect(frame.id)} onDoubleClick={onOpen}>
       <div className="frame-box">
-        {onToggle && <input style={{position: 'absolute', left: 8, top: 8, zIndex: 4}} type="checkbox" aria-label={`Select ${filename(frame.path)}`} checked={checked} onClick={e => e.stopPropagation()} onChange={() => onToggle(frame.id)} />}
+        {onToggle && <input style={{position: 'absolute', left: 8, top: 8, zIndex: 4}} type="checkbox" aria-label={t('Select {file}', { file: filename(frame.path) })} checked={checked} onClick={e => e.stopPropagation()} onChange={() => onToggle(frame.id)} />}
         <LoadableImage className="thumb" loading="lazy" decoding="async" draggable={false} src={asset(frame.thumb_path)} alt={filename(frame.path)} />
         <DecisionPill frame={frame} onDecide={(values) => onDecide?.(frame.id, values)} />
         <StarPill frame={frame} />
