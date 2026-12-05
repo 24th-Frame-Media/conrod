@@ -32,7 +32,7 @@ export function rerunStageOf(value) {
 /** The plain button label for a stage. A shoot with no vehicles reads "subjects", not "cars". */
 export function rerunLabel(stage, { vehicles = true } = {}) {
   const entry = LABELS[rerunStageOf(stage)];
-  if (!entry) return t(tx('Run again'));
+  if (!entry) return t('Run again');
   return t(vehicles ? entry.vehicles : entry.subjects);
 }
 

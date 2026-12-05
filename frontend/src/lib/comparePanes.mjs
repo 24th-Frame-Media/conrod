@@ -29,8 +29,8 @@ export function paneIds({ stackIds = [], leftId, rightId = null, count = DEFAULT
     if (!taken.has(id)) { shown.push(id); taken.add(id); }
   }
   while (shown.length < limit) shown.push(null);
-  // A four-up drops empty trailing panes; a two-up keeps its one empty slot so the pane can say so.
-  while (shown.length > 2 && shown[shown.length - 1] == null) shown.pop();
+  // A four-up drops every empty trailing pane; a two-up keeps its one empty slot so the pane can say so.
+  if (limit >= 4) while (shown.length && shown[shown.length - 1] == null) shown.pop();
   return shown;
 }
 

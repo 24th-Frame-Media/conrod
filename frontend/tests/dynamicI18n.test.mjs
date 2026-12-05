@@ -65,6 +65,8 @@ export function dynamicCalls(dir = SRC) {
 }
 
 const RUNTIME = new Set([
+  "vehicles ? entry.vehicles : entry.subjects",
+  "albumCount(o.count)",
   "action",
   "af",
   "albumCount(jobs.length)",
