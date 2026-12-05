@@ -85,6 +85,12 @@ jobs:
       - run: npm test
         working-directory: frontend
       - run: node scripts/check-version.mjs
+      # ort-sys copies the ONNX Runtime library three ancestors above its nested
+      # OUT_DIR and panics on a cold cache when build/examples and build/deps are
+      # missing (same workaround as the Windows job above, for the debug profile
+      # used here).
+      - name: Prepare the build directories for ort-sys
+        run: mkdir -p target/debug/build/examples target/debug/build/deps
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace

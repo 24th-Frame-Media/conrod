@@ -99,6 +99,16 @@ jobs:
       - name: Test the frontend
         working-directory: frontend
         run: npm test
+      # Cargo 1.90+ nests a build script's OUT_DIR one level deeper
+      # (build/<crate>/<hash>/out). ort-sys still walks up three ancestors when
+      # it copies the ONNX Runtime library, so it writes to target/<profile>/build
+      # and then expects build/examples and build/deps beside it. A cold cargo
+      # build never creates those and the copy panics. Clippy runs in debug here
+      # and the tests in release, so create both (as the Windows gate does).
+      - name: Prepare the build directories for ort-sys
+        run: |
+          mkdir -p target/debug/build/examples target/debug/build/deps
+          mkdir -p target/release/build/examples target/release/build/deps
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --release --workspace --exclude conrod-app
@@ -331,6 +341,11 @@ jobs:
         run: |
           npm ci
           npm run build
+
+      # cargo build --release inside packaging/flatpak/build.sh has the same
+      # cold-cache ort-sys panic as the gates above, so create its directories too.
+      - name: Prepare the build directories for ort-sys
+        run: mkdir -p target/release/build/examples target/release/build/deps
 
       - name: Build the Flatpak and the tarball
         run: packaging/flatpak/build.sh
