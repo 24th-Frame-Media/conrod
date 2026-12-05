@@ -31,7 +31,7 @@ import type {
   Toaster,
 } from '../lib/types';
 import type { Runner } from '../state/hooks';
-import { t, tn } from '../lib/i18n';
+import { AUTO, LOCALES, getLocaleChoice, setLocale, t, tn, useLocale } from '../lib/i18n';
 
 type UpdateInfo = { version: string; notes: string | null; date: string | null };
 type UpdateCardProps = {
@@ -130,8 +130,30 @@ type AboutLibraryProps = {
 
 /** About tab: version and updates, setup, this library and per-album overrides. */
 function AboutLibrary({ albumCount, totalPhotos, knownCount, overrides, onOpenWizard, onOpenKnown }: AboutLibraryProps) {
+  useLocale();
   return (
     <>
+      <section className="settings-section" aria-labelledby="settings-about-language">
+        <header className="settings-section-head">
+          <h3 id="settings-about-language">{t('Language')}</h3>
+          <p className="section-hint selectable">{t('Conrod\u2019s own words. The change applies at once; your photos are not touched.')}</p>
+        </header>
+        <SettingsRow
+          label={t('Language')}
+          hint={t('Automatic follows the language this computer is set to.')}
+          control={(
+            <select
+              className="settings-value"
+              aria-label={t('Language')}
+              value={getLocaleChoice()}
+              onChange={(e) => { setLocale(e.target.value as Parameters<typeof setLocale>[0]); }}
+            >
+              <option value={AUTO}>{t('Automatic')}</option>
+              {LOCALES.map((locale) => <option key={locale.code} value={locale.code}>{locale.name}</option>)}
+            </select>
+          )}
+        />
+      </section>
       <section className="settings-section" aria-labelledby="settings-about-setup">
         <header className="settings-section-head">
           <h3 id="settings-about-setup">{t("Set up Conrod")}</h3>

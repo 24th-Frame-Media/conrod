@@ -7,6 +7,7 @@
 // moments"), so the task list alone cannot tell them apart; the stage controls
 // can. Pure, so node --test can pin it.
 import { albumSetting } from './album.mjs';
+import { t } from './i18n.mjs';
 
 /** Plain names for the wire stage ids, for chips and buttons. */
 export const STAGE_NAMES = Object.freeze({
@@ -20,7 +21,7 @@ export const IDENTIFY_STAGE_IDS = Object.freeze(['identify:ocr', 'identify:decis
 /** The cull stages: parking one holds the scan itself (engine `CULL_STAGES`). */
 const CULL_STAGE_IDS = Object.freeze(['read', 'detect', 'sharpness', 'faces']);
 
-export const stageName = (id) => STAGE_NAMES[id] ?? String(id ?? '');
+export const stageName = (id) => t(STAGE_NAMES[id] ?? String(id ?? ''));
 
 const idList = (value) => (Array.isArray(value) ? value.filter((v) => typeof v === 'string') : []);
 const uniq = (list) => [...new Set(list)];
@@ -70,7 +71,7 @@ export function parkedSentence(parked) {
   const names = (Array.isArray(parked) ? parked : []).map(stageName);
   if (!names.length) return '';
   const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0];
-  return `${list} ${names.length > 1 ? 'are' : 'is'} paused`;
+  return t(names.length > 1 ? '{stages} are paused' : '{stages} is paused', { stages: list });
 }
 
 /**
@@ -87,15 +88,15 @@ export function skippedChip(id) {
   const name = stageName(id);
   return {
     id, name,
-    label: `${name} skipped`,
-    note: `Skipped for this album: later runs skip ${name} too until you undo it.`,
-    undo: `Undo skip ${name}`,
+    label: t('{stage} skipped', { stage: name }),
+    note: t('Skipped for this album: later runs skip {stage} too until you undo it.', { stage: name }),
+    undo: t('Undo skip {stage}', { stage: name }),
   };
 }
 
 /** What the header Skip button promises: it persists. */
 export function skipHeaderNote(id, consequence = '') {
   const name = stageName(id);
-  const tail = 'It stays skipped on later runs of this album until you undo it.';
-  return [consequence, `${name} will be skipped. ${tail}`].filter(Boolean).join(' ');
+  const tail = t('It stays skipped on later runs of this album until you undo it.');
+  return [consequence, t('{stage} will be skipped. {tail}', { stage: name, tail })].filter(Boolean).join(' ');
 }

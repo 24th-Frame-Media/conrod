@@ -1,6 +1,7 @@
 // One readiness model for the whole app: the health badge, its popover and Library's Setup card
 // all read these helpers. A model row's `file` is "vlm" when it is a vision service (Ollama,
 // OpenRouter, …), not a file Library's "Install missing" can fetch.
+import { t } from './i18n.mjs';
 
 const VISION = 'vlm';
 
@@ -24,19 +25,19 @@ export function installableModels(models = []) {
 
 /** A row's short state word, in the same words everywhere. */
 export function modelWord(model) {
-  if (model?.file === VISION && /disabled in settings/i.test(model.detail ?? '')) return 'Off in Settings';
-  if (model?.ready) return 'Ready';
-  if (model?.optional) return 'Optional';
-  if (model?.file === VISION) return 'Unavailable';
-  return 'Not downloaded';
+  if (model?.file === VISION && /disabled in settings/i.test(model.detail ?? '')) return t('Off in Settings');
+  if (model?.ready) return t('Ready');
+  if (model?.optional) return t('Optional');
+  if (model?.file === VISION) return t('Unavailable');
+  return t('Not downloaded');
 }
 
 /** The task label without its album suffix, as the title bar has always shown it. */
 export function workLabel(label = '') {
-  if (label.startsWith('Identifying')) return 'Identifying';
-  if (label.startsWith('Grouping')) return 'Grouping';
-  if (label.startsWith('Culling')) return 'Culling';
-  if (label.startsWith('Loading')) return 'Loading';
+  if (label.startsWith('Identifying')) return t('Identifying');
+  if (label.startsWith('Grouping')) return t('Grouping');
+  if (label.startsWith('Culling')) return t('Culling');
+  if (label.startsWith('Loading')) return t('Loading');
   // Tolerate a stray U+00C2 before the middle dot: a double-encoded separator
   // (\u00c2\u00b7) once shipped in task labels and must not leak into the badge.
   return label.replace(/\s*(?:\u00c2?\u00b7|\u2013|-)\s*album\s+\d+$/i, '');
@@ -44,9 +45,9 @@ export function workLabel(label = '') {
 
 const visionDetail = (rows) => {
   const off = rows.find((row) => /disabled in settings/i.test(row.detail ?? ''));
-  if (off) return 'Vision is switched off in Settings; Conrod reads plates and numbers only.';
+  if (off) return t('Vision is switched off in Settings; Conrod reads plates and numbers only.');
   const missing = rows.find((row) => !row.ready);
-  return missing?.detail ? `Photo reading is not working: ${missing.detail}` : 'Nothing is set up to read photos.';
+  return missing?.detail ? t('Photo reading is not working: {reason}', { reason: missing.detail }) : t('Nothing is set up to read photos.');
 };
 
 /**

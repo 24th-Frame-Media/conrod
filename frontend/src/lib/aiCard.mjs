@@ -7,6 +7,7 @@
 // Snapshot prices are $ per million input/output tokens; one photo is estimated
 // at ~900 tokens in + ~250 out. An unknown live model's price is reported as
 // "varies" rather than invented.
+import { t } from './i18n.mjs';
 
 const arr = (value) => (Array.isArray(value) ? value : []);
 
@@ -201,13 +202,13 @@ export function isPicked(sel) {
  *  `picked` = [{ id, local }]. A "None" is filtered out first. */
 export function costLine(picked = []) {
   const chosen = picked.filter((p) => p && isPicked(p.id));
-  if (!chosen.length) return 'Nothing picked yet, so no cost.';
-  if (chosen.every((p) => p.local)) return 'Free. Runs on your own computer.';
+  if (!chosen.length) return t('Nothing picked yet, so no cost.');
+  if (chosen.every((p) => p.local)) return t('Free. Runs on your own computer.');
   const costs = chosen.filter((p) => !p.local).map((p) => photoCost(p.id));
-  if (costs.some((c) => c && c.varies)) return 'Price varies: the service picks the model for each photo.';
+  if (costs.some((c) => c && c.varies)) return t('Price varies: the service picks the model for each photo.');
   const usd = costs.reduce((s, c) => s + (c && c.usd ? c.usd : 0), 0);
-  if (usd === 0) return 'Free tier: $0 per photo.';
-  return 'est. $' + fmtUsd(usd, true) + ' per photo · $' + fmtUsd(usd * 1000, false) + ' per 1,000 photos';
+  if (usd === 0) return t('Free tier: $0 per photo.');
+  return t('est. ${each} per photo · ${thousand} per 1,000 photos', { each: fmtUsd(usd, true), thousand: fmtUsd(usd * 1000, false) });
 }
 
 /* ---- a service card, with a per-card Thinking flag that defaults OFF ---- */
@@ -429,7 +430,7 @@ export function modelLine(list) {
  *  characters. The full text stays on hover. */
 export function briefReason(message) {
   const text = String(message ?? '').trim();
-  if (!text) return 'The download stopped. Try again.';
+  if (!text) return t('The download stopped. Try again.');
   // A command or file prefix ("install_models: ") says nothing to a photographer.
   const plain = text.replace(/^(?:[\w.\/-]+:\s+)+/, '') || text;
   const first = (plain.match(/^.*?[.?](?=\s|$)/) || [plain])[0].trim();
@@ -499,12 +500,12 @@ export function vramNeedReason(bytes, cardBytes) {
 export function vramConsequence({ visionFits = true, decisionFits = true } = {}) {
   if (visionFits && decisionFits) return '';
   if (!visionFits && !decisionFits) {
-    return 'Conrod may not run both helpers here, so it can use an online helper or read photos on the CPU (slower).';
+    return t('Conrod may not run both helpers here, so it can use an online helper or read photos on the CPU (slower).');
   }
   if (!visionFits) {
-    return 'Conrod may not read photos here, so it can use an online helper or the CPU (slower).';
+    return t('Conrod may not read photos here, so it can use an online helper or the CPU (slower).');
   }
-  return 'Conrod may not be able to judge moments here, so it will use an online helper if one is set up.';
+  return t('Conrod may not be able to judge moments here, so it will use an online helper if one is set up.');
 }
 
 /** The AI card's quiet warning line, or null when both built-in models fit. */
@@ -671,8 +672,8 @@ export function poolCount(ctx = {}) {
 export function summaryText(ctx = {}) {
   const p = poolCount(ctx);
   const routing = (SHARING.find((s) => s.id === ctx.routing) || SHARING[0]).name.toLowerCase();
-  if (!p.n) return { text: 'No models in the pool. Enable a service and pick its models.', dot: 'amber' };
-  return { text: `${p.n} model${p.n === 1 ? '' : 's'} ready across ${p.svc} service${p.svc === 1 ? '' : 's'}, shared ${routing}.`, dot: 'ok' };
+  if (!p.n) return { text: t('No models in the pool. Enable a service and pick its models.'), dot: 'amber' };
+  return { text: t('{models} ready across {services}, shared {routing}', { models: t(p.n === 1 ? '{n} model' : '{n} models', { n: p.n }), services: t(p.svc === 1 ? '{n} service' : '{n} services', { n: p.svc }), routing }), dot: 'ok' };
 }
 
 /* ── interpreting the REAL engine check commands ──────────────────────────
@@ -684,13 +685,13 @@ export function summaryText(ctx = {}) {
    the failure-surfacing behaviour is unit-testable without the engine. */
 export function checkOutcome(res, err) {
   const plain = (v) => {
-    if (v == null) return 'The service did not answer.';
+    if (v == null) return t('The service did not answer.');
     if (typeof v === 'string') return v.trim() || 'The service did not answer.';
     if (typeof v === 'object') {
       const field = v.error ?? v.message;
       if (field != null && String(field).trim()) return String(field).trim();
     }
-    return 'The service did not answer.';
+    return t('The service did not answer.');
   };
   let reason = err != null ? plain(err) : null;
   if (!reason && res && typeof res === 'object') {
@@ -809,9 +810,9 @@ export function choiceState({ pc = false, online = false } = {}) {
  *  would be wrong. */
 export function choiceLine(state, { pcInstalled = false } = {}) {
   switch (state) {
-    case 'pc': return 'Photos are read on this PC.';
-    case 'online': return 'Photos are read by your online helper.';
-    case 'both': return 'Photos are read on this PC and by your online helper.';
+    case 'pc': return t('Photos are read on this PC.');
+    case 'online': return t('Photos are read by your online helper.');
+    case 'both': return t('Photos are read on this PC and by your online helper.');
     default: return pcInstalled
       ? 'The helper on this PC is downloaded but switched off.'
       : 'Nothing is set up yet. Pick one of the two below.';
@@ -829,17 +830,17 @@ export function plainSize(bytes) {
  *  which one control to show: download / retry / the on-off switch / none. */
 export function pcChoice({ downloaded = false, on = false, available = true, running = false, failed = null, size = null, progress = null, vram = '' } = {}) {
   // `vram` is a plain figure such as "3.5 GB" (see vramWords); without it the line says nothing about memory.
-  const memory = vram ? `needs about ${vram} of video memory` : '';
-  const sizeLine = [size ? `About ${size} download` : 'Free to use', memory].filter(Boolean).join(' · ');
+  const memory = vram ? t('needs about {vram} of video memory', { vram }) : '';
+  const sizeLine = [size ? t('About {size} download', { size }) : t('Free to use'), memory].filter(Boolean).join(' · ');
   if (running) return {
-    state: 'busy', status: 'Downloading',
-    detail: [size ? `About ${size}` : '', progress].filter(Boolean).join(' · ') || 'Keep Conrod open.',
+    state: 'busy', status: t('Downloading'),
+    detail: [size ? t('About {size}', { size }) : '', progress].filter(Boolean).join(' · ') || t('Keep Conrod open.'),
     action: 'none',
   };
-  if (downloaded) return { state: 'ready', status: on ? 'Ready on this PC' : 'Downloaded, switched off', detail: memory, action: 'switch' };
-  if (available === false) return { state: 'unavailable', status: 'Not out yet', detail: 'The online helper does this job for now.', action: 'none' };
-  if (failed) return { state: 'failed', status: 'Download failed', detail: String(failed), action: 'retry' };
-  return { state: 'missing', status: 'Not downloaded', detail: sizeLine, action: 'download' };
+  if (downloaded) return { state: 'ready', status: on ? t('Ready on this PC') : t('Downloaded, switched off'), detail: memory, action: 'switch' };
+  if (available === false) return { state: 'unavailable', status: t('Not out yet'), detail: t('The online helper does this job for now.'), action: 'none' };
+  if (failed) return { state: 'failed', status: t('Download failed'), detail: String(failed), action: 'retry' };
+  return { state: 'missing', status: t('Not downloaded'), detail: sizeLine, action: 'download' };
 }
 
 /** The plain rows for the Online helper card: service name and its cost line,
@@ -857,7 +858,7 @@ export function onlineChoice(cards = []) {
       return {
         key: c.key,
         name: def.name,
-        cost: picks.length ? costLine(picks) : 'Nothing picked yet, so no cost.',
+        cost: picks.length ? costLine(picks) : t('Nothing picked yet, so no cost.'),
         needsKey: !setUp,
         active: c.enabled !== false && picks.length > 0 && setUp,
       };
@@ -869,9 +870,9 @@ export function onlineChoice(cards = []) {
  *  (or missing) is truly unknown: an indeterminate bar, never a fake percent. */
 export function downloadProgress(done, total) {
   const d = Number(done) || 0;
-  const t = Number(total) || 0;
+  const totalBytes = Number(total) || 0;
   const gb = (b) => (b / 2 ** 30).toFixed(b < 10 * 2 ** 30 ? 2 : 1);
-  if (t <= 0) return { known: false, pct: null, label: 'Downloading…' };
-  const pct = Math.max(0, Math.min(100, Math.round((d / t) * 100)));
-  return { known: true, pct, label: `${gb(d)} GB of ${gb(t)} GB · ${pct}%` };
+  if (totalBytes <= 0) return { known: false, pct: null, label: t('Downloading…') };
+  const pct = Math.max(0, Math.min(100, Math.round((d / totalBytes) * 100)));
+  return { known: true, pct, label: t('{done} GB of {total} GB · {percent}%', { done: gb(d), total: gb(totalBytes), percent: pct }) };
 }

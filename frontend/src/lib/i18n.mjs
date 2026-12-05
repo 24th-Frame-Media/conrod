@@ -236,7 +236,7 @@ export function fmtNumber(n, options) {
 export function fmtDate(value, options) {
   const date = value instanceof Date ? value : new Date(value);
   try {
-    return new Intl.DateTimeFormat(locale, options ?? { day: 'numeric', month: 'short', year: 'numeric' }).format(date);
+    return new Intl.DateTimeFormat(locale === 'en' ? 'en-GB' : locale, options ?? { day: 'numeric', month: 'short', year: 'numeric' }).format(date);
   } catch {
     return date.toISOString().slice(0, 10);
   }

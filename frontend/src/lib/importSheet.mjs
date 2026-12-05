@@ -2,21 +2,23 @@
 // pressed, and the one line that stands in for the open shoot checklist.
 // Pure, so node --test can import it.
 
+import { t } from './i18n.mjs';
+
 /** "Import 1 photo", "Import 1,284 photos", or plain "Import photos" before the count is known.
  *  @param {{ count?: number|null, scanning?: boolean }} [state] */
 export function importActionLabel({ count = null, scanning = false } = {}) {
-  if (scanning) return 'Add to queue';
-  if (count == null || !Number.isFinite(count) || count <= 0) return 'Import photos';
+  if (scanning) return t('Add to queue');
+  if (count == null || !Number.isFinite(count) || count <= 0) return t('Import photos');
   const n = Math.round(count);
-  return n === 1 ? 'Import 1 photo' : `Import ${n.toLocaleString('en-GB')} photos`;
+  return n === 1 ? t('Import 1 photo') : t('Import {count} photos', { count: n.toLocaleString('en-GB') });
 }
 
 /** Why the primary is unavailable, in plain words; null when it can be pressed.
  *  @param {{ root?: string, busy?: boolean, gapOk?: boolean }} [state] */
 export function importBlockedReason({ root = '', busy = false, gapOk = true } = {}) {
-  if (busy) return 'Starting the import…';
-  if (!gapOk) return 'Burst gap goes from 0.1 to 60 s.';
-  if (!String(root).trim()) return 'Choose a folder to import.';
+  if (busy) return t('Starting the import…');
+  if (!gapOk) return t('Burst gap goes from 0.1 to 60 s.');
+  if (!String(root).trim()) return t('Choose a folder to import.');
   return null;
 }
 
@@ -33,6 +35,6 @@ export function policySentence(summary) {
   if (looks.length) parts.push(`look for ${list(looks)}`);
   if (reads.length) parts.push(`read ${list(reads)}`);
   if (summary.moments?.detect?.on) parts.push('spot moments');
-  if (!parts.length) return `For ${summary.label}, Conrod will pick keepers.`;
-  return `For ${summary.label}, Conrod will ${list(parts)}, and pick keepers.`;
+  if (!parts.length) return t('For {type}, Conrod will pick keepers.', { type: t(summary.label) });
+  return t('For {type}, Conrod will {what}, and pick keepers.', { type: t(summary.label), what: list(parts) });
 }

@@ -5,6 +5,7 @@
  * Folder layout and package shapes: docs/plans/lightroom-bridge.md.
  */
 
+import { t } from './i18n.mjs';
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
 const num = (v) => (isNum(v) ? v : null);
 const text = (v) => (typeof v === 'string' && v.trim() !== '' ? v.trim() : null);
@@ -22,14 +23,14 @@ export function percentLabel(percent) {
 /** "58 frames for Lightroom · package bathurst-1000-1763600000, waiting for the plugin". */
 export function lightroomExportLine(result) {
   const name = text(result?.package);
-  return `${count(result?.photos)} frames for Lightroom${name == null ? '' : ` · package ${name}`}, waiting for the plugin`;
+  return name == null ? t('{frames} frames for Lightroom, waiting for the plugin', { frames: count(result?.photos) }) : t('{frames} frames for Lightroom · package {package}, waiting for the plugin', { frames: count(result?.photos), package: name });
 }
 
 /** The import's counts: "58 matched · 6 unmatched · 11 frames with no catalog entry". */
 export function lightroomImportLine(result) {
   const missing = num(result?.missing) ?? 0;
   const frames = `${count(missing)} ${missing === 1 ? 'frame' : 'frames'} with no catalog entry`;
-  return `${count(result?.matched)} matched · ${count(result?.unmatched)} unmatched · ${frames}`;
+  return t('{matched} matched · {unmatched} unmatched · {frames}', { matched: count(result?.matched), unmatched: count(result?.unmatched), frames });
 }
 
 /** "72% matched your picks", or null when the import could not compare anything. */
@@ -42,10 +43,10 @@ export function lightroomImportPercent(result) {
 export function ageLabel(seconds) {
   const s = num(seconds);
   if (s == null || s < 0) return null;
-  if (s < 60) return 'just now';
-  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
-  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
-  return `${Math.floor(s / 86400)} d ago`;
+  if (s < 60) return t('just now');
+  if (s < 3600) return t('{n} min ago', { n: Math.floor(s / 60) });
+  if (s < 86400) return t('{n} h ago', { n: Math.floor(s / 3600) });
+  return t('{n} d ago', { n: Math.floor(s / 86400) });
 }
 
 /**
@@ -77,8 +78,8 @@ export function packageLine(pkg) {
 /** "2 packages waiting" / "1 package waiting" / "No packages waiting". */
 export function pendingLine(list) {
   const n = Array.isArray(list) ? list.length : 0;
-  if (n === 0) return 'No packages waiting';
-  return `${n} ${n === 1 ? 'package' : 'packages'} waiting`;
+  if (n === 0) return t('No packages waiting');
+  return t('{n} {packages} waiting', { n, packages: t(n === 1 ? 'package' : 'packages') });
 }
 
 const SECRET = /\bsk-[A-Za-z0-9_-]{8,}\b/g;

@@ -1,5 +1,6 @@
 // Pure logic for the unified ingest screen: one flowchart for scan + group + pick + vision, lane state words,
 // which lanes the grid shows, and the single progress bar. The contract the engine fills is in docs/plans/ingest-live-contract.md.
+import { t } from './i18n.mjs';
 import { deciderNode } from './decider.mjs';
 import { deciderStepNode, flowNodes } from './identifyFlow.mjs';
 import { STAGE_ORDER, etaLabel, orderStages, stageStatus } from './scan.mjs';
@@ -202,8 +203,8 @@ const PHASE_WORDS = { starting: 'Starting', scan: 'Scanning', group: 'Grouping',
 
 /** The word next to the status dot: "Scanning", "Paused" while a running phase is frozen. */
 export function phaseWord(phase, paused = false) {
-  if (paused && phaseRunning(phase) && phase !== 'starting') return 'Paused';
-  return PHASE_WORDS[phase] ?? 'Idle';
+  if (paused && phaseRunning(phase) && phase !== 'starting') return t('Paused');
+  return t(PHASE_WORDS[phase] ?? 'Idle');
 }
 
 /** The dot's colour class: `running`, `done`, `stopped` (also paused) or `error`. */
@@ -236,7 +237,7 @@ export function identifyEta(identify) {
 
 /** "about 6 min left", "estimating…", "almost done": the readout under Time left. */
 export function leftLabel(label) {
-  return label.startsWith('about ') ? `${label} left` : label;
+  return label.startsWith('about ') ? t('{time} left', { time: label }) : label;
 }
 
 /** "1.2 fr/s": the scan's rate as frames, not generic items. */
@@ -275,11 +276,11 @@ const WAITING_WORDS = {
 /** The words next to the lane's name: "detect", "waiting for detector", "paused", "idle". */
 export function laneText(worker, paused = false) {
   const state = laneState(worker, paused);
-  if (state === 'idle') return 'idle';
-  if (state === 'paused') return 'paused';
-  if (state === 'stalled') return worker.current?.step ?? worker.step ?? 'no recent report';
-  if (state === 'waiting') return WAITING_WORDS[worker.waiting_for] ?? 'waiting';
-  return worker.current?.step ?? worker.step ?? 'working';
+  if (state === 'idle') return t('idle');
+  if (state === 'paused') return t('paused');
+  if (state === 'stalled') return worker.current?.step ?? worker.step ?? t('no recent report');
+  if (state === 'waiting') return t(WAITING_WORDS[worker.waiting_for] ?? 'waiting');
+  return worker.current?.step ?? worker.step ?? t('working');
 }
 
 /** A step's name in full, for the one stage line under a lane's frame (never an ellipsised fragment). */
@@ -295,8 +296,8 @@ export function stepProgress(step, stage) {
   if (at < 0) return null;
   const total = SCAN_STEPS.length;
   return {
-    at, total, label: `${STEP_LABELS[SCAN_STEPS[at]]} · ${at + 1} of ${total}`,
-    steps: SCAN_STEPS.map((s, i) => ({ id: s, name: STEP_LABELS[s], state: i < at ? 'done' : i === at ? 'cur' : 'todo' })),
+    at, total, label: t('{step} · {at} of {total}', { step: t(STEP_LABELS[SCAN_STEPS[at]]), at: at + 1, total }),
+    steps: SCAN_STEPS.map((s, i) => ({ id: s, name: t(STEP_LABELS[s]), state: i < at ? 'done' : i === at ? 'cur' : 'todo' })),
   };
 }
 

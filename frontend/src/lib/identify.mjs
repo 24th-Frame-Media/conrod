@@ -1,4 +1,5 @@
 /* Which subjects identification reads (the suggested keeper of each burst, or everything) and the counts behind its labels. Pure, so node --test can import it. */
+import { t } from './i18n.mjs';
 import { subjectExcluded } from '../review.mjs';
 
 export const IDENTIFY_SCOPES = ['keepers', 'everything'];
@@ -27,7 +28,7 @@ export function identifyScopeLabel(value) {
  */
 export function identifyActionLabel(value, n) {
   const count = Number.isFinite(n) ? Number(n) : 0;
-  return `${identifyScopeOf(value) === 'everything' ? 'Identify everything' : 'Identify keepers'} (${count.toLocaleString()})`;
+  return t('{scope} ({count})', { scope: identifyScopeOf(value) === 'everything' ? t('Identify everything') : t('Identify keepers'), count: count.toLocaleString() });
 }
 
 const detsOf = (facts, id) => facts?.get?.(id)?.dets ?? [];
@@ -87,5 +88,5 @@ export function hasReadings(frames, facts) {
  */
 export function identifyNewLabel(n) {
   const count = Number.isFinite(n) ? Number(n) : 0;
-  return `Identify ${count.toLocaleString()} unread ${count === 1 ? 'car' : 'cars'}`;
+  return t('Identify {count} unread {subjects}', { count: count.toLocaleString(), subjects: t(count === 1 ? 'car' : 'cars') });
 }

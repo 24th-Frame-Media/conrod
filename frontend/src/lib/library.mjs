@@ -2,6 +2,7 @@
 // Self-contained on purpose: no imports, so `node --test` can load it without a
 // bundler and the grouping / filtering / label logic stays easy to pin down in
 // tests. The small formatters mirror frontend/src/lib/format.ts.
+import { fmtDate, fmtNumber, t } from './i18n.mjs';
 
 export const STATUS_OPTIONS = [
   { value: 'all', label: 'All statuses' },
@@ -20,17 +21,17 @@ export const SORT_OPTIONS = [
 ];
 
 // ── tiny formatters (mirrors of format.ts) ──
-export const plural = (n, one, many = `${one}s`) => `${n.toLocaleString('en-GB')} ${n === 1 ? one : many}`;
+export const plural = (n, one, many = `${one}s`) => t('{count} {noun}', { count: fmtNumber(n), noun: t(n === 1 ? one : many) });
 export const pct = (done, total) => (total > 0 ? Math.min(100, Math.round((done * 100) / total)) : 0);
-export const shortDate = (unix) => new Date(unix * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
-export const hiddenCopies = (copies) => (copies ? ` · ${plural(copies, 'copy', 'copies')} hidden` : '');
+export const shortDate = (unix) => fmtDate(unix * 1000);
+export const hiddenCopies = (copies) => (copies ? t(' · {copies} hidden', { copies: plural(copies, 'copy', 'copies') }) : '');
 export const queueLabel = (position) => {
   const n = position + 1;
   const s = n % 100 >= 11 && n % 100 <= 13 ? 'th' : (['th', 'st', 'nd', 'rd'][n % 10] ?? 'th');
-  return `Queued · ${n}${s} in line`;
+  return t('Queued · {position} in line', { position: `${n}${s}` });
 };
 export const albumCount = (n) => plural(n, 'album');
-export const groupTitle = (name, count) => `${name} · ${count}`;
+export const groupTitle = (name, count) => t('{group} · {count}', { group: name, count });
 
 // ── state classification ──
 /** One bucket per album state. The engine's queue wins over the stored status. */
@@ -172,10 +173,10 @@ export function cardView(job, opts = {}) {
 
 // ── the sticky status strip ──
 const ERROR_COPY = {
-  folder_unreachable: (label) => `${label} is not reachable. Is its drive connected? Then press Resume scan. Nothing already measured is lost.`,
-  disk_full: () => `The drive with Conrod's saved previews is full. Clear them in Settings, System, then press Resume. Nothing already measured is lost.`,
-  exiftool_missing: () => `ExifTool was not found, so focus points cannot be read. Cull will use the sharpest subject instead.`,
-  no_gpu: () => `No graphics card found. Conrod finds subjects on the processor instead, more slowly.`,
+  folder_unreachable: (label) => t('{album} is not reachable. Is its drive connected? Then press Resume scan. Nothing already measured is lost.', { album: label }),
+  disk_full: () => t("The drive with Conrod's saved previews is full. Clear them in Settings, System, then press Resume. Nothing already measured is lost."),
+  exiftool_missing: () => t('ExifTool was not found, so focus points cannot be read. Cull will use the sharpest subject instead.'),
+  no_gpu: () => t('No graphics card found. Conrod finds subjects on the processor instead, more slowly.'),
 };
 export function errorBanner(label, kind = 'folder_unreachable') {
   return (ERROR_COPY[kind] ?? ERROR_COPY.folder_unreachable)(label);
@@ -184,7 +185,7 @@ export function errorBanner(label, kind = 'folder_unreachable') {
 /** Right-hand setup wording; null when every model is ready. */
 export function setupLine(setup) {
   if (!setup || !setup.needed) return null;
-  return `Setup needed: ${setup.ready} of ${setup.total} downloads ready`;
+  return t('Setup needed: {ready} of {total} downloads ready', { ready: setup.ready, total: setup.total });
 }
 
 /**
@@ -198,16 +199,16 @@ export function stripWork(opts = {}) {
   const scan = opts.scan ?? null;
   const waiting = opts.queueLabels ?? [];
   if (scan && opts.elsewhere) {
-    return { text: `A scan is running on ${scan.label}. Other albums can be added to the queue.`, tone: 'busy', watch: true };
+    return { text: t('A scan is running on {album}. Other albums can be added to the queue.', { album: scan.label }), tone: 'busy', watch: true };
   }
   if (scan) {
-    const bits = [`Scanning ${scan.label}`, `${scan.percent}%`];
+    const bits = [t('Scanning {album}', { album: scan.label }), `${scan.percent}%`];
     if (scan.stage) bits.push(scan.stage);
     if (scan.eta) bits.push(scan.eta);
     return { text: bits.join(' · '), tone: 'busy', watch: true };
   }
   if (waiting.length) {
-    return { text: `${plural(waiting.length, 'album')} waiting to scan · ${waiting[0]} starts next`, tone: 'warn', watch: false };
+    return { text: t('{albums} waiting to scan · {album} starts next', { albums: plural(waiting.length, 'album'), album: waiting[0] }), tone: 'warn', watch: false };
   }
-  return { text: 'No scan running', tone: 'idle', watch: false };
+  return { text: t('No scan running'), tone: 'idle', watch: false };
 }

@@ -1,5 +1,6 @@
 /* What the inspector's head says about a frame, in plain words. Pure, so node --test can pin it. */
 import { shotRows } from './shot.mjs';
+import { t } from './i18n.mjs';
 
 const text = (v) => (typeof v === 'string' && v.trim() !== '' ? v.trim() : null);
 
@@ -22,8 +23,8 @@ export function carDetail({ team, colour, plate, vehicle }) {
 /** "Frame 2 of 5" inside a burst, "Burst 3 of 13" for where the burst sits; empty for a frame on its own. */
 export function positionLine({ index, size, burst, bursts }) {
   const parts = [];
-  if (bursts > 0 && burst > 0) parts.push(`Burst ${burst.toLocaleString()} of ${bursts.toLocaleString()}`);
-  if (size > 1 && index >= 0) parts.push(`frame ${index + 1} of ${size}`);
+  if (bursts > 0 && burst > 0) parts.push(t('Burst {burst} of {bursts}', { burst: burst.toLocaleString(), bursts: bursts.toLocaleString() }));
+  if (size > 1 && index >= 0) parts.push(t('frame {index} of {size}', { index: index + 1, size }));
   return parts.join(', ');
 }
 
@@ -36,4 +37,4 @@ export function shotLines(frame) {
 }
 
 /** "Measured" until a person sets the stars, then "By hand". */
-export const starSource = (frame) => (frame?.manual_stars != null ? 'By hand' : 'Measured');
+export const starSource = (frame) => (frame?.manual_stars != null ? t('By hand') : t('Measured'));

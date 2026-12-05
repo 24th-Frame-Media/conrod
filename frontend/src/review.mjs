@@ -1,3 +1,4 @@
+import { t } from './lib/i18n.mjs';
 export const filename = path => path.split(/[\\/]/).pop() || path;
 /** The keeper floor, mirrored from `conrod_vision::sharpness::KEEPER_MIN_RATING` (three stars). */
 export const KEEPER_MIN_RATING = .728;
@@ -9,9 +10,9 @@ export const subjectExcluded = (frame, d) => Boolean(frame.rejected || d.rejecte
 /** The frame's own fault (`images.flaw`): nothing in focus, or blown or crushed beyond recovery. A bracket member is never faulted for exposure, and a hand star outranks it. */
 export const frameFlaw = frame => frame.flaw && frame.manual_stars == null && !(frame.set_id != null && frame.flaw !== 'blurred') ? frame.flaw : null;
 /** One plain sentence for a frame's own fault. */
-export const flawWords = flaw => flaw === 'blurred' ? 'Nothing in this frame is in focus.'
-  : flaw === 'overexposed' ? 'Blown out: the highlights are clipped beyond recovery.'
-  : flaw === 'underexposed' ? 'Too dark: the shadows are crushed beyond recovery.' : null;
+export const flawWords = flaw => flaw === 'blurred' ? t('Nothing in this frame is in focus.')
+  : flaw === 'overexposed' ? t('Blown out: the highlights are clipped beyond recovery.')
+  : flaw === 'underexposed' ? t('Too dark: the shadows are crushed beyond recovery.') : null;
 export const frameExcluded = (frame, detections) => Boolean(frame.rejected || frameFlaw(frame) || (detections.length && detections.every(d => subjectExcluded(frame, d)) && !focusSharp(frame)));
 // Burst candidates: manual stars first, then not rejected, then rating, then the engine's pick on ties.
 // The engine's pick always takes rank 1; the rest of the top `top` follow the ordering.
