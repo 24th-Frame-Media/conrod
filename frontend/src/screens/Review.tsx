@@ -1351,7 +1351,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
           <div className="stage-main">
             {view === 'loupe' ? (
               <Viewer rv={rv} run={run} showBoxes={showBoxes} onToggleBoxes={onToggleBoxes} detection={detection}
-                onStep={(d) => verbs.current.stepFrame(d)} position={viewerPosition} />
+                onStep={(d) => verbs.current.stepFrame(d)} onClose={() => setView('grid')} position={viewerPosition} />
             ) : (
               <Compare rv={rv} run={run} showBoxes={showBoxes} onToggleBoxes={onToggleBoxes} panes={paneFrames}
                 focus={focusPane} onFocus={(i) => setComparePaneId(paneFrames[i]?.id ?? null)} count={comparePanes} onCount={pickPanes} onClose={() => setView('grid')} />

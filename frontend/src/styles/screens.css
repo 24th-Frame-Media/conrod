@@ -469,6 +469,10 @@
 .frame-step:hover { border-color: var(--line-hover); opacity: 1 !important; }
 .loupe-caption { position: absolute; left: 0; right: 0; bottom: 0; z-index: 6; margin: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: var(--space-2) var(--space-3) var(--space-1); font-size: var(--fs-xs); color: var(--overlay-text-dim); background: linear-gradient(0deg, rgba(0, 0, 0, .66), rgba(0, 0, 0, 0)); text-shadow: 0 1px 3px rgba(0, 0, 0, .8); pointer-events: none; }
 /* What the frame is, on the photo: one pill, the same word and colour as the grid tile. */
+.loupe-close { position: absolute; top: var(--space-3); left: var(--space-3); z-index: 8; height: 24px; padding: 0 var(--space-2); display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; background: rgba(0, 0, 0, .62); backdrop-filter: blur(6px); border: 1px solid var(--overlay-line); color: var(--overlay-text); font: 500 var(--fs-xs)/1 var(--ui); }
+.loupe-close:hover { border-color: var(--line-hover); }
+.loupe-close kbd { font-size: 10px; padding: 0 4px; border-radius: 3px; background: rgba(255, 255, 255, .12); }
+.loupe .loupe-state { left: calc(var(--space-3) + 78px); }
 .loupe-state { position: absolute; top: var(--space-3); left: var(--space-3); z-index: 6; display: inline-flex; align-items: center; gap: var(--space-1); height: 24px; padding: 0 var(--space-3); border-radius: 999px; background: rgba(0, 0, 0, .62); backdrop-filter: blur(6px); font: 500 var(--fs-xs)/1 var(--ui); pointer-events: none; }
 .loupe-state.rejected { color: var(--overlay-bad); border: 1px solid color-mix(in srgb, var(--bad) 55%, transparent); }
 .loupe-state.keeper { color: var(--overlay-keeper); border: 1px solid color-mix(in srgb, var(--keeper) 55%, transparent); }

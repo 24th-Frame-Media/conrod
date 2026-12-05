@@ -2629,5 +2629,7 @@
   "Photos you kept, plus the engine's suggested pick in each burst. Undecided does not count either.": "你保留的照片，加上每次连拍中引擎建议的照片。未决定也不计入。",
   "Photos you rejected, or the engine culled": "你排除的，或引擎排除的照片",
   "The three best-ranked frames of every burst": "每次连拍中排名前三的照片",
-  "Race number": "赛车号码"
+  "Race number": "赛车号码",
+  "Back to the grid": "返回网格",
+  "Back to the grid (G)": "返回网格 (G)"
 }

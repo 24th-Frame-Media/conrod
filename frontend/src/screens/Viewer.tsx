@@ -17,12 +17,13 @@ type Props = {
   onToggleBoxes: () => void;
   /** A step along the navigation Review owns (±1, or ±Infinity for the first and last frame of the burst), and where the frame sits. */
   onStep: (delta: number) => void;
+  onClose: () => void;
   position: string;
   detection: DetectionState;
 };
 
 /** The full frame: an edge-to-edge stage with floating zoom and outline pills, arrows on hover and a caption. Everything else is in the inspector. */
-export function Viewer({ rv, run, showBoxes, onToggleBoxes, onStep, position, detection }: Props) {
+export function Viewer({ rv, run, showBoxes, onToggleBoxes, onStep, onClose, position, detection }: Props) {
   const { frame, facts } = rv;
   const preview = usePreview(frame?.id ?? null, run);
   // Warm the frames the arrows will reach next, so a step lands on a ready preview instead of a blank stage.
@@ -89,6 +90,9 @@ export function Viewer({ rv, run, showBoxes, onToggleBoxes, onStep, position, de
           onHoverDet={detection.onHover}
           categoryFilter={detection.categoryFilter}
         />
+        <button type="button" className="loupe-close" onClick={onClose} title={t('Back to the grid (G)')} aria-label={t('Back to the grid')}>
+          {t('Grid')}<kbd>G</kbd>
+        </button>
         {(rejected || kept) && (
           <span className={`loupe-state ${rejected ? 'rejected' : 'keeper'}`} title={rejected ? t(fact?.cullDetail ?? tx('Rejected')) : t('Keeper')}>
             <Icon name={rejected ? 'x' : 'check'} size={13} />{rejected ? t("Rejected") : t("Keeper")}

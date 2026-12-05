@@ -2668,5 +2668,7 @@
   "Photos you kept, plus the engine's suggested pick in each burst. Undecided does not count either.": "Fotos que você conservou, mais a sugestão do motor em cada rajada. As sem decisão também não contam.",
   "Photos you rejected, or the engine culled": "Fotos que você descartou, ou que o motor descartou",
   "The three best-ranked frames of every burst": "Os três fotogramas mais bem classificados de cada rajada",
-  "Race number": "Número de corrida"
+  "Race number": "Número de corrida",
+  "Back to the grid": "Voltar à grade",
+  "Back to the grid (G)": "Voltar à grade (G)"
 }
