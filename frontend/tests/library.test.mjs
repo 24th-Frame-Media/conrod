@@ -27,7 +27,8 @@ test('the small formatters keep the wording the cover and filter row use', () =>
   assert.equal(groupTitle('Needs attention', 2), 'Needs attention · 2');
   assert.equal(hiddenCopies(3), ' · 3 copies hidden');
   assert.equal(hiddenCopies(0), '');
-  assert.equal(shortDate(0), new Date(0).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }));
+  // English dates read day first (en-GB) on every machine, whatever the system locale is.
+  assert.equal(shortDate(0), new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(0)));
 });
 
 test('the status and sort selects carry their exact labels', () => {
