@@ -11,8 +11,11 @@ import { t } from '../lib/i18n.mjs';
 
 const GAP = 16, MIN_W = 190, BODY_H = 64, PAD = 16;
 
+type CardModifiers = { shift?: boolean; meta?: boolean; ctrl?: boolean };
 type CardProps = {
-  checked?: boolean; onToggle?: (id: number) => void;
+  checked?: boolean; onToggle?: (id: number, mods?: CardModifiers) => void;
+  /** Selection mode: a plain click toggles instead of only moving the focused card. */
+  selecting?: boolean;
   frame: Frame; facts: FrameFacts | undefined; rank?: number; selected: boolean; keeper: boolean;
   /** The frame is alone in its burst: drawn as a plain frame, with no keeper mark or burst chrome. */
   single?: boolean;
@@ -27,17 +30,26 @@ type CardProps = {
 };
 
 /** A card's keeper, its suggestion, and the green "Suggested" pill that accepts it in one click. */
-const Card = memo(function Card({ frame, facts, rank, selected, keeper, single, suggestion, left, top, width, height, flash, onSelect, onOpen, onReject, onPick, onDecide, checked, onToggle }: CardProps) {
+const Card = memo(function Card({ frame, facts, rank, selected, keeper, single, suggestion, left, top, width, height, flash, onSelect, onOpen, onReject, onPick, onDecide, checked, onToggle, selecting }: CardProps) {
   const suggested = !single && keeper && !frame.picked && !frame.rejected && !facts?.cull;
   const out = Boolean(frame.rejected || facts?.cull);
   // One state class, never both: a rejection wins over the engine's cull, and neither stacks with the other.
-  const cls = ['card', selected && 'selected current', frame.rejected ? 'rejected' : facts?.cull && 'culled', frame.picked && !out && 'picked', suggested && 'suggested', flash && 'flash']
+  const cls = ['card', selected && 'selected current', checked && 'checked', frame.rejected ? 'rejected' : facts?.cull && 'culled', frame.picked && !out && 'picked', suggested && 'suggested', flash && 'flash']
     .filter(Boolean).join(' ');
   return (
     <div className={cls} style={{ left, top, width, height }} role="option" aria-selected={selected}
-      onClick={() => onSelect(frame.id)} onDoubleClick={onOpen}>
+      onClick={(e) => {
+        const modified = e.shiftKey || e.metaKey || e.ctrlKey;
+        onSelect(frame.id);
+        if (selecting || modified) onToggle?.(frame.id, { shift: e.shiftKey, meta: e.metaKey, ctrl: e.ctrlKey });
+      }} onDoubleClick={onOpen}>
       <div className="frame-box">
-        {onToggle && <input style={{position: 'absolute', left: 8, top: 8, zIndex: 4}} type="checkbox" aria-label={t('Select {file}', { file: filename(frame.path) })} checked={checked} onClick={e => e.stopPropagation()} onChange={() => onToggle(frame.id)} />}
+        {onToggle && <input className={`select-box${checked ? ' on' : ''}`} type="checkbox" aria-label={t('Select {file}', { file: filename(frame.path) })}
+          checked={Boolean(checked)} onClick={(e) => e.stopPropagation()}
+          onChange={(e) => {
+            const native = e.nativeEvent as MouseEvent;
+            onToggle(frame.id, { shift: native.shiftKey, meta: native.metaKey, ctrl: native.ctrlKey });
+          }} />}
         <LoadableImage className="thumb" loading="lazy" decoding="async" draggable={false} src={asset(frame.thumb_path)} alt={filename(frame.path)} />
         <DecisionPill frame={frame} onDecide={(values) => onDecide?.(frame.id, values)} />
         <StarPill frame={frame} />
@@ -72,7 +84,9 @@ const Card = memo(function Card({ frame, facts, rank, selected, keeper, single, 
 });
 
 type Props = {
-  checked?: Set<number>; onToggle?: (id: number) => void;
+  checked?: Set<number>; onToggle?: (id: number, mods?: CardModifiers) => void;
+  /** Selection mode: every card keeps its checkbox in view, and a plain click toggles it. */
+  selecting?: boolean;
   frames: Frame[]; facts: Map<number, FrameFacts>; ranks?: Map<number, number>; keepers?: Set<number>;
   /** Frames alone in their burst: drawn as plain frames, with no stack keeper mark or burst rank. */
   singletons?: ReadonlySet<number>;
@@ -95,7 +109,7 @@ type Props = {
 };
 
 /** Windowed grid: only the rows in view are mounted, so a 5 000-frame album scrolls like a 50-frame one. */
-export function PhotoGrid({ frames, facts, ranks, keepers, singletons, suggestions, selected, flashId, empty, onSelect, onOpen, onReject, onPick, onDecide, checked, onToggle, onCols, minW = MIN_W, chrome = 0 }: Props) {
+export function PhotoGrid({ frames, facts, ranks, keepers, singletons, suggestions, selected, flashId, empty, onSelect, onOpen, onReject, onPick, onDecide, checked, onToggle, selecting, onCols, minW = MIN_W, chrome = 0 }: Props) {
   const wrap = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 900, h: 600 });
@@ -146,12 +160,12 @@ export function PhotoGrid({ frames, facts, ranks, keepers, singletons, suggestio
   }, [selected]);
 
   return (
-    <div className="grid-wrap" ref={wrap} onScroll={onScroll} style={{ '--review-chrome': `${chrome}px` } as CSSProperties}>
+    <div className={`grid-wrap${selecting ? ' selecting' : ''}`} ref={wrap} onScroll={onScroll} style={{ '--review-chrome': `${chrome}px` } as CSSProperties}>
       <div className="grid-inner" ref={inner} role="listbox" aria-label={t("Photographs")} style={{ height: Math.max(0, rows * rowH - GAP) }}>
         {frames.slice(first * cols, last * cols).map((f, n) => {
           const i = first * cols + n;
           return (
-            <Card checked={checked?.has(f.id)} onToggle={onToggle} key={f.id} frame={f} facts={facts.get(f.id)} rank={ranks?.get(f.id)} keeper={Boolean(keepers?.has(f.id))} single={singletons?.has(f.id)} suggestion={suggestions?.get(f.id)} selected={selected === f.id} flash={flashId === f.id}
+            <Card checked={checked?.has(f.id)} onToggle={onToggle} selecting={selecting} key={f.id} frame={f} facts={facts.get(f.id)} rank={ranks?.get(f.id)} keeper={Boolean(keepers?.has(f.id))} single={singletons?.has(f.id)} suggestion={suggestions?.get(f.id)} selected={selected === f.id} flash={flashId === f.id}
               left={(i % cols) * (width + GAP)} top={Math.floor(i / cols) * rowH} width={width} height={height}
               onSelect={onSelect} onOpen={onOpen} onReject={onReject} onPick={onPick} onDecide={onDecide} />
           );

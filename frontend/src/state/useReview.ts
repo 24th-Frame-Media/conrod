@@ -3,7 +3,7 @@ import { call, engine } from '../lib/api';
 import { buildFacets, buildFacts, defaultFilters, keeperIds, visibleFrames, type Filters } from '../lib/review';
 import { defaultPrefs, parsePrefs, prefsKey, type Grouping } from '../lib/album.mjs';
 import { nearestVisible } from '../lib/stacks.mjs';
-import { atLimit, capture, record, redo as redoHistory, undo as undoHistory, type UndoEntry } from '../lib/undo.mjs';
+import { atLimit, capture, record, recordBatch, redo as redoHistory, undo as undoHistory, type UndoEntry } from '../lib/undo.mjs';
 import { createCullQueue } from '../lib/cullQueue.mjs';
 import type { Frame, MarkValues, Review } from '../lib/types';
 import type { Runner } from './hooks';
@@ -147,6 +147,7 @@ export function useReview(jobId: number | null, run: Runner) {
     setReview(patched);
     for (const change of changes) void saves.current!.enqueue(change.id, change.values);
   }, []);
+  const groupSeq = useRef(0);
 
   /**
    * One undo step for any number of frames. The previous state of each frame is captured here, because the engine's
@@ -161,10 +162,43 @@ export function useReview(jobId: number | null, run: Runner) {
       restore: capture(reviewRef.current.frames.find((f) => f.id === change.id) ?? null, change.values),
       after: change.values,
     }));
-    past.current = record(past.current, { id: entries[0].id, changes: entries });
+    groupSeq.current += 1;
+    past.current = recordBatch(past.current, entries, { id: entries[0].id, group: `batch-${groupSeq.current}` });
     future.current = [];
     return applyMany(changes);
   }, [loading, applyMany]);
+
+  /**
+   * A bulk edit from the selection bar: one undo step for the whole batch, patched
+   * optimistically, then one mark per frame in parallel. Frames that fail are put
+   * back and returned to the caller, which shows one toast for the batch.
+   */
+  const markBatch = useCallback(async (changes: { id: number; values: MarkValues }[]) => {
+    if (loading || !changes.length) return [] as number[];
+    const entries = changes.map((change) => ({
+      id: change.id,
+      restore: capture(reviewRef.current.frames.find((f) => f.id === change.id) ?? null, change.values),
+      after: change.values,
+    }));
+    groupSeq.current += 1;
+    if (atLimit(past.current)) setUndoLimitHit((n) => n + 1);
+    past.current = recordBatch(past.current, entries, { id: entries[0].id, group: `bulk-${groupSeq.current}` });
+    future.current = [];
+    const optimistic = changes.reduce((next, change) => patchReview(next, change.id, change.values), reviewRef.current);
+    reviewRef.current = optimistic;
+    setReview(optimistic);
+    const results = await Promise.allSettled(changes.map(async (change) => engine.mark(change.id, change.values)));
+    const failed = changes.filter((_change, i) => results[i].status === 'rejected');
+    if (failed.length) {
+      const restore = new Map(entries.map((entry) => [entry.id, entry.restore]));
+      const back = failed.reduce((next, change) => patchReview(next, change.id, restore.get(change.id) ?? {}), reviewRef.current);
+      reviewRef.current = back;
+      setReview(back);
+      // Nothing landed: do not leave an undo step that would do nothing.
+      if (failed.length === changes.length) past.current = past.current.slice(0, -1);
+    }
+    return failed.map((change) => change.id);
+  }, [loading]);
 
   const mark = useCallback((values: MarkValues, id: number) => {
     return markMany([{ id, values }]);
@@ -195,7 +229,7 @@ export function useReview(jobId: number | null, run: Runner) {
 
   return {
     review, refresh, loading, pickLabel, setPickLabel, selected, setSelected: select, selectedNow: () => selectedRef.current, frameNow,
-    filters, patchFilters, grouping, setGrouping, expanded, setExpanded, facts, facets, keepers, frames, frame, step, mark, markMany, undo, redo, undoLimitHit,
+    filters, patchFilters, grouping, setGrouping, expanded, setExpanded, facts, facets, keepers, frames, frame, step, mark, markMany, markBatch, undo, redo, undoLimitHit,
   };
 }
 export type ReviewModel = ReturnType<typeof useReview>;

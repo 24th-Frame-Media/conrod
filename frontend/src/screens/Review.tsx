@@ -48,6 +48,8 @@ import { Viewer } from './Viewer';
 import { Compare } from './Compare';
 import { t, tn } from '../lib/i18n.mjs';
 import { engineText } from '../lib/engineText.mjs';
+import { addRange, clearSelection, pruneSelection, selectAll, selectionCountLabel, toggleId } from '../lib/selection.mjs';
+import { bulkChanges } from '../lib/bulk.mjs';
 
 import { tx } from '../lib/i18n.mjs';
 /** G/E/C hotkeys switch between the grid, the loupe (Viewer) and the compare view. */
@@ -61,12 +63,14 @@ export type ReviewVerbs = {
   mark: (values: MarkValues) => void; rejected: () => boolean; picked: () => boolean;
   /** B / Shift+B: keep this frame and cull its stack, or cull the whole stack. */
   stackAction: (mode: 'keep' | 'cull') => void;
+  /** S enters or leaves multi-select; Ctrl+A selects every frame in the current filter. */
+  toggleSelection: () => void; selectAll: () => void;
   undo: () => void; redo: () => void;
 };
 export const noReviewVerbs: ReviewVerbs = {
   view: 'grid', setView: () => {}, stepFrame: () => {}, stepBurst: () => {}, nextBurst: () => {}, nextUndecided: () => {},
   enter: () => {}, escape: () => {}, mark: () => {}, rejected: () => false, picked: () => false,
-  stackAction: () => {},
+  stackAction: () => {}, toggleSelection: () => {}, selectAll: () => {},
   undo: () => {}, redo: () => {},
 };
 
@@ -260,6 +264,10 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
   const canAct = () => canUseGrid({ loading: rv.loading, frames });
   // A decision moves the view; the frame it lands on gets one short pulse, and the decision itself gets a plain word.
   const [flashId, setFlashId] = useState<number | null>(null);
+  /** Multi-select: which frames the bulk bar acts on, and the last plain pick a Shift range starts from. */
+  const [picked, setPicked] = useState<Set<number>>(() => new Set());
+  const [picking, setPicking] = useState(false);
+  const pickAnchor = useRef<number | null>(null);
   const flashTimer = useRef<number | undefined>(undefined);
   useEffect(() => () => { if (flashTimer.current) window.clearTimeout(flashTimer.current); }, []);
   const flash = (id: number | null) => {
@@ -287,6 +295,50 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
     if (values.picked === true) toast(t('Kept · {photo}', { photo: nameOf(id) }), { ms: 1400 });
     else if (values.rejected === true) toast(t('Rejected · {photo}', { photo: nameOf(id) }), { ms: 1400 });
     else if (values.rejected === false && wasCulled) toast(t('Restored · {photo}', { photo: nameOf(id) }), { ms: 1400 });
+  };
+  // Multi-select lives with the visible frames: an album, filter, order or grouping change clears it,
+  // and a frame the filter hides quietly leaves the selection.
+  const pickScope = `${jobId}|${filters.search}|${filters.minStars}|${filters.view}|${filters.sort}|${filters.facet ?? ''}|${filters.label ?? ''}|${grouping}`;
+  useEffect(() => {
+    setPicked(clearSelection());
+    setPicking(false);
+    pickAnchor.current = null;
+  }, [pickScope]);
+  useEffect(() => {
+    setPicked((prev) => pruneSelection(prev, frames.map((f) => f.id)));
+  }, [frames]);
+  const pickedIds = () => frames.filter((f) => picked.has(f.id)).map((f) => f.id);
+  /** Card click while selecting, or a Cmd/Ctrl/Shift click anywhere: toggle, or extend from the last plain pick. */
+  const togglePicked = (id: number, mods?: { shift?: boolean; meta?: boolean; ctrl?: boolean }) => {
+    if (!canAct()) return;
+    setPicking(true);
+    if (mods?.shift) {
+      setPicked((prev) => addRange(prev, frames.map((f) => f.id), pickAnchor.current ?? id, id));
+      if (pickAnchor.current == null) pickAnchor.current = id;
+      return;
+    }
+    setPicked((prev) => toggleId(prev, id));
+    if (!(mods?.meta || mods?.ctrl)) pickAnchor.current = id;
+  };
+  const selectEveryFrame = () => {
+    if (view !== 'grid' || stacked) return;
+    setPicked(selectAll(frames.map((f) => f.id)));
+    setPicking(true);
+  };
+  const clearPicked = () => { setPicked(clearSelection()); pickAnchor.current = null; };
+  const toggleSelectionMode = () => { if (view === 'grid' && !stacked) setPicking((v) => !v); };
+  /** One batch through the selection bar: optimistic, parallel, and one undo step for the lot. */
+  const bulkApply = (values: MarkValues) => {
+    if (!canAct()) return;
+    const ids = pickedIds();
+    if (!ids.length) return;
+    void rv.markBatch(bulkChanges(ids, values)).then((failed) => {
+      if (failed.length) {
+        toast(tn('1 photo could not be marked and was put back', '{n} photos could not be marked and were put back', failed.length, { n: failed.length }), { tone: 'error' });
+        return;
+      }
+      toast(tn('1 photo updated', '{n} photos updated', ids.length, { n: ids.length }), { ms: 1400 });
+    });
   };
   const currentExcluded = frame ? frameExcluded(frame, facts.get(frame.id)?.dets ?? []) : false;
   const currentJob = jobs.find((j) => j.id === jobId);
@@ -535,6 +587,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
       else openViewer();
     },
     escape: () => {
+      if (picked.size || picking) { clearPicked(); setPicking(false); return; }
       if (view !== 'grid') setView('grid');
       else rv.setExpanded(null);
     },
@@ -552,6 +605,8 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
     rejected: () => Boolean(activeCompareFrame && facts.get(activeCompareFrame.id)?.cull),
     picked: () => Boolean(activeCompareFrame?.picked),
     stackAction,
+    toggleSelection: toggleSelectionMode,
+    selectAll: selectEveryFrame,
     undo: () => {
       if (!canAct()) return;
       const id = rv.undo();
@@ -965,6 +1020,9 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
               <span className="reviewed-count" title={t("Bursts where every frame is kept or culled, over the whole album")}>
                 {currentProfile ? t(" · ") : ''}{t('{reviewed} of {total} {bursts}', { reviewed: progress.reviewed.toLocaleString(), total: progress.total.toLocaleString(), bursts: t("bursts reviewed") })}</span>
             )}
+            {picked.size > 0 && (
+              <span className="selection-count" aria-live="polite" title={t('Frames picked for a bulk edit')}>{t(" · ")}{selectionCountLabel(picked.size)}</span>
+            )}
           </span>
         </div>
         <MenuDropdown
@@ -1033,6 +1091,10 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
           <Icon name="x" size={13} />{currentExcluded ? t("Undo reject") : t("Reject")}
         </button>
         <StarControl value={frame ? frameStars(frame) : 0} onChange={(n) => frame && decide({ stars: n }, frame.id)} />
+        <button type="button" className={`ghost small decide-select${picking ? ' on' : ''}`} aria-pressed={picking}
+          title={t('Select several photos for a bulk edit (S)')} onClick={toggleSelectionMode}>
+          <Icon name="check" size={13} />{t('Select')}<kbd>S</kbd>
+        </button>
         <span className="spacer" />
         {onInspector && (
           <button type="button" className="ghost small decide-panel" aria-pressed={inspectorOpen} onClick={onInspector}
@@ -1213,6 +1275,24 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
         </section>
       )}
       {identifyTask && <IdentificationBanner task={identifyTask} settings={albumSettings} title={identifyBannerTitle(policy)} onSkip={onSkipIdentify} />}
+      {picked.size > 0 && (
+        <div className="bulk-bar" role="group" aria-label={t('Bulk edit selected photos')}>
+          <span className="bulk-count" aria-live="polite">{selectionCountLabel(picked.size)}</span>
+          <button type="button" className="bulk-btn keep" title={t('Keep every selected photo')} onClick={() => bulkApply(applyDecision(null, 'keep'))}>
+            <Icon name="check" size={12} />{t('Keep')}</button>
+          <button type="button" className="bulk-btn reject" title={t('Reject every selected photo')} onClick={() => bulkApply(applyDecision(null, 'cull'))}>
+            <Icon name="x" size={12} />{t('Reject')}</button>
+          <button type="button" className="bulk-btn" title={t('Clear stars, keeper and reject on every selected photo')}
+            onClick={() => bulkApply({ ...applyDecision(null, 'clear'), stars: null })}>
+            <Icon name="undo" size={12} />{t('Clear marks')}</button>
+          <span className="bulk-stars" role="group" aria-label={t('Star rating')}>
+            <span className="bulk-label">{t('Stars')}</span>
+            <StarControl value={0} onChange={(n) => bulkApply({ stars: n })} />
+          </span>
+          <span className="spacer" />
+          <button type="button" className="ghost small" onClick={clearPicked}>{t('Clear selection')}</button>
+        </div>
+      )}
       <div className="review-main" aria-busy={rv.loading || undefined}>
         {stacked
           ? <StackGrid stacks={shown} selectedKey={selectedKey} selectedId={selected} expandedKey={expandedKey} keeperIds={keepers} facts={facts} suggestions={suggestions} softBursts={softBursts} flashId={flashId}
@@ -1222,7 +1302,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
               ariaLabel={groupingNow === 'dupes' ? 'Duplicate stacks' : groupingNow === 'vehicles' ? 'Vehicle stacks' : 'Burst stacks'} minW={cell}
               empty={emptyState} />
           : <PhotoGrid frames={frames} facts={facts} ranks={ranks} keepers={keepers} singletons={singletons} suggestions={suggestions} selected={selected} flashId={flashId} onSelect={selectFrame} onOpen={openViewer} onCols={setCols} minW={Math.round(cell * 0.75)}
-              chrome={gridChrome}
+              chrome={gridChrome} checked={picked} onToggle={togglePicked} selecting={picking || picked.size > 0}
               onReject={(id, rejected) => decide({ rejected }, id)} onPick={acceptSuggestion} onDecide={(id, values) => decide(values, id)} empty={emptyState} />}
         {rv.loading && (
           <div className="grid-loading" role="status" aria-live="polite">

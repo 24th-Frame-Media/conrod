@@ -22,6 +22,9 @@ export type Hotkeys = {
   mark: (values: MarkValues) => void;
   /** B / Shift+B while culling: decide the whole stack around the focused frame. */
   stackAction: (mode: 'keep' | 'cull') => void;
+  /** S: enter or leave multi-select; Ctrl+A: select every frame in the current filter. */
+  toggleSelection: () => void;
+  selectAll: () => void;
   /** Ctrl+Z / Ctrl+Shift+Z while culling: undo (redo) the last decision. */
   undo: () => void;
   redo: () => void;
@@ -52,6 +55,7 @@ export function useHotkeys(keys: Hotkeys) {
       if (isEditableTarget(target) || e.altKey) return;
       const h = latest.current;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'i' && !e.shiftKey) { e.preventDefault(); h.openImport(); return; }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a' && h.page === 'Review' && !e.shiftKey && !document.querySelector('dialog[open]')) { e.preventDefault(); h.selectAll(); return; }
       // Undo and redo are the only shortcuts with a modifier.
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         if (h.page !== 'Review') return;
@@ -86,6 +90,7 @@ export function useHotkeys(keys: Hotkeys) {
         else if (k === 'p') h.mark(applyDecision(null, 'keep'));
         else if (k === 'u') h.mark({ ...applyDecision(null, 'clear'), stars: null });
         else if (k === 'b') { e.preventDefault(); h.stackAction(e.shiftKey ? 'cull' : 'keep'); }
+        else if (k === 's') { e.preventDefault(); h.toggleSelection(); }
         else if (k === 'n') h.nextUndecided();
         else if (k === 'enter' && !inChrome) { e.preventDefault(); h.enter(); }
         else if (k === ' ' && !document.querySelector('dialog[open]') && !inChrome) { e.preventDefault(); h.openViewer(); }

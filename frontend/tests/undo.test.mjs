@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { UNDO_LIMIT, atLimit, capture, record, redo, undo } from '../src/lib/undo.mjs';
+import { UNDO_LIMIT, atLimit, capture, record, recordBatch, redo, undo } from '../src/lib/undo.mjs';
 
 test('the inverse only restores the keys the change touched', () => {
   const frame = { id: 7, manual_stars: 3, rejected: 0, picked: 1 };
@@ -27,6 +27,23 @@ test('undo and redo walk the same entries back and forth', () => {
   ({ past, future } = r1);
   assert.equal(future.length, 1);
   assert.equal(redo(past, []), null);
+});
+
+test('a grouped batch is one undo step for every frame in it', () => {
+  const changes = [
+    { id: 3, restore: { rejected: false }, after: { rejected: true } },
+    { id: 4, restore: { rejected: false }, after: { rejected: true } },
+  ];
+  let past = recordBatch([], changes, { group: 'bulk-1' });
+  assert.equal(past.length, 1, 'two frames, one entry');
+  assert.equal(past[0].group, 'bulk-1');
+  assert.equal(past[0].id, 3);
+  let future = [];
+  const step = undo(past, future);
+  assert.equal(step.entry.changes.length, 2, 'one Ctrl+Z reverses the whole batch');
+  ({ past, future } = step);
+  assert.equal(past.length, 0);
+  assert.equal(recordBatch(past, []).length, 0, 'an empty batch records nothing');
 });
 
 test('the history is bounded and keeps the newest', () => {
