@@ -196,7 +196,6 @@
   "{reason} · rating {rating}": "{reason} · note {rating}",
   "{reason}. The rest are ready to review; retry the failed frames from Review.": "{reason}. Le reste est prêt à être vérifié ; réessayez les vues en échec depuis Révision.",
   "{reason}. The rest are ready to review; try the failed photos again from the Library.": "{reason}. Le reste est prêt à être vérifié ; réessayez les photos en échec depuis la Bibliothèque.",
-  "{reviewed} of {total} {bursts}": "{reviewed} sur {total} {bursts}",
   "{role} {n}": "{role} {n}",
   "{role} model": "modèle {role}",
   "{scope} ({count})": "{scope} ({count})",
@@ -531,7 +530,6 @@
   "Burst gap goes from 0.1 to 60 s.": "L'écart de rafale va de 0,1 à 60 s.",
   "Burst stacks": "Piles de rafales",
   "Bursts": "Rafales",
-  "bursts reviewed": "rafales vérifiées",
   "Bursts where every frame is kept or culled, over the whole album": "Rafales où chaque vue est conservée ou rejetée, sur tout l'album",
   "Busy background": "Arrière-plan chargé",
   "Buy credits in the OpenCode Console. Conrod never logs your key.": "Achetez des crédits dans la Console OpenCode. Conrod n'enregistre jamais votre clé.",
@@ -1481,7 +1479,6 @@
   "No scanned frames to look at again": "Aucune vue analysée à réexaminer",
   "no service set up": "aucun service configuré",
   "No settings match “{query}”": "Aucun réglage ne correspond à « {query} »",
-  "No sharp photo of {name} in this frame.": "Aucune photo nette de {name} dans cette vue.",
   "No shoot type yet. The decision model suggests one after the scan": "Pas encore de type de prise de vue. Le modèle de décision en propose un après l'analyse",
   "No shot data in this shoot yet.": "Pas encore de données de prise de vue dans cette prise.",
   "no subject": "aucun sujet",
@@ -2054,8 +2051,6 @@
   "Sharp at": "Net à",
   "Sharp at the {end} end, softer at the other: the subject turning through the pan. A look, not a fault": "Nette au bord {end}, plus douce à l'autre : le sujet tourne pendant le panoramique. Un rendu, pas un défaut",
   "Sharp eye focus": "Mise au point nette sur l'œil",
-  "Sharp photo of {name}, best of its burst.": "Photo nette de {name}, meilleure de sa rafale.",
-  "Sharp photo of {name}.": "Photo nette de {name}.",
   "Sharpness": "Netteté",
   "Shoot": "Prise de vue",
   "Shoot settings": "Réglages de prise de vue",
@@ -2672,5 +2667,9 @@
   "Back to the grid (G)": "Retour à la grille (G)",
   "Continue reading · {stage}": "Continuer la lecture · {stage}",
   "Skipping Spotting moments: no shoot-type suggestion and no burst peaks. Ranking stays as it is, and a mixed album keeps its stored type.": "Repérage des moments ignoré : aucune suggestion de type de séance ni pic de rafale. Le classement reste inchangé et un album mixte garde son type enregistré.",
-  "Two models share your graphics card; Conrod reads one stage at a time.": "Deux modèles partagent votre carte graphique ; Conrod lit une étape à la fois."
+  "Two models share your graphics card; Conrod reads one stage at a time.": "Deux modèles partagent votre carte graphique ; Conrod lit une étape à la fois.",
+  "Sharp photo: {name}.": "Photo nette : {name}.",
+  "Sharp photo: {name}, best of its burst.": "Photo nette : {name}, meilleure de sa rafale.",
+  "No sharp photo in this frame: {name}.": "Aucune photo nette dans cette vue : {name}.",
+  "Bursts reviewed: {reviewed} of {total}": "Rafales examinées : {reviewed} sur {total}"
 }

@@ -182,7 +182,6 @@
   "{reason} · rating {rating}": "{reason} · puan {rating}",
   "{reason}. The rest are ready to review; retry the failed frames from Review.": "{reason}. Geri kalanı incelemeye hazır; başarısız kareleri İnceleme'den yeniden deneyin.",
   "{reason}. The rest are ready to review; try the failed photos again from the Library.": "{reason}. Geri kalanı incelemeye hazır; başarısız fotoğrafları Kitaplık'tan yeniden deneyin.",
-  "{reviewed} of {total} {bursts}": "{total} {bursts} içinden {reviewed}",
   "{role} {n}": "{role} {n}",
   "{role} model": "{role} modeli",
   "{scope} ({count})": "{scope} ({count})",
@@ -506,7 +505,6 @@
   "Burst gap goes from 0.1 to 60 s.": "Seri aralığı 0,1 ile 60 s arasında.",
   "Burst stacks": "Seri yığınları",
   "Bursts": "Seriler",
-  "bursts reviewed": "seri incelendi",
   "Bursts where every frame is kept or culled, over the whole album": "Albüm genelinde her karesi tutulmuş veya elenmiş seriler",
   "Busy background": "Kalabalık arka plan",
   "Buy credits in the OpenCode Console. Conrod never logs your key.": "OpenCode Console'da kredi satın alın. Conrod anahtarınızı asla kaydetmez.",
@@ -1446,7 +1444,6 @@
   "No scanned frames to look at again": "Yeniden incelenecek taranmış kare yok",
   "no service set up": "hizmet kurulu değil",
   "No settings match “{query}”": "“{query}” ile eşleşen ayar yok",
-  "No sharp photo of {name} in this frame.": "Bu karede {name} için net fotoğraf yok.",
   "No shoot type yet. The decision model suggests one after the scan": "Henüz çekim türü yok. Karar modeli taramadan sonra bir tane önerir",
   "No shot data in this shoot yet.": "Bu çekimde henüz çekim verisi yok.",
   "no subject": "özne yok",
@@ -2017,8 +2014,6 @@
   "Sharp at": "Netlik eşiği",
   "Sharp at the {end} end, softer at the other: the subject turning through the pan. A look, not a fault": "{end} uçta net, diğerinde daha yumuşak: özne kaydırma boyunca dönüyor. Bir görünüm, kusur değil",
   "Sharp eye focus": "Gözde net odak",
-  "Sharp photo of {name}, best of its burst.": "{name} için net fotoğraf, serisinin en iyisi.",
-  "Sharp photo of {name}.": "{name} için net fotoğraf.",
   "Sharpness": "Netlik",
   "Shoot": "Çekim",
   "Shoot settings": "Çekim ayarları",
@@ -2633,5 +2628,9 @@
   "Back to the grid (G)": "Izgaraya dön (G)",
   "Continue reading · {stage}": "Okumaya devam et · {stage}",
   "Skipping Spotting moments: no shoot-type suggestion and no burst peaks. Ranking stays as it is, and a mixed album keeps its stored type.": "Anlar yakalanıyor aşamasını atla: çekim türü önerisi ve seri zirvesi yok. Sıralama değişmez, karma albüm kayıtlı türünü korur.",
-  "Two models share your graphics card; Conrod reads one stage at a time.": "İki model ekran kartını paylaşıyor; Conrod aşamaları tek tek okur."
+  "Two models share your graphics card; Conrod reads one stage at a time.": "İki model ekran kartını paylaşıyor; Conrod aşamaları tek tek okur.",
+  "Sharp photo: {name}.": "Net fotoğraf: {name}.",
+  "Sharp photo: {name}, best of its burst.": "Net fotoğraf: {name}, serisinin en iyisi.",
+  "No sharp photo in this frame: {name}.": "Bu karede net fotoğraf yok: {name}.",
+  "Bursts reviewed: {reviewed} of {total}": "İncelenen seriler: {total} içinde {reviewed}"
 }

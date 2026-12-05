@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef } from 'react';
+import { useContext, useEffect, useRef, type CSSProperties } from 'react';
 import { asset } from '../lib/api';
 import { burstHead, burstWindow } from '../lib/filmstrip.mjs';
 import { filename, frameStars } from '../lib/review';
@@ -51,7 +51,8 @@ export function Filmstrip({ stacks, index, selectedId, keeperIds, culled, onSele
         <span>{here ? burstHead({ burst: index + 1, frames: here.frames.length, keepers: here.frames.filter((f) => keeperIds.has(f.id)).length }) : ''}</span>
         {index + 1 < stacks.length && <span className="film-next">{t('Burst {n} ›', { n: (index + 2).toLocaleString() })}</span>}
       </div>
-      <div className="film-scroll" ref={scroller}>
+      <div className="film-scroll" ref={scroller}
+        style={{ '--film-item': `${Math.max(56, Math.round((layout.stripH - 34) * 1.5))}px` } as CSSProperties}>
         {stacks.slice(from, to).map((stack, i) => (
           <div key={stack.key} className={`film-burst${from + i === index ? ' here' : ''}`}>
             {stack.frames.map((f) => {

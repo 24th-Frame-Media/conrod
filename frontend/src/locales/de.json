@@ -182,7 +182,6 @@
   "{reason} · rating {rating}": "{reason} · Bewertung {rating}",
   "{reason}. The rest are ready to review; retry the failed frames from Review.": "{reason}. Der Rest ist bereit zur Durchsicht; versuche die fehlgeschlagenen Frames erneut in der Durchsicht.",
   "{reason}. The rest are ready to review; try the failed photos again from the Library.": "{reason}. Der Rest ist bereit zur Durchsicht; versuche die fehlgeschlagenen Fotos erneut in der Bibliothek.",
-  "{reviewed} of {total} {bursts}": "{reviewed} von {total} {bursts}",
   "{role} {n}": "{role} {n}",
   "{role} model": "{role}-Modell",
   "{scope} ({count})": "{scope} ({count})",
@@ -506,7 +505,6 @@
   "Burst gap goes from 0.1 to 60 s.": "Der Serienabstand reicht von 0,1 bis 60 s.",
   "Burst stacks": "Serienstapel",
   "Bursts": "Serien",
-  "bursts reviewed": "Serien geprüft",
   "Bursts where every frame is kept or culled, over the whole album": "Serien, in denen jeder Frame behalten oder verworfen ist, im ganzen Album",
   "Busy background": "Unruhiger Hintergrund",
   "Buy credits in the OpenCode Console. Conrod never logs your key.": "Kaufe Credits in der OpenCode Console. Conrod protokolliert deinen Schlüssel nie.",
@@ -1446,7 +1444,6 @@
   "No scanned frames to look at again": "Keine gescannten Frames, die erneut angesehen werden können",
   "no service set up": "kein Dienst eingerichtet",
   "No settings match “{query}”": "Keine Einstellungen passen zu „{query}“",
-  "No sharp photo of {name} in this frame.": "Kein scharfes Foto von {name} in diesem Frame.",
   "No shoot type yet. The decision model suggests one after the scan": "Noch keine Aufnahmeart. Das Entscheidungsmodell schlägt nach dem Scan eine vor",
   "No shot data in this shoot yet.": "Noch keine Aufnahmedaten in dieser Aufnahme.",
   "no subject": "kein Motiv",
@@ -2017,8 +2014,6 @@
   "Sharp at": "Scharf bei",
   "Sharp at the {end} end, softer at the other: the subject turning through the pan. A look, not a fault": "Am {end} Ende scharf, am anderen weicher: das Motiv dreht sich durch den Schwenk. Ein Look, kein Fehler",
   "Sharp eye focus": "Scharfer Blickfokus",
-  "Sharp photo of {name}, best of its burst.": "Scharfes Foto von {name}, bestes seiner Serie.",
-  "Sharp photo of {name}.": "Scharfes Foto von {name}.",
   "Sharpness": "Schärfe",
   "Shoot": "Aufnahme",
   "Shoot settings": "Aufnahmeeinstellungen",
@@ -2633,5 +2628,9 @@
   "Back to the grid (G)": "Zurück zum Raster (G)",
   "Continue reading · {stage}": "Weiterlesen · {stage}",
   "Skipping Spotting moments: no shoot-type suggestion and no burst peaks. Ranking stays as it is, and a mixed album keeps its stored type.": "Momente werden übersprungen: kein Vorschlag für den Shoot-Typ und keine Serien-Höhepunkte. Die Rangfolge bleibt, und ein gemischtes Album behält seinen gespeicherten Typ.",
-  "Two models share your graphics card; Conrod reads one stage at a time.": "Zwei Modelle teilen deine Grafikkarte; Conrod liest jeweils eine Stufe."
+  "Two models share your graphics card; Conrod reads one stage at a time.": "Zwei Modelle teilen deine Grafikkarte; Conrod liest jeweils eine Stufe.",
+  "Sharp photo: {name}.": "Scharfes Foto: {name}.",
+  "Sharp photo: {name}, best of its burst.": "Scharfes Foto: {name}, bestes seiner Serie.",
+  "No sharp photo in this frame: {name}.": "Kein scharfes Foto in diesem Frame: {name}.",
+  "Bursts reviewed: {reviewed} of {total}": "Geprüfte Serien: {reviewed} von {total}"
 }

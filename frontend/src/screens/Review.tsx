@@ -1032,7 +1032,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
             )}
             {stacked && workflow !== 'identify' && (
               <span className="reviewed-count" title={t("Bursts where every frame is kept or culled, over the whole album")}>
-                {currentProfile ? t(" · ") : ''}{t('{reviewed} of {total} {bursts}', { reviewed: progress.reviewed.toLocaleString(), total: progress.total.toLocaleString(), bursts: t("bursts reviewed") })}</span>
+                {currentProfile ? t(" · ") : ''}{t('Bursts reviewed: {reviewed} of {total}', { reviewed: progress.reviewed.toLocaleString(), total: progress.total.toLocaleString() })}</span>
             )}
             {picked.size > 0 && (
               <span className="selection-count" aria-live="polite" title={t('Frames picked for a bulk edit')}>{t(" · ")}{selectionCountLabel(picked.size)}</span>

@@ -196,7 +196,6 @@
   "{reason} · rating {rating}": "{reason} · valoración {rating}",
   "{reason}. The rest are ready to review; retry the failed frames from Review.": "{reason}. El resto está listo para revisar; reintenta los fotogramas fallidos desde Revisión.",
   "{reason}. The rest are ready to review; try the failed photos again from the Library.": "{reason}. El resto está listo para revisar; reintenta las fotos fallidas desde la Biblioteca.",
-  "{reviewed} of {total} {bursts}": "{reviewed} de {total} {bursts}",
   "{role} {n}": "{role} {n}",
   "{role} model": "modelo de {role}",
   "{scope} ({count})": "{scope} ({count})",
@@ -531,7 +530,6 @@
   "Burst gap goes from 0.1 to 60 s.": "El intervalo de ráfaga va de 0.1 a 60 s.",
   "Burst stacks": "Pilas de ráfagas",
   "Bursts": "Ráfagas",
-  "bursts reviewed": "ráfagas revisadas",
   "Bursts where every frame is kept or culled, over the whole album": "Ráfagas en las que todos los fotogramas están conservados o descartados, en todo el álbum",
   "Busy background": "Fondo recargado",
   "Buy credits in the OpenCode Console. Conrod never logs your key.": "Compra créditos en la consola de OpenCode. Conrod nunca registra tu clave.",
@@ -1481,7 +1479,6 @@
   "No scanned frames to look at again": "No hay fotogramas escaneados que revisar",
   "no service set up": "ningún servicio configurado",
   "No settings match “{query}”": "Ningún ajuste coincide con “{query}”",
-  "No sharp photo of {name} in this frame.": "No hay ninguna foto nítida de {name} en este fotograma.",
   "No shoot type yet. The decision model suggests one after the scan": "Aún no hay tipo de sesión. El modelo de decisión sugiere uno tras el escaneo",
   "No shot data in this shoot yet.": "Aún no hay datos de disparo en esta sesión.",
   "no subject": "sin sujeto",
@@ -2054,8 +2051,6 @@
   "Sharp at": "Nítido en",
   "Sharp at the {end} end, softer at the other: the subject turning through the pan. A look, not a fault": "Nítido en el extremo {end}, más blando en el otro: el sujeto girando durante el barrido. Un aspecto, no un fallo",
   "Sharp eye focus": "Enfoque nítido en los ojos",
-  "Sharp photo of {name}, best of its burst.": "Foto nítida de {name}, la mejor de su ráfaga.",
-  "Sharp photo of {name}.": "Foto nítida de {name}.",
   "Sharpness": "Nitidez",
   "Shoot": "Sesión",
   "Shoot settings": "Ajustes de sesión",
@@ -2672,5 +2667,9 @@
   "Back to the grid (G)": "Volver a la cuadrícula (G)",
   "Continue reading · {stage}": "Seguir leyendo · {stage}",
   "Skipping Spotting moments: no shoot-type suggestion and no burst peaks. Ranking stays as it is, and a mixed album keeps its stored type.": "Omitir la detección de momentos: sin sugerencia de tipo de sesión ni picos de ráfaga. La clasificación no cambia y un álbum mixto conserva su tipo guardado.",
-  "Two models share your graphics card; Conrod reads one stage at a time.": "Dos modelos comparten tu tarjeta gráfica; Conrod lee una etapa a la vez."
+  "Two models share your graphics card; Conrod reads one stage at a time.": "Dos modelos comparten tu tarjeta gráfica; Conrod lee una etapa a la vez.",
+  "Sharp photo: {name}.": "Foto nítida: {name}.",
+  "Sharp photo: {name}, best of its burst.": "Foto nítida: {name}, la mejor de su ráfaga.",
+  "No sharp photo in this frame: {name}.": "No hay foto nítida en este fotograma: {name}.",
+  "Bursts reviewed: {reviewed} of {total}": "Ráfagas revisadas: {reviewed} de {total}"
 }

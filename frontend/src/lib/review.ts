@@ -111,15 +111,15 @@ function whyNote(frame: Frame, dets: Detection[], burstSize: number): string | n
   if (culled) {
     const det = dets.find((d) => d.cull_reason && !d.bystander) ?? dets.find((d) => d.cull_reason);
     if (det?.cull_reason) return cullWords(det.cull_reason, subjectName(det), det, frame);
-    return main ? t('No sharp photo of {name} in this frame.', { name: subjectName(main) }) : t('Nothing in this frame is sharp enough.');
+    return main ? t('No sharp photo in this frame: {name}.', { name: subjectName(main) }) : t('Nothing in this frame is sharp enough.');
   }
   if (!main) return dets.length ? t('Kept: no subject found, but the focus is sharp.') : null;
   const name = subjectName(main);
   const panned = dets.some((d) => d.panning);
   const verdict = main.rating_verdict ?? '';
   const pick = Boolean(main.burst_pick || frame.burst_pick);
-  if (pick) return burstSize > 1 ? t('Sharp photo of {name}, best of its burst.', { name }) : t('Sharp photo of {name}.', { name });
-  if (verdict === 'good') return t('Sharp photo of {name}.', { name });
+  if (pick) return burstSize > 1 ? t('Sharp photo: {name}, best of its burst.', { name }) : t('Sharp photo: {name}.', { name });
+  if (verdict === 'good') return t('Sharp photo: {name}.', { name });
   if (panned) return t('Kept: {name} is blurred against a panning background.', { name });
   return t('Kept: {name} is sharp enough.', { name });
 }

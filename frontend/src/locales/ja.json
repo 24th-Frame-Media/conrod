@@ -182,7 +182,6 @@
   "{reason} · rating {rating}": "{reason} · 評価 {rating}",
   "{reason}. The rest are ready to review; retry the failed frames from Review.": "{reason}。残りはレビューできます。失敗したコマはレビューから再試行してください。",
   "{reason}. The rest are ready to review; try the failed photos again from the Library.": "{reason}。残りはレビューできます。失敗した写真はライブラリから再試行してください。",
-  "{reviewed} of {total} {bursts}": "{total} {bursts}中 {reviewed} 件をレビュー済み",
   "{role} {n}": "{role} {n}",
   "{role} model": "{role}モデル",
   "{scope} ({count})": "{scope} ({count})",
@@ -506,7 +505,6 @@
   "Burst gap goes from 0.1 to 60 s.": "連写の間隔は 0.1 から 60 s までです。",
   "Burst stacks": "連写スタック",
   "Bursts": "連写",
-  "bursts reviewed": "レビュー済みの連写",
   "Bursts where every frame is kept or culled, over the whole album": "アルバム全体で、すべてのコマがキープまたは除外された連写",
   "Busy background": "騒がしい背景",
   "Buy credits in the OpenCode Console. Conrod never logs your key.": "OpenCode Console でクレジットを購入してください。Conrod はキーを記録しません。",
@@ -1446,7 +1444,6 @@
   "No scanned frames to look at again": "再確認できるスキャン済みのコマはありません",
   "no service set up": "サービス未設定",
   "No settings match “{query}”": "「{query}」に一致する設定はありません",
-  "No sharp photo of {name} in this frame.": "このコマに{name}のシャープな写真はありません。",
   "No shoot type yet. The decision model suggests one after the scan": "撮影タイプはまだありません。スキャン後に判断モデルが提案します",
   "No shot data in this shoot yet.": "この撮影の撮影データはまだありません。",
   "no subject": "被写体なし",
@@ -2017,8 +2014,6 @@
   "Sharp at": "シャープの基準",
   "Sharp at the {end} end, softer at the other: the subject turning through the pan. A look, not a fault": "{end}側はシャープで反対側は甘い：流し撮りの中で被写体が向きを変えています。欠陥ではなく表現です",
   "Sharp eye focus": "目に合ったピント",
-  "Sharp photo of {name}, best of its burst.": "{name} のシャープな写真（連写の最良）。",
-  "Sharp photo of {name}.": "{name} のシャープな写真。",
   "Sharpness": "鮮鋭度",
   "Shoot": "撮影",
   "Shoot settings": "撮影設定",
@@ -2633,5 +2628,9 @@
   "Back to the grid (G)": "グリッドに戻る (G)",
   "Continue reading · {stage}": "読み取りを続ける · {stage}",
   "Skipping Spotting moments: no shoot-type suggestion and no burst peaks. Ranking stays as it is, and a mixed album keeps its stored type.": "瞬間の検出をスキップ: 撮影タイプの提案と連写のピークはありません。順位はそのままで、混在アルバムは保存されたタイプを保ちます。",
-  "Two models share your graphics card; Conrod reads one stage at a time.": "2 つのモデルがグラフィックカードを共有しています。Conrod は 1 ステージずつ読み取ります。"
+  "Two models share your graphics card; Conrod reads one stage at a time.": "2 つのモデルがグラフィックカードを共有しています。Conrod は 1 ステージずつ読み取ります。",
+  "Sharp photo: {name}.": "シャープな写真: {name}。",
+  "Sharp photo: {name}, best of its burst.": "シャープな写真: {name}（連写の最良）。",
+  "No sharp photo in this frame: {name}.": "このコマにシャープな写真はありません: {name}。",
+  "Bursts reviewed: {reviewed} of {total}": "レビュー済みの連写: {total} 中 {reviewed}"
 }

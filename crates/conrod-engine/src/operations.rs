@@ -102,10 +102,14 @@ pub(crate) fn settings(d: &Desktop, job: i64) -> Result<Settings> {
     // album names its own: identify checks every number against it.
     if s.entry_list.trim().is_empty() {
         // The import writes the library's settings; an album keeps its own
-        // copy of `extra`, which may predate the import.
-        let imported = crate::catalog::imported_list(&d.root, &s)
-            .or_else(|| crate::catalog::imported_list(&d.root, &lock(&d.settings)));
-        if let Some(path) = imported {
+        // copy of `extra`, which may predate the import. An empty album value
+        // must not hide the path the photographer set globally.
+        let global = lock(&d.settings);
+        if !global.entry_list.trim().is_empty() {
+            s.entry_list = global.entry_list.clone();
+        } else if let Some(path) = crate::catalog::imported_list(&d.root, &s)
+            .or_else(|| crate::catalog::imported_list(&d.root, &global))
+        {
             s.entry_list = path.to_string_lossy().into_owned();
         }
     }

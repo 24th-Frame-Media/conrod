@@ -300,6 +300,8 @@ export function DetectionsTable({
                 : t('{kind} #{n}', { kind: d.cls, n: idx + 1 }));
 
             const secondaryDetails = [
+              a.team,
+              a.driver,
               a.body_type,
               a.colour,
               a.country,
@@ -359,7 +361,7 @@ export function DetectionsTable({
                     <div className="det-sub">
                       <span className="det-title selectable">{primaryTitle}</span>
                       {secondaryDetails ? (
-                        <span className="det-sub-muted selectable">· {secondaryDetails}</span>
+                        <span className="det-sub-muted selectable" title={secondaryDetails}>· {secondaryDetails}</span>
                       ) : (
                         <span className="det-sub-muted selectable">· {widthPx}×{heightPx}px</span>
                       )}

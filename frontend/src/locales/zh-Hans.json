@@ -182,7 +182,6 @@
   "{reason} · rating {rating}": "{reason} · 评分 {rating}",
   "{reason}. The rest are ready to review; retry the failed frames from Review.": "{reason}。其余照片已可审阅；请在审阅中重试失败的帧。",
   "{reason}. The rest are ready to review; try the failed photos again from the Library.": "{reason}。其余照片已可审阅；请从图库重试失败的照片。",
-  "{reviewed} of {total} {bursts}": "{total} 个{bursts}中已审阅 {reviewed} 个",
   "{role} {n}": "{role} {n}",
   "{role} model": "{role} 模型",
   "{scope} ({count})": "{scope} ({count})",
@@ -506,7 +505,6 @@
   "Burst gap goes from 0.1 to 60 s.": "连拍间隔范围为 0.1 到 60 s。",
   "Burst stacks": "连拍堆栈",
   "Bursts": "连拍",
-  "bursts reviewed": "已审阅的连拍",
   "Bursts where every frame is kept or culled, over the whole album": "整个相册中每一帧都已保留或排除的连拍",
   "Busy background": "背景杂乱",
   "Buy credits in the OpenCode Console. Conrod never logs your key.": "在 OpenCode Console 购买额度。Conrod 从不记录你的密钥。",
@@ -1446,7 +1444,6 @@
   "No scanned frames to look at again": "没有可重新查看的已扫描帧",
   "no service set up": "未设置服务",
   "No settings match “{query}”": "没有匹配“{query}”的设置",
-  "No sharp photo of {name} in this frame.": "此帧中没有{name}的清晰照片。",
   "No shoot type yet. The decision model suggests one after the scan": "尚无拍摄类型。决策模型会在扫描后建议一个",
   "No shot data in this shoot yet.": "此拍摄尚无拍摄数据。",
   "no subject": "无主体",
@@ -2017,8 +2014,6 @@
   "Sharp at": "清晰阈值",
   "Sharp at the {end} end, softer at the other: the subject turning through the pan. A look, not a fault": "{end}端清晰，另一端较软：主体在摇摄中转动。这是一种效果，不是缺陷",
   "Sharp eye focus": "眼部对焦清晰",
-  "Sharp photo of {name}, best of its burst.": "{name} 的清晰照片，其连拍中的最佳。",
-  "Sharp photo of {name}.": "{name} 的清晰照片。",
   "Sharpness": "锐度",
   "Shoot": "拍摄",
   "Shoot settings": "拍摄设置",
@@ -2633,5 +2628,9 @@
   "Back to the grid (G)": "返回网格 (G)",
   "Continue reading · {stage}": "继续读取 · {stage}",
   "Skipping Spotting moments: no shoot-type suggestion and no burst peaks. Ranking stays as it is, and a mixed album keeps its stored type.": "跳过瞬间发现：没有拍摄类型建议，也没有连拍峰值。排序保持不变，混合相册保留已保存的类型。",
-  "Two models share your graphics card; Conrod reads one stage at a time.": "两个模型共用你的显卡；Conrod 一次读取一个阶段。"
+  "Two models share your graphics card; Conrod reads one stage at a time.": "两个模型共用你的显卡；Conrod 一次读取一个阶段。",
+  "Sharp photo: {name}.": "清晰照片：{name}。",
+  "Sharp photo: {name}, best of its burst.": "清晰照片：{name}，其连拍中的最佳。",
+  "No sharp photo in this frame: {name}.": "此帧中没有清晰照片：{name}。",
+  "Bursts reviewed: {reviewed} of {total}": "已审阅的连拍：{total} 中 {reviewed}"
 }
