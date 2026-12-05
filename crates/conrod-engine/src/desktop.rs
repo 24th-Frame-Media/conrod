@@ -35,6 +35,23 @@ fn burst_gap(setting: f64) -> f64 {
     conrod_core::settings::burst_gap_or_default(setting)
 }
 
+/// How this copy of Conrod was installed. A Flatpak updates through its own
+/// software center, never Tauri's updater, so About must say so.
+fn install_kind_with(flatpak_id: Option<&str>, flatpak_info: bool) -> &'static str {
+    if flatpak_info || flatpak_id.is_some() {
+        "flatpak"
+    } else {
+        "standard"
+    }
+}
+
+fn install_kind() -> &'static str {
+    install_kind_with(
+        std::env::var("FLATPAK_ID").ok().as_deref(),
+        Path::new("/.flatpak-info").exists(),
+    )
+}
+
 /// Whether a one-shot scan should run the identification lane at its end:
 /// every workflow but "cull", and only when the shoot's preset identifies
 /// subjects and reads numbers or plates. "cull" is today's scan without it.
@@ -947,6 +964,7 @@ impl Desktop {
                 Ok(
                     json!({"settings": settings, "jobs": self.jobs()?, "models": self.models(), "status": self.status(),
                     "identifyVram": identify_vram, "modelUpdates": model_updates,
+                    "install_kind": install_kind(),
                     "dev": dev, "devUrl": dev_url, "devServer": dev_server, "devHome": dev_home}),
                 )
             }
@@ -3598,6 +3616,14 @@ pub fn save_jpeg(rgb: &Rgb, path: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_flatpak_is_recognised_by_its_marker_or_its_id() {
+        assert_eq!(install_kind_with(None, false), "standard");
+        assert_eq!(install_kind_with(Some("app.conrod.Conrod"), false), "flatpak");
+        assert_eq!(install_kind_with(None, true), "flatpak");
+        assert_eq!(install_kind_with(Some("app.conrod.Conrod"), true), "flatpak");
+    }
 
     #[test]
     fn the_gap_setting_honours_an_album_value_and_falls_back_to_the_one_default() {

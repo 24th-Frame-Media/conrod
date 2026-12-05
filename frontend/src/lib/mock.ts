@@ -837,6 +837,7 @@ export async function mockCall<T>(action: string, args: unknown): Promise<T> {
       return out({
         jobs: db.jobs, settings: db.settings, status: { ...status(db), modelUpdates: mockUpdatesSnapshot().waiting }, models: localRows(),
         identifyVram: db.identifyVram, modelUpdates: mockUpdatesSnapshot(),
+        install_kind: params().get('install') === 'flatpak' ? 'flatpak' : 'standard',
         dev: params().has('dev'), devUrl: 'http://localhost:1420', devServer: params().has('dev') && params().get('devserver') !== 'down',
         devHome: '~/.conrod-dev',
       } satisfies Bootstrap);

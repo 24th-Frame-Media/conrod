@@ -372,12 +372,15 @@ export type DeciderStatus = {
   needs: number;
   install: { done: number; total: number } | null;
 };
+export type InstallKind = 'flatpak' | 'standard';
 export type Bootstrap = {
   jobs: Job[]; settings: Settings; models: ModelInfo[]; status: Status;
   /** GPU VRAM fit metadata emitted at top level by the engine. */
   identifyVram?: IdentifyVram | null;
   /** The last model update check, so the first paint needs no extra call. */
   modelUpdates?: ModelUpdates;
+  /** How this copy was installed: Flatpak has its own update path. */
+  install_kind?: InstallKind;
   /** `--dev` / `CONROD_DEV=1`: the isolated dev instance. */
   dev?: boolean;
   /** The Vite dev server's address (only meaningful when `dev`). */

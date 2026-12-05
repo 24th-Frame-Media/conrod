@@ -5,7 +5,7 @@ import { call, engine, inTauri } from '../lib/api';
 import { clock, applySnapshot } from '../lib/snapshotOrder.mjs';
 import { classifyScanError } from '../lib/scanError.mjs';
 import { engineText } from '../lib/engineText.mjs';
-import type { IdentifyVram, Job, ModelInfo, Settings, Status } from '../lib/types';
+import type { IdentifyVram, InstallKind, Job, ModelInfo, Settings, Status } from '../lib/types';
 import type { Runner } from './hooks';
 import { useToast } from './toast';
 
@@ -35,6 +35,7 @@ export function useEngine(jobId: number | null, refreshReview: () => Promise<voi
   const [devUrl, setDevUrl] = useState('');
   const [devServer, setDevServer] = useState(false);
   const [devHome, setDevHome] = useState('');
+  const [installKind, setInstallKind] = useState<InstallKind>('standard');
   // Last applied status/jobs stamps, shared by bootstrap, the poll, pushes and command follow-ups.
   const appliedRef = useRef<Stamp | null>(null);
   const jobsAppliedRef = useRef<Stamp | null>(null);
@@ -78,6 +79,7 @@ export function useEngine(jobId: number | null, refreshReview: () => Promise<voi
       setJobs(b.jobs); setSettings(b.settings); setModels(b.models); commit(b.status, stamp);
       setIdentifyVram(b.identifyVram ?? (b.settings as unknown as { identifyVram?: IdentifyVram | null })?.identifyVram ?? null);
       setDev(Boolean(b.dev)); setDevUrl(b.devUrl ?? ''); setDevServer(Boolean(b.devServer)); setDevHome(b.devHome ?? '');
+      setInstallKind(b.install_kind === 'flatpak' ? 'flatpak' : 'standard');
       void refreshModels().catch(() => undefined);
     }).finally(() => { if (live) setReady(true); });
     return () => { live = false; };
@@ -157,6 +159,6 @@ export function useEngine(jobId: number | null, refreshReview: () => Promise<voi
     if (inTauri) void getCurrentWindow().requestUserAttention(endedJob?.status === 'error' || last?.state === 'failed' ? UserAttentionType.Critical : UserAttentionType.Informational);
   }, [status, toast]);
 
-  return { ready, jobs, setJobs, settings, setSettings, models, identifyVram, refreshIdentifyVram, status, setStatus, refreshJobs, refreshModels, dev, devUrl, devServer, devHome };
+  return { ready, jobs, setJobs, settings, setSettings, models, identifyVram, refreshIdentifyVram, status, setStatus, refreshJobs, refreshModels, dev, devUrl, devServer, devHome, installKind };
 }
 export type EngineModel = ReturnType<typeof useEngine>;

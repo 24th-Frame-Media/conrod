@@ -6,6 +6,7 @@ import { check } from '@tauri-apps/plugin-updater';
 import { relaunch } from '@tauri-apps/plugin-process';
 import { engine, inTauri } from '../lib/api';
 import { plural } from '../lib/format';
+import { updatesView } from '../lib/updates.mjs';
 
 import {
   FIELDS, NAV, SECTIONS, albumOverrideCounts, dirtyKeys, dirtyNav, navOfSection, resolveNav, searchFields,
@@ -23,6 +24,7 @@ import { Icon } from '../components/basics';
 import type {
   DevInfo,
   IdentifyVram,
+  InstallKind,
   Job,
   ModelInfo,
   SettingValue,
@@ -43,12 +45,14 @@ type UpdateCardProps = {
   installing: boolean;
   progress: { done: number; total: number } | null;
   version: string | null;
+  installKind: InstallKind;
   onCheck: () => void;
   onInstall: () => void;
   onOpenWhatsNew?: () => void;
 };
 
-function UpdateSection({ info, upToDate, error, checking, installing, progress, version, onCheck, onInstall, onOpenWhatsNew }: UpdateCardProps) {
+function UpdateSection({ info, upToDate, error, checking, installing, progress, version, installKind, onCheck, onInstall, onOpenWhatsNew }: UpdateCardProps) {
+  const flatpak = updatesView(installKind) === 'flatpak';
   const badge = checking
     ? <span className="pill-badge checking">{t("Checking…")}</span>
     : info
@@ -63,12 +67,18 @@ function UpdateSection({ info, upToDate, error, checking, installing, progress, 
     <section className="settings-section" aria-labelledby="settings-updates">
       <header className="settings-section-head">
         <h3 id="settings-updates">{t("App updates")}</h3>
-        <p className="section-hint selectable">{t("Signed updates install in place. Your library is untouched.")}</p>
+        <p className="section-hint selectable">
+          {flatpak
+            ? t('Conrod is updated by Flatpak. Open your software center, or run flatpak update in a terminal.')
+            : t("Signed updates install in place. Your library is untouched.")}
+        </p>
       </header>
       <SettingsRow
         label={version ? t('Conrod v{version}', { version }) : 'Conrod'}
-        hint={t("Checks the GitHub release for a signed update and installs it for you.")}
-        control={(
+        hint={flatpak ? undefined : t("Checks the GitHub release for a signed update and installs it for you.")}
+        control={flatpak ? (
+          <code className="mono selectable">{t('flatpak update')}</code>
+        ) : (
           <div className="settings-control-group">
             {badge}
             <button type="button" className="ghost small" disabled={checking || installing} onClick={onCheck}>
@@ -77,7 +87,7 @@ function UpdateSection({ info, upToDate, error, checking, installing, progress, 
           </div>
         )}
       />
-      {info && (
+      {!flatpak && info && (
         <SettingsRow
           label={t('Version {version} is ready', { version: info.version })}
           hint={(
@@ -102,7 +112,7 @@ function UpdateSection({ info, upToDate, error, checking, installing, progress, 
           )}
         />
       )}
-      {error && (
+      {!flatpak && error && (
         <SettingsRow label={t('Update check')} hint={t('Could not check for updates: {error}', { error })} control={null} />
       )}
       <SettingsRow
@@ -226,10 +236,12 @@ type Props = {
   openTab?: { id: string; nonce: number };
   /** Dev instance info; the amber data-home banner only renders when present. */
   dev?: DevInfo | null;
+  /** How this copy was installed; a Flatpak updates through Flatpak itself. */
+  installKind?: InstallKind;
 };
 
 /** Settings shared with the Python library; Save writes the whole block back. */
-export function Settings({ settings, identifyVram = null, onSaved, run, toast, jobs = [], models = [], onModelsChanged, status, onOpenWhatsNew, onOpenWizard, openTab, dev }: Props) {
+export function Settings({ settings, identifyVram = null, onSaved, run, toast, jobs = [], models = [], onModelsChanged, status, onOpenWhatsNew, onOpenWizard, openTab, dev, installKind = 'standard' }: Props) {
   const [draft, setDraft] = useState<SettingsMap>(settings);
   useEffect(() => setDraft(settings), [settings]);
 
@@ -248,6 +260,7 @@ export function Settings({ settings, identifyVram = null, onSaved, run, toast, j
   const [installingUpdate, setInstallingUpdate] = useState(false);
   const [updateProgress, setUpdateProgress] = useState<{ done: number; total: number } | null>(null);
   const [appVersion, setAppVersion] = useState<string | null>(null);
+  const flatpak = updatesView(installKind) === 'flatpak';
 
   useEffect(() => {
     if (inTauri) void getVersion().then(setAppVersion);
@@ -260,7 +273,7 @@ export function Settings({ settings, identifyVram = null, onSaved, run, toast, j
   useEffect(() => { refreshKnown(); }, [catalogOpen, refreshKnown]);
 
   const checkForUpdates = useCallback(async (force = false) => {
-    if (!inTauri) return;
+    if (!inTauri || flatpak) return;
     setCheckingUpdate(true);
     setUpdateError(null);
     try {
@@ -282,9 +295,9 @@ export function Settings({ settings, identifyVram = null, onSaved, run, toast, j
     } finally {
       setCheckingUpdate(false);
     }
-  }, [toast, appVersion]);
+  }, [toast, appVersion, flatpak]);
 
-  useEffect(() => { void checkForUpdates(false); }, [checkForUpdates]);
+  useEffect(() => { if (!flatpak) void checkForUpdates(false); }, [checkForUpdates, flatpak]);
 
   /** Download the signed bundle, let Tauri install it in place, then restart. */
   const handleInstallUpdate = () => void run(async () => {
@@ -549,6 +562,7 @@ export function Settings({ settings, identifyVram = null, onSaved, run, toast, j
                       installing={installingUpdate}
                       progress={updateProgress}
                       version={appVersion}
+                      installKind={installKind}
                       onCheck={() => void checkForUpdates(true)}
                       onInstall={handleInstallUpdate}
                       onOpenWhatsNew={onOpenWhatsNew}
