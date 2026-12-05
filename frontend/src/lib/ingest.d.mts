@@ -58,7 +58,11 @@ export function comparingBursts(identify: IdentifyLive | null | undefined): bool
 export function phaseWord(phase: IngestPhase, paused?: boolean): string;
 export function phaseTone(phase: IngestPhase, paused?: boolean): 'running' | 'done' | 'stopped' | 'error';
 export function ingestFraction(input?: { scanFraction?: number; identify?: IdentifyLive | null; vision?: boolean }): number;
-export function identifyEta(identify: IdentifyLive | null | undefined): number | null;
+export function identifyEta(identify: IdentifyLive | null | undefined, now?: number): number | null;
+/** The stage that is counting (moments/peaks when a phase runs, else naming). */
+export function identifyMeasure(identify: IdentifyLive | null | undefined): { stage: string; done: number; total: number };
+/** Add one per-stage progress sample before the snapshot is cached. */
+export function withEtaSample(previous: IdentifyLive | null | undefined, identify: IdentifyLive, now?: number): IdentifyLive;
 export function leftLabel(label: string): string;
 export function frameRate(text: string): string;
 export function laneKey(worker: PipelineWorker): string;

@@ -503,6 +503,89 @@ pub fn review_payload(db: &Connection, job: i64) -> Result<Value> {
     Ok(json!({"frames":frames,"detections":detections,"tasteHead":crate::taste::available()}))
 }
 
+/// The first identify sub-stage a Continue would do real work in, from counts
+/// only. OCR that a previous run stored is already done per subject, so a
+/// resume at naming does not read them again.
+pub(crate) fn resume_stage_for(
+    unread: i64,
+    ocr_pending: i64,
+    moments_pending: i64,
+    decision_on: bool,
+) -> Option<&'static str> {
+    if unread == 0 {
+        return None;
+    }
+    if ocr_pending > 0 {
+        return Some(conrod_core::progress::IDENTIFY_OCR);
+    }
+    if decision_on && moments_pending > 0 {
+        return Some(conrod_core::progress::IDENTIFY_DECISION);
+    }
+    Some(conrod_core::progress::IDENTIFY_VISION)
+}
+
+/// The first identify sub-stage a Continue would do real work in, from the
+/// subjects still unread. OCR that a previous run stored in `attributes` is
+/// already done per subject, so a resume at naming does not read them again.
+pub(crate) fn identify_resume_stage(
+    reader: &rusqlite::Connection,
+    job: i64,
+) -> Option<&'static str> {
+    let unread: i64 = reader
+        .query_row(
+            "SELECT count(*) FROM detections d JOIN images i ON i.id=d.image_id
+             WHERE i.job_id=? AND COALESCE(i.copy_of,0)=0 AND COALESCE(d.reviewed,0)=0
+               AND COALESCE(d.bystander,0)=0 AND d.read_at IS NULL",
+            [job],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+    if unread == 0 {
+        return None;
+    }
+    let ocr_pending: i64 = reader
+        .query_row(
+            "SELECT count(*) FROM detections d JOIN images i ON i.id=d.image_id
+             WHERE i.job_id=? AND COALESCE(i.copy_of,0)=0 AND COALESCE(d.reviewed,0)=0
+               AND COALESCE(d.bystander,0)=0 AND d.read_at IS NULL
+               AND INSTR(COALESCE(d.attributes,''), '\"ocr_read\":true') = 0",
+            [job],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+    // The moments stage is album-wide, not per subject: when frames are still
+    // unjudged and the album has not skipped it, it comes before naming.
+    let stored: Option<String> = reader
+        .query_row("SELECT settings_json FROM jobs WHERE id=?", [job], |r| {
+            r.get(0)
+        })
+        .ok();
+    let settings: serde_json::Map<String, Value> = stored
+        .as_deref()
+        .and_then(|text| serde_json::from_str(text).ok())
+        .unwrap_or_default();
+    let skipped: Vec<&str> = settings
+        .get(crate::stage_control::STAGE_SKIP)
+        .and_then(Value::as_array)
+        .map(|ids| ids.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let decision_on = settings
+        .get("identify_decision")
+        .and_then(Value::as_bool)
+        .unwrap_or(true)
+        && !skipped.contains(&conrod_core::progress::IDENTIFY_DECISION);
+    let moments_pending: i64 = reader
+        .query_row(
+            "SELECT count(*) FROM images i
+             WHERE i.job_id=? AND i.status='done' AND COALESCE(i.copy_of,0)=0
+               AND COALESCE(i.rejected,0)=0 AND i.moments IS NULL",
+            [job],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+    resume_stage_for(unread, ocr_pending, moments_pending, decision_on)
+}
+
 impl Desktop {
     pub fn open(root: PathBuf) -> Result<Arc<Self>> {
         let hub = TaskHub::new();
@@ -685,6 +768,17 @@ impl Desktop {
     /// One album's pause/skip stage controls. Created from the album's stored
     /// `settings_json` the first time it is asked for, then shared: the run and
     /// every control command act on the same object.
+    /// Stop waiting on every provider request already in flight and unload the
+    /// local vision/decision helpers now. A Stop then lands at the next frame
+    /// boundary instead of after a model's current answer.
+    fn stop_models(&self) {
+        conrod_io::vlm::cancel_in_flight();
+        crate::decider::service().unload();
+        let settings = lock(&self.settings).clone();
+        conrod_io::vlm::release_local_models(&conrod_io::settings::Settings::from_core(&settings));
+        crate::builtin_vlm::service().unload();
+    }
+
     pub fn stage_control(&self, job: i64) -> Arc<crate::stage_control::StageControl> {
         if let Some(control) = lock(&self.stage_controls).get(&job) {
             return control.clone();
@@ -996,6 +1090,10 @@ impl Desktop {
             Command::ResumeScan {} => self.control(|scan| scan.pause(false)),
             Command::Stop {} => {
                 self.hub.note("Stopping scan...");
+                // Stop now, not when a busy model finishes: stop waiting on any
+                // provider request and unload the local helper so its connection
+                // ends. The run then ends at its next frame boundary.
+                self.stop_models();
                 let active_job = {
                     let active = lock(&self.active);
                     if let Some((j, scan)) = active.as_ref() {
@@ -1063,6 +1161,10 @@ impl Desktop {
                 if let Some(flag) = lock(&self.operations).get(&k.key) {
                     flag.store(true, Ordering::Relaxed);
                 }
+                // The flag is read between frames; a model already answering is
+                // what makes Stop feel late. Stop waiting on it and unload the
+                // local helper now.
+                self.stop_models();
                 Ok(Value::Null)
             }
             Command::InstallModels(a) => {
@@ -1579,6 +1681,11 @@ impl Desktop {
             }
             // The album's own burst gap, or the global default when it has none.
             job["burst_gap"] = json!(conrod_core::settings::burst_gap_or_default(fallback_gap));
+            // What a Continue would do first, so its button can name the stage.
+            job["identify_resume_stage"] = job["id"]
+                .as_i64()
+                .and_then(|id| identify_resume_stage(&reader, id))
+                .map_or(Value::Null, |stage| json!(stage));
             if let Some(sj) = job.get("settings_json").and_then(|v| v.as_str()) {
                 if let Ok(mut val) = serde_json::from_str::<Map<String, Value>>(sj) {
                     // An album stored before per-album gaps means the old
@@ -5871,5 +5978,21 @@ mod tests {
                 "timed_albums": 0
             })
         );
+    }
+
+    #[test]
+    fn a_resume_starts_at_the_first_stage_with_unfinished_work() {
+        use conrod_core::progress::{IDENTIFY_DECISION, IDENTIFY_OCR, IDENTIFY_VISION};
+        // Nothing unread: no Continue work.
+        assert_eq!(resume_stage_for(0, 0, 0, true), None);
+        // Any subject without an OCR pass: reading numbers comes first.
+        assert_eq!(resume_stage_for(10, 3, 4, true), Some(IDENTIFY_OCR));
+        // Every unread subject has its OCR pass (the report's stop at naming),
+        // so naming is the first real work: no duplicate OCR.
+        assert_eq!(resume_stage_for(161, 0, 0, true), Some(IDENTIFY_VISION));
+        // Unjudged frames come before naming when moments is on...
+        assert_eq!(resume_stage_for(10, 0, 6, true), Some(IDENTIFY_DECISION));
+        // ...but a skipped moments stage never claims first place.
+        assert_eq!(resume_stage_for(10, 0, 6, false), Some(IDENTIFY_VISION));
     }
 }

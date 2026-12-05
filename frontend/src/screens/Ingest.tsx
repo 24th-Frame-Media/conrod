@@ -6,7 +6,7 @@ import { WorkerPanel } from '../components/WorkerPanel';
 import { DeciderLane } from '../components/DeciderLane';
 import { SkipStageButton, StageHolds } from '../components/StageHolds';
 import { deciderActive, deciderForJob } from '../lib/decider.mjs';
-import { parkedStageIds, skippedStageIds } from '../lib/stageState.mjs';
+import { parkedStageIds, skippedStageIds, continueReadingLabel } from '../lib/stageState.mjs';
 import { useDeciderProgress } from '../state/useDeciderProgress';
 import { Empty, Icon } from '../components/basics';
 import { asset } from '../lib/api';
@@ -166,6 +166,7 @@ export function IngestScreen({
   const [showAll, setShowAll] = useState(false);
   const [density, setDensity] = useState<WorkerDensity>('auto');
   const [overflow, setOverflow] = useState({ hasMore: false, hiddenBelow: 0 });
+  const [stopping, setStopping] = useState(false);
   const workersRef = useRef<HTMLElement | null>(null);
   const detailsRef = useRef<HTMLDetailsElement | null>(null);
   const decider = useDeciderProgress();
@@ -183,6 +184,11 @@ export function IngestScreen({
   // The decision model's feed FOR THIS ALBUM. The global event has no job id, so it only counts while
   // this album is the one running; this album's own identify snapshot copy wins; a finished run is settled.
   const runEnded = Boolean(idLive && idLive.state !== 'running' && !operation);
+  // Stop is acknowledged at once in the button, and goes back to Stop only when
+  // the run has actually ended.
+  useEffect(() => {
+    if (!idLive || idLive.state !== 'running') setStopping(false);
+  }, [idLive?.job_id, idLive?.state]);
   const deciderLive = deciderForJob({
     perJob: idLive?.decider ?? null, global: decider, jobId: job?.id ?? null, activeJob: status.activeJob,
     identifying: Boolean(operation), ended: runEnded,
@@ -352,6 +358,10 @@ export function IngestScreen({
     : heroSentence({ step: stepName(heroStep, mode), done: heroDone, total: heroTotal, left: phase === 'stopped' ? '' : leftWords(etaLabel(heroEta, heroStable)) });
   // The sentence's muted footnote: only a reason the steps cannot run.
   const heroNote = visionOff && (phase === 'vision' || phase === 'peaks' || mode === 'identify') ? visionHeader(visionOff) : '';
+  // Two models on one card take turns: say why the run is slower, not just a long ETA.
+  const sharedNote = idLive?.note === 'shared_card' && (identifying || mode === 'identify')
+    ? t('Two models share your graphics card; Conrod reads one stage at a time.')
+    : '';
   // Photos on a hard drive or another computer are read one at a time; say so once, calmly, while they are read.
   const slowNote = mode === 'ingest' && (phase === 'starting' || phase === 'scan') ? driveNote(p?.drive) : '';
   // "Found so far" shows the counts this run already has, never a made-up one.
@@ -387,6 +397,7 @@ export function IngestScreen({
               <h2>{job.label}</h2>
               <p className="ing-hero-sentence">{sentence}</p>
               {heroNote && <p className="ing-hero-note">{t(heroNote)}</p>}
+              {sharedNote && <p className="ing-hero-note" role="note"><Icon name="eye" size={13} /> {sharedNote}</p>}
               {slowNote && <p className="ing-hero-note ing-drive-note" role="note">{t(slowNote)}</p>}
               {mode === 'ingest' && (phase === 'starting' || phase === 'scan' || phase === 'group' || phase === 'pick') && (
                 <p className="ing-hero-note"><Icon name="eye" size={13} /> {t('Review opens when the scan finishes. Your other albums are in the Library.')}</p>
@@ -410,14 +421,14 @@ export function IngestScreen({
                       remaining={Math.max(0, shownTotal - shownDone)}
                       onSkip={() => onStageControl('stage_skip', activeIdentifyStage.id, { skip: true })} />
                   )}
-                  <button className="ghost danger" onClick={() => onCancelOperation(operation ?? `Identifying:${job.id}`)}>{t("Stop reading")}</button>
+                  <button className="ghost danger" disabled={stopping} onClick={() => { setStopping(true); onCancelOperation(operation ?? `Identifying:${job.id}`); }}>{stopping ? t("Stopping…") : t("Stop reading")}</button>
                 </div>
               )}
               {live && mode === 'ingest' && !identifying && (
                 <div className="ing-hero-actions">
                   <button className="ghost" onClick={paused ? onResume : onPause}>{paused ? t("Resume") : t("Pause")}</button>
                   {/* Run-level Stop: stops the run while preserving completed work for resume. */}
-                  <button className="ghost danger" onClick={onCancel} title={t("Stop this run. Anything already read is kept and can be resumed.")}>{t("Stop")}</button>
+                  <button className="ghost danger" disabled={stopping} onClick={() => { setStopping(true); onCancel?.(); }} title={t("Stop this run. Anything already read is kept and can be resumed.")}>{stopping ? t("Stopping…") : t("Stop")}</button>
                 </div>
               )}
             </div>
@@ -506,7 +517,7 @@ export function IngestScreen({
             </div>
             <div className="ss-actions">
               {(phase === 'stopped' || phase === 'error') && onContinueIdentify
-                && <button className="primary" onClick={onContinueIdentify}>{t("Continue reading")}</button>}
+                && <button className="primary" onClick={onContinueIdentify}>{continueReadingLabel(idLive?.resume_stage ?? job?.identify_resume_stage ?? null)}</button>}
               <button className="ghost" onClick={onReview}>{t("Back to review")}</button>
             </div>
           </section>

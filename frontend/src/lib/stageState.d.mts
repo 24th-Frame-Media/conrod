@@ -7,3 +7,7 @@ export function parkedSentence(parked: readonly string[] | null | undefined): st
 export function skippedStageIds(input?: { album?: { settings_json?: string | null } | null }): string[];
 export function skippedChip(id: string): { id: string; name: string; label: string; note: string; undo: string };
 export function skipHeaderNote(id: string, consequence?: string): string;
+/** The Skip button's text: "{action} {stage}" with a space. */
+export function skipButtonLabel(label: string): string;
+/** Continue's button names the stage it will do first. */
+export function continueReadingLabel(stage?: string | null): string;

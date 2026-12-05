@@ -259,6 +259,62 @@ pub fn snapshot(settings: &Settings) -> Value {
     plan(settings).json()
 }
 
+/// Whether the moments stage may fall back to the same local vision service the
+/// naming stage uses. A cloud judge, an in-process decision model, or moments
+/// turned off never competes with naming for the card.
+pub fn moments_uses_local_vision(settings: &Settings) -> bool {
+    settings.use_vlm
+        && settings.identify_decision
+        && settings.moments_vlm_fallback
+        && settings.lanes().moments_detect
+        && local_vision(settings).is_some()
+}
+
+/// Whether the moments VLM and the naming VLM share one graphics card. When they
+/// do, the stages run one after the other even if the decider and naming models
+/// would fit together: the moments model is an additional resident the fit check
+/// does not count.
+pub fn moments_share_card(settings: &Settings) -> bool {
+    moments_uses_local_vision(settings)
+}
+
+/// The mode the GPU stages actually use. A shared moments/naming card is always
+/// serial, the same rule [`Mode::Serial`] applies between the decider and naming.
+pub fn effective_gpu_mode(mode: Mode, moments_share_card: bool) -> Mode {
+    if moments_share_card {
+        Mode::Serial
+    } else {
+        mode
+    }
+}
+
+/// Whether `needed` bytes fit in the card's current free space. Pure: the caller
+/// reads the card.
+pub fn has_room(free_bytes: u64, needed_bytes: u64) -> bool {
+    free_bytes >= needed_bytes
+}
+
+/// Wait, bounded, for the card to free room for the next model. An unload is a
+/// hint to Ollama and the built-in server; this never waits forever and never
+/// fails a run when the card stays busy: the stages simply take turns.
+pub fn wait_for_card_room(needed_bytes: u64, timeout: std::time::Duration) -> bool {
+    if needed_bytes == 0 {
+        return true;
+    }
+    let start = std::time::Instant::now();
+    loop {
+        if let Some(gpu) = vram::query() {
+            if has_room(gpu.free, needed_bytes) {
+                return true;
+            }
+        }
+        if start.elapsed() >= timeout {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
 /// Workers inside each identify model stage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Seats {
@@ -814,5 +870,84 @@ mod tests {
         );
         let serial = fit(8 * GIB, BIG_DECIDER_BYTES, VISION_BYTES);
         assert_eq!(serial.mode, Mode::Serial);
+    }
+
+    #[test]
+    fn a_local_moments_vlm_and_naming_model_always_take_turns() {
+        let local = Settings {
+            use_vlm: true,
+            identify_decision: true,
+            moments_vlm_fallback: true,
+            vlm_services: vec![VlmService {
+                id: "local".into(),
+                provider: "ollama".into(),
+                model: "qwen3-vl:8b".into(),
+                host: "http://127.0.0.1:11434".into(),
+                enabled: true,
+                ..VlmService::default()
+            }],
+            ..Settings::default()
+        };
+        assert!(moments_uses_local_vision(&local));
+        assert!(moments_share_card(&local));
+        assert_eq!(
+            effective_gpu_mode(Mode::Concurrent, moments_share_card(&local)),
+            Mode::Serial,
+            "the two local vision models never load beside each other"
+        );
+        // Nothing shared: leave the decider/naming fit alone.
+        assert_eq!(
+            effective_gpu_mode(Mode::Concurrent, false),
+            Mode::Concurrent
+        );
+        assert_eq!(effective_gpu_mode(Mode::Serial, false), Mode::Serial);
+
+        // Moments off, or the VLM fallback off, or naming cloud/off: no second
+        // resident on this card.
+        let no_moments = Settings {
+            identify_decision: false,
+            ..local.clone()
+        };
+        assert!(!moments_share_card(&no_moments));
+        let no_fallback = Settings {
+            moments_vlm_fallback: false,
+            ..local.clone()
+        };
+        assert!(!moments_share_card(&no_fallback));
+        let cloud = Settings {
+            vlm_services: vec![VlmService {
+                id: "cloud".into(),
+                provider: "openrouter".into(),
+                model: "qwen/qwen3-vl".into(),
+                enabled: true,
+                ..VlmService::default()
+            }],
+            ..local.clone()
+        };
+        assert!(!moments_share_card(&cloud));
+        let lan = Settings {
+            vlm_services: vec![VlmService {
+                id: "lan".into(),
+                provider: "ollama".into(),
+                model: "qwen3-vl:8b".into(),
+                host: "http://192.168.1.50:11434".into(),
+                enabled: true,
+                ..VlmService::default()
+            }],
+            ..local.clone()
+        };
+        assert!(!moments_share_card(&lan));
+        let off = Settings {
+            use_vlm: false,
+            ..local
+        };
+        assert!(!moments_share_card(&off));
+    }
+
+    #[test]
+    fn the_card_room_wait_reads_free_bytes_not_a_lifetime_average() {
+        assert!(has_room(4 * GIB, SPOTTER_BYTES));
+        assert!(!has_room(1 * GIB, SPOTTER_BYTES));
+        assert!(has_room(0, 0), "nothing wanted needs no room");
     }
 }

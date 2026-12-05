@@ -8,11 +8,12 @@
 // can. Pure, so node --test can pin it.
 import { albumSetting } from './album.mjs';
 import { t, tn, tx } from './i18n.mjs';
+import { stepName } from './progressWords.mjs';
 
 /** Plain names for the wire stage ids, for chips and buttons. */
 export const STAGE_NAMES = Object.freeze({
   read: tx('Read'), detect: tx('Detect'), sharpness: tx('Sharpness'), faces: tx('Faces'), group: tx('Group'), pick: tx('Pick'),
-  'identify:ocr': tx('OCR'), 'identify:decision': tx('Decision'), 'identify:vision': tx('Vision'),
+  'identify:ocr': tx('OCR'), 'identify:decision': tx('Spotting moments'), 'identify:vision': tx('Vision'),
 });
 
 /** The three identify sub-stages. */
@@ -99,4 +100,16 @@ export function skipHeaderNote(id, consequence = '') {
   const name = stageName(id);
   const tail = t('It stays skipped on later runs of this album until you undo it.');
   return [consequence, t('{stage} will be skipped. {tail}', { stage: name, tail })].filter(Boolean).join(' ');
+}
+
+/** The Skip button's own text: "{action} {stage}", never glued together. */
+export function skipButtonLabel(label) {
+  return `${t('Skip')} ${label}`;
+}
+
+/** Continue's button names the stage it will actually do first. */
+export function continueReadingLabel(stage = null) {
+  return stage
+    ? t('Continue reading · {stage}', { stage: stepName(stage) })
+    : t('Continue reading');
 }

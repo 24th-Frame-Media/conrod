@@ -10,6 +10,8 @@ export type Job = {
   errors?: number;
   /** Up to three `name: reason` lines for the errors, for the album card. */
   error_samples?: string[];
+  /** The first identify stage a Continue would do real work in (`identify:ocr` or `identify:vision`), or null. */
+  identify_resume_stage?: string | null;
 };
 export type Frame = {
   id: number; path: string; status: string; thumb_path: string | null; preview_path: string | null;
@@ -729,6 +731,15 @@ export type IdentifyLive = {
   model?: string | null;
   /** Why vision is off for this run: turned off for the album, off in Settings, no service switched on, or a shoot type with nothing to ask. Null when it is on. */
   vision_off_reason?: 'album' | 'settings' | 'no_service' | 'lanes' | null;
+  /** A plain reason the run is slower than one model alone; `shared_card` means the moments and naming models take turns. */
+  note?: 'shared_card' | null;
+  /** The first identify stage a Continue would do real work in, captured when the run stopped. */
+  resume_stage?: string | null;
+  /** Per-stage progress samples for the denoised ETA, added by the progress cache. */
+  etaHistory?: { now: number; done: number; total: number; stage: string }[];
+  /** The stage and total the ETA samples belong to; a change starts a fresh window. */
+  etaStage?: string;
+  etaTotal?: number;
   /** How many identify workers run at once: one panel per worker. */
   workers?: number;
   /** The decision model's live feed while it judges frames beside the vision workers. */

@@ -17,7 +17,7 @@ export const IDENTIFY_SUBSTAGES = Object.freeze([
     purpose: tx('Reads plates, numbers and visible text'),
   },
   {
-    id: 'identify:decision', key: 'decision', label: tx('Decision'), name: tx('Decision'), settingsKey: 'identify_decision',
+    id: 'identify:decision', key: 'decision', label: tx('Spotting moments'), name: tx('Spotting moments'), settingsKey: 'identify_decision',
     purpose: tx('Judges moments and suggests the shoot type'),
   },
   {
@@ -164,7 +164,7 @@ export function skipConsequence(key, { subject = SUBJECT_WORDS.subjects, remaini
   const left = n(remaining);
   switch (key) {
     case 'ocr': return t('Skipping OCR: the vision model reads the numbers on its own. {count} {subjects} still to read.', { count: left, subjects: t(subject.many) });
-    case 'decision': return t('Skipping Decision: no shoot-type suggestion and no burst peaks. Ranking stays as it is, and a mixed album keeps its stored type.');
+    case 'decision': return t('Skipping Spotting moments: no shoot-type suggestion and no burst peaks. Ranking stays as it is, and a mixed album keeps its stored type.');
     case 'vision': return t('Skipping Vision: no make/model reads for {count} {subjects}. OCR and Decision results stay as they are.', { count: left, subjects: t(subject.many) });
     default: return t('Skipping this step: its work will not run.');
   }

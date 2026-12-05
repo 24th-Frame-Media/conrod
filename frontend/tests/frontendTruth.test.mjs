@@ -97,7 +97,7 @@ test('parked stages are only read while a run is active', () => {
   assert.deepEqual(parkedStageIds({ album, active: false }), []);
   assert.deepEqual(parkedStageIds({ album, active: true }), ['identify:ocr']);
   assert.equal(parkedSentence(['identify:ocr', 'identify:vision']), 'OCR and Vision are paused');
-  assert.equal(parkedSentence(['identify:decision']), 'Decision is paused');
+  assert.equal(parkedSentence(['identify:decision']), 'Spotting moments is paused');
   assert.equal(parkedSentence([]), '');
 });
 
@@ -139,8 +139,8 @@ test('the skip says it persists, and the undo is named', () => {
   assert.equal(chip.label, 'Vision skipped');
   assert.match(chip.note, /later runs/i);
   assert.equal(chip.undo, 'Undo skip Vision');
-  const note = skipHeaderNote('identify:decision', 'Skipping Decision: no shoot-type suggestion.');
-  assert.match(note, /Skipping Decision/);
+  const note = skipHeaderNote('identify:decision', 'Skipping Spotting moments: no shoot-type suggestion.');
+  assert.match(note, /Skipping Spotting moments/);
   assert.match(note, /stays skipped on later runs of this album until you undo it/);
   assert.equal(stageName('identify:ocr'), 'OCR');
 });
