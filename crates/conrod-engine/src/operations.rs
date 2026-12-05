@@ -427,15 +427,15 @@ impl Run<'_> {
 
     /// Say a failure once: a vision model that is down would otherwise put one
     /// line per detection in the status log.
+    /// A per-crop reader problem: shown in the run's own details and said once in
+    /// the log. It never becomes a failed task, because the run carries on and
+    /// most subjects still get a full reading.
     fn report(&self, failure: String) {
         if let Some(live) = self.live {
             live.error(failure.clone());
         }
         if lock(self.reported).insert(failure.clone()) {
-            self.d
-                .hub
-                .start(format!("Identify: {failure}"), 0)
-                .fail(failure);
+            self.d.hub.note(format!("Identify: {failure}"));
         }
     }
 

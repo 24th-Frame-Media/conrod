@@ -1,10 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { etaText, pct, plural } from '../lib/format';
-import { modelGroups, modelWord, workLabel, healthStatus, isFileWriteFailure, type HealthStatus } from '../lib/health.mjs';
+import { modelGroups, modelWord, workLabel, healthStatus, isFileWriteFailure, isPerFileFailure, type HealthStatus } from '../lib/health.mjs';
 import { placeAnchoredMenu } from '../lib/anchoredMenu.mjs';
-import type { DropdownJob, Job, ModelInfo, Status, Task } from '../lib/types';
+import type { DropdownJob, IdentifyLive, Job, ModelInfo, Status, Task } from '../lib/types';
 import type { ScanLive } from '../state/useScanProgress';
 import { estimateEta, etaLabel, overallCount } from '../lib/scan.mjs';
+import { identifyEta, identifyMeasure } from '../lib/ingest.mjs';
 import { leftWords, stepName } from '../lib/progressWords.mjs';
 import { stageName } from '../lib/stageState.mjs';
 import { Icon } from './basics';
@@ -50,7 +51,7 @@ const cleanOpLabel = (key: string) => key.replace(/:\d+$/, '');
 /** The sidebar activity block: one running import or naming job in plain words, with the full popover behind its ⋯
  *  (Activity: running ops, live scans, history; Setup: model readiness). */
 export function ActivityBlock({
-  status, jobs, models, health, actions, defaultOpen, scanRows, activeJobId, onOpenJob, scanPaused, parkedStages = [], scan,
+  status, jobs, models, health, actions, defaultOpen, scanRows, activeJobId, onOpenJob, scanPaused, parkedStages = [], scan, identify,
 }: {
   status: Status; jobs: Job[]; models: ModelInfo[]; health: HealthStatus; actions: StatusActions; defaultOpen: boolean;
   scanRows?: DropdownJob[]; activeJobId?: number | null; onOpenJob?: (id: number) => void;
@@ -60,6 +61,8 @@ export function ActivityBlock({
   parkedStages?: string[];
   /** The active scan's live snapshot: the same stage word and counter the Scan screen shows. */
   scan?: ScanLive;
+  /** The identify run for the active album, so its own stage count leads while it runs. */
+  identify?: IdentifyLive;
 }) {
   const [open, setOpen] = useState(defaultOpen);
   const [tab, setTab] = useState<'activity' | 'models'>('activity');
@@ -180,8 +183,20 @@ export function ActivityBlock({
   const openId = activeJobId ?? status.activeJob ?? identifyingId;
   /** A failed task names its album: show how many of its frames could not be read,
    *  so the badge never sits on a bare "Failed". */
-  const failedTask = status.tasks.find((task) => task.state === 'failed' && !isFileWriteFailure(task));
+  const failedTask = status.tasks.find((task) => task.state === 'failed' && !isPerFileFailure(task));
   const headerFailures = !running && failedTask ? readFailuresFor(jobIdOfTask(failedTask) ?? null) : null;
+  // While an identify runs, its own counter is the one the page shows; the scan's
+  // weighted total would sit near 100% with most of the reading still to do.
+  const idMeasure = identify && identify.state === 'running' ? identifyMeasure(identify) : null;
+  const idHead = idMeasure ? {
+    step: identify?.phase?.name === 'peaks'
+      ? t('Comparing bursts')
+      : identify?.phase?.name === 'moments'
+        ? stepName('identify:decision')
+        : stepName(`identify:${identify?.stage}`) || t('Identifying'),
+    done: idMeasure.done, total: idMeasure.total,
+    eta: identify ? identifyEta(identify) : null,
+  } : null;
   // One source of truth with the Scan screen: its stage word and its overall counter, never the
   // engine task's operation label or its keeper count.
   const scanHead = scan?.progress ? (() => {
@@ -194,9 +209,10 @@ export function ActivityBlock({
       done: count.done, total: count.total, eta,
     };
   })() : null;
-  const runMeta = scanHead
-    ? [scanHead.total > 0 ? t('{done} of {total}', { done: scanHead.done.toLocaleString(), total: scanHead.total.toLocaleString() }) : '',
-      leftWords(etaLabel(scanHead.eta, scanHead.eta != null))].filter(Boolean).join(' · ')
+  const head = idHead ? { ...idHead, step: scanHead?.step || idHead.step } : scanHead;
+  const runMeta = head
+    ? [head.total > 0 ? t('{done} of {total}', { done: head.done.toLocaleString(), total: head.total.toLocaleString() }) : '',
+      leftWords(etaLabel(head.eta, head.eta != null))].filter(Boolean).join(' · ')
     : summaryTask
       ? [summaryTask.total > 0 ? t('{done} of {total}', { done: summaryTask.done.toLocaleString(), total: summaryTask.total.toLocaleString() }) : '', summaryTask.eta != null ? etaText(summaryTask.eta) : ''].filter(Boolean).join(' · ')
       : '';
@@ -221,7 +237,7 @@ export function ActivityBlock({
                 {t('{count} files could not be read', { count: fmtNumber(headerFailures.count) })}
               </span>
             )}
-            {running && <span className="act-step">{scanHead?.step || (summaryTask ? stepWord(summaryTask.label) : t('Working'))}</span>}
+            {running && <span className="act-step">{head?.step || (summaryTask ? stepWord(summaryTask.label) : t('Working'))}</span>}
             {!running && waiting.length > 0 && <span className="act-step">{t('{count} waiting', { count: plural(waiting.length, 'album') })}</span>}
             {running && runMeta && <span className="act-step num">{runMeta}</span>}
           </span>
@@ -230,8 +246,8 @@ export function ActivityBlock({
           <Icon name="dots" size={16} />
         </button>
       </div>
-      {running && scanHead && scanHead.total > 0 ? (
-        <span className="act-bar" aria-hidden="true"><i className={scanPaused ? 'paused' : ''} style={{ width: `${pct(scanHead.done, scanHead.total)}%` }} /></span>
+      {running && head && head.total > 0 ? (
+        <span className="act-bar" aria-hidden="true"><i className={scanPaused && !idHead ? 'paused' : ''} style={{ width: `${pct(head.done, head.total)}%` }} /></span>
       ) : running && summaryTask && summaryTask.total > 0 && (
         <span className="act-bar" aria-hidden="true"><i className={summaryTask.state === 'paused' ? 'paused' : ''} style={{ width: `${pct(summaryTask.done, summaryTask.total)}%` }} /></span>
       )}

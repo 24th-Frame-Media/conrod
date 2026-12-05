@@ -58,6 +58,14 @@ export function isFileWriteFailure(task) {
   return task?.state === 'failed' && FILE_WRITE_TASK.test(task.label ?? '');
 }
 
+const SKIPPED_TASK = /^Skipped\b/i;
+
+/** A per-file failure belongs to its album: an unreadable photo or a failed XMP write
+ *  must not paint the whole app red after the album is forgotten. */
+export function isPerFileFailure(task) {
+  return isFileWriteFailure(task) || (task?.state === 'failed' && SKIPPED_TASK.test(task.label ?? ''));
+}
+
 /**
  * `{ tone, label, detail }`: task state first (Running, Paused, Error), then setup. Missing
  * required models are "Setup needed"; a vision service that is off or down is the amber
@@ -73,7 +81,7 @@ export function healthStatus({ tasks = [], models = [] } = {}) {
       detail: active.detail || active.error || '',
     };
   }
-  const failed = (tasks ?? []).find((task) => task.state === 'failed' && !isFileWriteFailure(task));
+  const failed = (tasks ?? []).find((task) => task.state === 'failed' && !isPerFileFailure(task));
   if (failed) return { tone: 'error', label: tx('Failed'), detail: failed.error || failed.label || '' };
 
   const groups = modelGroups(models);

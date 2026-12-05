@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { healthStatus, installableModels, isFileWriteFailure, modelGroups, modelWord, workLabel } from '../src/lib/health.mjs';
+import { healthStatus, installableModels, isFileWriteFailure, isPerFileFailure, modelGroups, modelWord, workLabel } from '../src/lib/health.mjs';
 
 const models = [
   { name: 'Detector', file: 'yolo.onnx', ready: true },
@@ -60,6 +60,10 @@ test('a per-file XMP write failure stays on its album row, never on Setup', () =
   const write = { id: 3, label: 'Writing metadata · album 6', state: 'failed', error: '/photos/IMG_1.CR3: Permission denied (os error 13)' };
   assert.equal(isFileWriteFailure(write), true);
   assert.equal(isFileWriteFailure({ id: 4, label: 'Grouping', state: 'failed' }), false);
+  const skipped = { id: 5, label: 'Skipped /photos/bad.CR3', state: 'failed' };
+  assert.equal(isPerFileFailure(skipped), true);
+  assert.equal(isPerFileFailure(write), true);
+  assert.equal(isPerFileFailure({ id: 6, label: 'Scanning', state: 'failed' }), false);
   // The six setup checks are all present, so the badge must not read Failed.
   const healthy = [models[0], { name: 'ExifTool', file: 'exiftool', ready: true }];
   const status = healthStatus({ tasks: [write], models: healthy });

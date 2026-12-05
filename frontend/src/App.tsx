@@ -151,6 +151,12 @@ export function App() {
   /** The selected album's scan, read on entry, so the Scan screen is whole on re-entry, restart or a queued album. */
   const scanStatus = useScanStatus(jobId, status.activeJob);
   const identifyLive = useIdentifyProgress();
+  /** The identify live for the album the activity block is about, so its count leads while it runs. */
+  const activityIdentify = useMemo(() => {
+    const key = status.operations.find((k) => k.startsWith('Identifying:'));
+    const id = status.activeJob ?? (key ? Number(key.slice('Identifying:'.length)) : null);
+    return id != null && Number.isFinite(id) ? identifyLive[id] : undefined;
+  }, [status.operations, status.activeJob, identifyLive]);
   /** The album on screen, and its resolved settings — the single source of the
    *  flowchart's greyed steps, VRAM/concurrency and type suggestion. */
   const currentAlbum = eng.jobs.find((j) => j.id === jobId) ?? null;
@@ -478,7 +484,7 @@ export function App() {
       <Sidebar page={view} jobs={eng.jobs} jobId={jobId} activeJob={status.activeJob} queue={status.queue ?? []} onLibrary={() => setPage('Library')} onOpenJob={openJob} topRef={setSideTopEl} slotRef={setSideEl}
         activity={<ActivityBlock status={status} jobs={eng.jobs} models={eng.models} health={health} actions={actions} defaultOpen={dev?.popover ?? false}
           scanRows={runSnapshot.jobs} activeJobId={runSnapshot.activeJob ?? status.activeJob} onOpenJob={openJob} scanPaused={runSnapshot.paused} parkedStages={runSnapshot.parkedStages}
-          scan={status.activeJob != null ? scanLive[status.activeJob] : undefined} />}
+          scan={status.activeJob != null ? scanLive[status.activeJob] : undefined} identify={activityIdentify} />}
         onImport={() => setShowImport(true)} onSettings={() => setPage('Settings')} onHelp={() => setHelp(true)} updateWaiting={settingsDot(status)} />
       {!layout.sideHidden && <PanelResizer edge="right" size={layout.sideW} onSize={layout.setSideW} onReset={layout.resetSideW} label={t("Resize the sidebar")} />}
       <button type="button" className={`edge-btn side${layout.sideHidden ? ' off' : ''}`} onClick={() => layout.toggle('side')}
