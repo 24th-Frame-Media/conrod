@@ -94,6 +94,8 @@ export const engine = {
   /** The model installer. No ids = everything missing (Setup card); named ids
    *  install exactly those assets (a built-in row's Download button). */
   installModels: (ids?: string[]) => call('install_models', ids && ids.length ? { ids } : {}),
+  /** Remove one installed reader pack's files from this PC. */
+  removePack: (pack: string) => call<{ pack: string; removed: string[] }>('remove_pack', { pack }),
   saveSettings: (settings: Settings) => call<Settings>('save_settings', settings),
   workerLimits: () => call<import('./types').WorkerLimits>('worker_limits'),
   known: () => call<KnownVehicle[]>('known'),

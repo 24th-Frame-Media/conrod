@@ -1049,6 +1049,10 @@ impl Desktop {
                     crate::setup::install_ids(self, a.ids)
                 }
             }
+            Command::RemovePack(a) => match conrod_core::packs::pack_for_id(&a.pack) {
+                Some(pack) => crate::setup::remove_pack(self, pack),
+                None => Err(format!("There is no reader called {}.", a.pack)),
+            },
             Command::ModelsStatus {} => Ok(self.models_status()),
             Command::ModelOverrides {} => Ok(self.model_overrides()),
             Command::DeciderStatus {} => Ok(crate::decider::service().status()),
@@ -1348,6 +1352,8 @@ impl Desktop {
             "rows": self.models(),
             // The same reader-pack rows, for the Reader packs section.
             "packs": crate::setup::pack_rows(),
+            // Every reader in the table, so unpublished ones show as not out yet.
+            "catalogue": crate::setup::pack_catalogue(),
             // Downloads waiting their turn, by row id ("pack:vehicles").
             "queue": crate::setup::queue(),
             "install": crate::setup::install_progress(),

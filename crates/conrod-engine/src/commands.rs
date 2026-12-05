@@ -84,6 +84,12 @@ pub struct InstallModelsArgs {
     pub ids: Vec<String>,
 }
 
+/// Which reader pack to remove from this PC. The pack id is never shown.
+#[derive(Debug, Deserialize)]
+pub struct RemovePackArgs {
+    pub pack: String,
+}
+
 #[derive(Debug, Deserialize)]
 pub struct PlateArgs {
     pub plate: String,
@@ -556,6 +562,8 @@ pub enum Command {
     /// card's button); named ids install exactly those assets (a card row's
     /// Download button), never the whole set.
     InstallModels(InstallModelsArgs),
+    /// Remove one installed reader pack's two files and their parts.
+    RemovePack(RemovePackArgs),
     /// Live, disk-truth model rows + the install in flight, for the AI card.
     ModelsStatus {},
     /// Developer overrides: the effective model per slot, its source, warnings.
@@ -703,6 +711,13 @@ mod tests {
             Command::parse("models_status", json!({})),
             Ok(Command::ModelsStatus {})
         ));
+        let Ok(Command::RemovePack(a)) =
+            Command::parse("remove_pack", json!({"pack": "vehicles"}))
+        else {
+            panic!()
+        };
+        assert_eq!(a.pack, "vehicles");
+        assert!(Command::parse("remove_pack", json!({})).is_err());
         assert!(matches!(
             Command::parse("openrouter_check", json!({"key": "sk-test"})),
             Ok(Command::OpenRouterCheck(_))

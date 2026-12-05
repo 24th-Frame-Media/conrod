@@ -305,10 +305,10 @@ export function SetupWizard({ visible, settings, onSaved, onClose, onOpenSetting
                       <label className="wizard-radio">
                         <input type="checkbox" checked={wantVision} onChange={(e) => setUseVision(e.target.checked)} />
                         <span>
-                          <b>{visionInstalled ? 'Use the photo helper' : `Download the photo helper (${sizeWords(visionBytes)})`}</b>
+                          <b>{visionInstalled ? 'Use the built-in reader' : `Download the built-in reader (${sizeWords(visionBytes)})`}</b>
                           <small>
                             {visionInstalled
-                              ? 'Already on this computer. It reads the subject: make, model, plate, race number, colour and caption.'
+                              ? 'Already on this computer, with the Conrod Spotter. It reads the subject: make, model, plate, race number, colour and caption.'
                               : 'One download that picks up where it left off. It carries on after setup.'}
                           </small>
                           <small className="wizard-needs">{needsLine('conrod-spotter-2b', visionRow, { installed: visionInstalled })}</small>
