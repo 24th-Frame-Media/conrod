@@ -488,6 +488,7 @@ export function App() {
           <Library jobs={eng.jobs} scanning={scanning} live={scanLive} activeJob={status.activeJob} queue={status.queue ?? []}
             cell={libCell} onCell={setLibCell} onSetup={wizard.openManually} onOpen={(j) => openJob(j.id)} onNewScan={() => setShowImport(true)}
             onResume={(j) => void startScan({ jobId: j.id })} onUnqueue={actions.unqueue}
+            onResumeIdentify={(j) => { setJobId(j.id); setPage('Identify'); }}
             onJobsChanged={eng.refreshJobs}
             onDelete={(j) => void run(async () => {
               await engine.deleteJob(j.id);

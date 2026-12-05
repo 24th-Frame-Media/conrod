@@ -8,23 +8,29 @@ export const parsePanes = (raw) => (PANE_COUNTS.includes(Number(raw)) ? Number(r
 
 /**
  * The frame id for each pane, left to right. Pane 0 is the selected frame, pane 1 the right frame. A four-up fills the
- * other two from the burst in shooting order, skipping frames already shown. A pane with nothing to show is null in a
- * two-up (it says so), and left out of a four-up.
+ * other two from the burst in shooting order, skipping frames already shown. A right frame equal to the left one is
+ * the same photo, so its slot is treated as empty and filled from the burst instead of drawn twice. A pane with
+ * nothing to show is null in a two-up (it says so), and left out of a four-up.
  */
 export function paneIds({ stackIds = [], leftId, rightId = null, count = DEFAULT_PANES }) {
   if (leftId == null) return [];
   if (count <= 1) return [leftId];
-  const shown = [leftId, rightId];
-  if (count >= 4) {
-    const taken = new Set([leftId, rightId]);
-    const at = stackIds.indexOf(rightId ?? leftId);
-    const order = at < 0 ? stackIds : [...stackIds.slice(at + 1), ...stackIds.slice(0, at)];
-    for (const id of order) {
-      if (shown.length >= 4) break;
-      if (!taken.has(id)) { shown.push(id); taken.add(id); }
-    }
-    while (shown.length > 2 && shown[shown.length - 1] == null) shown.pop();
+  const right = rightId == null || rightId === leftId ? null : rightId;
+  const limit = count >= 4 ? 4 : 2;
+  const shown = [leftId];
+  const taken = new Set([leftId]);
+  if (right != null) { shown.push(right); taken.add(right); }
+  // Fill the empty slot, and the rest of a four-up, from the frames after the last pane shown, wrapping the burst.
+  const start = right != null || stackIds.includes(leftId) ? right ?? leftId : null;
+  const at = start == null ? -1 : stackIds.indexOf(start);
+  const order = at < 0 ? stackIds : [...stackIds.slice(at + 1), ...stackIds.slice(0, at)];
+  for (const id of order) {
+    if (shown.length >= limit) break;
+    if (!taken.has(id)) { shown.push(id); taken.add(id); }
   }
+  while (shown.length < limit) shown.push(null);
+  // A four-up drops empty trailing panes; a two-up keeps its one empty slot so the pane can say so.
+  while (shown.length > 2 && shown[shown.length - 1] == null) shown.pop();
   return shown;
 }
 

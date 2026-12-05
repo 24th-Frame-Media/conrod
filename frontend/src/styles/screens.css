@@ -536,6 +536,7 @@
 .compare-pane.active.keeper { outline-color: var(--keeper); }
 .compare-pane.active .compare-pane-foot { background: var(--surface-3); }
 .compare-tools { top: 12px; }
+.compare-note { position: absolute; z-index: 8; top: 12px; left: 12px; max-width: calc(50% - 24px); padding: var(--space-1) var(--space-3); background: var(--overlay-surface); border: 1px solid var(--overlay-line); border-radius: var(--radius); color: var(--overlay-text); font-size: var(--fs-xs); line-height: 1.4; pointer-events: none; }
 .compare-linked { padding: 0 var(--space-2); font-size: var(--fs-xs); color: var(--overlay-text-dim); }
 .pane-state { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-xs); color: var(--overlay-text-dim); }
 .pane-state.keeper { color: var(--overlay-keeper); }

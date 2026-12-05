@@ -140,6 +140,8 @@ test('cardView gives every state the same six parts, with one primary action', (
   const r = cardView(retry);
   assert.deepEqual(r.chip, { text: '3 photos could not be read', tone: 'bad' });
   assert.equal(r.primary.label, 'Try the failed photos again');
+  assert.equal(r.why, '');
+  assert.equal(cardView({ ...retry, error_samples: ['broken.CR3: bad header'] }).why, 'broken.CR3: bad header');
 
   const e = cardView({ ...done, status: 'error' });
   assert.deepEqual(e.chip, { text: 'Folder not reachable', tone: 'bad' });
@@ -152,6 +154,19 @@ test('cardView gives every state the same six parts, with one primary action', (
   assert.equal(n.placeholder, true);
   assert.equal(n.primary.label, 'Watch scan');
   assert.equal(n.meta, 'Importing · no photos yet');
+});
+
+test('a finished scan whose identify stopped offers Resume identify, never a rescan', () => {
+  const readStopped = { ...stopped, total: 20, done: 20, identify_resume_stage: 'identify:ocr' };
+  const v = cardView(readStopped);
+  assert.equal(v.chip.text, 'Identify stopped');
+  assert.equal(v.primary.label, 'Resume identify');
+  assert.equal(v.primary.action, 'identify');
+
+  // The scan itself stopped short, or reading is done: the old resume-scan card is unchanged.
+  assert.equal(cardView({ ...stopped, identify_resume_stage: 'identify:ocr' }).primary.label, 'Resume scan');
+  assert.equal(cardView({ ...readStopped, identify_resume_stage: null }).primary.label, 'Resume scan');
+  assert.equal(cardView({ ...done, identify_resume_stage: 'identify:vision' }).primary.label, 'Open review');
 });
 
 test('the strip work line covers idle, queue, scanning, elsewhere and error', () => {

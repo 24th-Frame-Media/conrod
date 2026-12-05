@@ -27,6 +27,29 @@ test('four-up adds the next frames of the burst after the right frame, wrapping,
   assert.deepEqual(paneIds({ stackIds: [1, 2], leftId: 1, rightId: 2, count: 4 }), [1, 2]);
 });
 
+test('a right frame equal to the left is one photo, so its slot is filled from the burst', () => {
+  assert.deepEqual(paneIds({ stackIds: [1, 2, 3], leftId: 1, rightId: 1, count: 2 }), [1, 2]);
+  assert.deepEqual(paneIds({ stackIds: [1, 2, 3], leftId: 1, rightId: 1, count: 4 }), [1, 2, 3]);
+  assert.deepEqual(paneIds({ stackIds: [1], leftId: 1, rightId: 1, count: 2 }), [1, null]);
+  assert.deepEqual(paneIds({ stackIds: [1], leftId: 1, rightId: 1, count: 4 }), [1]);
+});
+
+test('one, two, four and six frame stacks give honest panes at every count', () => {
+  assert.deepEqual(paneIds({ stackIds: [1], leftId: 1, rightId: null, count: 1 }), [1]);
+  assert.deepEqual(paneIds({ stackIds: [1], leftId: 1, rightId: null, count: 2 }), [1, null]);
+  assert.deepEqual(paneIds({ stackIds: [1], leftId: 1, rightId: null, count: 4 }), [1]);
+
+  assert.deepEqual(paneIds({ stackIds: [1, 2], leftId: 1, rightId: 2, count: 2 }), [1, 2]);
+  assert.deepEqual(paneIds({ stackIds: [1, 2], leftId: 1, rightId: 2, count: 4 }), [1, 2]);
+
+  assert.deepEqual(paneIds({ stackIds: [1, 2, 3, 4], leftId: 1, rightId: 2, count: 4 }), [1, 2, 3, 4]);
+  assert.deepEqual(paneIds({ stackIds: [1, 2, 3, 4], leftId: 3, rightId: 4, count: 4 }), [3, 4, 1, 2]);
+
+  assert.deepEqual(paneIds({ stackIds: [1, 2, 3, 4, 5, 6], leftId: 1, rightId: 2, count: 4 }), [1, 2, 3, 4]);
+  assert.deepEqual(paneIds({ stackIds: [1, 2, 3, 4, 5, 6], leftId: 5, rightId: 6, count: 4 }), [5, 6, 1, 2]);
+  assert.deepEqual(paneIds({ stackIds: [1, 2, 3, 4, 5, 6], leftId: 5, rightId: 6, count: 2 }), [5, 6]);
+});
+
 test('the focused pane stays inside the panes that exist', () => {
   assert.equal(clampFocus(3, 2), 1);
   assert.equal(clampFocus(-1, 4), 0);
