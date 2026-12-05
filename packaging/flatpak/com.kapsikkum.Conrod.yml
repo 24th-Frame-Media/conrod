@@ -1,17 +1,15 @@
 # Flatpak for Conrod. App id: com.kapsikkum.Conrod (the Tauri identifier is
 # com.kapsikkum.conrod; Flatpak wants a capitalised last segment).
 #
-# It repackages the prebuilt tarball from scripts/package-linux.sh, like the
-# Arch conrod-bin package does, so the Flatpak and the tarball are the same
-# binaries. Build and install for the current user:
+# Do not run flatpak-builder on this file by hand: packaging/flatpak/build.sh
+# compiles Conrod inside org.gnome.Sdk//51 (so it links the runtime's own glibc,
+# WebKitGTK 4.1 and libsoup 3), stages the binaries, the llama.cpp Vulkan
+# runtime, icons, the desktop file and the AppStream metadata into
+# dist/flatpak-src, and then runs flatpak-builder here. The conrod module only
+# copies that prebuilt tree, so the build sandbox needs no network; Perl and
+# ExifTool are fetched as pinned archives like any Flatpak source.
 #
-#   scripts/package-linux.sh        # makes dist/conrod-<version>-x86_64-linux.tar.zst
-#   flatpak-builder --user --install --install-deps-from=flathub --force-clean \
-#       build-dir packaging/flatpak/com.kapsikkum.Conrod.yml
-#   flatpak run com.kapsikkum.Conrod
-#
-# Update the tarball's sha256 below from dist/*.sha256 (or build with the path
-# source and `sha256` removed while testing).
+#   packaging/flatpak/build.sh    # dist/Conrod-<version>-x86_64.flatpak
 app-id: com.kapsikkum.Conrod
 runtime: org.gnome.Platform
 runtime-version: '51'
@@ -23,17 +21,30 @@ finish-args:
   - --share=ipc
   - --socket=wayland
   - --socket=fallback-x11
-  # Vulkan (the llama.cpp runtime and ONNX Runtime's WebGPU provider run on it).
+  # The GPU: Vulkan for the llama.cpp runtime and ONNX Runtime's WebGPU
+  # provider. Mesa comes from org.freedesktop.Platform.GL.default; NVIDIA from
+  # the matching org.freedesktop.Platform.GL.nvidia-* extension, which Flatpak
+  # installs to match the host driver.
   - --device=dri
-  # Photos: the home folder (also ~/.conrod, Conrod's data and models) and the
-  # Pictures folder. /mnt is for a NAS or a second disk; it is read-write because
-  # Conrod writes ratings and keywords. Restrict it with
-  #   flatpak override --user --filesystem=/mnt:ro com.kapsikkum.Conrod
+  # Photos live anywhere: the home folder (which also holds ~/.conrod, Conrod's
+  # library, settings and models, shared with a native install), Pictures,
+  # second disks and NAS mounts under /mnt, and removable cards under /media
+  # and /run/media. Read-write, because Conrod writes ratings and keywords.
+  # Narrow it with, for example:
+  #   flatpak override --user --nofilesystem=/mnt com.kapsikkum.Conrod
   - --filesystem=home
   - --filesystem=xdg-pictures
   - --filesystem=/mnt
-  # Tray icon.
+  - --filesystem=/media
+  - --filesystem=/run/media
+  # Only takes effect when home access is removed with an override: the
+  # library then lives in ~/.var/app/com.kapsikkum.Conrod/.conrod instead.
+  - --persist=.conrod
+  - --talk-name=org.freedesktop.Notifications
+  # Tray icon (shown only if a later build bundles libayatana-appindicator).
   - --talk-name=org.kde.StatusNotifierWatcher
+  # tauri-plugin-single-instance names itself after the Tauri identifier.
+  - --own-name=com.kapsikkum.conrod.SingleInstance
   - --env=CONROD_RUNTIME_DIR=/app/lib/conrod
   - --env=CONROD_EXIFTOOL=/app/bin/exiftool
 
@@ -71,24 +82,23 @@ modules:
         dest-filename: Image-ExifTool-13.64.tar.gz
         sha256: dcb9f6be1f6705ee826a92d1522e3fec1d0b3749cdc061b03c46873d5fe204fc
 
+  # The tree packaging/flatpak/build.sh staged: bin/{Conrod,conrod-cli},
+  # lib/conrod (llama.cpp Vulkan runtime, llama-server, libwebgpu_dawn.so),
+  # share/icons, share/licenses, the desktop file and the metainfo.
   - name: conrod
     buildsystem: simple
     build-commands:
       - cp -a bin lib /app/
       - ln -s Conrod /app/bin/conrod
-      - install -Dm644 share/applications/conrod.desktop /app/share/applications/com.kapsikkum.Conrod.desktop
-      - desktop-file-edit --set-key=Icon --set-value=com.kapsikkum.Conrod /app/share/applications/com.kapsikkum.Conrod.desktop
+      - install -Dm644 com.kapsikkum.Conrod.desktop /app/share/applications/com.kapsikkum.Conrod.desktop
+      - install -Dm644 com.kapsikkum.Conrod.metainfo.xml /app/share/metainfo/com.kapsikkum.Conrod.metainfo.xml
       - |
         for icon in share/icons/hicolor/*/apps/conrod.png; do
           size=$(basename $(dirname $(dirname $icon)))
           install -Dm644 $icon /app/share/icons/hicolor/$size/apps/com.kapsikkum.Conrod.png
         done
-      - install -Dm644 com.kapsikkum.Conrod.metainfo.xml /app/share/metainfo/com.kapsikkum.Conrod.metainfo.xml
-      - install -Dm644 share/licenses/conrod/LICENSE /app/share/licenses/com.kapsikkum.Conrod/LICENSE
+      - install -d /app/share/licenses/com.kapsikkum.Conrod
+      - cp -a share/licenses/conrod/. /app/share/licenses/com.kapsikkum.Conrod/
     sources:
-      - type: archive
-        path: ../../dist/conrod-1.0.0-beta.8-x86_64-linux.tar.zst
-        strip-components: 1
-        sha256: 921e5d4729defb4ccfb69c632a23440d61815703e56b9fa55a369eeeaa1eabf8
-      - type: file
-        path: com.kapsikkum.Conrod.metainfo.xml
+      - type: dir
+        path: ../../dist/flatpak-src
