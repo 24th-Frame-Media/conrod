@@ -4,6 +4,7 @@ import { Confirm } from './basics';
 import { SettingsRow } from './SettingsFields';
 import { useRun } from '../state/hooks';
 import { t } from '../lib/i18n';
+import { engineText } from '../lib/engineText.mjs';
 
 /** Diagnostics, cache and the library reset. The Settings page supplies the heading. */
 export function Maintenance() {
@@ -44,8 +45,8 @@ export function Maintenance() {
           {health.map((h) => (
             <div className={`health-item ${h.ready ? 'ready' : 'missing'}`} key={h.name}>
               <span className={`health-dot ${h.ready ? 'dot-ready' : 'dot-missing'}`} aria-hidden="true" />
-              <span className="health-name">{h.name}</span>
-              <span className="health-detail muted small">{h.detail ?? (h.ready ? t('Ready') : t('Not downloaded'))}</span>
+              <span className="health-name">{engineText(h.name)}</span>
+              <span className="health-detail muted small">{engineText(h.detail) || (h.ready ? t('Ready') : t('Not downloaded'))}</span>
             </div>
           ))}
         </div>

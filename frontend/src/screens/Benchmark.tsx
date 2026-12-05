@@ -3,6 +3,7 @@ import { engine, asset, call } from '../lib/api';
 import type { OllamaModel, Settings, Status, Toaster, VlmService } from '../lib/types';
 import { usePreview, type Runner } from '../state/hooks';
 import { t } from '../lib/i18n';
+import { engineText } from '../lib/engineText.mjs';
 
 type BenchItem = { imageId: number; path: string; thumb: string | null; sharp: boolean };
 type Truth = { make?: string; model?: string; colour?: string; number?: string };
@@ -207,7 +208,7 @@ export function Benchmark({ run, toast, settings, status }: Props) {
           return (
             <div className="bench-progress" role="status">
               <progress max={task?.total || 1} value={task?.done ?? 0} />
-              <span className="muted small">{t(task?.detail || 'Starting…')}</span>
+              <span className="muted small">{engineText(task?.detail ?? '') || t('Starting…')}</span>
             </div>
           );
         })()}

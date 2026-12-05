@@ -10,6 +10,7 @@ import type { ScanHydration } from '../state/useScanStatus';
 import type { ScanLive } from '../state/useScanProgress';
 import { IngestScreen, ScanFailureBanner } from './Ingest';
 import { t, tn } from '../lib/i18n';
+import { engineText } from '../lib/engineText.mjs';
 
 type Props = {
   job: Job | undefined; live: ScanLive | undefined; running: boolean; paused: boolean;
@@ -119,7 +120,7 @@ export function ScanScreen({ job, live, scanStatus, status, paused, queue, onUnq
     if (view.state === 'done' || view.state === 'done_errors') {
       const errors = view.errors;
       const note = errors > 0
-        ? t('{reason}. The rest are ready to review; retry the failed frames from Review.', { reason: view.errorSamples[0] ?? t('Some files could not be read') })
+        ? t('{reason}. The rest are ready to review; retry the failed frames from Review.', { reason: engineText(view.errorSamples[0] ?? '') || t('Some files could not be read') })
         : t('Keepers are suggestions. Nothing is rejected or written until you say so.');
       return (
         <ScanNotice tone="done" title={errors ? t('{album} · {photos} read · {failed} could not be read', { album: job.label, photos: photos(total), failed: photos(errors) }) : t('{album} · {photos} read', { album: job.label, photos: photos(total) })} note={note}>

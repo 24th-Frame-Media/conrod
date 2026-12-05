@@ -46,6 +46,7 @@ import type { ReviewModel } from '../state/useReview';
 import { Viewer } from './Viewer';
 import { Compare } from './Compare';
 import { t, tn } from '../lib/i18n';
+import { engineText } from '../lib/engineText.mjs';
 
 /** G/E/C hotkeys switch between the grid, the loupe (Viewer) and the compare view. */
 export type ReviewView = 'grid' | 'loupe' | 'compare';
@@ -90,7 +91,7 @@ function IdentificationBanner({ task, settings, title, onSkip }: { task: Task; s
           <span className="identify-strip-title">{title}</span>
           <span className="identify-strip-pct">{percent}%</span>
           <span className="identify-strip-sep">·</span>
-          <span className="identify-strip-file selectable" title={task.detail}>{currentItem(task)}</span>
+          <span className="identify-strip-file selectable" title={task.detail ? engineText(task.detail) : undefined}>{currentItem(task)}</span>
           <span className="identify-strip-count selectable">({task.done.toLocaleString()} of {task.total.toLocaleString()})</span>
         </div>
         <div className="identify-strip-right">
@@ -231,7 +232,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
     const stage = finished.slice('Rerunning '.length, finished.lastIndexOf(':'));
     const task = status.tasks.find((t) => t.label.startsWith(`Rerunning ${stage}`) && t.label.includes(`album ${jobId}`));
     if (task?.state === 'done') toast(rerunDoneText(stage, task.detail), { tone: 'ok' });
-    else if (task?.state === 'failed') toast(task.error || `${rerunLabel(stage)} failed.`, { tone: 'error' });
+    else if (task?.state === 'failed') toast(engineText(task.error) || `${rerunLabel(stage)} failed.`, { tone: 'error' });
     void rv.refresh();
     void onJobsChanged();
   }, [status.operations, status.tasks, jobId, rv, toast, onJobsChanged]);
