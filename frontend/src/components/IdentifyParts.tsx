@@ -6,6 +6,7 @@ import { visionLaneWords, type VisionAction, type VisionOffReason } from '../lib
 import { SUBJECT_WORDS } from '../lib/subjects.mjs';
 import type { IdentifyItem } from '../lib/types';
 import { t } from '../lib/i18n';
+import { engineText } from '../lib/engineText.mjs';
 
 /** The album's resolved subject words (subjects.mjs), or the neutral default. */
 type Subject = import('../lib/subjects.mjs').SubjectWords;
@@ -128,7 +129,7 @@ export function IdentifyLane({ worker, item, live, name = 'Worker', ocrOnly = fa
           <div className="id-action-tags">{item.action.map((tag) => <span className="tag" key={tag}>{t(actionLabel(tag))}</span>)}</div>
         </div>
       ) : null}
-      {item?.failures?.length ? <span className="id-failures">{item.failures.join(' · ')}</span> : null}
+      {item?.failures?.length ? <span className="id-failures">{item.failures.map(engineText).join(' · ')}</span> : null}
       {offAction && onVisionAction && (
         <button type="button" className="ghost small id-vision-action" onClick={(e) => { e.stopPropagation(); onVisionAction(offAction.id); }}>{offAction.label}</button>
       )}
@@ -219,7 +220,7 @@ export function IdentifyDetail({ detail, prompt, live, visionOff, onVisionAction
             <b>{title}</b>
             {detail?.team && <span>{detail.team}</span>}
             <span className="muted">{[detail?.colour, detail?.plate].filter(Boolean).join(' · ') || t('No colour or plate read')}</span>
-            {detail?.failures?.length ? <span className="id-failures">{detail.failures.join(' · ')}</span> : null}
+            {detail?.failures?.length ? <span className="id-failures">{detail.failures.map(engineText).join(' · ')}</span> : null}
           </div>
           <div className="id-conf">
             <span className="id-conf-label">{t("Confidence")}</span>

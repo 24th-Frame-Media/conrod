@@ -4,6 +4,7 @@ import { modelParts, startupCount, startupFraction, startupHeadline, visibleStep
 import { SPLASH_VERSION } from '../lib/devInfo.mjs';
 import type { DevInfo, StartupStatus } from '../lib/types';
 import { t } from '../lib/i18n';
+import { engineText } from '../lib/engineText.mjs';
 
 /**
  * Sheets live on `document.body`, not inside the screen: a transformed or scrolled
@@ -150,12 +151,12 @@ export function Splash({ gone, status, version, dev }: { gone: boolean; status?:
         )}
         <div className="splash-now" role="status">
           <p className={status?.error ? 'splash-msg warn' : 'splash-msg'}>
-            <span>{startupHeadline(status)}</span>
+            <span>{engineText(startupHeadline(status))}</span>
             {count && !status?.ready && <span className="splash-count mono">{count}</span>}
           </p>
           {model && (
             <p className="splash-model">
-              {model.name && <span>{model.name}</span>}
+              {model.name && <span>{engineText(model.name)}</span>}
               {model.size && <span className="splash-size">{model.size}</span>}
             </p>
           )}
@@ -165,10 +166,10 @@ export function Splash({ gone, status, version, dev }: { gone: boolean; status?:
         </div>
         <ul className="splash-steps" aria-label={t("Finished start-up steps")}>
           {steps.map((s) => (
-            <li key={s.key} className={s.tone === 'warn' ? 'warn' : undefined} title={s.detail ? t('{step}: {detail}', { step: t(s.label), detail: t(s.detail) }) : t(s.label)}>
+            <li key={s.key} className={s.tone === 'warn' ? 'warn' : undefined} title={s.detail ? t('{step}: {detail}', { step: engineText(s.label), detail: engineText(s.detail) }) : engineText(s.label)}>
               {s.tone === 'warn' ? <b aria-label={t("Did not finish")}>!</b> : <Icon name="check" size={12} />}
-              <span className="splash-step-label">{t(s.label)}</span>
-              {s.detail && <span className="splash-step-detail">{t(s.detail)}</span>}
+              <span className="splash-step-label">{engineText(s.label)}</span>
+              {s.detail && <span className="splash-step-detail">{engineText(s.detail)}</span>}
             </li>
           ))}
         </ul>

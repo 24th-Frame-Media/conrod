@@ -3,6 +3,7 @@ import { barTone, deciderWord, msWords, percent } from '../lib/decider.mjs';
 import type { DeciderLive, DeciderSaid } from '../lib/types';
 import '../styles/ingest.css';
 import { fmtNumber, t, tn } from '../lib/i18n';
+import { engineText } from '../lib/engineText.mjs';
 
 /** The file name of a frame path, for the lane's caption. */
 const fileOf = (label: string) => label.split(/[\\/]/).pop() || label;
@@ -53,7 +54,7 @@ export function DeciderLane({ live, serving = null, layout = 'card', paused = fa
       {image && <span className="id-view-fill" style={{ backgroundImage: `url("${image}")` }} aria-hidden="true" />}
       {image
         ? <img src={image} alt="" draggable={false} loading="eager" />
-        : <span className="id-view-empty">{unavailable ? live.message : live.state === 'loading' ? t('Loading the model onto the GPU…') : t('Waiting for a frame…')}</span>}
+         : <span className="id-view-empty">{unavailable ? engineText(live.message) : live.state === 'loading' ? t('Loading the model onto the GPU…') : t('Waiting for a frame…')}</span>}
       <span className="id-corner tl" aria-hidden="true" /><span className="id-corner tr" aria-hidden="true" />
       <span className="id-corner bl" aria-hidden="true" /><span className="id-corner br" aria-hidden="true" />
       {busy && !isPaused && <span className="id-scanline" aria-hidden="true" />}
@@ -91,7 +92,7 @@ export function DeciderLane({ live, serving = null, layout = 'card', paused = fa
           ))}
         </ul>
       ) : unavailable ? (
-        <p className="muted id-panel-empty">{live.message}</p>
+        <p className="muted id-panel-empty">{engineText(live.message)}</p>
       ) : (
         <p className="muted id-panel-empty">{busy ? t('Deciding…') : t('Waiting for the first frame…')}</p>
       )}
@@ -118,7 +119,7 @@ export function DeciderLane({ live, serving = null, layout = 'card', paused = fa
       <div className="decider-row">
         <b>{serving ? t('ready') : t(deciderWord(live.state))}</b>
         <span className="mono">{live.avg_ms ? t('{time} / frame', { time: msWords(live.avg_ms) }) : t('no frame yet')}</span>
-        <span className="muted">{last ? (last.says[0] ? `${last.says[0].text}: ${last.says[0].label} ${percent(last.says[0].p)}` : tn('{n} frame judged', '{n} frames judged', live.done, { n: fmtNumber(live.done) })) : live.message}</span>
+        <span className="muted">{last ? (last.says[0] ? `${last.says[0].text}: ${last.says[0].label} ${percent(last.says[0].p)}` : tn('{n} frame judged', '{n} frames judged', live.done, { n: fmtNumber(live.done) })) : engineText(live.message)}</span>
       </div>
 
       {layout === 'hero' ? (

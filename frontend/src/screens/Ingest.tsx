@@ -30,6 +30,7 @@ import { scanFailureFor, type ScanFailure } from '../lib/scanError.mjs';
 import type { Runner } from '../state/hooks';
 import type { ScanLive } from '../state/useScanProgress';
 import { t, tn } from '../lib/i18n';
+import { engineText } from '../lib/engineText.mjs';
 
 export type IngestProps = {
   /** `ingest` is a scan and everything after it; `identify` is a standalone identification run (only the vision stages). */
@@ -111,7 +112,7 @@ export function ScanFailureBanner({ failure, onRetry, onLibrary }: { failure: Sc
       <div className="ss-mark"><Icon name="x" size={20} /></div>
       <div className="ss-text selectable">
         <b>{failure.title}{failure.label ? ` · ${failure.label}` : ''}</b>
-        <span className="muted" title={failure.detail || undefined}>{failure.message}</span>
+        <span className="muted" title={failure.detail ? engineText(failure.detail) : undefined}>{failure.message}</span>
       </div>
       <div className="ss-actions">
         {onRetry && <button className="primary" onClick={onRetry}>{t("Resume")}</button>}
@@ -429,7 +430,7 @@ export function IngestScreen({
             <div className="ss-mark"><Icon name="x" size={20} /></div>
             <div className="ss-text selectable">
               <b>{t("These steps did not finish")}</b>
-              <span className="muted">{snap.failedStages.map((f) => `${f.label}: ${f.reason}`).join(' · ')}</span>
+              <span className="muted">{snap.failedStages.map((f) => `${engineText(f.label)}: ${engineText(f.reason)}`).join(' · ')}</span>
             </div>
             <div className="ss-actions">
               {onRetryScan && <button className="primary" onClick={onRetryScan}>{t("Try again")}</button>}
@@ -445,7 +446,7 @@ export function IngestScreen({
                 ? t(summaryLine(total, p.found)) + (idLive?.done ? ` · ${tn('1 {subject} read', '{n} {subject} read', idLive.done, { n: idLive.done.toLocaleString(), subject: t(subject.one) })}` : '') + (job.errors ? ` · ${t('{n} could not be read', { n: job.errors.toLocaleString() })}` : '')
                 : t('Stopped at {percent}% · {count} subjects found so far', { percent: pct, count: p.found.subjects.toLocaleString() })}</b>
               <span className="muted">{phase !== 'done' ? t("Frames that were read can be reviewed now. Resume the scan from the Library to finish grouping and picking.")
-                : job.errors ? t('{reason}. The rest are ready to review; try the failed photos again from the Library.', { reason: job.error_samples?.[0] ?? t('Some files could not be read') })
+                : job.errors ? t('{reason}. The rest are ready to review; try the failed photos again from the Library.', { reason: engineText(job.error_samples?.[0] ?? '') || t('Some files could not be read') })
                   : t("Keepers are suggestions. Nothing is rejected or written until you say so.")}</span>
             </div>
             <button className="primary" autoFocus={phase === 'done'} onClick={onReview}>{t("Review")}</button>
@@ -465,7 +466,7 @@ export function IngestScreen({
                 ? t('{count} {subjects} read in {time}', { count: done.toLocaleString(), subjects: t(subject.many), time: elapsed(idLive?.elapsed_ms) || t('no time at all') })
                 : phase === 'stopped' ? t('Stopped at {percent}% · {count} {subjects} read', { percent: pct, count: done.toLocaleString(), subjects: t(subject.many) }) : t("Reading did not finish")}</b>
               <span className="muted">{phase === 'error'
-                ? t(idLive?.errors?.[0] ?? 'Check the activity log in the top bar.')
+                ? engineText(idLive?.errors?.[0] ?? '') || t('Check the activity log in the top bar.')
                 : t("What Conrod read is a suggestion until you accept it. Nothing is written until you say so.")}</span>
             </div>
             <div className="ss-actions">

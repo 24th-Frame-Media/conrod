@@ -17,6 +17,7 @@ import { IdentifyConcurrency } from '../components/IdentifyConcurrency';
 import { Icon } from '../components/basics';
 import '../styles/aiSettings.css';
 import { t } from '../lib/i18n';
+import { engineText } from '../lib/engineText.mjs';
 
 type Props = {
   draft: SettingsMap;
@@ -616,7 +617,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
           </div>
         )}
         {st.available !== false && <p className="mo-needs">{needsLine(m.id, engineRow, { installed: !missing })}</p>}
-        {failed && <p className="mo-fail" role="status">{dlError[m.id]}</p>}
+        {failed && <p className="mo-fail" role="status">{engineText(dlError[m.id])}</p>}
       </div>
     );
   };
@@ -686,7 +687,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
                       <span style={{ width: `${view.pct}%` }} />
                     </div>
                   )}
-                  {failed && <p className="rp-fail" role="status">{failed}</p>}
+                  {failed && <p className="rp-fail" role="status">{engineText(failed)}</p>}
                 </div>
                 <div className="rp-act">
                   {act.retry && (
@@ -980,14 +981,14 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
           <h4 className="helper-title" title={t(h.desc)}>{t(h.title)}</h4>
           {modelInfo}
         </div>
-        <div className="helper-status" title={view.hover}>
+        <div className="helper-status" title={view.hover ? engineText(view.hover) : undefined}>
           {view.word && <><span className={`dot ${dot}`} /><span className={`ph-status ${view.tone}${view.word === 'Off' ? ' off' : ''}`}>{view.word}</span></>}
           {view.action && (
             <button type="button" className="btn small helper-act" disabled={Boolean(fetches && busy)}
               onClick={() => runAction(h, view.action!.kind)}>{view.action.label}</button>
           )}
         </div>
-        {view.note && <p className="helper-why">{t(view.reason)}</p>}
+        {view.note && <p className="helper-why">{engineText(t(view.reason))}</p>}
       </div>
     );
   };
@@ -1028,7 +1029,7 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
       <p className="ai-choice-cost">{t(PC_CHOICE.cost)}</p>
       <p className="ai-choice-detail">
         <span className="ai-choice-status">{pcView.status}</span>
-        {pcView.detail ? <span className="ai-choice-detail-text"> · {pcView.detail}</span> : null}
+        {pcView.detail ? <span className="ai-choice-detail-text"> · {engineText(pcView.detail)}</span> : null}
       </p>
       {pcRunning && pcProg?.known && (
         <div className="ai-choice-progress" role="progressbar" aria-valuenow={pcProg.pct ?? 0} aria-valuemin={0} aria-valuemax={100} aria-label={t("Download progress")}>

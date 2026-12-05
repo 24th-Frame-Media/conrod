@@ -6,6 +6,7 @@ import type { DropdownJob, Job, ModelInfo, Status, Task } from '../lib/types';
 import { stageName } from '../lib/stageState.mjs';
 import { Icon } from './basics';
 import { t } from '../lib/i18n';
+import { engineText } from '../lib/engineText.mjs';
 
 /** Engine health rows carry wire-format provider ids as `name` and use
  *  `optional` as a pseudo-status. Render a friendly name and a readiness word
@@ -101,19 +102,19 @@ export function ActivityBlock({
 
   const activeMeta = (() => {
     if (!activeScanTask) return '';
-    if (activeScanTask.error) return activeScanTask.error;
+    if (activeScanTask.error) return engineText(activeScanTask.error);
     const parts: string[] = [];
     if (activeScanTask.total > 0) parts.push(`${activeScanTask.done.toLocaleString()} / ${activeScanTask.total.toLocaleString()}`);
-    else if (activeScanTask.detail) parts.push(activeScanTask.detail);
+    else if (activeScanTask.detail) parts.push(engineText(activeScanTask.detail));
     if (activeScanTask.eta != null) parts.push(etaText(activeScanTask.eta));
     return parts.join(' · ');
   })();
 
   const taskMeta = (t: Task) => {
-    if (t.error) return t.error;
+    if (t.error) return engineText(t.error);
     const parts: string[] = [];
     if (t.total > 0) parts.push(`${t.done.toLocaleString()} / ${t.total.toLocaleString()}`);
-    else if (t.detail) parts.push(t.detail);
+    else if (t.detail) parts.push(engineText(t.detail));
     if (t.eta != null) parts.push(etaText(t.eta));
     return parts.join(' · ');
   };
@@ -161,12 +162,12 @@ export function ActivityBlock({
         <button
           type="button"
           className="act-main"
-          title={openId != null ? t('Open the progress view') : health.detail || t('Activity and setup')}
+          title={openId != null ? t('Open the progress view') : engineText(health.detail) || t('Activity and setup')}
           onClick={() => { if (openId != null && onOpenJob) onOpenJob(openId); else setOpen((v) => !v); }}
         >
           <span className="light" aria-hidden="true" />
           <span className="act-text">
-            <b className="act-title">{running ? (jobs.find((j) => j.id === (status.activeJob ?? identifyingId))?.label ?? health.label) : health.label}</b>
+            <b className="act-title">{running ? (jobs.find((j) => j.id === (status.activeJob ?? identifyingId))?.label ?? engineText(health.label)) : engineText(health.label)}</b>
             {running && <span className="act-step">{summaryTask ? stepWord(summaryTask.label) : t('Working')}</span>}
             {!running && waiting.length > 0 && <span className="act-step">{t('{count} waiting', { count: plural(waiting.length, 'album') })}</span>}
             {running && runMeta && <span className="act-step num">{runMeta}</span>}
@@ -204,7 +205,7 @@ export function ActivityBlock({
               </button>
             </div>
             <span className={`act-pill state ${tone === 'busy' ? 'running' : tone === 'error' ? 'failed' : tone === 'warn' ? 'paused' : 'done'}`}>
-              {health.label}
+              {engineText(health.label)}
             </span>
           </div>
 
@@ -219,7 +220,7 @@ export function ActivityBlock({
                     return (
                       <div className="act-op" key={task.id}>
                         <div className="act-op-top">
-                          <b>{workLabel(task.label)}</b>
+                          <b>{engineText(workLabel(task.label))}</b>
                           {opKey ? (
                             <button type="button" className="act-inline-btn danger" onClick={() => actions.cancel(opKey)}>
                               {t("Cancel")}</button>
@@ -232,7 +233,7 @@ export function ActivityBlock({
                             <span className={`jobs-bar-fill ${task.state === 'paused' ? 'paused' : 'running'}`} style={{ width: `${pct(task.done, task.total)}%` }} />
                           </div>
                         )}
-                        {meta && <small className="act-meta muted">{meta}</small>}
+                        {meta && <small className="act-meta muted">{engineText(meta)}</small>}
                       </div>
                     );
                   })}
@@ -305,7 +306,7 @@ export function ActivityBlock({
                                   </span>
                                 )}
                                 {activeMeta && (
-                                  <span className="jobs-row-meta muted" title={activeScanTask?.detail || undefined}>{activeMeta}</span>
+                                  <span className="jobs-row-meta muted" title={activeScanTask?.detail ? engineText(activeScanTask.detail) : undefined}>{activeMeta}</span>
                                 )}
                               </button>
                               {status.activeJob != null && (
@@ -388,9 +389,9 @@ export function ActivityBlock({
                 <div className="activity-history-list">
                   {finishedTasks.map((t) => (
                     <div className="task" key={t.id}>
-                      <div className="task-row"><b>{t.label}</b><span className={`state ${t.state}`}>{t.state}</span></div>
+                      <div className="task-row"><b>{engineText(t.label)}</b><span className={`state ${t.state}`}>{t.state}</span></div>
                       {(t.error || t.detail || t.total > 0) && (
-                        <small className="muted selectable">{t.error || t.detail || `${t.done.toLocaleString()} of ${t.total.toLocaleString()}`}</small>
+                        <small className="muted selectable">{engineText(t.error || t.detail) || `${t.done.toLocaleString()} of ${t.total.toLocaleString()}`}</small>
                       )}
                     </div>
                   ))}
@@ -412,7 +413,7 @@ export function ActivityBlock({
                 <div className="act-group">
                   <div className="act-label"><span>{t("Vision services")}</span><span>{visionReady}/{vision.length}</span></div>
                   <ul className="activity-models">
-                    {vision.map((model) => <li key={model.id ?? model.name}><span className={`dot ${model.ready ? 'ok' : 'no'}`} /><span className="activity-model-name" title={model.name}>{healthName(model)}</span><small title={model.detail}>{healthState(model)}</small></li>)}
+                    {vision.map((model) => <li key={model.id ?? model.name}><span className={`dot ${model.ready ? 'ok' : 'no'}`} /><span className="activity-model-name" title={model.name}>{healthName(model)}</span><small title={model.detail ? engineText(model.detail) : undefined}>{healthState(model)}</small></li>)}
                   </ul>
                 </div>
               )}
