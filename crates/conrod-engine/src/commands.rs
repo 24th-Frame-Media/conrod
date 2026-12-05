@@ -711,8 +711,7 @@ mod tests {
             Command::parse("models_status", json!({})),
             Ok(Command::ModelsStatus {})
         ));
-        let Ok(Command::RemovePack(a)) =
-            Command::parse("remove_pack", json!({"pack": "vehicles"}))
+        let Ok(Command::RemovePack(a)) = Command::parse("remove_pack", json!({"pack": "vehicles"}))
         else {
             panic!()
         };
