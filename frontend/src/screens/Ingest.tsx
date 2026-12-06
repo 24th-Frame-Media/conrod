@@ -14,18 +14,17 @@ import { albumSetting } from '../lib/album.mjs';
 import { applyOverrides, defaultSummary, overridesOf } from '../lib/presetPolicy.mjs';
 import { readsSubjects, subjectWords } from '../lib/subjects.mjs';
 import {
-  confidencePercent, confidenceTone, displayItem, elapsed, progressPercent, visibleWorkerLanes, workerGridMode, workerLanes,
-  type WorkerDensity,
+  confidencePercent, confidenceTone, displayItem, elapsed, fileName, progressPercent, visibleWorkerLanes, workerLanes,
 } from '../lib/identifyFlow.mjs';
 import {
-  identifyEta, identifyNodes, ingestIdentify, ingestNodes, ingestPhase, laneKey, laneState,
+  identifyEta, identifyNodes, ingestIdentify, ingestNodes, ingestPhase, laneFrame, laneKey, laneNumber, laneState, laneText, stepProgress,
   phaseRunning, phaseTone, starsText, stripItems, verdictText, visionExpected,
 } from '../lib/ingest.mjs';
 import { driveNote, heroSentence, leftWords, photoSteps, statusWord, stepName, stepStripStates, waitingLine } from '../lib/progressWords.mjs';
 import { activeWorkers, scanSeedFor } from '../lib/runSnapshot.mjs';
 import { visionHeader, visionOffReason, type VisionAction } from '../lib/vision.mjs';
 import { estimateEta, etaLabel, orderStages, overallCount, summaryLine } from '../lib/scan.mjs';
-import type { IdentifyLive, Job, RunSnapshot, ScanRecentFrame, Settings, Status } from '../lib/types';
+import type { IdentifyItem, IdentifyLive, Job, PipelineWorker, RunSnapshot, ScanRecentFrame, Settings, Status } from '../lib/types';
 import { scanFailureFor, type ScanFailure } from '../lib/scanError.mjs';
 import type { Runner } from '../state/hooks';
 import type { ScanLive } from '../state/useScanProgress';
@@ -96,6 +95,74 @@ export type IngestProps = {
 
 type Pick = { kind: 'car' | 'frame'; id: number };
 
+/** One row in the scan focus view's live queue. Built from either a scan worker or an identify lane. */
+type FocusEntry = {
+  key: string;
+  kind: 'scan' | 'vision';
+  worker: PipelineWorker | null;
+  lane: { worker: number; item: IdentifyItem | null; live: boolean } | null;
+  label: string;
+  stage: string;
+  file: string;
+  detail: string;
+  state: string;
+  ms: number | null;
+  progress: number | null;
+  hasFrame: boolean;
+};
+
+/**
+ * The compact live queue beside the focus frame. Rows have a fixed height and the
+ * list scrolls, so a worker arriving or finishing never changes the focus card.
+ */
+function ScanQueue({ entries, activeKey, onFocus, recent, total, more, showAll, onShowAll }: {
+  entries: FocusEntry[]; activeKey: string | null; onFocus: (key: string) => void; recent: ScanRecentFrame[];
+  total: number; more: boolean; showAll: boolean; onShowAll: () => void;
+}) {
+  return (
+    <aside className="scan-queue" aria-label={t("Workers")}>
+      <div className="scan-queue-head"><span>{t("Workers")}</span><span className="scan-queue-count mono">{entries.length}</span></div>
+      <div className="scan-queue-list">
+        {entries.map((entry) => {
+          const active = entry.key === activeKey;
+          return (
+            <button key={entry.key} type="button" className={`scan-queue-row${active ? ' active' : ''}`}
+              onClick={() => onFocus(entry.key)} title={entry.file || entry.detail}>
+              <span className="scan-queue-worker mono">{entry.label}</span>
+              <span className="scan-queue-main">
+                <span className="scan-queue-file mono">{entry.file || t('Waiting for a frame…')}</span>
+                <span className="scan-queue-sub">
+                  <span className="scan-queue-detail">{entry.detail}</span>
+                  {entry.progress != null && <span className="scan-queue-bar"><i style={{ width: `${Math.round(entry.progress * 100)}%` }} /></span>}
+                  {entry.ms != null && entry.ms > 0 && <span className="scan-queue-time mono">{elapsed(entry.ms)}</span>}
+                </span>
+              </span>
+              <span className={`scan-queue-stage ${entry.state}`}>{entry.stage}</span>
+            </button>
+          );
+        })}
+      </div>
+      {(more || showAll) && (
+        <button type="button" className="ghost small scan-queue-more" onClick={onShowAll}>
+          {showAll ? t("Show the busiest only") : tn('Show all {n} scan worker', 'Show all {n} scan workers', total, { n: total })}
+        </button>
+      )}
+      {recent.length > 0 && (
+        <div className="scan-queue-recent">
+          <div className="scan-queue-head scan-queue-recent-head"><span>{t("Just finished")}</span></div>
+          {recent.slice(0, 3).map((f) => (
+            <div className="scan-queue-recent-row" key={f.image_id}>
+              <span className="scan-queue-check"><Icon name="check" size={11} /></span>
+              <span className="mono" title={f.file}>{f.file || ''}</span>
+              <span className="scan-queue-stars">{starsText(f.stars)}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </aside>
+  );
+}
+
 /** "Found so far" as one line of figures under the progress bar: the counts the run already has, nothing else. */
 function Found({ entries }: { entries: [string, number][] }) {
   return (
@@ -165,10 +232,8 @@ export function IngestScreen({
   const [picked, setPicked] = useState<Pick | null>(null);
   const [filter, setFilter] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
-  const [density, setDensity] = useState<WorkerDensity>('auto');
-  const [overflow, setOverflow] = useState({ hasMore: false, hiddenBelow: 0 });
+  const [focusKey, setFocusKey] = useState<string | null>(null);
   const [stopping, setStopping] = useState(false);
-  const workersRef = useRef<HTMLElement | null>(null);
   const detailsRef = useRef<HTMLDetailsElement | null>(null);
   const decider = useDeciderProgress();
   // Prompts only ride on the cars being read and on the snapshot's active list, not on the
@@ -202,38 +267,6 @@ export function IngestScreen({
     }
     if (idLive?.current?.prompt) prompts.current[idLive.current.detection_id] = idLive.current.prompt;
   }, [idLive]);
-
-  const measureOverflow = () => {
-    const el = workersRef.current;
-    if (!el) return;
-    const remaining = el.scrollHeight - el.clientHeight - el.scrollTop;
-    if (remaining <= 18) {
-      setOverflow((prev) => (prev.hasMore || prev.hiddenBelow ? { hasMore: false, hiddenBelow: 0 } : prev));
-      return;
-    }
-    const bottom = el.getBoundingClientRect().bottom;
-    const cards = Array.from(el.querySelectorAll<HTMLElement>('.ing-lanes > .id-lane'));
-    const hiddenBelow = cards.filter((card) => card.getBoundingClientRect().top > bottom - 36).length;
-    setOverflow((prev) => (prev.hasMore && prev.hiddenBelow === hiddenBelow ? prev : { hasMore: true, hiddenBelow }));
-  };
-
-  useEffect(() => {
-    const el = workersRef.current;
-    if (!el) return undefined;
-    const raf = requestAnimationFrame(measureOverflow);
-    const onScroll = () => measureOverflow();
-    el.addEventListener('scroll', onScroll, { passive: true });
-    let ro: ResizeObserver | undefined;
-    if (typeof ResizeObserver !== 'undefined') {
-      ro = new ResizeObserver(measureOverflow);
-      ro.observe(el);
-    }
-    return () => {
-      cancelAnimationFrame(raf);
-      el.removeEventListener('scroll', onScroll);
-      ro?.disconnect();
-    };
-  }, [density, filter, showAll, picked, idLive, deciderLive, p]);
 
   const scanState = !p ? (running ? 'starting' : job?.status === 'error' ? 'error' : job?.status === 'done' || job?.status === 'done_errors' ? 'done' : 'idle')
     : p.state === 'running' && !running && job?.status !== 'scanning' ? 'stopped' : p.state === 'done_errors' ? 'done' : p.state;
@@ -331,9 +364,54 @@ export function IngestScreen({
   const liveWorkerCount = (showDecider && deciderLive && (deciderLive.busy > 0 || deciderLive.state === 'loading' || deciderLive.state === 'running') ? 1 : 0)
     + (showScan ? picks.lanes.filter((w) => laneState(w, paused) === 'busy').length : 0)
     + (showVision ? shownVisionLanes.filter((l) => l.live).length : 0);
-  const gridMode = workerGridMode(visibleWorkerCount, { soloDecider: showDecider && visibleWorkerCount === 1, density });
-  const laneLayout: 'card' | 'tile' = gridMode === 'tiles' ? 'tile' : 'card';
-  const deciderLayout: 'hero' | 'card' | 'tile' = gridMode === 'hero' ? 'hero' : laneLayout;
+
+  // The focus view reads both kinds of worker into one stable list. Scan lanes
+  // and identify lanes keep their own cards; the queue only carries summaries.
+  const scanEntries: FocusEntry[] = showScan ? picks.lanes.map((worker) => {
+    const state = laneState(worker, paused);
+    const frame = laneFrame(worker, p?.recent ?? []);
+    const step = stepProgress(worker.step, worker.stage);
+    return {
+      key: `scan:${laneKey(worker)}`,
+      kind: 'scan',
+      worker,
+      lane: null,
+      label: `W${String(laneNumber(worker)).padStart(2, '0')}`,
+      stage: worker.stage,
+      file: frame.file || '',
+      detail: verdictText(frame.verdict, frame.panning) || laneText(worker, paused),
+      state,
+      ms: worker.ms_in_step ?? null,
+      progress: step ? (step.at + 1) / step.total : null,
+      hasFrame: Boolean(frame.thumb_url || frame.file),
+    };
+  }) : [];
+  const visionEntries: FocusEntry[] = showVision ? shownVisionLanes.map((lane) => {
+    const item = lane.item;
+    const stage = ocrPhase ? t('OCR') : t('Vision');
+    const makeModel = vehicleName(item?.make, item?.model);
+    return {
+      key: `vision:${lane.worker}`,
+      kind: 'vision',
+      worker: null,
+      lane,
+      label: `W${String(lane.worker + 1).padStart(2, '0')}`,
+      stage,
+      file: item ? fileName(item) : '',
+      detail: makeModel || item?.plate || item?.number || (lane.live ? t('Reading…') : t('Waiting for a frame…')),
+      state: lane.live ? 'busy' : item ? 'done' : 'idle',
+      ms: item?.ms ?? null,
+      progress: null,
+      hasFrame: Boolean(item),
+    };
+  }) : [];
+  const focusEntries = [...scanEntries, ...visionEntries];
+  // Prefer a lane that already holds a frame; a temporary empty lane never takes the big card.
+  const preferredFocus = focusEntries.find((entry) => entry.hasFrame) ?? focusEntries[0] ?? null;
+  const activeFocusKey = focusKey && focusEntries.some((entry) => entry.key === focusKey) ? focusKey : preferredFocus?.key ?? null;
+  const focus = focusEntries.find((entry) => entry.key === activeFocusKey) ?? null;
+  const focusMode = Boolean(focus);
+  const deciderLayout: 'hero' | 'card' = showDecider && focusEntries.length === 0 ? 'hero' : 'card';
 
   const total = stages[0]?.total || p?.total || job.total;
   const smoothed = scan && p && scanCount
@@ -636,7 +714,7 @@ export function IngestScreen({
             <div className={`ing-body${run && onSettingsSaved ? '' : ' solo'}`}>
               <div className="ing-main">
                 <div className="ing-workers-shell">
-              <section aria-label={t("Workers")} className="ing-workers" ref={workersRef}>
+              <section aria-label={t("Workers")} className={`ing-workers${focusMode ? ' scan-focus' : ''}`}>
                 {!(detailCar || detailFrame) && (
                   <div className="ing-workers-head">
                     <div className="section-label">
@@ -651,21 +729,6 @@ export function IngestScreen({
                         {t('Showing {stage}', { stage: t(nodes.find((n) => n.filter === filter)?.label ?? filter) })}
                         <button type="button" aria-label={t("Show all workers")} onClick={() => { setFilter(null); setShowAll(false); }}><Icon name="x" size={12} /> {t("Clear")}</button>
                       </span>
-                    )}
-                    {visibleWorkerCount > 0 && (
-                      <div className="ing-density" role="group" aria-label={t("Worker card layout")}>
-                        {(['auto', 'cards', 'tiles'] as const).map((opt) => (
-                          <button
-                            key={opt}
-                            type="button"
-                            className={`mono${density === opt ? ' on' : ''}`}
-                            aria-pressed={density === opt}
-                            onClick={() => setDensity(opt)}
-                          >
-                            {opt === 'auto' ? t("Auto") : opt === 'cards' ? t("Cards") : t("Tiles")}
-                          </button>
-                        ))}
-                      </div>
                     )}
                   </div>
                 )}
@@ -682,20 +745,27 @@ export function IngestScreen({
                         <span className="muted">{phase === 'group' ? t('Matching {count} frames into bursts. This step has no workers to show.', { count: total.toLocaleString() }) : t("Ranking each burst for a suggested keeper. This step has no workers to show.")}</span>
                       </div>
                     )}
-                    <div className={`id-lanes ing-lanes ing-lanes-${gridMode}${visibleWorkerCount === 1 && gridMode !== 'hero' ? ' single' : ''}`}>
-                      {showDecider && deciderLive && <DeciderLane live={deciderLive} serving={decisionService} layout={deciderLayout} paused={identifyPaused} />}
-                      {showScan && picks.lanes.map((worker) => <ScanLane key={laneKey(worker)} worker={worker} paused={paused} recent={p?.recent ?? []} layout={laneLayout} />)}
-                      {showVision && shownVisionLanes.map((lane) => (
-                        <IdentifyLane key={`vision:${lane.worker}`} name={ocrPhase ? t('OCR') : t('Vision')} ocrOnly={ocrPhase} layout={laneLayout} worker={lane.worker} item={lane.item} live={lane.live} visionOff={visionOff} onVisionAction={onVisionAction} subject={subject}
-                          prompt={lane.item ? lane.item.prompt ?? prompts.current[lane.item.detection_id] : undefined}
-                          onOpen={() => lane.item && pickCar(lane.item.detection_id)} />
-                      ))}
-                    </div>
-                    {showScan && (picks.hidden > 0 || showAll) && (
-                      <button type="button" className="ghost small ing-more" onClick={() => setShowAll((v) => !v)}>
-                        {showAll ? t("Show the busiest only") : tn('Show all {n} scan worker', 'Show all {n} scan workers', picks.lanes.length + picks.hidden, { n: picks.lanes.length + picks.hidden })}
-                      </button>
+                    {showDecider && deciderLive && (
+                      <div className="scan-decider-card">
+                        <DeciderLane live={deciderLive} serving={decisionService} layout={deciderLayout} paused={identifyPaused} />
+                      </div>
                     )}
+                    {focus ? (
+                      <div className="scan-focus-wrap">
+                        <div className="scan-focus-card">
+                          {focus.kind === 'scan' && focus.worker ? (
+                            <ScanLane key={focus.key} worker={focus.worker} paused={paused} recent={p?.recent ?? []} layout="tile" />
+                          ) : focus.lane ? (
+                            <IdentifyLane key={focus.key} name={ocrPhase ? t('OCR') : t('Vision')} ocrOnly={ocrPhase} layout="tile" worker={focus.lane.worker} item={focus.lane.item} live={focus.lane.live} visionOff={visionOff} onVisionAction={onVisionAction} subject={subject}
+                              prompt={focus.lane.item ? focus.lane.item.prompt ?? prompts.current[focus.lane.item.detection_id] : undefined}
+                              onOpen={() => focus.lane?.item && pickCar(focus.lane.item.detection_id)} />
+                          ) : null}
+                        </div>
+                        <ScanQueue entries={focusEntries} activeKey={focus.key} onFocus={setFocusKey} recent={p?.recent ?? []}
+                          total={picks.lanes.length + picks.hidden} more={showScan && picks.hidden > 0} showAll={showAll}
+                          onShowAll={() => setShowAll((value) => !value)} />
+                      </div>
+                    ) : null}
                   </>
                 ) : (
                   <p className="muted ing-empty-note">
@@ -705,20 +775,6 @@ export function IngestScreen({
                   </p>
                 )}
               </section>
-              {!(detailCar || detailFrame) && overflow.hasMore && (
-                <>
-                  <button
-                    type="button"
-                    className="ing-overflow-pill mono"
-                    onClick={() => workersRef.current?.scrollBy({ top: 240, behavior: 'smooth' })}
-                  >
-                    {overflow.hiddenBelow > 0
-                      ? t('+{n} more {workers} below', { n: overflow.hiddenBelow, workers: tn('worker', 'workers', overflow.hiddenBelow) })
-                      : t("More below")}
-                    <Icon name="arrowDown" size={12} />
-                  </button>
-                </>
-              )}
             </div>
           </div>
 
