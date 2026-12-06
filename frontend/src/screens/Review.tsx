@@ -684,7 +684,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
   }
   const filtered = filters.search !== '' || filters.facet !== null || filters.view !== 'all' || filters.minStars > 0 || filters.label !== null;
   const emptyState = (
-    <Empty icon="images" title={t(filtered && frames.length > 0 ? tx('Nothing matches these filters') : rv.loading ? tx('Loading this album…') : scanning ? tx('Waiting for the first frames…') : tx('No photos yet'))}>
+    <Empty icon="images" title={t(filtered && frames.length > 0 ? tx('Nothing matches these filters') : scanning ? tx('Waiting for the first frames…') : tx('No photos yet'))}>
       {filtered && <button className="ghost" onClick={() => patchFilters({ ...defaultFilters })}>{t("Clear filters")}</button>}
     </Empty>
   );
@@ -1354,10 +1354,10 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
               culled={(f) => Boolean(facts.get(f.id)?.cull)} onToggle={toggleStack} onSelect={selectFrame} onOpen={openViewer} onPick={acceptSuggestion}
               onDecide={(id, values) => decide(values, id)} onReject={(id, rejected) => decide({ rejected }, id)} onStackAction={(stack, mode) => stackAction(mode, stack)}
               ariaLabel={groupingNow === 'dupes' ? 'Duplicate stacks' : groupingNow === 'vehicles' ? 'Vehicle stacks' : 'Burst stacks'} minW={cell}
-              empty={allFailed ? failedState : emptyState} />
+              empty={allFailed ? failedState : rv.loading ? null : emptyState} />
           : <PhotoGrid frames={allFailed ? [] : frames} facts={facts} ranks={ranks} keepers={keepers} singletons={singletons} suggestions={suggestions} selected={selected} flashId={flashId} onSelect={selectFrame} onOpen={openViewer} onCols={setCols} minW={Math.round(cell * 0.75)}
               chrome={gridChrome} checked={picked} onToggle={togglePicked} selecting={picking || picked.size > 0}
-              onReject={(id, rejected) => decide({ rejected }, id)} onPick={acceptSuggestion} empty={allFailed ? failedState : emptyState} />}
+              onReject={(id, rejected) => decide({ rejected }, id)} onPick={acceptSuggestion} empty={allFailed ? failedState : rv.loading ? null : emptyState} />}
         {rv.loading && (
           <div className="grid-loading" role="status" aria-live="polite">
             <span className="image-spinner" aria-hidden="true" />

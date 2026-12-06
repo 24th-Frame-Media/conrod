@@ -219,7 +219,7 @@ const TABLE = new Set([
   "preset.label",
   "r.label",
   "resolveNav(navOfSection(section)).label",
-  "filtered && frames.length > 0 ? tx('Nothing matches these filters') : rv.loading ? tx('Loading this album…') : scanning ? tx('Waiting for the first frames…') : tx('No photos yet')",
+  "filtered && frames.length > 0 ? tx('Nothing matches these filters') : scanning ? tx('Waiting for the first frames…') : tx('No photos yet')",
   "roleLabel(b, role, main.byAf)",
   "row.hint",
   "row.label",
