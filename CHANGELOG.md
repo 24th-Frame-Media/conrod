@@ -5,6 +5,14 @@ What changed in Conrod, release by release, in plain language. Generated from th
 
 Installers and checksums are on the [releases page](https://github.com/24th-Frame-Media/conrod/releases).
 
+## 1.0.7 - 2026-12-06
+
+The built-in Conrod Decider now judges moments out of the box, so its maybes and sure moments appear in Review.
+
+### Improved
+
+- The built-in Conrod Decider now judges moments whenever it is switched on, even when no moments service has been added. Its calibrated maybes and sure moments appear in Review. A moments service you choose yourself still wins.
+
 ## 1.0.6 - 2026-12-06
 
 One frame in focus on the scan screen, sharper culling for blurred and obstructed frames, and honest moments.

@@ -1,5 +1,18 @@
 [
   {
+    "version": "1.0.7",
+    "date": "2026-12-06",
+    "highlights": "The built-in Conrod Decider now judges moments out of the box, so its maybes and sure moments appear in Review.",
+    "sections": [
+      {
+        "title": "Improved",
+        "items": [
+          "The built-in Conrod Decider now judges moments whenever it is switched on, even when no moments service has been added. Its calibrated maybes and sure moments appear in Review. A moments service you choose yourself still wins."
+        ]
+      }
+    ]
+  },
+  {
     "version": "1.0.6",
     "date": "2026-12-06",
     "highlights": "One frame in focus on the scan screen, sharper culling for blurred and obstructed frames, and honest moments.",

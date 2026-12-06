@@ -8,7 +8,7 @@ default-members = ["crates/conrod-core", "crates/conrod-vision", "crates/conrod-
 
 
 [workspace.package]
-version = "1.0.6"
+version = "1.0.7"
 edition = "2021"
 license = "AGPL-3.0-only"
 repository = "https://github.com/24th-Frame-Media/conrod"
