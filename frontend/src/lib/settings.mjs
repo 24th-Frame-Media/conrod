@@ -399,8 +399,15 @@ export const OVERRIDABLE = [
   { key: 'moments_threshold', label: tx('Moment confidence') },
 ];
 
-/** Whole objects that behave like one field on the page, and the tab they dirty. */
-const EXTRA_KEY_TABS = { vlm_services: 'identification', moments_services: 'identification', model_size: 'identification' };
+/** Whole objects and thin keys that behave like one field on the page, and the tab they dirty. */
+const EXTRA_KEY_TABS = {
+  vlm_services: 'identification',
+  moments_services: 'identification',
+  model_size: 'identification',
+  // Changed from the AI card, but not a row of its own on the page.
+  vlm_pack: 'identification',
+  identify_decision: 'identification',
+};
 
 const sectionOf = new Map();
 for (const section of SECTIONS) for (const key of section.keys) sectionOf.set(key, section);
@@ -418,7 +425,7 @@ export function fieldsOf(sectionId) {
   return (section?.keys ?? []).map((key) => FIELDS[key]).filter(Boolean);
 }
 
-function sameValue(a, b) {
+export function sameValue(a, b) {
   if (a === b) return true;
   if (typeof a !== typeof b) return false;
   if (a && b && typeof a === 'object') {

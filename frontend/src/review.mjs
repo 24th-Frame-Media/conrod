@@ -11,6 +11,7 @@ export const subjectExcluded = (frame, d) => Boolean(frame.rejected || d.rejecte
 export const frameFlaw = frame => frame.flaw && frame.manual_stars == null && !(frame.set_id != null && frame.flaw !== 'blurred') ? frame.flaw : null;
 /** One plain sentence for a frame's own fault. */
 export const flawWords = flaw => flaw === 'blurred' ? t('Nothing in this frame is in focus.')
+  : flaw === 'obstructed' ? t('Something is in front of the subject: a fence, barrier or pole.')
   : flaw === 'overexposed' ? t('Blown out: the highlights are clipped beyond recovery.')
   : flaw === 'underexposed' ? t('Too dark: the shadows are crushed beyond recovery.') : null;
 export const frameExcluded = (frame, detections) => Boolean(frame.rejected || frameFlaw(frame) || (detections.length && detections.every(d => subjectExcluded(frame, d)) && !focusSharp(frame)));

@@ -562,7 +562,7 @@ export function helperView(helperId, f = {}) {
     if (readyOnline.length) return view(t('Ready'), 'ok', t('Judged by {services}.', { services: joinNames(readyOnline) }), null, false);
     if (f.carReader) {
       const key = keyless ? ` ${t('Add your {service} key under Advanced to use it instead.', { service: keyless.service })}` : '';
-      return view(t('Uses photo reader'), 'ok', `${t('The photo reader judges moments for now.')}${later}${key}`);
+      return view(t('Uses photo reader'), 'ok', `${t('The photo reader reads vehicles only, so it cannot judge moments reliably. Add a moments helper for reliable results.')}${later}${key}`);
     }
     if (keyless) return view(t('Needs a key'), 'quiet', t('Add your {service} key under Advanced to judge moments.', { service: keyless.service }), { kind: 'key', label: t('Add key') });
     return view(t('Skipped for now'), 'quiet', `${t('Nothing can judge moments yet. Switch on Reads subjects, or add an online helper.')}${later}`);

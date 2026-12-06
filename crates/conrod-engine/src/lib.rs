@@ -715,15 +715,23 @@ pub struct BareFrame {
 }
 
 /// One function rates every subject-less frame, so the scan and a re-score
-/// cannot disagree about it.
+/// cannot disagree about it. `af_subject` is the camera's focus area's score
+/// when that area *is* the subject (`afsubject::apply`/`decide`); it is the
+/// only word on what such a frame is of, so a sharp fence, gantry or spectator
+/// elsewhere must not stand in for it.
 #[doc(hidden)]
-pub fn bare_frame(grey: &Gray, strictness: &str) -> BareFrame {
+pub fn bare_frame(grey: &Gray, strictness: &str, af_subject: Option<f64>) -> BareFrame {
     let focus = sharpness::measure(grey, None, None);
     // The raw whole-frame score is kept before any rescue: a burst where the
     // other frames have a subject rates the missed frame on this.
     let whole = focus.measured.then_some(focus.score);
     let focal = sharpness::focal_score(grey);
-    let score = if focus.panning {
+    let score = if let Some(af) = af_subject {
+        // The camera focused here, and the detector found nothing: this area
+        // is the subject. Any sharp detail outside it is foreground or
+        // background, not evidence that the intended subject is sharp.
+        Some(af)
+    } else if focus.panning {
         // A pan is rated on the picture, and its cap is the whole point: the
         // car is sharp, the frame around it is not, and "how much of the frame
         // is sharp" decides the stars. The detail-shot rescue must not undo
@@ -735,12 +743,24 @@ pub fn bare_frame(grey: &Gray, strictness: &str) -> BareFrame {
         //
         // Flat subject matter -- an empty wall, a worktop, a ceiling -- has
         // too little texture for either tile ratio, and a sharp interior
-        // frame reads as soft. The edge blur of the frame's sharpest
-        // direction asks only whether any edge is sharp, which is the same
-        // question `focal_score` asks of the tiles.
+        // frame reads as soft. The edge blur asks only whether any edge is
+        // sharp, which is the same question `focal_score` asks of the tiles.
+        //
+        // It must hold in every measured direction, not just the one that
+        // happens to be crisp: a horizontally smeared subject still has sharp
+        // vertical edges, and a fence has one crisp direction. Using the
+        // best direction alone let those frames read perfectly sharp. Where
+        // only one direction is measurable (a genuinely flat subject), that
+        // direction is all there is, so it stands.
         let edges = conrod_vision::edgeblur::measure(grey, None);
+        let directions = edges.dirs.iter().filter(|sigma| sigma.is_finite()).count();
+        let sigma = if directions >= 2 {
+            edges.sigma_worst
+        } else {
+            edges.sigma_best
+        };
         let edge = sharpness::rating_from_blur(
-            conrod_vision::edgeblur::at_reference(edges.sigma_best, grey.width.max(grey.height)),
+            conrod_vision::edgeblur::at_reference(sigma, grey.width.max(grey.height)),
             sharpness::BlurStrictness::parse(strictness),
         );
         let mut score = sharpness::subjectless_score(&focus, focal);
@@ -1163,7 +1183,6 @@ pub(crate) fn rate_detection(det: &detect::Detection, c: &DetectCtx) -> Option<S
     // that runs off the frame edge keeps its focus rating. How much of it
     // the edge took rides `cut_sides` and the framing score, which rank
     // frames of a burst without pulling one below the keeper bar.
-    let rating = focus.score;
     // A held pan is a *sharp subject over a streaked background*, not a
     // blurred subject: the camera moved with the subject, so the subject
     // stays sharp while everything else is one set of parallel streaks.
@@ -1188,6 +1207,14 @@ pub(crate) fn rate_detection(det: &detect::Detection, c: &DetectCtx) -> Option<S
     focus.panning = c.preset.pan_compatible()
         && subject_not_blurred
         && pan.is_some_and(|p| p.coherence >= conrod_vision::streaks::PAN_COHERENCE);
+    // A foreground edge crossed over the body -- a fence, armco, pole or
+    // marshal in front -- is not the car, whether the foreground is sharp or
+    // defocused. The pan flag is the legitimate exception: there the subject
+    // is sharp and the background is the smear.
+    if !focus.panning && sharpness::obstructed(grey, Some(det.bbox)) == Some(true) {
+        focus.score = focus.score.min(flaw::OBSTRUCTION_CAP);
+    }
+    let rating = focus.score;
     let motion = pan_motion(focus.panning, pan);
     let placed = vis_framing::framing([fw as f64, fh as f64], det.bbox, &others, motion, c.tilt);
     let framing_score = c
@@ -1435,8 +1462,17 @@ pub fn cull_frame_live(
     step("sharpness");
     // A frame with no subject is rated by the same function a re-score rates it
     // by, so the two cannot differ; a frame with subjects keeps the plain
-    // measured whole-frame score it always had.
-    let bare = subjects.is_empty().then(|| bare_frame(&grey, &strictness));
+    // measured whole-frame score it always had. The camera's focus area is
+    // decided first because a missed frame is rated on it, not on whatever
+    // sharp edge happens to be elsewhere in the picture.
+    afsubject::main_vehicle(&mut subjects, af);
+    // Where the camera focused outside every detection, the focus area is the
+    // subject: the detections are bystanders and the frame is rescued to its
+    // score, never dragged down by it (see `afsubject::rescue`).
+    let af_sharpness = afsubject::apply(&mut subjects, &grey, af, &strictness).subject();
+    let bare = subjects
+        .is_empty()
+        .then(|| bare_frame(&grey, &strictness, af_sharpness));
     let whole = match &bare {
         Some(bare) => bare.score,
         None => {
@@ -1447,12 +1483,6 @@ pub fn cull_frame_live(
     // Only the vehicle the camera focused on is the frame's subject; every
     // other car in the picture is a background car the photographer did not
     // point at. Without a usable AF area the sharpest car is the subject.
-    afsubject::main_vehicle(&mut subjects, af);
-    // Where the camera focused outside every detection, the focus area is the
-    // subject: the detections are bystanders and the frame is rescued to its
-    // score, never dragged down by it (see `afsubject::rescue`).
-    let af_sharpness = afsubject::apply(&mut subjects, &grey, af, &strictness).subject();
-    // The frame as its main subject reads it; background cars never rate it.
     let detected_panning = subjects
         .iter()
         .any(|s| !s.bystander && matches!(s.region_type, "vehicle" | "person") && s.panning);
@@ -1486,7 +1516,7 @@ pub fn cull_frame_live(
     // The frame's own fault is judged from the same numbers a re-score stores
     // and re-reads (`flaw`), so nothing in focus anywhere, or a blown or
     // crushed frame, cannot be rated high by any of the paths above.
-    let census = flaw::census(&grey, exposure.as_ref(), subject_box);
+    let census = flaw::census(&grey, exposure.as_ref(), subject_box, detected_panning);
     let frame_flaw = flaw::judge(
         &census,
         exposure.as_ref().map(|e| e.shadow_clip),
@@ -2264,7 +2294,7 @@ mod tests {
     #[test]
     fn a_bare_frame_keeps_its_sharp_detail_but_reads_soft_as_a_whole() {
         let shot = detail_shot(768, 0.06);
-        let bare = bare_frame(&shot, "critical");
+        let bare = bare_frame(&shot, "critical", None);
         let score = bare.score.expect("a measurable frame");
         let whole = bare.whole.expect("a measurable frame");
         assert!(
@@ -2278,6 +2308,25 @@ mod tests {
         assert!(
             whole < score,
             "the whole frame reads softer than its detail: {whole} vs {score}"
+        );
+    }
+
+    #[test]
+    fn a_bare_frame_rates_the_focus_area_not_a_sharp_detail_elsewhere() {
+        // A sharp badge against a thrown-out background, and the camera focused
+        // on a different, soft part of the frame: the sharp badge is not the
+        // intended subject.
+        let shot = detail_shot(768, 0.06);
+        let detail = bare_frame(&shot, "critical", None)
+            .score
+            .expect("a measurable frame");
+        let focused = bare_frame(&shot, "critical", Some(0.40))
+            .score
+            .expect("the focus area is the subject");
+        assert_eq!(focused, 0.40);
+        assert!(
+            detail > focused,
+            "the old rescue found the sharp detail: {detail} vs {focused}"
         );
     }
 

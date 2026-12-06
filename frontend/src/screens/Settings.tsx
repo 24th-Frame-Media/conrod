@@ -9,7 +9,7 @@ import { plural } from '../lib/format';
 import { updatesView } from '../lib/updates.mjs';
 
 import {
-  FIELDS, NAV, SECTIONS, albumOverrideCounts, dirtyKeys, dirtyNav, navOfSection, resolveNav, searchFields,
+  FIELDS, NAV, SECTIONS, albumOverrideCounts, dirtyKeys, dirtyNav, navOfSection, resolveNav, sameValue, searchFields,
   type SettingsField, type SettingsNavId,
 } from '../lib/settings.mjs';
 import { SettingsRow, SettingsSection, SettingRow } from '../components/SettingsFields';
@@ -192,7 +192,7 @@ function AboutLibrary({ albumCount, totalPhotos, knownCount, overrides, onOpenWi
           hint={t("Names Conrod has read before, so it can fill blanks next time.")}
           control={(
             <div className="settings-control-group">
-              <span className="settings-value">{knownCount === null ? t('None') : knownCount.toLocaleString()}</span>
+              <span className="settings-value">{knownCount === null ? t('None') : fmtNumber(knownCount)}</span>
               <button type="button" className="ghost small" onClick={onOpenKnown}>{t("Open known vehicles")}</button>
             </div>
           )}
@@ -255,6 +255,9 @@ export function Settings({ settings, identifyVram = null, onSaved, run, toast, j
   const [knownCount, setKnownCount] = useState<number | null>(null);
 
   const pending = useRef<Awaited<ReturnType<typeof check>> | null>(null);
+  // One automatic check per visit: `checkForUpdates` changes identity when the
+  // version lands, and must not fire the GitHub check a second time.
+  const autoCheckedUpdate = useRef(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [upToDate, setUpToDate] = useState(false);
   const [updateError, setUpdateError] = useState<string | null>(null);
@@ -299,7 +302,11 @@ export function Settings({ settings, identifyVram = null, onSaved, run, toast, j
     }
   }, [toast, appVersion, flatpak]);
 
-  useEffect(() => { if (!flatpak) void checkForUpdates(false); }, [checkForUpdates, flatpak]);
+  useEffect(() => {
+    if (flatpak || autoCheckedUpdate.current) return;
+    autoCheckedUpdate.current = true;
+    void checkForUpdates(false);
+  }, [checkForUpdates, flatpak]);
 
   /** Download the signed bundle, let Tauri install it in place, then restart. */
   const handleInstallUpdate = () => void run(async () => {
@@ -386,7 +393,7 @@ export function Settings({ settings, identifyVram = null, onSaved, run, toast, j
       <span className={`save-state${changedCount ? ' is-dirty' : ''}`} role="status" aria-live="polite">
         <span className="save-dot" aria-hidden="true" />
         {changedCount
-          ? <><b>{tn('{n} unsaved change', '{n} unsaved changes', changedCount, { n: changedCount })}</b><span className="muted"> {t("in")} {dirtyTabsNamed.map((n) => t(n)).join(', ')}</span></>
+          ? <><b>{tn('{n} unsaved change', '{n} unsaved changes', changedCount, { n: changedCount })}</b>{dirtyTabsNamed.length > 0 && <span className="muted"> {t("in")} {dirtyTabsNamed.map((n) => t(n)).join(', ')}</span>}</>
           : t("All changes saved")}
       </span>
       <span className="spacer" />
@@ -491,7 +498,7 @@ export function Settings({ settings, identifyVram = null, onSaved, run, toast, j
                         key={match.key}
                         field={FIELDS[match.key]}
                         value={draft[match.key]}
-                        changed={draft[match.key] !== settings[match.key]}
+                        changed={!sameValue(draft[match.key], settings[match.key])}
                         {...(rowProps(FIELDS[match.key]) ?? {})}
                         onChange={(value) => setValue(match.key, value)}
                       />

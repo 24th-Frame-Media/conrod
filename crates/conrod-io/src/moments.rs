@@ -101,8 +101,11 @@ pub fn vlm_schema(vocab: &[Moment]) -> Value {
     })
 }
 
-/// A vision-model reply as readings. Tags outside the vocabulary are dropped;
-/// a model that says it is unsure produces maybes, never sure moments.
+/// A vision-model reply as readings. `moments` is the moments prompt's own key;
+/// a vehicle-read reply names the same visible effects under `action`, so those
+/// tags are read too. Tags outside the vocabulary are dropped; a model that
+/// says it is unsure produces maybes, never sure moments. An empty `action`
+/// list is still no moment: only populated tags are kept.
 pub fn read_vlm_reply(reply: &Value, vocab: &[Moment]) -> MomentVerdict {
     let confidence = reply
         .get("confidence")
@@ -114,16 +117,22 @@ pub fn read_vlm_reply(reply: &Value, vocab: &[Moment]) -> MomentVerdict {
         VLM_UNSURE_P
     };
     let mut readings: Vec<MomentReading> = Vec::new();
-    for tag in reply
+    // A non-empty moments list is the judge's own answer. An empty one may be a
+    // vehicle-shaped reply that also names its real action tags, so fall back
+    // to those rather than dropping a populated read.
+    let moments = reply
         .get("moments")
         .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        let Some(tag) = tag.as_str().map(str::trim) else {
+        .filter(|tags| !tags.is_empty());
+    let tags = moments.or_else(|| reply.get("action").and_then(Value::as_array));
+    for tag in tags.into_iter().flatten() {
+        let Some(tag) = tag
+            .as_str()
+            .map(|tag| tag.trim().to_lowercase().replace([' ', '-'], "_"))
+        else {
             continue;
         };
-        if vocab.iter().any(|m| m.key == tag) && !readings.iter().any(|r| r.tag == tag) {
+        if vocab.iter().any(|m| m.key == tag.as_str()) && !readings.iter().any(|r| r.tag == tag) {
             readings.push(MomentReading {
                 tag: tag.to_string(),
                 p,
@@ -704,6 +713,31 @@ mod tests {
         assert!(read_vlm_reply(&json!("nonsense"), vocab)
             .readings
             .is_empty());
+    }
+
+    #[test]
+    fn a_vehicle_shaped_reply_keeps_its_populated_action_tags() {
+        let vocab = vocabulary(ShootPreset::MotorsportTrack);
+        let reply = json!({
+            "make": "Toyota",
+            "model": "GR Supra",
+            "action": ["tyre smoke", "wheel_lift", "not_a_moment"],
+            "confidence": 0.9
+        });
+        let verdict = read_vlm_reply(&reply, vocab);
+        let tags: Vec<&str> = verdict.readings.iter().map(|r| r.tag.as_str()).collect();
+        assert_eq!(tags, ["tyre_smoke", "wheel_lift"]);
+        assert!(verdict.readings.iter().all(|r| r.p == VLM_CONFIDENT_P));
+        // The car reader saw no action: that is still no moment, never a made-up one.
+        assert!(
+            read_vlm_reply(&json!({"make": "Toyota", "action": []}), vocab)
+                .readings
+                .is_empty()
+        );
+        // A moments reply wins over a stray action list.
+        let both =
+            json!({"moments": ["close_racing"], "action": ["tyre_smoke"], "confidence": 0.9});
+        assert_eq!(read_vlm_reply(&both, vocab).readings[0].tag, "close_racing");
     }
 
     #[test]

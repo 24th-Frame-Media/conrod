@@ -10,12 +10,12 @@
 //! (`edgeblur::detail_at`), and how much of the subject, or of the whole frame,
 //! sits at clipped white or clipped black (`exposure`).
 //!
-//! The pixels are read once, at scan or re-score, and only the three numbers are
-//! stored (`images.detail_edges`, `white_clip`, `black_clip`). The verdict is
-//! derived from them at rating time ([`judge`]), so a preset or a toggle
-//! changes it without another read, and a scan, a re-score and a re-rate cannot
-//! disagree about it. The frame's rating is capped by [`Flaw::cap`] and its
-//! reason stored as `images.flaw`.
+//! The pixels are read once, at scan or re-score, and only the four numbers are
+//! stored (`images.detail_edges`, `white_clip`, `black_clip`, `obstructed`). The
+//! verdict is derived from them at rating time ([`judge`]), so a preset or a
+//! toggle changes it without another read, and a scan, a re-score and a re-rate
+//! cannot disagree about it. The frame's rating is capped by [`Flaw::cap`] and
+//! its reason stored as `images.flaw`.
 use conrod_core::profile::PresetPolicy;
 use conrod_core::settings::Settings;
 use conrod_vision::edgeblur;
@@ -53,12 +53,19 @@ pub const BLACK_FRAME_FLAW: f64 = 0.80;
 pub const BLURRED_CAP: f64 = 0.25;
 /// What a blown or crushed frame is rated at most.
 pub const EXPOSURE_CAP: f64 = 0.40;
+/// What an obstructed frame is rated at most: three stars, the keeper floor.
+/// A fence, armco, pole or marshal in front is real and worth showing, but the
+/// picture is still a record and must not be culled on a signal that can be
+/// fooled by a sharp badge on a soft car.
+pub const OBSTRUCTION_CAP: f64 = conrod_vision::sharpness::STAR_BANDS[2].0;
 
 /// One fault a frame can carry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Flaw {
     /// No in-focus detail anywhere in the frame.
     Blurred,
+    /// A foreground edge crossed over the subject, sharp or defocused.
+    Obstructed,
     /// Blown out beyond recovery.
     Overexposed,
     /// Crushed to black beyond recovery.
@@ -70,6 +77,7 @@ impl Flaw {
     pub fn reason(self) -> &'static str {
         match self {
             Flaw::Blurred => "blurred",
+            Flaw::Obstructed => "obstructed",
             Flaw::Overexposed => "overexposed",
             Flaw::Underexposed => "underexposed",
         }
@@ -78,16 +86,24 @@ impl Flaw {
     pub fn parse(reason: &str) -> Option<Flaw> {
         match reason {
             "blurred" => Some(Flaw::Blurred),
+            "obstructed" => Some(Flaw::Obstructed),
             "overexposed" => Some(Flaw::Overexposed),
             "underexposed" => Some(Flaw::Underexposed),
             _ => None,
         }
     }
 
+    /// Is this fault hard enough to keep the frame out of the keeper pass?
+    /// An obstruction caps the rating, but the frame is still a record.
+    pub fn culls(self) -> bool {
+        !matches!(self, Flaw::Obstructed)
+    }
+
     /// The most a frame with this fault can be rated.
     pub fn cap(self) -> f64 {
         match self {
             Flaw::Blurred => BLURRED_CAP,
+            Flaw::Obstructed => OBSTRUCTION_CAP,
             Flaw::Overexposed | Flaw::Underexposed => EXPOSURE_CAP,
         }
     }
@@ -104,6 +120,10 @@ pub struct Census {
     pub white_clip: Option<f64>,
     /// Clipped-black share of the judged region.
     pub black_clip: Option<f64>,
+    /// A sharp foreground edge (fence, armco, pole, marshal) over or in front
+    /// of the judged subject. `None` when the region was not measured (no
+    /// subject box) or too small to tile.
+    pub obstructed: Option<bool>,
 }
 
 /// The region a frame's exposure is judged on, as fractions of the upright
@@ -139,7 +159,12 @@ pub fn subject_box(
 
 /// Read the frame once: its strong edges from `grey`, its clipped shares from
 /// the exposure measure (which already holds the subject box it was given).
-pub fn census(grey: &Gray, exposure: Option<&Exposure>, subject: Option<[f64; 4]>) -> Census {
+pub fn census(
+    grey: &Gray,
+    exposure: Option<&Exposure>,
+    subject: Option<[f64; 4]>,
+    panning: bool,
+) -> Census {
     // The cap is stated at the 6000 px reference edge; here it is in this frame's pixels.
     let max_sigma =
         DETAIL_MAX_SIGMA * grey.width.max(grey.height) as f64 / edgeblur::REFERENCE_EDGE as f64;
@@ -174,6 +199,19 @@ pub fn census(grey: &Gray, exposure: Option<&Exposure>, subject: Option<[f64; 4]
         detail_edges: edges,
         white_clip: exposure.map(|e| e.white_clip),
         black_clip: exposure.map(|e| e.black_clip),
+        // A held pan is a sharp subject over a smeared background; a sharp
+        // rail in front of it is the pan, not obstruction.
+        obstructed: if panning {
+            None
+        } else {
+            subject.and_then(|b| {
+                let (w, h) = (grey.width as f64, grey.height as f64);
+                conrod_vision::sharpness::obstructed(
+                    grey,
+                    Some([b[0] * w, b[1] * h, b[2] * w, b[3] * h]),
+                )
+            })
+        },
     }
 }
 
@@ -185,6 +223,10 @@ pub fn census(grey: &Gray, exposure: Option<&Exposure>, subject: Option<[f64; 4]
 /// excuse: dark shoots (night sky, a stage in blackout) are not underexposed,
 /// white-studio and white-room shoots are not overexposed, and a condition
 /// report keeps everything the lens saw. The blur fault follows `cull_blurred`.
+/// An obstruction is a foreground edge crossed over the subject, sharp or
+/// defocused; it is a softer fault than "nothing in focus anywhere" and caps
+/// at the keeper floor.
+///
 /// `bracketed`: the frame belongs to a keep-together set (bracket, focus stack,
 /// interval), which is meant to hold frames that look wrong one by one, so the
 /// exposure fault never applies to it.
@@ -217,6 +259,12 @@ pub fn judge(
     {
         return Some(Flaw::Blurred);
     }
+    // A sharp rail or a defocused pole crossing in front of the subject is not
+    // the subject. It is a softer fault than "nothing in focus anywhere": the
+    // frame is still a record, so its cap is the keeper floor, not a cull.
+    if cfg.cull_blurred && !dark_picture && census.obstructed == Some(true) {
+        return Some(Flaw::Obstructed);
+    }
     None
 }
 
@@ -227,7 +275,7 @@ pub(crate) fn refresh(conn: &Connection, job: i64, cfg: &Settings) -> Result<(),
     let policy = conrod_core::profile::ShootPreset::parse(&cfg.scan_profile).policy();
     let mut found = conn
         .prepare(
-            "SELECT id, detail_edges, white_clip, black_clip, shadow_clip, flaw, \
+            "SELECT id, detail_edges, white_clip, black_clip, obstructed, shadow_clip, flaw, \
              set_id IS NOT NULL FROM images WHERE job_id=? AND status='done'",
         )
         .map_err(|e| e.to_string())?;
@@ -240,10 +288,11 @@ pub(crate) fn refresh(conn: &Connection, job: i64, cfg: &Settings) -> Result<(),
                     detail_edges: r.get(1)?,
                     white_clip: r.get(2)?,
                     black_clip: r.get(3)?,
+                    obstructed: r.get(4)?,
                 },
-                r.get(4)?,
                 r.get(5)?,
                 r.get(6)?,
+                r.get(7)?,
             ))
         })
         .map_err(|e| e.to_string())?
@@ -267,10 +316,10 @@ pub(crate) fn refresh(conn: &Connection, job: i64, cfg: &Settings) -> Result<(),
 pub(crate) fn cap_ratings(conn: &Connection, job: i64) -> Result<(), String> {
     conn.execute(
         "UPDATE images SET rating=min(rating, CASE flaw WHEN 'blurred' THEN ?2 \
-         WHEN 'overexposed' THEN ?3 WHEN 'underexposed' THEN ?3 END) \
-         WHERE job_id=?1 AND flaw IN ('blurred','overexposed','underexposed') \
+         WHEN 'obstructed' THEN ?4 WHEN 'overexposed' THEN ?3 WHEN 'underexposed' THEN ?3 END) \
+         WHERE job_id=?1 AND flaw IN ('blurred','obstructed','overexposed','underexposed') \
          AND rating IS NOT NULL AND NOT (set_id IS NOT NULL AND flaw<>'blurred')",
-        params![job, BLURRED_CAP, EXPOSURE_CAP],
+        params![job, BLURRED_CAP, EXPOSURE_CAP, OBSTRUCTION_CAP],
     )
     .map_err(|e| e.to_string())?;
     Ok(())
@@ -295,6 +344,7 @@ mod tests {
             detail_edges: edges,
             white_clip: Some(white),
             black_clip: Some(black),
+            obstructed: None,
         }
     }
 
@@ -330,6 +380,54 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn an_obstructed_subject_is_flagged_but_stays_on_the_keeper_floor() {
+        let motorsport = policy(ShootPreset::Motorsport);
+        let obstructed = Census {
+            obstructed: Some(true),
+            ..counted(Some(40_000), 0.0, 0.0)
+        };
+        assert_eq!(
+            judge(&obstructed, Some(0.0), &cfg(), &motorsport, false),
+            Some(Flaw::Obstructed)
+        );
+        assert_eq!(Flaw::Obstructed.reason(), "obstructed");
+        assert_eq!(Flaw::parse("obstructed"), Some(Flaw::Obstructed));
+        assert!(!Flaw::Obstructed.culls(), "obstruction caps, never culls");
+        assert!(Flaw::Blurred.culls());
+        // Three stars, not a cull: a foreground rail is worth flagging, but a
+        // sharp badge on a soft car must not lose the frame.
+        assert_eq!(
+            conrod_vision::sharpness::stars_for(Flaw::Obstructed.cap()),
+            3
+        );
+        assert!(Flaw::Obstructed.cap() >= conrod_vision::sharpness::KEEPER_MIN_RATING);
+        assert!(Flaw::Obstructed.cap() < conrod_vision::sharpness::STAR_BANDS[1].0);
+
+        // Nothing in focus anywhere is the harder fault.
+        let both = Census {
+            obstructed: Some(true),
+            ..counted(Some(0), 0.0, 0.0)
+        };
+        assert_eq!(
+            judge(&both, Some(0.0), &cfg(), &motorsport, false),
+            Some(Flaw::Blurred)
+        );
+        // The album may switch it off, as for blur.
+        let mut off = cfg();
+        off.cull_blurred = false;
+        assert_eq!(
+            judge(&obstructed, Some(0.0), &off, &motorsport, false),
+            None
+        );
+        // A judged, unobstructed subject keeps its own rating.
+        let clear = Census {
+            obstructed: Some(false),
+            ..counted(Some(40_000), 0.0, 0.0)
+        };
+        assert_eq!(judge(&clear, Some(0.0), &cfg(), &motorsport, false), None);
     }
 
     #[test]
@@ -484,7 +582,7 @@ mod tests {
     fn grain_alone_draws_no_edges_but_a_small_sharp_subject_in_plain_sky_does() {
         // ISO-style grain on a flat frame: no strong edge anywhere.
         let grain = grey_scene(3000, 2000, |x, y| noise(x, y, 6));
-        let c = census(&grain, None, None);
+        let c = census(&grain, None, None, false);
         assert!(c.detail_edges.unwrap() < DETAIL_MIN_EDGES, "{c:?}");
         // A small hard-edged subject on a plain sky with the same grain.
         let aircraft = |x: usize, y: usize| {
@@ -504,6 +602,7 @@ mod tests {
                 1480.0 / 3000.0,
                 950.0 / 2000.0,
             ]),
+            false,
         );
         assert!(
             seen.detail_edges.unwrap() >= DETAIL_MIN_EDGES,
@@ -527,7 +626,7 @@ mod tests {
         let mix = policy(ShootPreset::Mix);
         // Sharp blocks everywhere.
         let sharp = grey_scene(3000, 2000, block);
-        let c = census(&sharp, None, None);
+        let c = census(&sharp, None, None, false);
         assert_eq!(judge(&c, None, &cfg(), &mix, false), None, "{c:?}");
         // The same frame smeared by hand: a 90 px box blur along both axes.
         let smear = |src: &Gray, along_x: bool| -> Gray {
@@ -553,7 +652,7 @@ mod tests {
             })
         };
         let smeared = smear(&smear(&sharp, true), false);
-        let c = census(&smeared, None, None);
+        let c = census(&smeared, None, None, false);
         assert_eq!(
             judge(&c, None, &cfg(), &mix, false),
             Some(Flaw::Blurred),
@@ -568,7 +667,7 @@ mod tests {
                 streak.data[y * 3000 + x]
             }
         });
-        let c = census(&pan, None, None);
+        let c = census(&pan, None, None, true);
         assert_eq!(judge(&c, None, &cfg(), &mix, false), None, "{c:?}");
         // Bokeh: a sharp subject on a smooth, defocused background.
         let bokeh = grey_scene(3000, 2000, |x, y| {
@@ -578,7 +677,7 @@ mod tests {
                 128
             }
         });
-        let c = census(&bokeh, None, None);
+        let c = census(&bokeh, None, None, false);
         assert_eq!(judge(&c, None, &cfg(), &mix, false), None, "{c:?}");
     }
 
@@ -590,12 +689,12 @@ mod tests {
         let crushed = conrod_vision::exposure::measure(&black, None);
         let mix = policy(ShootPreset::Mix);
         let grey = |rgb: &Rgb| rgb.to_gray();
-        let c = census(&grey(&white), Some(&blown), None);
+        let c = census(&grey(&white), Some(&blown), None, false);
         assert_eq!(
             judge(&c, Some(blown.shadow_clip), &cfg(), &mix, false),
             Some(Flaw::Overexposed)
         );
-        let c = census(&grey(&black), Some(&crushed), None);
+        let c = census(&grey(&black), Some(&crushed), None, false);
         assert_eq!(
             judge(&c, Some(crushed.shadow_clip), &cfg(), &mix, false),
             Some(Flaw::Underexposed)

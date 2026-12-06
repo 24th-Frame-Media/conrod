@@ -502,7 +502,12 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
     setUpdates((u) => (u ? { ...u, checking: true } : u));
     void Promise.resolve(engine.checkModelUpdates()).then(
       () => { if (aliveRef.current) startPolling(); },
-      (err) => { if (aliveRef.current) toast(checkOutcome(null, err).reason, { tone: 'error' }); },
+      (err) => {
+        if (!aliveRef.current) return;
+        // A failed check must not leave the card stuck on "Checking…".
+        setUpdates((u) => (u ? { ...u, checking: false } : u));
+        toast(checkOutcome(null, err).reason, { tone: 'error' });
+      },
     );
   };
   const installUpdate = (id: string) => {

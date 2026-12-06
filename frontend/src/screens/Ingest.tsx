@@ -115,14 +115,19 @@ type FocusEntry = {
  * The compact live queue beside the focus frame. Rows have a fixed height and the
  * list scrolls, so a worker arriving or finishing never changes the focus card.
  */
-function ScanQueue({ entries, activeKey, onFocus, recent, total, more, showAll, onShowAll }: {
-  entries: FocusEntry[]; activeKey: string | null; onFocus: (key: string) => void; recent: ScanRecentFrame[];
+function ScanQueue({ entries, idle, activeKey, onFocus, recent, total, more, showAll, onShowAll }: {
+  entries: FocusEntry[]; idle: number; activeKey: string | null; onFocus: (key: string) => void; recent: ScanRecentFrame[];
   total: number; more: boolean; showAll: boolean; onShowAll: () => void;
 }) {
   return (
     <aside className="scan-queue" aria-label={t("Workers")}>
-      <div className="scan-queue-head"><span>{t("Workers")}</span><span className="scan-queue-count mono">{entries.length}</span></div>
+      <div className="scan-queue-head"><span>{t("Workers")}</span><span className="scan-queue-count mono">{entries.length + idle}</span></div>
       <div className="scan-queue-list">
+        {idle > 0 && (
+          <div className="scan-queue-idle">
+            {tn('{n} worker', '{n} workers', idle, { n: idle })} {t('ready')}
+          </div>
+        )}
         {entries.map((entry) => {
           const active = entry.key === activeKey;
           return (
@@ -406,12 +411,21 @@ export function IngestScreen({
     };
   }) : [];
   const focusEntries = [...scanEntries, ...visionEntries];
+  // Idle lanes are capacity, not work: the queue says how many are ready in one
+  // slim line, and they never take the focus card or add empty rows.
+  const activeScanEntries = scanEntries.filter((entry) => entry.state !== 'idle');
+  const idleScan = scanEntries.length - activeScanEntries.length;
   // Prefer a lane that already holds a frame; a temporary empty lane never takes the big card.
-  const preferredFocus = focusEntries.find((entry) => entry.hasFrame) ?? focusEntries[0] ?? null;
+  const preferredFocus = focusEntries.find((entry) => entry.hasFrame && entry.state !== 'idle') ?? focusEntries.find((entry) => entry.state !== 'idle') ?? null;
   const activeFocusKey = focusKey && focusEntries.some((entry) => entry.key === focusKey) ? focusKey : preferredFocus?.key ?? null;
   const focus = focusEntries.find((entry) => entry.key === activeFocusKey) ?? null;
   const focusMode = Boolean(focus);
-  const deciderLayout: 'hero' | 'card' = showDecider && focusEntries.length === 0 ? 'hero' : 'card';
+  // The badge counts only cards that are on screen: with a focus card the
+  // decider is folded into the stage line, not a card of its own.
+  const shownWorkerCount = visibleWorkerCount - (showDecider && focus ? 1 : 0);
+  // With a scan focus card in the same view, the decider must not take the
+  // stage: a compact tile keeps its state visible above the queue.
+  const deciderLayout: 'hero' | 'card' | 'tile' = showDecider && focusEntries.length === 0 ? 'hero' : focus ? 'tile' : 'card';
 
   const total = stages[0]?.total || p?.total || job.total;
   const smoothed = scan && p && scanCount
@@ -618,6 +632,80 @@ export function IngestScreen({
           </section>
         )}
 
+            <div className={`ing-body${run && onSettingsSaved ? '' : ' solo'}`}>
+              <div className="ing-main">
+                <div className="ing-workers-shell">
+              <section aria-label={t("Workers")} className={`ing-workers${focusMode ? ' scan-focus' : ''}`}>
+                {!(detailCar || detailFrame) && (
+                  <div className="ing-workers-head">
+                    <div className="section-label">
+                      <span>{t("Workers")}</span>
+                      {visibleWorkerCount > 0 && (
+                        <span className="ing-count-badge mono">
+                          {liveWorkerCount > 0 ? `${t('{n} live', { n: liveWorkerCount })} · ` : ''}{shownWorkerCount} {t("shown")}</span>
+                      )}
+                    </div>
+                    {filter && (
+                      <span className="ing-chip">
+                        {t('Showing {stage}', { stage: t(nodes.find((n) => n.filter === filter)?.label ?? filter) })}
+                        <button type="button" aria-label={t("Show all workers")} onClick={() => { setFilter(null); setShowAll(false); }}><Icon name="x" size={12} /> {t("Clear")}</button>
+                      </span>
+                    )}
+                  </div>
+                )}
+                {detailCar ? (
+                  <IdentifyDetail detail={detailCar} prompt={detailCar.prompt ?? prompts.current[detailCar.detection_id]} live={detailCar.stage !== 'done' && identifying} visionOff={visionOff} onVisionAction={onVisionAction} subject={subject} />
+                ) : detailFrame ? (
+                  <FrameDetail frame={detailFrame} />
+                ) : (showScan && picks.lanes.length) || showVision || showDecider || barrier ? (
+                  <>
+                    {barrier && (
+                      <div className="ing-barrier" role="status">
+                        <i className="id-node-dot" aria-hidden="true" />
+                        <b>{phase === 'group' ? t("Grouping") : t("Picking")}</b>
+                        <span className="muted">{phase === 'group' ? t('Matching {count} frames into bursts. This step has no workers to show.', { count: total.toLocaleString() }) : t("Ranking each burst for a suggested keeper. This step has no workers to show.")}</span>
+                      </div>
+                    )}
+                    {showDecider && deciderLive && !focus && (
+                      <div className="scan-decider-card">
+                        <DeciderLane live={deciderLive} serving={decisionService} layout={deciderLayout} paused={identifyPaused} />
+                      </div>
+                    )}
+                    {focus ? (
+                      <div className="scan-focus-wrap">
+                        <div className="scan-focus-card">
+                          {focus.kind === 'scan' && focus.worker ? (
+                            <ScanLane key={focus.key} worker={focus.worker} paused={paused} recent={p?.recent ?? []} layout="tile" />
+                          ) : focus.lane ? (
+                            <IdentifyLane key={focus.key} name={ocrPhase ? t('OCR') : t('Vision')} ocrOnly={ocrPhase} layout="tile" worker={focus.lane.worker} item={focus.lane.item} live={focus.lane.live} visionOff={visionOff} onVisionAction={onVisionAction} subject={subject}
+                              prompt={focus.lane.item ? focus.lane.item.prompt ?? prompts.current[focus.lane.item.detection_id] : undefined}
+                              onOpen={() => focus.lane?.item && pickCar(focus.lane.item.detection_id)} />
+                          ) : null}
+                        </div>
+                        <ScanQueue entries={activeScanEntries} idle={idleScan} activeKey={focus.key} onFocus={setFocusKey} recent={p?.recent ?? []}
+                          total={activeScanEntries.length + picks.hidden} more={showScan && picks.hidden > 0} showAll={showAll}
+                          onShowAll={() => setShowAll((value) => !value)} />
+                      </div>
+                    ) : null}
+                  </>
+                ) : (
+                  <p className="muted ing-empty-note">
+                    {filter ? t("No workers on this stage right now.")
+                      : phase === 'starting' ? t("Getting ready and listing the photos. Progress shows in a moment.")
+                        : mode === 'identify' ? t('Waiting for the workers to pick up the first {subjects}…', { subjects: t(subject.many) }) : t(waitingLine({ step: p?.stage, done: p?.done, total: p?.total }))}
+                  </p>
+                )}
+              </section>
+            </div>
+          </div>
+
+          {run && onSettingsSaved && (
+            <aside className="scan-rail">
+              <WorkerPanel run={run} onSaved={onSettingsSaved} scanning={phase === 'scan' || phase === 'starting' || phase === 'group' || phase === 'pick'} concurrency={surface?.concurrency} />
+            </aside>
+          )}
+            </div>
+
         <section className="id-recent ing-strip" aria-label={mode === 'identify' ? t('{subjects} already read', { subjects: t(subject.title) }) : t('Frames and {subjects} as they finish', { subjects: t(subject.many) })}>
           <div className="ing-strip-head">
             <span className="section-label">{mode === 'identify' ? t('Recent {subjects}', { subjects: t(subject.many) }) : t("Just finished")}<span>{strip.length ? t('newest first') : ''}</span></span>
@@ -711,79 +799,6 @@ export function IngestScreen({
                 {t("Parallel identify is on: OCR, Decision and Vision run at the same time, so the order drawn here is layout only.")}</p>
             )}
 
-            <div className={`ing-body${run && onSettingsSaved ? '' : ' solo'}`}>
-              <div className="ing-main">
-                <div className="ing-workers-shell">
-              <section aria-label={t("Workers")} className={`ing-workers${focusMode ? ' scan-focus' : ''}`}>
-                {!(detailCar || detailFrame) && (
-                  <div className="ing-workers-head">
-                    <div className="section-label">
-                      <span>{t("Workers")}</span>
-                      {visibleWorkerCount > 0 && (
-                        <span className="ing-count-badge mono">
-                          {liveWorkerCount > 0 ? `${t('{n} live', { n: liveWorkerCount })} · ` : ''}{visibleWorkerCount} {t("shown")}</span>
-                      )}
-                    </div>
-                    {filter && (
-                      <span className="ing-chip">
-                        {t('Showing {stage}', { stage: t(nodes.find((n) => n.filter === filter)?.label ?? filter) })}
-                        <button type="button" aria-label={t("Show all workers")} onClick={() => { setFilter(null); setShowAll(false); }}><Icon name="x" size={12} /> {t("Clear")}</button>
-                      </span>
-                    )}
-                  </div>
-                )}
-                {detailCar ? (
-                  <IdentifyDetail detail={detailCar} prompt={detailCar.prompt ?? prompts.current[detailCar.detection_id]} live={detailCar.stage !== 'done' && identifying} visionOff={visionOff} onVisionAction={onVisionAction} subject={subject} />
-                ) : detailFrame ? (
-                  <FrameDetail frame={detailFrame} />
-                ) : (showScan && picks.lanes.length) || showVision || showDecider || barrier ? (
-                  <>
-                    {barrier && (
-                      <div className="ing-barrier" role="status">
-                        <i className="id-node-dot" aria-hidden="true" />
-                        <b>{phase === 'group' ? t("Grouping") : t("Picking")}</b>
-                        <span className="muted">{phase === 'group' ? t('Matching {count} frames into bursts. This step has no workers to show.', { count: total.toLocaleString() }) : t("Ranking each burst for a suggested keeper. This step has no workers to show.")}</span>
-                      </div>
-                    )}
-                    {showDecider && deciderLive && (
-                      <div className="scan-decider-card">
-                        <DeciderLane live={deciderLive} serving={decisionService} layout={deciderLayout} paused={identifyPaused} />
-                      </div>
-                    )}
-                    {focus ? (
-                      <div className="scan-focus-wrap">
-                        <div className="scan-focus-card">
-                          {focus.kind === 'scan' && focus.worker ? (
-                            <ScanLane key={focus.key} worker={focus.worker} paused={paused} recent={p?.recent ?? []} layout="tile" />
-                          ) : focus.lane ? (
-                            <IdentifyLane key={focus.key} name={ocrPhase ? t('OCR') : t('Vision')} ocrOnly={ocrPhase} layout="tile" worker={focus.lane.worker} item={focus.lane.item} live={focus.lane.live} visionOff={visionOff} onVisionAction={onVisionAction} subject={subject}
-                              prompt={focus.lane.item ? focus.lane.item.prompt ?? prompts.current[focus.lane.item.detection_id] : undefined}
-                              onOpen={() => focus.lane?.item && pickCar(focus.lane.item.detection_id)} />
-                          ) : null}
-                        </div>
-                        <ScanQueue entries={focusEntries} activeKey={focus.key} onFocus={setFocusKey} recent={p?.recent ?? []}
-                          total={picks.lanes.length + picks.hidden} more={showScan && picks.hidden > 0} showAll={showAll}
-                          onShowAll={() => setShowAll((value) => !value)} />
-                      </div>
-                    ) : null}
-                  </>
-                ) : (
-                  <p className="muted ing-empty-note">
-                    {filter ? t("No workers on this stage right now.")
-                      : phase === 'starting' ? t("Getting ready and listing the photos. Progress shows in a moment.")
-                        : mode === 'identify' ? t('Waiting for the workers to pick up the first {subjects}…', { subjects: t(subject.many) }) : t(waitingLine({ step: p?.stage, done: p?.done, total: p?.total }))}
-                  </p>
-                )}
-              </section>
-            </div>
-          </div>
-
-          {run && onSettingsSaved && (
-            <aside className="scan-rail">
-              <WorkerPanel run={run} onSaved={onSettingsSaved} scanning={phase === 'scan' || phase === 'starting' || phase === 'group' || phase === 'pick'} concurrency={surface?.concurrency} />
-            </aside>
-          )}
-            </div>
           </div>
         </details>
       </div>

@@ -34,17 +34,24 @@ export function labelOf(tag, vocabulary = []) {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-/** Sure moments, maybes, and the peak flag of one frame. */
+/** Sure moments, maybes, and the peak flag of one frame. `judged` separates a frame
+ *  nobody asked about (moments null or unreadable) from one a judge answered with
+ *  no moment at all (backend saved, no readings). */
 export function momentsOf(stored, vocabulary = [], threshold = DEFAULT_THRESHOLD) {
   const verdict = parseVerdict(stored);
   const bar = thresholdOf(threshold);
   const shape = (r) => ({ tag: r.tag, label: labelOf(r.tag, vocabulary), p: r.p, calibrated: r.calibrated });
   const sorted = [...verdict.readings].sort((a, b) => b.p - a.p);
+  const sure = sorted.filter((r) => r.p >= bar).map(shape);
+  const maybe = sorted.filter((r) => r.p >= MAYBE_FLOOR && r.p < bar).map(shape);
+  const judged = verdict.backend !== '';
   return {
-    sure: sorted.filter((r) => r.p >= bar).map(shape),
-    maybe: sorted.filter((r) => r.p >= MAYBE_FLOOR && r.p < bar).map(shape),
+    sure,
+    maybe,
     peak: verdict.peak != null,
     backend: verdict.backend,
+    judged,
+    none: judged && sure.length === 0 && maybe.length === 0 && verdict.peak == null,
   };
 }
 

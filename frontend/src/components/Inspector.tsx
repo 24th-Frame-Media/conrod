@@ -160,9 +160,11 @@ export function Inspector({
                 </div>
               </section>
             )}
-            {seen && (seen.sure.length > 0 || seen.maybe.length > 0 || seen.peak) && (
+            {seen && (
               <section className="insp-section" aria-label={t("Moments")}>
                 <h3>{t("Moments")}</h3>
+                {seen.none && <p className="muted">{t("Moments were judged; none were found in this frame.")}</p>}
+                {!seen.judged && <p className="muted">{t("Moments have not been judged for this frame.")}</p>}
                 <div className="moment-tags">
                   {seen.sure.map((m) => <span key={m.tag} className="tag moment sure" title={t(describe(m))}>{t(m.label)}</span>)}
                   {seen.maybe.map((m) => <span key={m.tag} className="tag moment maybe" title={t('{moment}. Not sure enough to change the order.', { moment: t(describe(m)) })}>{t('Maybe: {moment}', { moment: t(m.label) })}</span>)}

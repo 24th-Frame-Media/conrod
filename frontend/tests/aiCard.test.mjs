@@ -161,6 +161,8 @@ test('helper view: spots moments follows the engine order and never looks broken
   // No moments helper anywhere: the photo reader stands in (moments_vlm_fallback), green.
   const fallback = helperView('moments', { on: true, carReader: true, unreleased: true });
   assert.deepEqual([fallback.word, fallback.tone, fallback.action], ['Uses photo reader', 'ok', null]);
+  assert.match(fallback.reason, /reads vehicles only/);
+  assert.match(fallback.reason, /moments helper/);
   assert.match(fallback.reason, /not out yet/);
   const withKey = helperView('moments', { on: true, carReader: true, online: [{ service: 'OpenCode', ready: false }] });
   assert.match(withKey.reason, /Add your OpenCode key/);

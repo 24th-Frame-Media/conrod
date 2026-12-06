@@ -4,7 +4,7 @@ import { Confirm } from './basics';
 import { SettingsRow } from './SettingsFields';
 import { useRun } from '../state/hooks';
 import { useToast } from '../state/toast';
-import { t } from '../lib/i18n.mjs';
+import { fmtNumber, t } from '../lib/i18n.mjs';
 import { engineText } from '../lib/engineText.mjs';
 
 type CacheEntry = { files: number; bytes: number };
@@ -26,12 +26,12 @@ export function Maintenance() {
 
   const cacheHint = cache
     ? t('{files} cached files · {size} MB · {thumbs} thumbnails · {previews} previews · {crops} crops · {orphaned} unused', {
-      files: cache.total.files.toLocaleString(),
+      files: fmtNumber(cache.total.files),
       size: (cache.total.bytes / (1024 * 1024)).toFixed(1),
-      thumbs: cache.thumbs.files.toLocaleString(),
-      previews: cache.previews.files.toLocaleString(),
-      crops: cache.crops.files.toLocaleString(),
-      orphaned: cache.orphaned.files.toLocaleString(),
+      thumbs: fmtNumber(cache.thumbs.files),
+      previews: fmtNumber(cache.previews.files),
+      crops: fmtNumber(cache.crops.files),
+      orphaned: fmtNumber(cache.orphaned.files),
     })
     : t('See how much space thumbnails, previews and temporary files use.');
 
@@ -41,7 +41,7 @@ export function Maintenance() {
       setCache(await call<CacheInfo>('cache_info'));
       const removed = Number(result?.removed) || 0;
       if (removed > 0) {
-        toast(t('Removed {files} files · freed {size}', { files: removed.toLocaleString(), size: mb(result.freed) }), { tone: 'ok' });
+        toast(t('Removed {files} files · freed {size}', { files: fmtNumber(removed), size: mb(result.freed) }), { tone: 'ok' });
       } else {
         toast(t('Nothing to clear.'), { tone: 'ok' });
       }
