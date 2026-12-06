@@ -2686,5 +2686,7 @@
   "spots moments and lets them help choose keepers": "anları bulur ve fotoğraf seçimine yardım etmelerini sağlar",
   "spots moments, never lets them choose keepers": "anları bulur ama seçime yardım etmelerine izin vermez",
   "Switch Group to Individual photos to select several photos.": "Birden fazla foto seçmek için Grubu Tekil fotoğraflar olarak değiştirin.",
-  "No other frame in this view to compare with.": "Bu görünümde karşılaştırılacak başka fotoğraf yok."
+  "No other frame in this view to compare with.": "Bu görünümde karşılaştırılacak başka fotoğraf yok.",
+"No photos could be read": "Hiçbir foto okunamadı",
+"This desktop has no tray icon, so Conrod quits when you close the window.": "Bu masaüstünde sistem tepsisi simgesi yok; Conrod kapatıldığında çıkar."
 }

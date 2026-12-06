@@ -813,6 +813,7 @@ version = "1.0.4"
 dependencies = [
  "conrod-core",
  "conrod-engine",
+ "libloading 0.8.9",
  "rfd",
  "serde_json",
  "tauri",

@@ -33,3 +33,7 @@ export function filterFrames(frames, search, minStars, rejected) {
   const needle=search.trim().toLowerCase();
   return frames.filter(f=>(!needle||f.path.toLowerCase().includes(needle))&&frameStars(f)>=minStars&&(rejected==='all'||Boolean(f.rejected)===(rejected==='rejected')));
 }
+/** Frames the scan could not read: it recorded an error in place of a measurement. */
+export const failedFrames = frames => frames.filter(f => f.status === 'error');
+/** Every frame in the album failed to read, so filters and groupings have nothing to work with. */
+export const allFramesFailed = frames => frames.length > 0 && frames.every(f => f.status === 'error');

@@ -570,7 +570,7 @@ export function App() {
               onEdit={(id, updates) => run(async () => { await engine.editDetection(id, updates); await rv.refresh(); })} />
         )}
         {view === 'Settings' && (
-          <Settings settings={eng.settings} identifyVram={identifyVram} onSaved={handleSettingsSaved} run={run} toast={toast} jobs={eng.jobs} models={eng.models} onModelsChanged={eng.refreshModels} status={eng.status} installKind={eng.installKind}
+          <Settings settings={eng.settings} identifyVram={identifyVram} onSaved={handleSettingsSaved} run={run} toast={toast} jobs={eng.jobs} models={eng.models} onModelsChanged={eng.refreshModels} status={eng.status} installKind={eng.installKind} trayAvailable={eng.trayAvailable}
             onOpenWhatsNew={whatsNew.openManually} onOpenWizard={wizard.openManually} openTab={settingsTab} dev={devInfo} />
         )}
       </main>

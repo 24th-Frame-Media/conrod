@@ -10,7 +10,7 @@ import { updatesView } from '../lib/updates.mjs';
 
 import {
   FIELDS, NAV, SECTIONS, albumOverrideCounts, dirtyKeys, dirtyNav, navOfSection, resolveNav, searchFields,
-  type SettingsNavId,
+  type SettingsField, type SettingsNavId,
 } from '../lib/settings.mjs';
 import { SettingsRow, SettingsSection, SettingRow } from '../components/SettingsFields';
 import { Maintenance } from '../components/Maintenance';
@@ -238,10 +238,12 @@ type Props = {
   dev?: DevInfo | null;
   /** How this copy was installed; a Flatpak updates through Flatpak itself. */
   installKind?: InstallKind;
+  /** This desktop has a tray icon; false makes Close to tray unavailable. */
+  trayAvailable?: boolean;
 };
 
 /** Settings shared with the Python library; Save writes the whole block back. */
-export function Settings({ settings, identifyVram = null, onSaved, run, toast, jobs = [], models = [], onModelsChanged, status, onOpenWhatsNew, onOpenWizard, openTab, dev, installKind = 'standard' }: Props) {
+export function Settings({ settings, identifyVram = null, onSaved, run, toast, jobs = [], models = [], onModelsChanged, status, onOpenWhatsNew, onOpenWizard, openTab, dev, installKind = 'standard', trayAvailable = true }: Props) {
   const [draft, setDraft] = useState<SettingsMap>(settings);
   useEffect(() => setDraft(settings), [settings]);
 
@@ -341,6 +343,16 @@ export function Settings({ settings, identifyVram = null, onSaved, run, toast, j
   const setValue = useCallback((key: string, value: SettingValue) => {
     setDraft((current) => ({ ...current, [key]: value }));
   }, []);
+
+  // A stored value stays as it is; the row only says the machine cannot use it.
+  const rowProps = useCallback((field: SettingsField) => (
+    field.key === 'close_to_tray' && !trayAvailable
+      ? {
+          disabled: true,
+          hintOverride: t('This desktop has no tray icon, so Conrod quits when you close the window.'),
+        }
+      : undefined
+  ), [trayAvailable]);
 
   const save = () => void run(async () => {
     onSaved(await engine.saveSettings(draft));
@@ -480,6 +492,7 @@ export function Settings({ settings, identifyVram = null, onSaved, run, toast, j
                         field={FIELDS[match.key]}
                         value={draft[match.key]}
                         changed={draft[match.key] !== settings[match.key]}
+                        {...(rowProps(FIELDS[match.key]) ?? {})}
                         onChange={(value) => setValue(match.key, value)}
                       />
                     ))}
@@ -495,7 +508,7 @@ export function Settings({ settings, identifyVram = null, onSaved, run, toast, j
                 tabIndex={0}
               >
                 {(activeNav === 'culling' || activeNav === 'new-imports' || activeNav === 'files') && sectionsOf(activeNav).map((section) => (
-                  <SettingsSection key={section.id} section={section} draft={draft} saved={settings} onChange={setValue} />
+                  <SettingsSection key={section.id} section={section} draft={draft} saved={settings} onChange={setValue} rowProps={rowProps} />
                 ))}
 
                 {activeNav === 'photo-reading' && (
@@ -513,7 +526,7 @@ export function Settings({ settings, identifyVram = null, onSaved, run, toast, j
                           onModelsChanged={onModelsChanged}
                         />
                       ) : (
-                        <SettingsSection key={section.id} section={section} draft={draft} saved={settings} onChange={setValue} />
+                        <SettingsSection key={section.id} section={section} draft={draft} saved={settings} onChange={setValue} rowProps={rowProps} />
                       )
                     ))}
 
@@ -538,7 +551,7 @@ export function Settings({ settings, identifyVram = null, onSaved, run, toast, j
                       toast={toast}
                     />
                   ) : (
-                    <SettingsSection key={section.id} section={section} draft={draft} saved={settings} onChange={setValue} />
+                    <SettingsSection key={section.id} section={section} draft={draft} saved={settings} onChange={setValue} rowProps={rowProps} />
                   )
                 ))}
 

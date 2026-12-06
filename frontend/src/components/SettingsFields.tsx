@@ -92,18 +92,24 @@ type SettingRowProps = {
   value: SettingValue;
   changed: boolean;
   onChange: (value: SettingValue) => void;
+  /** The control cannot be used on this machine; a toggle shows unchecked. */
+  disabled?: boolean;
+  /** Replaces `field.hint` when the control is unavailable. */
+  hintOverride?: string;
 };
 
 /** One labelled control. Everything gets an id, a label and a hint association. */
-export function SettingRow({ field, value, changed, onChange }: SettingRowProps) {
+export function SettingRow({ field, value, changed, onChange, disabled = false, hintOverride }: SettingRowProps) {
   const id = `setting-${field.key}`;
   const labelId = `${id}-label`;
-  const hintId = field.hint ? `${id}-hint` : undefined;
+  const hint = hintOverride ?? (field.hint ? t(field.hint) : undefined);
+  const hintId = hint ? `${id}-hint` : undefined;
   const segmented = field.kind === 'segmented';
 
   const copy = (
     <>
       {t(field.label)}
+      {disabled && <span className="setting-unavailable">{t("Unavailable")}</span>}
       {field.album && (
         <span className="setting-scope" title={t("Each album can override this")}>{t("per album")}</span>
       )}
@@ -118,7 +124,8 @@ export function SettingRow({ field, value, changed, onChange }: SettingRowProps)
         id={id}
         type="checkbox"
         role="switch"
-        checked={Boolean(value)}
+        checked={!disabled && Boolean(value)}
+        disabled={disabled}
         aria-describedby={hintId}
         onChange={(e) => onChange(e.target.checked)}
       />
@@ -193,11 +200,12 @@ export function SettingRow({ field, value, changed, onChange }: SettingRowProps)
     <SettingsRow
       settingKey={field.key}
       changed={changed}
+      className={disabled ? 'is-disabled' : undefined}
       label={copy}
       labelId={labelId}
       hintId={hintId}
       htmlFor={segmented ? undefined : id}
-      hint={field.hint ? t(field.hint) : undefined}
+      hint={hint}
       control={control}
     />
   );
@@ -208,26 +216,33 @@ type SettingsSectionProps = {
   draft: Record<string, SettingValue>;
   saved: Record<string, SettingValue>;
   onChange: (key: string, value: SettingValue) => void;
+  /** Per-field overrides: an unavailable control, and the hint that says why. */
+  rowProps?: (field: SettingsField) => { disabled?: boolean; hintOverride?: string } | undefined;
   children?: ReactNode;
 };
 
 /** A card of related settings; advanced cards are a fold. */
-export function SettingsSection({ section, draft, saved, onChange, children }: SettingsSectionProps) {
+export function SettingsSection({ section, draft, saved, onChange, rowProps, children }: SettingsSectionProps) {
   const fields = fieldsOf(section.id).filter((field) => draft[field.key] !== undefined);
   if (fields.length === 0 && !children) return null;
 
   const headingId = `settings-section-${section.id}`;
   const hintId = section.hint ? `${headingId}-hint` : undefined;
   const changed = fields.filter((field) => draft[field.key] !== saved[field.key]).length;
-  const rows = fields.map((field) => (
-    <SettingRow
-      key={field.key}
-      field={field}
-      value={draft[field.key]}
-      changed={draft[field.key] !== saved[field.key]}
-      onChange={(value) => onChange(field.key, value)}
-    />
-  ));
+  const rows = fields.map((field) => {
+    const extra = rowProps?.(field);
+    return (
+      <SettingRow
+        key={field.key}
+        field={field}
+        value={draft[field.key]}
+        changed={draft[field.key] !== saved[field.key]}
+        disabled={extra?.disabled}
+        hintOverride={extra?.hintOverride}
+        onChange={(value) => onChange(field.key, value)}
+      />
+    );
+  });
 
   if (section.advanced) {
     return (

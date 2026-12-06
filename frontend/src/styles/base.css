@@ -527,6 +527,15 @@ button.crumb:hover { color: var(--text); background: var(--fill-2); }
 .empty h3 { margin: 0; font-size: var(--fs-lg); letter-spacing: 0; color: var(--text); font-weight: 500; }
 .empty p { max-width: 44ch; }
 .empty-icon { width: 56px; height: 56px; border-radius: var(--radius-lg); background: var(--surface-2); border: 1px solid var(--line-soft); display: grid; place-items: center; color: var(--text-dim); }
+/* An album where every file failed: the same shell, an amber icon, and every reason listed. */
+.empty-failed .empty-icon { color: var(--warn); }
+.failed-body { width: min(76ch, 100%); text-align: left; }
+.failed-body p { max-width: none; margin: 0 0 var(--space-2); }
+.failed-list { list-style: none; margin: 0; padding: 0; max-height: 42vh; overflow: auto; border: 1px solid var(--line-soft); border-radius: var(--radius); background: var(--surface-2); }
+.failed-list li { display: grid; grid-template-columns: minmax(12ch, 0.9fr) minmax(0, 1.1fr); gap: var(--space-3); align-items: start; padding: var(--space-2) var(--space-3); border-top: 1px solid var(--line-soft); font-size: var(--fs-xs); }
+.failed-list li:first-child { border-top: 0; }
+.failed-file { font-family: var(--mono); color: var(--text); overflow-wrap: anywhere; }
+.failed-why { color: var(--text-mute); overflow-wrap: anywhere; }
 
 /* stars: quiet until set, then china-pencil amber */
 .stars-control { display: flex; }

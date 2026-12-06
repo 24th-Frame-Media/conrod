@@ -1554,6 +1554,20 @@
   cursor: default;
 }
 .settings-section-head + .setting { border-top: 0; }
+/* A control this machine cannot use: quiet label, one warning badge, the same row shape. */
+.setting.is-disabled .label { color: var(--text-mute); }
+.setting.is-disabled .hint { color: var(--text-dim); }
+.setting-unavailable {
+  display: inline-block;
+  margin-left: var(--space-2);
+  padding: 0 var(--space-2);
+  border: 1px solid color-mix(in srgb, var(--warn) 40%, var(--line));
+  border-radius: var(--radius-sm);
+  color: var(--warn);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  vertical-align: 1px;
+}
 .setting.is-dirty {
   background: color-mix(in srgb, var(--accent) 4%, transparent);
   box-shadow: inset 2px 0 0 var(--accent);

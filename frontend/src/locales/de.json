@@ -2686,5 +2686,7 @@
   "spots moments and lets them help choose keepers": "erkennt Momente und lässt sie bei der Auswahl helfen",
   "spots moments, never lets them choose keepers": "erkennt Momente, lässt sie aber nie bei der Auswahl helfen",
   "Switch Group to Individual photos to select several photos.": "Stelle Gruppe auf Einzelfotos, um mehrere Fotos auszuwählen.",
-  "No other frame in this view to compare with.": "Kein weiteres Foto in dieser Ansicht zum Vergleichen."
+  "No other frame in this view to compare with.": "Kein weiteres Foto in dieser Ansicht zum Vergleichen.",
+"No photos could be read": "Keine Fotos konnten gelesen werden",
+"This desktop has no tray icon, so Conrod quits when you close the window.": "Dieser Desktop hat kein Infobereich-Symbol. Conrod wird beim Schließen beendet."
 }

@@ -2686,5 +2686,7 @@
   "spots moments and lets them help choose keepers": "モーメントを見つけ、選別に役立てます",
   "spots moments, never lets them choose keepers": "モーメントを見つけますが、選別には役立てません",
   "Switch Group to Individual photos to select several photos.": "複数の写真を選ぶには、グループを「個別の写真」に切り替えてください。",
-  "No other frame in this view to compare with.": "この表示には比較できる別の写真がありません。"
+  "No other frame in this view to compare with.": "この表示には比較できる別の写真がありません。",
+"No photos could be read": "写真を読み取れませんでした",
+"This desktop has no tray icon, so Conrod quits when you close the window.": "このデスクトップにはトレイアイコンがないため、閉じると Conrod は終了します。"
 }

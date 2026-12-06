@@ -2686,5 +2686,7 @@
   "spots moments and lets them help choose keepers": "识别精彩瞬间，并让其帮助挑选照片",
   "spots moments, never lets them choose keepers": "识别精彩瞬间，但不让其影响挑选",
   "Switch Group to Individual photos to select several photos.": "请将分组切换为单独照片，以选择多张照片。",
-  "No other frame in this view to compare with.": "此视图中没有其他照片可供比较。"
+  "No other frame in this view to compare with.": "此视图中没有其他照片可供比较。",
+"No photos could be read": "无法读取任何照片",
+"This desktop has no tray icon, so Conrod quits when you close the window.": "此桌面没有托盘图标，关闭窗口后 Conrod 会退出。"
 }

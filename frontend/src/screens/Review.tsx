@@ -11,7 +11,7 @@ import { DEFAULT_PANES, clampFocus, paneIds, parsePanes } from '../lib/comparePa
 import type { CategoryFilter } from '../components/DetectionsTable';
 import { PhotoGrid } from '../components/PhotoGrid';
 import { StackGrid, type StackView } from '../components/StackGrid';
-import { burstRankMap, decisionOf, defaultFilters, filename, frameExcluded, frameStars, vehicleGroups, visibleFrames, type FrameFacts } from '../lib/review';
+import { allFramesFailed, burstRankMap, decisionOf, defaultFilters, failedFrames, filename, frameExcluded, frameStars, vehicleGroups, visibleFrames, type FrameFacts } from '../lib/review';
 import { buildStacks, groupKeyOf, isSingleton, makeStack, nextUndecided, singletonIds, softBursts as softBurstMapOf, stepFlat, stepInStack as stepWithinStack, stepRow, stepStack, suggestionSizes, type Stack } from '../lib/stacks.mjs';
 import { edgeFrameId, stepInStack } from '../lib/navigation.mjs';
 import { canUseGrid } from '../lib/gridGuard.mjs';
@@ -260,6 +260,9 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
   // While the scan runs, Review shows only the frames whose measurement has finished; the rest
   // arrive through the usual 4 s refresh. Bursts that are ready keep their normal actions.
   const frames = useMemo(() => (scanning ? allFrames.filter((f) => f.status === 'done') : allFrames), [allFrames, scanning]);
+  /** Files the scan could not read: shown by name and reason when no frame survived. */
+  const failed = useMemo(() => failedFrames(review.frames), [review.frames]);
+  const allFailed = allFramesFailed(review.frames);
   /** Clicking or pressing a key while the album is still loading must not act on a stale card or a guessed frame. */
   const canAct = () => canUseGrid({ loading: rv.loading, frames });
   // A decision moves the view; the frame it lands on gets one short pulse, and the decision itself gets a plain word.
@@ -668,6 +671,23 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
   const emptyState = (
     <Empty icon="images" title={t(review.frames.length ? tx('Nothing matches these filters') : rv.loading ? tx('Loading this album…') : scanning ? tx('Waiting for the first frames…') : tx('No photos yet'))}>
       {filtered && <button className="ghost" onClick={() => patchFilters({ ...defaultFilters })}>{t("Clear filters")}</button>}
+    </Empty>
+  );
+  /** Every file failed: say so by name, with each reason, instead of an empty filter. */
+  const failedState = (
+    <Empty className="empty-failed" icon="alert" title={t('No photos could be read')}>
+      <div className="failed-body">
+        <p>{t('{count} files could not be read', { count: failed.length.toLocaleString() })}</p>
+        <ul className="failed-list">
+          {failed.map((f) => (
+            <li key={f.id}>
+              <span className="failed-file" title={f.path}>{filename(f.path)}</span>
+              <span className="failed-why">{engineText(f.error ?? '') || t('could not be read')}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+      <button className="ghost" onClick={onLibrary}>{t('Open library')}</button>
     </Empty>
   );
   const excluded = review.frames.filter((f) => facts.get(f.id)?.cull).length;
@@ -1314,15 +1334,15 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
       )}
       <div className="review-main" aria-busy={rv.loading || undefined}>
         {stacked
-          ? <StackGrid stacks={shown} selectedKey={selectedKey} selectedId={selected} expandedKey={expandedKey} keeperIds={keepers} facts={facts} suggestions={suggestions} softBursts={softBursts} flashId={flashId}
+          ? <StackGrid stacks={allFailed ? [] : shown} selectedKey={selectedKey} selectedId={selected} expandedKey={expandedKey} keeperIds={keepers} facts={facts} suggestions={suggestions} softBursts={softBursts} flashId={flashId}
               chrome={gridChrome}
               culled={(f) => Boolean(facts.get(f.id)?.cull)} onToggle={toggleStack} onSelect={selectFrame} onOpen={openViewer} onPick={acceptSuggestion}
               onDecide={(id, values) => decide(values, id)} onReject={(id, rejected) => decide({ rejected }, id)} onStackAction={(stack, mode) => stackAction(mode, stack)}
               ariaLabel={groupingNow === 'dupes' ? 'Duplicate stacks' : groupingNow === 'vehicles' ? 'Vehicle stacks' : 'Burst stacks'} minW={cell}
-              empty={emptyState} />
-          : <PhotoGrid frames={frames} facts={facts} ranks={ranks} keepers={keepers} singletons={singletons} suggestions={suggestions} selected={selected} flashId={flashId} onSelect={selectFrame} onOpen={openViewer} onCols={setCols} minW={Math.round(cell * 0.75)}
+              empty={allFailed ? failedState : emptyState} />
+          : <PhotoGrid frames={allFailed ? [] : frames} facts={facts} ranks={ranks} keepers={keepers} singletons={singletons} suggestions={suggestions} selected={selected} flashId={flashId} onSelect={selectFrame} onOpen={openViewer} onCols={setCols} minW={Math.round(cell * 0.75)}
               chrome={gridChrome} checked={picked} onToggle={togglePicked} selecting={picking || picked.size > 0}
-              onReject={(id, rejected) => decide({ rejected }, id)} onPick={acceptSuggestion} empty={emptyState} />}
+              onReject={(id, rejected) => decide({ rejected }, id)} onPick={acceptSuggestion} empty={allFailed ? failedState : emptyState} />}
         {rv.loading && (
           <div className="grid-loading" role="status" aria-live="polite">
             <span className="image-spinner" aria-hidden="true" />

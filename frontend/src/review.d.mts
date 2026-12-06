@@ -18,3 +18,6 @@ export function burstTopRanks<T extends Rated & Pick<Frame, 'id' | 'rejected' | 
 export function filterFrames<T extends Rated & Pick<Frame, 'path' | 'rejected'>>(
   frames: T[], search: string, minStars: number, rejected: string,
 ): T[];
+/** Frames the scan could not read, and whether that is the whole album. */
+export function failedFrames(frames: Frame[]): Frame[];
+export function allFramesFailed(frames: Pick<Frame, 'status'>[]): boolean;

@@ -14,9 +14,16 @@ async fn command(
     args: Value,
 ) -> Result<Value, String> {
     let desktop = desktop.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || desktop.dispatch(&action, args))
+    let bootstrap = action == "bootstrap";
+    let mut out = tauri::async_runtime::spawn_blocking(move || desktop.dispatch(&action, args))
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())??;
+    if bootstrap {
+        if let Some(object) = out.as_object_mut() {
+            object.insert("tray".into(), Value::Bool(tray_supported()));
+        }
+    }
+    Ok(out)
 }
 #[tauri::command]
 async fn choose_folder() -> Result<Option<String>, String> {
@@ -139,6 +146,32 @@ fn taskbar(desktop: &Desktop) -> ProgressBarState {
 /// The notification-area tooltip stays useful while the window is hidden.
 /// Whether the tray icon exists; without one a hidden window could not be reopened.
 static TRAY_PRESENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether this desktop can show a tray icon at all.
+///
+/// Linux builds load libayatana-appindicator at run time (through
+/// `libappindicator-sys`): probe the same sonames it uses before asking Tauri
+/// to build the tray, so a missing library is a quiet "no tray", not a panic.
+/// The probe loads and drops the library without resolving or printing anything.
+fn tray_supported() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        use libloading::Library;
+        [
+            "libayatana-appindicator3.so.1",
+            "libappindicator3.so.1",
+            "libayatana-appindicator3.so",
+            "libappindicator3.so",
+        ]
+        .iter()
+        // SAFETY: only a load-then-drop probe; no symbol is called.
+        .any(|name| unsafe { Library::new(name) }.is_ok())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        true
+    }
+}
 
 fn tray_tooltip(desktop: &Desktop) -> String {
     use conrod_core::tasks::State;
@@ -329,54 +362,60 @@ fn main() {
                     }
                 }
             });
-            let show =
-                tauri::menu::MenuItem::with_id(app, "show", "Open Conrod", true, None::<&str>)?;
-            let quit = tauri::menu::MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-            let menu = tauri::menu::Menu::with_items(app, &[&show, &quit])?;
-            let mut tray = tauri::tray::TrayIconBuilder::with_id("main")
-                .tooltip(if dev { "Conrod [DEV]" } else { "Conrod" })
-                .menu(&menu)
-                .on_menu_event(|app, event| {
-                    if event.id.as_ref() == "quit" {
-                        let _ = app.state::<Arc<Desktop>>().run(Command::Stop {});
-                        app.exit(0);
-                    } else if let Some(window) = app.get_webview_window("main") {
-                        let _ = window.show();
-                        let _ = window.set_focus();
-                    }
-                })
-                .on_tray_icon_event(|tray, event| {
-                    if let tauri::tray::TrayIconEvent::Click {
-                        button: tauri::tray::MouseButton::Left,
-                        ..
-                    } = event
-                    {
-                        if let Some(window) = tray.app_handle().get_webview_window("main") {
-                            let _ = window.show();
-                            let _ = window.set_focus();
-                        }
-                    }
-                });
-            if dev {
-                // Badge the tray too, so the dev instance is distinct in the
-                // notification area. Skip cleanly if the embedded PNG is absent.
-                if let Ok(icon) =
-                    tauri::image::Image::from_bytes(include_bytes!("../icons/conrod-dev-256.png"))
-                {
-                    tray = tray.icon(icon);
-                }
-            } else if let Some(icon) = app.default_window_icon() {
-                tray = tray.icon(icon.clone());
-            }
             // Linux builds load libayatana-appindicator at run time and panic when
             // it is missing (a Flatpak without it, a minimal desktop): run
             // without a tray then, and close the window for real.
-            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| tray.build(app))) {
-                Ok(built) => {
-                    built?;
-                    TRAY_PRESENT.store(true, std::sync::atomic::Ordering::Relaxed);
+            if tray_supported() {
+                let show =
+                    tauri::menu::MenuItem::with_id(app, "show", "Open Conrod", true, None::<&str>)?;
+                let quit = tauri::menu::MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+                let menu = tauri::menu::Menu::with_items(app, &[&show, &quit])?;
+                let mut tray = tauri::tray::TrayIconBuilder::with_id("main")
+                    .tooltip(if dev { "Conrod [DEV]" } else { "Conrod" })
+                    .menu(&menu)
+                    .on_menu_event(|app, event| {
+                        if event.id.as_ref() == "quit" {
+                            let _ = app.state::<Arc<Desktop>>().run(Command::Stop {});
+                            app.exit(0);
+                        } else if let Some(window) = app.get_webview_window("main") {
+                            let _ = window.show();
+                            let _ = window.set_focus();
+                        }
+                    })
+                    .on_tray_icon_event(|tray, event| {
+                        if let tauri::tray::TrayIconEvent::Click {
+                            button: tauri::tray::MouseButton::Left,
+                            ..
+                        } = event
+                        {
+                            if let Some(window) = tray.app_handle().get_webview_window("main") {
+                                let _ = window.show();
+                                let _ = window.set_focus();
+                            }
+                        }
+                    });
+                if dev {
+                    // Badge the tray too, so the dev instance is distinct in the
+                    // notification area. Skip cleanly if the embedded PNG is absent.
+                    if let Ok(icon) = tauri::image::Image::from_bytes(include_bytes!(
+                        "../icons/conrod-dev-256.png"
+                    )) {
+                        tray = tray.icon(icon);
+                    }
+                } else if let Some(icon) = app.default_window_icon() {
+                    tray = tray.icon(icon.clone());
                 }
-                Err(_) => eprintln!("Conrod: no tray icon (the appindicator library is missing)"),
+                // The probe above covers the usual cause. Keep the panic guard as a
+                // last resort, and never let a tray build failure abort start-up.
+                match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| tray.build(app))) {
+                    Ok(Ok(_)) => {
+                        TRAY_PRESENT.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    Ok(Err(error)) => eprintln!("Conrod: no tray icon ({error})"),
+                    Err(_) => {
+                        eprintln!("Conrod: no tray icon (the appindicator library is missing)")
+                    }
+                }
             }
             Ok(())
         })

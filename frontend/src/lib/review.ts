@@ -1,4 +1,4 @@
-import { burstTopRanks, filename, filterFrames, flawWords, focusSharp, frameFlaw, frameStars, frameExcluded, subjectExcluded } from '../review.mjs';
+import { allFramesFailed, burstTopRanks, failedFrames, filename, filterFrames, flawWords, focusSharp, frameFlaw, frameStars, frameExcluded, subjectExcluded } from '../review.mjs';
 import { decisionOf, groupKeyOf, keeperIds } from './stacks.mjs';
 import { tasteOrder } from './taste.mjs';
 import { frameLabel } from './sideFilters.mjs';
@@ -7,7 +7,7 @@ import { t } from './i18n.mjs';
 import { entryState, numberCars, numberKey, numberWho, vehicleName } from './entryCheck.mjs';
 import type { AttributeKey, Attributes, Detection, Facet, Frame, Review, Sort, View } from './types';
 
-export { filename, frameStars, frameExcluded, decisionOf, keeperIds };
+export { allFramesFailed, failedFrames, filename, frameStars, frameExcluded, decisionOf, keeperIds };
 
 /** What a card, facet list and search need to know about one frame, read once per review load. */
 export type FrameFacts = {

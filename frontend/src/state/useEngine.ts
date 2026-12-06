@@ -36,6 +36,8 @@ export function useEngine(jobId: number | null, refreshReview: () => Promise<voi
   const [devServer, setDevServer] = useState(false);
   const [devHome, setDevHome] = useState('');
   const [installKind, setInstallKind] = useState<InstallKind>('standard');
+  /** Whether this desktop can show a tray icon; false disables Close to tray. */
+  const [trayAvailable, setTrayAvailable] = useState(true);
   // Last applied status/jobs stamps, shared by bootstrap, the poll, pushes and command follow-ups.
   const appliedRef = useRef<Stamp | null>(null);
   const jobsAppliedRef = useRef<Stamp | null>(null);
@@ -80,6 +82,7 @@ export function useEngine(jobId: number | null, refreshReview: () => Promise<voi
       setIdentifyVram(b.identifyVram ?? (b.settings as unknown as { identifyVram?: IdentifyVram | null })?.identifyVram ?? null);
       setDev(Boolean(b.dev)); setDevUrl(b.devUrl ?? ''); setDevServer(Boolean(b.devServer)); setDevHome(b.devHome ?? '');
       setInstallKind(b.install_kind === 'flatpak' ? 'flatpak' : 'standard');
+      setTrayAvailable(b.tray !== false);
       void refreshModels().catch(() => undefined);
     }).finally(() => { if (live) setReady(true); });
     return () => { live = false; };
@@ -159,6 +162,6 @@ export function useEngine(jobId: number | null, refreshReview: () => Promise<voi
     if (inTauri) void getCurrentWindow().requestUserAttention(endedJob?.status === 'error' || last?.state === 'failed' ? UserAttentionType.Critical : UserAttentionType.Informational);
   }, [status, toast]);
 
-  return { ready, jobs, setJobs, settings, setSettings, models, identifyVram, refreshIdentifyVram, status, setStatus, refreshJobs, refreshModels, dev, devUrl, devServer, devHome, installKind };
+  return { ready, jobs, setJobs, settings, setSettings, models, identifyVram, refreshIdentifyVram, status, setStatus, refreshJobs, refreshModels, dev, devUrl, devServer, devHome, installKind, trayAvailable };
 }
 export type EngineModel = ReturnType<typeof useEngine>;

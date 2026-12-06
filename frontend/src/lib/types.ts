@@ -377,6 +377,8 @@ export type DeciderStatus = {
 export type InstallKind = 'flatpak' | 'standard';
 export type Bootstrap = {
   jobs: Job[]; settings: Settings; models: ModelInfo[]; status: Status;
+  /** false when this desktop has no usable tray icon. */
+  tray?: boolean;
   /** GPU VRAM fit metadata emitted at top level by the engine. */
   identifyVram?: IdentifyVram | null;
   /** The last model update check, so the first paint needs no extra call. */

@@ -62,6 +62,7 @@ const PATHS = {
   dots: 'M6 12h.01 M12 12h.01 M18 12h.01',
   grid: 'M4 4h6.5v6.5H4z M13.5 4H20v6.5h-6.5z M4 13.5h6.5V20H4z M13.5 13.5H20V20h-6.5z',
   filmstrip: 'M3 5h18v10H3z M3 18h4 M10 18h4 M17 18h4',
+  alert: 'M12 4.5L21 20H3z M12 10v4.5 M12 17.3h.01',
 } as const;
 export type IconName = keyof typeof PATHS;
 
@@ -115,9 +116,9 @@ export function Mark() {
   );
 }
 
-export function Empty({ icon = 'images', title, children }: { icon?: IconName; title: string; children?: ReactNode }) {
+export function Empty({ icon = 'images', title, className, children }: { icon?: IconName; title: string; className?: string; children?: ReactNode }) {
   return (
-    <div className="empty">
+    <div className={`empty${className ? ` ${className}` : ''}`}>
       <div className="empty-icon"><Icon name={icon} size={26} /></div>
       <h3>{title}</h3>
       {children}
