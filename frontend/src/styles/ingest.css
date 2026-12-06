@@ -34,6 +34,10 @@
    header and pipeline leave; the worker panel and the rail scroll on their own. */
 .ing-body { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: var(--space-5); align-items: stretch; min-height: 0; overflow: hidden; }
 .ing-body.solo { grid-template-columns: minmax(0, 1fr); }
+/* A live scan keeps a floor. The strip arrives with the first finished frame and
+   used to squeeze the focus card, the Decider card and the queue to a sliver on
+   a short window. The page scrolls instead of crushing the content. */
+.identify-page > .ing-body.live { min-height: 440px; }
 .ing-main { display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: var(--space-4); min-width: 0; min-height: 0; }
 /* The worker cards are the screen's one tall list: they scroll inside their panel, under a head that stays. */
 .ing-workers-shell { position: relative; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
@@ -129,12 +133,19 @@
 .ing-details > summary:hover { color: var(--text); }
 .ing-details[open] > summary { border-bottom: 1px solid var(--line); color: var(--text); }
 .ing-details-body { display: grid; gap: 16px; padding: 16px; }
-.ing-details-body .ing-body { overflow: visible; align-items: start; }
+.ing-details-body .ing-body { overflow: visible; align-items: start; min-height: 0; }
 .ing-details-body .ing-main { grid-template-rows: none; gap: 16px; }
 .ing-details-body .ing-workers-shell, .ing-details-body .ing-workers, .ing-details-body .scan-rail { overflow: visible; }
 .ing-details-body .ing-workers-head { position: static; }
 .ing-details-body .ing-overflow-pill { display: none; }
 .ing-strip .id-card { flex-basis: 184px; }
+/* The scan strip is a glance, not a gallery: compact cards in a reserved band,
+   so the first finished frame never changes the focus card's height. */
+.ing-strip-scan { min-height: 142px; }
+.ing-strip-scan .id-card { flex: 0 0 96px; padding: var(--space-1); gap: 2px; }
+.ing-strip-scan .id-card img, .ing-strip-scan .id-card-noimg { height: 62px; aspect-ratio: auto; }
+.ing-strip-scan .id-card-make { display: none; }
+.ing-strip-scan .id-card-num, .ing-strip-scan .id-card-conf { font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* The strip as a top band on a short window stays one row and scrolls sideways. */
 @media (max-height: 760px) {
@@ -250,6 +261,8 @@
 /* Below 1400 px wide the rail sits under the lanes, so the workers keep the page's width. */
 @media (max-width: 1399px) {
   .ing-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto; align-items: start; overflow-y: auto; }
+  .identify-page > .ing-body.live { min-height: 0; }
+  .scan-focus-card { min-height: 380px; }
   /* Stacked, the page body scrolls and each block keeps its own height: a block never shrinks under the next one. */
   .ing-main, .scan-rail { min-height: auto; }
   .ing-main { grid-template-rows: none; gap: var(--space-3); }

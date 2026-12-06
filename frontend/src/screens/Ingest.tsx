@@ -632,7 +632,7 @@ export function IngestScreen({
           </section>
         )}
 
-            <div className={`ing-body${run && onSettingsSaved ? '' : ' solo'}`}>
+            <div className={`ing-body${run && onSettingsSaved ? ' live' : ' solo'}`}>
               <div className="ing-main">
                 <div className="ing-workers-shell">
               <section aria-label={t("Workers")} className={`ing-workers${focusMode ? ' scan-focus' : ''}`}>
@@ -706,7 +706,7 @@ export function IngestScreen({
           )}
             </div>
 
-        <section className="id-recent ing-strip" aria-label={mode === 'identify' ? t('{subjects} already read', { subjects: t(subject.title) }) : t('Frames and {subjects} as they finish', { subjects: t(subject.many) })}>
+        <section className={`id-recent ing-strip${mode === 'ingest' ? ' ing-strip-scan' : ''}`} aria-label={mode === 'identify' ? t('{subjects} already read', { subjects: t(subject.title) }) : t('Frames and {subjects} as they finish', { subjects: t(subject.many) })}>
           <div className="ing-strip-head">
             <span className="section-label">{mode === 'identify' ? t('Recent {subjects}', { subjects: t(subject.many) }) : t("Just finished")}<span>{strip.length ? t('newest first') : ''}</span></span>
             {picked != null && (
