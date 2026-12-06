@@ -626,13 +626,16 @@ export function decisionServices(settings = {}) {
   return cloudDecisions(settings).map(({ service, ready }) => ({ service, ready }));
 }
 
-/** Whether the moments lane's own seat on this PC is switched on in `moments_services`
- *  (the engine asks the local decision model only through an enabled `in_process` entry). */
+/** Whether the moments lane's own seat on this PC is switched on. An enabled
+ *  `in_process` entry asks the local decision model explicitly; an empty list with
+ *  the built-in Decider on is the same seat, which is the default. */
 export function localJudgeEnabled(settings = {}) {
-  return arr(settings && settings.moments_services).some((s) => {
+  const list = arr(settings && settings.moments_services);
+  if (list.some((s) => {
     const p = String((s && s.provider) || '').toLowerCase();
     return s && s.enabled !== false && (p === 'in_process' || p === 'local');
-  });
+  })) return true;
+  return Boolean(settings && settings.use_decider) && list.length === 0;
 }
 
 /** The online services reading cars, as { service, ready }, from the card context `servingFor` uses. */

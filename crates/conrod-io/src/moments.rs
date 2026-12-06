@@ -445,7 +445,12 @@ impl ServiceJudge {
         let local_enabled = settings
             .moments_services
             .iter()
-            .any(|service| service.enabled && service.provider == "in_process");
+            .any(|service| service.enabled && service.provider == "in_process")
+            // The built-in Decider is the default moments judge whenever it is
+            // switched on and the album has not chosen a moments service of its
+            // own. An empty list used to force the photo-reader fallback even
+            // though the Decider was running.
+            || (settings.use_decider && settings.moments_services.is_empty());
         // The seat is a candidate only when the model is installed and the
         // graphics-memory check let it load; `is_available` already says so.
         let local = (local_enabled && in_process.is_available())
@@ -1215,6 +1220,43 @@ mod tests {
         // A switched-off local card is not asked even when the seat is ready.
         s.moments_services[0].enabled = false;
         assert!(judge_for(&s, None, InProcess::with(|_| Ok(Response::default()))).is_err());
+    }
+
+    #[test]
+    fn the_built_in_decider_is_the_default_moments_judge_when_the_list_is_empty() {
+        let s = Settings {
+            use_decider: true,
+            moments_services: Vec::new(),
+            moments_vlm_fallback: false,
+            ..Settings::default()
+        };
+        let judge = judge_for(&s, None, InProcess::with(|_| Ok(Response::default()))).unwrap();
+        assert_eq!(judge.name(), "services");
+        assert_eq!(ask(judge.as_ref()).unwrap().backend, "decider");
+        // Switched off: no local seat and no list, so nothing can judge.
+        let off = Settings {
+            use_decider: false,
+            ..s
+        };
+        assert!(judge_for(&off, None, InProcess::with(|_| Ok(Response::default()))).is_err());
+        // An explicit cloud-only list is the photographer's choice; the
+        // built-in Decider does not quietly join it.
+        let cloud_only = Settings {
+            moments_services: vec![MomentsService {
+                id: "moments-openrouter".into(),
+                provider: "openrouter".into(),
+                api_key: "or_key".into(),
+                enabled: true,
+                ..MomentsService::default()
+            }],
+            ..Settings::default()
+        };
+        assert!(judge_for(
+            &cloud_only,
+            None,
+            InProcess::with(|_| Ok(Response::default()))
+        )
+        .is_ok());
     }
 
     #[test]
