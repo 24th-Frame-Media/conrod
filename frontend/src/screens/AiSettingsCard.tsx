@@ -1092,8 +1092,9 @@ export function AiSettingsCard({ draft, models, identifyVram, onChange, toast, o
         on,
         pcJudge: Boolean(decider?.on) && localJudgeEnabled(draft),
         online: decisionServices(draft),
-        // The engine's last resort (moments_vlm_fallback): the photo reader judges, when it can read.
-        carReader: draft.moments_vlm_fallback !== false && Boolean(readsCars && isHelperOn(readsCars)) && (pcVision || onlineVision),
+        // The engine's last resort (moments_vlm_fallback): the photo reader judges, when it can
+        // read and the built-in Decider is off. With the Decider on, the reader is not asked.
+        carReader: draft.use_decider !== true && draft.moments_vlm_fallback !== false && Boolean(readsCars && isHelperOn(readsCars)) && (pcVision || onlineVision),
         unreleased: decider?.available === false && !decider?.downloaded,
         vram: vramFacts(identifyVram?.decisionFits, localModelNeeds('conrod-decider-local', deciderEngineRow).vram),
       };

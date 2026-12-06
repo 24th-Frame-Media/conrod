@@ -467,8 +467,12 @@ impl ServiceJudge {
                 })
             })
             .collect();
+        // A photographer who switched the Decider on chose it for moments. Do
+        // not quietly ask the photo reader when the Decider errors or is not
+        // installed: that made the answer look like a VLM answer and hid the
+        // Decider's absence. With the Decider off, the reader fallback stands.
         let fallback = vlm
-            .filter(|_| settings.moments_vlm_fallback && settings.use_vlm)
+            .filter(|_| settings.moments_vlm_fallback && settings.use_vlm && !settings.use_decider)
             .map(|(client, settings)| {
                 Box::new(VlmJudge { client, settings }) as Box<dyn MomentJudge>
             });
@@ -1257,6 +1261,51 @@ mod tests {
             InProcess::with(|_| Ok(Response::default()))
         )
         .is_ok());
+    }
+
+    #[test]
+    fn a_decider_on_never_falls_back_to_the_photo_reader_for_moments() {
+        let s = Settings {
+            use_decider: true,
+            moments_vlm_fallback: true,
+            use_vlm: true,
+            vlm_provider: "ollama".into(),
+            vlm_model: "test-reader".into(),
+            vlm_timeout: 1.0,
+            ..Settings::default()
+        };
+        let vlm = (
+            VlmClient::new(Arc::new(vlm::RealClock::default())),
+            IoSettings::from_core(&s),
+        );
+        let local = InProcess::with(|_| Err("decider failed".into()));
+        let judge = judge_for(&s, Some(vlm), local).unwrap();
+        let err = judge
+            .judge(
+                "ctx",
+                vocabulary(ShootPreset::MotorsportTrack),
+                "data:image/jpeg;base64,AA==",
+            )
+            .unwrap_err();
+        assert!(err.contains("not judged"), "{err}");
+        assert!(err.contains("decider failed"), "{err}");
+
+        // With the Decider off, the reader is the fallback again.
+        let off = Settings {
+            use_decider: false,
+            ..s
+        };
+        let vlm = (
+            VlmClient::new(Arc::new(vlm::RealClock::default())),
+            IoSettings::from_core(&off),
+        );
+        let judge = judge_for(
+            &off,
+            Some(vlm),
+            InProcess::with(|_| Err("decider failed".into())),
+        )
+        .unwrap();
+        assert_eq!(judge.name(), "vlm");
     }
 
     #[test]
