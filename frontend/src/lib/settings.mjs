@@ -348,7 +348,7 @@ export const SECTIONS = [
   },
   {
     id: 'vehicle-classifier', tab: 'identification', title: tx('Make and model on this PC'),
-    hint: tx('A small local model names the car from its shape. It fills a blank model and agrees with the vision model; it never overwrites a plate or badge reading.'),
+    hint: tx('Runs on this machine: nothing about the photo leaves it.'),
     keys: ['use_vehicle_classifier'],
   },
   {

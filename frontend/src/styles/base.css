@@ -489,6 +489,17 @@ button.crumb:hover { color: var(--text); background: var(--fill-2); }
 .shell.insp-off .insp { border-left: 0; }
 .shell.insp-overlay.has-insp { grid-template-columns: var(--side-w) minmax(0, 1fr); }
 .shell.insp-overlay .insp { position: absolute; right: 0; top: 0; bottom: 0; width: var(--insp-w); z-index: 25; box-shadow: var(--shadow); }
+/* An overlay inspector covers the toolbar's right end, where Review keeps its
+   Accept all / Shoot controls. At narrow widths the bar gives that width back
+   and the wide steps pill may truncate, so its buttons wrap into the space
+   that is left instead of disappearing underneath the drawer. */
+/* The drawer covers the bar's right end at every width, so the bar always
+   keeps that width clear; only the steps pill needs to give way when narrow. */
+.shell.insp-overlay.has-insp .toolbar { padding-right: calc(var(--insp-w) + var(--space-2)); }
+@media (max-width: 1000px) {
+  .toolbar .steps-pill { max-width: 150px; min-width: 0; }
+  .toolbar .steps-pill .menu-trigger { width: auto; min-width: 0; max-width: 150px; display: block; overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
+}
 .side-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: var(--space-2); padding-bottom: var(--space-4); display: flex; flex-direction: column; gap: 2px; scrollbar-gutter: stable; scroll-padding-block-end: var(--space-4); }
 /* A status row keeps its count clear of the scrollbar when the list scrolls, and scrolls fully into view on focus. */
 .side-scroll .side-row { scroll-margin-block: var(--space-2); }
