@@ -609,10 +609,12 @@ pub fn judge_for(
 ) -> Result<Box<dyn MomentJudge>, String> {
     let judge = ServiceJudge::new(settings, vlm, in_process);
     if !judge.judgeable() {
-        return Err(
+        let why = if settings.use_decider {
+            "The built-in Decider is on but its model is not ready; download it in Settings, AI models"
+        } else {
             "No moment service is on, and the car reader is off, so moments cannot be judged"
-                .into(),
-        );
+        };
+        return Err(why.into());
     }
     Ok(Box::new(judge))
 }
