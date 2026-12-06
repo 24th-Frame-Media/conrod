@@ -1,6 +1,10 @@
 {
   "_help": "Hand-written release-note wording. 'commits' is keyed by a commit hash (7+ characters): a string is the note (in the section its commit type implies), 'skip' leaves the commit out, { section, text } picks the section (New, Improved, Fixed), and an array gives several notes. Several commits may share one sentence; repeats collapse. 'versions' is keyed by version (or 'Unreleased'): 'highlights' is the one-line summary, 'add' is extra notes for work that has no commit of its own, 'date' overrides the tag date. Write for a photographer: say what changed in their workflow, not how.",
   "versions": {
+    "1.0.6": {
+      "highlights": "One frame in focus on the scan screen, sharper culling for blurred and obstructed frames, and honest moments.",
+      "date": "2026-12-06"
+    },
     "1.0.3": {
       "highlights": "A full real-shoot pass: bulk marking, entry-list teams, a stop that resumes where it stopped, and every screen in seven languages.",
       "date": "2026-12-06",
@@ -198,6 +202,18 @@
     }
   },
   "commits": {
+    "7079aa0": "The scan screen keeps one frame in focus with a compact live queue, so readers arriving or finishing no longer move the page.",
+    "04ad545": [
+      { "section": "Improved", "text": "A photo with a sharp fence, barrier or foreground detail no longer reads sharp when the car behind it is soft. The frame says what is in front and stays as a three-star record instead of being culled." },
+      { "section": "Improved", "text": "A photo with no detected subject is now rated on the camera's focus area, not on the sharpest detail anywhere in the frame. Blurred frames stop earning a perfect score from a crisp background." },
+      { "section": "Improved", "text": "The built-in photo reader reads vehicles, not moments. Any action it names is kept as a moment, and the inspector says whether moments were judged with none found or never judged at all. A moments helper gives reliable moments." },
+      { "section": "Fixed", "text": "A frame whose result could not be saved is now listed as a failed photo instead of making the whole album read as unfinished." },
+      { "section": "Fixed", "text": "The scan-complete message names the step that actually failed, not the next file read." },
+      { "section": "Fixed", "text": "Review counts ignore unreadable and not-yet-read frames, and the empty state says whether filters or the scan are responsible." },
+      { "section": "Fixed", "text": "Settings no longer show a phantom unsaved change after reordering, a failed model update check no longer sticks on Checking, and every count uses the app language." },
+      { "section": "Fixed", "text": "Escape closes only the open menu, and the app badge and title bar prefer a running scan over a paused stage." },
+      { "section": "Fixed", "text": "A caption is now written even when a frame has no keywords." }
+    ],
     "7007399": {
       "section": "Fixed",
       "text": "The live scan header counts only the steps that are actually running: an album with OCR, Decision and Vision switched off no longer says it is on stage 8 of 6 while it groups and picks."
