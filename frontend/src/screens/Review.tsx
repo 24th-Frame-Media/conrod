@@ -258,11 +258,19 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
   }, [status.operations, status.tasks, jobId, rv, toast, onJobsChanged]);
   const { filters, patchFilters, frames: allFrames, review, facts, keepers, selected, frame, grouping, expanded } = rv;
   // While the scan runs, Review shows only the frames whose measurement has finished; the rest
-  // arrive through the usual 4 s refresh. Bursts that are ready keep their normal actions.
-  const frames = useMemo(() => (scanning ? allFrames.filter((f) => f.status === 'done') : allFrames), [allFrames, scanning]);
+  // arrive through the usual 4 s refresh. A file that failed has no frame to review.
+  const frames = useMemo(() => {
+    const live = scanning ? allFrames.filter((f) => f.status === 'done') : allFrames;
+    return live.filter((f) => f.status !== 'error');
+  }, [allFrames, scanning]);
   /** Files the scan could not read: shown by name and reason when no frame survived. */
   const failed = useMemo(() => failedFrames(review.frames), [review.frames]);
   const allFailed = allFramesFailed(review.frames);
+  // An unreadable file has no decision to make. Drop the stale selection so the
+  // breadcrumb and the decide bar do not offer actions on a file that failed.
+  useEffect(() => {
+    if (allFailed && selected != null) rv.setSelected(null);
+  }, [allFailed, selected, rv.setSelected]);
   /** Clicking or pressing a key while the album is still loading must not act on a stale card or a guessed frame. */
   const canAct = () => canUseGrid({ loading: rv.loading, frames });
   // A decision moves the view; the frame it lands on gets one short pulse, and the decision itself gets a plain word.
@@ -378,7 +386,9 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
   const acceptSuggestion = (id: number) => { if (canAct()) void rv.mark({ picked: true }, id); };
   // The frames the Show counts partition: everything the other filters keep. Keepers, Undecided and
   // Rejected then split that list three ways, so the three numbers always add up to All photos.
-  const showFrames = useMemo(() => visibleFrames(review.frames, facts, { ...filters, view: 'all' }, keepers, rv.pickLabel), [review.frames, facts, filters, keepers, rv.pickLabel]);
+  // A wholly unreadable album has no readable frames to count; the failure panel lists the files.
+  const countFrames = useMemo(() => (allFailed ? [] : review.frames), [allFailed, review.frames]);
+  const showFrames = useMemo(() => visibleFrames(countFrames, facts, { ...filters, view: 'all' }, keepers, rv.pickLabel), [countFrames, facts, filters, keepers, rv.pickLabel]);
   const counts = useMemo(() => {
     const parts = decisionCounts(showFrames, keepers, facts);
     return {
@@ -388,14 +398,14 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
         undecided: parts.undecided,
         rejected: parts.rejected,
         // Top 3 and Needs a look cut across the buckets; they are filters, not buckets.
-        top3: visibleFrames(review.frames, facts, { ...filters, view: 'top3' }, keepers, rv.pickLabel).length,
-        needsLook: visibleFrames(review.frames, facts, { ...filters, view: 'needsLook' }, keepers, rv.pickLabel).length,
+        top3: visibleFrames(countFrames, facts, { ...filters, view: 'top3' }, keepers, rv.pickLabel).length,
+        needsLook: visibleFrames(countFrames, facts, { ...filters, view: 'needsLook' }, keepers, rv.pickLabel).length,
       },
-      stars: countOptions(STAR_STEPS, (minStars) => visibleFrames(review.frames, facts, { ...filters, minStars }, keepers, rv.pickLabel).length),
+      stars: countOptions(STAR_STEPS, (minStars) => visibleFrames(countFrames, facts, { ...filters, minStars }, keepers, rv.pickLabel).length),
       // Colour counts follow the other filters, but not the colour filter itself, so every chip shows what choosing it would give.
-      labels: labelCountsOf(visibleFrames(review.frames, facts, { ...filters, label: null }, keepers, rv.pickLabel), keepers, rv.pickLabel),
+      labels: labelCountsOf(visibleFrames(countFrames, facts, { ...filters, label: null }, keepers, rv.pickLabel), keepers, rv.pickLabel),
     };
-  }, [showFrames, review.frames, facts, filters, keepers, rv.pickLabel]);
+  }, [showFrames, countFrames, facts, filters, keepers, rv.pickLabel]);
   const burstStacks = useMemo(() => {
     const stacks = buildStacks(frames.filter((f) => f.status === 'done'), { facts, keepers, all: review.frames }).map((s) => describe(s, facts, ranks));
     // "Taste": highest inside each burst first, bursts by the taste of their lead.
@@ -691,7 +701,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
     </Empty>
   );
   const excluded = review.frames.filter((f) => facts.get(f.id)?.cull).length;
-  const pending = review.frames.filter((f) => !facts.get(f.id)?.cull && f.status !== 'done').length;
+  const pending = review.frames.filter((f) => f.status !== 'error' && !facts.get(f.id)?.cull && f.status !== 'done').length;
   // What each identify scope could still read. The keeper count follows the album's effective keepers (`rv.keepers`:
   // a manual pick when a burst has one, else the engine's suggestion), so it never re-derives the suggestion from
   // `burst_pick`; everything counts every unreviewed subject, culled frames included.
@@ -1120,7 +1130,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
           />
         </div>
       </div>
-      <div className="decide-strip" role="group" aria-label={t("Decide the current photo")}>
+      {!allFailed && <div className="decide-strip" role="group" aria-label={t("Decide the current photo")}>
         <span className="decide-who mono" title={frame?.path}>{frame ? filename(frame.path) : t("No photo selected")}</span>
         <button type="button" className={`decide-mini keep${frame?.picked ? ' on' : ''}`} disabled={!frame} aria-pressed={Boolean(frame?.picked)} title={t("Keeper (P)")}
           onClick={() => frame && decide(frame.picked ? { picked: false } : applyDecision(frame, 'keep'), frame.id)}>
@@ -1141,7 +1151,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
             <Icon name="sliders" size={13} />{inspectorOpen ? t("Hide details") : t("Details")}<kbd>F8</kbd>
           </button>
         )}
-      </div>
+      </div>}
       </div>
       <ShootSettingsModal
         jobLabel={currentJob?.label ?? ''}
