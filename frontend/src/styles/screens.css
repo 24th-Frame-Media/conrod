@@ -381,6 +381,7 @@
 .insp-section { display: flex; flex-direction: column; gap: var(--space-2); }
 .insp-section h3 { margin: 0; }
 .insp-path { margin: var(--space-1) 0 0; font-size: var(--fs-xs); overflow-wrap: anywhere; }
+.insp-classifier { margin: var(--space-1) 0 0; font-size: var(--fs-xs); line-height: 1.4; color: var(--text-dim); }
 .insp-ident { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
 .insp-people-note { margin: 0; font-size: var(--fs-xs); line-height: 1.45; }
 .insp-burst-head { margin: 0; display: flex; align-items: center; gap: var(--space-2); font-size: var(--fs-sm); color: var(--text-dim); }
@@ -1554,6 +1555,14 @@
   cursor: default;
 }
 .settings-section-head + .setting { border-top: 0; }
+/* The settings pane is far narrower than the window: sidebar plus the settings
+   nav leave about 260px of copy at an 800px window. A fixed minmax(180px,280px)
+   control column then took everything and the copy collapsed to 0px, turning a
+   one-line label into a column of single words. Below 1200px the row stacks. */
+@media (max-width: 1200px) {
+  .setting { grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
+  .setting input[type="checkbox"] { justify-self: start; }
+}
 /* A control this machine cannot use: quiet label, one warning badge, the same row shape. */
 .setting.is-disabled .label { color: var(--text-mute); }
 .setting.is-disabled .hint { color: var(--text-dim); }

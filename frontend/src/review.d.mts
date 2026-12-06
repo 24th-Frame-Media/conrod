@@ -21,3 +21,8 @@ export function filterFrames<T extends Rated & Pick<Frame, 'path' | 'rejected'>>
 /** Frames the scan could not read, and whether that is the whole album. */
 export function failedFrames(frames: Frame[]): Frame[];
 export function allFramesFailed(frames: Pick<Frame, 'status'>[]): boolean;
+
+/** A make name folded to a comparable key (`Mercedes-Benz` → `mercedes`). */
+export function makeKey(make: string | null | undefined): string;
+/** True when a classifier make and a read make name the same marque (blank always agrees). */
+export function makesAgree(a: string | null | undefined, b: string | null | undefined): boolean;

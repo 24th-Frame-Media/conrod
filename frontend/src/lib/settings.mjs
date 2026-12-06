@@ -184,6 +184,10 @@ export const FIELDS = {
     label: tx('Read action'), kind: 'toggle', album: true,
     hint: tx('Dust, tyre smoke, airborne, flames and contact, read by the vision model.'),
   },
+  use_vehicle_classifier: {
+    label: tx('Read make and model on this PC'), kind: 'toggle',
+    hint: tx('A small local model names the car from its shape. It fills a blank model and agrees with the vision model; it never overwrites a plate or badge reading.'),
+  },
   use_known_vehicles: {
     label: tx('Use known vehicles'), kind: 'toggle',
     hint: tx('Fill blanks from cars you have met before.'),
@@ -341,6 +345,11 @@ export const SECTIONS = [
       'moments_opencode_model', 'moments_opencode_key',
       'check_model_updates',
     ],
+  },
+  {
+    id: 'vehicle-classifier', tab: 'identification', title: tx('Make and model on this PC'),
+    hint: tx('A small local model names the car from its shape. It fills a blank model and agrees with the vision model; it never overwrites a plate or badge reading.'),
+    keys: ['use_vehicle_classifier'],
   },
   {
     id: 'moments-tuning', tab: 'identification', title: tx('Moment confidence'), advanced: true,

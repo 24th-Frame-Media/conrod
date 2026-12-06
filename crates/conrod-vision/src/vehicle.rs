@@ -1,0 +1,423 @@
+//! The vehicle classifier: DINOv2-small's CLS token plus a small linear head,
+//! answering one crop with a make/model class (and a generation for the classes
+//! that have one) or nothing when it is not sure enough.
+//!
+//! The image tower is the same `dinov2-small-quantized.onnx` the similarity and
+//! grouping passes already use. The head is `vehicle-head.json`, a linear
+//! softmax over L2-normalised 384-d CLS tokens with a temperature and an abstain
+//! threshold trained for the plan's "90% precision when it answers" rule. It is
+//! deliberately a linear probe: adding a class means retraining a few seconds of
+//! logistic regression, not a GPU run, and the shipped tower never changes.
+//!
+//! Preprocessing is the taste experiment's squash to 224x224: a race car fills
+//! a wide crop, and squashing keeps the whole car rather than cropping its nose
+//! and tail away. The Rust and Python sides must stay identical (LANCZOS,
+//! ImageNet mean/std, CLS token, unit norm).
+
+use crate::detect::Device;
+use crate::imageops::{Filter, Rgb};
+use ort::ep;
+use ort::session::Session;
+use ort::value::Tensor;
+use serde_json::Value;
+use std::path::Path;
+
+/// The tower's input geometry.
+pub const EDGE: usize = 224;
+const MEAN: [f32; 3] = [0.485, 0.456, 0.406];
+const STD: [f32; 3] = [0.229, 0.224, 0.225];
+
+/// One class in the head: the stable id, what to show, and the taxonomy facts
+/// the UI can use. A VMMRdb class has no generation; a taxonomy class does.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Class {
+    pub id: String,
+    pub kind: String,
+    pub make: String,
+    pub model: String,
+    pub generation: Option<String>,
+    pub display: String,
+    pub source: String,
+}
+
+/// What the classifier answered about one crop.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Prediction {
+    pub class_id: String,
+    pub kind: String,
+    pub make: String,
+    pub model: String,
+    pub generation: Option<String>,
+    pub label: String,
+    /// Temperature-scaled top probability, 0..1.
+    pub confidence: f32,
+    /// The class's own top probability before calibration, for diagnostics.
+    pub raw_confidence: f32,
+}
+
+/// How a crop is fitted to the tower's square input. A head trained on
+/// squashed crops (the road head) must be fed squashes; a head trained on
+/// letterboxed crops must see the same padding at inference, or a side-on race
+/// car arrives three times wider than anything it learned on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Fit {
+    #[default]
+    Squash,
+    Letterbox,
+}
+
+/// The linear head itself. Kept separate from the ONNX session so parsing and
+/// the arithmetic are testable without a model file.
+pub struct Head {
+    pub classes: Vec<Class>,
+    pub weights: Vec<Vec<f32>>,
+    pub bias: Vec<f32>,
+    pub temperature: f32,
+    pub threshold: f32,
+    pub fit: Fit,
+}
+
+/// Scale a crop to fit inside `edge` without distorting it, and centre it on a
+/// neutral grey field. The padding colour is the one the training pipeline uses.
+fn fit_letterbox(image: &Rgb, edge: usize) -> Rgb {
+    let (w, h) = (image.width, image.height);
+    let scale = (edge as f32 / w as f32).min(edge as f32 / h as f32);
+    let nw = ((w as f32 * scale).round() as usize).clamp(1, edge);
+    let nh = ((h as f32 * scale).round() as usize).clamp(1, edge);
+    let scaled = image.resize(nw, nh, Filter::Lanczos);
+    let (ox, oy) = ((edge - nw) / 2, (edge - nh) / 2);
+    let mut out = Rgb::new(edge, edge, vec![114u8; edge * edge * 3]);
+    for y in 0..nh {
+        let src = y * nw * 3;
+        let dst = ((y + oy) * edge + ox) * 3;
+        out.data[dst..dst + nw * 3].copy_from_slice(&scaled.data[src..src + nw * 3]);
+    }
+    out
+}
+
+impl Head {
+    pub fn parse(text: &str) -> Result<Head, String> {
+        let doc: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        let classes: Vec<Class> = doc["classes"]
+            .as_array()
+            .ok_or("vehicle head has no classes")?
+            .iter()
+            .map(|row| Class {
+                id: row["id"].as_str().unwrap_or_default().to_string(),
+                kind: row["kind"].as_str().unwrap_or("car").to_string(),
+                make: row["make"].as_str().unwrap_or_default().to_string(),
+                model: row["model"].as_str().unwrap_or_default().to_string(),
+                generation: row["generation"].as_str().map(str::to_owned),
+                display: row["display"].as_str().unwrap_or_default().to_string(),
+                source: row["source"].as_str().unwrap_or("taxonomy").to_string(),
+            })
+            .collect();
+        if classes.is_empty() {
+            return Err("vehicle head is empty".into());
+        }
+        let list = |key: &str| -> Result<Vec<Vec<f32>>, String> {
+            doc[key]
+                .as_array()
+                .ok_or_else(|| format!("vehicle head has no {key}"))?
+                .iter()
+                .map(|row| {
+                    row.as_array()
+                        .ok_or_else(|| format!("{key} has a non-list row"))?
+                        .iter()
+                        .map(|v| {
+                            v.as_f64()
+                                .map(|x| x as f32)
+                                .ok_or_else(|| format!("{key} holds a non-number"))
+                        })
+                        .collect()
+                })
+                .collect()
+        };
+        let weights = list("weights")?;
+        let bias: Vec<f32> = doc["bias"]
+            .as_array()
+            .ok_or("vehicle head has no bias")?
+            .iter()
+            .map(|v| v.as_f64().unwrap_or(f64::NAN) as f32)
+            .collect();
+        if weights.len() != classes.len() || bias.len() != classes.len() {
+            return Err(format!(
+                "vehicle head is {} classes but weights/bias are {}/{}",
+                classes.len(),
+                weights.len(),
+                bias.len()
+            ));
+        }
+        let dim = weights[0].len();
+        if dim == 0 || weights.iter().any(|row| row.len() != dim) {
+            return Err("vehicle head weights do not share one dimension".into());
+        }
+        let fit = match doc["preprocess"]["geometry"].as_str() {
+            Some("letterbox") => Fit::Letterbox,
+            _ => Fit::Squash,
+        };
+        let temperature = doc["temperature"].as_f64().unwrap_or(1.0) as f32;
+        let threshold = doc["threshold"].as_f64().unwrap_or(0.5) as f32;
+        if !temperature.is_finite() || temperature <= 0.0 {
+            return Err("vehicle head has an invalid temperature".into());
+        }
+        if !threshold.is_finite() || !(0.0..=1.0).contains(&threshold) {
+            return Err("vehicle head has an invalid threshold".into());
+        }
+        Ok(Head {
+            classes,
+            weights,
+            bias,
+            temperature,
+            threshold,
+            fit,
+        })
+    }
+
+    /// The top class for one embedding, or `None` when the calibrated answer is
+    /// below the abstain threshold.
+    pub fn classify(&self, embedding: &[f32]) -> Option<Prediction> {
+        let dim = self.weights.first().map(Vec::len).unwrap_or(0);
+        if embedding.len() != dim || dim == 0 {
+            return None;
+        }
+        let mut logits = Vec::with_capacity(self.classes.len());
+        for (row, bias) in self.weights.iter().zip(&self.bias) {
+            let mut z = *bias;
+            for (w, x) in row.iter().zip(embedding) {
+                z += w * x;
+            }
+            logits.push(z);
+        }
+        let raw = softmax(&logits, 1.0);
+        let calibrated = softmax(&logits, self.temperature);
+        let (top, &raw_conf) = raw
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.total_cmp(b.1))?;
+        let (top_cal, &confidence) = calibrated
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.total_cmp(b.1))?;
+        if top != top_cal || confidence < self.threshold {
+            return None;
+        }
+        let class = self.classes.get(top)?;
+        Some(Prediction {
+            class_id: class.id.clone(),
+            kind: class.kind.clone(),
+            make: class.make.clone(),
+            model: class.model.clone(),
+            generation: class.generation.clone(),
+            label: class.display.clone(),
+            confidence,
+            raw_confidence: raw_conf,
+        })
+    }
+}
+
+fn softmax(logits: &[f32], temperature: f32) -> Vec<f32> {
+    if logits.is_empty() {
+        return Vec::new();
+    }
+    let max = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    let mut sum = 0.0f32;
+    let mut out: Vec<f32> = logits
+        .iter()
+        .map(|&z| {
+            let e = ((z - max) / temperature).exp();
+            sum += e;
+            e
+        })
+        .collect();
+    if sum > 0.0 {
+        for v in &mut out {
+            *v /= sum;
+        }
+    }
+    out
+}
+
+pub struct VehicleClassifier {
+    session: Session,
+    head: Head,
+    pub device: &'static str,
+}
+
+impl VehicleClassifier {
+    pub fn load(tower: &Path, head: &Path, device: Device) -> Result<VehicleClassifier, String> {
+        let text = std::fs::read_to_string(head).map_err(|e| e.to_string())?;
+        let head = Head::parse(&text)?;
+        let open = |gpu: bool| -> Result<Session, String> {
+            let builder = Session::builder().map_err(|e| e.to_string())?;
+            let builder = if gpu {
+                builder.with_execution_providers([crate::detect::gpu_ep()?])
+            } else {
+                // The identify stage runs a few vision workers; 4 threads each
+                // keeps one crop near 200 ms without starving the other lanes.
+                builder
+                    .with_intra_threads(4)
+                    .map_err(|e| e.to_string())?
+                    .with_execution_providers([ep::CPU::default().build()])
+            };
+            builder
+                .map_err(|e| e.to_string())?
+                .commit_from_file(tower)
+                .map_err(|e| e.to_string())
+        };
+        match device {
+            Device::Cpu => Ok(VehicleClassifier {
+                session: open(false)?,
+                head,
+                device: "CPU",
+            }),
+            Device::DirectMl => Ok(VehicleClassifier {
+                session: open(true)?,
+                head,
+                device: crate::detect::GPU_EP_NAME,
+            }),
+            Device::Auto => {
+                let gpu = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| open(true)));
+                match gpu {
+                    Ok(Ok(session)) => Ok(VehicleClassifier {
+                        session,
+                        head,
+                        device: crate::detect::GPU_EP_NAME,
+                    }),
+                    Ok(Err(_)) | Err(_) => Ok(VehicleClassifier {
+                        session: open(false)?,
+                        head,
+                        device: "CPU",
+                    }),
+                }
+            }
+        }
+    }
+
+    pub fn head(&self) -> &Head {
+        &self.head
+    }
+
+    /// One crop, one answer, or `None` when the head abstains. An ONNX failure
+    /// is an `Err`; callers treat it as "no classifier answer", never a scan
+    /// error.
+    pub fn classify(&mut self, image: &Rgb) -> Result<Option<Prediction>, String> {
+        if image.width == 0 || image.height == 0 {
+            return Ok(None);
+        }
+        let embedding = self.embed(image)?;
+        Ok(self.head.classify(&embedding))
+    }
+
+    fn embed(&mut self, image: &Rgb) -> Result<Vec<f32>, String> {
+        let square = match self.head.fit {
+            Fit::Squash => image.resize(EDGE, EDGE, Filter::Lanczos),
+            Fit::Letterbox => fit_letterbox(image, EDGE),
+        };
+        let plane = EDGE * EDGE;
+        let mut data = vec![0f32; 3 * plane];
+        for (i, px) in square.data.as_chunks::<3>().0.iter().enumerate() {
+            for c in 0..3 {
+                data[c * plane + i] = (f32::from(px[c]) / 255.0 - MEAN[c]) / STD[c];
+            }
+        }
+        let tensor = Tensor::from_array(([1usize, 3, EDGE, EDGE], data))
+            .map_err(|e| e.to_string())?;
+        let outputs = self
+            .session
+            .run(ort::inputs![tensor])
+            .map_err(|e| e.to_string())?;
+        let (shape, raw) = outputs[0]
+            .try_extract_tensor::<f32>()
+            .map_err(|e| e.to_string())?;
+        let vector: &[f32] = if shape.len() == 3 {
+            &raw[..shape[2] as usize]
+        } else {
+            raw
+        };
+        let norm = vector.iter().map(|v| v * v).sum::<f32>().sqrt();
+        if norm <= 0.0 {
+            return Err("zero-norm embedding".into());
+        }
+        Ok(vector.iter().map(|v| v / norm).collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn head_json(n: usize, dim: usize) -> String {
+        let classes: Vec<Value> = (0..n)
+            .map(|i| {
+                serde_json::json!({
+                    "id": format!("c{i}"), "kind": "car", "make": "Ford",
+                    "model": format!("M{i}"), "generation": null,
+                    "display": format!("Ford M{i}"), "source": "vmmr"
+                })
+            })
+            .collect();
+        let weights: Vec<Vec<f32>> = (0..n)
+            .map(|i| {
+                let mut row = vec![0.0; dim];
+                row[i % dim] = 1.0;
+                row
+            })
+            .collect();
+        serde_json::json!({
+            "temperature": 1.0, "threshold": 0.6,
+            "classes": classes, "weights": weights, "bias": vec![0.0; n]
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn a_letterbox_fit_pads_a_wide_crop_instead_of_stretching_it() {
+        // A 3:1 crop must keep the car's proportions and gain grey bars, which
+        // is what a race crop looks like after the tower's own 224 square.
+        let wide = Rgb::new(60, 20, vec![200u8; 60 * 20 * 3]);
+        let fit = fit_letterbox(&wide, 32);
+        assert_eq!((fit.width, fit.height), (32, 32));
+        let at = |x: usize, y: usize| &fit.data[(y * 32 + x) * 3..(y * 32 + x) * 3 + 3];
+        assert_eq!(at(16, 16), &[200, 200, 200], "the crop fills the middle band");
+        assert_eq!(at(16, 1), &[114, 114, 114], "the top bar is padding");
+        assert_eq!(at(16, 30), &[114, 114, 114], "the bottom bar is padding");
+        // The head's own default keeps the road head's squash.
+        let squash = Head::parse(&head_json(2, 4)).unwrap();
+        assert_eq!(squash.fit, Fit::Squash);
+        let json: Value = serde_json::from_str(&head_json(2, 4)).unwrap();
+        let mut doc = json.clone();
+        doc["preprocess"] = serde_json::json!({ "geometry": "letterbox" });
+        assert_eq!(Head::parse(&doc.to_string()).unwrap().fit, Fit::Letterbox);
+    }
+
+    #[test]
+    fn a_head_parses_and_abstains_below_its_threshold() {
+        let head = Head::parse(&head_json(2, 4)).unwrap();
+        assert_eq!(head.classes.len(), 2);
+        let mut e = vec![0.0; 4];
+        e[0] = 1.0;
+        let p = head.classify(&e).expect("one class should win");
+        assert_eq!(p.class_id, "c0");
+        assert!(p.confidence > 0.5);
+        // A flat embedding is a coin toss: below 0.5, so no answer.
+        assert!(head.classify(&[0.0; 4]).is_none());
+    }
+
+    #[test]
+    fn a_head_with_mismatched_rows_is_refused() {
+        let mut doc: Value = serde_json::from_str(&head_json(2, 4)).unwrap();
+        doc["weights"][1] = serde_json::json!([1.0, 2.0]);
+        assert!(Head::parse(&doc.to_string()).is_err());
+        doc["bias"] = serde_json::json!([0.0]);
+        assert!(Head::parse(&doc.to_string()).is_err());
+    }
+
+    #[test]
+    fn temperature_softens_or_sharpens_the_same_logits() {
+        let warm = softmax(&[2.0, 0.0], 2.0);
+        let cold = softmax(&[2.0, 0.0], 0.5);
+        assert!(cold[0] > warm[0]);
+        assert!((warm.iter().sum::<f32>() - 1.0).abs() < 1e-6);
+    }
+}

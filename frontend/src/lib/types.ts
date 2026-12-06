@@ -419,6 +419,8 @@ export type StartupStatus = StartupStep & { done: number; total: number; ready: 
 export const ATTRIBUTE_KEYS = ['plate', 'race_number', 'make', 'model', 'colour', 'team', 'driver', 'country', 'plate_state', 'body_type'] as const;
 export type AttributeKey = (typeof ATTRIBUTE_KEYS)[number];
 export type Attributes = Partial<Record<AttributeKey, string>> & { colour_hex?: string; sponsors?: string[]; person_name?: string; plate_bbox?: [number, number, number, number]; model_suggested?: boolean; model_evidence?: string; number_source?: string; number_conf?: number; vlm_conf?: number; action?: string[];
+  /** What the local make/model classifier answered, when it was sure enough. */
+  class_id?: string; class_label?: string; class_make?: string; class_model?: string; class_generation?: string; class_conf?: number; class_source?: string;
   /** How the number stands against the album's entry list (`conrod_core::reconcile`). */
   entry?: 'confirmed' | 'not_listed'; entry_conflict?: string[]; read_make?: string | null; read_model?: string | null; read_team?: string | null; read_driver?: string | null; hand?: string[] };
 export type KnownVehicle = { plate: string; old_plate?: string; make?: string; model?: string; colour?: string; team?: string; race_number?: string; driver?: string; country?: string };

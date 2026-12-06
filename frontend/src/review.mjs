@@ -38,3 +38,16 @@ export function filterFrames(frames, search, minStars, rejected) {
 export const failedFrames = frames => frames.filter(f => f.status === 'error');
 /** Every frame in the album failed to read, so filters and groupings have nothing to work with. */
 export const allFramesFailed = frames => frames.length > 0 && frames.every(f => f.status === 'error');
+
+/** Two names for one make, so a badge read and a classifier class can be compared. */
+const MAKE_ALIAS = { vw: 'volkswagen', chevy: 'chevrolet', merc: 'mercedes', mercedesbenz: 'mercedes', landrover: 'landrover', alfaromeo: 'alfaromeo' };
+export const makeKey = (make) => {
+  const key = String(make ?? '').toLowerCase().replace(/[^a-z]/g, '');
+  return MAKE_ALIAS[key] ?? key;
+};
+/** Whether a classifier's make can stand beside a make the model/VLM already read. */
+export const makesAgree = (a, b) => {
+  const left = makeKey(a), right = makeKey(b);
+  if (!left || !right) return true;
+  return left === right || left.startsWith(right) || right.startsWith(left);
+};
