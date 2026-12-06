@@ -5,6 +5,15 @@ What changed in Conrod, release by release, in plain language. Generated from th
 
 Installers and checksums are on the [releases page](https://github.com/24th-Frame-Media/conrod/releases).
 
+## 1.0.5 - 2026-12-06
+
+A desktop without a tray now says so, and an album whose photos cannot be read lists every file and reason.
+
+### Fixed
+
+- A desktop with no tray icon now says so in Settings and quits cleanly when you close the window, with no panic in the log.
+- An album where none of the photos could be read now lists every file and its reason, instead of claiming a filter matched nothing.
+
 ## 1.0.4 - 2026-12-06
 
 A calmer first run: the built-in reader starts alone, the sidebar tells the truth, and the review toolbar fits every language and window.

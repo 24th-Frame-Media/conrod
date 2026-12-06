@@ -1,5 +1,19 @@
 [
   {
+    "version": "1.0.5",
+    "date": "2026-12-06",
+    "highlights": "A desktop without a tray now says so, and an album whose photos cannot be read lists every file and reason.",
+    "sections": [
+      {
+        "title": "Fixed",
+        "items": [
+          "A desktop with no tray icon now says so in Settings and quits cleanly when you close the window, with no panic in the log.",
+          "An album where none of the photos could be read now lists every file and its reason, instead of claiming a filter matched nothing."
+        ]
+      }
+    ]
+  },
+  {
     "version": "1.0.4",
     "date": "2026-12-06",
     "highlights": "A calmer first run: the built-in reader starts alone, the sidebar tells the truth, and the review toolbar fits every language and window.",
