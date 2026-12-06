@@ -71,7 +71,7 @@ Two switches per album:
 ### Who judges moments
 
 - **Decision model** (the reliable judge): Conrod Decider, the decision model, returns calibrated probabilities. It asks one yes/no question per tag plus one overall strength question, and for a burst it compares up to eight downscaled frames to pick the peak.
-- **Photo reader fallback**: with no moments model, the built-in Spotter is asked anyway. It reads vehicles, not moments, so it usually answers "none"; any action tag it did name is kept as an unverified moment. A frame it answered with no tag reads as *judged, none found*, which is different from a frame that was never judged.
+- **Photo reader fallback**: with the built-in Decider off and no moments service, the built-in Spotter is asked instead. It reads vehicles, not moments, so it usually answers "none"; any action tag it did name is kept as an unverified moment. A frame it answered with no tag reads as *judged, none found*, which is different from a frame that was never judged. With the Decider on, the reader is never asked for moments.
 
 ### Where the decision model runs
 
