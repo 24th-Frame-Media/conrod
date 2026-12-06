@@ -260,6 +260,16 @@ button.crumb:hover { color: var(--text); background: var(--fill-2); }
 .screen-bar-title h1 { margin: 0; font-size: var(--fs-md); font-weight: 600; }
 .screen-bar-sub { font-size: var(--fs-xs); color: var(--text-mute); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .screen-bar > input, .screen-bar > select, .screen-bar > button { height: 32px; padding-top: 0; padding-bottom: 0; flex: none; }
+/* Narrow windows: the albums bar used to keep every control at full width, so
+   the title collapsed to 0px and the import button sat past the window edge.
+   The title keeps its words, the search and sort give way, and the zoom slider
+   steps aside; anything still too wide wraps instead of leaving the window. */
+.screen-bar-title { flex: 0 0 auto; }
+@media (max-width: 1000px) {
+  .lib .screen-bar { flex-wrap: wrap; height: auto; min-height: var(--bar-h); padding-block: var(--space-1); row-gap: var(--space-1); }
+  .lib .lib-search { flex: 1 1 150px; min-width: 130px; }
+  .lib .size-slider { display: none; }
+}
 .size-slider { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--text-mute); flex: none; cursor: pointer; }
 /* The track is drawn on the input itself: WebKitGTK does not always paint
    ::-webkit-slider-runnable-track once the native appearance is off. */
