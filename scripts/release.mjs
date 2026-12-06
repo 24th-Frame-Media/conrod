@@ -113,7 +113,9 @@ function main() {
     execFileSync('node', ['scripts/release-notes.mjs', '--all', '--write', '--release', next], { cwd: here, stdio: 'inherit' })
     execFileSync('git', ['add', 'CHANGELOG.md', 'frontend/src/lib/whatsNew.json'], { cwd: here, stdio: 'inherit' })
     execFileSync('git', ['commit', '-am', `chore: release v${next}`], { cwd: here, stdio: 'inherit' })
-    execFileSync('git', ['tag', `v${next}`], { cwd: here, stdio: 'inherit' })
+    // Annotated so `tag.gpgSign` can sign it. A bare tag has no message and
+    // makes Git open an editor when signing is enabled.
+    execFileSync('git', ['tag', '-a', `v${next}`, '-m', `Conrod v${next}`], { cwd: here, stdio: 'inherit' })
     console.log(`\nTagged v${next}. To publish: git push origin main v${next}`)
   }
 }

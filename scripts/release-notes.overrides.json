@@ -191,6 +191,10 @@
     "1.0.4": {
       "highlights": "A calmer first run: the built-in reader starts alone, the sidebar tells the truth, and the review toolbar fits every language and window.",
       "date": "2026-12-06"
+    },
+    "1.0.5": {
+      "highlights": "A desktop without a tray now says so, and an album whose photos cannot be read lists every file and reason.",
+      "date": "2026-12-06"
     }
   },
   "commits": {
@@ -1199,6 +1203,17 @@
         "section": "Fixed",
         "text": "The model update card says a smaller build uses less video memory, without 4-bit or 8-bit jargon."
       }
-    ]
+    ],
+    "c6b1bed": [
+      {
+        "section": "Fixed",
+        "text": "A desktop with no tray icon now says so in Settings and quits cleanly when you close the window, with no panic in the log."
+      },
+      {
+        "section": "Fixed",
+        "text": "An album where none of the photos could be read now lists every file and its reason, instead of claiming a filter matched nothing."
+      }
+    ],
+    "746404e": "skip"
   }
 }
