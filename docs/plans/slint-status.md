@@ -46,3 +46,13 @@ Branch: `feat/slint-ui` · Plan: `docs/plans/slint-port.md` · Orchestrator: Sub
 - The worktree had a CRLF-vs-LF flip on 463 files; restored from the index (content identical, line endings only).
 - Untracked user work `crates/conrod-decider/examples/distill_batch.rs` (differed from the tracked version on main) was moved to `/tmp/opencode/conrod-pre-slint/` before the merge; `.serena/` was left in place.
 - Repo version drift: the plan was written against beta.8; the current release is 1.0.5. Updater gates must upgrade from the installed Tauri release to the Slint build, and the cutover bumps the version above 1.0.5.
+
+## Visual review notes (feed to the owning lanes)
+
+Splash, L10 snapshot vs React baseline (`splash-merged.png` vs `splash-dark.png`), SubQ Savant review:
+- L34: logo lockup is vertical in Slint, horizontal in React; decide one and match greycard.
+- L34: content block sits ~11 px below centre (bbox y328-614); React card is dead-centre.
+- L34: the 5 bottom text rows peak at `#707070` on `#0F0F0F` (~3.8:1) - too dim if they are readable text.
+- L11: status green is `#4A9B5F` in Slint vs mint `#6DC9A4` in React; set the semantic tone deliberately.
+- Card panel and progress bar are missing by design (minimal splash), not a defect.
+- Amber is the user's chosen accent, not from the greycard palette - do not "fix" it to neutral.
