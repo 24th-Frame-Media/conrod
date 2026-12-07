@@ -1,0 +1,40 @@
+[package]
+name = "conrod-ui-spike"
+description = "Throwaway Slint spike: frameless chrome, a Cells-virtualized grid, a loupe and colour management."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+conrod-core = { path = "../conrod-core" }
+conrod-engine = { path = "../conrod-engine" }
+serde_json = "1"
+# greycard's Slint feature set (Cargo.toml:100 @0f3e037).
+slint = { version = "=1.19.0", features = [
+    "unstable-wgpu-30",
+    "unstable-winit-030",
+    "renderer-femtovg-wgpu",
+    "unstable-fontique-012",
+] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+lcms2 = "6"
+crossbeam-channel = "0.5"
+raw-window-handle = "0.6"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+    "Win32_UI_ColorSystem",
+] }
+
+[dev-dependencies]
+# The window tests' backend: no event loop, no window on screen.
+i-slint-backend-testing = "=1.19.0"
+
+[build-dependencies]
+slint-build = "=1.19.0"

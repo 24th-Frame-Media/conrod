@@ -1,0 +1,453 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Adapted from greycard crates/greycard-slint/ui/panel/grid.slint @0f3e037
+// The spike's window: frameless chrome over a Cells grid of thumbnails and
+// a loupe with detection overlays. Throwaway, for the Conrod Slint port
+// (docs/plans/slint-port.md Phase 0 §0C).
+
+export struct Thumb {
+    /// The file's name, under its cell.
+    name: string,
+    /// The decoded picture, empty until it has come.
+    image: image,
+}
+
+/// One slot of a view's window: the row it holds, and the row's data.
+export struct ThumbCell {
+    row: int,
+    thumb: Thumb,
+}
+
+/// Where a frame's cell sits in the grid, from the padding down.
+export struct GridPlace {
+    col: int,
+    y: length,
+}
+
+component Cell inherits Rectangle {
+    in property <ThumbCell> frame;
+    in property <length> cell-w;
+    in property <length> label-h;
+    in property <bool> current;
+    in property <bool> hovered;
+    callback picked(int, bool);
+
+    width: root.cell-w;
+    height: root.cell-w + root.label-h;
+    border-radius: 6px;
+    background: root.hovered ? #2e2e2e : #1e1e1e;
+    border-width: 2px;
+    border-color: root.current ? #e3a83a : transparent;
+
+    Image {
+        source: root.frame.thumb.image;
+        x: 4px;
+        y: 4px;
+        width: parent.width - 8px;
+        height: root.cell-w - 8px;
+        image-fit: contain;
+    }
+    Text {
+        text: root.frame.thumb.name;
+        y: root.cell-w + 2px;
+        height: root.label-h - 4px;
+        width: parent.width;
+        color: root.current ? #ececec : #a9a9a9;
+        font-size: 11px;
+        horizontal-alignment: left;
+        vertical-alignment: top;
+        overflow: elide;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.picked(root.frame.row, false); }
+        double-clicked => { root.picked(root.frame.row, true); }
+    }
+}
+
+export component Spike inherits Window {
+    title: @tr("Conrod Slint spike");
+    no-frame: true;
+    preferred-width: 1440px;
+    preferred-height: 920px;
+    min-width: 900px;
+    min-height: 620px;
+    background: #0f0f0f;
+    default-font-size: 13px;
+
+    /// Every row of the list: the header reads a frame's name here, and
+    /// Rust sets a row's picture here.
+    in property <[Thumb]> thumbs;
+    /// The rows the grid has a cell for: those on screen and a margin.
+    in property <[ThumbCell]> cells;
+    in-out property <int> selected: 0;
+    in property <int> grid-count: 0;
+    in-out property <length> grid-scroll: 0px;
+    in property <length> grid-cell: 176px;
+    in property <int> grid-cols: 1;
+    in property <length> grid-left: 12px;
+    in property <length> grid-gap: 4px;
+    in property <length> grid-pad: 12px;
+    in property <length> grid-label: 22px;
+
+    in property <bool> loupe-open: false;
+    in property <image> loupe-image;
+    in property <length> loupe-x: 0px;
+    in property <length> loupe-y: 0px;
+    in property <length> loupe-w: 0px;
+    in property <length> loupe-h: 0px;
+    in property <bool> box-a-visible: false;
+    in property <length> box-a-x: 0px;
+    in property <length> box-a-y: 0px;
+    in property <length> box-a-w: 0px;
+    in property <length> box-a-h: 0px;
+    in property <bool> box-b-visible: false;
+    in property <length> box-b-x: 0px;
+    in property <length> box-b-y: 0px;
+    in property <length> box-b-w: 0px;
+    in property <length> box-b-h: 0px;
+    /// The AF box, as dashed segments: `M x y L x y` pairs in view pixels.
+    in property <string> af-path;
+    in property <string> status: "";
+    in property <string> zoom-label: "";
+
+    /// The grid's area was laid out, or its size changed.
+    callback grid-view(length, length);
+    /// A frame was picked: its row, and whether it was a double click.
+    callback frame-picked(int, bool);
+    /// The wheel over the grid: its delta in pixels.
+    callback wheel(length);
+    /// An arrow key: columns and rows to step.
+    callback key-step(int, int);
+    callback key-home(bool);
+    callback open-loupe();
+    callback close-loupe();
+    /// The wheel over the loupe, around a point in the view: x, y, delta.
+    callback zoom-at(length, length, length);
+    callback pan-start(length, length);
+    callback pan-to(length, length);
+    callback pan-end();
+    callback set-fit();
+    callback set-one-to-one();
+    callback loupe-view(length, length);
+    callback window-drag();
+    callback maximize-toggle();
+    /// A window edge was pressed: 0..7, clockwise from the north-west.
+    callback resize-window(int);
+    /// Where a frame sits in the grid: its column and its top from the
+    /// padding, for a layout of `cell` cells in `cols` columns of `count`.
+    pure callback grid-place(int, length, int, int) -> GridPlace;
+
+    // The chrome: a 36 px strip, and a 5 px resize border round the window.
+    Rectangle {
+        height: 36px;
+        background: #171717;
+
+        Rectangle {
+            x: 12px;
+            y: 10px;
+            width: 16px;
+            height: 16px;
+            border-radius: 3px;
+            background: #e3a83a;
+        }
+        Text {
+            x: 36px;
+            y: 0;
+            height: parent.height;
+            width: 260px;
+            text: @tr("Conrod");
+            color: #ececec;
+            font-size: 13px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+        Text {
+            x: parent.width - 620px;
+            y: 0;
+            width: 560px;
+            height: parent.height;
+            text: root.status;
+            color: #a9a9a9;
+            font-size: 12px;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        // Drag anywhere on the strip that is not a control; a double
+        // click maximizes, as a native title bar does.
+        title-ta := TouchArea {
+            x: 300px;
+            width: parent.width - 340px;
+            height: parent.height;
+            double-clicked => { root.maximize-toggle(); }
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                    root.window-drag();
+                }
+            }
+        }
+    }
+
+    // The resize border: 5 px round the window, each edge and corner with
+    // its own cursor and its own direction for `drag_resize_window`.
+    north := TouchArea {
+        y: 0;
+        width: parent.width - 10px;
+        x: 5px;
+        height: 5px;
+        mouse-cursor: n-resize;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) { root.resize-window(0); }
+        }
+    }
+    east := TouchArea {
+        x: parent.width - 5px;
+        y: 5px;
+        width: 5px;
+        height: parent.height - 10px;
+        mouse-cursor: e-resize;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) { root.resize-window(2); }
+        }
+    }
+    south := TouchArea {
+        x: 5px;
+        y: parent.height - 5px;
+        width: parent.width - 10px;
+        height: 5px;
+        mouse-cursor: s-resize;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) { root.resize-window(4); }
+        }
+    }
+    west := TouchArea {
+        x: 0;
+        y: 5px;
+        width: 5px;
+        height: parent.height - 10px;
+        mouse-cursor: w-resize;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) { root.resize-window(6); }
+        }
+    }
+    corner-ne := TouchArea {
+        x: parent.width - 5px;
+        y: 0;
+        width: 5px;
+        height: 5px;
+        mouse-cursor: ne-resize;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) { root.resize-window(1); }
+        }
+    }
+    corner-se := TouchArea {
+        x: parent.width - 5px;
+        y: parent.height - 5px;
+        width: 5px;
+        height: 5px;
+        mouse-cursor: se-resize;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) { root.resize-window(3); }
+        }
+    }
+    corner-sw := TouchArea {
+        x: 0;
+        y: parent.height - 5px;
+        width: 5px;
+        height: 5px;
+        mouse-cursor: sw-resize;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) { root.resize-window(5); }
+        }
+    }
+    corner-nw := TouchArea {
+        x: 0;
+        y: 0;
+        width: 5px;
+        height: 5px;
+        mouse-cursor: nw-resize;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) { root.resize-window(7); }
+        }
+    }
+
+    // The grid: the rows on screen and a margin, each cell placed by the
+    // layout the Rust side keeps. The sheet is a single TouchArea so the
+    // wheel over any cell rises to it.
+    grid-area := Rectangle {
+        y: 36px;
+        width: parent.width;
+        height: parent.height - 36px;
+        clip: true;
+        background: #0f0f0f;
+        visible: !root.loupe-open;
+
+        init => { root.grid-view(self.width, self.height); }
+        changed width => { root.grid-view(self.width, self.height); }
+        changed height => { root.grid-view(self.width, self.height); }
+
+        grid-ta := TouchArea {
+            width: parent.width;
+            height: parent.height;
+            scroll-event(e) => {
+                if (e.delta-y == 0px) { return reject; }
+                root.wheel(e.delta-y);
+                return accept;
+            }
+            for c in root.cells : cell := Cell {
+                property <GridPlace> p: root.grid-place(c.row, root.grid-cell, root.grid-cols, root.grid-count);
+                x: root.grid-left + self.p.col * (root.grid-cell + root.grid-gap);
+                y: root.grid-pad + self.p.y - root.grid-scroll;
+                frame: c;
+                cell-w: root.grid-cell;
+                label-h: root.grid-label;
+                current: c.row == root.selected;
+                picked(row, dbl) => { root.frame-picked(row, dbl); }
+            }
+        }
+
+        Text {
+            visible: root.grid-count == 0;
+            x: 0;
+            y: parent.height / 2 - 20px;
+            width: parent.width;
+            height: 40px;
+            text: @tr("No frames. Pass --dir <folder> or --job <id>.");
+            color: #737373;
+            font-size: 13px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    // The loupe: the full picture placed by Rust, two solid detection
+    // boxes and the amber dashed AF box over it.
+    loupe-area := Rectangle {
+        y: 36px;
+        width: parent.width;
+        height: parent.height - 36px;
+        clip: true;
+        background: #0b0b0b;
+        visible: root.loupe-open;
+
+        init => { root.loupe-view(self.width, self.height); }
+        changed width => { root.loupe-view(self.width, self.height); }
+        changed height => { root.loupe-view(self.width, self.height); }
+
+        Image {
+            source: root.loupe-image;
+            x: root.loupe-x;
+            y: root.loupe-y;
+            width: root.loupe-w;
+            height: root.loupe-h;
+            image-fit: fill;
+        }
+        Rectangle {
+            visible: root.box-a-visible;
+            x: root.box-a-x;
+            y: root.box-a-y;
+            width: root.box-a-w;
+            height: root.box-a-h;
+            background: transparent;
+            border-width: 1.5px;
+            border-color: #ffffffd9;
+        }
+        Rectangle {
+            visible: root.box-b-visible;
+            x: root.box-b-x;
+            y: root.box-b-y;
+            width: root.box-b-w;
+            height: root.box-b-h;
+            background: transparent;
+            border-width: 1.5px;
+            border-color: #ffffffd9;
+        }
+        // The AF box dashed: Rust writes each dash as its own segment, so
+        // the dash pattern holds at every zoom.
+        Path {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            viewbox-x: 0;
+            viewbox-y: 0;
+            viewbox-width: parent.width / 1px;
+            viewbox-height: parent.height / 1px;
+            commands: root.af-path;
+            fill: transparent;
+            stroke: #e3a83a;
+            stroke-width: 1.5px;
+        }
+
+        loupe-ta := TouchArea {
+            width: parent.width;
+            height: parent.height;
+            mouse-cursor: self.pressed ? grabbing : grab;
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down) { root.pan-start(self.mouse-x, self.mouse-y); }
+                if (e.kind == PointerEventKind.up) { root.pan-end(); }
+            }
+            moved => { root.pan-to(self.mouse-x, self.mouse-y); }
+            scroll-event(e) => {
+                if (e.delta-y == 0px) { return reject; }
+                root.zoom-at(self.mouse-x, self.mouse-y, e.delta-y);
+                return accept;
+            }
+        }
+
+        // The loupe's foot: the zoom, and its keys.
+        Rectangle {
+            y: parent.height - 32px;
+            height: 32px;
+            width: parent.width;
+            background: #000000b3;
+            Text {
+                x: 12px;
+                y: 0;
+                height: parent.height;
+                text: root.zoom-label;
+                color: #ececec;
+                font-size: 12px;
+                vertical-alignment: center;
+            }
+            Text {
+                x: parent.width - 320px;
+                y: 0;
+                width: 308px;
+                height: parent.height;
+                text: @tr("F fit · Z 1:1 · wheel zoom · drag pan · Esc back");
+                color: #a9a9a9;
+                font-size: 12px;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    // The keyboard: one scope for the whole window, keys by name.
+    keys := FocusScope {
+        init => { self.focus(); }
+        key-pressed(e) => {
+            if (e.text == Key.Escape) {
+                root.close-loupe();
+                return accept;
+            }
+            if (e.text == Key.Return) {
+                root.open-loupe();
+                return accept;
+            }
+            if (root.loupe-open) {
+                if (e.text == "f" || e.text == "F") { root.set-fit(); return accept; }
+                if (e.text == "z" || e.text == "Z") { root.set-one-to-one(); return accept; }
+                return reject;
+            }
+            if (e.text == Key.LeftArrow) { root.key-step(-1, 0); return accept; }
+            if (e.text == Key.RightArrow) { root.key-step(1, 0); return accept; }
+            if (e.text == Key.UpArrow) { root.key-step(0, -1); return accept; }
+            if (e.text == Key.DownArrow) { root.key-step(0, 1); return accept; }
+            if (e.text == Key.Home) { root.key-home(false); return accept; }
+            if (e.text == Key.End) { root.key-home(true); return accept; }
+            return reject;
+        }
+    }
+}
