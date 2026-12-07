@@ -499,6 +499,11 @@ button.crumb:hover { color: var(--text); background: var(--fill-2); }
 @media (max-width: 1000px) {
   .toolbar .steps-pill { max-width: 150px; min-width: 0; }
   .toolbar .steps-pill .menu-trigger { width: auto; min-width: 0; max-width: 150px; display: block; overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
+  /* A finished step is already a check mark: keeping its name would push the
+     step that still needs attention out of the 150 px pill. The last step keeps
+     its name, so the pill still says where the pipeline stands; every name
+     stays in the tooltip and in the pill's menu. */
+  .steps-seg.done:not(:last-child) .steps-label { display: none; }
 }
 .side-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: var(--space-2); padding-bottom: var(--space-4); display: flex; flex-direction: column; gap: 2px; scrollbar-gutter: stable; scroll-padding-block-end: var(--space-4); }
 /* A status row keeps its count clear of the scrollbar when the list scrolls, and scrolls fully into view on focus. */

@@ -173,6 +173,12 @@ export function Inspector({
                 </div>
               </section>
             )}
+            {facts?.classifier && (
+              <p className="muted insp-classifier" title={t("Read by the local make and model classifier. It fills a blank model and never overwrites a plate or badge reading.")}>
+                {t("Classifier")}: {facts.classifier.label}
+                {facts.classifier.confidence != null ? ` · ${Math.round(facts.classifier.confidence * 100)}%` : ''}
+              </p>
+            )}
             <section className="insp-section" aria-label={t("Details")}>
               <h3>{t("Details")}</h3>
               <dl className="meta selectable">
@@ -185,12 +191,6 @@ export function Inspector({
                 {af && (<><dt title={t("Camera's autofocus area")}>{t("AF box")}</dt><dd>{t(af)}</dd></>)}
                 {rows.map((row) => (<Fragment key={row.label}><dt>{t(row.label)}</dt><dd title={row.value}>{row.value}</dd></Fragment>))}
               </dl>
-              {facts?.classifier && (
-                <p className="muted insp-classifier" title={t("Read by the local make and model classifier. It fills a blank model and never overwrites a plate or badge reading.")}>
-                  {t("Classifier")}: {facts.classifier.label}
-                  {facts.classifier.confidence != null ? ` · ${Math.round(facts.classifier.confidence * 100)}%` : ''}
-                </p>
-              )}
               {frame.taste != null && (
                 <p className="muted taste-score" title={t("Learned taste: ranks this frame against its burst. A sort signal, not a keeper.")}>{t('Taste {score}', { score: frame.taste.toFixed(2) })}</p>
               )}
