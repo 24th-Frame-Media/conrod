@@ -1,0 +1,1356 @@
+//! The Library wall: album state, the one status filter, the two labelled rows
+//! and one card's whole anatomy.
+//!
+//! Port of `frontend/src/lib/library.mjs`. The formatters mirror
+//! `frontend/src/lib/format.ts` (ported in `format.rs`), so the numbers and
+//! dates read the same as the cover and filter row always did.
+
+use crate::format;
+use crate::i18n::t;
+use crate::types::Job;
+
+/// The status filter's options, in the sidebar's order.
+pub fn status_options() -> Vec<(&'static str, String)> {
+    vec![
+        ("all", t("All statuses", None, None)),
+        ("ready", t("Ready to review", None, None)),
+        ("scanning", t("Scanning", None, None)),
+        ("queued", t("Queued", None, None)),
+        ("stopped", t("Stopped", None, None)),
+        ("retry", t("Some photos failed", None, None)),
+    ]
+}
+
+/// The sort select's options.
+pub fn sort_options() -> Vec<(&'static str, String)> {
+    vec![
+        ("newest", t("Newest first", None, None)),
+        ("oldest", t("Oldest first", None, None)),
+        ("name", t("Name A–Z", None, None)),
+        ("photos", t("Most photos", None, None)),
+    ]
+}
+
+/// The count nouns, marked for the catalog tool: they reach `t()` through
+/// `plural` as variables, so the extractor cannot see them at the call sites.
+pub fn count_nouns() -> [(&'static str, &'static str); 10] {
+    [
+        ("album", "album"),
+        ("albums", "albums"),
+        ("copy", "copy"),
+        ("copies", "copies"),
+        ("frame", "frame"),
+        ("frames", "frames"),
+        ("photo", "photo"),
+        ("photos", "photos"),
+        ("setting", "setting"),
+        ("settings", "settings"),
+    ]
+}
+
+/// "{count} {noun}", with the noun picked by English one/many.
+pub fn plural(n: i64, one: &str) -> String {
+    plural_named(n, one, &format!("{one}s"))
+}
+
+/// "{count} {noun}" with both English forms given.
+pub fn plural_named(n: i64, one: &str, many: &str) -> String {
+    format::plural(n, one, many)
+}
+
+/// A whole percent, clamped to 0..100; zero for an empty whole.
+pub fn pct(done: i64, total: i64) -> i64 {
+    format::pct(done, total)
+}
+
+/// "8 Oct 2025" from epoch seconds.
+pub fn short_date(unix: f64) -> String {
+    format::short_date(unix)
+}
+
+/// ` · 3 copies hidden` for an album whose byte-identical copies are collapsed.
+pub fn hidden_copies(copies: Option<i64>) -> String {
+    format::hidden_copies(copies)
+}
+
+/// "Queued · 2nd in line" for an album at `position` in the waiting list.
+pub fn queue_label(position: i64) -> String {
+    format::queue_label(position)
+}
+
+/// An album count with its noun.
+pub fn album_count(n: i64) -> String {
+    plural(n, "album")
+}
+
+/// "Needs attention · 2".
+pub fn group_title(name: &str, count: i64) -> String {
+    t(
+        "{group} · {count}",
+        Some(&[
+            ("group", name.to_string()),
+            ("count", crate::i18n::fmt_number(count as f64)),
+        ]),
+        None,
+    )
+}
+
+/// Cover cards never get narrower than this, whatever the thumbnail slider says.
+pub const GRID_MIN: i64 = 320;
+/// A lone album is capped at this many cells, then centred, so one card is not a wall.
+pub const LONE_SCALE: f64 = 1.5;
+
+/// The shortest track: the slider's cell, but never under a readable card.
+pub fn grid_min(cell: i64) -> i64 {
+    GRID_MIN.max(cell)
+}
+
+/// The grid template the album wall uses: as many columns as fit, every one
+/// the same width.
+pub fn grid_template(cell: i64) -> String {
+    format!("repeat(auto-fill, minmax(min(100%, max({GRID_MIN}px, {cell}px)), 1fr))")
+}
+
+/// How many whole columns fit a content width, for measuring the card size.
+pub fn grid_columns(content_width: f64, cell: i64, gap: f64) -> usize {
+    let min = grid_min(cell) as f64;
+    (((content_width + gap) / (min + gap)).floor() as i64).max(1) as usize
+}
+
+/// The width one card gets in a full row: every column is a 1fr share of the content.
+pub fn grid_card_width(content_width: f64, cell: i64, gap: f64) -> i64 {
+    let columns = grid_columns(content_width, cell, gap);
+    ((content_width - gap * (columns as f64 - 1.0)) / columns as f64).round() as i64
+}
+
+/// The cap for a group holding one album: at most one and a half cells, centred.
+pub fn lone_card_width(cell: i64) -> f64 {
+    cell as f64 * LONE_SCALE
+}
+
+/// What the Library screen knows about the running scan and the queue.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LibraryContext {
+    pub active_job: Option<i64>,
+    pub queue: Vec<i64>,
+}
+
+/// One bucket per album state. The engine's queue wins over the stored status.
+pub fn status_bucket(job: &Job, ctx: &LibraryContext) -> &'static str {
+    if job.total == 0 {
+        return "empty";
+    }
+    if job.status == "scanning" {
+        return "scanning";
+    }
+    if ctx.queue.contains(&job.id) || job.status == "queued" {
+        return "queued";
+    }
+    if job.status == "error" {
+        return "error";
+    }
+    if job.status == "done_errors" {
+        return "retry";
+    }
+    if job.status == "incomplete" || job.status == "stopped" {
+        return "stopped";
+    }
+    if job.status == "indexed" {
+        return "indexed";
+    }
+    "done"
+}
+
+/// Needs attention is everything that is not a finished / indexed album.
+pub fn is_attention(job: &Job, ctx: &LibraryContext) -> bool {
+    !matches!(status_bucket(job, ctx), "done" | "indexed")
+}
+
+/// Search matches the album label case-insensitively.
+pub fn matches_search(job: &Job, search: &str) -> bool {
+    let needle = search.trim().to_lowercase();
+    needle.is_empty() || job.label.to_lowercase().contains(&needle)
+}
+
+/// The status select filters both groups by bucket.
+pub fn matches_status(job: &Job, status: &str, ctx: &LibraryContext) -> bool {
+    if status.is_empty() || status == "all" {
+        return true;
+    }
+    let bucket = status_bucket(job, ctx);
+    match status {
+        "ready" => bucket == "done" || bucket == "indexed",
+        "scanning" => bucket == "scanning" || bucket == "empty",
+        "queued" => bucket == "queued",
+        "stopped" => bucket == "stopped",
+        "retry" => bucket == "retry" || bucket == "error",
+        _ => true,
+    }
+}
+
+/// Search and status combined, in the albums' own order.
+pub fn visible_jobs(jobs: &[Job], search: &str, status: &str, ctx: &LibraryContext) -> Vec<Job> {
+    jobs.iter()
+        .filter(|job| matches_search(job, search) && matches_status(job, status, ctx))
+        .cloned()
+        .collect()
+}
+
+/// One status row with its count.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatusCount {
+    pub value: &'static str,
+    pub label: String,
+    pub count: usize,
+}
+
+/// The one status filter's counts, in option order.
+pub fn status_counts(jobs: &[Job], ctx: &LibraryContext) -> Vec<StatusCount> {
+    status_options()
+        .into_iter()
+        .map(|(value, label)| StatusCount {
+            value,
+            label,
+            count: jobs
+                .iter()
+                .filter(|job| matches_status(job, value, ctx))
+                .count(),
+        })
+        .collect()
+}
+
+fn sort_compare(a: &Job, b: &Job, sort: &str) -> std::cmp::Ordering {
+    match sort {
+        "oldest" => a.created_at.total_cmp(&b.created_at),
+        "name" => crate::review::cmp_locale(&a.label, &b.label),
+        "photos" => b.total.cmp(&a.total),
+        _ => b.created_at.total_cmp(&a.created_at),
+    }
+}
+
+/// The two labelled rows of albums.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct GroupedAlbums {
+    pub attention: Vec<Job>,
+    pub ready: Vec<Job>,
+}
+
+/// Split into the two labelled rows. Needs attention keeps a fixed precedence
+/// (active → empty → queue order → stopped → errors); the chosen sort breaks
+/// ties inside each band and orders the Ready to review row.
+pub fn group_albums(jobs: &[Job], ctx: &LibraryContext, sort: &str) -> GroupedAlbums {
+    let mut attention = Vec::new();
+    let mut ready = Vec::new();
+    for job in jobs {
+        if is_attention(job, ctx) {
+            attention.push(job.clone());
+        } else {
+            ready.push(job.clone());
+        }
+    }
+    let rank = |job: &Job| -> i64 {
+        match status_bucket(job, ctx) {
+            "scanning" => {
+                if Some(job.id) == ctx.active_job {
+                    0
+                } else {
+                    1
+                }
+            }
+            "empty" => 2,
+            "queued" => match ctx.queue.iter().position(|id| *id == job.id) {
+                Some(position) => 10 + position as i64,
+                None => 10 + 999,
+            },
+            "stopped" => 1000,
+            _ => 2000,
+        }
+    };
+    attention.sort_by(|a, b| rank(a).cmp(&rank(b)).then_with(|| sort_compare(a, b, sort)));
+    ready.sort_by(|a, b| sort_compare(a, b, sort));
+    GroupedAlbums { attention, ready }
+}
+
+/// A card chip.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Chip {
+    pub text: String,
+    pub tone: String,
+}
+
+/// The card's one primary action.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Primary {
+    pub label: String,
+    pub action: String,
+    pub hint: String,
+}
+
+/// What the live scan feed already computed for one card.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct CardOptions {
+    pub active_job: Option<i64>,
+    pub queue: Vec<i64>,
+    pub queue_position: Option<i64>,
+    pub percent: Option<i64>,
+    pub stage: Option<String>,
+    pub eta: Option<String>,
+    pub scanning_elsewhere: bool,
+}
+
+/// One album card's whole anatomy: every card has the same keys.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CardView {
+    pub bucket: &'static str,
+    pub chip: Chip,
+    pub primary: Primary,
+    pub meta: String,
+    pub badge: Option<String>,
+    pub placeholder: bool,
+    pub bar: bool,
+    pub percent: i64,
+    pub why: String,
+}
+
+/// Plain description of an album card: chip, primary action, meta line, badge,
+/// placeholder and cover bar.
+pub fn card_view(job: &Job, opts: &CardOptions) -> CardView {
+    let ctx = LibraryContext {
+        active_job: opts.active_job,
+        queue: opts.queue.clone(),
+    };
+    let bucket = status_bucket(job, &ctx);
+    let queue_position = opts.queue_position.unwrap_or_else(|| {
+        ctx.queue
+            .iter()
+            .position(|id| *id == job.id)
+            .map_or(-1, |at| at as i64)
+    });
+    let percent = opts.percent.unwrap_or_else(|| pct(job.done, job.total));
+    let left = (job.total - job.done).max(0);
+    // A killed identify leaves a finished scan with unread subjects. That is a
+    // reading stop, not a stopped scan: offer the Identify screen, never a rescan.
+    let scan_complete = job.total > 0 && job.done >= job.total;
+    let identify_stopped =
+        bucket == "stopped" && scan_complete && job.identify_resume_stage.is_some();
+    let mut meta = short_date(job.created_at) + &hidden_copies(job.copies);
+    let badge = if job.total == 0 {
+        None
+    } else {
+        Some(plural(job.total, "photo"))
+    };
+    let mut placeholder = false;
+    let mut bar = false;
+    let mut why = String::new();
+
+    let (chip, primary) = match bucket {
+        "empty" => {
+            meta = t("Importing · no photos yet", None, None);
+            placeholder = true;
+            (
+                Chip {
+                    text: t("No photos yet", None, None),
+                    tone: "warn".to_string(),
+                },
+                Primary {
+                    label: t("Watch scan", None, None),
+                    action: "open".to_string(),
+                    hint: String::new(),
+                },
+            )
+        }
+        "scanning" => {
+            let mut text = t(
+                "Scanning · {percent}%",
+                Some(&[("percent", percent.to_string())]),
+                None,
+            );
+            if let Some(stage) = &opts.stage {
+                text.push_str(&format!(" · {stage}"));
+            }
+            if let Some(eta) = &opts.eta {
+                text.push_str(&format!(" · {eta}"));
+            }
+            bar = true;
+            (
+                Chip {
+                    text,
+                    tone: "busy".to_string(),
+                },
+                Primary {
+                    label: t("Watch scan", None, None),
+                    action: "open".to_string(),
+                    hint: String::new(),
+                },
+            )
+        }
+        "queued" => {
+            meta = t("Starts when the current scan finishes", None, None);
+            (
+                Chip {
+                    text: queue_label(if queue_position < 0 {
+                        0
+                    } else {
+                        queue_position
+                    }),
+                    tone: "warn".to_string(),
+                },
+                Primary {
+                    label: t("Remove from queue", None, None),
+                    action: "unqueue".to_string(),
+                    hint: String::new(),
+                },
+            )
+        }
+        "stopped" => {
+            let chip = Chip {
+                text: if identify_stopped {
+                    t("Identify stopped", None, None)
+                } else {
+                    t(
+                        "Stopped at {percent}% · {frames} left",
+                        Some(&[
+                            ("percent", percent.to_string()),
+                            ("frames", plural(left, "frame")),
+                        ]),
+                        None,
+                    )
+                },
+                tone: "warn".to_string(),
+            };
+            let primary = if identify_stopped {
+                Primary {
+                    label: t("Resume identify", None, None),
+                    action: "identify".to_string(),
+                    hint: String::new(),
+                }
+            } else if opts.scanning_elsewhere {
+                Primary {
+                    label: t("Add to queue", None, None),
+                    action: "resume".to_string(),
+                    hint: t("Starts when the current scan finishes.", None, None),
+                }
+            } else {
+                Primary {
+                    label: t("Resume scan", None, None),
+                    action: "resume".to_string(),
+                    hint: String::new(),
+                }
+            };
+            (chip, primary)
+        }
+        "retry" => {
+            why = job
+                .error_samples
+                .first()
+                .map(|sample| sample.trim().to_string())
+                .unwrap_or_default();
+            (
+                Chip {
+                    text: t(
+                        "{photos} could not be read",
+                        Some(&[("photos", plural(job.errors.unwrap_or(0), "photo"))]),
+                        None,
+                    ),
+                    tone: "bad".to_string(),
+                },
+                Primary {
+                    label: t("Try the failed photos again", None, None),
+                    action: "resume".to_string(),
+                    hint: String::new(),
+                },
+            )
+        }
+        "error" => {
+            meta = t("Nothing already measured is lost.", None, None);
+            (
+                Chip {
+                    text: t("Folder not reachable", None, None),
+                    tone: "bad".to_string(),
+                },
+                Primary {
+                    label: t("Resume scan", None, None),
+                    action: "resume".to_string(),
+                    hint: String::new(),
+                },
+            )
+        }
+        "indexed" => (
+            Chip {
+                text: t("Ready to cull", None, None),
+                tone: "ready".to_string(),
+            },
+            Primary {
+                label: t("Suggest culls", None, None),
+                action: "resume".to_string(),
+                hint: String::new(),
+            },
+        ),
+        _ => (
+            Chip {
+                text: t("Ready to review", None, None),
+                tone: "ready".to_string(),
+            },
+            Primary {
+                label: t("Open review", None, None),
+                action: "open".to_string(),
+                hint: String::new(),
+            },
+        ),
+    };
+
+    CardView {
+        bucket,
+        chip,
+        primary,
+        meta,
+        badge,
+        placeholder,
+        bar,
+        percent,
+        why,
+    }
+}
+
+/// One row of the card's `...` menu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AlbumMenuItem {
+    pub id: &'static str,
+    pub label: String,
+    pub danger: bool,
+    pub disabled: bool,
+}
+
+/// The card's `...` menu: the album actions the engine already exposes.
+pub fn album_menu(job: &Job, ctx: &LibraryContext) -> Vec<AlbumMenuItem> {
+    let bucket = status_bucket(job, ctx);
+    let no_results = matches!(bucket, "empty" | "scanning" | "queued");
+    vec![
+        AlbumMenuItem {
+            id: "open",
+            label: t("Open review", None, None),
+            danger: false,
+            disabled: no_results,
+        },
+        AlbumMenuItem {
+            id: "rename",
+            label: t("Rename album", None, None),
+            danger: false,
+            disabled: false,
+        },
+        AlbumMenuItem {
+            id: "rescan",
+            label: t("Scan again", None, None),
+            danger: false,
+            disabled: no_results,
+        },
+        AlbumMenuItem {
+            id: "forget",
+            label: t("Forget album", None, None),
+            danger: true,
+            disabled: false,
+        },
+    ]
+}
+
+/// The sticky status strip's error copy.
+pub fn error_banner(label: &str, kind: &str) -> String {
+    match kind {
+        "disk_full" => t(
+            "The drive with Conrod's saved previews is full. Clear them in Settings, System, then press Resume. Nothing already measured is lost.",
+            None,
+            None,
+        ),
+        "exiftool_missing" => t(
+            "ExifTool was not found, so focus points cannot be read. Cull will use the sharpest subject instead.",
+            None,
+            None,
+        ),
+        "no_gpu" => t(
+            "No graphics card found. Conrod finds subjects on the processor instead, more slowly.",
+            None,
+            None,
+        ),
+        _ => t(
+            "{album} is not reachable. Is its drive connected? Then press Resume scan. Nothing already measured is lost.",
+            Some(&[("album", label.to_string())]),
+            None,
+        ),
+    }
+}
+
+/// The setup state behind the strip's right-hand line.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Setup {
+    pub needed: bool,
+    pub ready: i64,
+    pub total: i64,
+}
+
+/// Right-hand setup wording; `None` when every model is ready.
+pub fn setup_line(setup: Option<Setup>) -> Option<String> {
+    let setup = setup?;
+    if !setup.needed {
+        return None;
+    }
+    Some(t(
+        "Setup needed: {ready} of {total} downloads ready",
+        Some(&[
+            ("ready", setup.ready.to_string()),
+            ("total", setup.total.to_string()),
+        ]),
+        None,
+    ))
+}
+
+/// The running album's live numbers.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ScanLine {
+    pub label: String,
+    pub percent: i64,
+    pub stage: Option<String>,
+    pub eta: Option<String>,
+}
+
+/// An error the strip must show above any scan.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StripError {
+    pub label: String,
+    pub kind: String,
+}
+
+/// What the strip's left side shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StripWork {
+    pub error: Option<StripError>,
+    pub scan: Option<ScanLine>,
+    pub queue_labels: Vec<String>,
+    pub elsewhere: bool,
+}
+
+/// The strip's left-hand work line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkLine {
+    pub text: String,
+    pub tone: &'static str,
+    pub watch: bool,
+}
+
+/// The strip's left-hand work line.
+pub fn strip_work(opts: &StripWork) -> WorkLine {
+    if let Some(error) = &opts.error {
+        return WorkLine {
+            text: error_banner(&error.label, &error.kind),
+            tone: "bad",
+            watch: false,
+        };
+    }
+    if let Some(scan) = &opts.scan {
+        if opts.elsewhere {
+            return WorkLine {
+                text: t(
+                    "A scan is running on {album}. Other albums can be added to the queue.",
+                    Some(&[("album", scan.label.clone())]),
+                    None,
+                ),
+                tone: "busy",
+                watch: true,
+            };
+        }
+        let mut bits = vec![
+            t(
+                "Scanning {album}",
+                Some(&[("album", scan.label.clone())]),
+                None,
+            ),
+            format!("{}%", scan.percent),
+        ];
+        if let Some(stage) = &scan.stage {
+            bits.push(stage.clone());
+        }
+        if let Some(eta) = &scan.eta {
+            bits.push(eta.clone());
+        }
+        return WorkLine {
+            text: bits.join(" · "),
+            tone: "busy",
+            watch: true,
+        };
+    }
+    if !opts.queue_labels.is_empty() {
+        return WorkLine {
+            text: t(
+                "{albums} waiting to scan · {album} starts next",
+                Some(&[
+                    ("albums", plural(opts.queue_labels.len() as i64, "album")),
+                    ("album", opts.queue_labels[0].clone()),
+                ]),
+                None,
+            ),
+            tone: "warn",
+            watch: false,
+        };
+    }
+    WorkLine {
+        text: t("No scan running", None, None),
+        tone: "idle",
+        watch: false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn job(id: i64, label: &str, status: &str, total: i64, done: i64, created_at: f64) -> Job {
+        Job {
+            id,
+            label: label.to_string(),
+            status: status.to_string(),
+            total,
+            done,
+            created_at,
+            ..Job::default()
+        }
+    }
+
+    fn done() -> Job {
+        Job {
+            root: "D:\\Photos\\Bathurst".into(),
+            copies: Some(3),
+            ..job(1, "Bathurst 1000", "done", 1284, 1284, 1789000000.0)
+        }
+    }
+
+    fn indexed() -> Job {
+        job(2, "Indexed shoot", "indexed", 612, 612, 1786000000.0)
+    }
+
+    fn scanning() -> Job {
+        job(3, "Sunday hillclimb", "scanning", 120, 62, 1789900000.0)
+    }
+
+    fn stopped() -> Job {
+        job(4, "Wakefield twilight", "stopped", 340, 118, 1783000000.0)
+    }
+
+    fn queued() -> Job {
+        job(5, "Phillip Island", "queued", 612, 0, 1786000000.0)
+    }
+
+    fn retry() -> Job {
+        Job {
+            errors: Some(3),
+            ..job(6, "Needs a retry", "done_errors", 100, 100, 1785000000.0)
+        }
+    }
+
+    fn empty() -> Job {
+        job(7, "Fresh import", "scanning", 0, 0, 1789950000.0)
+    }
+
+    fn ctx() -> LibraryContext {
+        LibraryContext::default()
+    }
+
+    #[test]
+    fn the_small_formatters_keep_the_wording_the_cover_and_filter_row_use() {
+        assert_eq!(plural(1, "photo"), "1 photo");
+        assert_eq!(plural(1284, "photo"), "1,284 photos");
+        assert_eq!(pct(62, 120), 52);
+        assert_eq!(pct(0, 0), 0);
+        assert_eq!(queue_label(0), "Queued · 1st in line");
+        assert_eq!(queue_label(1), "Queued · 2nd in line");
+        assert_eq!(queue_label(10), "Queued · 11th in line");
+        assert_eq!(album_count(4), "4 albums");
+        assert_eq!(album_count(1), "1 album");
+        assert_eq!(group_title("Needs attention", 2), "Needs attention · 2");
+        assert_eq!(hidden_copies(Some(3)), " · 3 copies hidden");
+        assert_eq!(hidden_copies(Some(0)), "");
+        // English dates read day first (en-GB) on every machine.
+        assert_eq!(short_date(0.0), "1 Jan 1970");
+    }
+
+    #[test]
+    fn the_status_and_sort_selects_carry_their_exact_labels() {
+        assert_eq!(
+            status_options()
+                .into_iter()
+                .map(|(_, label)| label)
+                .collect::<Vec<_>>(),
+            vec![
+                "All statuses",
+                "Ready to review",
+                "Scanning",
+                "Queued",
+                "Stopped",
+                "Some photos failed"
+            ]
+        );
+        assert_eq!(
+            sort_options()
+                .into_iter()
+                .map(|(_, label)| label)
+                .collect::<Vec<_>>(),
+            vec!["Newest first", "Oldest first", "Name A–Z", "Most photos"]
+        );
+    }
+
+    #[test]
+    fn status_bucket_names_every_state_and_the_engine_queue_wins() {
+        assert_eq!(status_bucket(&done(), &ctx()), "done");
+        assert_eq!(status_bucket(&indexed(), &ctx()), "indexed");
+        assert_eq!(status_bucket(&scanning(), &ctx()), "scanning");
+        assert_eq!(status_bucket(&stopped(), &ctx()), "stopped");
+        assert_eq!(status_bucket(&queued(), &ctx()), "queued");
+        assert_eq!(status_bucket(&retry(), &ctx()), "retry");
+        assert_eq!(status_bucket(&empty(), &ctx()), "empty");
+        assert_eq!(
+            status_bucket(
+                &Job {
+                    status: "error".into(),
+                    ..done()
+                },
+                &ctx()
+            ),
+            "error"
+        );
+        assert_eq!(
+            status_bucket(
+                &Job { id: 5, ..done() },
+                &LibraryContext {
+                    queue: vec![5],
+                    ..LibraryContext::default()
+                }
+            ),
+            "queued"
+        );
+    }
+
+    #[test]
+    fn only_done_and_indexed_albums_are_ready_to_review() {
+        assert!(!is_attention(&done(), &ctx()));
+        assert!(!is_attention(&indexed(), &ctx()));
+        for job in [scanning(), stopped(), queued(), retry(), empty()] {
+            assert!(is_attention(&job, &ctx()));
+        }
+    }
+
+    #[test]
+    fn search_matches_the_album_label_case_insensitively() {
+        assert!(matches_search(&done(), "bath"));
+        assert!(matches_search(&done(), "BATHURST"));
+        assert!(matches_search(&done(), "  Bath  "));
+        assert!(!matches_search(&done(), "zulu"));
+        assert!(matches_search(&done(), ""));
+    }
+
+    #[test]
+    fn the_status_select_filters_both_groups_by_bucket() {
+        let jobs = [
+            done(),
+            indexed(),
+            scanning(),
+            queued(),
+            stopped(),
+            retry(),
+            empty(),
+        ];
+        let ids = |status: &str| {
+            jobs.iter()
+                .filter(|job| matches_status(job, status, &ctx()))
+                .map(|job| job.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids("all"), vec![1, 2, 3, 5, 4, 6, 7]);
+        assert_eq!(ids("ready"), vec![1, 2]);
+        assert_eq!(ids("scanning"), vec![3, 7]);
+        assert_eq!(ids("queued"), vec![5]);
+        assert_eq!(ids("stopped"), vec![4]);
+        assert_eq!(ids("retry"), vec![6]);
+    }
+
+    #[test]
+    fn search_and_status_combine_into_the_visible_set() {
+        let jobs = [done(), indexed(), scanning(), queued(), stopped()];
+        let ids = |search: &str, status: &str| {
+            visible_jobs(&jobs, search, status, &ctx())
+                .iter()
+                .map(|job| job.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids("island", "all"), vec![5]);
+        assert_eq!(ids("", "ready"), vec![1, 2]);
+        assert_eq!(ids("bath", "ready"), vec![1]);
+        assert!(ids("zulu", "all").is_empty());
+    }
+
+    #[test]
+    fn the_ready_to_review_row_obeys_every_sort_value() {
+        let jobs = [
+            job(1, "Zulu", "done", 10, 10, 1000.0),
+            job(2, "alpha", "done", 50, 50, 3000.0),
+            job(3, "Mike", "done", 30, 30, 2000.0),
+        ];
+        let ids = |sort: &str| {
+            group_albums(&jobs, &ctx(), sort)
+                .ready
+                .iter()
+                .map(|job| job.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids("newest"), vec![2, 3, 1]);
+        assert_eq!(ids("oldest"), vec![1, 3, 2]);
+        assert_eq!(ids("name"), vec![2, 3, 1]);
+        assert_eq!(ids("photos"), vec![2, 3, 1]);
+    }
+
+    #[test]
+    fn needs_attention_keeps_active_empty_queue_order_stopped_errors() {
+        let jobs = [
+            retry(),
+            stopped(),
+            Job { id: 9, ..queued() },
+            queued(),
+            empty(),
+            scanning(),
+            done(),
+        ];
+        let grouped = group_albums(
+            &jobs,
+            &LibraryContext {
+                active_job: Some(3),
+                queue: vec![5, 9],
+            },
+            "newest",
+        );
+        assert_eq!(
+            grouped
+                .attention
+                .iter()
+                .map(|job| job.id)
+                .collect::<Vec<_>>(),
+            vec![3, 7, 5, 9, 4, 6]
+        );
+        assert_eq!(
+            grouped.ready.iter().map(|job| job.id).collect::<Vec<_>>(),
+            vec![1]
+        );
+    }
+
+    #[test]
+    fn card_view_gives_every_state_the_same_six_parts_with_one_primary_action() {
+        let ready = card_view(&done(), &CardOptions::default());
+        assert_eq!(
+            ready.chip,
+            Chip {
+                text: "Ready to review".into(),
+                tone: "ready".into()
+            }
+        );
+        assert_eq!(
+            ready.primary,
+            Primary {
+                label: "Open review".into(),
+                action: "open".into(),
+                hint: String::new()
+            }
+        );
+        assert_eq!(ready.badge.as_deref(), Some("1,284 photos"));
+        assert_eq!(ready.meta, short_date(1789000000.0) + " · 3 copies hidden");
+        assert!(!ready.placeholder);
+        assert!(!ready.bar);
+
+        let idx = card_view(&indexed(), &CardOptions::default());
+        assert_eq!(
+            idx.chip,
+            Chip {
+                text: "Ready to cull".into(),
+                tone: "ready".into()
+            }
+        );
+        assert_eq!(idx.primary.label, "Suggest culls");
+        assert_eq!(idx.primary.action, "resume");
+
+        let live = card_view(
+            &scanning(),
+            &CardOptions {
+                percent: Some(52),
+                stage: Some("Detect".into()),
+                eta: Some("~2 min left".into()),
+                ..CardOptions::default()
+            },
+        );
+        assert_eq!(
+            live.chip,
+            Chip {
+                text: "Scanning · 52% · Detect · ~2 min left".into(),
+                tone: "busy".into()
+            }
+        );
+        assert_eq!(live.primary.label, "Watch scan");
+        assert!(live.bar);
+        assert_eq!(
+            card_view(
+                &scanning(),
+                &CardOptions {
+                    percent: Some(52),
+                    ..CardOptions::default()
+                }
+            )
+            .chip
+            .text,
+            "Scanning · 52%"
+        );
+
+        let q = card_view(
+            &queued(),
+            &CardOptions {
+                queue: vec![5],
+                queue_position: Some(1),
+                ..CardOptions::default()
+            },
+        );
+        assert_eq!(
+            q.chip,
+            Chip {
+                text: "Queued · 2nd in line".into(),
+                tone: "warn".into()
+            }
+        );
+        assert_eq!(q.primary.label, "Remove from queue");
+        assert_eq!(q.primary.action, "unqueue");
+        assert_eq!(q.meta, "Starts when the current scan finishes");
+
+        let s = card_view(&stopped(), &CardOptions::default());
+        assert_eq!(
+            s.chip,
+            Chip {
+                text: "Stopped at 35% · 222 frames left".into(),
+                tone: "warn".into()
+            }
+        );
+        assert_eq!(s.primary.label, "Resume scan");
+        let s2 = card_view(
+            &stopped(),
+            &CardOptions {
+                scanning_elsewhere: true,
+                ..CardOptions::default()
+            },
+        );
+        assert_eq!(s2.primary.label, "Add to queue");
+        assert_eq!(s2.primary.action, "resume");
+        assert_eq!(s2.primary.hint, "Starts when the current scan finishes.");
+
+        let r = card_view(&retry(), &CardOptions::default());
+        assert_eq!(
+            r.chip,
+            Chip {
+                text: "3 photos could not be read".into(),
+                tone: "bad".into()
+            }
+        );
+        assert_eq!(r.primary.label, "Try the failed photos again");
+        assert_eq!(r.why, "");
+        assert_eq!(
+            card_view(
+                &Job {
+                    error_samples: vec!["broken.CR3: bad header".into()],
+                    ..retry()
+                },
+                &CardOptions::default()
+            )
+            .why,
+            "broken.CR3: bad header"
+        );
+
+        let e = card_view(
+            &Job {
+                status: "error".into(),
+                ..done()
+            },
+            &CardOptions::default(),
+        );
+        assert_eq!(
+            e.chip,
+            Chip {
+                text: "Folder not reachable".into(),
+                tone: "bad".into()
+            }
+        );
+        assert_eq!(e.primary.label, "Resume scan");
+        assert_eq!(e.meta, "Nothing already measured is lost.");
+
+        let n = card_view(&empty(), &CardOptions::default());
+        assert_eq!(
+            n.chip,
+            Chip {
+                text: "No photos yet".into(),
+                tone: "warn".into()
+            }
+        );
+        assert_eq!(n.badge, None);
+        assert!(n.placeholder);
+        assert_eq!(n.primary.label, "Watch scan");
+        assert_eq!(n.meta, "Importing · no photos yet");
+    }
+
+    #[test]
+    fn a_finished_scan_whose_identify_stopped_offers_resume_identify_never_a_rescan() {
+        let read_stopped = Job {
+            total: 20,
+            done: 20,
+            identify_resume_stage: Some("identify:ocr".into()),
+            ..stopped()
+        };
+        let v = card_view(&read_stopped, &CardOptions::default());
+        assert_eq!(v.chip.text, "Identify stopped");
+        assert_eq!(v.primary.label, "Resume identify");
+        assert_eq!(v.primary.action, "identify");
+
+        assert_eq!(
+            card_view(
+                &Job {
+                    identify_resume_stage: Some("identify:ocr".into()),
+                    ..stopped()
+                },
+                &CardOptions::default()
+            )
+            .primary
+            .label,
+            "Resume scan"
+        );
+        assert_eq!(
+            card_view(
+                &Job {
+                    identify_resume_stage: None,
+                    ..read_stopped.clone()
+                },
+                &CardOptions::default()
+            )
+            .primary
+            .label,
+            "Resume scan"
+        );
+        assert_eq!(
+            card_view(
+                &Job {
+                    identify_resume_stage: Some("identify:vision".into()),
+                    ..done()
+                },
+                &CardOptions::default()
+            )
+            .primary
+            .label,
+            "Open review"
+        );
+    }
+
+    #[test]
+    fn the_strip_work_line_covers_idle_queue_scanning_elsewhere_and_error() {
+        assert_eq!(
+            strip_work(&StripWork::default()),
+            WorkLine {
+                text: "No scan running".into(),
+                tone: "idle",
+                watch: false
+            }
+        );
+        assert_eq!(
+            strip_work(&StripWork {
+                queue_labels: vec!["Phillip Island".into(), "Wakefield".into()],
+                ..StripWork::default()
+            })
+            .text,
+            "2 albums waiting to scan · Phillip Island starts next"
+        );
+        let scan = ScanLine {
+            label: "Sunday hillclimb".into(),
+            percent: 52,
+            stage: Some("Detect".into()),
+            eta: Some("~2 min left".into()),
+        };
+        assert_eq!(
+            strip_work(&StripWork {
+                scan: Some(scan.clone()),
+                ..StripWork::default()
+            }),
+            WorkLine {
+                text: "Scanning Sunday hillclimb · 52% · Detect · ~2 min left".into(),
+                tone: "busy",
+                watch: true
+            }
+        );
+        assert_eq!(
+            strip_work(&StripWork {
+                scan: Some(scan.clone()),
+                elsewhere: true,
+                ..StripWork::default()
+            })
+            .text,
+            "A scan is running on Sunday hillclimb. Other albums can be added to the queue."
+        );
+        let err = strip_work(&StripWork {
+            error: Some(StripError {
+                label: "Wakefield twilight".into(),
+                kind: "folder_unreachable".into(),
+            }),
+            scan: Some(scan),
+            ..StripWork::default()
+        });
+        assert_eq!(err.tone, "bad");
+        assert!(err.text.contains("Is its drive connected"));
+    }
+
+    #[test]
+    fn setup_and_error_banners_use_plain_language() {
+        assert_eq!(
+            setup_line(Some(Setup {
+                needed: true,
+                ready: 1,
+                total: 2
+            }))
+            .as_deref(),
+            Some("Setup needed: 1 of 2 downloads ready")
+        );
+        assert_eq!(
+            setup_line(Some(Setup {
+                needed: false,
+                ready: 2,
+                total: 2
+            })),
+            None
+        );
+        assert_eq!(setup_line(None), None);
+        assert!(error_banner("Wakefield twilight", "folder_unreachable")
+            .contains("Nothing already measured is lost"));
+        assert!(error_banner("X", "disk_full").contains("Clear them in Settings, System"));
+        assert!(error_banner("X", "exiftool_missing").contains("focus points"));
+        assert!(error_banner("X", "no_gpu").contains("processor"));
+    }
+
+    #[test]
+    fn the_album_grid_fits_3_4_and_6_equal_cards_on_1366_1920_and_2560() {
+        assert_eq!(GRID_MIN, 320);
+        assert_eq!(grid_min(200), 320);
+        assert_eq!(grid_min(340), 340);
+        assert_eq!(grid_min(420), 420);
+        assert_eq!(
+            grid_template(340),
+            "repeat(auto-fill, minmax(min(100%, max(320px, 340px)), 1fr))"
+        );
+        assert_eq!(grid_columns(1086.0, 340, 16.0), 3);
+        assert_eq!(grid_columns(1640.0, 340, 16.0), 4);
+        assert_eq!(grid_columns(2280.0, 340, 16.0), 6);
+        assert_eq!(grid_card_width(1086.0, 340, 16.0), 351);
+        assert_eq!(grid_card_width(1640.0, 340, 16.0), 398);
+        assert_eq!(grid_card_width(2280.0, 340, 16.0), 367);
+    }
+
+    #[test]
+    fn a_lone_album_is_capped_at_one_and_a_half_cells_and_centred_in_its_row() {
+        assert_eq!(LONE_SCALE, 1.5);
+        assert_eq!(lone_card_width(340), 510.0);
+        assert_eq!(lone_card_width(420), 630.0);
+        // The CSS that centres it (a 1.5-cell cap, full-row span) lives in the
+        // Slint layout now; the cap itself is pinned here.
+    }
+
+    #[test]
+    fn the_album_menu_offers_only_wired_engine_actions_by_album_state() {
+        let labels = |job: &Job, ctx: &LibraryContext| {
+            album_menu(job, ctx)
+                .into_iter()
+                .map(|item| item.label)
+                .collect::<Vec<_>>()
+        };
+        let expected = vec![
+            "Open review".to_string(),
+            "Rename album".to_string(),
+            "Scan again".to_string(),
+            "Forget album".to_string(),
+        ];
+        assert_eq!(labels(&done(), &ctx()), expected);
+        assert_eq!(labels(&indexed(), &ctx()), expected);
+        assert_eq!(labels(&stopped(), &ctx()), expected);
+        assert_eq!(labels(&retry(), &ctx()), expected);
+        assert!(album_menu(&done(), &ctx())
+            .iter()
+            .all(|item| !item.disabled));
+        assert!(album_menu(&done(), &ctx())
+            .iter()
+            .find(|item| item.id == "forget")
+            .is_some_and(|item| item.danger));
+        assert!(!album_menu(&done(), &ctx())
+            .iter()
+            .find(|item| item.id == "open")
+            .is_some_and(|item| item.danger));
+
+        for busy in [scanning(), empty(), queued()] {
+            let menu = album_menu(
+                &busy,
+                &LibraryContext {
+                    queue: vec![5],
+                    ..LibraryContext::default()
+                },
+            );
+            assert_eq!(
+                menu.iter()
+                    .filter(|item| item.disabled)
+                    .map(|item| item.id)
+                    .collect::<Vec<_>>(),
+                vec!["open", "rescan"]
+            );
+            assert_eq!(
+                menu.iter()
+                    .filter(|item| !item.disabled)
+                    .map(|item| item.id)
+                    .collect::<Vec<_>>(),
+                vec!["rename", "forget"]
+            );
+        }
+        let ids = album_menu(&done(), &ctx())
+            .into_iter()
+            .map(|item| item.id)
+            .collect::<Vec<_>>();
+        let unique: std::collections::HashSet<_> = ids.iter().collect();
+        assert_eq!(unique.len(), ids.len());
+    }
+
+    #[test]
+    fn one_status_filter_feeds_both_the_sidebar_counts_and_the_cards_shown() {
+        let jobs = [
+            done(),
+            indexed(),
+            scanning(),
+            queued(),
+            stopped(),
+            retry(),
+            empty(),
+        ];
+        let counts = status_counts(&jobs, &ctx());
+        assert_eq!(
+            counts
+                .iter()
+                .map(|count| (count.value, count.count))
+                .collect::<Vec<_>>(),
+            vec![
+                ("all", 7),
+                ("ready", 2),
+                ("scanning", 2),
+                ("queued", 1),
+                ("stopped", 1),
+                ("retry", 1)
+            ]
+        );
+        assert_eq!(counts[0].label, "All statuses");
+        for count in &counts {
+            assert_eq!(
+                count.count,
+                visible_jobs(&jobs, "", count.value, &ctx()).len(),
+                "{}",
+                count.value
+            );
+        }
+    }
+}

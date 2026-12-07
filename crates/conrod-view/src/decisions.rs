@@ -1,13 +1,13 @@
 //! Per-photo keep/cull decisions and the stack-wide ones built from them.
 //!
 //! Port of `frontend/src/lib/decisions.mjs`. The single-frame predicate is the
-//! one `stacks.mjs` owns in the React tree; it lives here privately so the P1
-//! lane has no forward dependency on the P2 stacks module, with the same rule:
-//! a hand reject first, then a hand pick, then a fact's cull.
+//! one `stacks.mjs` owns in the React tree, now ported in `stacks.rs`: a hand
+//! reject first, then a hand pick, then a fact's cull.
 
 use std::collections::{HashMap, HashSet};
 
 use crate::i18n::t;
+use crate::stacks::decision_of;
 use crate::types::Frame;
 
 /// The mark values a decision sends to `mark`.
@@ -100,19 +100,6 @@ pub fn low_star_badge(stars: Option<i64>) -> Option<String> {
 pub struct DecisionFact {
     pub pick: bool,
     pub cull: Option<String>,
-}
-
-fn decision_of(frame: &Frame, fact: Option<&DecisionFact>) -> &'static str {
-    if frame.rejected != 0 {
-        return "rejected";
-    }
-    if frame.picked != 0 {
-        return "picked";
-    }
-    if fact.and_then(|fact| fact.cull.as_deref()).is_some() {
-        return "rejected";
-    }
-    "undecided"
 }
 
 /// The Show counts as a partition of `frames`: keepers, rejected and undecided.
