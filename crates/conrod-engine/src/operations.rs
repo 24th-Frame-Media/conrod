@@ -1671,6 +1671,7 @@ pub(crate) fn identify_stage(
                                 // Motorsport crops are their own domain: prefer
                                 // the fine-tuned pair when it is installed, and
                                 // fall back to the road head rather than skip.
+                                let mut race_pair = false;
                                 let pair = if vision_settings
                                     .scan_profile
                                     .starts_with("motorsport")
@@ -1683,7 +1684,10 @@ pub(crate) fn identify_stage(
                                             conrod_core::models::VEHICLE_RACE_HEAD,
                                         ),
                                     ) {
-                                        (Some(tower), Some(head)) => (Some(tower), Some(head)),
+                                        (Some(tower), Some(head)) => {
+                                            race_pair = true;
+                                            (Some(tower), Some(head))
+                                        }
                                         _ => road,
                                     }
                                 } else {
@@ -1706,8 +1710,15 @@ pub(crate) fn identify_stage(
                                                 // The long tail lives in an optional
                                                 // prototype index; a bad file must not
                                                 // take the trained head down with it.
-                                                if let Some(index) = conrod_core::models::find(
-                                                    conrod_core::models::VEHICLE_PROTOTYPES,
+                                                // The index is embedded with the race
+                                                // tower, so it only belongs to that
+                                                // pair; the road tower is a different
+                                                // embedding space.
+                                                if let (true, Some(index)) = (
+                                                    race_pair,
+                                                    conrod_core::models::find(
+                                                        conrod_core::models::VEHICLE_PROTOTYPES,
+                                                    ),
                                                 ) {
                                                     if let Err(e) = c.attach_prototypes(&index) {
                                                         run.report(format!(
