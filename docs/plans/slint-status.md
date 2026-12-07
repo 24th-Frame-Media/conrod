@@ -7,7 +7,7 @@ Branch: `feat/slint-ui` · Plan: `docs/plans/slint-port.md` · Orchestrator: Sub
 | L00-env | merged | ses_daf2c5bcfffevxAcz2hoqlnt7T | slint/L00-env | 5c702e5 / merge d1b9237 | flake devShell + xwin works |
 | L01-baseline | merged (no commit) | ses_daefb3f25ffeG9EvQwWUOG7P6C | slint/L01-baseline | none | 66 PNGs at 1440x920 + INDEX.md in target/; mock cache_info bug noted |
 | L02-spike | merged | ses_daefb3f21ffeLwMygIXje6OExC | slint/L02-spike | eb6b870 / merge 0cd1fd1 | 30/30 tests, xwin pass, fling 109-124 fps, peak RSS 269 MB |
-| L10-core | running | ses_dae5bf720ffeckFpTi3wWseZkj | slint/L10-core | | Wave 1 |
+| L10-core | merged | ses_dae5bf720ffeckFpTi3wWseZkj | slint/L10-core | 5ef77fa / merge b3ec509 | engine review 10 pass 2 ignored, UI smoke 1, xwin pass |
 | L11-theme | todo | | | | |
 | L12-kit | todo | | | | |
 | L20-P1 | todo | | | | |
