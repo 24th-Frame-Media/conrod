@@ -8,4 +8,6 @@
 //! the database there) and is re-exported here so the UI has one import path
 //! for everything it reads.
 
+pub mod contrast;
+
 pub use conrod_engine::review_types;
