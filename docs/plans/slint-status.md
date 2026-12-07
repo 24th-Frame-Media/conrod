@@ -11,9 +11,9 @@ Branch: `feat/slint-ui` · Plan: `docs/plans/slint-port.md` · Orchestrator: Sub
 | L11-theme | merged | ses_dadda26deffezALjDrRptIx5hq | slint/L11-theme | b43a0cd / merge | 6 contrast tests, kitcheck builds, 31 icons; light accent -> #9e660b |
 | L12-kit | running | ses_dada2f3f8ffeQ86Rv9106kojxX | slint/L12-kit | | Wave 1 |
 | L20-P1 | merged | ses_dadda26d9ffewf8XZOqffquMVU | slint/L20-P1 | f63b86e / merge ee63b13 | 94 tests (97 JS - 3 explained) |
-| L21-P2 | running | ses_dada3adebffelIwnmPgSY0Ddjf | slint/L21-P2 | | Wave 2 |
+| L21-P2 | merged | ses_dada3adebffelIwnmPgSY0Ddjf | slint/L21-P2 | 4d63675 / merge 2b69791 | 197 total view tests |
 | L22-P3 | running | ses_dada3ade7ffepVjcKD6zxW04xl | slint/L22-P3 | | Wave 2 |
-| L23-P4 | todo | | | | |
+| L23-P4 | running | ses_dad6f881cffeWOZ1sUvEep1xyC | slint/L23-P4 | | Wave 2 |
 | L24-P5 | todo | | | | |
 | L26-mock | todo | | | | |
 | L30-images | todo | | | | |
