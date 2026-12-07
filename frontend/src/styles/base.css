@@ -509,7 +509,7 @@ button.crumb:hover { color: var(--text); background: var(--fill-2); }
    drawer would cover. */
 .shell.insp-overlay.has-insp .grid-hint { padding-right: calc(var(--insp-w) + var(--space-2)); }
 @media (max-width: 1000px) {
-  .shell.insp-overlay.has-insp .grid-hint { flex-wrap: wrap; height: auto; row-gap: var(--space-1); padding-block: var(--space-1); }
+  .shell.insp-overlay.has-insp .grid-hint { flex-wrap: wrap; height: auto; row-gap: 2px; padding-block: 0; }
 }
 @media (max-width: 1000px) {
   .toolbar .steps-pill { max-width: 150px; min-width: 0; }
