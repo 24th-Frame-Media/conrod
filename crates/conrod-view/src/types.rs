@@ -66,6 +66,11 @@ pub struct Task {
     pub elapsed: Option<f64>,
     pub eta: Option<f64>,
     pub error: Option<String>,
+    /// A task the engine flagged as belonging to a parked stage (never the
+    /// scan's own pause).
+    pub parked: Option<bool>,
+    #[serde(rename = "stageParked")]
+    pub stage_parked: Option<bool>,
 }
 
 /// The `status` command's answer.
@@ -444,6 +449,8 @@ pub struct DeciderCurrent {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DeciderLive {
+    /// The album a global `decider-progress` event names, when it names one.
+    pub job_id: Option<i64>,
     pub state: String,
     pub enabled: bool,
     pub message: String,
@@ -572,6 +579,8 @@ pub struct PipelineStage {
     pub reason: Option<String>,
     pub error: Option<String>,
     pub skip_consequence: Option<String>,
+    /// A stage the engine parked (`stage_pause`), when it says so explicitly.
+    pub parked: Option<bool>,
 }
 
 /// One detection on a lane's frame.
