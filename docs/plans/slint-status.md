@@ -4,7 +4,7 @@ Branch: `feat/slint-ui` · Plan: `docs/plans/slint-port.md` · Orchestrator: Sub
 
 | lane | status | session | branch | commit | notes |
 |---|---|---|---|---|---|
-| L00-env | todo | | | | |
+| L00-env | running | ses_daf2c5bcfffevxAcz2hoqlnt7T | slint/L00-env | | Wave 0 |
 | L01-baseline | todo | | | | |
 | L02-spike | todo | | | | |
 | L10-core | todo | | | | |
