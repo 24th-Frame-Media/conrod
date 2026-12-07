@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/conrod-core", "crates/conrod-vision", "crates/conrod-io", "crates/conrod-store", "crates/conrod-cli", "crates/conrod-engine", "crates/conrod-app", "crates/conrod-decider"]
+members = ["crates/conrod-core", "crates/conrod-vision", "crates/conrod-io", "crates/conrod-store", "crates/conrod-cli", "crates/conrod-engine", "crates/conrod-app", "crates/conrod-decider", "crates/conrod-ui-spike"]
 # The old spikes/ crates (rawprobe, detbench) are out of the workspace: they are
 # stale, and they pull ONNX Runtime and GPU runtimes for no product benefit.
 # Their history stays in git; resurrect one with `cargo new` if it is ever needed.
@@ -25,3 +25,10 @@ opt-level = 3
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+# Slint's femtovg renderer drawing glyph runs from whole-pixel origins, so
+# half-pixel text origins do not drop or double glyph rows (greycard
+# vendor/README.md, issue 271). Slint pins it to 1.19.0; this copy is that
+# release plus the patch.
+[patch.crates-io]
+i-slint-renderer-femtovg = { path = "vendor/i-slint-renderer-femtovg" }
