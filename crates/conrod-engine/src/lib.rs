@@ -145,6 +145,7 @@ pub mod progress;
 pub mod region_training;
 pub mod rerun;
 pub mod rescore;
+pub mod review_types;
 pub mod seed;
 pub mod selftest;
 pub mod setup;

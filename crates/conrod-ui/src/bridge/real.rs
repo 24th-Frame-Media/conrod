@@ -1,0 +1,74 @@
+//! The real engine behind [`EngineApi`]: `conrod_engine::desktop::Desktop`,
+//! exactly as `crates/conrod-app` drove it through Tauri.
+
+use std::sync::{Arc, Mutex};
+
+use conrod_engine::builtin_vlm;
+use conrod_engine::decider;
+use conrod_engine::desktop::Desktop;
+use conrod_view::review_types::ReviewPayload;
+use serde_json::Value;
+
+use super::{EngineApi, Snapshots};
+
+pub struct Real {
+    desktop: Arc<Desktop>,
+    /// The task hub version the last `status` was taken at, so the pump does
+    /// not rebuild tasks, log and queue four times a second.
+    seen: Mutex<u64>,
+}
+
+impl Real {
+    pub fn new(desktop: Arc<Desktop>) -> Arc<Real> {
+        let seen = desktop.hub.version();
+        Arc::new(Real {
+            desktop,
+            seen: Mutex::new(seen),
+        })
+    }
+
+    pub fn desktop(&self) -> &Arc<Desktop> {
+        &self.desktop
+    }
+}
+
+impl EngineApi for Real {
+    fn call(&self, action: &str, args: Value) -> anyhow::Result<Value> {
+        self.desktop
+            .dispatch(action, args)
+            .map_err(anyhow::Error::msg)
+    }
+
+    fn review(&self, job: i64) -> anyhow::Result<ReviewPayload> {
+        self.desktop.review_data(job).map_err(anyhow::Error::msg)
+    }
+
+    fn snapshots(&self) -> Snapshots {
+        let revision = self.desktop.hub.version();
+        let status = {
+            let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+            if *seen == revision {
+                None
+            } else {
+                *seen = revision;
+                Some(self.desktop.status())
+            }
+        };
+        Snapshots {
+            startup: Some(self.desktop.startup.snapshot()),
+            scan: self.desktop.progress_snapshot(),
+            identify: self.desktop.identify_snapshot(),
+            decider: decider::service().snapshot(),
+            status,
+            revision,
+        }
+    }
+
+    fn tick(&self) {
+        builtin_vlm::service().tick();
+    }
+
+    fn quit_requested(&self) -> bool {
+        self.desktop.quit_requested()
+    }
+}
