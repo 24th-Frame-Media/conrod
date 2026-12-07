@@ -579,7 +579,8 @@ pub struct PipelineStage {
     pub reason: Option<String>,
     pub error: Option<String>,
     pub skip_consequence: Option<String>,
-    /// A stage the engine parked (`stage_pause`), when it says so explicitly.
+    /// The stage is parked (a paused cull stage starts parked, and the engine
+    /// says so explicitly via `stage_pause`).
     pub parked: Option<bool>,
 }
 
@@ -977,6 +978,8 @@ pub struct LightroomPluginStatus {
     pub path: String,
     pub running: bool,
     pub enabled: bool,
+    /// The engine's own error line (the plug-in card shows it verbatim).
+    pub error: Option<String>,
 }
 
 /// `install_lightroom_plugin` / `remove_lightroom_plugin`.
