@@ -1,0 +1,1571 @@
+//! The shape of the Settings page: tabs, sections, field labels and the small
+//! pure helpers the page needs (search, dirty state, per-album override counts).
+//!
+//! Port of `frontend/src/lib/settings.mjs`. Setting names are the engine's wire
+//! format and must never change here.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde_json::{Map, Value};
+
+/// One header tab of the Settings page.
+pub struct Tab {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub hint: &'static str,
+    pub hidden: bool,
+}
+
+pub static TABS: [Tab; 7] = [
+    Tab {
+        id: "culling",
+        label: "Culling",
+        hint: "What counts as a keeper",
+        hidden: false,
+    },
+    Tab {
+        id: "identification",
+        label: "Identification",
+        hint: "Plates, numbers and photo reading",
+        hidden: false,
+    },
+    Tab {
+        id: "workflow",
+        label: "Workflow",
+        hint: "The order Conrod reads in",
+        hidden: true,
+    },
+    Tab {
+        id: "metadata",
+        label: "Metadata",
+        hint: "What is written next to your files",
+        hidden: false,
+    },
+    Tab {
+        id: "lightroom",
+        label: "Lightroom",
+        hint: "Stars, picks and labels in your files",
+        hidden: false,
+    },
+    Tab {
+        id: "system",
+        label: "System",
+        hint: "Downloads, saved previews and library data",
+        hidden: false,
+    },
+    Tab {
+        id: "about",
+        label: "About",
+        hint: "App updates, this library and album overrides",
+        hidden: false,
+    },
+];
+
+/// The tabs a photographer sees. Hidden tabs live under System > Advanced.
+pub fn visible_tabs() -> Vec<&'static Tab> {
+    TABS.iter().filter(|tab| !tab.hidden).collect()
+}
+
+/// One entry of the section list on the left of the Settings page.
+pub struct Nav {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub hint: &'static str,
+    pub aliases: &'static [&'static str],
+}
+
+/// Every old tab id still opens the right section (`aliases`), so a link or a
+/// remembered tab from before keeps working.
+pub static NAV: [Nav; 8] = [
+    Nav {
+        id: "culling",
+        label: "Culling",
+        hint: "What counts as a keeper",
+        aliases: &["culling"],
+    },
+    Nav {
+        id: "new-imports",
+        label: "New imports",
+        hint: "What a new album starts with",
+        aliases: &[],
+    },
+    Nav {
+        id: "photo-reading",
+        label: "AI models",
+        hint: "What reads your photos, and what it reads",
+        aliases: &["car-names", "photo-reading", "identification"],
+    },
+    Nav {
+        id: "files",
+        label: "Files and metadata",
+        hint: "What is written next to your files",
+        aliases: &["metadata"],
+    },
+    Nav {
+        id: "lightroom",
+        label: "Lightroom",
+        hint: "Stars, picks and labels in your files",
+        aliases: &["lightroom"],
+    },
+    Nav {
+        id: "maintenance",
+        label: "Maintenance",
+        hint: "Downloads, saved previews and library data",
+        aliases: &["system"],
+    },
+    Nav {
+        id: "about",
+        label: "About Conrod",
+        hint: "Updates, set up, this library and album overrides",
+        aliases: &["about"],
+    },
+    Nav {
+        id: "advanced",
+        label: "Advanced",
+        hint: "Step order and developer options",
+        aliases: &["workflow"],
+    },
+];
+
+/// A section whose home differs from its old tab's.
+fn section_nav(id: &str) -> Option<&'static str> {
+    match id {
+        "new-scans" => Some("new-imports"),
+        _ => None,
+    }
+}
+
+/// The section list entry for an id: a new id, or an old tab id. Unknown ids
+/// fall back to the first.
+pub fn resolve_nav(id: &str) -> &'static Nav {
+    NAV.iter()
+        .find(|n| n.id == id)
+        .or_else(|| NAV.iter().find(|n| n.aliases.contains(&id)))
+        .unwrap_or(&NAV[0])
+}
+
+/// Which section-list entry shows a settings group.
+pub fn nav_of_section(section_id: &str, section_tab: &str) -> &'static str {
+    resolve_nav(section_nav(section_id).unwrap_or(section_tab)).id
+}
+
+/// Default order of the three Identify stages: OCR, then Decision, then Vision.
+pub const DEFAULT_IDENTIFY_ORDER: [&str; 3] = ["ocr", "decision", "vision"];
+
+/// One line shown wherever parallel identify is offered.
+pub const PARALLEL_NOTE: &str =
+    "Reading all at once can change results. One after another is the default.";
+
+/// Normalise a configured Identify stage order into a valid 3-stage permutation
+/// of `["ocr", "decision", "vision"]`.
+pub fn normalize_identify_order(order: Option<&Value>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    if let Some(Value::Array(items)) = order {
+        for raw in items {
+            let text = match raw {
+                Value::Null => String::new(),
+                Value::String(s) => s.clone(),
+                Value::Number(n) => n.to_string(),
+                Value::Bool(b) => b.to_string(),
+                other => other.to_string(),
+            };
+            let mut key = text.trim().to_ascii_lowercase();
+            if let Some(rest) = key.strip_prefix("identify:") {
+                key = rest.to_string();
+            }
+            if DEFAULT_IDENTIFY_ORDER.contains(&key.as_str()) && !out.contains(&key) {
+                out.push(key);
+            }
+        }
+    }
+    for def in DEFAULT_IDENTIFY_ORDER {
+        if !out.iter().any(|key| key == def) {
+            out.push(def.to_string());
+        }
+    }
+    out
+}
+
+/// Move `stage` up (`delta = -1`) or down (`delta = 1`) in the Identify order.
+pub fn move_identify_stage(order: Option<&Value>, stage: &str, delta: i64) -> Vec<String> {
+    let mut list = normalize_identify_order(order);
+    let Some(from) = list.iter().position(|key| key == stage) else {
+        return list;
+    };
+    let to = from as i64 + delta;
+    if to < 0 || to >= list.len() as i64 {
+        return list;
+    }
+    list.swap(from, to as usize);
+    list
+}
+
+/// Which control a field draws.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FieldKind {
+    Segmented,
+    Number,
+    Toggle,
+    Text,
+    Profile,
+    Workflow,
+}
+
+/// One choice of a segmented field.
+pub struct FieldOption {
+    pub id: &'static str,
+    pub name: &'static str,
+}
+
+/// One settings field. `album` marks a per-album override.
+pub struct Field {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub kind: FieldKind,
+    pub album: bool,
+    pub unit: Option<&'static str>,
+    pub hint: Option<&'static str>,
+    pub options: &'static [FieldOption],
+}
+
+const fn field(
+    key: &'static str,
+    label: &'static str,
+    kind: FieldKind,
+    hint: Option<&'static str>,
+) -> Field {
+    Field {
+        key,
+        label,
+        kind,
+        album: false,
+        unit: None,
+        hint,
+        options: &[],
+    }
+}
+
+const fn album(mut f: Field) -> Field {
+    f.album = true;
+    f
+}
+
+const fn unit(mut f: Field, unit: &'static str) -> Field {
+    f.unit = Some(unit);
+    f
+}
+
+const fn options(mut f: Field, options: &'static [FieldOption]) -> Field {
+    f.options = options;
+    f
+}
+
+const BLUR_OPTIONS: [FieldOption; 4] = [
+    FieldOption {
+        id: "critical",
+        name: "Critical",
+    },
+    FieldOption {
+        id: "strict",
+        name: "Strict",
+    },
+    FieldOption {
+        id: "moderate",
+        name: "Moderate",
+    },
+    FieldOption {
+        id: "lenient",
+        name: "Lenient",
+    },
+];
+
+const MOMENT_BACKEND_OPTIONS: [FieldOption; 2] = [
+    FieldOption {
+        id: "vlm",
+        name: "Vision model",
+    },
+    FieldOption {
+        id: "decider",
+        name: "Decision model",
+    },
+];
+
+const TRANSPORT_OPTIONS: [FieldOption; 4] = [
+    FieldOption {
+        id: "auto",
+        name: "Auto",
+    },
+    FieldOption {
+        id: "in_process",
+        name: "Local (this PC)",
+    },
+    FieldOption {
+        id: "opencode",
+        name: "OpenCode (JEV)",
+    },
+    FieldOption {
+        id: "openrouter",
+        name: "OpenRouter",
+    },
+];
+
+const OPENCODE_MODEL_OPTIONS: [FieldOption; 2] = [
+    FieldOption {
+        id: "jev-1.13-free",
+        name: "JEV Free",
+    },
+    FieldOption {
+        id: "jev-1.13",
+        name: "JEV Paid",
+    },
+];
+
+const STRATEGY_OPTIONS: [FieldOption; 3] = [
+    FieldOption {
+        id: "least_busy",
+        name: "Least busy",
+    },
+    FieldOption {
+        id: "round_robin",
+        name: "Round robin",
+    },
+    FieldOption {
+        id: "random",
+        name: "Random",
+    },
+];
+
+const PICK_LABEL_OPTIONS: [FieldOption; 6] = [
+    FieldOption {
+        id: "None",
+        name: "None",
+    },
+    FieldOption {
+        id: "Red",
+        name: "Red",
+    },
+    FieldOption {
+        id: "Yellow",
+        name: "Yellow",
+    },
+    FieldOption {
+        id: "Green",
+        name: "Green",
+    },
+    FieldOption {
+        id: "Blue",
+        name: "Blue",
+    },
+    FieldOption {
+        id: "Purple",
+        name: "Purple",
+    },
+];
+
+/// Fields in page order. `kind` picks the control; `album` marks a per-album
+/// override.
+pub static FIELDS: [Field; 62] = [
+    // ── culling ──
+    album(options(
+        Field {
+            key: "blur_strictness",
+            label: "Blur strictness",
+            kind: FieldKind::Segmented,
+            album: false,
+            unit: None,
+            hint: Some("How much softness to accept before a photo is rated soft or culled. Moderate suits long-lens and heat-haze shots; strict flags any softness."),
+            options: &[],
+        },
+        &BLUR_OPTIONS,
+    )),
+    unit(album(field(
+        "burst_gap",
+        "Burst gap",
+        FieldKind::Number,
+        Some("Photos taken closer together than this form one burst."),
+    )), "s"),
+    field(
+        "sharp_at",
+        "Sharp at",
+        FieldKind::Number,
+        Some("A subject scoring at or above this counts as sharp."),
+    ),
+    field(
+        "blurred_below",
+        "Blurred below",
+        FieldKind::Number,
+        Some("A subject scoring below this is treated as blurred."),
+    ),
+    field(
+        "auto_reject_below_stars",
+        "Auto-reject below (stars)",
+        FieldKind::Number,
+        Some("0 never rejects on its own."),
+    ),
+    field(
+        "cull_blurred",
+        "Cull blurred frames",
+        FieldKind::Toggle,
+        Some("Marked as culled. Nothing is deleted."),
+    ),
+    field(
+        "cull_exposure",
+        "Cull blown or crushed frames",
+        FieldKind::Toggle,
+        Some("Photos blown out or crushed to black beyond what a raw file can recover are marked as culled. Nothing is deleted. Night, stage and high-key shoots are exempt."),
+    ),
+    album(field(
+        "scan_profile",
+        "Default shoot type",
+        FieldKind::Profile,
+        Some("The import sheet starts on this. Each album can choose another."),
+    )),
+    field("include_cars", "Cars", FieldKind::Toggle, None),
+    field("include_bikes", "Bikes", FieldKind::Toggle, None),
+    field("include_trucks", "Trucks", FieldKind::Toggle, None),
+    field(
+        "include_people",
+        "People",
+        FieldKind::Toggle,
+        Some("Find people for culling, faces and crowds."),
+    ),
+    field(
+        "detect_conf",
+        "Detection confidence",
+        FieldKind::Number,
+        Some("Lower finds more vehicles, and more false ones."),
+    ),
+    field(
+        "min_box_fraction",
+        "Smallest subject",
+        FieldKind::Number,
+        Some("As a fraction of the frame. Smaller values find more distant subjects."),
+    ),
+    field(
+        "max_vehicles_per_frame",
+        "Vehicles per frame",
+        FieldKind::Number,
+        Some("Ignore extra subjects beyond this in one frame."),
+    ),
+    // ── identification ──
+    options(
+        field(
+            "moments_backend",
+            "Judge moments with",
+            FieldKind::Segmented,
+            Some("The vision model names what it sees but cannot say how sure it is, so its moments are marked unverified. A moments helper gives real odds, on this PC or online, as set under Advanced."),
+        ),
+        &MOMENT_BACKEND_OPTIONS,
+    ),
+    album(field(
+        "moments_threshold",
+        "Moment confidence",
+        FieldKind::Number,
+        Some("A moment must be this likely (0.5 to 1) before it is shown as sure or can make a frame a stronger pick. Below it, down to 0.5, it shows as maybe and never changes which frame is kept."),
+    )),
+    options(
+        field(
+            "moments_transport",
+            "Where it runs",
+            FieldKind::Segmented,
+            Some("Local uses this PC’s graphics card, with no account or internet. OpenCode sends each question to JEV, its decision model, in the cloud, charged per use to your OpenCode credits. OpenRouter sends them to a smaller decision model."),
+        ),
+        &TRANSPORT_OPTIONS,
+    ),
+    field(
+        "moments_openrouter_model",
+        "OpenRouter model",
+        FieldKind::Text,
+        Some("Model id used for the decision model through OpenRouter."),
+    ),
+    field(
+        "moments_openrouter_key",
+        "OpenRouter key",
+        FieldKind::Text,
+        Some("Shared with an OpenRouter vision service if you add one. Stored in your settings file; never written to logs."),
+    ),
+    options(
+        field(
+            "moments_opencode_model",
+            "JEV model",
+            FieldKind::Segmented,
+            Some("JEV is OpenCode’s decision model and reads a photo as well as text. Paid is charged to your Console credits ($0.042 per million input tokens; output free). Free costs nothing but OpenCode only allows it after you turn on free endpoints that train on request data; the paid model works straight away."),
+        ),
+        &OPENCODE_MODEL_OPTIONS,
+    ),
+    field(
+        "moments_opencode_key",
+        "OpenCode key",
+        FieldKind::Text,
+        Some("The OpenCode Console key, charged per use to your pay-as-you-go credits. Do not paste an OpenCode Go coding-subscription key. Leave blank to reuse the key of an OpenCode vision service. Stored in your settings file; never written to logs."),
+    ),
+    album(field(
+        "read_plates",
+        "Read number plates",
+        FieldKind::Toggle,
+        Some("Reads the letters and numbers on plates."),
+    )),
+    album(field(
+        "read_numbers",
+        "Read race numbers",
+        FieldKind::Toggle,
+        Some("Competition numbers wherever they appear."),
+    )),
+    field(
+        "read_text",
+        "Read other text",
+        FieldKind::Toggle,
+        Some("Signage, sponsor boards and anything else in frame."),
+    ),
+    album(field(
+        "read_action",
+        "Read action",
+        FieldKind::Toggle,
+        Some("Dust, tyre smoke, airborne, flames and contact, read by the vision model."),
+    )),
+    field(
+        "use_known_vehicles",
+        "Use known vehicles",
+        FieldKind::Toggle,
+        Some("Fill blanks from cars you have met before."),
+    ),
+    field(
+        "normalise_names",
+        "Tidy make and model names",
+        FieldKind::Toggle,
+        Some("Fixes spelling and capitals, so the same car is written the same way."),
+    ),
+    field(
+        "entry_list",
+        "Entry list",
+        FieldKind::Text,
+        Some("Optional CSV or JSON (number, team, drivers, make, model, sponsors). Team and drivers are filled from the car number instead of guessed."),
+    ),
+    options(
+        field(
+            "vlm_strategy",
+            "Load balancing",
+            FieldKind::Segmented,
+            Some("How work is shared between your online helpers."),
+        ),
+        &STRATEGY_OPTIONS,
+    ),
+    options(
+        field(
+            "moments_strategy",
+            "How work is shared",
+            FieldKind::Segmented,
+            Some("How moment questions are spread across the enabled services. Least busy uses the shortest queue; round robin takes turns."),
+        ),
+        &STRATEGY_OPTIONS,
+    ),
+    field(
+        "moments_vlm_fallback",
+        "Use the vision model if no moment service answers",
+        FieldKind::Toggle,
+        Some("When every moment service fails, let the vision model judge the frame. Its readings stay unverified."),
+    ),
+    field(
+        "use_vlm",
+        "Read subjects",
+        FieldKind::Toggle,
+        Some("Ask a vision model what the subject is: make or name, colour and team."),
+    ),
+    field(
+        "vlm_reasoning",
+        "Thinking",
+        FieldKind::Toggle,
+        Some("Some models think step by step before answering. Off keeps photo reading fast and cheap. Not all services support this."),
+    ),
+    field(
+        "use_decider",
+        "Use the decision model",
+        FieldKind::Toggle,
+        Some("Judges moments on this PC. When it is off, or the graphics card is too small, scans run as they would without it."),
+    ),
+    field(
+        "use_quality_score",
+        "Break ties by quality",
+        FieldKind::Toggle,
+        Some("Scores each subject for quality, only to break a tie between equally sharp photos. Needs its own small download."),
+    ),
+    unit(
+        field(
+            "vlm_timeout",
+            "Timeout",
+            FieldKind::Number,
+            Some("Give up on one request after this long."),
+        ),
+        "s",
+    ),
+    field(
+        "vlm_max_retries",
+        "Retries",
+        FieldKind::Number,
+        Some("How many times to retry a failed request."),
+    ),
+    unit(
+        field(
+            "vlm_input_edge",
+            "Longest image edge",
+            FieldKind::Number,
+            Some("Photos are made smaller to fit this before they are sent."),
+        ),
+        "px",
+    ),
+    // Developer overrides. Shown only under System → Developer options.
+    field(
+        "vlm_override_model",
+        "Spotter model",
+        FieldKind::Text,
+        Some("Local GGUF path or a file name already in the model folder. Empty uses the built-in model."),
+    ),
+    field(
+        "vlm_override_mmproj",
+        "Spotter mmproj",
+        FieldKind::Text,
+        Some("The vision projector that matches the spotter override."),
+    ),
+    field(
+        "vlm_override_prompt",
+        "Spotter prompt file",
+        FieldKind::Text,
+        Some("A text prompt file for the spotter. The file replaces the built-in prompt."),
+    ),
+    field(
+        "vlm_override_name",
+        "Spotter display name",
+        FieldKind::Text,
+        Some("Optional name shown in the status line."),
+    ),
+    field(
+        "decider_override_model",
+        "Decider model",
+        FieldKind::Text,
+        Some("Local GGUF path for the in-process decision model. Empty uses the built-in Conrod Decider."),
+    ),
+    field(
+        "decider_override_mmproj",
+        "Decider mmproj",
+        FieldKind::Text,
+        Some("The vision projector that matches the decider override."),
+    ),
+    field(
+        "decider_override_name",
+        "Decider display name",
+        FieldKind::Text,
+        Some("Optional name shown in the status line."),
+    ),
+    // ── workflow ──
+    field(
+        "identify_parallel",
+        "Run OCR, Decider and Vision at the same time",
+        FieldKind::Toggle,
+        Some("Runs CPU OCR, the decision model and the vision model concurrently when your hardware allows it. On a single GPU that fits only one local model at a time, CPU OCR still runs in parallel while Decider and Vision take turns. Parallel can change results and is slower to verify."),
+    ),
+    field(
+        "identify_order",
+        "Identify stage order",
+        FieldKind::Workflow,
+        Some("Order in which OCR, Decider and Vision run sequentially (and the GPU handoff order when a card runs local models serially)."),
+    ),
+    // ── metadata ──
+    field(
+        "write_rating",
+        "Write star rating",
+        FieldKind::Toggle,
+        Some("An XMP rating that Lightroom reads."),
+    ),
+    field("write_label", "Write colour label", FieldKind::Toggle, None),
+    field("write_caption", "Write caption", FieldKind::Toggle, None),
+    field("write_plate_keyword", "Write plate as a keyword", FieldKind::Toggle, None),
+    field(
+        "write_sidecar_for_raw",
+        "Write sidecars next to RAW files",
+        FieldKind::Toggle,
+        None,
+    ),
+    field(
+        "keyword_prefix",
+        "Keyword prefix",
+        FieldKind::Text,
+        Some("Prepended to every keyword Conrod writes."),
+    ),
+    field(
+        "overwrite_rating",
+        "Overwrite existing stars",
+        FieldKind::Toggle,
+        Some("Off keeps the rating already in the file."),
+    ),
+    field("overwrite_label", "Overwrite existing colour labels", FieldKind::Toggle, None),
+    field("overwrite_caption", "Overwrite existing captions", FieldKind::Toggle, None),
+    field(
+        "close_to_tray",
+        "Keep running in the tray when closed",
+        FieldKind::Toggle,
+        Some("Only if your desktop shows a tray icon; there is no tray on GNOME by default."),
+    ),
+    field(
+        "check_model_updates",
+        "Check for model updates once a day",
+        FieldKind::Toggle,
+        Some("Conrod only asks huggingface.co, where its models come from, for the list of model files. Nothing about you or your photos is sent. Check now works even when this is off."),
+    ),
+    // ── applied automatically ──
+    field(
+        "auto_apply",
+        "Apply stars and picks automatically",
+        FieldKind::Toggle,
+        Some("When an album finishes, write its stars and its suggested picks to the files. With this on, the same write also happens during the scan, not only on export. A pick flag cannot live in an XMP file, so the pick is written as a colour label (Blue by default) that Lightroom reads on Metadata, Read Metadata from File, or when the photos are imported."),
+    ),
+    options(
+        field(
+            "pick_label",
+            "Colour for suggested picks",
+            FieldKind::Segmented,
+            Some("Lightroom shows this colour on the frames Conrod suggests keeping. None leaves the colour label alone."),
+        ),
+        &PICK_LABEL_OPTIONS,
+    ),
+    // ── lightroom ──
+    field(
+        "lightroom_bridge",
+        "Install the Conrod Bridge plug-in",
+        FieldKind::Toggle,
+        Some("Copies the plug-in into Lightroom Classic and keeps it current. Optional: Conrod reads and writes the files without it."),
+    ),
+];
+
+/// The field definition for a settings key.
+pub fn field_of(key: &str) -> Option<&'static Field> {
+    FIELDS.iter().find(|f| f.key == key)
+}
+
+/// One settings group on the page.
+pub struct Section {
+    pub id: &'static str,
+    pub tab: &'static str,
+    pub title: &'static str,
+    pub hint: Option<&'static str>,
+    pub advanced: bool,
+    pub keys: &'static [&'static str],
+}
+
+const fn section(
+    id: &'static str,
+    tab: &'static str,
+    title: &'static str,
+    hint: &'static str,
+    keys: &'static [&'static str],
+) -> Section {
+    Section {
+        id,
+        tab,
+        title,
+        hint: Some(hint),
+        advanced: false,
+        keys,
+    }
+}
+
+const fn advanced(mut s: Section) -> Section {
+    s.advanced = true;
+    s
+}
+
+/// Page order. `advanced` sections are folded until opened.
+pub static SECTIONS: [Section; 13] = [
+    section(
+        "culling",
+        "culling",
+        "Culling",
+        "How soft a frame may be before it is rated soft or culled.",
+        &["blur_strictness", "burst_gap", "cull_blurred", "cull_exposure"],
+    ),
+    section(
+        "new-scans",
+        "culling",
+        "New albums",
+        "Where the import sheet starts.",
+        &["scan_profile"],
+    ),
+    advanced(section(
+        "detection-tuning",
+        "culling",
+        "Detection tuning",
+        "Scores and fractions for rare cases. Blur strictness covers everyday use.",
+        &[
+            "sharp_at",
+            "blurred_below",
+            "auto_reject_below_stars",
+            "detect_conf",
+            "min_box_fraction",
+            "max_vehicles_per_frame",
+        ],
+    )),
+    section(
+        "ai-models",
+        "identification",
+        "Photo helpers",
+        "What Conrod finds, checks and reads in your photos.",
+        &[
+            "include_cars",
+            "include_bikes",
+            "include_trucks",
+            "read_plates",
+            "read_numbers",
+            "read_text",
+            "include_people",
+            "use_quality_score",
+            "use_vlm",
+            "vlm_reasoning",
+            "read_action",
+            "vlm_strategy",
+            "use_decider",
+            "moments_transport",
+            "moments_strategy",
+            "moments_vlm_fallback",
+            "moments_openrouter_model",
+            "moments_openrouter_key",
+            "moments_opencode_model",
+            "moments_opencode_key",
+            "check_model_updates",
+        ],
+    ),
+    advanced(section(
+        "moments-tuning",
+        "identification",
+        "Moment confidence",
+        "How sure a moment must be before it is shown as sure or can make a frame a stronger pick.",
+        &["moments_threshold"],
+    )),
+    section(
+        "known-fill",
+        "identification",
+        "Known vehicles and names",
+        "Fill in what Conrod could not read, without overwriting a fresh reading.",
+        &["use_known_vehicles", "normalise_names", "entry_list"],
+    ),
+    advanced(section(
+        "vision-limits",
+        "identification",
+        "Vision limits",
+        "Only worth changing when a helper is slow or turns away large photos.",
+        &["vlm_timeout", "vlm_max_retries", "vlm_input_edge"],
+    )),
+    section(
+        "identify-workflow",
+        "workflow",
+        "Reading order",
+        "Choose the order numbers, moments and subjects are read in, or read them all at once.",
+        &["identify_parallel", "identify_order"],
+    ),
+    section(
+        "metadata-write",
+        "metadata",
+        "What Conrod writes",
+        "Stars, labels and captions go into XMP sidecars, or into the file, during a scan and on export. Your originals are never modified.",
+        &[
+            "write_rating",
+            "write_label",
+            "write_caption",
+            "write_plate_keyword",
+            "write_sidecar_for_raw",
+            "keyword_prefix",
+        ],
+    ),
+    advanced(section(
+        "metadata-overwrite",
+        "metadata",
+        "Overwrite existing metadata",
+        "Off keeps whatever is already in the file.",
+        &["overwrite_rating", "overwrite_label", "overwrite_caption"],
+    )),
+    Section {
+        id: "desktop",
+        tab: "metadata",
+        title: "Desktop",
+        hint: None,
+        advanced: false,
+        keys: &["close_to_tray"],
+    },
+    section(
+        "auto-apply",
+        "lightroom",
+        "Write stars, picks and colour labels to your photos",
+        "Conrod writes its stars and its suggested picks into the files you already have, so Lightroom sees them with or without the plug-in. Never over your own stars or labels.",
+        &["auto_apply", "pick_label"],
+    ),
+    section(
+        "lightroom",
+        "lightroom",
+        "Lightroom plug-in",
+        "Optional. Adds live flags and labels inside Lightroom Classic without re-reading metadata. Conrod reads and writes the files fine without it.",
+        &["lightroom_bridge"],
+    ),
+];
+
+/// Settings an album can carry its own value for, in sidebar order.
+pub struct Overridable {
+    pub key: &'static str,
+    pub label: &'static str,
+}
+
+pub static OVERRIDABLE: [Overridable; 7] = [
+    Overridable {
+        key: "scan_profile",
+        label: "Shoot type",
+    },
+    Overridable {
+        key: "blur_strictness",
+        label: "Blur strictness",
+    },
+    Overridable {
+        key: "burst_gap",
+        label: "Burst gap",
+    },
+    Overridable {
+        key: "read_plates",
+        label: "Number plates",
+    },
+    Overridable {
+        key: "read_numbers",
+        label: "Race numbers",
+    },
+    Overridable {
+        key: "read_action",
+        label: "Action effects",
+    },
+    Overridable {
+        key: "moments_threshold",
+        label: "Moment confidence",
+    },
+];
+
+/// Whole objects that behave like one field on the page, and the tab they dirty.
+const EXTRA_KEY_TABS: [(&str, &str); 3] = [
+    ("vlm_services", "identification"),
+    ("moments_services", "identification"),
+    ("model_size", "identification"),
+];
+
+fn section_of(key: &str) -> Option<&'static Section> {
+    SECTIONS.iter().find(|s| s.keys.contains(&key))
+}
+
+pub fn tab_by_id(id: &str) -> Option<&'static Tab> {
+    TABS.iter().find(|tab| tab.id == id)
+}
+
+pub fn key_tab(key: &str) -> Option<&'static str> {
+    if let Some(section) = section_of(key) {
+        return Some(section.tab);
+    }
+    EXTRA_KEY_TABS
+        .iter()
+        .find(|(extra, _)| *extra == key)
+        .map(|(_, tab)| *tab)
+}
+
+pub fn fields_of(section_id: &str) -> Vec<&'static Field> {
+    SECTIONS
+        .iter()
+        .find(|s| s.id == section_id)
+        .map(|s| s.keys.iter().filter_map(|key| field_of(key)).collect())
+        .unwrap_or_default()
+}
+
+/// Deep value equality, the way the page compares a draft against the saved
+/// settings: scalars by value, objects and lists by their JSON.
+pub fn same_value(a: Option<&Value>, b: Option<&Value>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => {
+            if a == b {
+                return true;
+            }
+            let object = |v: &Value| v.is_object() || v.is_array();
+            object(a) && object(b) && a == b
+        }
+        _ => false,
+    }
+}
+
+/// Every key whose draft value differs from the saved one.
+pub fn dirty_keys(draft: &Map<String, Value>, saved: &Map<String, Value>) -> Vec<String> {
+    let mut keys: BTreeSet<&String> = draft.keys().collect();
+    keys.extend(saved.keys());
+    keys.into_iter()
+        .filter(|key| !same_value(draft.get(*key), saved.get(*key)))
+        .cloned()
+        .collect()
+}
+
+/// Unsaved-change counts per tab, so each tab can show its own dot.
+pub fn dirty_tabs(
+    draft: &Map<String, Value>,
+    saved: &Map<String, Value>,
+) -> BTreeMap<&'static str, i64> {
+    let mut counts: BTreeMap<&'static str, i64> = TABS.iter().map(|tab| (tab.id, 0)).collect();
+    for key in dirty_keys(draft, saved) {
+        if let Some(tab) = key_tab(&key) {
+            if let Some(count) = counts.get_mut(tab) {
+                *count += 1;
+            }
+        }
+    }
+    counts
+}
+
+/// Unsaved-change counts per section-list entry, so each entry can show its own dot.
+pub fn dirty_nav(
+    draft: &Map<String, Value>,
+    saved: &Map<String, Value>,
+) -> BTreeMap<&'static str, i64> {
+    let mut counts: BTreeMap<&'static str, i64> = NAV.iter().map(|nav| (nav.id, 0)).collect();
+    for key in dirty_keys(draft, saved) {
+        let nav = match section_of(&key) {
+            Some(section) => Some(nav_of_section(section.id, section.tab)),
+            None => EXTRA_KEY_TABS
+                .iter()
+                .find(|(extra, _)| *extra == key)
+                .map(|(_, tab)| resolve_nav(tab).id),
+        };
+        if let Some(nav) = nav {
+            if let Some(count) = counts.get_mut(nav) {
+                *count += 1;
+            }
+        }
+    }
+    counts
+}
+
+/// One search hit: the field, and where it lives.
+pub struct SearchHit {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub tab: &'static str,
+    pub section: &'static str,
+    pub section_title: &'static str,
+}
+
+/// Search every field by name, key, hint and the section it lives in.
+pub fn search_fields(query: &str) -> Vec<SearchHit> {
+    let needle = query.trim().to_lowercase();
+    if needle.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for section in SECTIONS.iter() {
+        let tab = tab_by_id(section.tab);
+        let where_ = [Some(section.title), section.hint, tab.map(|tab| tab.label)]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase();
+        for key in section.keys {
+            let Some(field) = field_of(key) else {
+                continue;
+            };
+            let haystack = [
+                Some(*key),
+                Some(field.label),
+                field.hint,
+                Some(where_.as_str()),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase();
+            if haystack.contains(&needle) {
+                out.push(SearchHit {
+                    key: field.key,
+                    label: field.label,
+                    tab: section.tab,
+                    section: section.id,
+                    section_title: section.title,
+                });
+            }
+        }
+    }
+    out
+}
+
+/// One album's own value for a key: the stored `settings_json` first, then a
+/// same-named column on the album row.
+fn own_album_value(job: &Value, key: &str) -> Option<Value> {
+    let parsed = job
+        .get("settings_json")
+        .and_then(Value::as_str)
+        .and_then(|text| serde_json::from_str::<Value>(text).ok());
+    if let Some(Value::Object(map)) = &parsed {
+        if let Some(value) = map.get(key) {
+            // A JSON null is still the album's own value; only a missing key is not.
+            return Some(value.clone());
+        }
+    }
+    job.get(key).cloned()
+}
+
+/// How many albums carry their own value for each overridable default.
+pub fn album_override_counts(
+    jobs: Option<&[Value]>,
+    settings: &Map<String, Value>,
+) -> Vec<(&'static str, &'static str, i64)> {
+    let empty: [Value; 0] = [];
+    let list = jobs.unwrap_or(&empty);
+    OVERRIDABLE
+        .iter()
+        .map(|over| {
+            let mut count = 0;
+            for job in list {
+                let Some(own) = own_album_value(job, over.key) else {
+                    continue;
+                };
+                if !same_value(Some(&own), settings.get(over.key)) {
+                    count += 1;
+                }
+            }
+            (over.key, over.label, count)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn map(value: Value) -> Map<String, Value> {
+        match value {
+            Value::Object(map) => map,
+            _ => panic!("not an object"),
+        }
+    }
+
+    const LEGACY_GROUPS: [&str; 32] = [
+        "detect_conf",
+        "min_box_fraction",
+        "max_vehicles_per_frame",
+        "include_cars",
+        "include_bikes",
+        "include_trucks",
+        "sharp_at",
+        "blurred_below",
+        "blur_strictness",
+        "auto_reject_below_stars",
+        "cull_blurred",
+        "burst_gap",
+        "read_plates",
+        "read_numbers",
+        "read_text",
+        "use_vlm",
+        "vlm_timeout",
+        "vlm_max_retries",
+        "vlm_input_edge",
+        "use_known_vehicles",
+        "entry_list",
+        "normalise_names",
+        "write_rating",
+        "write_label",
+        "overwrite_rating",
+        "overwrite_label",
+        "write_caption",
+        "overwrite_caption",
+        "write_plate_keyword",
+        "write_sidecar_for_raw",
+        "keyword_prefix",
+        "close_to_tray",
+    ];
+
+    #[test]
+    fn every_setting_keeps_its_engine_key_and_appears_in_exactly_one_section() {
+        let mut seen: BTreeMap<&str, &str> = BTreeMap::new();
+        for section in SECTIONS.iter() {
+            for key in section.keys {
+                assert!(field_of(key).is_some(), "field definition for {key}");
+                assert!(
+                    !seen.contains_key(key),
+                    "{key} listed twice ({} and {})",
+                    seen.get(key).unwrap_or(&""),
+                    section.id
+                );
+                seen.insert(key, section.id);
+            }
+        }
+        for key in LEGACY_GROUPS {
+            assert!(seen.contains_key(key), "{key} is still on the page");
+        }
+        assert!(
+            seen.contains_key("scan_profile"),
+            "scan_profile is still on the page"
+        );
+        assert!(
+            seen.contains_key("vlm_strategy"),
+            "vlm_strategy is still on the page"
+        );
+        // A whole list, rendered by the providers section.
+        assert!(key_tab("vlm_services").is_some());
+        assert_eq!(
+            SECTIONS.len(),
+            13,
+            "includes the Workflow tab and Advanced folds"
+        );
+        assert_eq!(
+            TABS.iter().map(|t| t.label).collect::<Vec<_>>(),
+            [
+                "Culling",
+                "Identification",
+                "Workflow",
+                "Metadata",
+                "Lightroom",
+                "System",
+                "About"
+            ]
+        );
+    }
+
+    #[test]
+    fn workflow_is_hidden_from_photographers_and_lives_under_system_advanced() {
+        assert_eq!(
+            visible_tabs().iter().map(|t| t.id).collect::<Vec<_>>(),
+            [
+                "culling",
+                "identification",
+                "metadata",
+                "lightroom",
+                "system",
+                "about"
+            ]
+        );
+        assert!(tab_by_id("workflow").unwrap().hidden);
+        assert_eq!(tab_by_id("about").unwrap().label, "About");
+    }
+
+    #[test]
+    fn blur_strictness_offers_critical_as_the_strictest_stop() {
+        assert_eq!(
+            field_of("blur_strictness")
+                .unwrap()
+                .options
+                .iter()
+                .map(|o| o.id)
+                .collect::<Vec<_>>(),
+            ["critical", "strict", "moderate", "lenient"]
+        );
+    }
+
+    #[test]
+    fn sections_expose_their_fields_in_section_order_and_every_visible_tab_has_a_section() {
+        assert_eq!(
+            fields_of("culling")
+                .iter()
+                .take(3)
+                .map(|f| f.key)
+                .collect::<Vec<_>>(),
+            ["blur_strictness", "burst_gap", "cull_blurred"]
+        );
+        assert_eq!(
+            fields_of("detection-tuning")
+                .iter()
+                .map(|f| f.key)
+                .collect::<Vec<_>>(),
+            [
+                "sharp_at",
+                "blurred_below",
+                "auto_reject_below_stars",
+                "detect_conf",
+                "min_box_fraction",
+                "max_vehicles_per_frame"
+            ]
+        );
+        assert_eq!(
+            fields_of("moments-tuning")
+                .iter()
+                .map(|f| f.key)
+                .collect::<Vec<_>>(),
+            ["moments_threshold"]
+        );
+        assert!(
+            SECTIONS
+                .iter()
+                .find(|s| s.id == "moments-tuning")
+                .unwrap()
+                .advanced
+        );
+        assert!(fields_of("missing").is_empty());
+        for tab in TABS.iter() {
+            let count = SECTIONS.iter().filter(|s| s.tab == tab.id).count();
+            assert_eq!(
+                count > 0,
+                tab.id != "system" && tab.id != "about",
+                "{} sections",
+                tab.id
+            );
+        }
+        assert_eq!(tab_by_id("culling").unwrap().label, "Culling");
+        assert!(tab_by_id("nope").is_none());
+        assert_eq!(key_tab("read_plates"), Some("identification"));
+        assert_eq!(key_tab("moments_threshold"), Some("identification"));
+        assert_eq!(key_tab("vlm_services"), Some("identification"));
+        assert_eq!(key_tab("not_a_setting"), None);
+    }
+
+    #[test]
+    fn the_per_album_settings_are_exactly_the_ones_the_engine_overrides() {
+        let album: Vec<&str> = FIELDS.iter().filter(|f| f.album).map(|f| f.key).collect();
+        assert_eq!(
+            album,
+            [
+                "blur_strictness",
+                "burst_gap",
+                "scan_profile",
+                "moments_threshold",
+                "read_plates",
+                "read_numbers",
+                "read_action"
+            ]
+        );
+        let mut overridable: Vec<&str> = OVERRIDABLE.iter().map(|o| o.key).collect();
+        overridable.sort();
+        let mut sorted = album.clone();
+        sorted.sort();
+        assert_eq!(overridable, sorted);
+    }
+
+    #[test]
+    fn search_matches_labels_keys_and_hints_ignoring_case_and_padding() {
+        assert!(search_fields("  ").is_empty());
+        assert_eq!(
+            search_fields("burst")
+                .iter()
+                .map(|m| m.key)
+                .collect::<Vec<_>>(),
+            ["burst_gap"]
+        );
+        assert_eq!(search_fields("STRICTNESS")[0].key, "blur_strictness");
+        assert_eq!(search_fields("number plates")[0].key, "read_plates");
+        assert!(search_fields("vlm_services").is_empty());
+        let plate: Vec<&str> = search_fields("plate").iter().map(|m| m.key).collect();
+        assert!(plate.contains(&"read_plates") && plate.contains(&"write_plate_keyword"));
+        let vision = search_fields("vision");
+        assert!(vision
+            .iter()
+            .any(|m| m.tab == "identification" && m.section == "ai-models"));
+        assert!(search_fields("zzzz").is_empty());
+        assert_eq!(search_fields("burst")[0].section_title, "Culling");
+    }
+
+    #[test]
+    fn dirty_state_is_per_key_per_tab_and_compares_lists_deeply() {
+        let saved = map(json!({
+            "blur_strictness": "moderate", "burst_gap": 1.5, "include_cars": true,
+            "vlm_services": [{ "id": "a" }],
+        }));
+        assert!(dirty_keys(&saved, &saved).is_empty());
+        let mut draft = saved.clone();
+        draft.insert("blur_strictness".into(), json!("strict"));
+        draft.insert("burst_gap".into(), json!(2));
+        draft.insert("include_cars".into(), json!(true));
+        let mut keys = dirty_keys(&draft, &saved);
+        keys.sort();
+        assert_eq!(keys, ["blur_strictness", "burst_gap"]);
+        assert_eq!(
+            dirty_tabs(&draft, &saved),
+            BTreeMap::from([
+                ("about", 0),
+                ("culling", 2),
+                ("identification", 0),
+                ("lightroom", 0),
+                ("metadata", 0),
+                ("system", 0),
+                ("workflow", 0),
+            ])
+        );
+        let mut services = saved.clone();
+        services.insert("vlm_services".into(), json!([{ "id": "a" }, { "id": "b" }]));
+        assert_eq!(
+            dirty_tabs(&services, &saved).get("identification"),
+            Some(&1)
+        );
+        let mut more = draft.clone();
+        more.insert("close_to_tray".into(), json!(true));
+        more.insert("odd_key".into(), json!(1));
+        assert_eq!(
+            dirty_tabs(&more, &saved),
+            BTreeMap::from([
+                ("about", 0),
+                ("culling", 2),
+                ("identification", 0),
+                ("lightroom", 0),
+                ("metadata", 1),
+                ("system", 0),
+                ("workflow", 0),
+            ])
+        );
+        let mut empty_keys: Vec<String> = dirty_keys(&Map::new(), &saved);
+        empty_keys.sort();
+        let mut saved_keys: Vec<String> = saved.keys().cloned().collect();
+        saved_keys.sort();
+        assert_eq!(empty_keys, saved_keys);
+    }
+
+    #[test]
+    fn album_override_counts_only_count_explicit_values_that_differ_from_the_default() {
+        let settings = map(json!({
+            "scan_profile": "motorsport", "blur_strictness": "moderate", "burst_gap": 1.5,
+            "read_plates": true, "read_numbers": true,
+        }));
+        let jobs = vec![
+            json!({ "id": 1, "scan_profile": "portrait-group", "settings_json": "{\"blur_strictness\":\"strict\",\"burst_gap\":1.5}" }),
+            json!({ "id": 2, "settings_json": "{\"read_plates\":false,\"read_numbers\":true}" }),
+            json!({ "id": 3, "burst_gap": 2.5, "settings_json": "{broken" }),
+            json!({ "id": 4 }),
+        ];
+        let counts: BTreeMap<&str, i64> = album_override_counts(Some(&jobs), &settings)
+            .into_iter()
+            .map(|(key, _, count)| (key, count))
+            .collect();
+        assert_eq!(counts["scan_profile"], 1);
+        assert_eq!(counts["blur_strictness"], 1);
+        assert_eq!(counts["burst_gap"], 1);
+        assert_eq!(counts["read_plates"], 1);
+        assert_eq!(counts["read_numbers"], 0);
+        assert_eq!(
+            album_override_counts(None, &settings)
+                .into_iter()
+                .map(|(_, _, count)| count)
+                .collect::<Vec<_>>(),
+            [0, 0, 0, 0, 0, 0, 0]
+        );
+    }
+
+    #[test]
+    fn opencode_is_described_as_pay_as_you_go_credits_never_the_go_coding_subscription() {
+        for key in [
+            "moments_transport",
+            "moments_opencode_model",
+            "moments_opencode_key",
+        ] {
+            let hint = field_of(key).unwrap().hint.unwrap();
+            assert!(
+                hint.to_lowercase().contains("credit"),
+                "{key} names credits"
+            );
+        }
+        let hint = field_of("moments_opencode_key").unwrap().hint.unwrap();
+        assert!(
+            hint.contains("Go coding-subscription"),
+            "the key hint warns off Go"
+        );
+        assert!(hint.contains("Do not paste"), "the warning is direct");
+    }
+
+    #[test]
+    fn workflow_stage_order_normalises_and_reorders_cleanly() {
+        assert_eq!(DEFAULT_IDENTIFY_ORDER, ["ocr", "decision", "vision"]);
+        assert_eq!(
+            normalize_identify_order(Some(&json!(["identify:vision", "OCR", "bogus", "vision"]))),
+            ["vision", "ocr", "decision"]
+        );
+        assert_eq!(
+            normalize_identify_order(None),
+            ["ocr", "decision", "vision"]
+        );
+        assert_eq!(
+            move_identify_stage(Some(&json!(["ocr", "decision", "vision"])), "vision", -1),
+            ["ocr", "vision", "decision"]
+        );
+        assert_eq!(
+            move_identify_stage(Some(&json!(["ocr", "decision", "vision"])), "ocr", -1),
+            ["ocr", "decision", "vision"]
+        );
+        assert_eq!(
+            move_identify_stage(Some(&json!(["ocr", "decision", "vision"])), "ocr", 1),
+            ["decision", "ocr", "vision"]
+        );
+        assert_eq!(key_tab("identify_parallel"), Some("workflow"));
+        assert_eq!(key_tab("identify_order"), Some("workflow"));
+    }
+
+    #[test]
+    fn the_section_list_every_old_tab_id_opens_a_section_and_every_group_has_one_home() {
+        assert_eq!(
+            NAV.iter().map(|n| n.label).collect::<Vec<_>>(),
+            [
+                "Culling",
+                "New imports",
+                "AI models",
+                "Files and metadata",
+                "Lightroom",
+                "Maintenance",
+                "About Conrod",
+                "Advanced"
+            ]
+        );
+        let ids: BTreeSet<&str> = NAV.iter().map(|n| n.id).collect();
+        assert_eq!(ids.len(), NAV.len());
+        for tab in TABS.iter() {
+            let resolved = resolve_nav(tab.id);
+            assert!(
+                NAV.iter().any(|n| n.id == resolved.id),
+                "{} has no section",
+                tab.id
+            );
+        }
+        assert_eq!(resolve_nav("identification").id, "photo-reading");
+        assert_eq!(resolve_nav("system").id, "maintenance");
+        assert_eq!(resolve_nav("metadata").id, "files");
+        assert_eq!(resolve_nav("workflow").id, "advanced");
+        assert_eq!(resolve_nav("car-names").id, "photo-reading");
+        assert_eq!(resolve_nav("nonsense").id, "culling");
+        for section in SECTIONS.iter() {
+            let nav = nav_of_section(section.id, section.tab);
+            assert!(
+                NAV.iter().any(|n| n.id == nav),
+                "{} has no home",
+                section.id
+            );
+        }
+        let new_scans = SECTIONS.iter().find(|s| s.id == "new-scans").unwrap();
+        assert_eq!(nav_of_section(new_scans.id, new_scans.tab), "new-imports");
+        let keys: Vec<&str> = SECTIONS
+            .iter()
+            .flat_map(|s| s.keys.iter().copied())
+            .collect();
+        assert_eq!(
+            keys.iter().collect::<BTreeSet<_>>().len(),
+            keys.len(),
+            "a key is listed twice"
+        );
+        for key in keys {
+            assert!(field_of(key).is_some(), "{key} has no field");
+        }
+    }
+
+    #[test]
+    fn unsaved_changes_count_against_the_section_that_shows_them() {
+        let saved = map(json!({
+            "blur_strictness": "moderate", "scan_profile": "motorsport",
+            "close_to_tray": false, "identify_parallel": false,
+        }));
+        let mut draft = saved.clone();
+        draft.insert("blur_strictness".into(), json!("strict"));
+        draft.insert("scan_profile".into(), json!("rodeo"));
+        draft.insert("close_to_tray".into(), json!(true));
+        draft.insert("identify_parallel".into(), json!(true));
+        let counts = dirty_nav(&draft, &saved);
+        assert_eq!(
+            [
+                counts["culling"],
+                counts["new-imports"],
+                counts["files"],
+                counts["advanced"],
+                counts["photo-reading"]
+            ],
+            [1, 1, 1, 1, 0]
+        );
+    }
+}
