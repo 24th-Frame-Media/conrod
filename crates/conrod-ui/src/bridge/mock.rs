@@ -1,0 +1,3541 @@
+//! The mock engine: `--mock` runs the window on an invented album instead of
+//! the user's library.
+//!
+//! It is the Rust port of the browser mock (`frontend/src/lib/mock.ts`,
+//! `mockIngest.ts`, `mockSeeds.mjs`, `mockDecider.ts`, `mockPaths.mjs`): the
+//! same four albums, the same sixty-four invented frames with their bursts,
+//! ratings and reads, the same settings, and the same ~80 s ingest timeline
+//! that moves the scan lanes through read, decode, detect, sharpness, faces and
+//! persist, then group, pick and three vision workers. `--frames N` sizes the
+//! album the way `?frames=N` sized it in the browser mock; without it the album
+//! keeps the browser mock's own sizes.
+//!
+//! A 250 ms clock thread advances the ingest timeline and the decision model's
+//! feed, and rebuilds the four live snapshots the pump reads. Nothing here
+//! touches the real engine or the database.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use conrod_core::profile::{Feature, Lanes, Overrides, ShootPreset};
+use conrod_core::progress::{
+    AfKind, Found, LiveBox, LiveFrame, Overall, Pipeline, RecentFrame, ScanProgress, StageNode,
+    WorkerLane,
+};
+use conrod_core::settings::Settings;
+use conrod_core::user_profile::UserProfile;
+use conrod_view::review_types::{ReviewDetection, ReviewFrame, ReviewPayload};
+use conrod_view::types::{IdentifyItem, IdentifyLive};
+use serde_json::{json, Map, Value};
+
+use super::{EngineApi, Snapshots};
+use crate::images::mock::Library;
+
+/// The invented cars, exactly as the browser mock lists them.
+const CARS: [[&str; 6]; 6] = [
+    [
+        "Ford",
+        "Mustang GT",
+        "red",
+        "Trackside Motorsport",
+        "17",
+        "TSM17",
+    ],
+    [
+        "Chevrolet",
+        "Camaro ZL1",
+        "dodgerblue",
+        "Apex Racing",
+        "88",
+        "APX88",
+    ],
+    [
+        "Toyota",
+        "GR Supra",
+        "white",
+        "Club Competitors",
+        "5",
+        "CLB5",
+    ],
+    ["Porsche", "911 GT3 R", "gold", "Garage 23", "911", "G23911"],
+    ["Mazda", "MX-5", "silver", "Privateer", "23", "PRV23"],
+    [
+        "BMW",
+        "M4 GT3",
+        "darkorange",
+        "Northside Racing",
+        "7",
+        "NRT7",
+    ],
+];
+
+/// The recorded size of most frames; frame 1000 is the "tall" one, reported by
+/// its camera as landscape exactly like this.
+const FRAME_WIDTH: i64 = 6000;
+const FRAME_HEIGHT: i64 = 4000;
+const COMP_MODES: [&str; 3] = ["centre", "thirds", "phi"];
+
+/// The engine's real pinned model sizes, so mock progress is honest.
+const VISION_TOTAL: u64 = 2_653_821_304;
+const DECIDER_TOTAL: u64 = 2_165_040_512 + 819_394_816 + 38_090_643;
+const PACK_TOTAL: u64 = 2_653_821_304;
+const GIB: u64 = 1 << 30;
+
+/// The first frame id the album uses (`IMG_4200.CR3` is frame 1000).
+const FIRST_ID: i64 = 1000;
+
+// ---- paths (mockPaths.mjs) ----------------------------------------------
+
+/// `windows` or `unix`: how the mock writes paths on this machine.
+fn mock_os() -> &'static str {
+    if cfg!(windows) {
+        "windows"
+    } else {
+        "unix"
+    }
+}
+
+fn mock_join(os: &str, parts: &[&str]) -> String {
+    let sep = if os == "windows" { '\\' } else { '/' };
+    let mut kept: Vec<String> = Vec::new();
+    for (index, part) in parts.iter().filter(|p| !p.is_empty()).enumerate() {
+        let trimmed = if index == 0 {
+            part.trim_end_matches(['\\', '/']).to_string()
+        } else {
+            part.trim_matches(['\\', '/']).to_string()
+        };
+        if index == 0 || !trimmed.is_empty() {
+            kept.push(trimmed);
+        }
+    }
+    kept.join(&sep.to_string())
+}
+
+fn mock_home(os: &str) -> &'static str {
+    if os == "windows" {
+        "C:\\Users\\you"
+    } else {
+        "/home/photographer"
+    }
+}
+
+fn mock_pictures(os: &str) -> String {
+    mock_join(os, &[mock_home(os), "Pictures"])
+}
+
+/// The album's folder, optionally with one file in it.
+fn album_path(os: &str, year: &str, month: &str, name: &str, file: Option<&str>) -> String {
+    let pictures = mock_pictures(os);
+    match file {
+        Some(file) => mock_join(os, &[&pictures, year, month, name, file]),
+        None => mock_join(os, &[&pictures, year, month, name]),
+    }
+}
+
+fn album_file(os: &str, file: &str) -> String {
+    album_path(os, "2026", "10", "Challenge Bathurst", Some(file))
+}
+
+fn unix_now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|since| since.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+// ---- the browser mock's seeds (mock.ts makeDb) ---------------------------
+
+struct Db {
+    jobs: Vec<Value>,
+    frames: Vec<Value>,
+    dets: Vec<Value>,
+    known: Vec<Value>,
+    settings: Value,
+    identify_vram: Option<Value>,
+    identify_skipped: bool,
+}
+
+/// `mockSizes`'s per-model facts, in bytes.
+fn size_facts(model: &str, size: &str) -> (u64, f64) {
+    match (model, size) {
+        ("spotter", "best") => (1_834_427_520 + 819_394_784, 3.5 * GIB as f64),
+        ("spotter", _) => (1_107_410_272 + 819_394_784, 2.75 * GIB as f64),
+        ("decider", "best") => (2_165_040_512 + 819_394_816, 4.25 * GIB as f64),
+        _ => (1_357_800_832 + 445_053_152, 3.3 * GIB as f64),
+    }
+}
+
+/// The browser mock's default settings object, merged over the engine's own
+/// defaults so every field a settings screen reads is present.
+fn mock_settings() -> Value {
+    let mut settings = serde_json::to_value(Settings::default()).unwrap_or_else(|_| json!({}));
+    let service = |id: &str, provider: &str, model: &str| {
+        json!({
+            "id": id, "provider": provider, "model": model, "host": "",
+            "api_key": "oc_sk_live_7f3a", "key_kind": "auto", "enabled": true, "reasoning": false,
+        })
+    };
+    // Several small objects: one `json!` this size trips the macro's
+    // recursion limit.
+    let parts = [
+        json!({
+            "scan_profile": "motorsport", "detect_conf": 0.35, "min_box_fraction": 0.04,
+            "max_vehicles_per_frame": 8, "include_cars": true, "include_bikes": true,
+            "include_trucks": false,
+            "vlm_pack": "vehicles", "model_size": "auto",
+            "sharp_at": 0.8, "blurred_below": 0.5, "blur_strictness": "moderate",
+            "entry_list": "", "auto_reject_below_stars": 0, "cull_blurred": true,
+            "cull_exposure": true, "burst_gap": 1.5,
+        }),
+        json!({
+            "read_plates": true, "read_numbers": true, "read_text": true,
+            "use_vlm": true, "vlm_provider": "ollama", "vlm_model": "qwen2.5vl:7b",
+            "vlm_host": "http://localhost:11434", "vlm_extra_hosts": "", "vlm_api_key": "",
+            "vlm_timeout": 120,
+            "vlm_services": [service("vlm-opencode", "opencode", "glm-5.3-flash")],
+            "moments_services": [service("moments-opencode", "opencode", "jev-1.13")],
+            "use_decider": false,
+        }),
+        json!({
+            "moments_strategy": "round_robin", "moments_vlm_fallback": true,
+            "moments_threshold": 0.85,
+            "vlm_strategy": "round_robin", "vlm_reasoning": false, "use_quality_score": true,
+            "include_people": true,
+            "workflow_mode": "both", "identify_scope": "keepers",
+            "identify_ocr": true, "identify_decision": true,
+            "identify_vision_workers": 2, "identify_decision_workers": 1,
+        }),
+        json!({
+            "use_known_vehicles": true, "normalise_names": true,
+            "write_rating": true, "write_label": true,
+            "overwrite_rating": false, "overwrite_label": false,
+            "write_caption": true, "overwrite_caption": false, "write_plate_keyword": true,
+            "write_sidecar_for_raw": true, "keyword_prefix": "conrod", "close_to_tray": false,
+            "check_model_updates": true,
+        }),
+    ];
+    if let Some(target) = settings.as_object_mut() {
+        for part in parts {
+            if let Value::Object(source) = part {
+                for (key, value) in source {
+                    target.insert(key, value);
+                }
+            }
+        }
+    }
+    settings
+}
+
+/// The browser mock's album (`makeDb`): frames, their detections, the four
+/// albums, the known cars and the settings.
+fn make_db(frames: usize, images: &Library, os: &str) -> Db {
+    let count = frames.max(8);
+    let mut album_frames = Vec::with_capacity(count);
+    let mut dets = Vec::with_capacity(count);
+    for i in 0..count {
+        let [make, model, colour, team, no, plate] = CARS[i % CARS.len()];
+        // Burst 2 is all soft (two stars or less) and has no engine pick.
+        let soft = i / 5 == 2;
+        let id = FIRST_ID + i as i64;
+        let rating = if soft {
+            0.6 + ((i * 7) % 6) as f64 / 100.0
+        } else {
+            0.5 + ((i * 37) % 48) as f64 / 100.0
+        };
+        let cx = 0.38 + ((i * 13) % 25) as f64 / 100.0;
+        let s = 0.5 + ((i * 7) % 20) as f64 / 100.0;
+        let read = i % 4 != 3;
+        let clutter = if i == 3 {
+            0.18
+        } else if i % 3 == 0 {
+            0.85 + ((i * 11) % 9) as f64 / 100.0
+        } else {
+            0.4 + ((i * 17) % 24) as f64 / 100.0
+        };
+        let manual_stars = if soft {
+            None
+        } else if i % 9 == 4 {
+            Some(5)
+        } else if i % 11 == 6 {
+            Some(2)
+        } else {
+            None
+        };
+        let catalog_label = if i % 7 == 3 {
+            Some("green")
+        } else if i % 11 == 2 {
+            Some("red")
+        } else {
+            None
+        };
+        let moments = if i % 7 == 3 {
+            Some(
+                json!({
+                    "backend": "decider", "strength": 0.9,
+                    "readings": [
+                        { "tag": "tyre_smoke", "p": 0.93, "calibrated": true },
+                        { "tag": "flames", "p": 0.62, "calibrated": true },
+                    ],
+                })
+                .to_string(),
+            )
+        } else {
+            None
+        };
+        album_frames.push(json!({
+            "id": id,
+            "path": album_file(os, &format!("IMG_{}.CR3", 4200 + i)),
+            "status": if i > count - 4 { "pending" } else { "done" },
+            "thumb_path": images.thumb(id),
+            "preview_path": images.view(id),
+            "width": FRAME_WIDTH, "height": FRAME_HEIGHT, "rating": rating,
+            "manual_stars": manual_stars,
+            "rejected": if i % 13 == 8 { 1 } else { 0 },
+            "picked": if i % 17 == 5 { 1 } else { 0 },
+            "burst_key": i / 5,
+            "error": null,
+            "catalog_label": catalog_label,
+            "moments": moments,
+            "comp_placement": 0.52 + ((i * 23) % 42) as f64 / 100.0,
+            "comp_mode": COMP_MODES[i % 3],
+            "comp_balance_x": (((i * 13 + 15) % 40) as f64 - 20.0) / 100.0,
+            "comp_balance_y": (((i * 19 + 10) % 40) as f64 - 20.0) / 100.0,
+            "comp_symmetry": ((i * 29) % 80) as f64 / 100.0,
+            "comp_clutter": clutter,
+            "comp_lines": i % 5,
+            "comp_subject_share": 0.18 + ((i * 13) % 45) as f64 / 100.0,
+        }));
+        dets.push(json!({
+            "id": 5000 + i as i64,
+            "image_id": id,
+            "cls": "car",
+            "crop_path": images.crop(id),
+            "x1": (cx - s / 2.0) * FRAME_WIDTH as f64,
+            "y1": 0.38 * FRAME_HEIGHT as f64,
+            "x2": (cx + s / 2.0) * FRAME_WIDTH as f64,
+            "y2": 0.74 * FRAME_HEIGHT as f64,
+            "sharpness": rating,
+            "panning": if i % 3 == 0 { 1 } else { 0 },
+            "number": if read { Some(no) } else { None },
+            "plate": if read { Some(plate) } else { None },
+            "cull_reason": if rating < 0.6 { Some("Motion blur") } else { None },
+            "rating": rating,
+            "rating_verdict": if rating >= 0.8 { "good" } else if rating >= 0.6 { "fair" } else { "poor" },
+            "sharp_end": if i % 3 == 0 { "subject" } else { "even" },
+            "attributes": if read {
+                json!({ "make": make, "model": model, "colour": colour, "team": team, "race_number": no, "plate": plate }).to_string()
+            } else {
+                "{}".to_string()
+            },
+            "burst_pick": if soft { 0 } else if i % 5 == 0 { 1 } else { 0 },
+            "region_type": "vehicle",
+            "read_at": if read { Some(1_789_000_000) } else { None },
+            "reviewed": 0,
+        }));
+    }
+    let job = |id: i64,
+               label: &str,
+               year: &str,
+               month: &str,
+               name: &str,
+               status: &str,
+               total: i64,
+               done: i64,
+               created_at: i64| {
+        json!({
+            "id": id, "label": label,
+            "root": album_path(os, year, month, name, None),
+            "status": status, "total": total, "done": done, "created_at": created_at,
+        })
+    };
+    let jobs = vec![
+        job(
+            1,
+            "Challenge Bathurst",
+            "2026",
+            "10",
+            "Challenge Bathurst",
+            "done",
+            1284,
+            1284,
+            1_789_000_000,
+        ),
+        job(
+            2,
+            "Island Classic",
+            "2026",
+            "08",
+            "Island Classic",
+            "done",
+            612,
+            612,
+            1_786_000_000,
+        ),
+        job(
+            3,
+            "Hillclimb Sprint Day",
+            "2026",
+            "09",
+            "Hillclimb Sprint",
+            "scanning",
+            120,
+            62,
+            1_789_900_000,
+        ),
+        job(
+            4,
+            "Summer Twilight Meet",
+            "2026",
+            "07",
+            "Twilight Meet",
+            "stopped",
+            340,
+            118,
+            1_783_000_000,
+        ),
+    ];
+    let known = CARS
+        .iter()
+        .map(|[make, model, colour, team, race_number, plate]| {
+            json!({ "plate": plate, "make": make, "model": model, "colour": colour, "team": team, "race_number": race_number })
+        })
+        .collect();
+    Db {
+        jobs,
+        frames: album_frames,
+        dets,
+        known,
+        settings: mock_settings(),
+        identify_vram: None,
+        identify_skipped: false,
+    }
+}
+
+// ---- the ingest simulator (mockIngest.ts) -------------------------------
+
+const LANES: usize = 6;
+const DETECTORS: usize = 2;
+const FACE_SLOTS: usize = 1;
+const VISION_WORKERS: usize = 3;
+const GROUP_S: f64 = 3.0;
+const PICK_S: f64 = 3.0;
+const CAR_S: f64 = 5.0;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum LaneStep {
+    Read,
+    Decode,
+    Detect,
+    Sharpness,
+    Faces,
+    Persist,
+}
+
+const SCAN_STEPS: [LaneStep; 6] = [
+    LaneStep::Read,
+    LaneStep::Decode,
+    LaneStep::Detect,
+    LaneStep::Sharpness,
+    LaneStep::Faces,
+    LaneStep::Persist,
+];
+
+impl LaneStep {
+    fn index(self) -> usize {
+        SCAN_STEPS
+            .iter()
+            .position(|step| *step == self)
+            .unwrap_or(0)
+    }
+
+    fn word(self) -> &'static str {
+        match self {
+            LaneStep::Read => "read",
+            LaneStep::Decode => "decode",
+            LaneStep::Detect => "detect",
+            LaneStep::Sharpness => "sharpness",
+            LaneStep::Faces => "faces",
+            LaneStep::Persist => "persist",
+        }
+    }
+
+    /// `STEP_WORDS` in `mockIngest.ts`: what the worker is doing, in words.
+    fn doing(self) -> &'static str {
+        match self {
+            LaneStep::Read => "read RAW",
+            LaneStep::Decode => "decode preview",
+            LaneStep::Detect => "YOLO inference",
+            LaneStep::Sharpness => "edge blur",
+            LaneStep::Faces => "find faces",
+            LaneStep::Persist => "write thumbnail",
+        }
+    }
+
+    /// `STEP_STAGE` in `ingest.mjs`: the flowchart node this step belongs to.
+    fn stage(self) -> &'static str {
+        match self {
+            LaneStep::Read | LaneStep::Decode => "read",
+            LaneStep::Detect => "detect",
+            LaneStep::Sharpness => "sharpness",
+            LaneStep::Faces | LaneStep::Persist => "faces",
+        }
+    }
+
+    /// `STAGE_META` in `mockIngest.ts`.
+    fn meta(self) -> (&'static str, &'static str, &'static str, u32) {
+        match self.stage() {
+            "read" => ("Read", "RAW preview decoder", "CPU", LANES as u32),
+            "detect" => ("Detect", "yolo11s-960.onnx", "DirectML", DETECTORS as u32),
+            "sharpness" => ("Sharpness", "edge blur · subject crop", "CPU", LANES as u32),
+            _ => ("Faces", "face + eye detector", "CPU", FACE_SLOTS as u32),
+        }
+    }
+
+    fn duration(self, k: usize) -> f64 {
+        let base = match self {
+            LaneStep::Read => 0.5,
+            LaneStep::Decode => 0.6,
+            LaneStep::Detect => 1.2,
+            LaneStep::Sharpness => 0.8,
+            LaneStep::Faces => 0.9,
+            LaneStep::Persist => 0.3,
+        };
+        base * (0.8 + ((k * 7) % 9) as f64 / 20.0)
+    }
+}
+
+struct Lane {
+    k: Option<usize>,
+    step: LaneStep,
+    start: f64,
+    waiting: Option<&'static str>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Phase {
+    Scan,
+    Group,
+    Pick,
+    Vision,
+    Done,
+    Stopped,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Mode {
+    Ingest,
+    Identify,
+}
+
+/// The car's place in the mock picture, as fractions of the frame.
+fn car_box(k: usize) -> [f64; 4] {
+    let i = k % 24;
+    let cx = 0.38 + ((i * 13) % 25) as f64 / 100.0;
+    let s = 0.5 + ((i * 7) % 20) as f64 / 100.0;
+    [cx - s / 2.0, 0.39, cx + s / 2.0, 0.77]
+}
+
+fn frame_boxes(k: usize) -> Vec<LiveBox> {
+    let x2 = car_box(k)[2];
+    let mut boxes = vec![LiveBox {
+        cls: "car".into(),
+        conf: (0.78 + ((k * 11) % 21) as f64 / 100.0) as f32,
+        bbox: car_box(k).map(|value| value as f32),
+    }];
+    if k % 5 == 0 {
+        boxes.push(LiveBox {
+            cls: "person".into(),
+            conf: (0.46 + ((k * 3) % 12) as f64 / 100.0) as f32,
+            bbox: [
+                (x2 + 0.03f64).min(0.9) as f32,
+                0.52,
+                (x2 + 0.09f64).min(0.97) as f32,
+                0.76,
+            ],
+        });
+    }
+    boxes
+}
+
+fn frame_af(k: usize) -> Option<[f64; 4]> {
+    if k % 6 == 5 {
+        return None;
+    }
+    let [x1, _, x2, _] = car_box(k);
+    let cx = x1 + (x2 - x1) * 0.32;
+    Some([cx - 0.06, 0.47, cx + 0.06, 0.58])
+}
+
+fn frame_af_kind(k: usize) -> AfKind {
+    if k % 9 == 4 {
+        AfKind::Grid
+    } else {
+        AfKind::Point
+    }
+}
+
+fn verdict_of(k: usize) -> &'static str {
+    if k % 11 == 7 {
+        "blurred"
+    } else if k % 5 == 3 {
+        "soft"
+    } else {
+        "sharp"
+    }
+}
+
+fn stars_of(k: usize) -> u8 {
+    match verdict_of(k) {
+        "blurred" => 1,
+        "soft" => 2,
+        _ => 3 + (k % 3) as u8,
+    }
+}
+
+fn pan_of(k: usize) -> bool {
+    verdict_of(k) != "blurred" && k % 7 == 2
+}
+
+fn clamp01(value: f64) -> f64 {
+    value.clamp(0.0, 1.0)
+}
+
+fn file_name(k: usize) -> String {
+    format!("IMG_{}.CR3", 4200 + k)
+}
+
+/// The same timeline `mockIngest.ts` plays: one clock, six scan lanes, then
+/// group, pick and three vision workers.
+struct Ingest {
+    job_id: i64,
+    mode: Mode,
+    total: usize,
+    cars: usize,
+    lanes: Vec<Lane>,
+    recent: Vec<RecentFrame>,
+    t: f64,
+    next: usize,
+    finished: usize,
+    rate: f64,
+    paused: bool,
+    group_t: f64,
+    pick_t: f64,
+    vision_t: f64,
+    phase: Phase,
+    over: bool,
+    started_at: f64,
+    /// How the run ended, for the album row: `Some(true)` done, `Some(false)`
+    /// stopped. Taken once by the clock thread.
+    ended: Option<bool>,
+    images: Arc<Library>,
+    os: &'static str,
+}
+
+impl Ingest {
+    fn new(
+        job_id: i64,
+        mode: Mode,
+        total: usize,
+        cars: usize,
+        images: Arc<Library>,
+        os: &'static str,
+    ) -> Ingest {
+        Ingest {
+            job_id,
+            mode,
+            total,
+            cars,
+            lanes: (0..LANES)
+                .map(|_| Lane {
+                    k: None,
+                    step: LaneStep::Read,
+                    start: 0.0,
+                    waiting: None,
+                })
+                .collect(),
+            recent: Vec::new(),
+            t: 0.0,
+            next: 0,
+            finished: 0,
+            rate: 0.0,
+            paused: false,
+            group_t: 0.0,
+            pick_t: 0.0,
+            vision_t: 0.0,
+            phase: if mode == Mode::Identify {
+                Phase::Vision
+            } else {
+                Phase::Scan
+            },
+            over: false,
+            started_at: now_seconds(),
+            ended: None,
+            images,
+            os,
+        }
+    }
+
+    fn slot_free(&self, step: LaneStep) -> bool {
+        let limit = if step == LaneStep::Detect {
+            DETECTORS
+        } else {
+            FACE_SLOTS
+        };
+        self.lanes
+            .iter()
+            .filter(|lane| lane.k.is_some() && lane.step == step && lane.waiting.is_none())
+            .count()
+            < limit
+    }
+
+    fn enter(&mut self, lane: usize, step: LaneStep) {
+        let blocked = match step {
+            LaneStep::Detect if !self.slot_free(LaneStep::Detect) => Some("detector"),
+            LaneStep::Faces if !self.slot_free(LaneStep::Faces) => Some("faces"),
+            _ => None,
+        };
+        let lane = &mut self.lanes[lane];
+        lane.step = step;
+        lane.start = self.t;
+        lane.waiting = blocked;
+    }
+
+    fn finish(&mut self, lane: usize) {
+        let Some(k) = self.lanes[lane].k else {
+            return;
+        };
+        self.recent.insert(
+            0,
+            RecentFrame {
+                image_id: FIRST_ID + k as i64,
+                thumb_url: self.images.thumb(FIRST_ID + k as i64),
+                subject: "car".into(),
+                verdict: verdict_of(k).into(),
+                panning: pan_of(k),
+                label: None,
+                file: Some(file_name(k)),
+                stars: Some(stars_of(k)),
+                boxes: frame_boxes(k),
+                af: frame_af(k),
+                af_kind: frame_af(k).map(|_| frame_af_kind(k)),
+            },
+        );
+        self.recent.truncate(24);
+        self.finished += 1;
+        self.lanes[lane].k = None;
+    }
+
+    /// The vision phase as a pure function of its own clock: worker w holds car
+    /// w, w + 3, w + 6 …
+    fn vision_done(&self) -> usize {
+        let mut done = 0;
+        for w in 0..VISION_WORKERS {
+            let mut n = 0;
+            while w + n * VISION_WORKERS < self.cars {
+                let start = w as f64 * 0.9 + n as f64 * CAR_S;
+                if start + CAR_S <= self.vision_t {
+                    done += 1;
+                }
+                n += 1;
+            }
+        }
+        done
+    }
+
+    fn item(&self, k: usize, stage: &str) -> IdentifyItem {
+        let [make, model, colour, team, no, plate] = CARS[k % CARS.len()];
+        let lines = match stage {
+            "read" => 1,
+            "crop" => 2,
+            "vision" => 3,
+            _ => 4,
+        };
+        let question = if stage == "vision" {
+            "reading the number and make"
+        } else {
+            "queued"
+        };
+        let trace = vec![
+            format!("read {} · RAW preview 1920 px", file_name(k)),
+            format!("crop subject · car {model}"),
+            format!("vlm 1 ask(s): {question}"),
+            format!("entry list: 26 candidates · best match #{no}"),
+        ];
+        let answered = stage == "done";
+        IdentifyItem {
+            detection_id: 9000 + k as i64,
+            image_id: FIRST_ID + k as i64,
+            path: album_file(self.os, &file_name(k)),
+            thumb_path: Some(self.images.thumb(FIRST_ID + k as i64)),
+            preview_path: Some(self.images.view(FIRST_ID + k as i64)),
+            crop_path: Some(self.images.crop(FIRST_ID + k as i64)),
+            stage: stage.into(),
+            prompt: Some(
+                "You are reading one subject. Read the race number from the windscreen or side window first, then the door board. Take the make and model from badges or the body shape, and the team from the livery.".to_string(),
+            ),
+            reply: answered.then(|| json!({ "number": no, "make": make, "model": model, "colour": colour, "team": team, "plate": null })),
+            trace: trace.into_iter().take(lines).collect(),
+            number: answered.then(|| no.to_string()),
+            number_source: Some(if k % 5 == 0 { "ocr+entry" } else { "vlm" }.into()),
+            number_conf: Some(0.62 + ((k * 7) % 36) as f64 / 100.0),
+            plate: answered.then(|| plate.to_string()),
+            make: answered.then(|| make.to_string()),
+            model: answered.then(|| model.to_string()),
+            team: answered.then(|| team.to_string()),
+            colour: answered.then(|| colour.to_string()),
+            worker: None,
+            action: if k % 4 == 0 {
+                vec!["dust".into()]
+            } else if k % 7 == 0 {
+                vec!["airborne".into(), "tyre_smoke".into()]
+            } else {
+                Vec::new()
+            },
+            entry: None,
+            failures: Vec::new(),
+            ms: Some(1200.0 + ((k * 37) % 900) as f64),
+            at: Some(self.started_at + (k as f64 + 1.0) * 2.0),
+        }
+    }
+
+    fn identify_stage(start: f64, vision_t: f64) -> &'static str {
+        let fraction = (vision_t - start) / CAR_S;
+        if fraction < 0.12 {
+            "read"
+        } else if fraction < 0.25 {
+            "crop"
+        } else if fraction < 0.82 {
+            "vision"
+        } else {
+            "merge"
+        }
+    }
+
+    fn identify(&self, state: &str) -> IdentifyLive {
+        let mut active = Vec::new();
+        let mut finished: Vec<(f64, usize)> = Vec::new();
+        for w in 0..VISION_WORKERS {
+            let mut n = 0;
+            while w + n * VISION_WORKERS < self.cars {
+                let k = w + n * VISION_WORKERS;
+                let start = w as f64 * 0.9 + n as f64 * CAR_S;
+                let end = start + CAR_S;
+                if end <= self.vision_t {
+                    finished.push((end, k));
+                } else if start <= self.vision_t && end > self.vision_t {
+                    let stage = Self::identify_stage(start, self.vision_t);
+                    let mut item = self.item(k, stage);
+                    item.worker = Some(w as i64);
+                    active.push(item);
+                }
+                n += 1;
+            }
+        }
+        finished.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let recent: Vec<IdentifyItem> = finished
+            .iter()
+            .take(16)
+            .map(|(_, k)| {
+                let mut item = self.item(*k, "done");
+                item.worker = None;
+                item
+            })
+            .collect();
+        let stage = active
+            .first()
+            .map(|item| item.stage.clone())
+            .unwrap_or_else(|| "done".into());
+        let done = if state == "done" {
+            self.cars as i64
+        } else {
+            self.vision_done() as i64
+        };
+        IdentifyLive {
+            job_id: self.job_id,
+            state: state.into(),
+            done,
+            total: self.cars as i64,
+            started_at: Some(self.started_at),
+            elapsed_ms: Some((self.vision_t * 1000.0).round()),
+            stage: if state == "running" {
+                stage
+            } else {
+                "done".into()
+            },
+            model: Some("qwen2.5vl:7b".into()),
+            workers: Some(VISION_WORKERS as i64),
+            current: if state == "running" {
+                active.first().cloned()
+            } else {
+                None
+            },
+            active: if state == "running" {
+                active
+            } else {
+                Vec::new()
+            },
+            recent,
+            ..IdentifyLive::default()
+        }
+    }
+
+    fn lane_frame(&self, lane: &Lane) -> LiveFrame {
+        let Some(k) = lane.k else {
+            return LiveFrame::new(0, "");
+        };
+        let at = lane.step.index();
+        let fraction = if lane.waiting.is_some() {
+            0.0
+        } else {
+            clamp01((self.t - lane.start) / lane.step.duration(k))
+        };
+        let mut frame = LiveFrame::new(FIRST_ID + k as i64, &file_name(k));
+        frame.step = lane.step.word().into();
+        if at >= 2 || (at == 1 && fraction > 0.6) {
+            frame.thumb_url = Some(self.images.thumb(FIRST_ID + k as i64));
+        }
+        let boxes = frame_boxes(k);
+        if at > 2 {
+            frame.boxes = Some(boxes);
+        } else if at == 2 && lane.waiting.is_none() {
+            frame.boxes = Some(
+                boxes
+                    .into_iter()
+                    .enumerate()
+                    .filter(|(index, _)| fraction > 0.3 + *index as f64 * 0.35)
+                    .map(|(_, item)| item)
+                    .collect(),
+            );
+        }
+        let af = frame_af(k);
+        if let Some(af) = af {
+            if at > 3 || (at == 3 && fraction > 0.2) {
+                frame.af = Some(af);
+                frame.af_kind = Some(frame_af_kind(k));
+            }
+        }
+        if at > 3 || (at == 3 && fraction > 0.6) {
+            frame.stars = Some(stars_of(k));
+            frame.verdict = Some(verdict_of(k).into());
+            frame.panning = Some(pan_of(k));
+        }
+        frame
+    }
+
+    fn stage_node(
+        &self,
+        id: &'static str,
+        meta: (&'static str, &'static str, &'static str, u32),
+        done: u64,
+        total: u64,
+        busy: u32,
+    ) -> StageNode {
+        let status = if done >= total && total > 0 {
+            "done"
+        } else if busy > 0 || done > 0 {
+            "running"
+        } else {
+            "pending"
+        };
+        StageNode {
+            id: id.into(),
+            label: meta.0.into(),
+            model: meta.1.into(),
+            device: meta.2.into(),
+            workers_total: meta.3,
+            workers_busy: busy.min(meta.3),
+            queue_len: 0,
+            done,
+            total,
+            errors: 0,
+            status: status.into(),
+            error: None,
+            skip_consequence: None,
+            parked: false,
+            rate_per_s: (self.rate * 10.0).round() / 10.0,
+            eta_s: if self.rate > 0.05 && done < total {
+                Some((total - done) as f64 / self.rate)
+            } else {
+                None
+            },
+        }
+    }
+
+    fn scan(&self, state: &str) -> ScanProgress {
+        let in_flight = |from: usize| {
+            self.lanes
+                .iter()
+                .filter(|lane| lane.k.is_some() && lane.step.index() >= from)
+                .count() as u64
+        };
+        let finished = self.finished as u64;
+        let passed = [
+            finished + in_flight(2),
+            finished + in_flight(3),
+            finished + in_flight(4),
+            finished + in_flight(5),
+        ];
+        let total = self.total as u64;
+        let after_scan = self.phase != Phase::Scan;
+        let after_group = after_scan && self.phase != Phase::Group;
+        let group = if !after_scan {
+            0.0
+        } else if self.phase == Phase::Group {
+            (self.group_t / GROUP_S) * total as f64
+        } else {
+            total as f64
+        };
+        let pick = if !after_group {
+            0.0
+        } else if self.phase == Phase::Pick {
+            (self.pick_t / PICK_S) * total as f64
+        } else {
+            total as f64
+        };
+        let id_done = if state == "done" {
+            self.cars as u64
+        } else if matches!(self.phase, Phase::Vision | Phase::Done | Phase::Stopped) {
+            self.vision_done() as u64
+        } else {
+            0
+        };
+        let busy_of = |stage: &str| {
+            self.lanes
+                .iter()
+                .filter(|lane| {
+                    lane.k.is_some() && lane.waiting.is_none() && lane.step.stage() == stage
+                })
+                .count() as u32
+        };
+        let mut stages = Vec::with_capacity(9);
+        let ids = ["read", "detect", "sharpness", "faces"];
+        for (index, id) in ids.iter().enumerate() {
+            let step = match *id {
+                "read" => LaneStep::Read,
+                "detect" => LaneStep::Detect,
+                "sharpness" => LaneStep::Sharpness,
+                _ => LaneStep::Faces,
+            };
+            stages.push(self.stage_node(id, step.meta(), passed[index], total, busy_of(id)));
+        }
+        let identify_on = matches!(self.phase, Phase::Vision | Phase::Done | Phase::Stopped);
+        let sub =
+            |id: &'static str, label: &'static str, done: u64, tot: u64, busy: u32, model: &str| {
+                StageNode {
+                    id: id.into(),
+                    label: label.into(),
+                    model: model.into(),
+                    device: "ollama".into(),
+                    workers_total: VISION_WORKERS as u32,
+                    workers_busy: busy,
+                    queue_len: 0,
+                    done,
+                    total: tot,
+                    errors: 0,
+                    status: if done >= tot && tot > 0 {
+                        "done"
+                    } else if busy > 0 || done > 0 {
+                        "running"
+                    } else {
+                        "pending"
+                    }
+                    .into(),
+                    error: None,
+                    skip_consequence: None,
+                    parked: false,
+                    rate_per_s: 0.0,
+                    eta_s: None,
+                }
+            };
+        let cars = self.cars as u64;
+        stages.push(sub(
+            "identify:ocr",
+            "Identify · OCR",
+            if identify_on { cars } else { 0 },
+            cars,
+            0,
+            "plate + OCR readers",
+        ));
+        stages.push(sub(
+            "identify:decision",
+            "Identify · Decision",
+            if identify_on { cars } else { 0 },
+            cars,
+            0,
+            "local decision model",
+        ));
+        stages.push(sub(
+            "identify:vision",
+            "Identify · Vision",
+            id_done,
+            cars,
+            if self.phase == Phase::Vision {
+                (VISION_WORKERS as u64).min(cars.saturating_sub(id_done)) as u32
+            } else {
+                0
+            },
+            "qwen2.5vl:7b via Ollama",
+        ));
+        stages.push(StageNode {
+            id: "group".into(),
+            label: "Group".into(),
+            model: "EXIF time + similarity".into(),
+            device: "CPU".into(),
+            workers_total: 1,
+            workers_busy: if self.phase == Phase::Group { 1 } else { 0 },
+            queue_len: 0,
+            done: group.floor() as u64,
+            total,
+            errors: 0,
+            status: if group.floor() as u64 >= total && total > 0 {
+                "done"
+            } else if self.phase == Phase::Group {
+                "running"
+            } else {
+                "pending"
+            }
+            .into(),
+            error: None,
+            skip_consequence: None,
+            parked: false,
+            rate_per_s: if self.phase == Phase::Group {
+                total as f64 / GROUP_S
+            } else {
+                0.0
+            },
+            eta_s: if self.phase == Phase::Group {
+                Some(GROUP_S - self.group_t)
+            } else {
+                None
+            },
+        });
+        stages.push(StageNode {
+            id: "pick".into(),
+            label: "Pick".into(),
+            model: "keeper ranker".into(),
+            device: "CPU".into(),
+            workers_total: 1,
+            workers_busy: if self.phase == Phase::Pick { 1 } else { 0 },
+            queue_len: 0,
+            done: pick.floor() as u64,
+            total,
+            errors: 0,
+            status: if pick.floor() as u64 >= total && total > 0 {
+                "done"
+            } else if self.phase == Phase::Pick {
+                "running"
+            } else {
+                "pending"
+            }
+            .into(),
+            error: None,
+            skip_consequence: None,
+            parked: false,
+            rate_per_s: if self.phase == Phase::Pick {
+                total as f64 / PICK_S
+            } else {
+                0.0
+            },
+            eta_s: if self.phase == Phase::Pick {
+                Some(PICK_S - self.pick_t)
+            } else {
+                None
+            },
+        });
+        let open = stages.iter().position(|stage| stage.done < stage.total);
+        let head_at = open.unwrap_or(stages.len() - 1);
+        let head = stages[head_at].clone();
+        let workers: Vec<WorkerLane> = self
+            .lanes
+            .iter()
+            .enumerate()
+            .map(|(id, lane)| match lane.k {
+                None => WorkerLane {
+                    stage: "read".into(),
+                    worker_index: id as u32,
+                    lane: id as u32,
+                    state: "idle".into(),
+                    waiting_for: None,
+                    last_report_at: 0,
+                    file: None,
+                    step: None,
+                    ms_in_step: 0.0,
+                    current: None,
+                },
+                Some(k) => WorkerLane {
+                    stage: lane.step.stage().into(),
+                    worker_index: id as u32,
+                    lane: id as u32,
+                    state: if self.paused {
+                        "paused".into()
+                    } else if lane.waiting.is_some() {
+                        "waiting".into()
+                    } else {
+                        "busy".into()
+                    },
+                    waiting_for: Some(if self.paused {
+                        "paused".to_string()
+                    } else {
+                        lane.waiting.unwrap_or_default().to_string()
+                    }),
+                    last_report_at: ((self.started_at + self.t) * 1000.0) as i64,
+                    file: Some(file_name(k)),
+                    step: Some(lane.step.doing().into()),
+                    ms_in_step: ((self.t - lane.start) * 1000.0).round(),
+                    current: Some(self.lane_frame(lane)),
+                },
+            })
+            .collect();
+        let scan_fraction = clamp01(
+            ((passed[0] + passed[1] + passed[2] + passed[3]) as f64 + group + pick)
+                / (total as f64 * 6.0),
+        );
+        let found = Found {
+            subjects: (passed[1] as f64 * 1.1).floor() as u64,
+            soft: self
+                .recent
+                .iter()
+                .filter(|frame| frame.verdict != "sharp")
+                .count() as u64,
+            closed_eyes: (passed[3] as f64 * 0.02).floor() as u64,
+            numbers: (id_done as f64 * 0.8).floor() as u64,
+            plates: (id_done as f64 * 0.5).floor() as u64,
+            bursts: if after_group {
+                (total as f64 / 5.5).round() as u64
+            } else {
+                0
+            },
+            keepers: if self.phase == Phase::Pick || !after_group {
+                0
+            } else {
+                (total as f64 / 8.0).round() as u64
+            },
+        };
+        let eta = if self.rate > 0.05 {
+            Some((total as f64 - self.finished as f64).max(0.0) / self.rate + GROUP_S + PICK_S)
+        } else {
+            None
+        };
+        ScanProgress {
+            job_id: self.job_id,
+            state: state.into(),
+            stage: head.id.clone(),
+            stage_index: head_at as u32,
+            stage_count: 9,
+            done: head.done,
+            total: head.total,
+            rate_per_s: head.rate_per_s,
+            eta_s: if state == "running" { head.eta_s } else { None },
+            recent: self.recent.clone(),
+            found,
+            pipeline: Pipeline { stages, workers },
+            overall: Overall {
+                done: (scan_fraction * total as f64).floor(),
+                total: total as f64,
+                fraction: if state == "done" { 1.0 } else { scan_fraction },
+                rate_per_s: self.rate,
+                eta_s: if state == "running" { eta } else { None },
+                eta_confident: self.finished >= 8,
+            },
+            drive: Some("fast".into()),
+        }
+    }
+
+    fn advance(&mut self, dt: f64) {
+        self.t += dt;
+        match self.phase {
+            Phase::Scan => {
+                for lane in 0..self.lanes.len() {
+                    if self.lanes[lane].k.is_none() {
+                        if self.next < self.total && self.t >= lane as f64 * 0.4 {
+                            self.lanes[lane].k = Some(self.next);
+                            self.next += 1;
+                            self.enter(lane, LaneStep::Read);
+                        }
+                        continue;
+                    }
+                    if self.lanes[lane].waiting.is_some() {
+                        let step = self.lanes[lane].step;
+                        if self.slot_free(step) {
+                            self.lanes[lane].waiting = None;
+                            self.lanes[lane].start = self.t;
+                        }
+                        continue;
+                    }
+                    let k = self.lanes[lane].k.unwrap_or(0);
+                    if self.t - self.lanes[lane].start < self.lanes[lane].step.duration(k) {
+                        continue;
+                    }
+                    let at = self.lanes[lane].step.index();
+                    if at >= SCAN_STEPS.len() - 1 {
+                        self.finish(lane);
+                    } else {
+                        self.enter(lane, SCAN_STEPS[at + 1]);
+                    }
+                }
+                if self.finished >= self.total && self.lanes.iter().all(|lane| lane.k.is_none()) {
+                    self.phase = Phase::Group;
+                }
+            }
+            Phase::Group => {
+                self.group_t += dt;
+                if self.group_t >= GROUP_S {
+                    self.group_t = GROUP_S;
+                    self.phase = Phase::Pick;
+                }
+            }
+            Phase::Pick => {
+                self.pick_t += dt;
+                if self.pick_t >= PICK_S {
+                    self.pick_t = PICK_S;
+                    if self.cars > 0 {
+                        self.phase = Phase::Vision;
+                    } else {
+                        self.conclude(Some(true), None);
+                    }
+                }
+            }
+            Phase::Vision => {
+                self.vision_t += dt;
+                if self.vision_done() >= self.cars {
+                    let scan = (self.mode == Mode::Ingest).then_some(true);
+                    self.conclude(scan, Some(true));
+                }
+            }
+            Phase::Done | Phase::Stopped => {}
+        }
+    }
+
+    fn step(&mut self, seconds: f64) {
+        if self.paused || self.over {
+            return;
+        }
+        let before = self.finished;
+        let mut left = seconds;
+        while left > 1e-6 && !self.over {
+            let dt = left.min(0.1);
+            self.advance(dt);
+            left -= dt;
+        }
+        if seconds > 0.0 {
+            self.rate = self.rate * 0.85 + ((self.finished - before) as f64 / seconds) * 0.15;
+        }
+    }
+
+    /// End the run: the identify snapshot first, then the scan's, as the engine
+    /// does. `scan`/`identify` say whether that stream ended `done` (`true`) or
+    /// `stopped` (`false`); `None` leaves it alone.
+    fn conclude(&mut self, scan: Option<bool>, identify: Option<bool>) {
+        if self.over {
+            return;
+        }
+        self.over = true;
+        let stopped = scan == Some(false) || identify == Some(false);
+        self.phase = if stopped { Phase::Stopped } else { Phase::Done };
+        self.ended = Some(!stopped);
+    }
+
+    fn stop(&mut self) {
+        let scan = (self.mode == Mode::Ingest).then_some(false);
+        let identify =
+            (self.mode == Mode::Identify || self.phase == Phase::Vision).then_some(false);
+        if scan.is_some() || identify.is_some() {
+            self.conclude(scan, identify);
+        }
+    }
+
+    fn cancel_vision(&mut self) {
+        if self.phase == Phase::Vision {
+            let scan = (self.mode == Mode::Ingest).then_some(true);
+            self.conclude(scan, Some(false));
+        }
+    }
+
+    fn info(&self) -> (Phase, bool, usize, usize, String) {
+        let in_vision = self.phase == Phase::Vision;
+        let done = if in_vision {
+            self.vision_done()
+        } else {
+            self.finished
+        };
+        let total = if in_vision { self.cars } else { self.total };
+        let detail = if in_vision {
+            "Reading cars".to_string()
+        } else if let Some(lane) = self.lanes.iter().find(|lane| lane.k.is_some()) {
+            file_name(lane.k.unwrap_or(0))
+        } else {
+            "Grouping".to_string()
+        };
+        (self.phase, self.paused, done, total, detail)
+    }
+}
+
+fn now_seconds() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|since| since.as_secs_f64())
+        .unwrap_or(0.0)
+}
+
+// ---- the decision model's feed (mockDecider.ts) --------------------------
+
+const QUESTIONS: [(&str, &str, &str, i64); 7] = [
+    ("sharp", "noul", "Is the main subject in sharp focus?", 2),
+    (
+        "action",
+        "noul",
+        "Is something dramatic happening in this frame?",
+        2,
+    ),
+    (
+        "overtake",
+        "noul",
+        "Are two subjects side by side or passing?",
+        2,
+    ),
+    ("crowd", "noul", "Is there a crowd or spectator in view?", 2),
+    ("dust", "noul", "Is dust, spray or smoke thrown up?", 2),
+    ("panning", "noul", "Is the background streaked by a pan?", 2),
+    ("moment", "choice", "Which kind of moment is this?", 4),
+];
+const MOMENTS: [&str; 4] = ["apex", "overtake", "incident", "ordinary"];
+
+/// A deterministic 0..1 from two integers, so the same frame always gets the
+/// same answer.
+fn noise(k: usize, j: usize) -> f64 {
+    let x = ((k as f64) * 12.9898 + (j as f64) * 78.233).sin() * 43758.5453;
+    x - x.floor()
+}
+
+fn said(k: usize, ask: (&str, &str, &str, i64), j: usize) -> Value {
+    let (id, kind, text, _) = ask;
+    if kind == "choice" {
+        let raw: Vec<f64> = (0..MOMENTS.len())
+            .map(|i| 0.15 + noise(k, 40 + i) * if i == k % 4 { 3.0 } else { 1.0 })
+            .collect();
+        let sum: f64 = raw.iter().sum();
+        let mut bars: Vec<Value> = MOMENTS
+            .iter()
+            .enumerate()
+            .map(|(i, label)| json!({ "label": label, "p": raw[i] / sum }))
+            .collect();
+        bars.sort_by(|a, b| {
+            b["p"]
+                .as_f64()
+                .unwrap_or(0.0)
+                .total_cmp(&a["p"].as_f64().unwrap_or(0.0))
+        });
+        return json!({
+            "id": id, "kind": kind, "text": text,
+            "label": bars[0]["label"], "p": bars[0]["p"], "bars": bars,
+        });
+    }
+    let yes = (if noise(k, j) < 0.5 {
+        noise(k, j + 9) * 0.35
+    } else {
+        0.6 + noise(k, j + 9) * 0.39
+    })
+    .clamp(0.01, 0.99);
+    json!({
+        "id": id, "kind": kind, "text": text,
+        "label": if yes >= 0.5 { "yes" } else { "no" },
+        "p": yes.max(1.0 - yes),
+        "bars": [{ "label": "yes", "p": yes }, { "label": "no", "p": 1.0 - yes }],
+    })
+}
+
+struct Decider {
+    recent: Vec<Value>,
+    done: i64,
+    total_ms: i64,
+    recorded: Option<usize>,
+}
+
+impl Decider {
+    fn snapshot(&mut self, elapsed_ms: i64, images: &Library, os: &str) -> Value {
+        let t = elapsed_ms % 2600;
+        let k = (elapsed_ms / 2600) as usize;
+        let label = album_file(os, &format!("IMG_{}.CR3", 4200 + k));
+        let thumb = images.thumb(FIRST_ID + k as i64);
+        if t >= 1300 && self.recorded != Some(k) {
+            self.recorded = Some(k);
+            let ms = 300 + (noise(k, 3) * 120.0).round() as i64;
+            let says: Vec<Value> = QUESTIONS
+                .iter()
+                .enumerate()
+                .map(|(j, ask)| said(k, *ask, j))
+                .collect();
+            self.recent.insert(
+                0,
+                json!({
+                    "label": label, "thumb": thumb, "ms": ms, "tokens": 560 + (k % 7), "ok": true,
+                    "says": says,
+                }),
+            );
+            self.recent.truncate(8);
+            self.done += 1;
+            self.total_ms += ms;
+        }
+        let state = if t < 1300 { "running" } else { "ready" };
+        let message = if t < 1300 {
+            "Answering questions"
+        } else {
+            "Ready"
+        };
+        let avg_ms = if self.done > 0 {
+            json!((self.total_ms as f64 / self.done as f64).round())
+        } else {
+            Value::Null
+        };
+        let mut live = json!({
+            "state": state, "enabled": true, "message": message,
+            "model": "Conrod Decider", "device": "NVIDIA GeForce RTX 3070 Ti Laptop GPU",
+            "capacity": 1, "busy": t < 1300, "queued": 0, "done": self.done, "errors": 0,
+            "avg_ms": avg_ms, "current": null, "recent": self.recent, "install": null,
+        });
+        if t < 1300 {
+            let asking: Vec<Value> = QUESTIONS
+                .iter()
+                .map(|(id, kind, text, options)| {
+                    json!({ "id": id, "kind": kind, "text": text, "options": options })
+                })
+                .collect();
+            live["current"] = json!({
+                "label": label, "thumb": thumb, "queued": false, "elapsed_ms": t, "asking": asking,
+            });
+        }
+        live
+    }
+}
+
+// ---- the shared state the pump reads ------------------------------------
+
+struct Live {
+    scan: Option<Value>,
+    identify: Option<Value>,
+    decider: Option<Value>,
+    status: Option<Value>,
+    revision: u64,
+    last_status: Option<Value>,
+}
+
+/// One mock install in flight, advanced by the clock.
+struct Install {
+    id: String,
+    done: u64,
+    total: u64,
+    error: Option<String>,
+    step: u64,
+}
+
+struct Inner {
+    db: Db,
+    ingest: Option<Ingest>,
+    install: Option<Install>,
+    checking_until: Option<Instant>,
+    checked_at: i64,
+    /// Status words the per-stage controls forced onto the live flowchart.
+    forced_stage: BTreeMap<String, String>,
+    vision_installed: bool,
+    decision_installed: bool,
+    installed_packs: BTreeSet<String>,
+    sizes_installed: BTreeMap<String, BTreeSet<String>>,
+    updated: Option<Value>,
+    os: &'static str,
+}
+
+/// The mock engine. `--mock` builds one and the window never learns the
+/// difference.
+pub struct Mock {
+    frames_param: Option<usize>,
+    page: String,
+    images: Arc<Library>,
+    inner: Mutex<Inner>,
+    live: Mutex<Live>,
+    decider: Mutex<Decider>,
+    started: Instant,
+}
+
+impl Mock {
+    /// The engine `--mock` runs: an invented album of `frames` frames (the
+    /// browser mock's 64 when `--frames` is absent) and, for the pages the
+    /// browser mock started a run on, the ingest simulator.
+    pub fn new(frames: Option<usize>, page: &str) -> Arc<Mock> {
+        let root = std::env::temp_dir().join("conrod-mock").join("images");
+        let count = frames.unwrap_or(64).max(8);
+        let images = Library::new(root, FIRST_ID, count);
+        let os = mock_os();
+        let inner = Inner {
+            db: make_db(count, &images, os),
+            ingest: None,
+            install: None,
+            checking_until: None,
+            checked_at: unix_now() - 3 * 3600,
+            forced_stage: BTreeMap::new(),
+            vision_installed: false,
+            decision_installed: false,
+            installed_packs: ["vehicles".to_string()].into_iter().collect(),
+            sizes_installed: [
+                (
+                    "spotter".to_string(),
+                    ["best".to_string()].into_iter().collect(),
+                ),
+                (
+                    "decider".to_string(),
+                    ["best".to_string()].into_iter().collect(),
+                ),
+            ]
+            .into_iter()
+            .collect(),
+            updated: None,
+            os,
+        };
+        let mock = Arc::new(Mock {
+            frames_param: frames,
+            page: page.to_string(),
+            images,
+            inner: Mutex::new(inner),
+            live: Mutex::new(Live {
+                scan: None,
+                identify: None,
+                decider: None,
+                status: None,
+                revision: 0,
+                last_status: None,
+            }),
+            decider: Mutex::new(Decider {
+                recent: Vec::new(),
+                done: 0,
+                total_ms: 0,
+                recorded: None,
+            }),
+            started: Instant::now(),
+        });
+        mock.prime_live();
+        let clock = mock.clone();
+        std::thread::Builder::new()
+            .name("conrod-mock-clock".into())
+            .spawn(move || {
+                let mut last = Instant::now();
+                loop {
+                    std::thread::sleep(Duration::from_millis(250));
+                    let now = Instant::now();
+                    let dt = now.duration_since(last).as_secs_f64().min(0.5);
+                    last = now;
+                    clock.tick_clock(dt);
+                }
+            })
+            .expect("a thread for the mock clock");
+        mock
+    }
+
+    /// The folder the mock's JPEGs live in, so a test can eyeball them.
+    #[allow(dead_code)]
+    pub fn images(&self) -> &Arc<Library> {
+        &self.images
+    }
+
+    fn lock_inner(&self) -> std::sync::MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(|error| error.into_inner())
+    }
+
+    fn lock_live(&self) -> std::sync::MutexGuard<'_, Live> {
+        self.live.lock().unwrap_or_else(|error| error.into_inner())
+    }
+
+    /// The first snapshots: a finished start-up and the idle status.
+    fn prime_live(&self) {
+        let inner = self.lock_inner();
+        let status = status_value(
+            &inner.db,
+            inner.ingest.as_ref(),
+            &self.model_updates(&inner),
+        );
+        let mut live = self.lock_live();
+        live.status = Some(status.clone());
+        live.last_status = Some(status);
+    }
+
+    fn tick_clock(&self, dt: f64) {
+        let mut inner = self.lock_inner();
+        if let Some(ingest) = inner.ingest.as_mut() {
+            ingest.step(dt);
+            if let Some(done) = ingest.ended.take() {
+                let id = ingest.job_id;
+                if let Some(job) = inner.db.jobs.iter_mut().find(|job| job["id"] == json!(id)) {
+                    job["status"] = json!(if done { "done" } else { "stopped" });
+                    if done {
+                        let total = job["total"].as_i64().unwrap_or(0);
+                        job["done"] = json!(total);
+                    }
+                }
+            }
+        }
+        self.advance_install(&mut inner);
+        if let Some(until) = inner.checking_until {
+            if Instant::now() >= until {
+                inner.checking_until = None;
+                inner.checked_at = unix_now();
+            }
+        }
+        let (scan, identify) = match inner.ingest.as_ref() {
+            Some(ingest) => {
+                let scan = (ingest.mode == Mode::Ingest).then(|| {
+                    let state = if ingest.over {
+                        if ingest.phase == Phase::Stopped {
+                            "stopped"
+                        } else {
+                            "done"
+                        }
+                    } else {
+                        "running"
+                    };
+                    let mut value = serde_json::to_value(ingest.scan(state)).unwrap_or(Value::Null);
+                    apply_forced(&mut value, &inner.forced_stage);
+                    value
+                });
+                let identify = if ingest.phase == Phase::Vision
+                    || (ingest.over && ingest.mode == Mode::Ingest)
+                    || ingest.mode == Mode::Identify
+                {
+                    let state = if ingest.over {
+                        if ingest.phase == Phase::Stopped {
+                            "stopped"
+                        } else {
+                            "done"
+                        }
+                    } else {
+                        "running"
+                    };
+                    Some(serde_json::to_value(ingest.identify(state)).unwrap_or(Value::Null))
+                } else {
+                    None
+                };
+                (scan, identify)
+            }
+            None => (None, None),
+        };
+        let elapsed = self.started.elapsed().as_millis() as i64;
+        let decider = {
+            let mut decider = self
+                .decider
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            decider.snapshot(elapsed, &self.images, inner.os)
+        };
+        let status = status_value(
+            &inner.db,
+            inner.ingest.as_ref(),
+            &self.model_updates(&inner),
+        );
+        drop(inner);
+        let mut live = self.lock_live();
+        live.scan = scan;
+        live.identify = identify;
+        live.decider = Some(decider);
+        if live.last_status.as_ref() != Some(&status) {
+            live.revision += 1;
+            live.last_status = Some(status.clone());
+        }
+        let mut stamped = status;
+        stamped["revision"] = json!(live.revision);
+        live.status = Some(stamped);
+    }
+
+    /// The model-update summary `modelUpdatesSnapshot()` builds.
+    fn model_updates(&self, inner: &Inner) -> Value {
+        let enabled = inner.db.settings["check_model_updates"] != json!(false);
+        json!({
+            "enabled": enabled,
+            "checking": inner.checking_until.is_some(),
+            "checkedAt": inner.checked_at,
+            "error": null,
+            "updates": [],
+            "waiting": 0,
+            "updated": inner.updated,
+        })
+    }
+
+    fn advance_install(&self, inner: &mut Inner) {
+        let Some(install) = inner.install.as_mut() else {
+            return;
+        };
+        if install.error.is_some() {
+            return;
+        }
+        install.done = (install.done + install.step).min(install.total);
+        if install.done < install.total {
+            return;
+        }
+        let id = inner
+            .install
+            .take()
+            .map(|install| install.id)
+            .unwrap_or_default();
+        if id == "builtin-vision" {
+            inner.vision_installed = true;
+        } else if id == "decider" {
+            inner.decision_installed = true;
+        } else if let Some(pack) = id.strip_prefix("pack:") {
+            inner.installed_packs.insert(pack.to_string());
+        } else if let Some(rest) = id.strip_prefix("size:") {
+            let mut parts = rest.split(':');
+            let model = parts.next().unwrap_or_default().to_string();
+            let size = parts.next().unwrap_or_default().to_string();
+            inner.sizes_installed.entry(model).or_default().insert(size);
+        }
+    }
+
+    fn start_install(&self, inner: &mut Inner, id: &str, fail: bool) {
+        let (total, step) = if let Some(rest) = id.strip_prefix("size:") {
+            let mut parts = rest.split(':');
+            let (bytes, _) = size_facts(
+                parts.next().unwrap_or("spotter"),
+                parts.next().unwrap_or("best"),
+            );
+            (bytes, bytes / 40)
+        } else if let Some(rest) = id.strip_prefix("update:") {
+            (
+                if rest == "spotter" {
+                    2_750_000_000
+                } else {
+                    1_270_000_000
+                },
+                (if rest == "spotter" {
+                    2_750_000_000
+                } else {
+                    1_270_000_000
+                }) / 40,
+            )
+        } else if id == "builtin-vision" {
+            (VISION_TOTAL, VISION_TOTAL / 40)
+        } else if id == "decider" {
+            (DECIDER_TOTAL, DECIDER_TOTAL / 40)
+        } else {
+            (PACK_TOTAL, PACK_TOTAL / 40)
+        };
+        let fail_at = fail.then(|| (total as f64 * 0.3).round() as u64);
+        inner.install = Some(Install {
+            id: id.to_string(),
+            done: 0,
+            total,
+            error: fail_at.map(|_| {
+                format!(
+                    "Not enough disk space for the model: it needs {:.1} GB free, but only 66 MB is left. Free some space and try again.",
+                    total as f64 / GIB as f64
+                )
+            }),
+            step: step.max(1),
+        });
+    }
+
+    fn start_ingest(&self, inner: &mut Inner, job_id: i64, mode: Mode) {
+        if inner.ingest.as_ref().is_some_and(|ingest| !ingest.over) {
+            return;
+        }
+        let total = match mode {
+            Mode::Ingest => self.frames_param.unwrap_or(60).max(12),
+            Mode::Identify => self.frames_param.unwrap_or(60).max(12),
+        };
+        let cars = 12;
+        if mode == Mode::Ingest {
+            if let Some(job) = inner
+                .db
+                .jobs
+                .iter_mut()
+                .find(|job| job["id"] == json!(job_id))
+            {
+                job["status"] = json!("scanning");
+                job["total"] = json!(total);
+                job["done"] = json!(0);
+            }
+        }
+        inner.ingest = Some(Ingest::new(
+            job_id,
+            mode,
+            total,
+            cars,
+            self.images.clone(),
+            inner.os,
+        ));
+    }
+}
+
+/// Overlay the per-stage controls' status words onto a live scan snapshot.
+fn apply_forced(value: &mut Value, forced: &BTreeMap<String, String>) {
+    let Some(stages) = value
+        .get_mut("pipeline")
+        .and_then(|pipeline| pipeline.get_mut("stages"))
+        .and_then(Value::as_array_mut)
+    else {
+        return;
+    };
+    for stage in stages {
+        let id = stage["id"].as_str().unwrap_or_default().to_string();
+        if let Some(word) = forced.get(&id) {
+            stage["status"] = json!(word);
+        }
+    }
+}
+
+/// `status(db)` in `mock.ts`: the task list, log and queue the Activity popover
+/// reads.
+fn status_value(db: &Db, ingest: Option<&Ingest>, updates: &Value) -> Value {
+    let waiting = updates["waiting"].as_i64().unwrap_or(0);
+    if let Some(ingest) = ingest.filter(|ingest| !ingest.over) {
+        let (phase, paused, done, total, detail) = ingest.info();
+        let state = if paused { "paused" } else { "running" };
+        let job_label = db
+            .jobs
+            .iter()
+            .find(|job| job["id"] == json!(ingest.job_id))
+            .and_then(|job| job["label"].as_str())
+            .unwrap_or("album")
+            .to_string();
+        if ingest.mode == Mode::Identify || phase == Phase::Vision {
+            let detail = if phase == Phase::Vision {
+                ingest
+                    .identify("running")
+                    .current
+                    .map(|item| item.path)
+                    .unwrap_or_else(|| "Preparing…".to_string())
+            } else {
+                "Preparing…".to_string()
+            };
+            return json!({
+                "tasks": [{
+                    "id": 11,
+                    "label": format!("Identifying · album {}", ingest.job_id),
+                    "detail": detail,
+                    "state": state, "done": done, "total": total, "eta": null, "error": null,
+                }],
+                "log": [format!("Reading {job_label} subjects")],
+                "activeJob": if ingest.mode == Mode::Ingest { json!(ingest.job_id) } else { Value::Null },
+                "operations": [format!("Identifying:{}", ingest.job_id)],
+                "queue": [],
+                "modelUpdates": waiting,
+            });
+        }
+        let scan = ingest.scan("running");
+        return json!({
+            "tasks": [{
+                "id": 9,
+                "label": format!("Scanning {job_label}"),
+                "detail": detail,
+                "state": state, "done": done, "total": total, "eta": scan.eta_s, "error": null,
+            }],
+            "log": ["scan started"],
+            "activeJob": ingest.job_id,
+            "operations": [],
+            "queue": [],
+            "modelUpdates": waiting,
+        });
+    }
+    json!({
+        "tasks": [{
+            "id": 1, "label": "Identify Challenge Bathurst", "detail": "Done", "state": "done",
+            "done": 300, "total": 300, "eta": null, "error": null,
+        }],
+        "log": ["12:02:11 scan finished", "12:04:40 identified 300 subjects"],
+        "activeJob": null,
+        "operations": [],
+        "queue": [],
+        "modelUpdates": waiting,
+    })
+}
+
+// ---- the calls ----------------------------------------------------------
+
+fn get_i64(value: &Value, key: &str) -> i64 {
+    value
+        .get(key)
+        .and_then(|value| value.as_i64().or_else(|| value.as_f64().map(|n| n as i64)))
+        .unwrap_or(0)
+}
+
+fn position(items: &[Value], key: &str, wanted: i64) -> Option<usize> {
+    items.iter().position(|item| get_i64(item, key) == wanted)
+}
+
+fn user_profile(settings: &Value) -> UserProfile {
+    let map = settings
+        .get("user_profile")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    UserProfile::from_map(&map)
+}
+
+/// `overridesOf(map)`.
+fn overrides(map: Option<&Value>) -> Overrides {
+    let Some(Value::Object(map)) = map else {
+        return Overrides::default();
+    };
+    let clean: Map<String, Value> = map
+        .iter()
+        .filter(|(key, _)| Feature::parse(key).is_some())
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    Overrides::from_map(&clean)
+}
+
+/// `profileDefaults(userProfile, preset)`.
+fn profile_defaults(settings: &Value, preset: ShootPreset) -> Overrides {
+    user_profile(settings).defaults_for(preset)
+}
+
+fn preset_of(word: &str) -> ShootPreset {
+    ShootPreset::parse(word)
+}
+
+impl Mock {
+    fn review_payload(&self, _job: i64) -> ReviewPayload {
+        let inner = self.lock_inner();
+        let frames = inner
+            .db
+            .frames
+            .iter()
+            .map(|frame| {
+                let id = get_i64(frame, "id");
+                let burst_pick = inner
+                    .db
+                    .dets
+                    .iter()
+                    .filter(|det| get_i64(det, "image_id") == id && get_i64(det, "burst_pick") == 1)
+                    .map(|det| get_i64(det, "burst_pick"))
+                    .max()
+                    .or_else(|| frame.get("burst_pick").and_then(Value::as_i64));
+                ReviewFrame {
+                    id,
+                    path: frame["path"].as_str().unwrap_or_default().to_string(),
+                    status: frame["status"].as_str().unwrap_or_default().to_string(),
+                    thumb_path: text(frame, "thumb_path"),
+                    preview_path: text(frame, "preview_path"),
+                    width: frame.get("width").and_then(Value::as_i64),
+                    height: frame.get("height").and_then(Value::as_i64),
+                    rating: frame.get("rating").and_then(Value::as_f64),
+                    rejected: get_i64(frame, "rejected"),
+                    picked: get_i64(frame, "picked"),
+                    burst_key: frame.get("burst_key").and_then(Value::as_i64),
+                    error: text(frame, "error"),
+                    manual_stars: frame.get("manual_stars").and_then(Value::as_i64),
+                    burst_pick,
+                    moments: text(frame, "moments"),
+                    comp_placement: frame.get("comp_placement").and_then(Value::as_f64),
+                    comp_mode: text(frame, "comp_mode"),
+                    comp_balance_x: frame.get("comp_balance_x").and_then(Value::as_f64),
+                    comp_balance_y: frame.get("comp_balance_y").and_then(Value::as_f64),
+                    comp_symmetry: frame.get("comp_symmetry").and_then(Value::as_f64),
+                    comp_clutter: frame.get("comp_clutter").and_then(Value::as_f64),
+                    comp_lines: frame.get("comp_lines").and_then(Value::as_i64),
+                    comp_subject_share: frame.get("comp_subject_share").and_then(Value::as_f64),
+                    catalog_label: text(frame, "catalog_label"),
+                    ..ReviewFrame::default()
+                }
+            })
+            .collect();
+        let detections = inner
+            .db
+            .dets
+            .iter()
+            .map(|det| ReviewDetection {
+                id: get_i64(det, "id"),
+                image_id: get_i64(det, "image_id"),
+                cls: text(det, "cls"),
+                crop_path: text(det, "crop_path"),
+                x1: det.get("x1").and_then(Value::as_f64),
+                y1: det.get("y1").and_then(Value::as_f64),
+                x2: det.get("x2").and_then(Value::as_f64),
+                y2: det.get("y2").and_then(Value::as_f64),
+                sharpness: det.get("sharpness").and_then(Value::as_f64),
+                panning: det.get("panning").and_then(Value::as_i64),
+                number: text(det, "number"),
+                plate: text(det, "plate"),
+                cull_reason: text(det, "cull_reason"),
+                attributes: text(det, "attributes"),
+                burst_pick: det.get("burst_pick").and_then(Value::as_i64),
+                region_type: text(det, "region_type"),
+                reviewed: get_i64(det, "reviewed"),
+                read_at: det.get("read_at").and_then(Value::as_f64),
+                rejected: get_i64(det, "rejected"),
+                stars: det.get("stars").and_then(Value::as_i64),
+                rating: det.get("rating").and_then(Value::as_f64),
+                rating_verdict: text(det, "rating_verdict"),
+                sharp_end: text(det, "sharp_end"),
+                ..ReviewDetection::default()
+            })
+            .collect();
+        ReviewPayload {
+            frames,
+            detections,
+            taste_head: false,
+        }
+    }
+
+    /// `localRows()`: the local model rows, shaped like `models_status`.
+    fn local_rows(&self, inner: &Inner) -> Value {
+        let decider_ready = inner.decision_installed;
+        let vision = inner.vision_installed;
+        json!([
+            { "id": "detector", "name": "Detector", "file": "yolo26m-960.onnx", "ready": true, "downloaded": true, "available": true },
+            { "id": "faces", "name": "Faces", "file": "face_detection_yunet_2023mar.onnx", "ready": true, "downloaded": true, "available": true },
+            { "id": "similarity", "name": "Similarity", "file": "dinov2-small-quantized.onnx", "ready": true, "downloaded": true, "available": true },
+            { "id": "plates", "name": "Plates", "file": "yolo-v9-t-640-license-plates-end2end.onnx", "ready": true, "downloaded": true, "available": true },
+            { "id": "text", "name": "Text (OCR)", "file": "ch_PP-OCRv4_det_infer.onnx", "ready": true, "downloaded": true, "available": true },
+            { "id": "exiftool", "name": "ExifTool", "file": "exiftool", "ready": true, "downloaded": true, "available": true },
+            {
+                "id": "decider", "name": "Decision model", "file": "conrod-decider-2b-v4-q8_0.gguf",
+                "ready": decider_ready, "downloaded": decider_ready, "optional": true,
+                "total_bytes": 2_165_040_512u64 + 819_394_816, "vramBytes": 4.25 * GIB as f64,
+                "available": true,
+                "detail": if decider_ready { "Ready" } else { "Not installed yet." },
+            },
+            {
+                "id": "builtin-vision", "name": "Spotter 2B (built-in)", "file": "conrod-spotter-2b-v4-q8_0.gguf",
+                "assets": ["conrod-spotter-2b-v4-q8_0.gguf", "mmproj-conrod-spotter-2b-v4-f16.gguf"],
+                "bytes": VISION_TOTAL, "total_bytes": VISION_TOTAL, "vramBytes": 3.5 * GIB as f64,
+                "ready": vision, "downloaded": vision, "optional": true, "available": true,
+                "detail": if vision { "On this PC." } else { "Not downloaded yet (2.5 GB)." },
+            },
+            {
+                "id": "quality", "name": "Quality", "file": "nima-mobilenet-technical.onnx",
+                "ready": false, "downloaded": false, "optional": true, "available": false,
+                "detail": "Not available yet: no pinned source to download it from.",
+            },
+        ])
+    }
+
+    /// `packCatalogue()`.
+    fn packs(&self, inner: &Inner) -> Value {
+        let packs = [
+            (
+                "vehicles",
+                "Cars and bikes",
+                vec!["cars", "motorcycles", "trucks", "buses"],
+                true,
+            ),
+            (
+                "people",
+                "People",
+                vec!["people", "faces", "expressions", "pets"],
+                false,
+            ),
+            (
+                "sport",
+                "Sport",
+                vec!["athletes", "ball", "horse and rider"],
+                false,
+            ),
+            ("wildlife", "Wildlife", vec!["birds", "mammals"], false),
+            (
+                "architecture",
+                "Buildings",
+                vec!["rooms", "exteriors", "defects"],
+                false,
+            ),
+            ("general", "General reader", vec!["anything"], false),
+        ];
+        Value::Array(
+            packs
+                .iter()
+                .map(|(pack, name, reads, published)| {
+                    let id = format!("pack:{pack}");
+                    let downloaded = inner.installed_packs.contains(*pack);
+                    let running = inner.install.as_ref().filter(|install| install.id == id);
+                    let done = running.map(|install| install.done).unwrap_or(0);
+                    let total = if *published { PACK_TOTAL } else { 0 };
+                    json!({
+                        "id": id, "name": name, "file": format!("{pack}.gguf"),
+                        "ready": downloaded, "downloaded": downloaded, "optional": true,
+                        "available": published,
+                        "assets": if *published {
+                            vec![format!("{pack}.gguf"), format!("mmproj-{pack}.gguf")]
+                        } else {
+                            Vec::new()
+                        },
+                        "bytes": if downloaded { 0 } else { total.saturating_sub(done) },
+                        "total_bytes": total,
+                        "pack": pack, "reads": reads, "licence": "Apache-2.0",
+                        "source": "https://huggingface.co/kapsikkum",
+                        "version": "v1", "published": published,
+                        "vramBytes": 3.5 * GIB as f64, "progressId": format!("pack:{pack}"),
+                        "isStock": false,
+                        "detail": if !*published {
+                            "Not trained yet."
+                        } else if downloaded {
+                            "On this PC."
+                        } else {
+                            "Not downloaded yet (2.7 GB)."
+                        },
+                    })
+                })
+                .collect(),
+        )
+    }
+
+    /// `mockSizes()`: what each built-in model's sizes are, fit and chosen.
+    fn sizes(&self, inner: &Inner) -> Value {
+        let word = inner.db.settings["model_size"].as_str().unwrap_or("auto");
+        let choice = if word == "best" || word == "small" {
+            word
+        } else {
+            "auto"
+        };
+        let free = 7.1 * GIB as f64;
+        let pick = |model: &str, sizes: &[&'static str]| -> Option<String> {
+            sizes
+                .iter()
+                .find(|size| size_facts(model, size).1 <= free)
+                .map(|size| size.to_string())
+        };
+        let one = |model: &str| {
+            let have = inner.sizes_installed.get(model);
+            let is_set = |size: &str| have.is_some_and(|set| set.contains(size));
+            let both = is_set("best") && is_set("small");
+            let active: Option<String> = if both {
+                Some(match choice {
+                    "small" => "small".into(),
+                    "best" => "best".into(),
+                    _ => pick(model, &["best", "small"]).unwrap_or_else(|| "small".into()),
+                })
+            } else if is_set("best") {
+                Some("best".into())
+            } else if is_set("small") {
+                Some("small".into())
+            } else {
+                None
+            };
+            let shared = if model == "spotter" && have.is_some_and(|set| !set.is_empty()) {
+                819_394_784
+            } else {
+                0
+            };
+            let install = if choice == "best" || choice == "small" {
+                Some(choice.to_string())
+            } else {
+                pick(model, &["best", "small"])
+            };
+            let options: Vec<Value> = ["best", "small"]
+                .iter()
+                .map(|size| {
+                    let (download, vram) = size_facts(model, size);
+                    json!({
+                        "size": size, "installed": is_set(size),
+                        "downloadBytes": download,
+                        "missingBytes": if is_set(size) { 0 } else { download - shared },
+                        "vramBytes": vram,
+                        "fits": vram <= free,
+                        "progressId": format!("size:{model}:{size}"),
+                    })
+                })
+                .collect();
+            json!({
+                "id": model, "active": active,
+                "recommended": pick(model, &["best", "small"]),
+                "install": install, "options": options,
+            })
+        };
+        json!({
+            "choice": choice, "freeBytes": free,
+            "spotter": one("spotter"), "decider": one("decider"),
+        })
+    }
+
+    fn models_status(&self, inner: &Inner) -> Value {
+        let packs = self.packs(inner);
+        let published: Vec<Value> = packs
+            .as_array()
+            .map(|packs| {
+                packs
+                    .iter()
+                    .filter(|pack| pack["published"] == json!(true))
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+        json!({
+            "rows": self.local_rows(inner),
+            "packs": published,
+            "catalogue": packs,
+            "queue": [],
+            "install": inner.install.as_ref().map(|install| json!({
+                "id": install.id, "done": install.done, "total": install.total, "error": install.error,
+            })),
+            "identifyVram": inner.db.identify_vram,
+            "updates": self.model_updates(inner),
+            "sizes": self.sizes(inner),
+        })
+    }
+
+    fn decider_status(&self) -> Value {
+        json!({
+            "state": "ready", "enabled": true, "installed": true, "needs_install": false,
+            "download_bytes": 0,
+            "gpu": { "name": "NVIDIA GeForce RTX 3070 Ti Laptop GPU", "total": 8 * GIB, "free": 7.1 * GIB as f64 },
+            "needs": 4.25 * GIB as f64,
+            "message": "Ready", "install": null,
+        })
+    }
+}
+
+/// One string column, absent when null or empty (what `rows_compact` did).
+fn text(value: &Value, key: &str) -> Option<String> {
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned)
+}
+
+impl EngineApi for Mock {
+    fn call(&self, action: &str, args: Value) -> anyhow::Result<Value> {
+        let mut inner = self.lock_inner();
+        let os = inner.os;
+        let a = args;
+        Ok(match action {
+            "watch_status" => json!({ "active": false, "jobId": null }),
+            "set_watch" => a,
+            "cover" => {
+                let job = get_i64(&a, "jobId").max(1);
+                json!({ "path": self.images.thumb(FIRST_ID + job - 1) })
+            }
+            "models_status" => self.models_status(&inner),
+            "check_model_updates" => {
+                inner.checking_until = Some(Instant::now() + Duration::from_millis(1500));
+                json!({ "checking": true })
+            }
+            "install_model_update" => {
+                anyhow::bail!("That update is no longer offered. Check again for the latest.")
+            }
+            "health" => {
+                let mut rows = self
+                    .local_rows(&inner)
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default();
+                if let Some(services) = inner.db.settings["vlm_services"].as_array() {
+                    for service in services
+                        .iter()
+                        .filter(|service| service["enabled"] == json!(true))
+                    {
+                        let provider = service["provider"].as_str().unwrap_or("vision");
+                        let model = service["model"].as_str().unwrap_or("model");
+                        rows.push(json!({
+                            "id": service["id"],
+                            "name": format!("{provider} ({model})"),
+                            "file": "vlm", "ready": true,
+                            "detail": format!("{model} available"),
+                        }));
+                    }
+                }
+                Value::Array(rows)
+            }
+            "decider_status" => self.decider_status(),
+            "install_decider" => {
+                self.start_install(&mut inner, "decider", false);
+                json!({ "operation": "Installing decision model" })
+            }
+            "install_models" => {
+                let ids: Vec<String> = a["ids"]
+                    .as_array()
+                    .map(|ids| {
+                        ids.iter()
+                            .filter_map(|id| id.as_str().map(str::to_owned))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if let Some(size) = ids.iter().find(|id| id.starts_with("size:")) {
+                    self.start_install(&mut inner, size, false);
+                    json!({ "operation": "Installing models", "queued": false })
+                } else if let Some(pack) = ids.iter().find(|id| id.starts_with("pack:")) {
+                    self.start_install(&mut inner, pack, false);
+                    json!({ "operation": "Installing models", "queued": false })
+                } else {
+                    self.start_install(&mut inner, "builtin-vision", false);
+                    json!({ "operation": "Installing models" })
+                }
+            }
+            "remove_model_size" => {
+                let model = a["model"].as_str().unwrap_or_default().to_string();
+                let size = a["size"].as_str().unwrap_or_default().to_string();
+                let Some(have) = inner.sizes_installed.get(&model) else {
+                    anyhow::bail!("There is no {size} {model} model.");
+                };
+                let other = if size == "best" { "small" } else { "best" };
+                if !have.contains(other) {
+                    anyhow::bail!(
+                        "This is the only size on this PC. Download the other size first."
+                    );
+                }
+                let active = self.sizes(&inner)[&model]["active"]
+                    .as_str()
+                    .map(str::to_owned);
+                if active.as_deref() == Some(size.as_str()) {
+                    anyhow::bail!(
+                        "This size is in use. Choose the other size first, then remove this one."
+                    );
+                }
+                if let Some(have) = inner.sizes_installed.get_mut(&model) {
+                    have.remove(&size);
+                }
+                json!({ "model": model, "size": size, "removed": [] })
+            }
+            "remove_pack" => {
+                let pack = a["pack"].as_str().unwrap_or_default().to_string();
+                inner.installed_packs.remove(&pack);
+                if inner.db.settings["vlm_pack"].as_str() == Some(pack.as_str()) {
+                    inner.db.settings["vlm_pack"] = json!("auto");
+                }
+                json!({ "pack": pack, "removed": [] })
+            }
+            "cache_info" => json!({ "total": { "files": 64, "bytes": 3_200_000 } }),
+            "check_update" => json!({
+                "ok": true, "current": "0.0.0-mock", "latest": "0.0.1-mock",
+                "newer": true, "installable": true,
+            }),
+            "ollama_models" => json!({
+                "ok": true, "host": "http://127.0.0.1:11434", "online": true,
+                "models": [
+                    { "name": "qwen2.5vl:7b", "size": 5_969_245_856u64, "vision": true, "parameter_size": "8.3B" },
+                    { "name": "qwen3-vl:8b", "size": 6_140_415_879u64, "vision": true, "parameter_size": "8.8B" },
+                    { "name": "gemma4:12b", "size": 7_556_508_396u64, "vision": true, "parameter_size": "11.9B" },
+                    { "name": "minicpm-v:8b", "size": 5_473_838_466u64, "vision": true, "parameter_size": "7.6B" },
+                ],
+            }),
+            "provider_models" => {
+                let provider = a["provider"].as_str().unwrap_or_default();
+                json!({ "models": [], "error": format!("'{provider}' does not list models; type the model name") })
+            }
+            "decision_models" => {
+                let provider = a["provider"].as_str().unwrap_or_default();
+                json!({ "models": [], "freeText": true, "error": format!("'{provider}' does not list decision models") })
+            }
+            "openrouter_check" => {
+                json!({ "ok": true, "label": "Conrod dev key", "limit": null, "usage": null })
+            }
+            "openCodeCheck" => json!({ "ok": true, "label": "OpenCode Console (JEV enabled)" }),
+            "summary" => {
+                let scanned = inner.db.frames.len();
+                json!({
+                    "images": { "scanned": scanned, "written": 0, "errors": 0 },
+                    "counts": { "numbered": 48, "plated": 48, "to_review": 12 },
+                })
+            }
+            "shoot_stats" => shoot_stats(inner.db.frames.len()),
+            "global_stats" => global_stats(&inner.db.jobs),
+            "lightroom_export" => {
+                let name = format!("challenge-bathurst-{}", unix_now());
+                json!({
+                    "package": name,
+                    "photos": inner.db.frames.len(),
+                    "path": mock_join(os, &[mock_home(os), ".conrod", "bridge", "out", &format!("{name}.json")]),
+                })
+            }
+            "lightroom_pending" => {
+                if a["dir"].as_str().unwrap_or("in") != "in" {
+                    json!({ "packages": [] })
+                } else {
+                    json!({
+                        "packages": [
+                            {
+                                "name": "challenge-bathurst-1763600000", "album": "Challenge Bathurst",
+                                "photos": inner.db.frames.len(), "age_s": 420,
+                            },
+                            {
+                                "name": "island-classic-1763550000", "album": "Island Classic",
+                                "photos": 37, "age_s": 7200,
+                            },
+                        ],
+                    })
+                }
+            }
+            "lightroom_import" => {
+                let compared = inner.db.frames.len();
+                let matched = (compared as f64 * 0.66).round() as i64;
+                json!({
+                    "matched": matched, "unmatched": compared as i64 - matched, "missing": 9,
+                    "percent": (matched as f64 / compared.max(1) as f64 * 100.0).round() as i64,
+                })
+            }
+            "rename_job" => {
+                if let Some(at) = position(&inner.db.jobs, "id", get_i64(&a, "jobId")) {
+                    let label = a["label"]
+                        .as_str()
+                        .filter(|l| !l.is_empty())
+                        .unwrap_or("Album");
+                    inner.db.jobs[at]["label"] = json!(label);
+                }
+                Value::Null
+            }
+            "bulk_edit" => {
+                let ids: Vec<i64> = a["ids"]
+                    .as_array()
+                    .map(|ids| ids.iter().filter_map(Value::as_i64).collect())
+                    .unwrap_or_default();
+                for det in &mut inner.db.dets {
+                    if !ids.contains(&get_i64(det, "id")) {
+                        continue;
+                    }
+                    if let Some(number) = a.get("number") {
+                        det["number"] = json!(number.as_str().unwrap_or_default());
+                    }
+                    if let Some(reviewed) = a.get("reviewed") {
+                        det["reviewed"] = json!(if reviewed.as_bool().unwrap_or(false) {
+                            1
+                        } else {
+                            0
+                        });
+                    }
+                }
+                json!({ "updated": ids.len() })
+            }
+            "seed_known" => json!({ "written": inner.db.known.len() }),
+            "import_known" => json!({ "written": 1 }),
+            "export_known" => json!("plate,make,model\nABC123,Ford,Falcon\n"),
+            "import_entries" => json!({ "count": 12 }),
+            "worker_limits" => {
+                // The browser mock's settings carry none of these keys, so each
+                // pool answers with its seeded count.
+                let pool = |current: i64, max: i64, default: i64| {
+                    json!({
+                        "current": current.clamp(1, max),
+                        "min": 1, "max": max, "default": default, "live": false,
+                    })
+                };
+                json!({
+                    "cores": 12,
+                    "preview": pool(4, 8, 4),
+                    "cull": pool(6, 10, 6),
+                    "detect": pool(1, 2, 1),
+                    "identify": pool(3, 4, 3),
+                    "note": "Worker counts apply to the next scan; a running pool cannot be resized.",
+                })
+            }
+            "bootstrap" => {
+                if self.page == "scan" || self.page == "ingest" {
+                    self.start_ingest(&mut inner, 3, Mode::Ingest);
+                }
+                if self.page == "identify" {
+                    self.start_ingest(&mut inner, 1, Mode::Identify);
+                }
+                let updates = self.model_updates(&inner);
+                let mut status = status_value(&inner.db, inner.ingest.as_ref(), &updates);
+                status["modelUpdates"] = updates["waiting"].clone();
+                json!({
+                    "jobs": inner.db.jobs,
+                    "settings": inner.db.settings,
+                    "status": status,
+                    "models": self.local_rows(&inner),
+                    "identifyVram": inner.db.identify_vram,
+                    "modelUpdates": updates,
+                    "install_kind": "standard",
+                    "dev": false,
+                    "devUrl": "http://localhost:1420",
+                    "devServer": false,
+                    "devHome": "~/.conrod-dev",
+                })
+            }
+            "status" => {
+                let updates = self.model_updates(&inner);
+                let mut status = status_value(&inner.db, inner.ingest.as_ref(), &updates);
+                status["modelUpdates"] = updates["waiting"].clone();
+                status["revision"] = json!(self.lock_live_revision());
+                status
+            }
+            "scan_status" => scan_status(&inner.db, inner.ingest.as_ref(), &a),
+            "jobs" => Value::Array(inner.db.jobs.clone()),
+            "preset_policy" => {
+                let preset = preset_of(a["preset"].as_str().unwrap_or("mix"));
+                let given = overrides(a.get("overrides"));
+                let user = match a.get("userDefaults").and_then(Value::as_object) {
+                    Some(_) => overrides(a.get("userDefaults")),
+                    None => profile_defaults(&inner.db.settings, preset),
+                };
+                Lanes::resolve_with(preset, false, &given, &user).summary()
+            }
+            "set_feature" => {
+                let Some(job_id) = a.get("jobId").and_then(Value::as_i64) else {
+                    anyhow::bail!("No such album");
+                };
+                let Some(at) = position(&inner.db.jobs, "id", job_id) else {
+                    anyhow::bail!("No such album");
+                };
+                let stored: Value = inner.db.jobs[at]["settings_json"]
+                    .as_str()
+                    .and_then(|text| serde_json::from_str(text).ok())
+                    .unwrap_or_else(|| json!({}));
+                let mut next = overrides(stored.get("overrides"));
+                if let Some(feature) = a["feature"].as_str().and_then(Feature::parse) {
+                    match a.get("value").and_then(Value::as_bool) {
+                        Some(on) => next.set(feature, Some(on)),
+                        None => next.set(feature, None),
+                    }
+                }
+                let overrides_json = Value::Object(next.to_map());
+                let mut patched = stored.clone();
+                patched["overrides"] = overrides_json.clone();
+                inner.db.jobs[at]["settings_json"] = json!(patched.to_string());
+                let preset = preset_of(
+                    inner.db.jobs[at]["scan_profile"]
+                        .as_str()
+                        .unwrap_or("motorsport"),
+                );
+                let user = overrides(stored.get("user_defaults"));
+                json!({
+                    "ok": true, "jobId": job_id,
+                    "settings": { "overrides": overrides_json },
+                    "operation": null, "needsRescan": false,
+                    "lanes": Lanes::resolve_with(preset, false, &next, &user).summary(),
+                })
+            }
+            "update_job_settings" => {
+                if let Some(at) = position(&inner.db.jobs, "id", get_i64(&a, "jobId")) {
+                    let patch = a["patch"].clone();
+                    let mut next: Map<String, Value> = inner.db.jobs[at]["settings_json"]
+                        .as_str()
+                        .and_then(|text| serde_json::from_str(text).ok())
+                        .unwrap_or_default();
+                    next.entry("vlm_inherit").or_insert(json!(1));
+                    if let Value::Object(patch) = &patch {
+                        for (key, value) in patch {
+                            next.insert(key.clone(), value.clone());
+                        }
+                    }
+                    if patch.get("use_vlm") == Some(&Value::Null) {
+                        next.remove("use_vlm");
+                    }
+                    if let Some(profile) = patch["scan_profile"].as_str() {
+                        inner.db.jobs[at]["scan_profile"] = json!(profile);
+                    }
+                    inner.db.jobs[at]["settings_json"] = json!(Value::Object(next).to_string());
+                }
+                json!({ "ok": true, "jobId": get_i64(&a, "jobId") })
+            }
+            "review" => {
+                let job = get_i64(&a, "jobId");
+                drop(inner);
+                return Ok(serde_json::to_value(self.review_payload(job))?);
+            }
+            "identified" => {
+                let mut rows = Vec::new();
+                for det in &inner.db.dets {
+                    let has_read = det["number"].as_str().is_some_and(|n| !n.is_empty())
+                        || det["plate"].as_str().is_some_and(|p| !p.is_empty())
+                        || det["attributes"]
+                            .as_str()
+                            .is_some_and(|a| !a.is_empty() && a != "{}");
+                    if !has_read {
+                        continue;
+                    }
+                    let frame = inner
+                        .db
+                        .frames
+                        .iter()
+                        .find(|frame| get_i64(frame, "id") == get_i64(det, "image_id"));
+                    rows.push(json!({
+                        "id": det["id"], "image_id": det["image_id"], "cls": det["cls"],
+                        "region_type": det["region_type"], "crop_path": det["crop_path"],
+                        "number": det["number"], "plate": det["plate"],
+                        "number_conf": if det["number"].as_str().is_some() { json!(0.9) } else { Value::Null },
+                        "plate_conf": if det["plate"].as_str().is_some() { json!(0.8) } else { Value::Null },
+                        "attributes": det["attributes"],
+                        "quality": det.get("quality").cloned().unwrap_or(Value::Null),
+                        "reviewed": det.get("reviewed").cloned().unwrap_or(json!(0)),
+                        "rejected": det.get("rejected").cloned().unwrap_or(json!(0)),
+                        "frame_path": frame.and_then(|frame| frame["path"].as_str()).unwrap_or_default(),
+                        "frame_thumb": frame.map(|frame| frame["thumb_path"].clone()).unwrap_or(Value::Null),
+                    }));
+                }
+                let total = rows.len();
+                let unreviewed = rows
+                    .iter()
+                    .filter(|row| row["reviewed"].as_i64() != Some(1))
+                    .count();
+                rows.truncate(400);
+                json!({ "rows": rows, "total": total, "unreviewed": unreviewed, "shown": total.min(400) })
+            }
+            "scan" => {
+                if a.get("jobId").is_none_or(Value::is_null) {
+                    if let Some(root) = a["root"].as_str() {
+                        let id = inner
+                            .db
+                            .jobs
+                            .iter()
+                            .map(|job| get_i64(job, "id"))
+                            .max()
+                            .unwrap_or(0)
+                            + 1;
+                        let label = a["label"]
+                            .as_str()
+                            .map(str::trim)
+                            .filter(|label| !label.is_empty())
+                            .map(str::to_owned)
+                            .or_else(|| {
+                                root.split(['\\', '/'])
+                                    .filter(|part| !part.is_empty())
+                                    .next_back()
+                                    .map(str::to_owned)
+                            })
+                            .unwrap_or_else(|| "Album".into());
+                        let profile = a["profile"].as_str().unwrap_or("motorsport").to_string();
+                        let preset = preset_of(&profile);
+                        let user = profile_defaults(&inner.db.settings, preset).to_map();
+                        let settings_json = json!({
+                            "overrides": a.get("overrides").cloned().unwrap_or_else(|| json!({})),
+                            "user_defaults": Value::Object(user),
+                            "auto_apply": a.get("autoApply").and_then(Value::as_bool).unwrap_or(true),
+                            "write_rating": a.get("writeRating").and_then(Value::as_bool).unwrap_or(true),
+                            "write_label": a.get("writeLabel").and_then(Value::as_bool).unwrap_or(true),
+                            "mark_burst_picks": a.get("markBurstPicks").and_then(Value::as_bool).unwrap_or(true),
+                        });
+                        inner.db.jobs.insert(
+                            0,
+                            json!({
+                                "id": id, "label": label, "root": root, "status": "scanning",
+                                "total": 0, "done": 0, "created_at": unix_now(),
+                                "scan_profile": profile, "settings_json": settings_json.to_string(),
+                            }),
+                        );
+                        if a["stage"].as_str() == Some("all") {
+                            self.start_ingest(&mut inner, id, Mode::Ingest);
+                        }
+                        json!({ "jobId": id })
+                    } else {
+                        json!({ "jobId": 3 })
+                    }
+                } else {
+                    let job_id = get_i64(&a, "jobId");
+                    for frame in &mut inner.db.frames {
+                        if get_i64(frame, "rejected") == 0 {
+                            frame["status"] = json!("done");
+                        }
+                    }
+                    if let Some(at) = position(&inner.db.jobs, "id", job_id) {
+                        let total = inner.db.jobs[at]["total"].as_i64().unwrap_or(0);
+                        inner.db.jobs[at]["status"] = json!("done");
+                        inner.db.jobs[at]["done"] = json!(total);
+                    }
+                    json!({ "jobId": job_id })
+                }
+            }
+            "identify" => {
+                self.start_ingest(&mut inner, get_i64(&a, "jobId").max(1), Mode::Identify);
+                let frames = inner.db.frames.clone();
+                for det in &mut inner.db.dets {
+                    let image = get_i64(det, "image_id");
+                    let Some(frame) = frames.iter().find(|frame| get_i64(frame, "id") == image)
+                    else {
+                        continue;
+                    };
+                    let cull = det["cull_reason"]
+                        .as_str()
+                        .is_some_and(|reason| !reason.is_empty());
+                    if get_i64(frame, "rejected") == 0
+                        && get_i64(det, "rejected") == 0
+                        && (!cull || frame["manual_stars"].as_i64().is_some())
+                    {
+                        det["reviewed"] = json!(1);
+                    }
+                }
+                Value::Null
+            }
+            "composition" => json!({ "jobId": a.get("jobId").cloned().unwrap_or(Value::Null) }),
+            "rerun_stage" => {
+                let job_id = get_i64(&a, "jobId").max(1);
+                let stage = a["stage"].as_str().unwrap_or("pick");
+                if stage == "identify" {
+                    for det in &mut inner.db.dets {
+                        if det["read_at"].is_null() {
+                            det["read_at"] = json!(unix_now());
+                        }
+                    }
+                }
+                json!({ "operation": format!("Rerunning {stage}:{job_id}") })
+            }
+            "mark" => {
+                let image = get_i64(&a, "imageId");
+                let stars = a.get("stars").cloned();
+                let rejected = a.get("rejected").cloned();
+                let picked = a.get("picked").cloned();
+                let mut clear_rejection = false;
+                if let Some(frame) = inner
+                    .db
+                    .frames
+                    .iter_mut()
+                    .find(|frame| get_i64(frame, "id") == image)
+                {
+                    if let Some(stars) = stars.as_ref() {
+                        frame["manual_stars"] = stars.clone();
+                    }
+                    if let Some(rejected) = rejected.as_ref() {
+                        let on = rejected.as_bool().unwrap_or(false);
+                        frame["rejected"] = json!(if on { 1 } else { 0 });
+                        if on {
+                            frame["picked"] = json!(0);
+                        }
+                        clear_rejection = !on;
+                    }
+                    if let Some(picked) = picked.as_ref() {
+                        let on = picked.as_bool().unwrap_or(false);
+                        frame["picked"] = json!(if on { 1 } else { 0 });
+                        if on {
+                            frame["rejected"] = json!(0);
+                        }
+                    }
+                }
+                for det in &mut inner.db.dets {
+                    if get_i64(det, "image_id") != image {
+                        continue;
+                    }
+                    if let Some(stars) = stars.clone() {
+                        det["stars"] = stars;
+                    }
+                    if let Some(rejected) = rejected.as_ref() {
+                        det["rejected"] = json!(if rejected.as_bool().unwrap_or(false) {
+                            1
+                        } else {
+                            0
+                        });
+                        if clear_rejection {
+                            det["cull_reason"] = Value::Null;
+                        }
+                    }
+                }
+                Value::Null
+            }
+            "edit_detection" => {
+                if let Some(at) = position(&inner.db.dets, "id", get_i64(&a, "detectionId")) {
+                    let mut attrs: Map<String, Value> = inner.db.dets[at]["attributes"]
+                        .as_str()
+                        .and_then(|text| serde_json::from_str(text).ok())
+                        .unwrap_or_default();
+                    if let Value::Object(patch) = &a {
+                        for (key, value) in patch {
+                            if key != "detectionId" {
+                                attrs.insert(key.clone(), value.clone());
+                            }
+                        }
+                    }
+                    inner.db.dets[at]["attributes"] = json!(Value::Object(attrs).to_string());
+                }
+                Value::Null
+            }
+            "preview" => {
+                let id = get_i64(&a, "imageId");
+                Value::String(self.images.view(if id == 0 { FIRST_ID } else { id }))
+            }
+            "known" => Value::Array(inner.db.known.clone()),
+            "save_known" => {
+                let plate = a["plate"].as_str().unwrap_or_default();
+                inner
+                    .db
+                    .known
+                    .retain(|known| known["plate"] != json!(plate));
+                inner.db.known.push(a);
+                inner
+                    .db
+                    .known
+                    .sort_by(|left, right| left["plate"].as_str().cmp(&right["plate"].as_str()));
+                Value::Null
+            }
+            "delete_known" => {
+                let plate = a["plate"].as_str().unwrap_or_default();
+                inner
+                    .db
+                    .known
+                    .retain(|known| known["plate"] != json!(plate));
+                Value::Null
+            }
+            "delete_all_known" => {
+                let removed = inner.db.known.len();
+                inner.db.known.clear();
+                json!({ "removed": removed })
+            }
+            "save_settings" => {
+                if let Value::Object(patch) = &a {
+                    if let Some(settings) = inner.db.settings.as_object_mut() {
+                        for (key, value) in patch {
+                            settings.insert(key.clone(), value.clone());
+                        }
+                    }
+                }
+                inner.db.settings.clone()
+            }
+            "stop" => {
+                if let Some(ingest) = inner.ingest.as_mut() {
+                    ingest.stop();
+                }
+                let updates = self.model_updates(&inner);
+                status_value(&inner.db, inner.ingest.as_ref(), &updates)
+            }
+            "pause" => {
+                if let Some(ingest) = inner.ingest.as_mut() {
+                    ingest.paused = true;
+                }
+                Value::Null
+            }
+            "resume_scan" => {
+                if let Some(ingest) = inner.ingest.as_mut() {
+                    ingest.paused = false;
+                }
+                Value::Null
+            }
+            "stage_pause" | "stage_skip" | "stage_rerun" => {
+                let stage = a["stage"].as_str().unwrap_or_default().to_string();
+                let word = match action {
+                    "stage_pause" => {
+                        if a["paused"] == json!(false) {
+                            "running"
+                        } else {
+                            "paused"
+                        }
+                    }
+                    "stage_skip" => "skipped",
+                    _ => "running",
+                };
+                inner.forced_stage.insert(stage, word.to_string());
+                if let Some(ingest) = inner.ingest.as_ref() {
+                    let mut value =
+                        serde_json::to_value(ingest.scan("running")).unwrap_or(Value::Null);
+                    apply_forced(&mut value, &inner.forced_stage);
+                    self.lock_live().scan = Some(value);
+                }
+                json!({ "ok": true })
+            }
+            "accept_type_suggestion" => {
+                let job_id = get_i64(&a, "jobId");
+                let kind = a["type"].as_str().unwrap_or_default();
+                if let Some(at) = position(&inner.db.jobs, "id", job_id) {
+                    inner.db.jobs[at]["shoot_type_accepted"] = json!(kind);
+                }
+                json!({ "accepted": true, "type": kind })
+            }
+            "delete_job" => {
+                let job_id = get_i64(&a, "jobId");
+                inner.db.jobs.retain(|job| get_i64(job, "id") != job_id);
+                Value::Null
+            }
+            "cancel_operation" => {
+                inner.db.identify_skipped = true;
+                let mode = inner.ingest.as_ref().map(|ingest| ingest.mode);
+                if let Some(ingest) = inner.ingest.as_mut() {
+                    if mode == Some(Mode::Identify) {
+                        ingest.stop();
+                    } else {
+                        ingest.cancel_vision();
+                    }
+                }
+                Value::Null
+            }
+            _ => Value::Null,
+        })
+    }
+
+    fn review(&self, job: i64) -> anyhow::Result<ReviewPayload> {
+        Ok(self.review_payload(job))
+    }
+
+    fn snapshots(&self) -> Snapshots {
+        let live = self.lock_live();
+        Snapshots {
+            startup: Some(startup_ready()),
+            scan: live.scan.clone(),
+            identify: live.identify.clone(),
+            decider: live.decider.clone(),
+            status: live.status.clone(),
+            revision: live.revision,
+        }
+    }
+
+    fn quit_requested(&self) -> bool {
+        // `--snapshot` ends the loop itself; `--mock` has no engine to ask.
+        false
+    }
+}
+
+impl Mock {
+    fn lock_live_revision(&self) -> u64 {
+        self.lock_live().revision
+    }
+}
+
+/// `status(db)` for the scan-status command, without the pump's event.
+fn scan_status(db: &Db, ingest: Option<&Ingest>, a: &Value) -> Value {
+    let id = get_i64(a, "jobId");
+    let job = db.jobs.iter().find(|job| get_i64(job, "id") == id);
+    let updates = json!({ "waiting": 0 });
+    let status = status_value(db, ingest, &updates);
+    let queue: Vec<i64> = status["queue"]
+        .as_array()
+        .map(|items| items.iter().filter_map(Value::as_i64).collect())
+        .unwrap_or_default();
+    let waiting = queue
+        .iter()
+        .position(|queued| *queued == id)
+        .map(|at| at as i64 + 1);
+    let active = status["activeJob"].as_i64();
+    let paused = ingest.is_some_and(|ingest| !ingest.over && ingest.paused);
+    let progress = ingest
+        .filter(|ingest| ingest.job_id == id && !ingest.over)
+        .map(|ingest| ingest.scan("running"));
+    if active == Some(id) {
+        return json!({
+            "state": "running", "paused": paused,
+            "progress": progress.map(|progress| serde_json::to_value(progress).unwrap_or(Value::Null)),
+            "queue_position": null, "errors": 0, "error_samples": [], "resume_stage": null,
+        });
+    }
+    let queued = job.is_some_and(|job| job["status"] == json!("queued"));
+    if waiting.is_some() || queued {
+        return json!({
+            "state": "queued", "paused": false, "progress": null,
+            "queue_position": waiting,
+            "errors": 0, "error_samples": [], "resume_stage": null,
+        });
+    }
+    if job.is_some_and(|job| job["status"] == json!("scanning")) {
+        return json!({
+            "state": "running", "paused": false,
+            "progress": progress.map(|progress| serde_json::to_value(progress).unwrap_or(Value::Null)),
+            "queue_position": null, "errors": 0, "error_samples": [], "resume_stage": null,
+        });
+    }
+    let state = match job {
+        None => "done",
+        Some(job) => match job["status"].as_str().unwrap_or_default() {
+            "done_errors" => "done_errors",
+            "error" => "error",
+            "stopped" | "incomplete" | "indexed" => "stopped",
+            _ => "done",
+        },
+    };
+    json!({
+        "state": state, "paused": false, "progress": null, "queue_position": null,
+        "errors": job.map(|job| job["errors"].clone()).unwrap_or(json!(0)),
+        "error_samples": job.map(|job| job["error_samples"].clone()).unwrap_or(json!([])),
+        "resume_stage": if state == "done" { "done" } else { "scan" },
+    })
+}
+
+/// `shoot_stats` for an album of `frames` frames, exactly the browser mock's
+/// arithmetic.
+fn shoot_stats(frames: usize) -> Value {
+    let frames = frames as i64;
+    let subjects = frames * 4;
+    let round = |value: f64| value.round() as i64;
+    let sharp = round(subjects as f64 * 0.42);
+    let soft = round(subjects as f64 * 0.48);
+    let from = 1_789_099_920; // Date.UTC(2026, 8, 8, 9, 12) / 1000
+    json!({
+        "frames": frames, "copies_hidden": 0, "size_bytes": frames * 24_300_000, "backfilled": 0,
+        "cameras": [{ "name": "Canon EOS R7", "count": frames }],
+        "lenses": [
+            { "name": "EF100-400mm", "count": round(frames as f64 * 0.7) },
+            { "name": "RF24-70mm", "count": round(frames as f64 * 0.3) },
+        ],
+        "most_used": {
+            "camera": "Canon EOS R7", "lens": "EF100-400mm",
+            "f_number": 5.6, "shutter": 0.001, "iso": 400, "focal_length": 400,
+        },
+        "f_numbers": [
+            { "value": 5.6, "count": round(frames as f64 * 0.6) },
+            { "value": 4, "count": round(frames as f64 * 0.4) },
+        ],
+        "shutters": [
+            { "value": 0.001, "count": round(frames as f64 * 0.7) },
+            { "value": 0.002, "count": round(frames as f64 * 0.3) },
+        ],
+        "isos": [
+            { "value": 100, "count": round(frames as f64 * 0.55) },
+            { "value": 1600, "count": round(frames as f64 * 0.45) },
+        ],
+        "focal_lengths": [{ "value": 400, "count": frames }],
+        "pans": round(frames as f64 * 0.3), "bursts": round(frames as f64 / 5.0),
+        "blurred": (subjects - sharp - soft).max(0), "soft": soft, "sharp": sharp,
+        "af": {
+            "frames": frames, "missing": 0, "off_subject": round(frames as f64 * 0.05),
+            "no_subject": 1, "soft": 3,
+        },
+        "keepers": round(frames as f64 * 0.25), "rejected": 4,
+        "stars": [
+            { "value": 3, "count": round(frames as f64 * 0.4) },
+            { "value": 5, "count": round(frames as f64 * 0.25) },
+        ],
+        "taken_from": from, "taken_to": from + 6 * 3600,
+        "catalog_match": {
+            "matched": round(frames as f64 * 0.66), "compared": frames, "percent": 66,
+        },
+    })
+}
+
+/// `global_stats` over the album list, exactly the browser mock's arithmetic.
+fn global_stats(jobs: &[Value]) -> Value {
+    let albums = jobs.len() as i64;
+    let frames: i64 = jobs
+        .iter()
+        .map(|job| job["total"].as_i64().unwrap_or(0))
+        .sum();
+    let round = |value: f64| value.round() as i64;
+    let complete = (albums - 1).max(0);
+    let shot = if complete > 0 {
+        round(frames as f64 * 0.98)
+    } else {
+        0
+    };
+    let subjects = round(frames as f64 * 3.6);
+    let sharp = round(subjects as f64 * 0.38);
+    let soft = round(subjects as f64 * 0.58);
+    let shooting = frames * 30;
+    json!({
+        "albums": albums, "complete_albums": complete,
+        "frames": frames, "complete_frames": shot,
+        "copies_hidden": 2437, "size_bytes": frames * 24_300_000,
+        "cameras": [
+            { "name": "Canon EOS R7", "count": round(shot as f64 * 0.96) },
+            { "name": "Canon EOS R5", "count": shot - round(shot as f64 * 0.96) },
+        ],
+        "lenses": [
+            { "name": "RF-S 18-150mm", "count": round(shot as f64 * 0.52) },
+            { "name": "EF100-400mm", "count": round(shot as f64 * 0.28) },
+            { "name": "RF24-70mm", "count": round(shot as f64 * 0.12) },
+            { "name": "50mm", "count": round(shot as f64 * 0.05) },
+            { "name": "85mm", "count": round(shot as f64 * 0.02) },
+            { "name": "24mm", "count": round(shot as f64 * 0.01) },
+        ],
+        "most_used": {
+            "camera": "Canon EOS R7", "lens": "RF-S 18-150mm",
+            "f_number": 6.3, "shutter": 0.008, "iso": 800, "focal_length": 150,
+        },
+        "f_numbers": [
+            { "value": 6.3, "count": round(shot as f64 * 0.42) },
+            { "value": 5.6, "count": round(shot as f64 * 0.31) },
+            { "value": 4, "count": round(shot as f64 * 0.18) },
+        ],
+        "shutters": [
+            { "value": 0.001, "count": round(shot as f64 * 0.46) },
+            { "value": 0.002, "count": round(shot as f64 * 0.33) },
+        ],
+        "isos": [
+            { "value": 100, "count": round(shot as f64 * 0.5) },
+            { "value": 400, "count": round(shot as f64 * 0.3) },
+            { "value": 1600, "count": round(shot as f64 * 0.2) },
+        ],
+        "focal_lengths": [
+            { "value": 18, "count": round(shot as f64 * 0.2) },
+            { "value": 150, "count": round(shot as f64 * 0.55) },
+            { "value": 400, "count": round(shot as f64 * 0.25) },
+        ],
+        "pans": round(frames as f64 * 0.28), "bursts": round(frames as f64 / 8.0),
+        "blurred": (subjects - sharp - soft).max(0), "soft": soft, "sharp": sharp,
+        "af": {
+            "frames": frames, "missing": 0, "off_subject": round(frames as f64 * 0.04),
+            "no_subject": round(frames as f64 * 0.01), "soft": round(frames as f64 * 0.02),
+        },
+        "keepers": round(frames as f64 * 0.15), "rejected": 3,
+        "shooting_seconds": shooting,
+        "average_shoot_seconds": if albums > 0 { round(shooting as f64 / albums as f64) } else { 0 },
+        "longest_shoot_seconds": round(shooting as f64 / 5.0),
+        "timed_albums": albums,
+    })
+}
+
+/// A finished start-up, so the splash never waits for an engine that will not
+/// open. The steps are the real engine's five.
+fn startup_ready() -> Value {
+    let step = |id: &str, label: &str| {
+        json!({
+            "step": id, "label": label, "detail": null, "model": null, "error": null, "ms": 0,
+        })
+    };
+    json!({
+        "step": "ready", "label": "Ready", "detail": null, "model": null, "error": null,
+        "done": 5, "total": 5, "ready": true,
+        "completed": [
+            step("library", "Opening your library"),
+            step("albums", "Checking for unfinished scans"),
+            step("models", "Checking models"),
+            step("exiftool", "Looking for ExifTool"),
+            step("gpu", "Checking the graphics card"),
+        ],
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::OnceLock;
+
+    /// One mock for the whole file: every action test reads the same seeded
+    /// album, exactly as one browser tab read one `makeDb()`.
+    fn mock() -> &'static Arc<Mock> {
+        static MOCK: OnceLock<Arc<Mock>> = OnceLock::new();
+        MOCK.get_or_init(|| Mock::new(Some(64), "splash"))
+    }
+
+    fn call(action: &str, args: Value) -> Value {
+        mock().call(action, args).expect("the mock engine answers")
+    }
+
+    /// `mock.ts` `review`: `{ frames: db.frames, detections: db.dets }` for the
+    /// 64-frame default album. The numbers below are that file's arithmetic
+    /// with `count = 64`: `rating = 0.5 + ((i * 37) % 48) / 100`,
+    /// `burst_key = floor(i / 5)`, `manual_stars` 5 at `i % 9 === 4`, the car
+    /// box `x1 = (0.38 + ... - s / 2) * 6000` at `i = 0`, and so on.
+    #[test]
+    fn review_returns_the_browser_mocks_seeded_frames_and_detections() {
+        let payload = call("review", json!({ "jobId": 1 }));
+        let frames = payload["frames"].as_array().expect("frames");
+        let detections = payload["detections"].as_array().expect("detections");
+        assert_eq!(frames.len(), 64);
+        assert_eq!(detections.len(), 64);
+
+        let first = &frames[0];
+        assert_eq!(first["id"], json!(1000));
+        assert!(first["path"]
+            .as_str()
+            .unwrap()
+            .ends_with("2026/10/Challenge Bathurst/IMG_4200.CR3"));
+        assert!(first["thumb_path"]
+            .as_str()
+            .unwrap()
+            .ends_with("thumb-1000.jpg"));
+        assert_eq!(first["rating"], json!(0.5));
+        assert_eq!(first["burst_key"], json!(0));
+        assert_eq!(first["rejected"], json!(0));
+        assert_eq!(first["picked"], json!(0));
+        assert_eq!(first["width"], json!(6000));
+        assert_eq!(first["height"], json!(4000));
+        assert_eq!(first["manual_stars"], Value::Null);
+
+        // i = 4: soft is false, so `i % 9 === 4` gives five hand stars.
+        assert_eq!(frames[4]["id"], json!(1004));
+        assert_eq!(frames[4]["rating"], json!(0.54));
+        assert_eq!(frames[4]["manual_stars"], json!(5));
+        // i = 10: burst 2 (`floor(i / 5)`) is the all-soft burst, no hand stars.
+        assert_eq!(frames[10]["burst_key"], json!(2));
+        assert_eq!(frames[10]["rating"], json!(0.64));
+        assert_eq!(frames[10]["manual_stars"], Value::Null);
+        assert_eq!(frames[10]["catalog_label"], json!("green"));
+        // i = 22: `i % 17 === 5`.
+        assert_eq!(frames[22]["picked"], json!(1));
+
+        let det = &detections[0];
+        assert_eq!(det["id"], json!(5000));
+        assert_eq!(det["image_id"], json!(1000));
+        assert_eq!(det["cls"], json!("car"));
+        assert_eq!(det["x1"], json!(780.0));
+        assert_eq!(det["y1"], json!(1520.0));
+        assert_eq!(det["x2"], json!(3780.0));
+        assert_eq!(det["y2"], json!(2960.0));
+        assert_eq!(det["number"], json!("17"));
+        assert_eq!(det["plate"], json!("TSM17"));
+        assert_eq!(
+            det["rating_verdict"],
+            json!("poor"),
+            "0.5 is below the browser mock's 0.6 fair line"
+        );
+        assert_eq!(det["burst_pick"], json!(1));
+        assert_eq!(det["region_type"], json!("vehicle"));
+        assert_eq!(det["read_at"].as_f64(), Some(1_789_000_000.0));
+
+        // The typed hot path carries the same frames: `review()` is what the
+        // Review screen reads, and it must not go through the JSON above.
+        let typed = mock().review(1).expect("the typed payload");
+        assert_eq!(typed.frames.len(), 64);
+        assert_eq!(typed.frames[0].id, 1000);
+        assert_eq!(typed.frames[0].rating, Some(0.5));
+        assert_eq!(typed.frames[10].burst_key, Some(2));
+        assert_eq!(typed.frames[10].manual_stars, None);
+        assert_eq!(typed.detections[0].x1, Some(780.0));
+        assert_eq!(typed.detections[0].number.as_deref(), Some("17"));
+        assert!(!typed.taste_head, "the mock has no learned taste head");
+    }
+
+    /// `mock.ts` `shoot_stats` with `frames = 64`: `subjects = 256`,
+    /// `sharp = round(256 * 0.42) = 108`, `soft = round(256 * 0.48) = 123`,
+    /// `blurred = 256 - 108 - 123 = 25`, `size_bytes = 64 * 24_300_000`.
+    #[test]
+    fn shoot_stats_is_the_browser_mocks_arithmetic() {
+        let stats = call("shoot_stats", json!({}));
+        assert_eq!(stats["frames"], json!(64));
+        assert_eq!(stats["copies_hidden"], json!(0));
+        assert_eq!(stats["size_bytes"], json!(1_555_200_000i64));
+        assert_eq!(
+            stats["cameras"],
+            json!([{ "name": "Canon EOS R7", "count": 64 }])
+        );
+        assert_eq!(stats["lenses"][0]["count"], json!(45)); // round(64 * 0.7)
+        assert_eq!(stats["lenses"][1]["count"], json!(19)); // round(64 * 0.3)
+        assert_eq!(stats["pans"], json!(19)); // round(64 * 0.3)
+        assert_eq!(stats["bursts"], json!(13)); // round(64 / 5)
+        assert_eq!(stats["sharp"], json!(108));
+        assert_eq!(stats["soft"], json!(123));
+        assert_eq!(stats["blurred"], json!(25));
+        assert_eq!(stats["keepers"], json!(16)); // round(64 * 0.25)
+        assert_eq!(stats["af"]["off_subject"], json!(3)); // round(64 * 0.05)
+        assert_eq!(stats["af"]["no_subject"], json!(1));
+        assert_eq!(stats["af"]["soft"], json!(3));
+        assert_eq!(stats["isos"][0]["count"], json!(35)); // round(64 * 0.55)
+        assert_eq!(stats["isos"][1]["count"], json!(29)); // round(64 * 0.45)
+        assert_eq!(stats["f_numbers"][0]["count"], json!(38)); // round(64 * 0.6)
+        assert_eq!(stats["f_numbers"][1]["count"], json!(26)); // round(64 * 0.4)
+        assert_eq!(stats["stars"][0], json!({ "value": 3, "count": 26 }));
+        assert_eq!(stats["stars"][1], json!({ "value": 5, "count": 16 }));
+        assert_eq!(
+            stats["catalog_match"],
+            json!({ "matched": 42, "compared": 64, "percent": 66 })
+        );
+        // Date.UTC(2026, 8, 8, 9, 12) / 1000, to the second.
+        assert_eq!(stats["taken_from"], json!(1_789_099_920i64));
+        assert_eq!(stats["taken_to"], json!(1_789_099_920i64 + 6 * 3600));
+    }
+
+    /// `mock.ts` `global_stats`: the four albums total 1284 + 612 + 120 + 340 =
+    /// 2356 frames, `shot = round(2356 * 0.98) = 2309`, `subjects = round(2356
+    /// * 3.6) = 8482`, `sharp = 3223`, `soft = 4920`, `blurred = 339`.
+    #[test]
+    fn global_stats_is_the_browser_mocks_arithmetic() {
+        let stats = call("global_stats", json!({}));
+        assert_eq!(stats["albums"], json!(4));
+        assert_eq!(stats["complete_albums"], json!(3));
+        assert_eq!(stats["frames"], json!(2356));
+        assert_eq!(stats["complete_frames"], json!(2309));
+        assert_eq!(stats["size_bytes"], json!(2356i64 * 24_300_000));
+        assert_eq!(stats["size_bytes"], json!(57_250_800_000i64));
+        assert_eq!(stats["sharp"], json!(3223));
+        assert_eq!(stats["soft"], json!(4920));
+        assert_eq!(stats["blurred"], json!(339));
+        assert_eq!(stats["pans"], json!(660)); // round(2356 * 0.28)
+        assert_eq!(stats["bursts"], json!(295)); // round(2356 / 8)
+        assert_eq!(stats["keepers"], json!(353)); // round(2356 * 0.15)
+        assert_eq!(stats["shooting_seconds"], json!(70_680)); // 2356 * 30
+        assert_eq!(stats["average_shoot_seconds"], json!(17_670));
+        assert_eq!(stats["longest_shoot_seconds"], json!(14_136));
+        assert_eq!(stats["timed_albums"], json!(4));
+        // round(2309 * 0.96) = 2217, the rest 92.
+        assert_eq!(
+            stats["cameras"],
+            json!([
+                { "name": "Canon EOS R7", "count": 2217 },
+                { "name": "Canon EOS R5", "count": 92 },
+            ])
+        );
+        assert_eq!(stats["lenses"][0]["count"], json!(1201)); // round(2309 * 0.52)
+        assert_eq!(stats["af"]["off_subject"], json!(94)); // round(2356 * 0.04)
+        assert_eq!(stats["af"]["no_subject"], json!(24)); // round(2356 * 0.01)
+        assert_eq!(stats["af"]["soft"], json!(47)); // round(2356 * 0.02)
+        assert_eq!(stats["rejected"], json!(3));
+        assert_eq!(stats["copies_hidden"], json!(2437));
+    }
+
+    /// `makeDb()`'s `jobs` list, verbatim: four albums, ids 1-4, with the
+    /// browser mock's totals, done counts, statuses and creation seconds.
+    #[test]
+    fn jobs_are_the_browser_mocks_four_albums() {
+        let jobs = call("jobs", json!({}));
+        let jobs = jobs.as_array().expect("albums");
+        assert_eq!(jobs.len(), 4);
+        let summary: Vec<(i64, String, String, i64, i64, i64)> = jobs
+            .iter()
+            .map(|job| {
+                (
+                    get_i64(job, "id"),
+                    job["label"].as_str().unwrap_or_default().to_string(),
+                    job["status"].as_str().unwrap_or_default().to_string(),
+                    get_i64(job, "total"),
+                    get_i64(job, "done"),
+                    get_i64(job, "created_at"),
+                )
+            })
+            .collect();
+        assert_eq!(
+            summary[0],
+            (
+                1,
+                "Challenge Bathurst".into(),
+                "done".into(),
+                1284,
+                1284,
+                1_789_000_000
+            )
+        );
+        assert_eq!(
+            summary[1],
+            (
+                2,
+                "Island Classic".into(),
+                "done".into(),
+                612,
+                612,
+                1_786_000_000
+            )
+        );
+        assert_eq!(
+            summary[2],
+            (
+                3,
+                "Hillclimb Sprint Day".into(),
+                "scanning".into(),
+                120,
+                62,
+                1_789_900_000
+            )
+        );
+        assert_eq!(
+            summary[3],
+            (
+                4,
+                "Summer Twilight Meet".into(),
+                "stopped".into(),
+                340,
+                118,
+                1_783_000_000
+            )
+        );
+        assert!(jobs[0]["root"]
+            .as_str()
+            .unwrap()
+            .ends_with("Pictures/2026/10/Challenge Bathurst"));
+        assert_eq!(summary[0].1, "Challenge Bathurst");
+    }
+
+    /// `mock.ts` `bootstrap`: the first paint's payload, with the browser mock's
+    /// settings object (motorsport profile, 0.35 confidence, the vehicles
+    /// reader, automatic model size) and its idle status.
+    #[test]
+    fn bootstrap_seeds_the_browser_mocks_settings_and_status() {
+        let boot = call("bootstrap", json!({}));
+        assert_eq!(boot["jobs"].as_array().map(Vec::len), Some(4));
+        let settings = &boot["settings"];
+        assert_eq!(settings["scan_profile"], json!("motorsport"));
+        assert_eq!(settings["detect_conf"], json!(0.35));
+        assert_eq!(settings["min_box_fraction"], json!(0.04));
+        assert_eq!(settings["max_vehicles_per_frame"], json!(8));
+        assert_eq!(settings["vlm_pack"], json!("vehicles"));
+        assert_eq!(settings["model_size"], json!("auto"));
+        assert_eq!(settings["sharp_at"], json!(0.8));
+        assert_eq!(settings["workflow_mode"], json!("both"));
+        assert_eq!(settings["identify_vision_workers"], json!(2));
+        assert_eq!(boot["status"]["activeJob"], Value::Null);
+        assert_eq!(boot["status"]["modelUpdates"], json!(0));
+        assert_eq!(boot["modelUpdates"]["waiting"], json!(0));
+        assert_eq!(boot["identifyVram"], Value::Null);
+        assert_eq!(boot["install_kind"], json!("standard"));
+        assert_eq!(boot["dev"], json!(false));
+        assert_eq!(boot["devHome"], json!("~/.conrod-dev"));
+        let models = boot["models"].as_array().expect("model rows");
+        assert_eq!(models.len(), 9);
+        assert_eq!(models[0]["id"], json!("detector"));
+        assert_eq!(models[1]["id"], json!("faces"));
+        assert_eq!(models[6]["id"], json!("decider"));
+        assert_eq!(models[8]["id"], json!("quality"));
+    }
+
+    /// `mock.ts` `worker_limits`: 12 cores, the four pools at their defaults
+    /// (4 / 6 / 1 / 3) with min 1 and the browser mock's maxima, and its note.
+    #[test]
+    fn worker_limits_are_the_browser_mocks_answer() {
+        let limits = call("worker_limits", json!({}));
+        assert_eq!(limits["cores"], json!(12));
+        assert_eq!(
+            limits["preview"],
+            json!({ "current": 4, "min": 1, "max": 8, "default": 4, "live": false })
+        );
+        assert_eq!(
+            limits["cull"],
+            json!({ "current": 6, "min": 1, "max": 10, "default": 6, "live": false })
+        );
+        assert_eq!(
+            limits["detect"],
+            json!({ "current": 1, "min": 1, "max": 2, "default": 1, "live": false })
+        );
+        assert_eq!(
+            limits["identify"],
+            json!({ "current": 3, "min": 1, "max": 4, "default": 3, "live": false })
+        );
+        assert_eq!(
+            limits["note"],
+            json!("Worker counts apply to the next scan; a running pool cannot be resized.")
+        );
+    }
+
+    /// `summary` and `identified` for the same album: 64 scanned, 48 subjects
+    /// read (`i % 4 !== 3`), and the browser mock's fixed review counts.
+    #[test]
+    fn summary_and_identified_match_the_browser_mock() {
+        let summary = call("summary", json!({}));
+        assert_eq!(
+            summary["images"],
+            json!({ "scanned": 64, "written": 0, "errors": 0 })
+        );
+        assert_eq!(
+            summary["counts"],
+            json!({ "numbered": 48, "plated": 48, "to_review": 12 })
+        );
+
+        let rows = call("identified", json!({ "jobId": 1 }));
+        assert_eq!(rows["total"], json!(48));
+        assert_eq!(rows["shown"], json!(48));
+        assert_eq!(rows["unreviewed"], json!(48));
+        let rows = rows["rows"].as_array().expect("rows");
+        assert_eq!(rows.len(), 48);
+        assert_eq!(rows[0]["number"], json!("17"));
+        assert_eq!(rows[0]["number_conf"], json!(0.9));
+        assert_eq!(rows[0]["plate_conf"], json!(0.8));
+        assert!(rows[0]["frame_path"]
+            .as_str()
+            .unwrap()
+            .ends_with("IMG_4200.CR3"));
+        assert!(rows[0]["frame_thumb"]
+            .as_str()
+            .unwrap()
+            .ends_with("thumb-1000.jpg"));
+    }
+
+    /// The splash never waits: the mock reports the engine's five start-up
+    /// steps finished on the first snapshot.
+    #[test]
+    fn snapshots_report_a_finished_startup_and_the_idle_status() {
+        let snapshots = mock().snapshots();
+        let startup = snapshots.startup.expect("a start-up snapshot");
+        assert_eq!(startup["ready"], json!(true));
+        assert_eq!(startup["done"], json!(5));
+        let status = snapshots.status.expect("a status snapshot");
+        assert_eq!(status["activeJob"], Value::Null);
+        assert_eq!(
+            status["tasks"][0]["label"],
+            json!("Identify Challenge Bathurst")
+        );
+        assert_eq!(status["tasks"][0]["state"], json!("done"));
+    }
+
+    /// The ingest timeline is the browser mock's: within half a minute the six
+    /// scan lanes are working, and a long run ends "done" with all twelve cars
+    /// read by the three vision workers.
+    #[test]
+    fn the_ingest_timeline_scans_groups_picks_and_reads_the_cars() {
+        let dir = std::env::temp_dir().join(format!("conrod-mock-ingest-{}", std::process::id()));
+        let images = Library::new(dir, FIRST_ID, 0);
+        let mut ingest = Ingest::new(3, Mode::Ingest, 60, 12, images, mock_os());
+        assert_eq!(ingest.phase, Phase::Scan);
+        ingest.step(30.0);
+        assert_eq!(ingest.phase, Phase::Scan, "still scanning at 30 s");
+        assert!(ingest.finished > 0, "some frames are through the lanes");
+        let scan = ingest.scan("running");
+        assert_eq!(scan.stage_count, 9);
+        assert_eq!(scan.pipeline.stages.len(), 9);
+        assert_eq!(scan.pipeline.workers.len(), 6);
+        assert_eq!(scan.pipeline.stages[0].id, "read");
+        assert_eq!(scan.pipeline.stages[4].id, "identify:ocr");
+        assert_eq!(scan.pipeline.stages[8].id, "pick");
+        assert!(scan.total > 0);
+
+        ingest.step(200.0);
+        assert!(ingest.over, "the run is over");
+        assert_eq!(ingest.ended, Some(true));
+        assert_eq!(ingest.phase, Phase::Done);
+        assert_eq!(ingest.identify("done").done, 12);
+        assert_eq!(ingest.scan("done").state, "done");
+    }
+}

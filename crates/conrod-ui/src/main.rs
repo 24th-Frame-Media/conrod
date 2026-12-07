@@ -26,6 +26,7 @@ use slint::ComponentHandle;
 
 use bridge::pump::{apply_startup, Pump};
 use bridge::real::Real;
+use bridge::EngineApi;
 
 fn main() -> std::process::ExitCode {
     match run() {
@@ -75,39 +76,54 @@ fn run() -> Result<(), String> {
     // a failure, and the engine itself once it is open.
     let startup_slot: Arc<Mutex<Option<serde_json::Value>>> = Arc::new(Mutex::new(None));
     let error_slot: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
-    let engine_slot: Arc<Mutex<Option<Arc<Real>>>> = Arc::new(Mutex::new(None));
+    let engine_slot: Arc<Mutex<Option<Arc<dyn EngineApi>>>> = Arc::new(Mutex::new(None));
+    // Only a real run has a `Desktop` to stop at exit; `--mock` has none.
+    let desktop_slot: Arc<Mutex<Option<Arc<Desktop>>>> = Arc::new(Mutex::new(None));
     {
         let startup_slot = startup_slot.clone();
         let error_slot = error_slot.clone();
         let engine_slot = engine_slot.clone();
+        let desktop_slot = desktop_slot.clone();
         let root = root.clone();
+        // `--mock` opens the invented album instead of the database (L26).
+        let mock = cli.mock;
+        let mock_frames = cli.frames;
+        let mock_page = cli.page.clone();
         std::thread::Builder::new()
             .name("conrod-engine-open".into())
-            .spawn(move || match Desktop::open(root) {
-                Ok(desktop) => {
-                    conrod_engine::lightroom::sync_on_start(&desktop);
-                    conrod_engine::operations::enable_auto_apply();
-                    // Once a day, off the start-up path: newer builds of
-                    // Conrod's own models.
-                    conrod_engine::updates::start_background(&desktop);
-                    // The splash listens from here on; the first two steps ran
-                    // inside `Desktop::open`, and the tracker sends its current
-                    // state as soon as the sink is set.
-                    let slot = startup_slot.clone();
-                    desktop.startup.set_sink(move |status| {
-                        *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(status);
-                    });
-                    let steps = desktop.clone();
-                    std::thread::Builder::new()
-                        .name("conrod-startup".into())
-                        .spawn(move || conrod_engine::startup::run(&steps, true))
-                        .expect("a thread for the start-up steps");
+            .spawn(move || {
+                if mock {
                     *engine_slot.lock().unwrap_or_else(|e| e.into_inner()) =
-                        Some(Real::new(desktop));
+                        Some(bridge::mock::Mock::new(mock_frames, &mock_page));
+                    return;
                 }
-                Err(error) => {
-                    *error_slot.lock().unwrap_or_else(|e| e.into_inner()) =
-                        Some(format!("Could not open your library: {error}"));
+                match Desktop::open(root) {
+                    Ok(desktop) => {
+                        conrod_engine::lightroom::sync_on_start(&desktop);
+                        conrod_engine::operations::enable_auto_apply();
+                        // Once a day, off the start-up path: newer builds of
+                        // Conrod's own models.
+                        conrod_engine::updates::start_background(&desktop);
+                        // The splash listens from here on; the first two steps ran
+                        // inside `Desktop::open`, and the tracker sends its current
+                        // state as soon as the sink is set.
+                        let slot = startup_slot.clone();
+                        desktop.startup.set_sink(move |status| {
+                            *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(status);
+                        });
+                        let steps = desktop.clone();
+                        std::thread::Builder::new()
+                            .name("conrod-startup".into())
+                            .spawn(move || conrod_engine::startup::run(&steps, true))
+                            .expect("a thread for the start-up steps");
+                        *engine_slot.lock().unwrap_or_else(|e| e.into_inner()) =
+                            Some(Real::new(desktop.clone()));
+                        *desktop_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(desktop);
+                    }
+                    Err(error) => {
+                        *error_slot.lock().unwrap_or_else(|e| e.into_inner()) =
+                            Some(format!("Could not open your library: {error}"));
+                    }
                 }
             })
             .map_err(|error| format!("starting the engine thread: {error}"))?;
@@ -182,7 +198,6 @@ fn run() -> Result<(), String> {
     // From L11 the screens read these; L10 accepts them now so capture scripts
     // keep the same shape between lanes.
     let _ = (&cli.state, &cli.theme, &cli.sheet);
-    let _ = cli.frames;
 
     slint::run_event_loop().map_err(|error| format!("the event loop: {error}"))?;
 
@@ -196,9 +211,14 @@ fn run() -> Result<(), String> {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .clone();
-    if let Some(engine) = engine {
+    drop(engine);
+    let desktop = desktop_slot
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take();
+    if let Some(desktop) = desktop {
         conrod_engine::builtin_vlm::service().shutdown();
-        let _ = engine.desktop().run(Command::Stop {});
+        let _ = desktop.run(Command::Stop {});
     }
     if capture::FAILED.load(std::sync::atomic::Ordering::Relaxed) {
         return Err("the snapshot was not written".into());
