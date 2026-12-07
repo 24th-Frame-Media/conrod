@@ -1,0 +1,1298 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Adapted from greycard crates/greycard-slint/ui/controls.slint @0f3e037
+
+// The controls, built on the tokens: each interactive one has its rest,
+// hover, pressed, and disabled states, a keyboard focus ring, and Space or
+// Enter to activate it. Icons are Lucide (ISC, see icons/LICENSE), tinted
+// here. Display-only pieces (Icon, KeyHint, Spinner, Pill) say what they
+// are to a screen reader and take no focus: the React UI draws them as
+// spans too, and a grid of a thousand pills must not add a thousand stops
+// to Tab.
+
+import { Theme } from "theme.slint";
+
+// The window's one hover text, written by whatever has rested under the
+// pointer (a `TipArea`) and drawn by the window over everything (a
+// `TipLayer`): it watches `serial`, which moves on every show and every
+// hide, so the same words twice running still show.
+export global Tips {
+    out property <string> text;
+    out property <length> x;
+    out property <length> y;
+    out property <int> serial;
+    /// How long the pointer rests before a tip comes up.
+    out property <duration> rest: 600ms;
+    public function show(words: string, at-x: length, at-y: length) {
+        self.text = words;
+        self.x = at-x;
+        self.y = at-y;
+        self.serial += 1;
+    }
+    public function hide() {
+        self.show("", 0, 0);
+    }
+}
+
+// A TouchArea for something that shows a picture and no words: after the
+// pointer has rested on it for a moment, `words` (one or two, the absolute
+// minimum) come up at the pointer through `Tips`, and go on leaving, on a
+// press, and wherever the window takes the text down. Empty words, no tip.
+// The accessible label stays the control's own.
+export component TipArea inherits TouchArea {
+    in property <string> words;
+    property <bool> tipped;
+    function untip() {
+        if (root.tipped) {
+            root.tipped = false;
+            Tips.hide();
+        }
+    }
+    Timer {
+        interval: Tips.rest;
+        running: root.has-hover && !root.tipped && root.words != "";
+        triggered => {
+            root.tipped = true;
+            Tips.show(root.words, root.absolute-position.x, root.absolute-position.y + root.height + 2px);
+        }
+    }
+    /// A press of any button, after the tip is taken down.
+    callback down(PointerEvent);
+    /// A release of any button.
+    callback up(PointerEvent);
+    /// A press that ends with no release: the grab lost (the window left,
+    /// another took the pointer).
+    callback canceled();
+    changed has-hover => { if (!root.has-hover) { root.untip(); } }
+    // Words taken away while up (the control gone quiet): the tip too.
+    changed words => { if (root.words == "") { root.untip(); } }
+    pointer-event(e) => {
+        if (e.kind == PointerEventKind.down) {
+            root.untip();
+            root.down(e);
+        } else if (e.kind == PointerEventKind.up) {
+            root.up(e);
+        } else if (e.kind == PointerEventKind.cancel) {
+            root.canceled();
+        }
+    }
+}
+
+// The window's only tip plate, laid over everything: `Tips` says where and
+// what, and this keeps the plate inside the window's edges and above the
+// pointer's own line when the window is too short below it.
+export component TipLayer inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: transparent;
+    tip := Rectangle {
+        visible: Tips.text != "";
+        x: clamp(Tips.x, Theme.space-1, max(Theme.space-1, parent.width - self.width - Theme.space-1));
+        y: Tips.y + self.height + Theme.space-1 > parent.height
+            ? max(Theme.space-1, Tips.y - self.height - Theme.space-2)
+            : Tips.y;
+        width: words.preferred-width + 2 * Theme.space-2;
+        height: words.preferred-height + 2 * Theme.space-1;
+        background: Theme.sheet;
+        border-radius: Theme.radius-sm;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        words := Text {
+            accessible-role: none;
+            x: Theme.space-2;
+            y: Theme.space-1;
+            width: parent.width - 2 * Theme.space-2;
+            height: parent.height - 2 * Theme.space-1;
+            text: Tips.text;
+            color: Theme.text;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+/// A Lucide SVG, tinted with the words it sits beside. Size it with
+/// `icon-size` (16 px by default); a layout usually gives it its own cell.
+export component Icon inherits Image {
+    in property <length> icon-size: Theme.icon;
+    in property <color> tint: Theme.text;
+    in property <string> label;
+    width: root.icon-size;
+    height: root.icon-size;
+    colorize: root.tint;
+    image-fit: contain;
+    accessible-role: image;
+    accessible-label: root.label;
+}
+
+export enum ButtonKind {
+    primary,
+    secondary,
+    ghost,
+    danger,
+}
+
+/// A button: an optional icon and words, secondary by default, 28 px tall.
+/// Primary fills with the accent and writes `on-accent` on it; ghost has no
+/// plate until it is under the pointer; danger is the red outline.
+export component Button inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <ButtonKind> kind: ButtonKind.secondary;
+    in property <bool> enabled: true;
+    /// Words at the pointer after a rest, for a button whose text does not
+    /// already say everything (a primary "Import" that imports what?).
+    in property <string> tip;
+    callback clicked();
+    // To a screen reader a button named by its text, and whether it takes
+    // a hand. A button with a picture alone is named by its tip.
+    accessible-role: button;
+    accessible-label: root.text != "" ? root.text : root.tip;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if (root.enabled) {
+            root.clicked();
+        }
+    };
+    /// Whether the keys are the button's: a sheet that keeps Tab within
+    /// itself asks.
+    out property <bool> focused: fs.has-focus;
+    forward-focus: fs;
+    min-width: root.text == "" && root.icon.width > 0 ? Theme.control-height : 0px;
+    height: Theme.control-height;
+    border-radius: Theme.radius-sm;
+    border-width: !root.enabled ? 1px : fs.has-focus ? 2px : root.kind == ButtonKind.primary ? 0px : 1px;
+    border-color: !root.enabled ? Theme.border
+        : fs.has-focus ? Theme.focus-ring
+        : root.kind == ButtonKind.danger ? Theme.warn-red
+        : root.kind == ButtonKind.ghost ? transparent
+        : Theme.border-strong;
+    background: !root.enabled ? Theme.base
+        : root.kind == ButtonKind.primary
+            ? (ta.pressed ? Theme.accent-pressed : ta.has-hover ? Theme.accent-hover : Theme.fill)
+        : root.kind == ButtonKind.danger
+            ? (ta.pressed ? Theme.warn-red.mix(transparent, 0.22) : ta.has-hover ? Theme.warn-red.mix(transparent, 0.12) : transparent)
+        : root.kind == ButtonKind.ghost
+            ? (ta.pressed ? Theme.pressed : ta.has-hover ? Theme.hover : transparent)
+        : (ta.pressed ? Theme.pressed : ta.has-hover ? Theme.hover : Theme.raised);
+    animate background { duration: Theme.quick; }
+    /// The picture's colour: the words' unless the button asks its own.
+    out property <color> icon-color: !root.enabled ? Theme.text-muted
+        : root.kind == ButtonKind.primary ? Theme.on-accent
+        : root.kind == ButtonKind.danger ? Theme.warn-red
+        : root.kind == ButtonKind.ghost ? Theme.text-secondary
+        : Theme.text;
+    property <color> words-color: !root.enabled ? Theme.text-muted
+        : root.kind == ButtonKind.primary ? Theme.on-accent
+        : root.kind == ButtonKind.danger ? Theme.warn-red
+        : root.kind == ButtonKind.ghost ? (ta.has-hover || fs.has-focus ? Theme.text : Theme.text-secondary)
+        : Theme.text;
+    HorizontalLayout {
+        alignment: center;
+        spacing: root.text != "" && root.icon.width > 0 ? Theme.space-2 : 0px;
+        padding-left: root.text == "" ? 0px : Theme.space-3;
+        padding-right: root.text == "" ? 0px : Theme.space-3;
+        if root.icon.width > 0: Icon {
+            source: root.icon;
+            tint: root.icon-color;
+        }
+        if root.text != "": Text {
+            // Said once, by the button.
+            accessible-role: none;
+            text: root.text;
+            color: root.words-color;
+            font-size: Theme.font-sm;
+            font-weight: Theme.weight-medium;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    fs := FocusScope {
+        enabled: root.enabled;
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return) {
+                if (root.enabled) {
+                    root.clicked();
+                }
+                return accept;
+            }
+            return reject;
+        }
+    }
+    ta := TipArea {
+        words: root.tip;
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => {
+            fs.focus();
+            root.clicked();
+        }
+    }
+}
+
+/// A square button with a picture alone, its name and shortcut in its tip.
+export component IconButton inherits Rectangle {
+    in property <image> icon;
+    /// Its name: what a screen reader says, and the tip's first words.
+    in property <string> label;
+    /// The shortcut, shown after the tip ("P"): the key itself is the
+    /// window's, not this button's.
+    in property <string> shortcut;
+    in property <bool> enabled: true;
+    in property <bool> active: false;
+    callback clicked();
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-description: root.shortcut == "" ? "" : @tr("Shortcut {}", root.shortcut);
+    accessible-action-default => {
+        if (root.enabled) {
+            root.clicked();
+        }
+    };
+    out property <bool> focused: fs.has-focus;
+    forward-focus: fs;
+    width: Theme.control-height;
+    height: Theme.control-height;
+    border-radius: Theme.radius-sm;
+    border-width: fs.has-focus ? 2px : 0px;
+    border-color: Theme.focus-ring;
+    background: !root.enabled ? transparent
+        : root.active ? Theme.selection
+        : ta.pressed ? Theme.pressed
+        : ta.has-hover ? Theme.hover : transparent;
+    animate background { duration: Theme.quick; }
+    property <color> tint: !root.enabled ? Theme.text-muted : root.active ? Theme.accent : Theme.text-secondary;
+    Icon {
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        source: root.icon;
+        tint: root.tint;
+    }
+    property <string> words: root.shortcut == ""
+        ? root.label
+        : root.label + " · " + root.shortcut;
+    fs := FocusScope {
+        enabled: root.enabled;
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return) {
+                if (root.enabled) {
+                    root.clicked();
+                }
+                return accept;
+            }
+            return reject;
+        }
+    }
+    ta := TipArea {
+        words: root.words;
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => {
+            fs.focus();
+            root.clicked();
+        }
+    }
+}
+
+/// A button that splits: its words do the usual thing, the chevron at its
+/// right edge opens a menu instead (Space/Enter does the words, Down the
+/// menu). A click past the chevron's edge is the usual thing.
+export component SplitButton inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <ButtonKind> kind: ButtonKind.secondary;
+    in property <bool> enabled: true;
+    in property <string> tip;
+    callback clicked();
+    /// The menu asked for: at the button's bottom-right corner.
+    callback menu();
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if (root.enabled) {
+            root.clicked();
+        }
+    };
+    out property <bool> focused: fs.has-focus;
+    forward-focus: fs;
+    height: Theme.control-height;
+    border-radius: Theme.radius-sm;
+    border-width: !root.enabled ? 1px : fs.has-focus ? 2px : root.kind == ButtonKind.primary ? 0px : 1px;
+    border-color: !root.enabled ? Theme.border
+        : fs.has-focus ? Theme.focus-ring
+        : root.kind == ButtonKind.danger ? Theme.warn-red
+        : root.kind == ButtonKind.ghost ? transparent
+        : Theme.border-strong;
+    background: !root.enabled ? Theme.base
+        : root.kind == ButtonKind.primary
+            ? (ta.pressed ? Theme.accent-pressed : ta.has-hover ? Theme.accent-hover : Theme.fill)
+        : root.kind == ButtonKind.danger
+            ? (ta.pressed ? Theme.warn-red.mix(transparent, 0.22) : ta.has-hover ? Theme.warn-red.mix(transparent, 0.12) : transparent)
+        : root.kind == ButtonKind.ghost
+            ? (ta.pressed ? Theme.pressed : ta.has-hover ? Theme.hover : transparent)
+        : (ta.pressed ? Theme.pressed : ta.has-hover ? Theme.hover : Theme.raised);
+    animate background { duration: Theme.quick; }
+    property <bool> primary-words: root.kind == ButtonKind.primary;
+    property <color> words-color: !root.enabled ? Theme.text-muted
+        : root.primary-words ? Theme.on-accent
+        : root.kind == ButtonKind.danger ? Theme.warn-red
+        : root.kind == ButtonKind.ghost ? Theme.text-secondary : Theme.text;
+    out property <length> chevron-w: Theme.icon + 2 * Theme.space-2;
+    HorizontalLayout {
+        alignment: center;
+        spacing: root.text != "" && root.icon.width > 0 ? Theme.space-2 : 0px;
+        padding-left: root.text == "" ? 0px : Theme.space-3;
+        padding-right: root.chevron-w + Theme.space-1;
+        if root.icon.width > 0: Icon {
+            source: root.icon;
+            tint: root.words-color;
+        }
+        if root.text != "": Text {
+            accessible-role: none;
+            text: root.text;
+            color: root.words-color;
+            font-size: Theme.font-sm;
+            font-weight: Theme.weight-medium;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    divider := Rectangle {
+        x: root.width - root.chevron-w - 1px;
+        y: Theme.space-1;
+        width: 1px;
+        height: root.height - 2 * Theme.space-1;
+        background: root.primary-words ? Theme.on-accent.mix(transparent, 0.35) : Theme.border-strong;
+    }
+    // The chevron's strip, which a click there opens the menu from rather
+    // than clicking the button.
+    chevron := Rectangle {
+        x: root.width - root.chevron-w;
+        width: root.chevron-w;
+        height: root.height;
+        background: chevron-ta.pressed ? (root.primary-words ? Theme.accent-pressed : Theme.pressed)
+            : chevron-ta.has-hover ? (root.primary-words ? Theme.accent-hover : Theme.hover)
+            : transparent;
+        border-top-right-radius: Theme.radius-sm;
+        border-bottom-right-radius: Theme.radius-sm;
+        accessible-role: button;
+        accessible-label: @tr("More actions");
+        accessible-enabled: root.enabled;
+        accessible-action-default => {
+            if (root.enabled) {
+                root.menu();
+            }
+        };
+        Icon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            source: @image-url("icons/chevron-down.svg");
+            tint: root.words-color;
+        }
+        chevron-ta := TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+            clicked => {
+                fs.focus();
+                root.menu();
+            }
+        }
+    }
+    fs := FocusScope {
+        enabled: root.enabled;
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return) {
+                if (root.enabled) {
+                    root.clicked();
+                }
+                return accept;
+            }
+            if (e.text == Key.DownArrow) {
+                if (root.enabled) {
+                    root.menu();
+                }
+                return accept;
+            }
+            return reject;
+        }
+    }
+    ta := TipArea {
+        words: root.tip;
+        x: 0;
+        width: max(0, root.width - root.chevron-w);
+        height: root.height;
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => {
+            fs.focus();
+            root.clicked();
+        }
+    }
+}
+
+/// The small switch on its own: a header's fold or a setting that shows its
+/// label elsewhere. 28 x 16 px.
+export component Switch inherits Rectangle {
+    in-out property <bool> checked: true;
+    in property <bool> enabled: true;
+    /// Its name to a screen reader: the section's title.
+    in property <string> label;
+    /// Shown off whatever `checked` says: for a switch another section has
+    /// taken over, which keeps what it was set to for when it is handed
+    /// back.
+    in property <bool> force-off: false;
+    callback toggled();
+    width: 28px;
+    height: 16px;
+    border-radius: 8px;
+    property <bool> shown: root.checked && !root.force-off;
+    accessible-role: switch;
+    accessible-label: root.label;
+    accessible-checkable: true;
+    accessible-checked: root.shown;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if (root.enabled) {
+            fs.focus();
+            root.checked = !root.checked;
+            root.toggled();
+        }
+    };
+    property <bool> active: root.enabled && (ta.has-hover || ta.pressed || fs.has-focus);
+    background: !root.enabled ? Theme.border
+        : root.shown ? (root.active ? Theme.accent-hover : Theme.fill)
+        : (root.active ? Theme.hover : Theme.border-strong);
+    border-width: fs.has-focus ? 2px : 0px;
+    border-color: Theme.focus-ring;
+    animate background { duration: Theme.quick; }
+    Rectangle {
+        x: root.shown ? parent.width - self.width - 2px : 2px;
+        y: 2px;
+        width: 12px;
+        height: 12px;
+        border-radius: 6px;
+        background: root.enabled ? Theme.knob : Theme.text-muted;
+        animate x { duration: 120ms; easing: ease-out; }
+    }
+    fs := FocusScope {
+        enabled: root.enabled;
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return) {
+                if (root.enabled) {
+                    root.checked = !root.checked;
+                    root.toggled();
+                }
+                return accept;
+            }
+            return reject;
+        }
+    }
+    // Enabled either way: a disabled switch takes the press and does
+    // nothing, so it never falls through to the header row under it, which
+    // would fold the section.
+    ta := TouchArea {
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => {
+            if (root.enabled) {
+                fs.focus();
+                root.checked = !root.checked;
+                root.toggled();
+            }
+        }
+    }
+}
+
+/// A switch with its label in the row, the switch at the right edge. With
+/// `follows`, `checked` is the owner's binding to keep: a click or a key
+/// only asks, through `toggled`, and the switch shows whatever the owner's
+/// state comes to.
+export component Toggle inherits Rectangle {
+    in property <string> label;
+    in-out property <bool> checked: false;
+    in property <bool> enabled: true;
+    in property <bool> follows: false;
+    /// Why the switch stands down, when that wants saying: at the pointer
+    /// after a rest, greyed or not, and to a screen reader.
+    in property <string> tip;
+    callback toggled();
+    accessible-role: switch;
+    accessible-label: root.label;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-enabled: root.enabled;
+    accessible-description: root.tip;
+    accessible-action-default => {
+        if (!root.enabled) { return; }
+        fs.focus();
+        if (!root.follows) {
+            root.checked = !root.checked;
+        }
+        root.toggled();
+    };
+    height: Theme.control-height;
+    property <bool> active: root.enabled && (ta.has-hover || ta.pressed || fs.has-focus);
+    lbl := Text {
+        accessible-role: none;
+        x: 0;
+        width: max(0, root.width - 34px - Theme.space-2);
+        height: 100%;
+        text: root.label;
+        color: root.enabled ? Theme.text : Theme.text-muted;
+        font-size: Theme.font-sm;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    track := Rectangle {
+        x: max(0, root.width - self.width);
+        y: (root.height - self.height) / 2;
+        width: 34px;
+        height: 18px;
+        border-radius: 9px;
+        background: !root.enabled ? Theme.border
+            : root.checked ? (root.active ? Theme.accent-hover : Theme.fill)
+            : (root.active ? Theme.hover : Theme.border-strong);
+        border-width: fs.has-focus ? 2px : 0px;
+        border-color: Theme.focus-ring;
+        animate background { duration: Theme.quick; }
+        Rectangle {
+            x: root.checked ? parent.width - self.width - 2px : 2px;
+            y: 2px;
+            width: 14px;
+            height: 14px;
+            border-radius: 7px;
+            background: root.enabled ? Theme.knob : Theme.text-muted;
+            animate x { duration: 120ms; easing: ease-out; }
+        }
+    }
+    fs := FocusScope {
+        enabled: root.enabled;
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return) {
+                if (root.enabled) {
+                    if (!root.follows) {
+                        root.checked = !root.checked;
+                    }
+                    root.toggled();
+                }
+                return accept;
+            }
+            return reject;
+        }
+    }
+    // The words at the pointer: the tip, or else the whole label where the
+    // row cuts it short.
+    property <string> words: root.tip != "" ? root.tip
+        : lbl.preferred-width > lbl.width ? root.label : "";
+    ta := TipArea {
+        words: root.words;
+        enabled: root.enabled || root.words != "";
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => {
+            if (!root.enabled) { return; }
+            fs.focus();
+            if (!root.follows) {
+                root.checked = !root.checked;
+            }
+            root.toggled();
+        }
+    }
+}
+
+/// A box and a name: ticked, empty, or part-selected. The whole row is the
+/// target, as a React label's is.
+export component Checkbox inherits Rectangle {
+    in property <string> label;
+    in-out property <bool> checked: false;
+    /// A part of a group is on: drawn as a dash, and a click ticks all.
+    in property <bool> indeterminate: false;
+    in property <bool> enabled: true;
+    callback toggled();
+    accessible-role: checkbox;
+    accessible-label: root.label;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-enabled: root.enabled;
+    accessible-description: root.indeterminate ? @tr("Partially selected") : "";
+    accessible-action-default => {
+        if (root.enabled) {
+            root.checked = !root.checked;
+            root.toggled();
+        }
+    };
+    out property <bool> focused: fs.has-focus;
+    forward-focus: fs;
+    height: 20px;
+    // A row in a list asks for the full width; on its own it is as wide as
+    // its words.
+    out property <length> preferred-w: 16px + (root.label == "" ? 0px : Theme.space-2 + lbl.preferred-width);
+    min-width: root.preferred-w;
+    preferred-width: root.preferred-w;
+    box := Rectangle {
+        x: 0;
+        y: (root.height - self.height) / 2;
+        width: 16px;
+        height: 16px;
+        border-radius: 3px;
+        background: !root.enabled
+            ? (root.checked || root.indeterminate ? Theme.border-strong : Theme.base)
+            : root.checked || root.indeterminate ? Theme.accent
+            : ta.has-hover ? Theme.hover : Theme.base;
+        border-width: fs.has-focus ? 2px : 1px;
+        border-color: fs.has-focus ? Theme.focus-ring
+            : root.checked || root.indeterminate ? Theme.accent : Theme.border-strong;
+        animate background { duration: Theme.quick; }
+        if root.checked && !root.indeterminate: Icon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            icon-size: 12px;
+            source: @image-url("icons/check.svg");
+            tint: Theme.on-accent;
+        }
+        if root.indeterminate: Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: 8px;
+            height: 2px;
+            border-radius: 1px;
+            background: Theme.on-accent;
+        }
+    }
+    lbl := Text {
+        accessible-role: none;
+        x: 16px + Theme.space-2;
+        width: max(0, root.width - self.x);
+        height: 100%;
+        text: root.label;
+        color: root.enabled ? Theme.text : Theme.text-muted;
+        font-size: Theme.font-sm;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    fs := FocusScope {
+        enabled: root.enabled;
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return) {
+                if (root.enabled) {
+                    root.checked = !root.checked;
+                    root.toggled();
+                }
+                return accept;
+            }
+            return reject;
+        }
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => {
+            fs.focus();
+            root.checked = !root.checked;
+            root.toggled();
+        }
+    }
+}
+
+/// One choice of a radio group: a ring and a name. The host keeps the group
+/// mutually exclusive; a key or a click sets this one.
+export component Radio inherits Rectangle {
+    in property <string> label;
+    in-out property <bool> checked: false;
+    in property <bool> enabled: true;
+    callback toggled();
+    accessible-role: radio-button;
+    accessible-label: root.label;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if (root.enabled) {
+            root.checked = true;
+            root.toggled();
+        }
+    };
+    out property <bool> focused: fs.has-focus;
+    forward-focus: fs;
+    height: 20px;
+    out property <length> preferred-w: 16px + (root.label == "" ? 0px : Theme.space-2 + lbl.preferred-width);
+    min-width: root.preferred-w;
+    preferred-width: root.preferred-w;
+    ring := Rectangle {
+        x: 0;
+        y: (root.height - self.height) / 2;
+        width: 16px;
+        height: 16px;
+        border-radius: 8px;
+        background: ta.has-hover && root.enabled ? Theme.hover : Theme.base;
+        border-width: fs.has-focus ? 2px : 1px;
+        border-color: fs.has-focus ? Theme.focus-ring
+            : !root.enabled ? Theme.text-muted
+            : root.checked ? Theme.accent : Theme.border-strong;
+        if root.checked: Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: 8px;
+            height: 8px;
+            border-radius: 4px;
+            background: root.enabled ? Theme.accent : Theme.text-muted;
+        }
+    }
+    lbl := Text {
+        accessible-role: none;
+        x: 16px + Theme.space-2;
+        width: max(0, root.width - self.x);
+        height: 100%;
+        text: root.label;
+        color: root.enabled ? Theme.text : Theme.text-muted;
+        font-size: Theme.font-sm;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    fs := FocusScope {
+        enabled: root.enabled;
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return) {
+                if (root.enabled) {
+                    root.checked = true;
+                    root.toggled();
+                }
+                return accept;
+            }
+            return reject;
+        }
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => {
+            fs.focus();
+            root.checked = true;
+            root.toggled();
+        }
+    }
+}
+
+/// A row of choices, one current: for a short list of named options.
+/// `options` are the values, which `current` and `selected` compare and the
+/// host keeps; `labels`, when given, are the words shown for them by index,
+/// so a value can stay the same in every language. Tab stops on the row
+/// once; Left and Right move the choice, Space or Enter takes it.
+export component Segmented inherits Rectangle {
+    in property <[string]> options: [];
+    in property <[string]> labels: [];
+    in-out property <string> current;
+    in property <bool> enabled: true;
+    /// Whether a click makes its option current itself; false for a row
+    /// whose current the host sets once it has acted on the click.
+    in property <bool> picks: true;
+    /// Each option's words at the pointer after a rest, by index; none for
+    /// an option past the list's end.
+    in property <[string]> tips: [];
+    /// Whether the options are all the same width, or each just wide enough
+    /// for its label.
+    in property <bool> equal-width: false;
+    /// The row's name to a screen reader: the words beside it, or a word of
+    /// its own for a row with none.
+    in property <string> label;
+    callback selected(string);
+    accessible-role: radio-group;
+    accessible-label: root.label;
+    accessible-value: root.spoken;
+    out property <bool> focused: fs.has-focus;
+    height: Theme.control-height;
+    border-radius: Theme.radius-md;
+    background: Theme.base;
+    border-width: fs.has-focus ? 2px : 1px;
+    border-color: fs.has-focus ? Theme.focus-ring : Theme.border;
+    opacity: root.enabled ? 1 : 0.45;
+    // The current option's place among the first eight, -1 for none: Slint
+    // has no loop to look with, and no row has more than five.
+    pure function is-at(k: int) -> bool {
+        return k < root.options.length && root.options[k] == root.current;
+    }
+    property <int> at: root.current == "" ? -1
+        : root.is-at(0) ? 0
+        : root.is-at(1) ? 1
+        : root.is-at(2) ? 2
+        : root.is-at(3) ? 3
+        : root.is-at(4) ? 4
+        : root.is-at(5) ? 5
+        : root.is-at(6) ? 6
+        : root.is-at(7) ? 7 : -1;
+    // What a screen reader says the row is at: the current option's words.
+    property <string> spoken: root.at < 0 ? ""
+        : root.at < root.labels.length ? root.labels[root.at] : root.current;
+    function pick(i: int) {
+        let option = root.options[i];
+        if (root.picks) { root.current = option; }
+        root.selected(option);
+    }
+    fs := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(e) => {
+            let plain = !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && !e.modifiers.shift;
+            if (plain && (e.text == Key.LeftArrow || e.text == Key.RightArrow)) {
+                if (root.enabled && root.options.length > 0) {
+                    let n = root.options.length;
+                    let by = e.text == Key.RightArrow ? 1 : -1;
+                    if (root.at < 0) {
+                        root.pick(by > 0 ? 0 : n - 1);
+                    } else {
+                        let raw = root.at + by;
+                        let to = raw < 0 ? n - 1 : raw >= n ? 0 : raw;
+                        if (to != root.at) { root.pick(to); }
+                    }
+                }
+                return accept;
+            }
+            if (e.text == " " || e.text == Key.Return) {
+                if (root.enabled && root.options.length > 0) {
+                    root.pick(max(0, root.at));
+                }
+                return accept;
+            }
+            return reject;
+        }
+    }
+    HorizontalLayout {
+        padding: 3px;
+        spacing: 2px;
+        for option[i] in root.options: seg := Rectangle {
+            property <bool> on: option == root.current;
+            border-radius: Theme.radius-sm;
+            background: on ? Theme.raised : (t.has-hover && root.enabled ? Theme.hover : transparent);
+            animate background { duration: Theme.quick; }
+            min-width: root.equal-width ? 0px : seg-label.preferred-width + 2 * Theme.space-2;
+            preferred-width: root.equal-width ? 0px : seg-label.preferred-width + 2 * Theme.space-2;
+            horizontal-stretch: root.equal-width ? 1 : 0;
+            accessible-role: radio-button;
+            accessible-label: seg-label.text;
+            accessible-id: option;
+            accessible-checkable: true;
+            accessible-checked: on;
+            accessible-enabled: root.enabled;
+            accessible-action-default => {
+                if (root.enabled) { root.pick(i); }
+            };
+            seg-label := Text {
+                // Said once, by its radio button.
+                accessible-role: none;
+                x: Theme.space-2;
+                width: parent.width - 2 * Theme.space-2;
+                height: 100%;
+                text: i < root.labels.length ? root.labels[i] : option;
+                color: root.enabled ? (on ? Theme.text : Theme.text-secondary) : Theme.text-muted;
+                font-size: Theme.font-xs;
+                font-weight: on ? Theme.weight-medium : Theme.weight-regular;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                // Only an equal-width option can be narrower than its words:
+                // a long one is cut.
+                overflow: elide;
+            }
+            t := TipArea {
+                enabled: root.enabled;
+                words: i < root.tips.length ? root.tips[i] : "";
+                mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+                clicked => {
+                    if (root.enabled) {
+                        fs.focus();
+                        root.pick(i);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// One key and the thing it does, in the muted line under a section:
+/// `P`, then `Keep`.
+export component KeyHint inherits HorizontalLayout {
+    /// The key cap's words ("P", "Space", "Ctrl Z").
+    in property <string> keys;
+    /// What the key does.
+    in property <string> text;
+    spacing: Theme.space-1;
+    alignment: center;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.keys == "" ? root.text : root.text == "" ? root.keys : root.keys + " " + root.text;
+    if root.keys != "": Rectangle {
+        height: 16px;
+        min-width: cap.preferred-width + 2 * Theme.space-1;
+        preferred-width: cap.preferred-width + 2 * Theme.space-1;
+        border-radius: 3px;
+        background: Theme.raised;
+        border-width: 1px;
+        border-color: Theme.border;
+        cap := Text {
+            accessible-role: none;
+            x: Theme.space-1;
+            width: parent.width - 2 * Theme.space-1;
+            height: 100%;
+            text: root.keys;
+            color: Theme.text-secondary;
+            font-size: 10px;
+            font-weight: Theme.weight-medium;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    if root.text != "": Text {
+        accessible-role: none;
+        text: root.text;
+        color: Theme.text-muted;
+        font-size: Theme.font-xs;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+/// A ring with a turning arc, for work that has a start and no count. It
+/// turns only while `running` and visible, so a hidden one never keeps the
+/// window awake.
+export component Spinner inherits Rectangle {
+    in property <length> size: 16px;
+    in property <color> tint: Theme.accent;
+    in property <bool> running: true;
+    in property <string> label: @tr("Working");
+    width: root.size;
+    height: root.size;
+    accessible-role: progress-indicator;
+    accessible-label: root.label;
+    accessible-enabled: root.running;
+    property <angle> turn: 0deg;
+    Timer {
+        interval: 40ms;
+        running: root.running && root.visible;
+        triggered => { root.turn += 12deg; }
+    }
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        border-radius: self.width / 2;
+        border-width: 2px;
+        border-color: Theme.border;
+        background: transparent;
+    }
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: transparent;
+        arc := Image {
+            width: 100%;
+            height: 100%;
+            source: @image-url("icons/spinner-arc.svg");
+            colorize: root.tint;
+            transform-rotation: root.turn;
+            image-fit: contain;
+            accessible-role: none;
+        }
+    }
+}
+
+export enum PillKind {
+    keep,
+    cull,
+    suggested,
+    no-keeper,
+    pan,
+    soft,
+    neutral,
+    accent,
+}
+
+/// A short state word: a keeper, a cull, a suggestion, no keeper, a pan, a
+/// soft frame, a neutral tag, or the accent. Display only, like the React
+/// span it replaces; the clickable filter chips come with the filter bar.
+export component Pill inherits Rectangle {
+    in property <string> text;
+    in property <PillKind> kind: PillKind.neutral;
+    /// Its name to a screen reader; its words unless one says more.
+    in property <string> label: root.text;
+    in property <bool> enabled: true;
+    height: 20px;
+    min-width: ink.preferred-width + 2 * Theme.space-2;
+    preferred-width: ink.preferred-width + 2 * Theme.space-2;
+    border-radius: Theme.radius-md;
+    border-width: root.kind == PillKind.suggested || root.kind == PillKind.no-keeper ? 1px : 0px;
+    border-color: root.kind == PillKind.suggested ? Theme.suggested : Theme.border;
+    background: !root.enabled ? transparent
+        : root.kind == PillKind.keep ? Theme.keep.mix(transparent, 0.16)
+        : root.kind == PillKind.cull ? Theme.cull.mix(transparent, 0.16)
+        : root.kind == PillKind.suggested ? transparent
+        : root.kind == PillKind.no-keeper ? Theme.hover
+        : root.kind == PillKind.pan ? Theme.pan.mix(transparent, 0.18)
+        : root.kind == PillKind.soft ? Theme.warn-yellow.mix(transparent, 0.16)
+        : root.kind == PillKind.accent ? Theme.accent-muted
+        : Theme.raised;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    property <color> ink-color: !root.enabled ? Theme.text-muted
+        : root.kind == PillKind.keep ? Theme.keep
+        : root.kind == PillKind.cull ? Theme.cull
+        : root.kind == PillKind.suggested ? Theme.suggested
+        : root.kind == PillKind.no-keeper ? Theme.no-keeper
+        : root.kind == PillKind.pan ? Theme.pan
+        : root.kind == PillKind.soft ? Theme.warn-yellow
+        : root.kind == PillKind.accent ? Theme.accent-text
+        : Theme.text-secondary;
+    ink := Text {
+        accessible-role: none;
+        x: Theme.space-2;
+        width: parent.width - 2 * Theme.space-2;
+        height: 100%;
+        text: root.text;
+        color: root.ink-color;
+        font-size: Theme.font-xs;
+        font-weight: Theme.weight-medium;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+/// Five stars to click: the star under the pointer previews the rating the
+/// click would set; the arrow keys set it from the keyboard, Space or Enter
+/// takes it. The host decides what a rating means (and whether clicking the
+/// star already on clears it, as the React control does).
+export component Stars inherits Rectangle {
+    in-out property <int> value: 0;
+    in property <bool> enabled: true;
+    in property <string> label: @tr("Star rating");
+    callback picked(int);
+    width: 5 * 18px;
+    height: 18px;
+    background: transparent;
+    accessible-role: radio-group;
+    accessible-label: root.label;
+    accessible-value: root.value <= 0 ? @tr("Not rated") : root.value + "";
+    accessible-enabled: root.enabled;
+    out property <bool> focused: fs.has-focus;
+    forward-focus: fs;
+    border-radius: Theme.radius-sm;
+    border-width: fs.has-focus ? 2px : 0px;
+    border-color: Theme.focus-ring;
+    property <int> preview: 0;
+    property <int> shown: root.preview > 0 ? root.preview : root.value;
+    // The star whose cell the pointer is over, 0 for none: the row is five
+    // 18 px cells, so no per-star hit area is needed.
+    property <int> under: ta.has-hover ? min(5, floor(ta.mouse-x / 18px) + 1) : 0;
+    property <bool> over: ta.has-hover;
+    changed under => { root.preview = root.under; }
+    changed over => { if (!root.over) { root.preview = 0; } }
+    for i in 5: Path {
+        x: i * 18px;
+        y: (root.height - self.height) / 2;
+        width: 18px;
+        height: 18px;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        fill: i < root.shown ? (root.enabled ? Theme.accent : Theme.text-muted) : transparent;
+        stroke: i < root.shown ? (root.enabled ? Theme.accent : Theme.text-muted) : Theme.text-muted;
+        stroke-width: 1.5px;
+        commands: "M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z";
+    }
+    fs := FocusScope {
+        enabled: root.enabled;
+        key-pressed(e) => {
+            let plain = !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && !e.modifiers.shift;
+            if (plain && (e.text == Key.LeftArrow || e.text == Key.DownArrow)) {
+                if (root.enabled && root.value > 0) {
+                    root.value -= 1;
+                    root.preview = 0;
+                }
+                return accept;
+            }
+            if (plain && (e.text == Key.RightArrow || e.text == Key.UpArrow)) {
+                if (root.enabled && root.value < 5) {
+                    root.value += 1;
+                    root.preview = 0;
+                }
+                return accept;
+            }
+            if (e.text == "1" || e.text == "2" || e.text == "3" || e.text == "4" || e.text == "5") {
+                if (root.enabled) {
+                    root.value = e.text == "1" ? 1 : e.text == "2" ? 2 : e.text == "3" ? 3 : e.text == "4" ? 4 : 5;
+                    root.preview = 0;
+                }
+                return accept;
+            }
+            if (e.text == " " || e.text == Key.Return) {
+                if (root.enabled) { root.picked(root.value); }
+                return accept;
+            }
+            return reject;
+        }
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => {
+            fs.focus();
+            root.preview = 0;
+            if (root.enabled) {
+                let n = min(5, floor(self.mouse-x / 18px) + 1);
+                root.value = n;
+                root.picked(n);
+            }
+        }
+    }
+}
+
+/// The two segments on a frame cell: a tick keeps, a cross culls. A click
+/// on the segment already on clears that flag; both clicks stop at the
+/// pill, so they never open the photo.
+export component DecisionPill inherits Rectangle {
+    in-out property <bool> kept: false;
+    in-out property <bool> culled: false;
+    in property <bool> enabled: true;
+    /// Whether a click sets the flags itself; false for a pill whose host
+    /// decides (and redraws) after the callback.
+    in property <bool> picks: true;
+    callback keep();
+    callback cull();
+    height: 22px;
+    width: 45px;
+    opacity: root.enabled ? 1 : 0.45;
+    background: #0000008c;
+    border-radius: Theme.radius-sm;
+    border-width: 1px;
+    border-color: #ffffff2e;
+    clip: true;
+    accessible-role: groupbox;
+    accessible-label: @tr("Keep or cull this photo");
+    accessible-enabled: root.enabled;
+    property <color> keep-ink: root.kept ? Theme.on-accent : #ececec;
+    property <color> cull-ink: root.culled ? #ffffff : #ececec;
+    keep-seg := Rectangle {
+        x: 0;
+        width: 22px;
+        height: root.height;
+        background: root.kept ? Theme.keep : keep-ta.pressed ? #ffffff24 : keep-ta.has-hover ? #ffffff14 : transparent;
+        accessible-role: button;
+        accessible-label: root.kept ? @tr("Kept. Click to clear") : @tr("Keep this photo");
+        accessible-checkable: true;
+        accessible-checked: root.kept;
+        accessible-enabled: root.enabled;
+        accessible-action-default => {
+            if (root.enabled) {
+                root.kept = !root.kept;
+                root.keep();
+            }
+        };
+        Icon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            icon-size: 12px;
+            source: @image-url("icons/check.svg");
+            tint: root.keep-ink;
+        }
+        keep-fs := FocusScope {
+            x: 0;
+            y: 0;
+            width: 100%;
+            height: 100%;
+            enabled: root.enabled;
+            key-pressed(e) => {
+                if (e.text == " " || e.text == Key.Return) {
+                    if (root.enabled) {
+                        if (root.picks) { root.kept = !root.kept; }
+                        root.keep();
+                    }
+                    return accept;
+                }
+                return reject;
+            }
+        }
+        if keep-fs.has-focus: Rectangle {
+            x: 1px;
+            y: 1px;
+            width: parent.width - 2px;
+            height: parent.height - 2px;
+            border-radius: 2px;
+            border-width: 1px;
+            border-color: Theme.focus-ring;
+            background: transparent;
+        }
+        keep-ta := TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+            clicked => {
+                keep-fs.focus();
+                if (root.picks) { root.kept = !root.kept; }
+                root.keep();
+            }
+        }
+    }
+    Rectangle {
+        x: 22px;
+        y: 4px;
+        width: 1px;
+        height: root.height - 8px;
+        background: #ffffff2e;
+    }
+    cull-seg := Rectangle {
+        x: 23px;
+        width: 22px;
+        height: root.height;
+        background: root.culled ? Theme.cull : cull-ta.pressed ? #ffffff24 : cull-ta.has-hover ? #ffffff14 : transparent;
+        accessible-role: button;
+        accessible-label: root.culled ? @tr("Culled. Click to clear") : @tr("Cull this photo");
+        accessible-checkable: true;
+        accessible-checked: root.culled;
+        accessible-enabled: root.enabled;
+        accessible-action-default => {
+            if (root.enabled) {
+                root.culled = !root.culled;
+                root.cull();
+            }
+        };
+        Icon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            icon-size: 12px;
+            source: @image-url("icons/x.svg");
+            tint: root.cull-ink;
+        }
+        cull-fs := FocusScope {
+            x: 0;
+            y: 0;
+            width: 100%;
+            height: 100%;
+            enabled: root.enabled;
+            key-pressed(e) => {
+                if (e.text == " " || e.text == Key.Return) {
+                    if (root.enabled) {
+                        if (root.picks) { root.culled = !root.culled; }
+                        root.cull();
+                    }
+                    return accept;
+                }
+                return reject;
+            }
+        }
+        if cull-fs.has-focus: Rectangle {
+            x: 1px;
+            y: 1px;
+            width: parent.width - 2px;
+            height: parent.height - 2px;
+            border-radius: 2px;
+            border-width: 1px;
+            border-color: Theme.focus-ring;
+            background: transparent;
+        }
+        cull-ta := TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+            clicked => {
+                cull-fs.focus();
+                if (root.picks) { root.culled = !root.culled; }
+                root.cull();
+            }
+        }
+    }
+}
