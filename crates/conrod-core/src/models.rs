@@ -37,6 +37,9 @@ pub const VEHICLE_HEAD: &str = "vehicle-head.json";
 /// are on disk; the road head stays the fallback.
 pub const VEHICLE_RACE_TOWER: &str = "dinov2-race-small.onnx";
 pub const VEHICLE_RACE_HEAD: &str = "vehicle-race-head.json";
+/// Prototype embeddings a new model can be added to without retraining a head.
+/// Optional: absent means the classifier answers from the head alone.
+pub const VEHICLE_PROTOTYPES: &str = "vehicle-prototypes.json";
 pub const PLATE_DETECTOR: &str = "yolo-v9-t-640-license-plates-end2end.onnx";
 pub const PLATE_READER: &str = "global_mobile_vit_v2_ocr.onnx";
 /// The OCR pair is found by its detector; the recogniser sits beside it.

@@ -319,6 +319,19 @@ pub(crate) fn resolved_vision_settings(
     (resolved.resolved(), Some(preset.prompt_context()))
 }
 
+/// Which calibration the vehicle head should use for an album's shoot type.
+/// A motorsport meet reads like a paddock, a race like a pack of cars at speed,
+/// everything else like a road car.
+pub(crate) fn classifier_domain(profile: &str) -> &'static str {
+    if profile.starts_with("motorsport-meet") {
+        "meet"
+    } else if profile.starts_with("motorsport") {
+        "motorsport"
+    } else {
+        "road"
+    }
+}
+
 /// OCR workers need the plate models and the shared OCR engine, never the
 /// vision client: this stage asks no model.
 fn load_ocr_readers(settings: &Settings, ocr: &Option<Arc<ocr::Ocr>>) -> Result<Readers> {
@@ -1683,7 +1696,27 @@ pub(crate) fn identify_stage(
                                             &head,
                                             Device::Cpu,
                                         ) {
-                                            Ok(c) => Some(c),
+                                            Ok(mut c) => {
+                                                // A race album and a road album want
+                                                // different abstain points; the head
+                                                // carries one calibration per domain.
+                                                c.set_domain(classifier_domain(
+                                                    &vision_settings.scan_profile,
+                                                ));
+                                                // The long tail lives in an optional
+                                                // prototype index; a bad file must not
+                                                // take the trained head down with it.
+                                                if let Some(index) = conrod_core::models::find(
+                                                    conrod_core::models::VEHICLE_PROTOTYPES,
+                                                ) {
+                                                    if let Err(e) = c.attach_prototypes(&index) {
+                                                        run.report(format!(
+                                                            "Prototype index is off: {e}"
+                                                        ));
+                                                    }
+                                                }
+                                                Some(c)
+                                            }
                                             Err(e) => {
                                                 run.report(format!(
                                                     "Vehicle classifier is off: {e}"
@@ -2847,6 +2880,15 @@ mod tests {
             confidence: 0.91,
             raw_confidence: 0.94,
         }
+    }
+
+    #[test]
+    fn each_shoot_type_picks_its_own_classifier_calibration() {
+        assert_eq!(classifier_domain("motorsport"), "motorsport");
+        assert_eq!(classifier_domain("motorsport-meet"), "meet");
+        assert_eq!(classifier_domain("auto"), "road");
+        assert_eq!(classifier_domain("portrait"), "road");
+        assert_eq!(classifier_domain("heavy-vehicle"), "road");
     }
 
     #[test]

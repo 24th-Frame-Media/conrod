@@ -75,6 +75,24 @@ pub struct Head {
     pub temperature: f32,
     pub threshold: f32,
     pub fit: Fit,
+    /// Per-domain calibration: a race album and a road album want different
+    /// abstain points for the same weights. Each entry is (temperature,
+    /// threshold) keyed by domain, fitted on that domain's own val split.
+    pub domains: Vec<(String, f32, f32)>,
+    /// Optional two-level head: a make logit added to each class's own logit,
+    /// so a new model competes inside its make instead of against every class.
+    pub hierarchy: Option<Hierarchy>,
+}
+
+/// The make level of a hierarchical head. `class_make[i]` names the make a
+/// class belongs to, so logits are `make_logit[class_make[i]] + class_logit[i]`,
+/// which is exactly p(make) · p(model | make) after the softmax.
+#[derive(Debug, Clone)]
+pub struct Hierarchy {
+    pub makes: Vec<String>,
+    pub weights: Vec<Vec<f32>>,
+    pub bias: Vec<f32>,
+    pub class_make: Vec<usize>,
 }
 
 /// Scale a crop to fit inside `edge` without distorting it, and centre it on a
@@ -164,6 +182,51 @@ impl Head {
         if !threshold.is_finite() || !(0.0..=1.0).contains(&threshold) {
             return Err("vehicle head has an invalid threshold".into());
         }
+        let hierarchy = match doc["hierarchy"].as_object() {
+            Some(h) if !h.is_empty() => {
+                let makes: Vec<String> = h["makes"]
+                    .as_array()
+                    .ok_or("hierarchy has no makes")?
+                    .iter()
+                    .map(|m| m.as_str().unwrap_or_default().to_string())
+                    .collect();
+                let weights: Vec<Vec<f32>> = h["weights"]
+                    .as_array()
+                    .ok_or("hierarchy has no weights")?
+                    .iter()
+                    .map(|row| {
+                        row.as_array()
+                            .map(|r| r.iter().filter_map(|v| v.as_f64()).map(|v| v as f32).collect())
+                            .unwrap_or_default()
+                    })
+                    .collect();
+                let bias: Vec<f32> = h["bias"]
+                    .as_array()
+                    .map(|b| b.iter().filter_map(|v| v.as_f64()).map(|v| v as f32).collect())
+                    .unwrap_or_else(|| vec![0.0; makes.len()]);
+                let class_make: Vec<usize> = h["class_make"]
+                    .as_array()
+                    .ok_or("hierarchy has no class_make")?
+                    .iter()
+                    .map(|v| v.as_u64().unwrap_or(0) as usize)
+                    .collect();
+                if makes.is_empty() || class_make.len() != classes.len() {
+                    return Err("hierarchy does not cover the classes".into());
+                }
+                Some(Hierarchy { makes, weights, bias, class_make })
+            }
+            _ => None,
+        };
+        let mut domains = Vec::new();
+        if let Some(map) = doc["domains"].as_object() {
+            for (name, entry) in map {
+                let t = entry["temperature"].as_f64().unwrap_or(temperature as f64) as f32;
+                let th = entry["threshold"].as_f64().unwrap_or(threshold as f64) as f32;
+                if t.is_finite() && t > 0.0 && th.is_finite() && (0.0..=1.0).contains(&th) {
+                    domains.push((name.clone(), t, th));
+                }
+            }
+        }
         Ok(Head {
             classes,
             weights,
@@ -171,26 +234,63 @@ impl Head {
             temperature,
             threshold,
             fit,
+            domains,
+            hierarchy,
         })
+    }
+
+    /// The calibration to use for a domain ("motorsport", "meet", "road"), or
+    /// the head's own numbers when that domain was never fitted.
+    pub fn calibration(&self, domain: &str) -> (f32, f32) {
+        self.domains
+            .iter()
+            .find(|(name, _, _)| name == domain)
+            .map_or((self.temperature, self.threshold), |(_, t, th)| (*t, *th))
     }
 
     /// The top class for one embedding, or `None` when the calibrated answer is
     /// below the abstain threshold.
     pub fn classify(&self, embedding: &[f32]) -> Option<Prediction> {
+        self.classify_in(embedding, "")
+    }
+
+    pub fn classify_in(&self, embedding: &[f32], domain: &str) -> Option<Prediction> {
         let dim = self.weights.first().map(Vec::len).unwrap_or(0);
         if embedding.len() != dim || dim == 0 {
             return None;
         }
+        // A hierarchical head adds the make's logit to each of its models'
+        // logits: one make decision, then a model decision inside that make.
+        let make_logits: Option<Vec<f32>> = self.hierarchy.as_ref().map(|h| {
+            h.weights
+                .iter()
+                .enumerate()
+                .map(|(i, row)| {
+                    let mut z = h.bias.get(i).copied().unwrap_or(0.0);
+                    for (w, x) in row.iter().zip(embedding) {
+                        z += w * x;
+                    }
+                    z
+                })
+                .collect()
+        });
         let mut logits = Vec::with_capacity(self.classes.len());
-        for (row, bias) in self.weights.iter().zip(&self.bias) {
+        for (i, (row, bias)) in self.weights.iter().zip(&self.bias).enumerate() {
             let mut z = *bias;
             for (w, x) in row.iter().zip(embedding) {
                 z += w * x;
             }
+            if let (Some(h), Some(makes)) = (self.hierarchy.as_ref(), make_logits.as_ref()) {
+                z += makes
+                    .get(h.class_make.get(i).copied().unwrap_or(0))
+                    .copied()
+                    .unwrap_or(0.0);
+            }
             logits.push(z);
         }
+        let (temperature, threshold) = self.calibration(domain);
         let raw = softmax(&logits, 1.0);
-        let calibrated = softmax(&logits, self.temperature);
+        let calibrated = softmax(&logits, temperature);
         let (top, &raw_conf) = raw
             .iter()
             .enumerate()
@@ -199,7 +299,7 @@ impl Head {
             .iter()
             .enumerate()
             .max_by(|a, b| a.1.total_cmp(b.1))?;
-        if top != top_cal || confidence < self.threshold {
+        if top != top_cal || confidence < threshold {
             return None;
         }
         let class = self.classes.get(top)?;
@@ -238,9 +338,152 @@ fn softmax(logits: &[f32], temperature: f32) -> Vec<f32> {
     out
 }
 
+/// A prototype index: one or more example embeddings per class, answered by
+/// cosine similarity. It is how the long tail grows without retraining: ten
+/// photos of a rare car become ten vectors, and the trained head is untouched.
+/// The JSON is `{"temperature", "threshold", "classes": [...], "vectors":
+/// [{"class": i, "embedding": [...]}]}` in the same class shape as a head.
+#[derive(Debug, Clone)]
+pub struct Prototypes {
+    classes: Vec<Class>,
+    vectors: Vec<(usize, Vec<f32>)>,
+    temperature: f32,
+    threshold: f32,
+    /// The cosine a crop must reach before the index may answer at all. Without
+    /// it a one-class index would answer every crop with confidence 1.0, since
+    /// a softmax over a single class is always certain.
+    min_similarity: f32,
+}
+
+impl Prototypes {
+    pub fn parse(text: &str) -> Result<Prototypes, String> {
+        let doc: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        let classes: Vec<Class> = doc["classes"]
+            .as_array()
+            .ok_or("prototypes have no classes")?
+            .iter()
+            .map(|row| Class {
+                id: row["id"].as_str().unwrap_or_default().to_string(),
+                kind: row["kind"].as_str().unwrap_or("car").to_string(),
+                make: row["make"].as_str().unwrap_or_default().to_string(),
+                model: row["model"].as_str().unwrap_or_default().to_string(),
+                generation: row["generation"].as_str().map(str::to_owned),
+                display: row["display"].as_str().unwrap_or_default().to_string(),
+                source: row["source"].as_str().unwrap_or("prototype").to_string(),
+            })
+            .collect();
+        if classes.is_empty() {
+            return Err("prototypes are empty".into());
+        }
+        let mut vectors = Vec::new();
+        for row in doc["vectors"].as_array().ok_or("prototypes have no vectors")? {
+            let class = row["class"].as_u64().ok_or("prototype without a class")? as usize;
+            if class >= classes.len() {
+                return Err("prototype class is out of range".into());
+            }
+            let values: Vec<f32> = row["embedding"]
+                .as_array()
+                .ok_or("prototype without an embedding")?
+                .iter()
+                .filter_map(|v| v.as_f64())
+                .map(|v| v as f32)
+                .collect();
+            let unit = unit(&values);
+            if unit.is_empty() {
+                continue;
+            }
+            vectors.push((class, unit));
+        }
+        if vectors.is_empty() {
+            return Err("prototypes have no usable vectors".into());
+        }
+        let temperature = doc["temperature"].as_f64().unwrap_or(0.05) as f32;
+        let threshold = doc["threshold"].as_f64().unwrap_or(0.7) as f32;
+        let min_similarity = doc["min_similarity"].as_f64().unwrap_or(0.5) as f32;
+        Ok(Prototypes { classes, vectors, temperature, threshold, min_similarity })
+    }
+
+    pub fn len(&self) -> usize {
+        self.classes.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.classes.is_empty()
+    }
+
+    /// Add a class from a handful of example embeddings. Returns its index.
+    /// Nothing is retrained: this is the whole point of the index.
+    pub fn add(&mut self, class: Class, examples: &[Vec<f32>]) -> usize {
+        let index = self.classes.len();
+        self.classes.push(class);
+        for example in examples {
+            let unit = unit(example);
+            if !unit.is_empty() {
+                self.vectors.push((index, unit));
+            }
+        }
+        index
+    }
+
+    /// The best class by cosine similarity, or `None` when the calibrated
+    /// answer is below the index's own abstain threshold.
+    pub fn classify(&self, embedding: &[f32]) -> Option<Prediction> {
+        let query = unit(embedding);
+        if query.is_empty() {
+            return None;
+        }
+        let mut best = vec![f32::NEG_INFINITY; self.classes.len()];
+        for (class, vector) in &self.vectors {
+            if vector.len() != query.len() {
+                continue;
+            }
+            let dot: f32 = vector.iter().zip(&query).map(|(a, b)| a * b).sum();
+            if dot > best[*class] {
+                best[*class] = dot;
+            }
+        }
+        let scores: Vec<f32> = best.iter().map(|v| if v.is_finite() { *v } else { 0.0 }).collect();
+        let raw = softmax(&scores, 1.0);
+        let calibrated = softmax(&scores, self.temperature);
+        let (top, &raw_conf) = raw.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1))?;
+        let (top_cal, &confidence) = calibrated
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.total_cmp(b.1))?;
+        if best.get(top).copied().unwrap_or(0.0) < self.min_similarity {
+            return None;
+        }
+        if top != top_cal || confidence < self.threshold {
+            return None;
+        }
+        let class = self.classes.get(top)?;
+        Some(Prediction {
+            class_id: class.id.clone(),
+            kind: class.kind.clone(),
+            make: class.make.clone(),
+            model: class.model.clone(),
+            generation: class.generation.clone(),
+            label: class.display.clone(),
+            confidence,
+            raw_confidence: raw_conf,
+        })
+    }
+}
+
+/// A unit-length copy of a vector, or an empty vector when it carries no signal.
+fn unit(values: &[f32]) -> Vec<f32> {
+    let norm = values.iter().map(|v| v * v).sum::<f32>().sqrt();
+    if !norm.is_finite() || norm <= 0.0 {
+        return Vec::new();
+    }
+    values.iter().map(|v| v / norm).collect()
+}
+
 pub struct VehicleClassifier {
     session: Session,
     head: Head,
+    prototypes: Option<Prototypes>,
+    domain: String,
     pub device: &'static str,
 }
 
@@ -269,11 +512,15 @@ impl VehicleClassifier {
             Device::Cpu => Ok(VehicleClassifier {
                 session: open(false)?,
                 head,
+                prototypes: None,
+                domain: String::new(),
                 device: "CPU",
             }),
             Device::DirectMl => Ok(VehicleClassifier {
                 session: open(true)?,
                 head,
+                prototypes: None,
+                domain: String::new(),
                 device: crate::detect::GPU_EP_NAME,
             }),
             Device::Auto => {
@@ -282,11 +529,15 @@ impl VehicleClassifier {
                     Ok(Ok(session)) => Ok(VehicleClassifier {
                         session,
                         head,
+                        prototypes: None,
+                        domain: String::new(),
                         device: crate::detect::GPU_EP_NAME,
                     }),
                     Ok(Err(_)) | Err(_) => Ok(VehicleClassifier {
                         session: open(false)?,
                         head,
+                        prototypes: None,
+                        domain: String::new(),
                         device: "CPU",
                     }),
                 }
@@ -298,6 +549,25 @@ impl VehicleClassifier {
         &self.head
     }
 
+    /// Load the prototype index beside the head. Absent means "off", never an
+    /// error; a broken file is reported so the scan still runs.
+    pub fn attach_prototypes(&mut self, path: &Path) -> Result<(), String> {
+        let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+        self.prototypes = Some(Prototypes::parse(&text)?);
+        Ok(())
+    }
+
+    pub fn prototypes(&self) -> Option<&Prototypes> {
+        self.prototypes.as_ref()
+    }
+
+    /// Say which domain this album belongs to ("motorsport", "meet", "road") so
+    /// the head uses that domain's calibration.
+    pub fn set_domain(&mut self, domain: &str) {
+        self.domain.clear();
+        self.domain.push_str(domain);
+    }
+
     /// One crop, one answer, or `None` when the head abstains. An ONNX failure
     /// is an `Err`; callers treat it as "no classifier answer", never a scan
     /// error.
@@ -306,7 +576,17 @@ impl VehicleClassifier {
             return Ok(None);
         }
         let embedding = self.embed(image)?;
-        Ok(self.head.classify(&embedding))
+        let head = self.head.classify_in(&embedding, &self.domain);
+        let proto = self
+            .prototypes
+            .as_ref()
+            .and_then(|index| index.classify(&embedding));
+        // Whichever is surer wins; a prototype answer is a real answer, not a
+        // fallback the head can outvote with a weaker class.
+        Ok(match (head, proto) {
+            (Some(a), Some(b)) => Some(if b.confidence > a.confidence { b } else { a }),
+            (a, b) => a.or(b),
+        })
     }
 
     fn embed(&mut self, image: &Rgb) -> Result<Vec<f32>, String> {
@@ -372,6 +652,115 @@ mod tests {
     }
 
     #[test]
+    fn a_hierarchical_head_lets_the_make_outvote_a_strong_model_logit() {
+        // Two makes, two models each. The flat class logits favour class 2
+        // (make 0) over class 3 (make 1); the make level prefers make 1, so the
+        // hierarchical head answers class 3 where the flat one answers class 2.
+        let doc = serde_json::json!({
+            "temperature": 0.5, "threshold": 0.4,
+            "classes": [
+                {"id":"a0","kind":"car","make":"Ford","model":"Falcon","generation":null,"display":"Ford Falcon","source":"app"},
+                {"id":"a1","kind":"car","make":"Ford","model":"Falcon X","generation":null,"display":"Ford Falcon X","source":"app"},
+                {"id":"a2","kind":"car","make":"Ford","model":"Mustang","generation":null,"display":"Ford Mustang","source":"app"},
+                {"id":"b3","kind":"car","make":"Holden","model":"Commodore VK","generation":null,"display":"Holden Commodore VK","source":"app"}
+            ],
+            "weights": [
+                [0.5,0.0,0.0,0.0], [0.4,0.0,0.0,0.0],
+                [1.2,0.0,0.0,0.0], [0.9,0.0,0.0,0.0]
+            ],
+            "bias": [0.0,0.0,0.0,0.0],
+            "hierarchy": {
+                "makes": ["ford","holden"],
+                "weights": [[0.0,0.0,0.0,0.0],[1.0,0.0,0.0,0.0]],
+                "bias": [0.0,0.0],
+                "class_make": [0,0,0,1]
+            }
+        });
+        let head = Head::parse(&doc.to_string()).unwrap();
+        assert!(head.hierarchy.is_some());
+        let mut e = vec![1.0f32, 0.0, 0.0, 0.0];
+        e = unit(&e);
+        let p = head.classify_in(&e, "").expect("an answer");
+        assert_eq!(p.class_id, "b3", "the make level decides between the makes");
+
+        // Without the hierarchy the tie falls to the shared class logit, which
+        // is the dilution this exists to stop.
+        let mut flat = serde_json::from_value::<Value>(doc).unwrap();
+        flat["hierarchy"] = serde_json::json!({});
+        let flat = Head::parse(&flat.to_string()).unwrap();
+        let p = flat.classify_in(&e, "").expect("an answer");
+        assert_eq!(p.class_id, "a2", "a flat head can only use the class logits");
+    }
+
+    #[test]
+    fn a_domain_calibration_overrides_the_head_defaults() {
+        let json: Value = serde_json::from_str(&head_json(2, 4)).unwrap();
+        let mut doc = json.clone();
+        doc["domains"] = serde_json::json!({
+            "motorsport": {"temperature": 0.5, "threshold": 0.9},
+            "meet": {"temperature": 0.7, "threshold": 0.5}
+        });
+        let head = Head::parse(&doc.to_string()).unwrap();
+        assert_eq!(head.calibration("motorsport"), (0.5, 0.9));
+        assert_eq!(head.calibration("meet"), (0.7, 0.5));
+        assert_eq!(head.calibration("road"), (1.0, 0.6), "unfitted domain keeps the head default");
+        // The same embedding answers in one domain and abstains in another:
+        // that is the point of calibrating a race album differently.
+        let mut e = vec![0.0f32; 4];
+        e[0] = 1.0;
+        assert!(head.classify_in(&e, "meet").is_some());
+        assert!(head.classify_in(&e, "motorsport").is_none());
+    }
+
+    #[test]
+    fn a_prototype_index_answers_and_takes_a_new_class_at_runtime() {
+        let doc = serde_json::json!({
+            "temperature": 0.05, "threshold": 0.7,
+            "classes": [
+                {"id":"p1","kind":"car","make":"Ford","model":"Falcon","generation":null,
+                 "display":"Ford Falcon","source":"app"},
+                {"id":"p2","kind":"car","make":"Holden","model":"Commodore","generation":null,
+                 "display":"Holden Commodore","source":"app"}
+            ],
+            "vectors": [
+                {"class":0,"embedding":[1.0,0.0,0.0,0.0]},
+                {"class":1,"embedding":[0.0,1.0,0.0,0.0]}
+            ]
+        });
+        let mut index = Prototypes::parse(&doc.to_string()).unwrap();
+        assert_eq!(index.len(), 2);
+        let falcon = index.classify(&[0.9, 0.1, 0.0, 0.0]).expect("a Falcon");
+        assert_eq!(falcon.class_id, "p1");
+        assert_eq!(falcon.make, "Ford");
+
+        // Ten photos of a rare car become prototypes; nothing is retrained and
+        // the very next crop answers with the new class.
+        index.add(
+            Class {
+                id: "p3".into(),
+                kind: "car".into(),
+                make: "Nissan".into(),
+                model: "Silvia".into(),
+                generation: None,
+                display: "Nissan Silvia".into(),
+                source: "app".into(),
+            },
+            &[vec![0.0, 0.0, 1.0, 0.0], vec![0.0, 0.05, 0.99, 0.0]],
+        );
+        assert_eq!(index.len(), 3);
+        let silvia = index.classify(&[0.0, 0.0, 1.0, 0.05]).expect("a Silvia");
+        assert_eq!(silvia.class_id, "p3");
+        // Nothing near any prototype abstains instead of picking the nearest,
+        // even when there is a single class (a one-class softmax is certain).
+        assert!(index.classify(&[0.0, 0.0, 0.0, 1.0]).is_none());
+        let mut solo = Prototypes::parse(&doc.to_string()).unwrap();
+        solo.classes.truncate(1);
+        solo.vectors.retain(|(c, _)| *c == 0);
+        assert!(solo.classify(&[0.0, 0.0, 0.0, 1.0]).is_none(), "the cosine floor holds");
+        assert!(solo.classify(&[1.0, 0.0, 0.0, 0.0]).is_some());
+    }
+
+    #[test]
     fn a_letterbox_fit_pads_a_wide_crop_instead_of_stretching_it() {
         // A 3:1 crop must keep the car's proportions and gain grey bars, which
         // is what a race crop looks like after the tower's own 224 square.
@@ -421,3 +810,4 @@ mod tests {
         assert!((warm.iter().sum::<f32>() - 1.0).abs() < 1e-6);
     }
 }
+
