@@ -482,6 +482,12 @@
 .loupe.rejected .frame-stage-big::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--bad); z-index: 7; }
 .loupe.rejected .frame-stage-big img { filter: grayscale(.45) brightness(.9); }
 .loupe .zoom-tools, .loupe .viewer-stage-controls { transition: opacity .4s var(--ease); }
+/* At the minimum window the centred zoom tools and the right-hand stage
+   controls collide; the zoom row moves left and the toggles drop below it. */
+@media (max-width: 1000px) {
+  .zoom-tools { left: 12px; transform: none; }
+  .viewer-stage-controls { top: 52px; }
+}
 .loupe.idle .zoom-tools, .loupe.idle .viewer-stage-controls { opacity: .7; }
 .loupe.idle .frame-step { opacity: 0 !important; }
 #frame-caption { font-size: var(--fs-xs); line-height: 1.45; word-break: break-all; margin: 0; }
