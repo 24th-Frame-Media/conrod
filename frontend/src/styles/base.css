@@ -496,6 +496,21 @@ button.crumb:hover { color: var(--text); background: var(--fill-2); }
 /* The drawer covers the bar's right end at every width, so the bar always
    keeps that width clear; only the steps pill needs to give way when narrow. */
 .shell.insp-overlay.has-insp .toolbar { padding-right: calc(var(--insp-w) + var(--space-2)); }
+/* Same for the decide strip: its Hide details button is the way to close the
+   drawer, so it must not sit underneath it. */
+.shell.insp-overlay.has-insp .decide-strip { padding-right: calc(var(--insp-w) + var(--space-2)); }
+/* At the minimum window the padded strip is narrower than its controls, so it
+   wraps into rows instead of running underneath the drawer. */
+@media (max-width: 1000px) {
+  .shell.insp-overlay.has-insp .decide-strip { flex-wrap: wrap; row-gap: var(--space-1); padding-block: var(--space-1); height: auto; }
+  .decide-strip .spacer { display: none; }
+}
+/* The hint bar at the bottom of the grid is the last right-aligned chrome the
+   drawer would cover. */
+.shell.insp-overlay.has-insp .grid-hint { padding-right: calc(var(--insp-w) + var(--space-2)); }
+@media (max-width: 1000px) {
+  .shell.insp-overlay.has-insp .grid-hint { flex-wrap: wrap; height: auto; row-gap: var(--space-1); padding-block: var(--space-1); }
+}
 @media (max-width: 1000px) {
   .toolbar .steps-pill { max-width: 150px; min-width: 0; }
   .toolbar .steps-pill .menu-trigger { width: auto; min-width: 0; max-width: 150px; display: block; overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
