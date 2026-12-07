@@ -9,7 +9,7 @@ Branch: `feat/slint-ui` · Plan: `docs/plans/slint-port.md` · Orchestrator: Sub
 | L02-spike | merged | ses_daefb3f21ffeLwMygIXje6OExC | slint/L02-spike | eb6b870 / merge 0cd1fd1 | 30/30 tests, xwin pass, fling 109-124 fps, peak RSS 269 MB |
 | L10-core | merged | ses_dae5bf720ffeckFpTi3wWseZkj | slint/L10-core | 5ef77fa / merge b3ec509 | engine review 10 pass 2 ignored, UI smoke 1, xwin pass |
 | L11-theme | merged | ses_dadda26deffezALjDrRptIx5hq | slint/L11-theme | b43a0cd / merge | 6 contrast tests, kitcheck builds, 31 icons; light accent -> #9e660b |
-| L12-kit | todo | | | | |
+| L12-kit | running | ses_dada2f3f8ffeQ86Rv9106kojxX | slint/L12-kit | | Wave 1 |
 | L20-P1 | merged | ses_dadda26d9ffewf8XZOqffquMVU | slint/L20-P1 | f63b86e / merge ee63b13 | 94 tests (97 JS - 3 explained) |
 | L21-P2 | running | ses_dada3adebffelIwnmPgSY0Ddjf | slint/L21-P2 | | Wave 2 |
 | L22-P3 | running | ses_dada3ade7ffepVjcKD6zxW04xl | slint/L22-P3 | | Wave 2 |
