@@ -17,18 +17,26 @@ in the first row.
   `--dir` fallback in step 3.
 - The build needs no Nix, no Node, no Tauri.
 
-## 1. Fetch the branch and enter the spike
+## 1. Get the code onto the laptop
 
-```powershell
-cd $HOME\code
-git clone https://github.com/24th-Frame-Media/conrod.git conrod-spike
-cd conrod-spike
-git switch feat/slint-ui
-git pull --ff-only
-```
+The `feat/slint-ui` branch is local to the dev machine and is NOT pushed (no
+push happens without your approval). Pick one:
 
-`feat/slint-ui` is the branch the lane was merged into; the checkout the
-orchestrator hands you may be a zip or an existing clone instead.
+- **Zip (default)**: copy `target/windows-gate/conrod-slint-ui.zip` from the dev
+  machine, then:
+  ```powershell
+  Expand-Archive conrod-slint-ui.zip -DestinationPath conrod-spike
+  cd conrod-spike
+  ```
+- **Branch, only if you approve the push**: ask the orchestrator to push
+  `feat/slint-ui`, then:
+  ```powershell
+  git clone https://github.com/24th-Frame-Media/conrod.git conrod-spike
+  cd conrod-spike
+  git switch feat/slint-ui
+  ```
+
+The zip is a snapshot; re-request it after any lane merges into the branch.
 
 ## 2. Build (release; the gates are release numbers)
 
@@ -61,9 +69,14 @@ scrolls the grid from the top to the bottom over 5 s and prints rendered
 frames/s and the blank-cell count 300 ms after it stops.
 
 Read: `review:` (gate < 300 ms), `fling: … frames/s` (gate ≥ 55), `blank cells`
-(gate 0), `peak RSS` (gate < 600 MB and < 50 % of the WebView2 number in
-`target/slint/baseline/metrics.md`), `thumb decode p50/p95`, `lcms p50` (gate
-< 3 ms per thumb), `monitor:` (the WCS profile's name and size).
+(gate 0), `peak RSS` (gate < 600 MB and < 50 % of the WebView2 number you measure
+below), `thumb decode p50/p95`, `lcms p50` (gate < 3 ms per thumb), `monitor:`
+(the WCS profile's name and size).
+
+WebView2 baseline (needed for the RAM gate, do it once): install/run the current
+Tauri Conrod release, open Review on Bathurst job 108, wait for the grid, then
+read the private working set in Task Manager (Details → `Conrod.exe`) and paste
+it into the table.
 
 ### 3b. Grid over a folder without an album
 
@@ -101,6 +114,7 @@ By hand, on the 1440 × 920 window:
 | Drag the 36 px title strip | the window moves, no jump on press |
 | Drag each of the 8 edges / corners | the window resizes in that direction; the cursor changes to the matching resize arrow |
 | Double-click the title strip | maximise / restore toggles |
+| `Win`+arrow snap, then drag | snaps left/right, restores on drag |
 | Drag a folder from Explorer onto the window | the console prints `dropped: <path>` and the grid reloads that folder's JPEGs |
 | Text at 100 %, 125 %, 150 % (Display → Scale, then restart) | labels crisp, no clipped or missing glyph rows (the vendored femtovg draws glyph runs from whole pixels) |
 
