@@ -4,6 +4,10 @@ use crate::commands::{Command, KnownArgs, MarkArgs, ScanArgs};
 use crate::err;
 use crate::lock;
 use crate::now;
+use crate::review_types::{
+    attach_known, KnownMatch, KnownMatchCandidate, KnownPersonCandidate, KnownPersonMatch,
+    ReviewDetection, ReviewFrame, ReviewPayload, DETECTIONS_SQL, FRAMES_SQL,
+};
 use crate::{FrameResult, Scan};
 use conrod_core::{
     profile::{ScanProfile, ShootPreset},
@@ -449,58 +453,98 @@ pub fn rows_compact(
 /// Everything the Review screen opens with: the album's frames and detections.
 ///
 /// Only what the UI reads: `SELECT *` was 17 MB and 0.8 s for 4,808 frames,
-/// 3.6 MB of it the raw sharpness `features`. Detections carrying an identity
-/// embedding are matched against the known vehicles and people here, and the
-/// embedding itself never leaves this function.
+/// 3.6 MB of it the raw sharpness `features`. The same SQL maps into
+/// [`ReviewPayload`]; detections carrying an identity embedding are matched
+/// against the known vehicles and people here, and the embedding itself never
+/// leaves this function.
+pub fn review_payload_typed(db: &Connection, job: i64) -> Result<ReviewPayload> {
+    let mut frame_stmt = db.prepare(FRAMES_SQL).map_err(err)?;
+    let frames = frame_stmt
+        .query_map([job], ReviewFrame::from_row)
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    let mut detection_stmt = db.prepare(DETECTIONS_SQL).map_err(err)?;
+    let mut detections = detection_stmt
+        .query_map([job], ReviewDetection::from_row)
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    let known = known_candidates(db)?;
+    let people = person_candidates(db)?;
+    attach_known(&mut detections, &known, &people);
+    Ok(ReviewPayload {
+        frames,
+        detections,
+        taste_head: crate::taste::available(),
+    })
+}
+
+/// The wire shape of [`review_payload_typed`]: the same JSON the frontend has
+/// always received, now generated from the typed payload.
 pub fn review_payload(db: &Connection, job: i64) -> Result<Value> {
-    let frames = rows_compact(db,"SELECT i.id,i.path,i.status,i.thumb_path,i.preview_path,i.width,i.height,i.rating,i.rejected,i.picked,i.burst_key,i.dupe_key,i.error, COALESCE(i.stars,(SELECT max(d.stars) FROM detections d WHERE d.image_id=i.id)) AS manual_stars, COALESCE((SELECT max(d.burst_pick) FROM detections d WHERE d.image_id=i.id AND d.burst_pick=1), i.burst_pick) AS burst_pick, i.set_id,i.set_kind,i.moments,i.exposure_verdict,i.highlight_clip,i.shadow_clip,i.dark_frame,i.flaw,i.tilt_deg,i.converge_deg,i.level_verdict,i.eye_open_min,i.smile_max,i.buck_score,i.taste,i.comp_placement,i.comp_mode,i.comp_balance_x,i.comp_balance_y,i.comp_symmetry,i.comp_clutter,i.comp_lines,i.comp_subject_share,i.comp_at,i.af_x1,i.af_y1,i.af_x2,i.af_y2,i.af_sharpness,i.camera,i.lens,i.iso,i.file_size,i.exposure_time,i.exposure_bias,i.f_number,i.focal_length,i.focus_distance,i.taken_at,i.catalog_label FROM images i WHERE job_id=? AND COALESCE(i.copy_of,0)=0 AND COALESCE(i.visible,1)=1 ORDER BY path",[job])?;
-    let mut detections = rows_compact(db,"SELECT d.id,d.image_id,d.cls,d.crop_path,d.x1,d.y1,d.x2,d.y2,d.sharpness,d.panning,d.number,d.plate,d.cull_reason,d.attributes,d.burst_pick,d.region_type,d.reviewed,d.read_at,d.rejected,d.bystander,d.stars,d.group_key,d.group_size,d.group_agreement,d.embedding,d.rating,d.rating_verdict,d.sharp_end,d.quality,d.cut_sides,d.subject_frac,d.lead_room,d.framing_score FROM detections d JOIN images i ON i.id=d.image_id WHERE i.job_id=? AND COALESCE(i.copy_of,0)=0 AND COALESCE(i.visible,1)=1 ORDER BY d.image_id,d.id",[job])?;
-    let known: Vec<(Value, Vec<f32>)> = rows(db, "SELECT plate,make,model,colour,team,race_number,driver,country,embedding FROM known_vehicles WHERE embedding IS NOT NULL AND embedding!=''", [])?
+    serde_json::to_value(review_payload_typed(db, job)?).map_err(err)
+}
+
+/// Every known car with a fingerprint, read once for the whole album.
+fn known_candidates(db: &Connection) -> Result<Vec<KnownMatchCandidate>> {
+    let mut stmt = db
+        .prepare("SELECT plate,make,model,colour,team,race_number,driver,country,embedding FROM known_vehicles WHERE embedding IS NOT NULL AND embedding!=''")
+        .map_err(err)?;
+    let found = stmt
+        .query_map([], |row| {
+            Ok((
+                KnownMatch {
+                    plate: row.get("plate")?,
+                    make: row.get("make")?,
+                    model: row.get("model")?,
+                    colour: row.get("colour")?,
+                    team: row.get("team")?,
+                    race_number: row.get("race_number")?,
+                    driver: row.get("driver")?,
+                    country: row.get("country")?,
+                    similarity: 0.0,
+                },
+                row.get::<_, Option<String>>("embedding")?,
+            ))
+        })
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    Ok(found
         .into_iter()
-        .filter_map(|row| similarity::unpack(row["embedding"].as_str()?).map(|vector| (row, vector)))
-        .collect();
-    let people: Vec<(Value, Vec<f32>)> =
-        rows(db, "SELECT name,country,embedding FROM known_people", [])?
-            .into_iter()
-            .filter_map(|row| {
-                similarity::unpack(row["embedding"].as_str()?).map(|vector| (row, vector))
-            })
-            .collect();
-    for detection in &mut detections {
-        if let Some(vector) = detection["embedding"].as_str().and_then(similarity::unpack) {
-            let is_face = detection["region_type"].as_str() == Some("face");
-            let candidates = if is_face { &people } else { &known };
-            // SFace faces match at its own threshold; an older DINOv2 one
-            // must be near-identical.
-            let threshold = if is_face && vector.len() == conrod_vision::faces::IDENTITY_DIM {
-                f64::from(conrod_vision::faces::SAME_PERSON)
-            } else if is_face {
-                0.97
-            } else {
-                conrod_core::grouping::SAME_CAR
-            };
-            let best = candidates
-                .iter()
-                .filter(|(_, candidate)| candidate.len() == vector.len())
-                .filter_map(|(item, candidate)| {
-                    let score = similarity::nearness(&vector, candidate);
-                    (f64::from(score) >= threshold).then_some((score, item))
-                })
-                .max_by(|a, b| a.0.total_cmp(&b.0));
-            if let Some((score, item)) = best {
-                let mut item = item.clone();
-                item.as_object_mut().map(|v| v.remove("embedding"));
-                item["similarity"] = json!((score * 1000.0).round() / 1000.0);
-                detection[if is_face {
-                    "known_person_match"
-                } else {
-                    "known_match"
-                }] = item;
-            }
-        }
-        detection.as_object_mut().map(|d| d.remove("embedding"));
-    }
-    Ok(json!({"frames":frames,"detections":detections,"tasteHead":crate::taste::available()}))
+        .filter_map(|(car, embedding)| {
+            similarity::unpack(embedding.as_deref()?).map(|vector| KnownMatchCandidate(car, vector))
+        })
+        .collect())
+}
+
+/// Every known person with a fingerprint.
+fn person_candidates(db: &Connection) -> Result<Vec<KnownPersonCandidate>> {
+    let mut stmt = db
+        .prepare("SELECT name,country,embedding FROM known_people")
+        .map_err(err)?;
+    let found = stmt
+        .query_map([], |row| {
+            Ok((
+                KnownPersonMatch {
+                    name: row.get("name")?,
+                    country: row.get("country")?,
+                    similarity: 0.0,
+                },
+                row.get::<_, Option<String>>("embedding")?,
+            ))
+        })
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    Ok(found
+        .into_iter()
+        .filter_map(|(person, embedding)| {
+            similarity::unpack(embedding.as_deref()?)
+                .map(|vector| KnownPersonCandidate(person, vector))
+        })
+        .collect())
 }
 
 /// Checks every vehicle (and numbered person) in a review payload against the
@@ -521,6 +565,26 @@ pub fn reconcile_detections(detections: &mut Value, list: &conrod_core::entrylis
         conrod_core::reconcile::reconcile(list, &mut attrs, number.as_deref());
         if attrs != before {
             item["attributes"] = json!(Value::Object(attrs).to_string());
+        }
+    }
+}
+
+/// [`reconcile_detections`] over the typed detections, for the UI's typed
+/// payload: the same entry-list reconciliation, without a `Value` detour.
+pub fn reconcile_typed(
+    detections: &mut [ReviewDetection],
+    list: &conrod_core::entrylist::EntryList,
+) {
+    for detection in detections {
+        let region = detection.region_type.as_deref().unwrap_or("vehicle");
+        if region != "vehicle" && region != "person" {
+            continue;
+        }
+        let mut attrs = crate::edits::attributes_of(detection.attributes.as_deref());
+        let before = attrs.clone();
+        conrod_core::reconcile::reconcile(list, &mut attrs, detection.number.as_deref());
+        if attrs != before {
+            detection.attributes = Some(Value::Object(attrs).to_string());
         }
     }
 }
@@ -1729,13 +1793,19 @@ impl Desktop {
         Ok(jobs)
     }
 
-    fn review(&self, job: i64) -> Result<Value> {
-        let mut payload = review_payload(&lock(&self.reader), job)?;
+    /// The review payload, typed for the UI: the same SQL as [`review_payload`],
+    /// with the album's entry list reconciled in.
+    pub fn review_data(&self, job: i64) -> Result<ReviewPayload> {
+        let mut payload = review_payload_typed(&lock(&self.reader), job)?;
         let settings = crate::operations::settings(self, job)?;
         if let Some(list) = crate::analyze::entries_for(&settings) {
-            reconcile_detections(&mut payload["detections"], &list);
+            reconcile_typed(&mut payload.detections, &list);
         }
         Ok(payload)
+    }
+
+    fn review(&self, job: i64) -> Result<Value> {
+        serde_json::to_value(self.review_data(job)?).map_err(err)
     }
 
     /// What the identify pass has read in this album: numbers, plates and the

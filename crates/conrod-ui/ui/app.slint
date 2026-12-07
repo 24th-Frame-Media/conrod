@@ -1,0 +1,159 @@
+// Conrod's window. At L10 it is the splash and the empty shell the first
+// screens (L11 onwards) fill in; the frameless shell, panes and sheets arrive
+// with the theme and control kits.
+
+import { AppState, Startup } from "globals.slint";
+
+// Every global and struct the Rust side names must be exported from the
+// window, not just the file that defines it.
+export {
+    AppState, Startup, StartupStep, Status, Task, ScanSummary, ScanLive,
+    LiveBox, LiveFrame, RecentFrame, WorkerLane, StageNode, Found, Overall,
+    IdentifyLive, IdentifyItem, IdentifyPhase, DeciderLive, DeciderAsk,
+    DeciderCurrent, DeciderBar, DeciderSaid, DeciderRecent,
+} from "globals.slint";
+
+export component App inherits Window {
+    title: AppState.title;
+    // The custom title bar arrives with the shell (Phase 4); until then the
+    // window has no frame at all, as the spike proved on Windows and Linux.
+    no-frame: true;
+    preferred-width: 1440px;
+    preferred-height: 920px;
+    min-width: 900px;
+    min-height: 620px;
+    background: #0f0f0f;
+    default-font-size: 13px;
+
+    // The splash: the mark, where start-up is, and the steps it has finished.
+    // It is the page until a real one can be shown.
+    splash := Rectangle {
+        visible: AppState.page == "splash";
+        width: parent.width;
+        height: parent.height;
+        background: #0f0f0f;
+        accessible-role: text;
+        accessible-label: @tr("Starting Conrod");
+
+        Rectangle {
+            x: parent.width / 2 - 24px;
+            y: parent.height / 2 - 132px;
+            width: 48px;
+            height: 48px;
+            border-radius: 10px;
+            background: #e3a83a;
+
+            Text {
+                width: parent.width;
+                height: parent.height;
+                text: "C";
+                color: #1a1407;
+                font-size: 28px;
+                font-weight: 600;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        Text {
+            x: 0;
+            y: parent.height / 2 - 68px;
+            width: parent.width;
+            height: 32px;
+            text: @tr("Conrod");
+            color: #ececec;
+            font-size: 24px;
+            font-weight: 600;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+
+        Text {
+            x: 0;
+            y: parent.height / 2 - 30px;
+            width: parent.width;
+            height: 20px;
+            text: Startup.label;
+            color: #ececec;
+            font-size: 13px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        Text {
+            x: 0;
+            y: parent.height / 2 - 10px;
+            width: parent.width;
+            height: 18px;
+            text: Startup.detail;
+            color: #a9a9a9;
+            font-size: 12px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        // The bar: done / total, no animation while start-up runs.
+        Rectangle {
+            x: parent.width / 2 - 160px;
+            y: parent.height / 2 + 18px;
+            width: 320px;
+            height: 3px;
+            border-radius: 2px;
+            background: #2e2e2e;
+
+            Rectangle {
+                width: parent.width * (Startup.done * 1.0 / max(Startup.total, 1));
+                height: parent.height;
+                border-radius: 2px;
+                background: #e3a83a;
+            }
+        }
+
+        Text {
+            x: 0;
+            y: parent.height / 2 + 28px;
+            width: parent.width;
+            height: 18px;
+            text: Startup.ready ? @tr("Ready") : "";
+            color: #55b46e;
+            font-size: 12px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+
+        // The steps that have finished, oldest first. The running one is the
+        // label above; this list is the receipt.
+        VerticalLayout {
+            x: parent.width / 2 - 220px;
+            y: parent.height / 2 + 60px;
+            width: 440px;
+            spacing: 4px;
+
+            for step in Startup.completed : Text {
+                height: 16px;
+                text: step.detail == "" ? step.label : step.label + " · " + step.detail;
+                color: step.error == "" ? #737373 : #e0645c;
+                font-size: 11px;
+                horizontal-alignment: center;
+                overflow: elide;
+            }
+        }
+
+        // A start-up failure is the one thing the splash must never hide.
+        Text {
+            visible: Startup.error != "";
+            x: parent.width / 2 - 260px;
+            y: parent.height / 2 + 150px;
+            width: 520px;
+            height: 40px;
+            text: Startup.error;
+            color: #e0645c;
+            font-size: 12px;
+            wrap: word-wrap;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+}

@@ -1,0 +1,331 @@
+// The window's shared state: one global per payload the engine pump sends.
+//
+// A global's fields mirror the JSON the engine already emits. Slint has no
+// nullable number, so an absent one is `-1` here; an absent string is empty.
+// The pump in src/bridge/pump.rs is the only writer.
+
+/// The window itself: which page is open, its title, and whether this is the
+/// isolated development instance.
+export global AppState {
+    in-out property <string> page: "splash";
+    in-out property <string> title: "Conrod";
+    in-out property <bool> dev: false;
+}
+
+/// One start-up step the splash shows.
+export struct StartupStep {
+    step: string,
+    label: string,
+    detail: string,
+    error: string,
+    ms: int,
+    /// The model the step loaded or checked, when it names one.
+    has-model: bool,
+    model-name: string,
+    model-file: string,
+    /// Bytes, or -1 when the step names no model.
+    model-bytes: float,
+}
+
+/// The `startup_status` payload: where start-up is and what it has finished.
+export global Startup {
+    in-out property <string> step: "starting";
+    in-out property <string> label: @tr("Starting");
+    in-out property <string> detail: "";
+    in-out property <string> error: "";
+    in-out property <string> model-name: "";
+    in-out property <string> model-file: "";
+    /// Bytes, or -1 when the step names no model.
+    in-out property <float> model-bytes: -1;
+    in-out property <int> done: 0;
+    in-out property <int> total: 0;
+    in-out property <bool> ready: false;
+    in-out property <[StartupStep]> completed;
+}
+
+/// One engine task, as `status` reports it.
+export struct Task {
+    id: int,
+    label: string,
+    detail: string,
+    state: string,
+    done: int,
+    total: int,
+    elapsed: float,
+    /// Seconds, or -1 when the engine has no confident estimate.
+    eta: float,
+    error: string,
+}
+
+/// The scan that just ended: frames it could not read, with samples.
+export struct ScanSummary {
+    job: int,
+    errors: int,
+    error-samples: [string],
+}
+
+/// The `status` payload. `revision` changes when anything here does.
+export global Status {
+    in-out property <int> revision: 0;
+    in-out property <[Task]> tasks;
+    in-out property <[string]> log;
+    in-out property <[string]> operations;
+    /// The running album, or -1 when none is.
+    in-out property <int> active-job: -1;
+    in-out property <[int]> queue;
+    in-out property <int> model-updates: 0;
+    in-out property <bool> has-scan: false;
+    in-out property <ScanSummary> scan;
+}
+
+/// One detection box on a live frame, as fractions of the upright frame.
+export struct LiveBox {
+    cls: string,
+    conf: float,
+    x1: float,
+    y1: float,
+    x2: float,
+    y2: float,
+}
+
+/// The frame a scan worker holds right now.
+export struct LiveFrame {
+    image-id: int,
+    file: string,
+    step: string,
+    thumb-url: string,
+    boxes: [LiveBox],
+    has-af: bool,
+    af-x1: float,
+    af-y1: float,
+    af-x2: float,
+    af-y2: float,
+    /// `point` or `grid`; empty when the camera recorded none.
+    af-kind: string,
+    /// 1..5, or 0 until rated.
+    stars: int,
+    verdict: string,
+    panning: bool,
+}
+
+/// One frame that just finished, for the live strip.
+export struct RecentFrame {
+    image-id: int,
+    thumb-url: string,
+    subject: string,
+    verdict: string,
+    panning: bool,
+    label: string,
+    file: string,
+    /// 1..5, or 0 when the payload has none.
+    stars: int,
+    boxes: [LiveBox],
+    has-af: bool,
+    af-x1: float,
+    af-y1: float,
+    af-x2: float,
+    af-y2: float,
+    af-kind: string,
+}
+
+/// One worker lane of the scan.
+export struct WorkerLane {
+    stage: string,
+    worker-index: int,
+    lane: int,
+    state: string,
+    waiting-for: string,
+    last-report-at: float,
+    file: string,
+    step: string,
+    ms-in-step: float,
+    has-current: bool,
+    current: LiveFrame,
+}
+
+/// One stage of the scan's flowchart.
+export struct StageNode {
+    id: string,
+    label: string,
+    model: string,
+    device: string,
+    workers-total: int,
+    workers-busy: int,
+    queue-len: int,
+    done: int,
+    total: int,
+    errors: int,
+    status: string,
+    error: string,
+    skip-consequence: string,
+    parked: bool,
+    rate-per-s: float,
+    /// Seconds, or -1 when there is no honest estimate.
+    eta-s: float,
+}
+
+/// What the scan has found so far.
+export struct Found {
+    subjects: int,
+    soft: int,
+    closed-eyes: int,
+    numbers: int,
+    plates: int,
+    bursts: int,
+    keepers: int,
+}
+
+/// The whole scan, in weighted work units: the header's bar and time left.
+export struct Overall {
+    done: float,
+    total: float,
+    fraction: float,
+    rate-per-s: float,
+    eta-s: float,
+    eta-confident: bool,
+}
+
+/// The `scan-progress` payload.
+export global ScanLive {
+    in-out property <int> job-id: -1;
+    in-out property <string> state: "";
+    in-out property <string> stage: "";
+    in-out property <int> stage-index: 0;
+    in-out property <int> stage-count: 0;
+    in-out property <int> done: 0;
+    in-out property <int> total: 0;
+    in-out property <float> rate-per-s: 0;
+    in-out property <float> eta-s: -1;
+    in-out property <string> drive: "";
+    in-out property <[RecentFrame]> recent;
+    in-out property <Found> found;
+    in-out property <[StageNode]> stages;
+    in-out property <[WorkerLane]> workers;
+    in-out property <Overall> overall;
+}
+
+/// One car the identify lane is reading, or has just read.
+export struct IdentifyItem {
+    detection-id: int,
+    image-id: int,
+    path: string,
+    thumb-path: string,
+    preview-path: string,
+    crop-path: string,
+    stage: string,
+    prompt: string,
+    /// The model's own reply, as compact JSON.
+    reply: string,
+    trace: [string],
+    number: string,
+    number-source: string,
+    /// 0..1, or -1 when the read has not finished.
+    number-conf: float,
+    plate: string,
+    make: string,
+    model: string,
+    team: string,
+    colour: string,
+    action: [string],
+    entry: string,
+    failures: [string],
+    ms: float,
+    at: float,
+    worker: int,
+}
+
+/// The work after the cars: judging moments, then comparing bursts.
+export struct IdentifyPhase {
+    name: string,
+    done: int,
+    total: int,
+    state: string,
+}
+
+/// The `identify-progress` payload.
+export global IdentifyLive {
+    in-out property <int> job-id: -1;
+    in-out property <string> state: "";
+    in-out property <int> done: 0;
+    in-out property <int> total: 0;
+    in-out property <float> started-at: 0;
+    in-out property <float> elapsed-ms: 0;
+    in-out property <string> stage: "";
+    in-out property <bool> has-phase: false;
+    in-out property <IdentifyPhase> phase;
+    in-out property <string> model: "";
+    in-out property <string> vision-off-reason: "";
+    in-out property <string> note: "";
+    in-out property <string> resume-stage: "";
+    in-out property <int> workers: 0;
+    in-out property <bool> has-current: false;
+    in-out property <IdentifyItem> current;
+    in-out property <[IdentifyItem]> active;
+    in-out property <[IdentifyItem]> recent;
+    in-out property <[string]> errors;
+}
+
+/// One question the decision model is about to be asked.
+export struct DeciderAsk {
+    id: string,
+    kind: string,
+    text: string,
+    options: int,
+}
+
+/// The request the decision model is working on.
+export struct DeciderCurrent {
+    label: string,
+    thumb: string,
+    queued: bool,
+    elapsed-ms: float,
+    asking: [DeciderAsk],
+}
+
+/// One bar below an answer.
+export struct DeciderBar {
+    label: string,
+    p: float,
+}
+
+/// One answer the decision model gave.
+export struct DeciderSaid {
+    id: string,
+    kind: string,
+    text: string,
+    label: string,
+    p: float,
+    bars: [DeciderBar],
+}
+
+/// One finished request.
+export struct DeciderRecent {
+    label: string,
+    thumb: string,
+    ms: float,
+    tokens: int,
+    ok: bool,
+    says: [DeciderSaid],
+}
+
+/// The `decider-progress` payload: the DECIDER node's live feed.
+export global DeciderLive {
+    in-out property <string> state: "";
+    in-out property <bool> enabled: false;
+    in-out property <string> message: "";
+    in-out property <string> model: "";
+    in-out property <string> device: "";
+    in-out property <int> capacity: 0;
+    in-out property <bool> busy: false;
+    in-out property <int> queued: 0;
+    in-out property <int> done: 0;
+    in-out property <int> errors: 0;
+    /// Milliseconds, or -1 when nothing has finished.
+    in-out property <float> avg-ms: -1;
+    in-out property <bool> has-current: false;
+    in-out property <DeciderCurrent> current;
+    in-out property <[DeciderRecent]> recent;
+    in-out property <bool> installing: false;
+    in-out property <int> install-done: 0;
+    in-out property <int> install-total: 0;
+}

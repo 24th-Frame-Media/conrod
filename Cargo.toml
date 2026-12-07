@@ -1,10 +1,10 @@
 [workspace]
 resolver = "2"
-members = ["crates/conrod-core", "crates/conrod-vision", "crates/conrod-io", "crates/conrod-store", "crates/conrod-cli", "crates/conrod-engine", "crates/conrod-app", "crates/conrod-decider", "crates/conrod-ui-spike"]
+members = ["crates/conrod-core", "crates/conrod-vision", "crates/conrod-io", "crates/conrod-store", "crates/conrod-cli", "crates/conrod-view", "crates/conrod-engine", "crates/conrod-app", "crates/conrod-decider", "crates/conrod-ui", "crates/conrod-ui-spike"]
 # The old spikes/ crates (rawprobe, detbench) are out of the workspace: they are
 # stale, and they pull ONNX Runtime and GPU runtimes for no product benefit.
 # Their history stays in git; resurrect one with `cargo new` if it is ever needed.
-default-members = ["crates/conrod-core", "crates/conrod-vision", "crates/conrod-io", "crates/conrod-store", "crates/conrod-cli", "crates/conrod-engine", "crates/conrod-app", "crates/conrod-decider"]
+default-members = ["crates/conrod-core", "crates/conrod-vision", "crates/conrod-io", "crates/conrod-store", "crates/conrod-cli", "crates/conrod-view", "crates/conrod-engine", "crates/conrod-app", "crates/conrod-decider", "crates/conrod-ui"]
 
 
 [workspace.package]
@@ -12,6 +12,36 @@ version = "1.0.5"
 edition = "2021"
 license = "AGPL-3.0-only"
 repository = "https://github.com/24th-Frame-Media/conrod"
+
+# The crates the Slint app needs, pinned once. Slint is pinned exactly: the
+# vendored femtovg renderer in vendor/ is 1.19.0 and Slint pins its renderer
+# to its own version, so a patch release of Slint silently drops the patch.
+[workspace.dependencies]
+slint = { version = "=1.19.0", features = [
+    "unstable-wgpu-30",
+    "unstable-winit-030",
+    "renderer-femtovg-wgpu",
+    "unstable-fontique-012",
+] }
+slint-build = "=1.19.0"
+i-slint-backend-testing = "=1.19.0"
+crossbeam-channel = "0.5"
+lru = "0.12"
+lcms2 = "6"
+rfd = "0.17"
+opener = "0.8"
+cargo-packager-updater = "0.1"
+semver = "1"
+ureq = "2"
+winresource = "0.1"
+raw-window-handle = "0.6"
+windows = { version = "0.62", features = [
+    "Win32_UI_ColorSystem",
+    "Win32_Graphics_Gdi",
+    "Win32_UI_Shell",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 [profile.dev]
 opt-level = 2

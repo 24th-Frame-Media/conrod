@@ -1,0 +1,11 @@
+[package]
+name = "conrod-view"
+description = "Conrod's pure-Rust view logic: the engine's typed data and the math the Slint UI draws with."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+conrod-core = { path = "../conrod-core" }
+conrod-engine = { path = "../conrod-engine" }
