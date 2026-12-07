@@ -8,9 +8,9 @@ Branch: `feat/slint-ui` · Plan: `docs/plans/slint-port.md` · Orchestrator: Sub
 | L01-baseline | merged (no commit) | ses_daefb3f25ffeG9EvQwWUOG7P6C | slint/L01-baseline | none | 66 PNGs at 1440x920 + INDEX.md in target/; mock cache_info bug noted |
 | L02-spike | merged | ses_daefb3f21ffeLwMygIXje6OExC | slint/L02-spike | eb6b870 / merge 0cd1fd1 | 30/30 tests, xwin pass, fling 109-124 fps, peak RSS 269 MB |
 | L10-core | merged | ses_dae5bf720ffeckFpTi3wWseZkj | slint/L10-core | 5ef77fa / merge b3ec509 | engine review 10 pass 2 ignored, UI smoke 1, xwin pass |
-| L11-theme | todo | | | | |
+| L11-theme | running | ses_dadda26deffezALjDrRptIx5hq | slint/L11-theme | | Wave 1 |
 | L12-kit | todo | | | | |
-| L20-P1 | todo | | | | |
+| L20-P1 | running | ses_dadda26d9ffewf8XZOqffquMVU | slint/L20-P1 | | Wave 2 |
 | L21-P2 | todo | | | | |
 | L22-P3 | todo | | | | |
 | L23-P4 | todo | | | | |
