@@ -122,3 +122,16 @@ exits 0 after 1.5 s wall, with no stderr.
 This host has a display, so the run above is a real render. A headless machine
 would fail at window creation; that case was not exercised here, and
 `xvfb-run` is not part of the shell.
+
+## Gotchas found by the spike (L02)
+
+- Pin `slint = "=1.19.0"` in any crate that uses the vendored femtovg:
+  `vendor/i-slint-renderer-femtovg` is Slint 1.19.0 and Slint pins its renderer
+  exactly, so a 1.19.1 resolution silently drops the `[patch.crates-io]`.
+- The wgpu/dawn shared library is emitted into the target dir, not the Nix
+  store, so test binaries need it on the loader path:
+  `LD_LIBRARY_PATH=$CARGO_TARGET_DIR/debug/build:$LD_LIBRARY_PATH cargo test ...`.
+  Without it: `error while loading shared libraries: libwebgpu_dawn.so`.
+- `cargo xwin check` for `conrod-engine` needs
+  `mkdir -p <target>/x86_64-pc-windows-msvc/debug/build/{deps,examples}`
+  before the first run (upstream `ort-sys` bug).
