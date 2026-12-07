@@ -5,7 +5,7 @@ Branch: `feat/slint-ui` · Plan: `docs/plans/slint-port.md` · Orchestrator: Sub
 | lane | status | session | branch | commit | notes |
 |---|---|---|---|---|---|
 | L00-env | merged | ses_daf2c5bcfffevxAcz2hoqlnt7T | slint/L00-env | 5c702e5 / merge d1b9237 | flake devShell + xwin works |
-| L01-baseline | running | ses_daefb3f25ffeG9EvQwWUOG7P6C | slint/L01-baseline | | Wave 0 |
+| L01-baseline | merged (no commit) | ses_daefb3f25ffeG9EvQwWUOG7P6C | slint/L01-baseline | none | 66 PNGs at 1440x920 + INDEX.md in target/; mock cache_info bug noted |
 | L02-spike | running | ses_daefb3f21ffeLwMygIXje6OExC | slint/L02-spike | | Wave 0 |
 | L10-core | todo | | | | |
 | L11-theme | todo | | | | |
