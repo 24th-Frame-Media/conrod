@@ -1,0 +1,48 @@
+# Slint port status
+
+Branch: `feat/slint-ui` · Plan: `docs/plans/slint-port.md` · Orchestrator: SubQ Savant (`subq/subq-savant-1.4`) · Workers: TokenRouter DeepSeek (`tokenrouter/deepseek/deepseek-v4.1-flash-1017-free`), vision work: SubQ Savant.
+
+| lane | status | session | branch | commit | notes |
+|---|---|---|---|---|---|
+| L00-env | todo | | | | |
+| L01-baseline | todo | | | | |
+| L02-spike | todo | | | | |
+| L10-core | todo | | | | |
+| L11-theme | todo | | | | |
+| L12-kit | todo | | | | |
+| L20-P1 | todo | | | | |
+| L21-P2 | todo | | | | |
+| L22-P3 | todo | | | | |
+| L23-P4 | todo | | | | |
+| L24-P5 | todo | | | | |
+| L26-mock | todo | | | | |
+| L30-images | todo | | | | |
+| L31-grid | todo | | | | |
+| L32-stacks | todo | | | | |
+| L33-strip-loupe | todo | | | | |
+| L34-shell | todo | | | | |
+| L40-review-top | todo | | | | |
+| L41-review-body | todo | | | | |
+| L42-inspector | todo | | | | |
+| L43-detections | todo | | | | |
+| L44-review-sheets | todo | | | | |
+| L45-loupe-compare | todo | | | | |
+| L46-import | todo | | | | |
+| L47-scan | todo | | | | |
+| L48-identify | todo | | | | |
+| L49-library | todo | | | | |
+| L50-known-bench | todo | | | | |
+| L51-settings | todo | | | | |
+| L52-ai-settings | todo | | | | |
+| L53-wizard-lr | todo | | | | |
+| L60-os | todo | | | | |
+| L61-updater | todo | | | | |
+| L70-parity | todo | | | | |
+| L71-cutover | todo | | | | |
+
+## Environment notes
+
+- Main checkout was at `e29d82d`; fast-forwarded to `origin/main` `2138989` ("chore: release v1.0.5") on 2026-12-08.
+- The worktree had a CRLF-vs-LF flip on 463 files; restored from the index (content identical, line endings only).
+- Untracked user work `crates/conrod-decider/examples/distill_batch.rs` (differed from the tracked version on main) was moved to `/tmp/opencode/conrod-pre-slint/` before the merge; `.serena/` was left in place.
+- Repo version drift: the plan was written against beta.8; the current release is 1.0.5. Updater gates must upgrade from the installed Tauri release to the Slint build, and the cutover bumps the version above 1.0.5.
