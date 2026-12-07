@@ -13,8 +13,8 @@ Branch: `feat/slint-ui` · Plan: `docs/plans/slint-port.md` · Orchestrator: Sub
 | L20-P1 | merged | ses_dadda26d9ffewf8XZOqffquMVU | slint/L20-P1 | f63b86e / merge ee63b13 | 94 tests (97 JS - 3 explained) |
 | L21-P2 | merged | ses_dada3adebffelIwnmPgSY0Ddjf | slint/L21-P2 | 4d63675 / merge 2b69791 | 197 total view tests |
 | L22-P3 | merged | ses_dada3ade7ffepVjcKD6zxW04xl | slint/L22-P3 | fd8c386 / merge 2968a01 | 183 tests (186 JS - 3 cross-lane) |
-| L23-P4 | running | ses_dad6f881cffeWOZ1sUvEep1xyC | slint/L23-P4 | | Wave 2 |
-| L24-P5 | todo | | | | |
+| L23-P4 | merged | ses_dad6f881cffeWOZ1sUvEep1xyC | slint/L23-P4 | 9accd79 / merge 5663e24 | 149 tests (152 JS - 3 source scans) |
+| L24-P5 | running | ses_dad2b0b75ffenEG4XkIjqLQSwG | slint/L24-P5 | | Wave 2 |
 | L26-mock | running | ses_dad495826ffeQOYbB0mEWZaiy3 | slint/L26-mock | | Wave 2 |
 | L30-images | todo | | | | |
 | L31-grid | todo | | | | |
