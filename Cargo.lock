@@ -1375,6 +1375,7 @@ version = "1.0.5"
 dependencies = [
  "conrod-core",
  "conrod-engine",
+ "regex",
  "serde",
  "serde_json",
 ]
