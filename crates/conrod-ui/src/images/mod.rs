@@ -8,3 +8,6 @@ use std::sync::atomic::AtomicUsize;
 
 /// Decodes asked for and not yet landed.
 pub static PENDING: AtomicUsize = AtomicUsize::new(0);
+
+/// The `--mock` album's pictures (L26).
+pub mod mock;

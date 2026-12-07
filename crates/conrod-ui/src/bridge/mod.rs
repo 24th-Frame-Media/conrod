@@ -11,6 +11,8 @@
 #[allow(dead_code)]
 pub mod api;
 pub mod exec;
+/// The invented engine `--mock` runs (L26).
+pub mod mock;
 pub mod pump;
 pub mod real;
 

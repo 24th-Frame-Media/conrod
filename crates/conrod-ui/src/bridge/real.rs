@@ -27,6 +27,9 @@ impl Real {
         })
     }
 
+    /// The engine behind the window. `--mock` runs its own, so nothing calls
+    /// this from `main` any more; a screen that needs the engine proper does.
+    #[allow(dead_code)]
     pub fn desktop(&self) -> &Arc<Desktop> {
         &self.desktop
     }
