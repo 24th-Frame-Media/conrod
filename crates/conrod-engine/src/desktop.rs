@@ -2382,6 +2382,19 @@ impl Desktop {
             move |result| match result {
                 Ok(frame) => {
                     if let Err(e) = desktop.persist_frame(job, &frame, &settings, true) {
+                        // The frame was read but its result could not be
+                        // stored. Leaving the row `pending` made the whole
+                        // album look unfinished ("The scan did not finish")
+                        // even though every other frame was saved. Mark just
+                        // this frame failed so the album finishes as
+                        // done-with-errors and Resume retries it.
+                        let saved = lock(&desktop.db).execute(
+                            "UPDATE images SET status='error',error=? WHERE job_id=? AND path=?",
+                            params![err(&e), job, frame.path.to_string_lossy()],
+                        );
+                        if let Err(saved) = saved {
+                            desktop.hub.start("Saving scan result", 0).fail(err(saved));
+                        }
                         desktop.hub.start("Saving scan result", 0).fail(e);
                     }
                 }
@@ -3767,6 +3780,31 @@ impl Desktop {
         }
         Ok(json!(output))
     }
+
+    /// The cached thumbnail of one frame, for the window's thumbnail service.
+    pub fn thumb_path(&self, image: i64) -> Option<PathBuf> {
+        cached_path(&self.reader, "SELECT thumb_path FROM images WHERE id=?", image)
+    }
+
+    /// The cached subject crop of one detection, for the window's crop service.
+    pub fn crop_path(&self, detection: i64) -> Option<PathBuf> {
+        cached_path(
+            &self.reader,
+            "SELECT crop_path FROM detections WHERE id=?",
+            detection,
+        )
+    }
+}
+
+/// One cached asset's recorded path, if the library has one: the same column
+/// the review payload carries, read for one id.
+fn cached_path(reader: &Mutex<Connection>, sql: &str, id: i64) -> Option<PathBuf> {
+    let reader = reader.lock().unwrap_or_else(|e| e.into_inner());
+    reader
+        .query_row(sql, [id], |row| row.get::<_, Option<String>>(0))
+        .ok()
+        .flatten()
+        .map(PathBuf::from)
 }
 
 /// Store one measured subject of a frame.
@@ -3789,7 +3827,7 @@ pub(crate) fn write_frame_measurements(
     f: &crate::FrameResult,
     thumb: &Path,
 ) -> Result<()> {
-    tx.execute("UPDATE images SET status='done',error=NULL,width=?,height=?,camera=?,taken_at=?,sharpness=?,rating=?,sharpness_whole=?,pan_share=?,thumb_path=?,exposure_verdict=?,highlight_clip=?,shadow_clip=?,dark_frame=?,detail_edges=?,white_clip=?,black_clip=?,flaw=?,tilt_deg=?,converge_deg=?,level_verdict=?,eye_open_min=?,smile_max=?,buck_score=?,exposure_time=?,exposure_bias=?,f_number=?,focal_length=?,focus_distance=?,lens=?,iso=?,file_size=?,af_x1=COALESCE(?,af_x1),af_y1=COALESCE(?,af_y1),af_x2=COALESCE(?,af_x2),af_y2=COALESCE(?,af_y2),af_mode=CASE WHEN ? THEN ? ELSE af_mode END,af_sharpness=CASE WHEN ? THEN ? ELSE af_sharpness END WHERE id=?",params![f.size.0 as i64,f.size.1 as i64,f.camera,f.taken,f.whole,f.rating,f.whole_raw,f.pan_share,thumb.to_string_lossy(),f.exposure.as_ref().map(|e| e.verdict),f.exposure.as_ref().map(|e| e.highlight_clip),f.exposure.as_ref().map(|e| e.shadow_clip),f.exposure.as_ref().map(|e| e.dark_frame),f.census.detail_edges,f.census.white_clip,f.census.black_clip,f.flaw.map(|flaw| flaw.reason()),f.level.as_ref().and_then(|l| l.tilt_deg),f.level.as_ref().and_then(|l| l.verticals_converge_deg),f.level.as_ref().map(|l| l.verdict),f.eye_open_min,f.smile_max,f.buck,f.exif.exposure_time,f.exif.exposure_bias,f.exif.f_number,f.exif.focal_length,f.exif.focus_distance,f.lens,f.exif.iso,f.file_size,f.af.map(|a| a.x1),f.af.map(|a| a.y1),f.af.map(|a| a.x2),f.af.map(|a| a.y2),f.af.is_some(),f.af.and_then(|a| a.mode).map(i64::from),f.af.is_some(),f.af_sharpness,image]).map_err(err)?;
+    tx.execute("UPDATE images SET status='done',error=NULL,width=?,height=?,camera=?,taken_at=?,sharpness=?,rating=?,sharpness_whole=?,pan_share=?,thumb_path=?,exposure_verdict=?,highlight_clip=?,shadow_clip=?,dark_frame=?,detail_edges=?,white_clip=?,black_clip=?,obstructed=?,flaw=?,tilt_deg=?,converge_deg=?,level_verdict=?,eye_open_min=?,smile_max=?,buck_score=?,exposure_time=?,exposure_bias=?,f_number=?,focal_length=?,focus_distance=?,lens=?,iso=?,file_size=?,af_x1=COALESCE(?,af_x1),af_y1=COALESCE(?,af_y1),af_x2=COALESCE(?,af_x2),af_y2=COALESCE(?,af_y2),af_mode=CASE WHEN ? THEN ? ELSE af_mode END,af_sharpness=CASE WHEN ? THEN ? ELSE af_sharpness END WHERE id=?",params![f.size.0 as i64,f.size.1 as i64,f.camera,f.taken,f.whole,f.rating,f.whole_raw,f.pan_share,thumb.to_string_lossy(),f.exposure.as_ref().map(|e| e.verdict),f.exposure.as_ref().map(|e| e.highlight_clip),f.exposure.as_ref().map(|e| e.shadow_clip),f.exposure.as_ref().map(|e| e.dark_frame),f.census.detail_edges,f.census.white_clip,f.census.black_clip,f.census.obstructed.map(|v| v as i64),f.flaw.map(|flaw| flaw.reason()),f.level.as_ref().and_then(|l| l.tilt_deg),f.level.as_ref().and_then(|l| l.verticals_converge_deg),f.level.as_ref().map(|l| l.verdict),f.eye_open_min,f.smile_max,f.buck,f.exif.exposure_time,f.exif.exposure_bias,f.exif.f_number,f.exif.focal_length,f.exif.focus_distance,f.lens,f.exif.iso,f.file_size,f.af.map(|a| a.x1),f.af.map(|a| a.y1),f.af.map(|a| a.x2),f.af.map(|a| a.y2),f.af.is_some(),f.af.and_then(|a| a.mode).map(i64::from),f.af.is_some(),f.af_sharpness,image]).map_err(err)?;
     Ok(())
 }
 

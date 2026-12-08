@@ -41,7 +41,7 @@ type Props = { crumbs: Crumb[]; status: Status; dev: DevInfo | null; reloadState
 
 /** The 40px title bar: brand, where you are (Library › Album › Photo), theme and the window controls. Drag it to move the window. */
 export function TitleBar({ crumbs, status, dev, reloadState }: Props) {
-  const active = status.tasks.find((t) => t.state === 'running' || t.state === 'paused');
+  const active = status.tasks.find((t) => t.state === 'running') ?? status.tasks.find((t) => t.state === 'paused');
   const barPercent = active && active.total > 0 ? pct(active.done, active.total) : null;
   const [theme, setTheme] = useState(storedTheme);
   return (

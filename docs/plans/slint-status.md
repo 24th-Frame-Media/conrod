@@ -10,7 +10,7 @@ Branch: `feat/slint-ui` · Plan: `docs/plans/slint-port.md` · Orchestrator: Sub
 | L10-core | merged | ses_dae5bf720ffeckFpTi3wWseZkj | slint/L10-core | 5ef77fa / merge b3ec509 | engine review 10 pass 2 ignored, UI smoke 1, xwin pass |
 | L11-theme | merged | ses_dadda26deffezALjDrRptIx5hq | slint/L11-theme | b43a0cd / merge | 6 contrast tests, kitcheck builds, 31 icons; light accent -> #9e660b |
 | L12-kit | merged | ses_dada2f3f8ffeQ86Rv9106kojxX | slint/L12-kit | b8e3d66 / merge 3825601 | 4 kit tests + full controls; 6 gallery/overlay snapshots |
-| L12b-polish | todo | | | | Fix target/slint/reviews/L12-kit-sonnet.md (theme palettes, slider fills, sheet column, toast corner, control heights); deps L12 |
+| L12b-polish | merged | ses_dac130e0effeiVh62pxfcpZDi5 | slint/L12b-polish | deca73d / 9413e25 | DeepSeek; was todo | | | | Fix target/slint/reviews/L12-kit-sonnet.md (theme palettes, slider fills, sheet column, toast corner, control heights); deps L12 |
 | L20-P1 | merged | ses_dadda26d9ffewf8XZOqffquMVU | slint/L20-P1 | f63b86e / merge ee63b13 | 94 tests (97 JS - 3 explained) |
 | L21-P2 | merged | ses_dada3adebffelIwnmPgSY0Ddjf | slint/L21-P2 | 4d63675 / merge 2b69791 | 197 total view tests |
 | L22-P3 | merged | ses_dada3ade7ffepVjcKD6zxW04xl | slint/L22-P3 | fd8c386 / merge 2968a01 | 183 tests (186 JS - 3 cross-lane) |
@@ -18,27 +18,35 @@ Branch: `feat/slint-ui` · Plan: `docs/plans/slint-port.md` · Orchestrator: Sub
 | L24-P5 | merged | ses_dad2b0b75ffenEG4XkIjqLQSwG | slint/L24-P5 | 897a6ab / merge 490f395 | 53 tests (47 greycard + 6 JS) |
 | L26-mock | merged | ses_dad495826ffeQOYbB0mEWZaiy3 | slint/L26-mock | 0282fce / merge f12ba5e | 13 UI tests, mock snapshot byte-identical |
 | L30-images | merged | ses_dac9f6005ffesrUwvZF2rdg86D | slint/L30-images | fb226d9 / 4cfdec2 | conrod-ui 62 tests; no DCT-scaled decode (zune); HDR skip missing -> L30b |
-| L30b-hdr | todo | | | | Detect Windows Advanced Color/HDR (DisplayConfig advanced color info) and skip the lcms transform; plan risk table line 721 |
-| L31-grid | todo | | | | |
+| L30b-hdr | merged | ses_dac12edeeffeB7Huu3EYS6hOtx | slint/L30b-hdr | b040108 / 7502c4b | conrod-ui 67; HDR path untested on real hardware (R-GATE-1 item) DeepSeek; was todo | | | | Detect Windows Advanced Color/HDR (DisplayConfig advanced color info) and skip the lcms transform; plan risk table line 721 |
+| L31-grid | merged | ses_dac12c23effePjJssgMFTtrJQu | slint/L31-grid | 94982f7 / f893676+8ce3861 | SubQ |
+| L31c-grid-fix | running | ses_dab1f2d8cffenstex7BjQ1kuVT | slint/L31c-grid-fix | | Sonnet must-fix: caption/chips, Light pill contrast, undo icon, #N rank, 900 px gutters |
+| L47d-scan-fix | running | ses_dab1f11e8ffeZUclchj7gIQ0mT | slint/L47d-scan-fix | | Sonnet must-fix: top-align, found row, overall bar, banner layout, bordered secondaries |
+| L12c-kit-fix | running | ses_dab1ef446ffe8We5sAfwn7HhgY | slint/L12c-kit-fix | | Sonnet should-fix: range fill, muted contrast, missing sheet/confirm/toast shots |
 | L32-stacks | todo | | | | |
-| L33-strip-loupe | todo | | | | |
+| L33-strip-loupe | running | ses_dac129d27ffe3hfx4ozk9COOYz | slint/L33-strip-loupe | | SubQ |
 | L34-shell | split (no delivery) | ses_dac9af2c6ffeme5wvrxGslrVXO | slint/L34-shell | none | stopped after reading; split into L34a + L34b per R5 |
-| L34a-chrome | running | ses_dac894ef8ffe0mP6z57iTGHFtN | slint/L34a-chrome | | Wave 3 |
+| L34a-chrome | merged | ses_dac894ef8ffe0mP6z57iTGHFtN | slint/L34a-chrome | a387e1d / d5b51d2 | React titlebar (40 px, crumbs); Sonnet review ses_dab8da399ffeoUWacpyOX6if35 Wave 3 |
 | L34b-structure | running | ses_dac894ee9ffeQ6PYztS4VqEuly | slint/L34b-structure | | Wave 3 |
+| L34c-titlebar-fix | merged | ses_dab8b1af4ffeStAli7nFC8zL6h | slint/L34c-titlebar-fix | 0e772e7 / 3ccd991 | all elements within 1 px of React | DeepSeek; Sonnet review items 1-3 + should-fix; splash (item 4) sent to L34b |
+| G1a-view-ports | merged | ses_dac060ed5fferLdGZrL5UDDfsK | slint/G1a-view | 9527ce3 / c9e63fb | DeepSeek; inspector, comparePanes, importSheet, bulk, cullQueue, gridGuard |
+| G1b-view-ports | merged | ses_dac05f03bffeW4DNZCCFKdQ4Pv | slint/G1b-view | a657cab / d7bebf8 | conrod-view 650 tests. CUTOVER: drop model_size test 13 (reads frontend/src/components/SetupWizard.tsx) | DeepSeek; sideFilters, modelSize, modelUpdates, updates, filmstrip extras, getCategory |
+| G2-bridge | merged | ses_dac05c6e6ffeewDTIs7j8JcD2p | slint/G2-bridge | 66f8794 / 53395ff | 91 commands bridged + inventory test; docs/plans/bridge-inventory.md; added Desktop::thumb_path/crop_path (read-only) in conrod-engine | SubQ; all call()/invoke() commands + asset paths |
+| G3-baselines | merged | ses_dac05a771ffe0761emQKXLrhh6 | slint/G3-baselines | a48e613 / 9637ae5 | DeepSeek; import sheet, scan notices |
 | L40-review-top | todo | | | | |
 | L41-review-body | todo | | | | |
 | L42-inspector | todo | | | | |
 | L43-detections | todo | | | | |
 | L44-review-sheets | todo | | | | |
 | L45-loupe-compare | todo | | | | |
-| L46-import | todo | | | | |
-| L47-scan | todo | | | | |
+| L46a-import | running | ses_dab21a1d6ffe6cgssrXYPpEIpE | slint/L46a-import | | DeepSeek; L46b advanced todo |
+| L47a-scan | merged | ses_dabc0c9feffe0qKSu9xyR8W2rO | slint/L47a-scan | 4adb5df / merge after 3ccd991 | open: hero/notice actions local, need shell wiring | DeepSeek; L47b flow, L47c workers todo |
 | L48-identify | todo | | | | |
-| L49-library | todo | | | | |
+| L49a-library | running | ses_dab218f15ffeVM4X357GrBrDFO | slint/L49a-library | | DeepSeek; L49b global stats todo |
 | L50-known-bench | todo | | | | |
-| L51-settings | todo | | | | |
-| L52-ai-settings | todo | | | | |
-| L53-wizard-lr | todo | | | | |
+| L51a-settings | running | ses_dabc0da1bffe4Uu9bXTMwZCFuS | slint/L51a-settings | | SubQ; L51b todo |
+| L52a-ai | running | ses_dab217c4bffeb1dJ9uIFIqS4DQ | slint/L52a-ai | | SubQ; L52b todo |
+| L53a-wizard | running | ses_dabc0b9baffepg45bCInm7LJ3L | slint/L53a-wizard | | DeepSeek; L53b todo |
 | L60-os | todo | | | | |
 | L61-updater | merged (Rust half) | ses_dad0aad80ffe1kgTOZuGKzyXZe | slint/L61-updater | 8c5260c / merge 3a7a3d6 | 24 UI tests, xwin pass; settings UI deferred to L51 |
 | L70-parity | todo | | | | |
@@ -99,3 +107,19 @@ Measured on the laptop over SSH (scheduled task in the user session), 9,349-fram
   keep its entries, grouping and navigation behaviour, but spacing, hierarchy, density and polish
   there are open to greycard-style improvement. Everything else (title bar, crumbs, hotkeys, flow,
   branding) stays strict React parity.
+- 2026-12-08: user asked for more parallelism. Lane cap raised to ~7 (+ read-only SubQ jobs). All
+  build lanes share target/wt-ui (disk: 33 GB free, wt-ui is 38 GB, no room for a second); cargo's
+  lock serialises builds, agents edit in parallel. Screen specs: docs/plans/screens/ (SubQ,
+  ses_dac172a71ffe1Vx9FyDsLVHiHb).
+- 2026-12-08: merged engine branch feat/scan-focus-106 (665558e). UI asks from the backend agent's memory
+  handoff are in docs/plans/screens/INDEX.md "Engine handoff". Re-merge it when it moves.
+- 2026-12-08 DISK: fell to 15 GB free. Cause: cargo 1.100 build-dir keeps one ~1.3 GB conrod-ui copy
+  per worktree/feature set (37 stale copies, 16 GB), plus L34b's private target/wt-ui-l34b (9.6 GB,
+  told to delete). Pruned dirs untouched >90 min -> 29 GB. Automation aut_25449f1e1001NkzInWSC3xJSi3
+  prunes target/wt-ui/debug/build/conrod-ui{,-spike}/* older than 90 min every 30 min (expires 7 days).
+  Rule: no lane creates its own target dir.
+- 2026-12-08: shared final binary bug (lanes' snapshots could run another lane's target/wt-ui/debug/Conrod).
+  scripts/slint-run.sh now sets CARGO_BUILD_BUILD_DIR=target/wt-ui (shared intermediates) and
+  CARGO_TARGET_DIR=target/out/<worktree> (~1.4 GB each). Merged snapshots: target/slint/shots/merged/.
+  Stale shared artifacts can hide new code (seen with Desktop::thumb_path): touch the source once.
+  Sonnet review of kit/grid/scan: ses_dab21b3a8ffeDiI7ZEgpZRAANR.

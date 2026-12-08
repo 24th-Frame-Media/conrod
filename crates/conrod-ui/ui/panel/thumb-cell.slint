@@ -1,0 +1,479 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Adapted from greycard crates/greycard-slint/ui/panel/grid.slint @0f3e037
+
+// One frame on the contact sheet: its picture, its name, and the marks the
+// review gives it (stars, keep/cull, suggested keeper, no keeper, pan, soft,
+// AF miss, set kind, stack count, cover edge, selection and focus rings).
+//
+// The layout is greycard's: the picture's room is the row's tallest picture
+// at the cell's width (conrod_view::grid::picture_room), the name takes the
+// 22 px label under it, and every badge sits inside the picture's box, held
+// off its edges. The marks and their meaning are React's
+// (frontend/src/components/PhotoGrid.tsx, Stars.tsx, DecisionPill.tsx,
+// FrameChips.tsx): a keep is green and a cull red, a suggestion is a green
+// outline, "No keeper" is grey, and the chips name the car under the frame.
+
+import { Theme } from "../theme.slint";
+import { DecisionPill } from "../controls.slint";
+
+/// The car facts under a frame, as React's `FrameChips` shows them.
+export struct ThumbChips {
+    plate: string,
+    number: string,
+    vehicle: string,
+    colour: string,
+    /// The colour's swatch, when the words name one CSS understands.
+    colour-swatch: color,
+    has-swatch: bool,
+    team: string,
+}
+
+/// One frame's data for its cell: everything the grid draws, and nothing
+/// that needs a picture decoded here (the image is filled in as it lands).
+export struct Thumb {
+    name: string,
+    image: image,
+    /// The best star on the frame's subjects, 0 to 5.
+    stars: int,
+    /// The stars as the pill shows them ("★★★" or "-"), made in Rust.
+    stars-text: string,
+    /// "good", "fair", "poor" or "none": the stars' tint.
+    verdict: string,
+    /// The star was given by hand, so it is what Write XMP would use.
+    by-hand: bool,
+    picked: bool,
+    rejected: bool,
+    /// In the selection's set.
+    chosen: bool,
+    /// The burst's keeper, by the engine's pick or a hand pick.
+    keeper: bool,
+    /// The keeper is the engine's unaccepted suggestion: the green pill.
+    suggested: bool,
+    /// Every frame in the burst is too soft to propose: the grey pill.
+    no-keeper: bool,
+    /// The frame's place in its burst's top three, 2 or 3; 0 for none.
+    rank: int,
+    panning: bool,
+    /// Sharp at one end of a pan only.
+    sharp-end: string,
+    soft: bool,
+    af-miss: bool,
+    /// The burst's kind ("Car", "Person", ...), empty for none.
+    set-kind: string,
+    /// How many frames share the burst, 0 for a frame alone.
+    stack: int,
+    /// The frame's place in its burst from 1.
+    stack-place: int,
+    stack-open: bool,
+    /// The engine set the frame aside: the reason, empty for none.
+    cull: string,
+    failed: bool,
+    offline: bool,
+    /// The scan's word for the frame ("pending", "done", ...).
+    status: string,
+    chips: ThumbChips,
+}
+
+/// One cell of the grid's window: the browser's row it shows, and that row.
+export struct CellRow {
+    row: int,
+    thumb: Thumb,
+}
+
+/// Where a frame sits on the sheet, from `conrod_view::grid::Layout`.
+export struct GridPlace {
+    x: length,
+    y: length,
+    /// The picture's room in the cell: its height at the cell's width,
+    /// never more than the cell.
+    pic: length,
+}
+
+// A small badge over the picture: its words on a dark plate, as greycard's
+// marks and React's `.focus` pills are drawn.
+component MarkPill inherits Rectangle {
+    in property <string> text;
+    in property <color> ink: Theme.text-secondary;
+    height: 16px;
+    width: words.preferred-width + 2 * Theme.space-1;
+    border-radius: Theme.radius-sm;
+    background: #0000008c;
+    words := Text {
+        width: 100%;
+        height: 100%;
+        text: root.text;
+        color: root.ink;
+        font-size: Theme.font-xs;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+export component ThumbCell inherits Rectangle {
+    in property <Thumb> thumb;
+    /// The current frame: the accent ring, as React's `.card.selected`.
+    in property <bool> selected;
+    /// The keyboard's focus: its own ring, a step inside the selection's.
+    in property <bool> focused;
+    in property <length> cell-width: 176px;
+    in property <length> picture-height: 117px;
+    in property <length> label-height: 22px;
+    /// The badges' glyph size, from the cell's width.
+    in property <length> glyph: 11px;
+
+    /// A click on the picture: Ctrl and Shift as they were held.
+    callback clicked(bool, bool);
+    callback keep();
+    callback cull();
+    /// Take the suggested keeper (the green pill).
+    callback pick();
+
+    width: cell-width;
+    height: picture-height + label-height;
+    border-radius: Theme.radius-md;
+    // The hover's ground goes over the sheet's, as React's card does.
+    background: ct.has-hover ? Theme.hover : Theme.surface;
+    animate background { duration: Theme.quick; }
+
+    // The press: modifiers are read on the way down, as Slint's `clicked`
+    // carries none (greycard's cells do the same). It sits under the
+    // badges, so a badge's own press is the badge's.
+    ct := TouchArea {
+        property <bool> ctrl;
+        property <bool> shift;
+        mouse-cursor: MouseCursor.pointer;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) {
+                self.ctrl = e.modifiers.control;
+                self.shift = e.modifiers.shift;
+            }
+        }
+        clicked => { root.clicked(self.ctrl, self.shift); }
+    }
+
+    // The selection's, the set's and the focus's rings: drawn over the cell
+    // so the plate's own border never moves the picture.
+    if selected: Rectangle {
+        width: 100%;
+        height: 100%;
+        border-radius: parent.border-radius;
+        border-width: 2px;
+        border-color: thumb.rejected || thumb.cull != "" ? Theme.cull : (thumb.picked ? Theme.keep : Theme.accent-text);
+        background: transparent;
+    }
+    if thumb.chosen && !selected: Rectangle {
+        width: 100%;
+        height: 100%;
+        border-radius: parent.border-radius;
+        border-width: 1px;
+        border-color: Theme.selection-ring;
+        background: transparent;
+    }
+    if focused: Rectangle {
+        x: selected ? 3px : 1px;
+        y: selected ? 3px : 1px;
+        width: parent.width - 2 * self.x;
+        height: parent.height - 2 * self.y;
+        border-radius: Theme.radius-sm;
+        border-width: 1px;
+        border-color: Theme.focus-ring;
+        background: transparent;
+    }
+
+    // The cover edge: a keeper green, a reject red, as React's card border.
+    if thumb.picked && !thumb.rejected: Rectangle {
+        x: 0;
+        y: 0;
+        width: 3px;
+        height: picture-height;
+        border-top-left-radius: parent.border-radius;
+        background: Theme.keep;
+    }
+    if thumb.rejected: Rectangle {
+        x: 0;
+        y: 0;
+        width: 3px;
+        height: picture-height;
+        border-top-left-radius: parent.border-radius;
+        background: Theme.cull;
+    }
+
+    // The picture: contained in its room, a margin inside the plate as
+    // greycard's cells have it. A rejected frame is dimmed, as React's
+    // `.card.rejected .thumb` is.
+    Image {
+        x: Theme.space-1;
+        y: Theme.space-1;
+        width: parent.width - 2 * Theme.space-1;
+        height: picture-height - 2 * Theme.space-1;
+        source: thumb.image;
+        image-fit: contain;
+        opacity: thumb.offline ? 0.4 : thumb.rejected || thumb.cull != "" ? 0.45 : 1;
+    }
+
+    if thumb.failed: Rectangle {
+        x: Theme.space-1;
+        y: Theme.space-1;
+        width: parent.width - 2 * Theme.space-1;
+        height: picture-height - 2 * Theme.space-1;
+        border-radius: Theme.radius-sm;
+        background: Theme.sheet;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        Text {
+            width: 100%;
+            height: 100%;
+            text: @tr("Unreadable");
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    // The star pill: the frame's stars, tinted by the verdict, a step
+    // left of the keep/cull pill. A star given by hand is the bright one.
+    Rectangle {
+        x: parent.width - Theme.space-2 - self.width - (decision-shown ? 49px : 0px);
+        y: Theme.space-2;
+        height: 18px;
+        width: stars.preferred-width + 2 * Theme.space-2;
+        border-radius: Theme.radius-sm;
+        background: #0000008c;
+        stars := Text {
+            text: thumb.stars-text;
+            color: thumb.by-hand ? #ececec
+                : thumb.verdict == "good" ? Theme.keep
+                : thumb.verdict == "fair" ? Theme.warn-yellow
+                : thumb.verdict == "poor" ? Theme.cull
+                : Theme.text-secondary;
+            font-size: Theme.font-xs;
+        }
+    }
+
+    // The keep/cull pill waits for the pointer, and stays once a decision
+    // is on the frame (React's hover affordance).
+    property <bool> decision-shown: ct.has-hover || thumb.picked || thumb.rejected;
+    if decision-shown: DecisionPill {
+        x: parent.width - Theme.space-2 - self.width;
+        y: Theme.space-2;
+        picks: false;
+        kept: thumb.picked;
+        culled: thumb.rejected;
+        keep => { root.keep(); }
+        cull => { root.cull(); }
+    }
+
+    // The marks under the stars, top right: a pan, its sharp end, a soft
+    // frame, an AF miss, the burst's kind and its rank. One column, each
+    // its own pill, as React stacks `.focus` marks.
+    VerticalLayout {
+        x: parent.width - Theme.space-2 - self.width;
+        y: 32px;
+        width: min(parent.width - 2 * Theme.space-2, 120px);
+        spacing: 2px;
+        alignment: end;
+        if thumb.panning: MarkPill {
+            text: thumb.sharp-end == "" ? @tr("panned") : @tr("{} end sharp", thumb.sharp-end);
+            ink: Theme.pan;
+        }
+        if thumb.soft: MarkPill {
+            text: @tr("soft");
+            ink: Theme.warn-yellow;
+        }
+        if thumb.af-miss: MarkPill {
+            text: @tr("AF miss");
+            ink: Theme.accent;
+        }
+        if thumb.set-kind != "": MarkPill {
+            text: thumb.set-kind;
+            ink: Theme.text-secondary;
+        }
+        if thumb.rank > 0: MarkPill {
+            text: "#" + thumb.rank;
+            ink: Theme.text-secondary;
+        }
+    }
+
+    // Bottom left: one state mark at a time, as React has one. A rejection
+    // or the engine's cull wins; then the suggested keeper's pill; then the
+    // keeper's tick; then "No keeper".
+    if thumb.rejected || thumb.cull != "": Rectangle {
+        x: Theme.space-2;
+        y: picture-height - Theme.space-2 - self.height;
+        height: 18px;
+        width: state-words.preferred-width + 2 * Theme.space-2;
+        border-radius: Theme.radius-sm;
+        background: #000000a8;
+        border-width: 1px;
+        border-color: thumb.rejected ? Theme.cull.mix(transparent, 0.55) : #ffffff2e;
+        state-words := Text {
+            text: thumb.rejected ? @tr("Rejected") : @tr("Culled");
+            color: thumb.rejected ? Theme.cull : Theme.text-secondary;
+            font-size: Theme.font-xs;
+        }
+    }
+    if !thumb.rejected && thumb.cull == "" && thumb.suggested: Rectangle {
+        x: Theme.space-2;
+        y: picture-height - Theme.space-2 - self.height;
+        height: 18px;
+        width: suggest-words.preferred-width + 2 * Theme.space-2 + 14px;
+        border-radius: Theme.radius-sm;
+        background: #0000008c;
+        border-width: 1px;
+        border-color: Theme.suggested.mix(transparent, 0.55);
+        Path {
+            x: Theme.space-1;
+            y: (parent.height - self.height) / 2;
+            width: 14px;
+            height: 14px;
+            viewbox-width: 14;
+            viewbox-height: 14;
+            stroke: Theme.suggested;
+            stroke-width: 1.8px;
+            commands: "M2.2 7.7C3.4 8.3 4.4 9.5 5.2 11C6.8 7.4 9 4.7 12 2.7";
+        }
+        suggest-words := Text {
+            x: 14px;
+            width: parent.width - 14px;
+            height: 100%;
+            text: @tr("Suggested");
+            color: Theme.suggested;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+        }
+        TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { root.pick(); }
+        }
+    }
+    if !thumb.rejected && thumb.cull == "" && !thumb.suggested && thumb.keeper && thumb.stack > 1: Rectangle {
+        x: Theme.space-2;
+        y: picture-height - Theme.space-2 - self.height;
+        width: self.height;
+        height: 18px;
+        border-radius: Theme.radius-sm;
+        background: #0000008c;
+        Path {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: 12px;
+            height: 12px;
+            viewbox-width: 14;
+            viewbox-height: 14;
+            stroke: Theme.keep;
+            stroke-width: 1.8px;
+            commands: "M2.2 7.7C3.4 8.3 4.4 9.5 5.2 11C6.8 7.4 9 4.7 12 2.7";
+        }
+    }
+    if !thumb.rejected && thumb.cull == "" && !thumb.suggested && !thumb.keeper && thumb.no-keeper && thumb.stack > 1: Rectangle {
+        x: Theme.space-2;
+        y: picture-height - Theme.space-2 - self.height;
+        height: 18px;
+        width: no-keeper-words.preferred-width + 2 * Theme.space-1;
+        border-radius: Theme.radius-sm;
+        background: #0000008c;
+        no-keeper-words := Text {
+            text: @tr("No keeper");
+            color: Theme.no-keeper;
+            font-size: Theme.font-xs;
+        }
+    }
+
+    // Bottom right: the burst's count, as React's `.stack-count`.
+    if thumb.stack > 1: Rectangle {
+        x: parent.width - Theme.space-2 - self.width;
+        y: picture-height - Theme.space-2 - self.height;
+        height: 18px;
+        width: stack-words.preferred-width + 2 * Theme.space-2;
+        border-radius: Theme.radius-sm;
+        background: #0000008c;
+        stack-words := Text {
+            text: thumb.stack;
+            color: Theme.text-secondary;
+            font-size: Theme.font-xs;
+        }
+    }
+
+    // The name under the picture, then the chips the facts name: a plate,
+    // a number, the car, its colour, the team. The layout's footer is the
+    // 22 px label (plan §2.4), so the chips share that one line and elide.
+    HorizontalLayout {
+        x: 0;
+        y: picture-height;
+        width: parent.width;
+        height: label-height;
+        padding-left: Theme.space-1;
+        padding-right: Theme.space-1;
+        spacing: 3px;
+        alignment: start;
+        Text {
+            max-width: parent.width * 0.5;
+            horizontal-stretch: 1;
+            text: thumb.name;
+            color: selected ? Theme.text : Theme.text-secondary;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if thumb.chips.plate != "": Text {
+            text: thumb.chips.plate;
+            color: Theme.accent-text;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+            overflow: elide;
+            max-width: 52px;
+        }
+        if thumb.chips.number != "": Text {
+            text: "#" + thumb.chips.number;
+            color: Theme.text-secondary;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+            overflow: elide;
+            max-width: 40px;
+        }
+        if thumb.chips.vehicle != "": Text {
+            text: thumb.chips.vehicle;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+            overflow: elide;
+            max-width: 64px;
+        }
+        if thumb.chips.colour != "": HorizontalLayout {
+            alignment: start;
+            spacing: 2px;
+            if thumb.chips.has-swatch: Rectangle {
+                width: 8px;
+                height: 8px;
+                border-radius: 2px;
+                background: thumb.chips.colour-swatch;
+                y: (parent.height - self.height) / 2;
+            }
+            Text {
+                text: thumb.chips.colour;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+                overflow: elide;
+                max-width: 48px;
+            }
+        }
+        if thumb.chips.team != "": Text {
+            text: thumb.chips.team;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+            overflow: elide;
+            max-width: 48px;
+        }
+    }
+
+    accessible-role: list-item;
+    accessible-label: thumb.name;
+    accessible-value: thumb.stars;
+    accessible-item-selectable: true;
+    accessible-item-selected: selected || thumb.chosen;
+    accessible-action-default => { root.clicked(false, false); }
+}

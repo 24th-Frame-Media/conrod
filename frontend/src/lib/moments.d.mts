@@ -7,7 +7,7 @@ export const MAYBE_FLOOR: number;
 export function parseVerdict(stored: unknown): Verdict;
 export function thresholdOf(value: unknown): number;
 export function labelOf(tag: string, vocabulary?: readonly { key: string; label: string }[]): string;
-export function momentsOf(stored: unknown, vocabulary?: readonly { key: string; label: string }[], threshold?: number): { sure: Moment[]; maybe: Moment[]; peak: boolean; backend: string };
+export function momentsOf(stored: unknown, vocabulary?: readonly { key: string; label: string }[], threshold?: number): { sure: Moment[]; maybe: Moment[]; peak: boolean; backend: string; judged: boolean; none: boolean };
 export function liftNote(stored: unknown, vocabulary: readonly VocabularyEntry[], threshold: number, rankOn: boolean): string;
 export function sureTags(stored: unknown, threshold?: number): string[];
 export function describe(moment: Moment): string;

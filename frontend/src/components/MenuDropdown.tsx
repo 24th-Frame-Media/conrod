@@ -87,7 +87,12 @@ export function MenuDropdown({
       }
     };
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
+      if (e.key === 'Escape') {
+        // Close only the menu: the same Esc must not also leave the loupe or
+        // clear a multi-select behind it.
+        e.stopPropagation();
+        setOpen(false);
+      }
     };
 
     document.addEventListener('mousedown', handlePointerDown);

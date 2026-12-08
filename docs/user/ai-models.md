@@ -94,7 +94,8 @@ Try OpenCode first: it may be the best value. Its **pay-as-you-go credit balance
 
 1. Set up **OpenRouter** (section 4) or **OpenCode credits** (section 5) as your vision server.
 2. Leave the on-device **decision model** off if you do not want its download. You can select JEV through OpenCode credits for
-   moment checks; the cloud vision model can also judge moments (coming).
+   moment checks. The built-in Spotter reads vehicles, not moments, so a vision-only setup only shows the action tags the
+   car reader names and reports every other frame as judged with no moment.
 
 Detection will run on the processor if there is no graphics card, which is slower: Conrod tells you at start-up.
 With no graphics card and no key, Conrod still reads plates and race numbers, but not make or model.
@@ -364,7 +365,7 @@ a smaller 4-bit build that needs less video memory.
 | "Could not reach Hugging Face to check for model updates" | No internet, or huggingface.co is down or blocked | Nothing to fix: your models keep working. Press **Check now** later |
 | "Conrod is busy with a scan. Update the model when the scan is done." | An update never replaces a model in the middle of a scan or a read | Press **Update** again when the scan has finished |
 | "No graphics card was found" | Detection runs on the processor | Fine, just slower. Cloud vision still works |
-| Moments such as "tyre smoke" never appear | No decision model on your PC and no working vision model, or the moment threshold is not reached | Check the Moments row in AI models; the scan screen says who is judging moments. Many moments show as "maybe" when the vision model judges them |
+| Moments such as "tyre smoke" never appear | No moments model (Conrod Decider or JEV) is set up, or the moment threshold is not reached | Check the Moments row in AI models. The built-in Spotter reads vehicles, not moments, so a vision-only setup can only show its populated action tags; add a moments helper for reliable moments. With the built-in Decider on, the Spotter is not asked for moments. A frame the judge answered is shown as judged with no moment, which is different from one never judged |
 | The bill is bigger than expected | A "thinking" model, a big model, or "read everything" | Check **Activity** on openrouter.ai; set a **credit limit** on the key; switch to `z-ai/glm-5.3-flash`; read keepers only |
 | A scan is slow | Local vision is about 9 seconds per car | Use a cloud server for the vision model, or leave it running |
 

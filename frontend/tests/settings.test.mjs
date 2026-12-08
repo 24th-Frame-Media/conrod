@@ -27,7 +27,8 @@ test('every setting keeps its engine key and appears in exactly one section', ()
     if (key === 'vlm_services') continue; // a whole list, rendered by the providers section
     assert.ok(seen.has(key), `${key} is still on the page`);
   }
-  assert.equal(SECTIONS.length, 13); // includes the dedicated Workflow tab section and Advanced folds
+  assert.equal(SECTIONS.length, 14); // includes the dedicated Workflow tab section, Advanced folds and the local classifier
+  assert.ok(SECTIONS.some((s) => s.id === 'vehicle-classifier'), 'the local make/model section is on the page');
   assert.deepEqual(TABS.map((t) => t.label), ['Culling', 'Identification', 'Workflow', 'Metadata', 'Lightroom', 'System', 'About']);
 });
 

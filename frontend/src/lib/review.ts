@@ -1,4 +1,4 @@
-import { allFramesFailed, burstTopRanks, failedFrames, filename, filterFrames, flawWords, focusSharp, frameFlaw, frameStars, frameExcluded, subjectExcluded } from '../review.mjs';
+import { allFramesFailed, burstTopRanks, failedFrames, filename, filterFrames, flawWords, focusSharp, frameFlaw, frameStars, frameExcluded, makesAgree, subjectExcluded } from '../review.mjs';
 import { decisionOf, groupKeyOf, keeperIds } from './stacks.mjs';
 import { tasteOrder } from './taste.mjs';
 import { frameLabel } from './sideFilters.mjs';
@@ -19,6 +19,8 @@ export type FrameFacts = {
   /** The people (face clusters, by `group_key`) seen in the frame. */
   people: string[];
   plate: string | null; number: string | null; vehicle: string | null;
+  /** The local classifier's answer, for the Inspector line; null when it abstained. */
+  classifier: { label: string; confidence: number | null } | null;
   colour: string | null; colourCss: string | null; team: string | null;
   panned: boolean; pick: boolean; cull: string | null; cullDetail: string | null;
   /** A pan whose main subject is sharp at one end only (the side of the frame), the other end soft: a look, not a fault. */
@@ -168,7 +170,18 @@ function factsFor(frame: Frame, dets: Detection[], burstSize: number): FrameFact
   const plates = unique(attrs.map((a) => a.plate));
   const numbers = unique(attrs.map((a) => a.race_number));
   const people = unique(dets.filter((d) => d.region_type === 'face' && d.group_key != null).map((d) => String(d.group_key)));
-  const vehicle = vehicleName(pick('make'), pick('model')) || null;
+  const raw = (key: string) => first(attrs.map((a) => {
+    const value = (a as Record<string, unknown>)[key];
+    return typeof value === 'string' && value.trim() ? value.trim() : null;
+  }));
+  const vehicle = vehicleName(pick('make'), pick('model')) || vehicleName(raw('class_make'), raw('class_model')) || null;
+  const classLabel = raw('class_label');
+  const classConf = first(attrs.map((a) => (typeof a.class_conf === 'number' ? a.class_conf : null)));
+  // A classifier answer that names another marque than the make already read is
+  // not evidence for this car: showing both would put two makes on one car.
+  const classifier = classLabel && makesAgree(pick('make'), raw('class_make'))
+    ? { label: classLabel, confidence: classConf }
+    : null;
   const colour = pick('colour');
   const team = pick('team');
   const makes = unique(attrs.map((a) => vehicleName(a.make, a.model)));
@@ -177,7 +190,7 @@ function factsFor(frame: Frame, dets: Detection[], burstSize: number): FrameFact
   const active = dets.filter((d) => !d.bystander);
   const keptByFocus = !frame.rejected && focusSharp(frame) && dets.length > 0 && dets.every((d) => subjectExcluded(frame, d));
   return {
-    dets, plates, numbers, makes, teams, subjects, people, moments: sureTags(frame.moments), plate: plates[0] ?? null, number: numbers[0] ?? null, vehicle, colour,
+    dets, plates, numbers, makes, teams, subjects, people, moments: sureTags(frame.moments), plate: plates[0] ?? null, number: numbers[0] ?? null, vehicle, classifier, colour,
     colourCss: first(attrs.map((a) => a.colour_hex)) ?? colour, team,
     panned: dets.some((d) => d.panning), pick: dets.some((d) => Boolean(d.burst_pick)) || Boolean(frame.burst_pick),
     reviewed: active.length > 0 && active.every((d) => Boolean(d.reviewed)),

@@ -57,7 +57,7 @@ Updates arrive with `flatpak update`. Each release also carries the bundle (`Con
 - **Windows 10 or 11, 64-bit**, with the **WebView2** runtime (included in current Windows releases).
 - The detector, plate reader, OCR, face, grouping models, and ExifTool ship with the app or download on first run. The start-up splash shows each step.
 - **Graphics card (optional)**: DirectML speeds up detection; without one, detection runs on the processor.
-- **Optional AI**: make/model/colour needs a vision model. Use a local [Ollama](https://ollama.com/) server (`ollama pull qwen3-vl:8b-instruct-q4_K_M`), or add an OpenRouter or OpenCode Go key in **Settings > Identification > AI models**. A built-in vision model and smaller decision model are planned, not shipped.
+- **Optional AI**: make/model/colour needs a vision model. Use a local [Ollama](https://ollama.com/) server (`ollama pull qwen3-vl:8b-instruct-q4_K_M`), or add an OpenRouter or OpenCode Go key in **Settings > Identification > AI models**. Conrod's built-in Spotter reads vehicles, and its built-in Conrod Decider (or JEV through OpenCode credits) judges moments.
 - **Lightroom (optional extra)**: Conrod writes stars, picks, and colour labels straight into your files by default, so Lightroom sees them without anything else installed. An optional Conrod Bridge plug-in can apply them live to the catalog.
 - **Existing Users**: libraries in `%USERPROFILE%\.conrod` (database, settings, models, Lightroom bridge packages) open automatically.
 - See [`docs/user/ai-models.md`](docs/user/ai-models.md) for model choices, prices, and setup, and [`docs/wiki/`](docs/wiki/Home.md) for photographer-facing guides.
@@ -110,7 +110,7 @@ Shoot defaults, AI models, identification, Lightroom, storage, and the vehicle r
 | Plate text | fast-plate-ocr | Dedicated plate character recognition |
 | Livery & numbers | PP-OCRv4 | Competition numbers and sponsor decals; fills a number only when the vision model missed one |
 | Burst groups | DINOv2 (quantized) | Visual similarity clustering |
-| Moments | Vision model or decision model | Tyre smoke, a kiss, a jump apex; same sharpness-band tie-break either way |
+| Moments | Decision model: Conrod Decider or OpenCode JEV | Tyre smoke, a kiss, a jump apex; same sharpness-band tie-break either way. The built-in Spotter reads vehicles, not moments: without a moments model only its populated action tags can be shown, and a frame with no tag reads as judged with no moment. |
 | Make/model/livery | Qwen3-VL 8B (Ollama), or a cloud vision model (OpenCode credits / OpenRouter) | Vehicle visual identification |
 
 Best free: **qwen3-vl:8b** on your own PC.  

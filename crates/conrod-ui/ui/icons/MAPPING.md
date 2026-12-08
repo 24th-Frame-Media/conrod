@@ -3,16 +3,17 @@
 Every icon the React UI draws comes from one set: `frontend/src/components/basics.tsx`
 (`PATHS`, exported as `IconName`) plus the inline chevron in
 `frontend/src/screens/AiSettingsCard.tsx:1146,1325`. The React paths follow
-Lucide's 24 x 24 grid and 1.5 px stroke, so each maps to a Lucide icon. The
-files in this directory are `lucide-static` SVGs, unmodified, and keep
-Lucide's ISC licence (see `LICENSE`).
+Lucide's 24 x 24 grid and 1.5 px stroke, so each maps to a Lucide icon. Most
+files in this directory are `lucide-static` SVGs, unmodified; the title-bar
+window glyphs and the sun/moon are re-exported from the React paths at the React
+stroke (see below). All keep Lucide's ISC licence (see `LICENSE`).
 
-| React `IconName` | Lucide icon (file) | Why |
+| React `IconName` | File | Why |
 |---|---|---|
-| `x` | `x.svg` | close, reject |
-| `min` | `minus.svg` | title-bar minimise |
-| `max` | `square.svg` | title-bar maximise (React drew a plain square) |
-| `restore` | `copy.svg` | title-bar restore (two offset squares) |
+| `x` | `x.svg` / `win-close.svg` | close, reject; the title bar takes the 1.5 re-export |
+| `min` | `win-min.svg` | title-bar minimise |
+| `max` | `win-max.svg` | title-bar maximise (React drew a plain square) |
+| `restore` | `win-restore.svg` | title-bar restore (two offset squares) |
 | `chevron` | `chevron-down.svg` | any dropdown or fold |
 | `keyboard` | `keyboard.svg` | key hints |
 | `folder` | `folder.svg` | album, folder picker |
@@ -55,3 +56,14 @@ Lucide's ISC licence (see `LICENSE`).
   not Lucide.
 - `spinner-arc.svg` is drawn for Conrod in Lucide's conventions (24 x 24, round
   caps) to make `Spinner` turn: Lucide has no "arc only" icon.
+- `win-min.svg`, `win-max.svg`, `win-restore.svg` and `win-close.svg` are Conrod's
+  own re-exports of the React `Icon` paths (`basics.tsx:35-38`) at `stroke-width
+  1.5`, because Lucide's `minus`/`square`/`copy`/`x` draw at 2 px with round caps
+  and a rounded square, which the title bar's 46 px window cells showed as too
+  heavy. The minus and the squares take butt caps and miter joins for the sharp
+  corners the title bar shows; the X keeps React's round caps, without which its
+  45° strokes read 8 px instead of React's 10. `x.svg` keeps serving the
+  sheets' close buttons; `minus.svg`, `square.svg` and `copy.svg` are retained
+  as the Lucide originals (nothing else draws them).
+- `sun.svg` and `moon.svg` are re-exported the same way from the React paths
+  (`basics.tsx:54-55`) at 1.5; Lucide's own files drew the 2 px stroke.

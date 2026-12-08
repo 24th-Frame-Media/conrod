@@ -5,7 +5,7 @@ import {
   STATUS_OPTIONS, SORT_OPTIONS, plural, pct, shortDate, hiddenCopies, queueLabel,
   albumCount, groupTitle, statusBucket, isAttention, matchesSearch, matchesStatus,
   visibleJobs, statusCounts, groupAlbums, cardView, albumMenu, stripWork, setupLine, errorBanner,
-  GRID_MIN, LONE_SCALE, gridMin, gridTemplate, gridColumns, gridCardWidth, loneCardWidth,
+  GRID_MIN, gridMin, gridTemplate, gridColumns, gridCardWidth,
 } from '../src/lib/library.mjs';
 
 const done = { id: 1, label: 'Bathurst 1000', root: 'D:\\Photos\\Bathurst', status: 'done', total: 1284, done: 1284, created_at: 1789000000, copies: 3 };
@@ -208,14 +208,13 @@ test('the album grid fits 3, 4 and 6 equal cards on 1366, 1920 and 2560', () => 
   assert.equal(gridCardWidth(2280, 340, 16), 367);
 });
 
-test('a lone album is capped at one and a half cells and centred in its row', () => {
-  assert.equal(LONE_SCALE, 1.5);
-  assert.equal(loneCardWidth(340), 510);
-  assert.equal(loneCardWidth(420), 630);
+test('a lone album takes one normal cell, flush with its heading', () => {
+  // One album used to be a centred 1.5x hero, which broke the grid's left edge
+  // and made tiles change size as the library grew. Every card is one cell now.
   const css = readFileSync(new URL('../src/styles/library.css', import.meta.url), 'utf8');
-  assert.match(css, /max-width: calc\(var\(--cell, 340px\) \* 1\.5\)/);
-  assert.match(css, /grid-column: 1 \/ -1/);
-  assert.match(css, /justify-self: center/);
+  assert.doesNotMatch(css, /lib-card:only-child/, 'no lone-album special case');
+  assert.doesNotMatch(css, /justify-self: center/);
+  assert.equal(gridCardWidth(1086, 340, 16), 351);
 });
 
 test('the album menu offers only wired engine actions, by album state', () => {
