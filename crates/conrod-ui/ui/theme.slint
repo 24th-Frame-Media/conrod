@@ -236,6 +236,20 @@ export global Theme {
     out property <color> warn-yellow: now.warn-yellow;
     out property <color> ok-green: now.ok-green;
 
+    // The marks over a photograph: pills, state marks and the star pill.
+    // A picture is as bright as the day it was shot, whatever the page
+    // is, so these stay the same in every palette (React's `--overlay-*`)
+    // and never follow the page's text colours, which are dark on Light
+    // and would vanish on the plate. The plate is 80 % black, which keeps
+    // every ink on it at 4.5:1 even over a blown white frame.
+    out property <color> overlay-plate: #000000cc;
+    out property <color> overlay-line: #ffffff24;
+    out property <color> overlay-text: #f2f2f2;
+    out property <color> overlay-dim: #b9b9be;
+    out property <color> overlay-bad: #f0787c;
+    out property <color> overlay-good: #4cc38a;
+    out property <color> overlay-warn: #cfae5a;
+
     // Type scale.
     out property <length> font-xs: 11px;
     out property <length> font-sm: 12px;

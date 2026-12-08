@@ -106,7 +106,11 @@ export component PhotoGrid inherits Rectangle {
     sheet := Rectangle {
         x: 0;
         y: 0;
-        width: parent.width - Theme.scrollbar-band;
+        // The whole pane, as React's grid-wrap is: its scroll bars are
+        // overlays and take no layout width (`base.css`), so the cells
+        // fill the width edge to edge with the padding on both sides and
+        // the band is drawn over the right edge.
+        width: parent.width;
         height: parent.height;
         clip: true;
 
@@ -128,7 +132,8 @@ export component PhotoGrid inherits Rectangle {
             y: p.y - GridState.scroll;
             cell-width: GridState.cell-size;
             picture-height: p.pic;
-            label-height: 22px;
+            // Two caption lines, the same as `conrod_view::grid::LABEL`.
+            label-height: 44px;
             thumb: c.thumb;
             selected: c.row == GridState.selected;
             focused: c.row == GridState.focused;
