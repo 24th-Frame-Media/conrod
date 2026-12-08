@@ -224,6 +224,8 @@ fn run() -> Result<(), String> {
     let adopt = slint::Timer::default();
     let adopted = std::rc::Rc::new(std::cell::Cell::new(false));
     let grid_demo = cli.page == "grid-demo";
+    let ai_settings = cli.page == "ai-settings";
+    let ai_state = cli.state.clone();
     {
         let adopted = adopted.clone();
         let weak = app.as_weak();
@@ -232,6 +234,7 @@ fn run() -> Result<(), String> {
         let engine_slot = engine_slot.clone();
         let pump = pump.clone();
         let exec = exec.clone();
+        let ai_state = ai_state.clone();
         adopt.start(
             slint::TimerMode::Repeated,
             Duration::from_millis(50),
@@ -268,7 +271,10 @@ fn run() -> Result<(), String> {
                         // The review grid's demo page: the mock album's
                         // frames over the sheet (`--page grid-demo`).
                         if grid_demo {
-                            screens::grid_ctl::install(&app, Some(engine));
+                            screens::grid_ctl::install(&app, Some(engine.clone()));
+                        }
+                        if ai_settings {
+                            screens::ai_settings::install(&app, Some(engine), ai_state.as_deref());
                         }
                         adopted.set(true);
                     }
@@ -391,7 +397,7 @@ impl Cli {
                 "--state" => cli.state = Some(value("--state")?),
                 "--theme" => cli.theme = Some(value("--theme")?),
                 "--snapshot" => cli.snapshot = Some(PathBuf::from(value("--snapshot")?)),
-                "--window-size" => {
+                "--window-size" | "--size" => {
                     let text = value("--window-size")?;
                     cli.window_size = Some(parse_size(&text)?);
                 }

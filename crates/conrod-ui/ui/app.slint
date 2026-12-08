@@ -8,6 +8,7 @@ import { Breadcrumb, TitleBar, WindowEdges } from "panel/titlebar.slint";
 import { Theme } from "theme.slint";
 import { GridState, PhotoGrid } from "panel/photo-grid.slint";
 import { ScanPage } from "panel/scan.slint";
+import { AiSettingsView, AiState } from "panel/settings/ai.slint";
 
 // Every global and struct the Rust side names must be exported from the
 // window, not just the file that defines it.
@@ -22,6 +23,7 @@ export { Chrome, Breadcrumb } from "panel/titlebar.slint";
 export { GridState } from "panel/photo-grid.slint";
 export { Thumb, ThumbChips, CellRow, GridPlace } from "panel/thumb-cell.slint";
 export { ScanState, ScanFoundRow, ScanStepRow, ScanHoldRow, ScanQueueRow, ScanFailedRow } from "panel/scan.slint";
+export { AiState, AiSizeRow, AiModelRow, AiPackRow, AiUpdateRow, AiServiceRow, AiHelperRow } from "panel/settings/ai.slint";
 export { Theme } from "theme.slint";
 export { ChipData, RangeFacet, BarPart, ToastNote } from "controls.slint";
 
@@ -228,6 +230,14 @@ export component App inherits Window {
     ScanPage {
         visible: AppState.page == "scan";
         y: 40px;
+        height: parent.height - 40px;
+    }
+
+    // The AI settings card (L52a): the plain view and the built-in model card.
+    AiSettingsView {
+        visible: AppState.page == "ai-settings";
+        y: 40px;
+        width: parent.width;
         height: parent.height - 40px;
     }
 

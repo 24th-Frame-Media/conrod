@@ -2088,14 +2088,14 @@ impl Mock {
             {
                 "id": "decider", "name": "Decision model", "file": "conrod-decider-2b-v4-q8_0.gguf",
                 "ready": decider_ready, "downloaded": decider_ready, "optional": true,
-                "total_bytes": 2_165_040_512u64 + 819_394_816, "vramBytes": 4.25 * GIB as f64,
+                "total_bytes": 2_165_040_512u64 + 819_394_816, "vramBytes": (4.25 * GIB as f64) as u64,
                 "available": true,
                 "detail": if decider_ready { "Ready" } else { "Not installed yet." },
             },
             {
                 "id": "builtin-vision", "name": "Spotter 2B (built-in)", "file": "conrod-spotter-2b-v4-q8_0.gguf",
                 "assets": ["conrod-spotter-2b-v4-q8_0.gguf", "mmproj-conrod-spotter-2b-v4-f16.gguf"],
-                "bytes": VISION_TOTAL, "total_bytes": VISION_TOTAL, "vramBytes": 3.5 * GIB as f64,
+                "bytes": VISION_TOTAL, "total_bytes": VISION_TOTAL, "vramBytes": (3.5 * GIB as f64) as u64,
                 "ready": vision, "downloaded": vision, "optional": true, "available": true,
                 "detail": if vision { "On this PC." } else { "Not downloaded yet (2.5 GB)." },
             },
@@ -2160,7 +2160,7 @@ impl Mock {
                         "pack": pack, "reads": reads, "licence": "Apache-2.0",
                         "source": "https://huggingface.co/kapsikkum",
                         "version": "v1", "published": published,
-                        "vramBytes": 3.5 * GIB as f64, "progressId": format!("pack:{pack}"),
+                        "vramBytes": (3.5 * GIB as f64) as u64, "progressId": format!("pack:{pack}"),
                         "isStock": false,
                         "detail": if !*published {
                             "Not trained yet."
@@ -2225,7 +2225,7 @@ impl Mock {
                         "size": size, "installed": is_set(size),
                         "downloadBytes": download,
                         "missingBytes": if is_set(size) { 0 } else { download - shared },
-                        "vramBytes": vram,
+                        "vramBytes": vram as u64,
                         "fits": vram <= free,
                         "progressId": format!("size:{model}:{size}"),
                     })
@@ -2238,7 +2238,7 @@ impl Mock {
             })
         };
         json!({
-            "choice": choice, "freeBytes": free,
+            "choice": choice, "freeBytes": free as u64,
             "spotter": one("spotter"), "decider": one("decider"),
         })
     }
