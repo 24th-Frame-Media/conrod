@@ -14,6 +14,7 @@ mod bridge;
 mod capture;
 mod color;
 mod images;
+mod models;
 mod screens;
 #[path = "shell/chrome.rs"]
 mod chrome;
@@ -221,6 +222,7 @@ fn run() -> Result<(), String> {
 
     let adopt = slint::Timer::default();
     let adopted = std::rc::Rc::new(std::cell::Cell::new(false));
+    let grid_demo = cli.page == "grid-demo";
     {
         let adopted = adopted.clone();
         let weak = app.as_weak();
@@ -261,7 +263,12 @@ fn run() -> Result<(), String> {
                         .clone()
                     {
                         *exec.borrow_mut() = Some(bridge::exec::Exec::new(engine.clone()));
-                        *pump.borrow_mut() = Some(Pump::start(engine, &app));
+                        *pump.borrow_mut() = Some(Pump::start(engine.clone(), &app));
+                        // The review grid's demo page: the mock album's
+                        // frames over the sheet (`--page grid-demo`).
+                        if grid_demo {
+                            screens::grid_ctl::install(&app, Some(engine));
+                        }
                         adopted.set(true);
                     }
                 }
