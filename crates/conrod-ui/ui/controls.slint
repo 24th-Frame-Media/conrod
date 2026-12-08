@@ -2877,6 +2877,7 @@ export component Toast inherits Rectangle {
     in property <string> text;
     in property <bool> bad: false;
     in property <bool> auto-dismiss: true;
+    /// React's toast: 3.2 s, 6.5 s for a failure.
     in property <duration> linger: root.bad ? 6.5s : 3.2s;
     callback dismissed();
     accessible-role: AccessibleRole.text;
@@ -2943,6 +2944,7 @@ export component ToastHost inherits Rectangle {
             Toast {
                 text: note.text;
                 bad: note.bad;
+                linger: note.bad ? 6.5s : 3.2s;
                 auto-dismiss: root.auto-dismiss;
                 dismissed => { root.dismissed(i); }
             }

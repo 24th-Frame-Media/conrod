@@ -1,0 +1,153 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// The What's new sheet: the releases since the version last opened, newest
+// first, then everything older behind one fold. Release-note bodies stay in
+// English on purpose: they are historical release records.
+//
+// `src/main.rs` fills the two models from the same `whatsNew.json` the React
+// app shipped, so the sheet says what the build actually contains.
+
+import { Theme } from "../theme.slint";
+import { Button, ButtonKind, Sheet } from "../controls.slint";
+
+/// One group of notes inside a release: New, Improved, Fixed.
+export struct WhatsNewSection {
+    title: string,
+    items: [string],
+}
+
+/// One release.
+export struct WhatsNewEntry {
+    version: string,
+    /// `YYYY-MM-DD`, or empty when the entry has no date.
+    date: string,
+    highlights: string,
+    points: [string],
+    sections: [WhatsNewSection],
+}
+
+/// What the sheet shows, and whether it is up.
+export global WhatsNewState {
+    in-out property <bool> open: false;
+    /// Released since the version last seen, newest first.
+    in-out property <[WhatsNewEntry]> fresh;
+    /// Everything older, behind the fold.
+    in-out property <[WhatsNewEntry]> earlier;
+    in-out property <bool> show-earlier: false;
+    /// The version last opened, which the host remembers in the prefs.
+    in-out property <string> seen: "";
+    callback close();
+}
+
+/// One release's notes.
+component EntryBlock inherits VerticalLayout {
+    in property <WhatsNewEntry> entry;
+    spacing: Theme.space-2;
+    accessible-role: groupbox;
+    accessible-label: "v" + root.entry.version;
+
+    HorizontalLayout {
+        spacing: Theme.space-2;
+        alignment: start;
+        Text {
+            text: "v" + root.entry.version;
+            color: Theme.text;
+            font-size: Theme.font-md;
+            font-weight: Theme.weight-semibold;
+        }
+        if root.entry.date != "": Text {
+            text: root.entry.date;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+        }
+    }
+
+    if root.entry.highlights != "": Text {
+        text: root.entry.highlights;
+        color: Theme.text-secondary;
+        font-size: Theme.font-sm;
+        wrap: word-wrap;
+    }
+
+    for point in root.entry.points: Text {
+        text: "· " + point;
+        color: Theme.text-secondary;
+        font-size: Theme.font-sm;
+        wrap: word-wrap;
+    }
+
+    for section in root.entry.sections: VerticalLayout {
+        spacing: Theme.space-1;
+        Text {
+            text: section.title;
+            color: Theme.text;
+            font-size: Theme.font-xs;
+            font-weight: Theme.weight-semibold;
+            letter-spacing: 0.8px;
+        }
+        for item in section.items: Text {
+            text: "· " + item;
+            color: Theme.text-secondary;
+            font-size: Theme.font-sm;
+            wrap: word-wrap;
+        }
+    }
+
+    // The rule under a release, so two of them read as two.
+    Rectangle {
+        height: 1px;
+        background: Theme.border;
+    }
+}
+
+export component WhatsNewSheet inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: transparent;
+
+    Sheet {
+        open <=> WhatsNewState.open;
+        title: @tr("What's new");
+        sheet-width: 560px;
+        confirm-text: @tr("Got it");
+        confirmed => { WhatsNewState.close(); }
+        closed => { WhatsNewState.close(); }
+
+        Text {
+            text: @tr("The highlights since you last opened Conrod.");
+            color: Theme.text-secondary;
+            font-size: Theme.font-sm;
+            wrap: word-wrap;
+        }
+
+        if WhatsNewState.fresh.length == 0 && WhatsNewState.earlier.length == 0: Text {
+            text: @tr("No release notes are bundled with this build.");
+            color: Theme.text-muted;
+            font-size: Theme.font-sm;
+            wrap: word-wrap;
+        }
+
+        for entry in WhatsNewState.fresh: EntryBlock {
+            entry: entry;
+        }
+
+        if WhatsNewState.earlier.length > 0: HorizontalLayout {
+            alignment: start;
+            Button {
+                text: WhatsNewState.show-earlier
+                    ? @tr("Hide earlier releases")
+                    : @tr("Earlier releases") + " (" + WhatsNewState.earlier.length + ")";
+                kind: ButtonKind.ghost;
+                clicked => { WhatsNewState.show-earlier = !WhatsNewState.show-earlier; }
+            }
+        }
+
+        if WhatsNewState.show-earlier: VerticalLayout {
+            spacing: Theme.space-3;
+            for entry in WhatsNewState.earlier: EntryBlock {
+                entry: entry;
+            }
+        }
+    }
+}

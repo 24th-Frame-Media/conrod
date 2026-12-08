@@ -1,0 +1,215 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// The start-up overlay: a card over the already-drawn shell with the brand
+// mark, the wordmark and version, where start-up is, the bar of steps done,
+// and the last five steps that finished. It is React's `.splash`
+// (`basics.tsx:134-180`, `base.css:599-625`) as a component over the window,
+// not a page: the shell under it is already Library.
+//
+// Every word comes from the `Startup` global, which `src/bridge/pump.rs`
+// fills from the engine's `startup-progress` payload.
+
+import { Startup } from "../globals.slint";
+import { Theme } from "../theme.slint";
+import { Icon } from "../controls.slint";
+
+export component Splash inherits Rectangle {
+    /// The build's version, in the card's "v1.0.5" line.
+    in property <string> version: "";
+    in property <bool> dev: false;
+    /// The isolated data home, shown in dev as React does.
+    in property <string> data-home: "";
+    /// Up while start-up runs. Put down, it fades and covers nothing
+    /// (React's `.splash` goes to opacity 0 and pointer-events none).
+    in property <bool> up: true;
+
+    width: 100%;
+    height: 100%;
+    background: Theme.canvas;
+    opacity: root.up ? 1 : 0;
+    animate opacity { duration: 150ms; }
+    accessible-role: AccessibleRole.text;
+    accessible-label: @tr("Starting Conrod");
+
+    card := Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 440px;
+        height: max(310px, inner.preferred-height + 24px + 20px);
+        background: Theme.surface;
+        border-radius: 14px;
+        border-width: 1px;
+        border-color: Theme.border;
+
+        inner := VerticalLayout {
+            padding-left: 28px;
+            padding-right: 28px;
+            padding-top: 24px;
+            padding-bottom: 20px;
+            spacing: Theme.space-3;
+
+            // The mark and the name: two columns, as React's card.
+            HorizontalLayout {
+                spacing: Theme.space-4;
+                alignment: start;
+                // The Conrod mark, 56 px, in the theme's accent (React draws
+                // the SVG's gradient; the strip's mark is tinted the same).
+                Icon {
+                    icon-size: 56px;
+                    source: @image-url("../icons/brand-mark.svg");
+                    tint: Theme.accent;
+                    label: @tr("Conrod");
+                    y: (parent.height - self.height) / 2;
+                }
+                VerticalLayout {
+                    spacing: 2px;
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    // React's wordmark: lowercase "conrod" at 32 px, "con" at
+                    // 400 and "rod" at 500 (`basics.tsx:144`).
+                    HorizontalLayout {
+                        spacing: 0px;
+                        alignment: start;
+                        Text {
+                            text: "con";
+                            color: Theme.text;
+                            font-size: 32px;
+                            font-weight: Theme.weight-regular;
+                        }
+                        Text {
+                            text: "rod";
+                            color: Theme.text;
+                            font-size: 32px;
+                            font-weight: Theme.weight-medium;
+                        }
+                    }
+                    Text {
+                        text: root.version == "" ? "" : "v" + root.version + (root.dev ? " · dev" : "");
+                        color: Theme.text-muted;
+                        font-size: Theme.font-sm;
+                    }
+                }
+            }
+
+            // The dev copy's home, the amber strip React shows.
+            if root.dev: Rectangle {
+                height: words.preferred-height + 2 * Theme.space-2;
+                border-radius: Theme.radius-md;
+                background: Theme.accent-muted;
+                words := Text {
+                    x: Theme.space-2;
+                    width: parent.width - 2 * Theme.space-2;
+                    height: 100%;
+                    text: @tr("Separate copy: its data is in") + " " + root.data-home;
+                    color: Theme.text;
+                    font-size: Theme.font-xs;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                }
+            }
+
+            // Where start-up is: the headline, the count and the model.
+            VerticalLayout {
+                spacing: 2px;
+                accessible-role: AccessibleRole.text;
+                accessible-label: Startup.label;
+                Text {
+                    accessible-role: none;
+                    text: Startup.label;
+                    color: Theme.text;
+                    font-size: Theme.font-md;
+                    font-weight: Theme.weight-medium;
+                    overflow: elide;
+                }
+                HorizontalLayout {
+                    spacing: Theme.space-2;
+                    if Startup.total > 0: HorizontalLayout {
+                        spacing: 2px;
+                        Text {
+                            text: Startup.done;
+                            color: Theme.text-muted;
+                            font-size: Theme.font-xs;
+                        }
+                        Text {
+                            text: "/";
+                            color: Theme.text-muted;
+                            font-size: Theme.font-xs;
+                        }
+                        Text {
+                            text: Startup.total;
+                            color: Theme.text-muted;
+                            font-size: Theme.font-xs;
+                        }
+                    }
+                    if Startup.model-name != "": Text {
+                        text: Startup.model-name;
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-xs;
+                        overflow: elide;
+                    }
+                }
+                if Startup.detail != "": Text {
+                    text: Startup.detail;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                }
+            }
+
+            // The 4 px bar: determinate once the engine reports a total.
+            Rectangle {
+                height: 4px;
+                border-radius: 2px;
+                background: Theme.hover;
+                Rectangle {
+                    width: Startup.total > 0
+                        ? parent.width * (Startup.done * 1.0 / max(Startup.total, 1))
+                        : parent.width * 0.25;
+                    height: parent.height;
+                    border-radius: 2px;
+                    background: Theme.accent;
+                }
+            }
+
+            // Up to five finished steps, newest last: a green check, or the
+            // amber ! of a step that did not finish.
+            VerticalLayout {
+                spacing: Theme.space-1;
+                for step[i] in Startup.completed: VerticalLayout {
+                    visible: i >= Startup.completed.length - 5;
+                    spacing: 1px;
+                    if step.error == "": Text {
+                        height: 16px;
+                        text: "✓ " + (step.detail == "" ? step.label : step.label + " · " + step.detail);
+                        color: Theme.text-muted;
+                        font-size: Theme.font-xs;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    if step.error != "": Text {
+                        height: 16px;
+                        text: "! " + step.label + " · " + step.error;
+                        color: Theme.warn-yellow;
+                        font-size: Theme.font-xs;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+            }
+
+            if Startup.ready: Text {
+                text: @tr("Ready");
+                color: Theme.ok-green;
+                font-size: Theme.font-xs;
+            }
+
+            // A start-up failure is the one thing the splash must never hide.
+            if Startup.error != "": Text {
+                text: Startup.error;
+                color: Theme.warn-red;
+                font-size: Theme.font-sm;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
