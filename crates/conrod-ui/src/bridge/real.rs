@@ -1,13 +1,14 @@
 //! The real engine behind [`EngineApi`]: `conrod_engine::desktop::Desktop`,
 //! exactly as `crates/conrod-app` drove it through Tauri.
 
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use conrod_engine::builtin_vlm;
 use conrod_engine::decider;
 use conrod_engine::desktop::Desktop;
 use conrod_view::review_types::ReviewPayload;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use super::{EngineApi, Snapshots};
 
@@ -40,6 +41,37 @@ impl EngineApi for Real {
         self.desktop
             .dispatch(action, args)
             .map_err(anyhow::Error::msg)
+    }
+
+    fn thumb_path(&self, image: i64) -> Option<PathBuf> {
+        self.desktop.thumb_path(image)
+    }
+
+    /// The `preview` command's own file: it makes the loupe view when missing,
+    /// exactly as the Tauri handler did before React turned it into a URL.
+    fn preview_path(&self, image: i64) -> Option<PathBuf> {
+        self.desktop
+            .dispatch("preview", json!({ "imageId": image }))
+            .ok()
+            .and_then(|path| path.as_str().map(PathBuf::from))
+    }
+
+    fn crop_path(&self, detection: i64) -> Option<PathBuf> {
+        self.desktop.crop_path(detection)
+    }
+
+    /// The `cover` command's picture: the album card's crop, thumbnail or
+    /// cached view, whichever it chose.
+    fn cover_path(&self, job: i64, full: bool) -> Option<PathBuf> {
+        self.desktop
+            .dispatch("cover", json!({ "jobId": job, "full": full }))
+            .ok()
+            .and_then(|cover| {
+                cover
+                    .get("path")
+                    .and_then(Value::as_str)
+                    .map(PathBuf::from)
+            })
     }
 
     fn review(&self, job: i64) -> anyhow::Result<ReviewPayload> {
