@@ -4,6 +4,8 @@
 
 import { AppState, Startup } from "globals.slint";
 import { KitPage, KitState } from "panel/kit.slint";
+import { Breadcrumb, TitleBar, WindowEdges } from "panel/titlebar.slint";
+import { Theme } from "theme.slint";
 
 // Every global and struct the Rust side names must be exported from the
 // window, not just the file that defines it.
@@ -14,28 +16,70 @@ export {
     DeciderCurrent, DeciderBar, DeciderSaid, DeciderRecent, UpdateState,
 } from "globals.slint";
 export { KitState } from "panel/kit.slint";
+export { Chrome, Breadcrumb } from "panel/titlebar.slint";
 export { Theme } from "theme.slint";
 export { ChipData, RangeFacet, BarPart, ToastNote } from "controls.slint";
 
 export component App inherits Window {
     title: AppState.title;
-    // The custom title bar arrives with the shell (Phase 4); until then the
-    // window has no frame at all, as the spike proved on Windows and Linux.
+    icon: @image-url("../../conrod-app/icons/conrod.png");
+    // The window has no OS frame: the title strip, the window buttons and the
+    // resize border in `panel/titlebar.slint` are its chrome.
     no-frame: true;
     preferred-width: 1440px;
     preferred-height: 920px;
     min-width: 900px;
     min-height: 620px;
-    background: #0f0f0f;
+    background: Theme.canvas;
     default-font-size: 13px;
+
+    // The title strip's path. Later screens replace this with their own
+    // library › album › frame trail; the defaults name the pages that exist.
+    in-out property <[Breadcrumb]> crumbs: [{
+        label: AppState.page == "kit" ? @tr("Control kit")
+            : AppState.page == "splash" ? @tr("Starting")
+            : @tr("Library"),
+        clickable: false,
+        mono: false,
+    }];
+    // The dev slot's words (L34b's dev status) and the running task's percent.
+    in-out property <string> dev-text: "";
+    in-out property <float> task-progress: -1;
+
+    // The actions the title strip and its resize border raise. `src/shell/chrome.rs`
+    // answers them: drag, resize, maximize, minimize, close, theme and crumbs.
+    callback crumb-clicked(int);
+    callback theme-toggled();
+    callback window-drag();
+    callback maximize-toggle();
+    callback minimise();
+    callback close-window();
+    callback resize-window(int);
+
+    // The chrome, over every page.
+    TitleBar {
+        y: 0;
+        width: parent.width;
+        crumbs: root.crumbs;
+        dev: AppState.dev;
+        dev-text: root.dev-text;
+        progress: root.task-progress;
+        crumb-clicked(index) => { root.crumb-clicked(index); }
+        theme-toggled => { root.theme-toggled(); }
+        window-drag => { root.window-drag(); }
+        maximize-toggle => { root.maximize-toggle(); }
+        minimise => { root.minimise(); }
+        close-window => { root.close-window(); }
+    }
 
     // The splash: the mark, where start-up is, and the steps it has finished.
     // It is the page until a real one can be shown.
     splash := Rectangle {
         visible: AppState.page == "splash";
+        y: 40px;
         width: parent.width;
-        height: parent.height;
-        background: #0f0f0f;
+        height: parent.height - 40px;
+        background: Theme.canvas;
         accessible-role: text;
         accessible-label: @tr("Starting Conrod");
 
@@ -164,5 +208,13 @@ export component App inherits Window {
     // The control kit's gallery (L12): every shared control over sample data.
     KitPage {
         visible: AppState.page == "kit";
+        y: 40px;
+        height: parent.height - 40px;
+    }
+
+    // The resize border last, so its 4 px cells take the edges over every page
+    // and the strip. Only the cells take presses.
+    WindowEdges {
+        resize-window(direction) => { root.resize-window(direction); }
     }
 }

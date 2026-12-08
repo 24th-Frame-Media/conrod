@@ -14,6 +14,8 @@ mod bridge;
 mod capture;
 mod images;
 mod screens;
+#[path = "shell/chrome.rs"]
+mod chrome;
 #[cfg(test)]
 mod testing;
 mod update;
@@ -83,6 +85,10 @@ fn run() -> Result<(), String> {
 
     app.show()
         .map_err(|error| format!("showing the window: {error}"))?;
+    // The title strip's drag, the resize border, the window buttons, the
+    // breadcrumbs and the theme toggle. After `show` so the winit window exists
+    // and the first maximize state is the real one.
+    chrome::install(&app);
 
     // What the engine thread leaves for the window: the latest start-up step,
     // a failure, and the engine itself once it is open.
