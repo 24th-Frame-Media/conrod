@@ -10,6 +10,7 @@
 // to Tab.
 
 import { Theme, ScrollBars, LabelColumn, MenuFit } from "theme.slint";
+import { Keys } from "globals.slint";
 
 // The window's one hover text, written by whatever has rested under the
 // pointer (a `TipArea`) and drawn by the window over everything (a
@@ -2035,6 +2036,7 @@ export component TextField inherits Rectangle {
         vertical-alignment: center;
         edited => { root.edited(field.text); }
         accepted => { root.accepted(field.text); }
+        changed has-focus => { Keys.typing = field.has-focus; }
     }
     if root.text == "" && root.placeholder-text != "" && !field.has-focus: Text {
         accessible-role: none;
@@ -2110,7 +2112,7 @@ export component ValueField inherits Rectangle {
         font-size: Theme.font-sm;
         horizontal-alignment: root.alignment;
         vertical-alignment: center;
-        init => { self.focus(); self.select-all(); }
+        init => { self.focus(); self.select-all(); Keys.typing = true; }
         accepted => {
             let typed = self.text;
             root.editing = false;
@@ -2125,6 +2127,7 @@ export component ValueField inherits Rectangle {
             return reject;
         }
         changed has-focus => {
+            Keys.typing = self.has-focus;
             if (!self.has-focus && root.editing) {
                 root.draft = root.shown;
                 root.editing = false;
@@ -2230,7 +2233,7 @@ export component NumberField inherits Rectangle {
         font-size: Theme.font-sm;
         horizontal-alignment: root.alignment;
         vertical-alignment: center;
-        init => { self.focus(); self.select-all(); }
+        init => { self.focus(); self.select-all(); Keys.typing = true; }
         accepted => {
             root.take(self.text);
             root.editing = false;
@@ -2252,6 +2255,7 @@ export component NumberField inherits Rectangle {
             return reject;
         }
         changed has-focus => {
+            Keys.typing = self.has-focus;
             if (!self.has-focus && root.editing) {
                 root.editing = false;
             }
@@ -2332,7 +2336,7 @@ export component Select inherits Rectangle {
         color: Theme.text;
         font-size: Theme.font-sm;
         vertical-alignment: center;
-        init => { self.focus(); self.select-all(); }
+        init => { self.focus(); self.select-all(); Keys.typing = true; }
         accepted => {
             root.editing-other = false;
             root.other-text = self.text;
@@ -2348,6 +2352,7 @@ export component Select inherits Rectangle {
             }
             return reject;
         }
+        changed has-focus => { Keys.typing = self.has-focus; }
     }
     Icon {
         x: parent.width - Theme.icon - Theme.space-2;

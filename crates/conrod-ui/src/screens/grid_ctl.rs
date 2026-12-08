@@ -195,6 +195,10 @@ impl GridCtl {
         }
         {
             let ctl = ctl.clone();
+            state.on_select_all(move || ctl.select_all());
+        }
+        {
+            let ctl = ctl.clone();
             state.on_frame_clicked(move |row, ctrl, shift| ctl.click(row, ctrl, shift));
         }
         {
@@ -623,6 +627,15 @@ impl GridCtl {
             self.set_chosen(vec![row]);
         }
         self.reveal(row);
+    }
+
+    /// Ctrl+A: every frame in the current filter, in multi-select, as React's
+    /// `selectAll` does (`Review.tsx:341-343`).
+    fn select_all(&self) {
+        let all: Vec<i32> = (0..self.count()).collect();
+        self.set_chosen(all);
+        self.selecting.set(true);
+        self.publish();
     }
 
     /// The selection's set, as rows: every row whose flag changed is told

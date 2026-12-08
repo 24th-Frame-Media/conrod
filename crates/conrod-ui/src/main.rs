@@ -18,6 +18,7 @@ slint::include_modules!();
 mod bridge;
 mod capture;
 mod color;
+mod hotkeys;
 mod idle;
 mod images;
 mod models;
@@ -172,6 +173,15 @@ fn run() -> Result<(), String> {
     // breadcrumbs and the theme toggle. After `show` so the winit window exists
     // and the first maximize state is the real one.
     chrome::install(&app);
+
+    // The root key scope takes the window's keys now that the window is up;
+    // a page that owns keys focuses its own scope over it (the demos do).
+    install_hotkeys(&app, shell.clone());
+    // `--sheet ID` puts a sheet up before the first frame: a snapshot of a
+    // sheet needs it up without a click.
+    if let Some(sheet) = cli.sheet.as_deref() {
+        open_sheet(&app, sheet);
+    }
 
     // What the engine thread leaves for the window: the latest start-up step,
     // a failure, and the engine itself once it is open.
@@ -574,6 +584,9 @@ fn window_box(app: &App) -> (f64, f64) {
 /// panes that mode can have.
 fn set_page(app: &App, state: &mut ShellState, page: Page) {
     state.page = page;
+    // The page's fields are gone with the old screen: no text field holds the
+    // keyboard any more.
+    app.global::<Keys>().set_typing(false);
     state.mode = layout_mode(page.id(), state.view);
     // A page that is not a Review view leaves the view at the grid, as
     // `useEffect` in App.tsx resets it.
@@ -685,6 +698,7 @@ fn open_sheet(app: &App, id: &str) {
         "lightroom-import" => shell.set_sheet_lightroom_import(true),
         "wizard" => shell.set_sheet_wizard(true),
         "whats-new" => app.global::<WhatsNewState>().set_open(true),
+        "shortcuts" => shell.set_sheet_shortcuts(true),
         "confirm" => shell.set_sheet_confirm(true),
         _ => {}
     }
@@ -702,7 +716,10 @@ fn close_sheets(app: &App) {
     shell.set_sheet_lightroom_import(false);
     shell.set_sheet_wizard(false);
     shell.set_sheet_confirm(false);
+    shell.set_sheet_shortcuts(false);
     app.global::<WhatsNewState>().set_open(false);
+    // A field in the closed sheet no longer holds the keyboard.
+    app.global::<Keys>().set_typing(false);
 }
 
 /// One note at the window's foot: a repeated message replaces itself, and at
@@ -1083,9 +1100,7 @@ fn install_shell(app: &App, shell: Rc<RefCell<ShellState>>) {
                 return;
             };
             let mut state = state.borrow_mut();
-            let patch = pane_patch(&app, &state, panel);
-            commit_patch(&mut state, patch);
-            apply_layout(&app, &mut state);
+            toggle_one_panel(&app, &mut state, panel);
         });
     }
 
@@ -1097,25 +1112,7 @@ fn install_shell(app: &App, shell: Rc<RefCell<ShellState>>) {
                 return;
             };
             let mut state = state.borrow_mut();
-            if state.page == Page::Shell {
-                // The QA shell shows all three whatever the mode says.
-                let shell = app.global::<Shell>();
-                let hidden = !(shell.get_side_hidden()
-                    && shell.get_insp_hidden()
-                    && shell.get_strip_hidden());
-                shell.set_side_hidden(hidden);
-                shell.set_insp_hidden(hidden);
-                shell.set_strip_hidden(hidden);
-                return;
-            }
-            let (vw, vh) = window_box(&app);
-            let mut stored = state.prefs.layout(state.mode);
-            stored.side_w = state.prefs.side_width().or(stored.side_w);
-            let resolved = resolve_layout(state.mode, vw, vh, &stored);
-            let out = toggle_all(state.mode, &resolved, state.away.as_deref());
-            state.away = out.away;
-            commit_patch(&mut state, out.patch);
-            apply_layout(&app, &mut state);
+            toggle_every_panel(&app, &mut state);
         });
     }
 
@@ -1252,6 +1249,202 @@ fn commit_patch(state: &mut ShellState, patch: Stored) {
     }
     let mode = state.mode;
                     state.prefs.store_layout(mode, &stored);
+}
+
+/// Flip one panel through the same patch a pane edge's chevron sends, and
+/// persist it: F6/F7/F8 answer here.
+fn toggle_one_panel(app: &App, state: &mut ShellState, panel: Panel) {
+    let patch = pane_patch(app, state, panel);
+    commit_patch(state, patch);
+    apply_layout(app, state);
+}
+
+/// `\`: every panel away and the same set back, as `toggle_all` has it.
+fn toggle_every_panel(app: &App, state: &mut ShellState) {
+    if state.page == Page::Shell {
+        // The QA shell shows all three whatever the mode says.
+        let shell = app.global::<Shell>();
+        let hidden = !(shell.get_side_hidden()
+            && shell.get_insp_hidden()
+            && shell.get_strip_hidden());
+        shell.set_side_hidden(hidden);
+        shell.set_insp_hidden(hidden);
+        shell.set_strip_hidden(hidden);
+        return;
+    }
+    let (vw, vh) = window_box(app);
+    let mut stored = state.prefs.layout(state.mode);
+    stored.side_w = state.prefs.side_width().or(stored.side_w);
+    let resolved = resolve_layout(state.mode, vw, vh, &stored);
+    let out = toggle_all(state.mode, &resolved, state.away.as_deref());
+    state.away = out.away;
+    commit_patch(state, out.patch);
+    apply_layout(app, state);
+}
+
+// ── The window's hotkeys ───────────────────────────────────────────
+
+/// Wire the root `FocusScope` (`ui/app.slint`) to [`hotkeys`]: ask the table
+/// what the key means and perform the answer. The scope only sends a key that
+/// no page or sheet took; this is React's `useHotkeys` and nothing else.
+fn install_hotkeys(app: &App, shell: Rc<RefCell<ShellState>>) {
+    let weak = app.as_weak();
+    app.on_hotkey(move |text, control, shift, alt, repeat| {
+        let Some(app) = weak.upgrade() else {
+            return;
+        };
+        let backtab: SharedString = slint::platform::Key::Backtab.into();
+        let key = hotkeys::key_name(&text);
+        let press = hotkeys::Press {
+            key: &key,
+            control,
+            meta: false,
+            shift: shift || text == backtab,
+            alt,
+            repeat,
+        };
+        let typing = app.global::<Keys>().get_typing();
+        let page = app.global::<AppState>().get_page();
+        let view = app.global::<Shell>().get_review_view();
+        let sheet = app.global::<Shell>().get_sheet();
+        let scope = hotkeys::Scope {
+            page: page.as_str(),
+            view: view.as_str(),
+            sheet_open: !sheet.is_empty() || app.global::<WhatsNewState>().get_open(),
+            typing,
+            // A chrome control presses itself on Enter and Space before the
+            // key ever reaches the root scope, as `ownsActivationKeys` says.
+            chrome: false,
+        };
+        let Some(action) = hotkeys::action(&press, &scope) else {
+            return;
+        };
+        app.global::<Shell>().set_key_taken(true);
+        let mut state = shell.borrow_mut();
+        match action {
+            hotkeys::Action::OpenImport => open_sheet(&app, "import"),
+            hotkeys::Action::SelectAll => app.global::<GridState>().invoke_select_all(),
+            hotkeys::Action::CloseOverlays => close_overlays(&app, &mut state),
+            hotkeys::Action::ToggleHelp => toggle_shortcuts(&app),
+            hotkeys::Action::StepSize(delta) => step_size(&mut state, &page, &view, delta),
+            hotkeys::Action::TogglePanel(panel) => toggle_one_panel(&app, &mut state, panel),
+            hotkeys::Action::ToggleAllPanels => toggle_every_panel(&app, &mut state),
+            hotkeys::Action::StepFrame { delta, .. } => {
+                app.global::<GridState>().invoke_arrow(delta, 0, false);
+            }
+            hotkeys::Action::StepBurst(delta) => {
+                app.global::<GridState>().invoke_arrow(0, delta, false);
+            }
+            hotkeys::Action::Mark(mark) => apply_mark(&app, mark),
+            hotkeys::Action::ToggleSelection => {
+                app.global::<GridState>().invoke_toggle_selecting();
+            }
+            hotkeys::Action::Enter | hotkeys::Action::OpenViewer => {
+                open_viewer(&app, &mut state);
+            }
+            hotkeys::Action::SetView(chosen) => set_review_view(&app, &mut state, chosen),
+            // The Review surface's own verbs: forwarded with the row's name and
+            // argument, for the screen that owns the frames.
+            hotkeys::Action::NextBurst(delta) => {
+                app.global::<Shell>()
+                    .invoke_hotkey("next-burst".into(), delta);
+            }
+            hotkeys::Action::NextUndecided => {
+                app.global::<Shell>().invoke_hotkey("next-undecided".into(), 0);
+            }
+            hotkeys::Action::Undo => {
+                app.global::<Shell>().invoke_hotkey("undo".into(), 0);
+            }
+            hotkeys::Action::Redo => {
+                app.global::<Shell>().invoke_hotkey("redo".into(), 0);
+            }
+        }
+    });
+    app.invoke_take_hotkeys();
+}
+
+/// Escape: the top sheet first, then the loupe/compare back to the grid.
+fn close_overlays(app: &App, state: &mut ShellState) {
+    let open_sheet = !app.global::<Shell>().get_sheet().is_empty()
+        || app.global::<WhatsNewState>().get_open();
+    if open_sheet {
+        close_sheets(app);
+        return;
+    }
+    if state.page == Page::Review && state.view != "grid" {
+        set_review_view(app, state, hotkeys::View::Grid);
+    }
+}
+
+/// `?`: the shortcuts sheet, or away if it is already up.
+fn toggle_shortcuts(app: &App) {
+    if app.global::<Shell>().get_sheet_shortcuts() {
+        close_sheets(app);
+    } else {
+        open_sheet(app, "shortcuts");
+    }
+}
+
+/// `+`, `=`, `-`, `_`: the album grid on Library, the burst grid in Review,
+/// stored like the size slider's own steps (`conrod.cell.<kind>`).
+fn step_size(state: &mut ShellState, page: &str, view: &str, delta: i32) {
+    let kind = if hotkeys::is_library(page) {
+        "albums"
+    } else if hotkeys::is_review(page) && view == "grid" {
+        "bursts"
+    } else {
+        return;
+    };
+    let width = conrod_view::layout::step_cell(state.prefs.cell(kind), delta as f64);
+    state.prefs.set_cell(kind, width);
+}
+
+/// P, X and Delete: the focused frame's mark. The grid answers keep and cull
+/// itself; the stars and the stack action go to the Review surface.
+fn apply_mark(app: &App, mark: hotkeys::Mark) {
+    if let hotkeys::Mark::Keep | hotkeys::Mark::Cull = mark {
+        let grid = app.global::<GridState>();
+        let row = grid.get_selected();
+        if row < 0 {
+            return;
+        }
+        match mark {
+            hotkeys::Mark::Keep => grid.invoke_frame_kept(row),
+            _ => grid.invoke_frame_culled(row),
+        }
+        return;
+    }
+    let (name, arg) = match mark {
+        hotkeys::Mark::Stars(stars) => ("stars", stars),
+        hotkeys::Mark::Clear => ("clear", 0),
+        hotkeys::Mark::KeepStack => ("stack-keep", 0),
+        hotkeys::Mark::CullStack => ("stack-cull", 0),
+        hotkeys::Mark::Keep | hotkeys::Mark::Cull => return,
+    };
+    app.global::<Shell>().invoke_hotkey(name.into(), arg);
+}
+
+/// `G`/`E`/`C` and Space: React's Review view switch, with the layout mode
+/// that follows it.
+fn set_review_view(app: &App, state: &mut ShellState, chosen: hotkeys::View) {
+    if state.page != Page::Review {
+        return;
+    }
+    let view = chosen.id();
+    if state.view == view {
+        return;
+    }
+    state.view = view;
+    state.mode = layout_mode(state.page.id(), view);
+    app.global::<Shell>().set_review_view(view.into());
+    apply_layout(app, state);
+}
+
+/// Space, Enter or E: the loupe over the grid, when the grid is what shows.
+fn open_viewer(app: &App, state: &mut ShellState) {
+    if state.page == Page::Review && state.view == "grid" {
+        set_review_view(app, state, hotkeys::View::Loupe);
+    }
 }
 
 /// One release note as the sheet draws it.

@@ -147,7 +147,7 @@ pub fn route(text: &str) -> Option<Route> {
 /// The sheet ids the `// SHEET:` markers in `ui/app.slint` carry. Settings is
 /// a page in React, never a sheet; the IDs here are the ones the window has a
 /// slot for.
-pub const SHEETS: [&str; 10] = [
+pub const SHEETS: [&str; 11] = [
     "import",
     "export",
     "shoot-settings",
@@ -157,6 +157,7 @@ pub const SHEETS: [&str; 10] = [
     "lightroom-import",
     "wizard",
     "whats-new",
+    "shortcuts",
     "confirm",
 ];
 

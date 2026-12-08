@@ -35,6 +35,7 @@ import { GridState, PhotoGrid } from "panel/photo-grid.slint";
 import { ImportSheet, ImportState } from "panel/import.slint";
 import { ScanPage } from "panel/scan.slint";
 import { AiSettingsView, AiState } from "panel/settings/ai.slint";
+import { ShortcutsSheet } from "panel/shortcuts.slint";
 
 // Every global and struct the Rust side names must be exported from the
 // window, not just the file that defines it.
@@ -42,7 +43,7 @@ export {
     AppState, Startup, StartupStep, Status, Task, ScanSummary, ScanLive,
     LiveBox, LiveFrame, RecentFrame, WorkerLane, StageNode, Found, Overall,
     IdentifyLive, IdentifyItem, IdentifyPhase, DeciderLive, DeciderAsk,
-    DeciderCurrent, DeciderBar, DeciderSaid, DeciderRecent, UpdateState,
+    DeciderCurrent, DeciderBar, DeciderSaid, DeciderRecent, UpdateState, Keys,
 } from "globals.slint";
 export { KitState } from "panel/kit.slint";
 export {
@@ -88,6 +89,7 @@ export global Shell {
     in-out property <bool> sheet-lightroom-import: false;
     in-out property <bool> sheet-wizard: false;
     in-out property <bool> sheet-confirm: false;
+    in-out property <bool> sheet-shortcuts: false;
 
     // The panes: what the page can have, and whether each shows. Nothing is
     // live until the host has said what the page has (`src/main.rs`).
@@ -126,6 +128,9 @@ export global Shell {
 
     /// The notes at the window's foot.
     in-out property <[ToastNote]> toasts;
+    /// The root hotkey handler took the key it was just given: the host sets
+    /// this while it answers `hotkey`, and the root scope accepts the key.
+    in-out property <bool> key-taken: false;
 
     callback toggle-panel(string);
     callback toggle-all();
@@ -144,6 +149,10 @@ export global Shell {
     callback open-settings();
     /// Sidebar: the Albums section's caret.
     callback toggle-albums();
+    /// A Review action the shell itself does not perform (undo, next burst,
+    /// a stack keep/cull, stars): the Review surface answers it. The name is
+    /// the row's action and the number its argument.
+    callback hotkey(string, int);
 }
 
 /// One sidebar row: a dot or an icon, a label, and a count or keycap at the
@@ -318,6 +327,10 @@ export component App inherits Window {
     callback minimise();
     callback close-window();
     callback resize-window(int);
+    /// A key the page and its sheets did not take: text, Ctrl/Cmd, Shift, Alt,
+    /// and whether the key is being held (`e.repeat`). The host asks
+    /// `src/hotkeys.rs` and sets `Shell.key-taken` when it answers.
+    callback hotkey(string, bool, bool, bool, bool);
 
     property <bool> no-slot: AppState.page != "library" && AppState.page != "review"
         && AppState.page != "scan" && AppState.page != "identify"
@@ -329,6 +342,12 @@ export component App inherits Window {
         Shell.window-width = self.width;
         Shell.window-height = self.height;
         MenuFit.window-height = self.height;
+    }
+    /// The host gives the window's keys to the root scope once the window is
+    /// up. A page that owns keys (the grid, the loupe) focuses its own scope
+    /// afterwards and takes them from there; root still hears what it rejects.
+    public function take_hotkeys() {
+        hotkeys.focus();
     }
     changed width => {
         Shell.window-width = self.width;
@@ -719,6 +738,12 @@ export component App inherits Window {
     // SHEET:whats-new
     WhatsNewSheet { }
 
+    // SHEET:shortcuts — React's `KeysDialog` (`basics.tsx:205-233`).
+    ShortcutsSheet {
+        open <=> Shell.sheet-shortcuts;
+        closed => { Shell.sheet = ""; }
+    }
+
     // SHEET:confirm
     ConfirmSheet {
         open <=> Shell.sheet-confirm;
@@ -784,5 +809,30 @@ export component App inherits Window {
     // and the strip. Only the cells take presses.
     WindowEdges {
         resize-window(direction) => { root.resize-window(direction); }
+    }
+
+    // The window's one key handler, as React's `useHotkeys`: a page or a sheet
+    // takes the keys it owns first (the grid's arrows, the loupe's viewer keys,
+    // a sheet's Escape and Tab), and what is left lands here. The host asks
+    // `src/hotkeys.rs`; while it answers it sets `Shell.key-taken`, so a key no
+    // row names is rejected and goes on to whatever else wants it.
+    hotkeys := FocusScope {
+        // The scope spans the window for keys only: a press belongs to the
+        // control under it, never to the scope itself.
+        focus-on-click: false;
+        focus-on-tab-navigation: false;
+        x: 0;
+        y: 0;
+        width: 0px;
+        height: 0px;
+        key-pressed(e) => {
+            root.hotkey(e.text, e.modifiers.control || e.modifiers.meta,
+                        e.modifiers.shift, e.modifiers.alt, e.repeat);
+            if (Shell.key-taken) {
+                Shell.key-taken = false;
+                return accept;
+            }
+            return reject;
+        }
     }
 }
