@@ -60,12 +60,18 @@ mod tests {
     // Keep in step with `ui/theme.slint`: the same palettes and the same
     // semantic pairs. The Light accent and fill are one 2 % lightness
     // step darker than the brief's #a86c0c, which read only 4.19:1
-    // against `on-accent`; the step takes it to 4.63:1.
+    // against `on-accent`; the step takes it to 4.63:1. `text-muted` is
+    // also checked on a chip's plate (`base`) and on a raised plate (the
+    // spinner's ring), where a dimmed zero chip and the ring that has no
+    // accent arc yet must still be seen.
     struct Palette {
         name: &'static str,
         surface: Rgb,
+        base: Rgb,
+        raised: Rgb,
         text: Rgb,
         text_secondary: Rgb,
+        text_muted: Rgb,
         accent: Rgb,
         accent_text: Rgb,
         on_accent: Rgb,
@@ -74,8 +80,11 @@ mod tests {
     const CHARCOAL: Palette = Palette {
         name: "charcoal",
         surface: Rgb::new(0x1e, 0x1e, 0x1e),
+        base: Rgb::new(0x17, 0x17, 0x17),
+        raised: Rgb::new(0x26, 0x26, 0x26),
         text: Rgb::new(0xec, 0xec, 0xec),
         text_secondary: Rgb::new(0xa9, 0xa9, 0xa9),
+        text_muted: Rgb::new(0x73, 0x73, 0x73),
         accent: Rgb::new(0xe3, 0xa8, 0x3a),
         accent_text: Rgb::new(0xe3, 0xa8, 0x3a),
         on_accent: Rgb::new(0x1a, 0x14, 0x07),
@@ -83,9 +92,12 @@ mod tests {
 
     const GREY: Palette = Palette {
         name: "grey",
-        surface: Rgb::new(0x3b, 0x3b, 0x3b),
-        text: Rgb::new(0xf2, 0xf2, 0xf2),
-        text_secondary: Rgb::new(0xc2, 0xc2, 0xc2),
+        surface: Rgb::new(0x49, 0x49, 0x49),
+        base: Rgb::new(0x41, 0x41, 0x41),
+        raised: Rgb::new(0x4f, 0x4f, 0x4f),
+        text: Rgb::new(0xf4, 0xf4, 0xf4),
+        text_secondary: Rgb::new(0xd2, 0xd2, 0xd2),
+        text_muted: Rgb::new(0xa3, 0xa3, 0xa3),
         accent: Rgb::new(0xe3, 0xa8, 0x3a),
         accent_text: Rgb::new(0xef, 0xbb, 0x58),
         on_accent: Rgb::new(0x1a, 0x14, 0x07),
@@ -93,9 +105,12 @@ mod tests {
 
     const LIGHT: Palette = Palette {
         name: "light",
-        surface: Rgb::new(0xd4, 0xd4, 0xd4),
+        surface: Rgb::new(0xf4, 0xf4, 0xf4),
+        base: Rgb::new(0xed, 0xed, 0xed),
+        raised: Rgb::new(0xfa, 0xfa, 0xfa),
         text: Rgb::new(0x16, 0x16, 0x16),
-        text_secondary: Rgb::new(0x44, 0x44, 0x44),
+        text_secondary: Rgb::new(0x3f, 0x3f, 0x3f),
+        text_muted: Rgb::new(0x5f, 0x5f, 0x5f),
         accent: Rgb::new(0x9e, 0x66, 0x0b),
         accent_text: Rgb::new(0x7a, 0x52, 0x00),
         on_accent: Rgb::new(0xff, 0xfa, 0xf0),
@@ -104,7 +119,7 @@ mod tests {
     const PALETTES: [&Palette; 3] = [&CHARCOAL, &GREY, &LIGHT];
 
     /// The pairs every palette promises, with the least ratio allowed.
-    const PAIRS: [(&str, fn(&Palette) -> Rgb, fn(&Palette) -> Rgb, f64); 4] = [
+    const PAIRS: [(&str, fn(&Palette) -> Rgb, fn(&Palette) -> Rgb, f64); 6] = [
         ("on-accent on accent", |p| p.on_accent, |p| p.accent, 4.5),
         (
             "accent-text on surface",
@@ -118,6 +133,18 @@ mod tests {
             |p| p.text_secondary,
             |p| p.surface,
             4.5,
+        ),
+        (
+            "a zero chip's label on its plate",
+            |p| p.text_muted,
+            |p| p.base,
+            3.0,
+        ),
+        (
+            "the spinner's ring on a raised plate",
+            |p| p.text_muted,
+            |p| p.raised,
+            3.0,
         ),
     ];
 

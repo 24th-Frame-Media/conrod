@@ -189,6 +189,7 @@ export component Button inherits Rectangle {
         : Theme.text;
     HorizontalLayout {
         alignment: center;
+        cross-axis-alignment: center;
         spacing: root.text != "" && root.icon.width > 0 ? Theme.space-2 : 0px;
         padding-left: root.text == "" ? 0px : Theme.space-3;
         padding-right: root.text == "" ? 0px : Theme.space-3;
@@ -342,6 +343,7 @@ export component SplitButton inherits Rectangle {
     out property <length> chevron-w: Theme.icon + 2 * Theme.space-2;
     HorizontalLayout {
         alignment: center;
+        cross-axis-alignment: center;
         spacing: root.text != "" && root.icon.width > 0 ? Theme.space-2 : 0px;
         padding-left: root.text == "" ? 0px : Theme.space-3;
         padding-right: root.chevron-w + Theme.space-1;
@@ -532,6 +534,11 @@ export component Toggle inherits Rectangle {
         root.toggled();
     };
     height: Theme.control-height;
+    // Its words and its switch: a toggle in a row takes its own width, so
+    // the label is never cut to nothing beside the track.
+    out property <length> preferred-w: 34px + Theme.space-2 + lbl.preferred-width;
+    min-width: root.preferred-w;
+    preferred-width: root.preferred-w;
     property <bool> active: root.enabled && (ta.has-hover || ta.pressed || fs.has-focus);
     lbl := Text {
         accessible-role: none;
@@ -916,6 +923,7 @@ export component KeyHint inherits HorizontalLayout {
     in property <string> text;
     spacing: Theme.space-1;
     alignment: center;
+    cross-axis-alignment: center;
     accessible-role: AccessibleRole.text;
     accessible-label: root.keys == "" ? root.text : root.text == "" ? root.keys : root.keys + " " + root.text;
     if root.keys != "": Rectangle {
@@ -943,8 +951,10 @@ export component KeyHint inherits HorizontalLayout {
     if root.text != "": Text {
         accessible-role: none;
         text: root.text;
-        color: Theme.text-muted;
-        font-size: Theme.font-xs;
+        // The hint under a section is read, not just glanced at: secondary
+        // ink at the small body size, not the faintest grey at 10 px.
+        color: Theme.text-secondary;
+        font-size: Theme.font-sm;
         vertical-alignment: center;
         overflow: elide;
     }
@@ -974,7 +984,9 @@ export component Spinner inherits Rectangle {
         height: 100%;
         border-radius: self.width / 2;
         border-width: 2px;
-        border-color: Theme.border;
+        // The ring is the track the amber arc turns in: muted ink, not a
+        // border, so it reads on the raised plate of every palette.
+        border-color: Theme.text-muted;
         background: transparent;
     }
     Rectangle {
@@ -1346,7 +1358,11 @@ export component Chip inherits Rectangle {
             : root.tone == ChipTone.accent ? Theme.accent-muted
             : Theme.selection)
         : (ta.has-hover ? Theme.hover : Theme.base);
-    opacity: root.nowhere || !root.enabled ? 0.45 : 1;
+    // A chip that leads nowhere is dimmed by its words, not by the plate:
+    // faded ink took the whole chip under the eye (worst on Light). Its
+    // label drops to the muted ink and its count, dot and border stay as
+    // they are, so it still reads as a chip that would filter.
+    opacity: root.enabled ? 1 : 0.45;
     animate background { duration: Theme.quick; }
     HorizontalLayout {
         padding-left: root.tight ? Theme.space-1 : Theme.space-2;
@@ -1368,6 +1384,7 @@ export component Chip inherits Rectangle {
             text: root.text;
             color: root.out ? Theme.warn-red
                 : root.on ? (root.tone == ChipTone.keep ? Theme.keep : root.tone == ChipTone.cull ? Theme.cull : Theme.text)
+                : root.nowhere ? Theme.text-muted
                 : Theme.text-secondary;
             font-size: Theme.font-xs;
             font-weight: root.on || root.out ? Theme.weight-medium : Theme.weight-regular;
@@ -1468,6 +1485,10 @@ export component Slider inherits Rectangle {
     in-out property <float> value: 0;
     in property <bool> enabled: true;
     in property <bool> logarithmic: false;
+    /// Whether nought sits in the middle of the track (an exposure, a
+    /// shift): the fill then runs from the middle to the handle, either
+    /// way, rather than from the track's start.
+    in property <bool> bipolar: false;
     in property <length> label-width: LabelColumn.width;
     in property <length> value-width: 56px;
     callback changed(float);
@@ -1488,6 +1509,12 @@ export component Slider inherits Rectangle {
             : (v - root.minimum) / max(0.000001, root.maximum - root.minimum);
     }
     property <float> fraction: root.fraction-of(root.value);
+    // Where the fill starts: the middle of a bipolar track, its start
+    // otherwise. The fill is centred in the track when it has no x of its
+    // own, so both ends are given.
+    property <float> origin: root.bipolar ? root.fraction-of(0) : 0;
+    property <float> lit-from: min(root.origin, root.fraction);
+    property <float> lit-to: max(root.origin, root.fraction);
     property <bool> active: root.enabled && (ta.has-hover || ta.pressed || fs.has-focus);
     function set-fraction(f: float) {
         root.value = root.logarithmic
@@ -1525,7 +1552,8 @@ export component Slider inherits Rectangle {
         background: root.enabled ? Theme.border-strong : Theme.border;
         animate height { duration: Theme.quick; }
         Rectangle {
-            width: root.fraction * parent.width;
+            x: root.lit-from * parent.width;
+            width: max(0px, (root.lit-to - root.lit-from) * parent.width);
             height: 100%;
             border-radius: parent.border-radius;
             background: !root.enabled ? Theme.text-muted
@@ -1825,8 +1853,10 @@ export component RangeSlider inherits Rectangle {
 }
 
 /// How far a shoot's culling leans: strict, moderate or lenient. A track
-/// with three stops, the current one filled, and the three names under it.
-/// Left and Right move between the stops; a click on a third picks it.
+/// with three stops, the current one filled, and the three names under it,
+/// on the track's ends and its middle, each given a third of the row so no
+/// name is ever cut. Left and Right move between the stops; a click on a
+/// third picks it.
 export component StrictnessSlider inherits Rectangle {
     in-out property <int> level: 1;
     in property <[string]> labels: [@tr("Strict"), @tr("Moderate"), @tr("Lenient")];
@@ -1840,9 +1870,11 @@ export component StrictnessSlider inherits Rectangle {
     accessible-value-maximum: max(0, root.labels.length - 1);
     accessible-value-step: 1;
     accessible-enabled: root.enabled;
-    height: 40px;
+    height: 36px;
+    min-width: 120px;
     out property <bool> focused: fs.has-focus;
     property <int> last: max(1, root.labels.length - 1);
+    property <int> count: max(1, root.labels.length);
     pure function x-of(i: int) -> length {
         return Theme.space-2 + (root.width - 2 * Theme.space-2) * clamp(i, 0, root.last) / root.last;
     }
@@ -1863,18 +1895,21 @@ export component StrictnessSlider inherits Rectangle {
         background: Theme.border-strong;
         Rectangle {
             x: 0;
-            width: root.x-of(root.level) - root.x-of(0);
+            width: max(0px, root.x-of(root.level) - root.x-of(0));
             height: 100%;
             border-radius: 2px;
             background: root.enabled ? Theme.fill : Theme.text-muted;
         }
+        // The stops before the current one; the current stop (and those
+        // past it) would only peek out beside the handle as a stray dot.
         for i in root.labels.length: Rectangle {
+            visible: i != root.level;
             x: root.x-of(i) - self.width / 2;
             y: -3px;
             width: 10px;
             height: 10px;
             border-radius: 5px;
-            background: i <= root.level && root.enabled ? Theme.accent : Theme.border-strong;
+            background: i < root.level && root.enabled ? Theme.accent : Theme.border-strong;
         }
     }
     handle := Rectangle {
@@ -1887,16 +1922,21 @@ export component StrictnessSlider inherits Rectangle {
         border-width: fs.has-focus ? 2px : 0px;
         border-color: Theme.focus-ring;
     }
+    // One third each: the first name left-aligned at the track's start, the
+    // last right-aligned at its end, the middle centred, so a narrow sheet
+    // still spells "Lenient" out.
     for i in root.labels.length: Text {
-        x: root.x-of(i) - 64px;
-        y: 20px;
-        width: 128px;
-        height: 16px;
+        x: i * root.width / root.count;
+        y: 18px;
+        width: root.width / root.count;
+        height: 18px;
         text: root.labels[i];
         color: i == root.level ? (root.enabled ? Theme.text : Theme.text-muted) : Theme.text-muted;
         font-size: Theme.font-xs;
         font-weight: i == root.level ? Theme.weight-medium : Theme.weight-regular;
-        horizontal-alignment: center;
+        horizontal-alignment: i == 0 ? TextHorizontalAlignment.left
+            : i == root.last ? TextHorizontalAlignment.right
+            : TextHorizontalAlignment.center;
         vertical-alignment: center;
         overflow: elide;
     }
@@ -2013,7 +2053,7 @@ export component ValueField inherits Rectangle {
     function finish() {
         if (root.editing) { root.editing = false; }
     }
-    height: Theme.control-height - 4px;
+    height: Theme.control-height;
     border-radius: Theme.radius-sm;
     border-width: root.editing || root.boxed ? 1px : 0px;
     border-color: root.editing ? Theme.focus-ring : Theme.border;
@@ -2087,8 +2127,8 @@ export component NumberField inherits Rectangle {
     callback changed(float);
     out property <bool> editing: false;
     property <string> draft;
-    property <string> shown: root.value.to-fixed(root.decimals)
-        + (root.suffix == "" ? "" : " " + root.suffix);
+    property <string> number: root.value.to-fixed(root.decimals);
+    property <string> shown: root.number + (root.suffix == "" ? "" : " " + root.suffix);
     function edit() {
         if (root.enabled && !root.editing) {
             root.draft = root.value.to-fixed(root.decimals);
@@ -2111,7 +2151,7 @@ export component NumberField inherits Rectangle {
             root.changed(at);
         }
     }
-    height: Theme.control-height - 4px;
+    height: Theme.control-height;
     border-radius: Theme.radius-sm;
     border-width: root.editing ? 2px : 1px;
     border-color: root.editing ? Theme.focus-ring : Theme.border;
@@ -2130,12 +2170,25 @@ export component NumberField inherits Rectangle {
         mouse-cursor: root.enabled ? MouseCursor.text : MouseCursor.default;
         clicked => { root.edit(); }
     }
+    // The unit keeps a place at the field's right edge, in the muted ink of
+    // a label, so a number never floats without saying what of.
+    unit_words := Text {
+        x: parent.width - self.width - Theme.space-2;
+        width: self.preferred-width;
+        height: 100%;
+        text: root.suffix;
+        visible: root.suffix != "" && !root.editing;
+        color: Theme.text-muted;
+        font-size: Theme.font-xs;
+        vertical-alignment: center;
+    }
     if !root.editing: Text {
         accessible-role: none;
         x: Theme.space-1;
-        width: max(0px, parent.width - 2 * Theme.space-1);
+        width: max(0px, parent.width - 2 * Theme.space-1
+            - (root.suffix == "" ? 0px : unit_words.preferred-width + Theme.space-1));
         height: 100%;
-        text: root.shown;
+        text: root.number;
         color: root.enabled ? Theme.text : Theme.text-muted;
         font-size: Theme.font-sm;
         horizontal-alignment: root.alignment;
@@ -2406,6 +2459,7 @@ export component StackedBar inherits VerticalLayout {
         for part in root.parts: HorizontalLayout {
             spacing: Theme.space-1;
             alignment: center;
+            cross-axis-alignment: center;
             Rectangle {
                 width: 8px;
                 height: 8px;
@@ -2455,6 +2509,7 @@ export component HBar inherits HorizontalLayout {
         background: Theme.border;
         clip: true;
         Rectangle {
+            x: 0;
             width: root.maximum <= 0 ? 0px : max(0px, parent.width * clamp(root.value / root.maximum, 0, 1));
             height: 100%;
             border-radius: 3px;
@@ -2501,6 +2556,7 @@ export component Card inherits Rectangle {
         spacing: Theme.space-2;
         HorizontalLayout {
             spacing: Theme.space-2;
+            cross-axis-alignment: center;
             if root.icon.width > 0: Icon {
                 source: root.icon;
                 tint: Theme.accent-text;
@@ -2541,8 +2597,9 @@ export component EmptyState inherits VerticalLayout {
     in property <string> action-text;
     callback action();
     alignment: center;
-    spacing: Theme.space-3;
-    padding: Theme.space-6;
+    cross-axis-alignment: center;
+    spacing: Theme.space-2;
+    padding: Theme.space-5;
     accessible-role: groupbox;
     accessible-label: root.title == "" ? root.text : root.title;
     if root.icon.width > 0: Icon {
@@ -2591,7 +2648,7 @@ export component Tabs inherits Rectangle {
     accessible-label: root.label;
     accessible-enabled: root.enabled;
     out property <bool> focused: fs.has-focus;
-    height: Theme.control-height + 4px;
+    height: Theme.control-height;
     border-width: 1px;
     border-color: Theme.border;
     background: Theme.base;
@@ -2605,7 +2662,7 @@ export component Tabs inherits Rectangle {
         }
     }
     HorizontalLayout {
-        padding-top: 3px;
+        padding: 2px;
         spacing: 2px;
         for tab[i] in root.tabs: Rectangle {
             property <bool> on: i == root.current;
@@ -2633,9 +2690,9 @@ export component Tabs inherits Rectangle {
             }
             Rectangle {
                 visible: on;
-                x: Theme.space-2;
+                x: 0;
                 y: parent.height - 2px;
-                width: max(0px, parent.width - 2 * Theme.space-2);
+                width: parent.width;
                 height: 2px;
                 background: root.enabled ? Theme.accent : Theme.text-muted;
             }
@@ -2731,6 +2788,7 @@ export component MenuButton inherits Rectangle {
     }
     HorizontalLayout {
         alignment: center;
+        cross-axis-alignment: center;
         spacing: Theme.space-2;
         padding-left: Theme.space-3;
         padding-right: Theme.space-2;
@@ -2811,22 +2869,28 @@ export struct ToastNote {
     bad: bool,
 }
 
-/// One note at the window's foot: a plate in the sheet tone, a dot for a
-/// failure, the words, and a timer that takes it away after four seconds.
+/// One note at the window's foot: a plate in the sheet tone, a dot and a
+/// border for its tone, the words, and a timer that takes it away. A note
+/// stays 3.2 s; a failure, 6.5 s; a note with an action sets `linger` to
+/// 10 s or more, so there is time to press it.
 export component Toast inherits Rectangle {
     in property <string> text;
     in property <bool> bad: false;
     in property <bool> auto-dismiss: true;
-    /// React's toast: 3.2 s, 6.5 s for a failure. The host picks per note.
-    in property <duration> linger: 3.2s;
+    /// React's toast: 3.2 s, 6.5 s for a failure.
+    in property <duration> linger: root.bad ? 6.5s : 3.2s;
     callback dismissed();
     accessible-role: AccessibleRole.text;
     accessible-label: root.text;
+    min-width: 240px;
+    max-width: 520px;
     height: 34px;
     border-radius: Theme.radius-md;
     background: Theme.sheet;
     border-width: 1px;
-    border-color: root.bad ? Theme.warn-red : Theme.border-strong;
+    // One weight of border, tinted by the tone: a green edge for a plain
+    // note, a red one for a failure, never a borderless plate.
+    border-color: root.bad ? Theme.warn-red.mix(transparent, 0.8) : Theme.ok-green.mix(transparent, 0.8);
     drop-shadow-blur: 12px;
     drop-shadow-color: #00000080;
     HorizontalLayout {
@@ -2857,8 +2921,9 @@ export component Toast inherits Rectangle {
 }
 
 /// The notes at the window's foot, newest lowest, at most three of them
-/// (the host keeps the model to three). The host takes one away when its
-/// `dismissed` asks.
+/// (the host keeps the model to three). They sit in the bottom-left corner
+/// on a fixed margin, clear of the corner's controls, and share one left
+/// edge. The host takes one away when its `dismissed` asks.
 export component ToastHost inherits Rectangle {
     in property <[ToastNote]> notes;
     in property <bool> auto-dismiss: true;
@@ -2867,11 +2932,15 @@ export component ToastHost inherits Rectangle {
     height: 100%;
     background: transparent;
     VerticalLayout {
+        // The main axis is the column's: `alignment: end` is the bottom
+        // corner; each row's own alignment puts its note at the left.
         alignment: end;
-        padding-bottom: Theme.space-5;
+        padding-left: Theme.space-4;
+        padding-right: Theme.space-4;
+        padding-bottom: Theme.space-4;
         spacing: Theme.space-2;
         for note[i] in root.notes: HorizontalLayout {
-            alignment: center;
+            alignment: start;
             Toast {
                 text: note.text;
                 bad: note.bad;
@@ -2933,54 +3002,53 @@ export component Section inherits VerticalLayout {
             clicked => { root.fold(); }
         }
         HorizontalLayout {
-            spacing: Theme.space-3;
+            spacing: Theme.space-2;
             padding-left: Theme.space-2;
             padding-right: Theme.space-1;
+            // One row, one crossing line: the fold, the title, the note and
+            // the action all sit on the header's centre, so a count and a
+            // command share a baseline with the title.
+            cross-axis-alignment: center;
+            Icon {
+                source: @image-url("icons/chevron-down.svg");
+                tint: Theme.text;
+                transform-rotation: root.collapsed ? -90deg : 0deg;
+                animate transform-rotation { duration: root.fold-time; easing: ease-out; }
+            }
+            if root.icon.width > 0: Icon {
+                source: root.icon;
+                tint: Theme.text;
+            }
+            title-words := Text {
+                // Said by the fold, which it names.
+                accessible-role: none;
+                text: root.title;
+                color: Theme.text;
+                font-size: Theme.font-xs;
+                font-weight: Theme.weight-semibold;
+                letter-spacing: 0.8px;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if root.hint != "": Text {
+                text: root.hint;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+                overflow: elide;
+                min-width: 0px;
+            }
+            // The rest of the row: the note and the action stay at its end.
             Rectangle {
                 horizontal-stretch: 1;
-                HorizontalLayout {
-                    spacing: Theme.space-2;
-                    alignment: start;
-                    Icon {
-                        source: @image-url("icons/chevron-down.svg");
-                        tint: Theme.text;
-                        y: (parent.height - self.height) / 2;
-                        transform-rotation: root.collapsed ? -90deg : 0deg;
-                        animate transform-rotation { duration: root.fold-time; easing: ease-out; }
-                    }
-                    if root.icon.width > 0: Icon {
-                        source: root.icon;
-                        tint: Theme.text;
-                        y: (parent.height - self.height) / 2;
-                    }
-                    title-words := Text {
-                        // Said by the fold, which it names.
-                        accessible-role: none;
-                        text: root.title;
-                        color: Theme.text;
-                        font-size: Theme.font-xs;
-                        font-weight: Theme.weight-semibold;
-                        letter-spacing: 0.8px;
-                        vertical-alignment: center;
-                        overflow: elide;
-                    }
-                    if root.hint != "": Text {
-                        text: root.hint;
-                        color: Theme.text-muted;
-                        font-size: Theme.font-xs;
-                        vertical-alignment: center;
-                        overflow: elide;
-                        min-width: 0px;
-                    }
-                }
-                if root.note != "": Text {
-                    x: parent.width - self.width;
-                    height: 100%;
-                    text: root.note;
-                    color: Theme.text-muted;
-                    font-size: Theme.font-xs;
-                    vertical-alignment: center;
-                }
+                height: 1px;
+                background: transparent;
+            }
+            if root.note != "": Text {
+                text: root.note;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
             }
             if root.action != "": Rectangle {
                 width: action-text.preferred-width + 2 * Theme.space-1;
@@ -3384,7 +3452,7 @@ export component FilterBar inherits Rectangle {
             HorizontalLayout {
                 spacing: Theme.space-2;
                 search := TextField {
-                    width: 200px;
+                    width: 240px;
                     // Filter bar: the search field's hint
                     placeholder-text: root.placeholder;
                     label: root.placeholder;
@@ -3398,14 +3466,21 @@ export component FilterBar inherits Rectangle {
                     color: root.shown < root.total ? Theme.text : Theme.text-secondary;
                     font-size: Theme.font-xs;
                     vertical-alignment: center;
-                    horizontal-stretch: 1;
                 }
+                // Clear sits beside the count, not out at the bar's far
+                // edge, and is a bordered button: a ghost link 1100 px from
+                // what it clears reads as stray words.
                 Button {
-                    // Filter bar: clear the filter
                     text: @tr("Clear");
-                    kind: ButtonKind.ghost;
+                    kind: ButtonKind.secondary;
                     enabled: root.enabled && root.shown < root.total;
                     clicked => { root.cleared(); }
+                }
+                // The rest of the row is the spacer.
+                Rectangle {
+                    horizontal-stretch: 1;
+                    height: 1px;
+                    background: transparent;
                 }
             }
             // The number facets side by side when there is room, each with its
@@ -3461,18 +3536,25 @@ export component FilterBar inherits Rectangle {
 
 // ── Sheets ─────────────────────────────────────────────────────────
 
-/// A row of a sheet, on the shared label column: the label, then its
-/// control or controls, which the sheet's caller writes as children.
-export component SheetRow inherits HorizontalLayout {
+/// A row of a sheet, on one label column and one control edge: the label,
+/// then its control or controls, which the sheet's caller writes as
+/// children. Every row is `row-height` tall (36 px, a control and its
+/// breathing room), so a slider's names fit under it and the rows keep one
+/// rhythm down the sheet.
+export component SheetRow inherits Rectangle {
     in property <string> label;
     in property <string> hint;
-    /// As tall as the control it holds; a slider's row is taller.
-    in property <length> row-height: Theme.control-height;
-    spacing: Theme.space-2;
+    /// The room a row's label has, the same for every row: the control
+    /// edge never wanders.
+    in property <length> label-width: 90px;
+    in property <length> row-height: Theme.control-height + Theme.space-2;
     height: root.row-height;
     Text {
         accessible-role: none;
-        width: LabelColumn.width;
+        x: 0;
+        y: 0;
+        width: max(0px, root.label-width - Theme.space-2);
+        height: 100%;
         text: root.label;
         color: Theme.text;
         font-size: Theme.font-sm;
@@ -3480,14 +3562,23 @@ export component SheetRow inherits HorizontalLayout {
         overflow: elide;
     }
     HorizontalLayout {
-        horizontal-stretch: 1;
+        x: root.label-width;
+        y: 0;
+        width: max(0px, root.width - root.label-width
+            - (root.hint == "" ? 0px : hint_words.preferred-width + Theme.space-2));
+        height: 100%;
         spacing: Theme.space-2;
-        alignment: start;
+        cross-axis-alignment: center;
         @children
     }
-    if root.hint != "": Text {
+    hint_words := Text {
         accessible-role: none;
+        x: parent.width - self.width;
+        width: self.preferred-width;
+        y: 0;
+        height: 100%;
         text: root.hint;
+        visible: root.hint != "";
         color: Theme.text-muted;
         font-size: Theme.font-xs;
         vertical-alignment: center;
@@ -3515,6 +3606,10 @@ export component Sheet inherits Rectangle {
     in property <length> sheet-width: 520px;
     in property <string> confirm-text;
     in property <string> cancel-text;
+    /// Whether the header carries the close cross. A sheet with a Cancel
+    /// button does not need one (greycard's confirms have none); a sheet
+    /// with no footer still needs a way out.
+    in property <bool> show-close: true;
     in property <bool> can-confirm: true;
     in property <ButtonKind> confirm-kind: ButtonKind.primary;
     callback confirmed();
@@ -3542,8 +3637,11 @@ export component Sheet inherits Rectangle {
     width: 100%;
     height: 100%;
     background: transparent;
+    // The keyboard comes to the sheet's own scope, which takes Escape and
+    // passes everything else to the walk: no control shows a focus ring on a
+    // sheet nobody has touched (the close cross used to, in amber).
     changed visible => {
-        if (root.visible && root.open) { close-button.focus(); }
+        if (root.visible && root.open && !root.inline) { sheet-keys.focus(); }
     }
     if !root.inline: Rectangle {
         width: 100%;
@@ -3570,10 +3668,10 @@ export component Sheet inherits Rectangle {
     panel := Rectangle {
         accessible-role: groupbox;
         accessible-label: root.title;
-        x: root.inline ? 0px : (root.width - self.width) / 2;
-        y: root.inline ? 0px : max(Theme.space-5, (root.height - self.height) / 2);
-        width: root.inline ? root.width : min(root.sheet-width, root.width - 2 * Theme.space-5);
-        height: root.inline ? outer.preferred-height : min(outer.preferred-height, root.height - 2 * Theme.space-5);
+        x: root.inline ? Theme.space-1 : (root.width - self.width) / 2;
+        y: root.inline ? Theme.space-1 : max(Theme.space-5, (root.height - self.height) / 2);
+        width: root.inline ? root.width - 2 * Theme.space-1 : min(root.sheet-width, root.width - 2 * Theme.space-5);
+        height: root.inline ? min(outer.preferred-height, root.height - 2 * Theme.space-1) : min(outer.preferred-height, root.height - 2 * Theme.space-5);
         background: Theme.sheet;
         border-radius: Theme.radius-lg;
         border-width: 1px;
@@ -3630,7 +3728,7 @@ export component Sheet inherits Rectangle {
                     horizontal-stretch: 1;
                     overflow: elide;
                 }
-                close-button := IconButton {
+                if root.show-close: IconButton {
                     icon: @image-url("icons/x.svg");
                     label: @tr("Close");
                     clicked => { root.close(); }
@@ -3645,7 +3743,7 @@ export component Sheet inherits Rectangle {
                     width: body-scroll.visible-width;
                     padding-left: Theme.space-5;
                     padding-right: Theme.space-5 + Theme.scrollbar-band;
-                    padding-bottom: Theme.space-3;
+                    padding-bottom: Theme.space-2;
                     spacing: Theme.space-2;
                     @children
                 }
@@ -3657,7 +3755,7 @@ export component Sheet inherits Rectangle {
                 alignment: end;
                 if root.cancel-text != "": Button {
                     text: root.cancel-text;
-                    kind: ButtonKind.ghost;
+                    kind: ButtonKind.secondary;
                     clicked => {
                         root.cancelled();
                         root.close();
@@ -3712,6 +3810,7 @@ export component ConfirmSheet inherits Rectangle {
         title: root.title;
         confirm-text: root.confirm-text;
         cancel-text: root.cancel-text;
+        show-close: root.cancel-text == "";
         confirm-kind: root.danger ? ButtonKind.danger : ButtonKind.primary;
         can-confirm: root.can-confirm;
         confirmed => { root.answered(true); }

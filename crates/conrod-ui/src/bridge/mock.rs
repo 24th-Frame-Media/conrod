@@ -15,6 +15,7 @@
 //! touches the real engine or the database.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -2932,6 +2933,36 @@ impl EngineApi for Mock {
         })
     }
 
+    // The mock's pictures live in one folder (`images::mock::Library`), the
+    // same files its payloads name, so the services decode exactly what a
+    // screen sees.
+
+    fn thumb_path(&self, image: i64) -> Option<PathBuf> {
+        Some(PathBuf::from(self.images.thumb(image)))
+    }
+
+    fn preview_path(&self, image: i64) -> Option<PathBuf> {
+        Some(PathBuf::from(self.images.view(image)))
+    }
+
+    fn crop_path(&self, detection: i64) -> Option<PathBuf> {
+        // A detection's crop is painted per frame (`crop-{frame}.jpg`), the
+        // path `edit_detection` and the review payload carry.
+        let inner = self.lock_inner();
+        let image = inner
+            .db
+            .dets
+            .iter()
+            .find(|det| get_i64(det, "id") == detection)
+            .map(|det| get_i64(det, "image_id"))?;
+        Some(PathBuf::from(self.images.crop(image)))
+    }
+
+    fn cover_path(&self, job: i64, _full: bool) -> Option<PathBuf> {
+        // `cover` in the browser mock: `photo((jobId || 1) - 1)`.
+        Some(PathBuf::from(self.images.thumb(FIRST_ID + job.max(1) - 1)))
+    }
+
     fn review(&self, job: i64) -> anyhow::Result<ReviewPayload> {
         Ok(self.review_payload(job))
     }
@@ -3537,5 +3568,135 @@ mod tests {
         assert_eq!(ingest.phase, Phase::Done);
         assert_eq!(ingest.identify("done").done, 12);
         assert_eq!(ingest.scan("done").state, "done");
+    }
+
+    /// The actions the bridge gained after `api.ts`: the mock answers each as
+    /// `mock.ts` does, with the line cited.
+    #[test]
+    fn the_new_bridge_commands_answer_like_the_browser_mock() {
+        // mock.ts:603 `cover`: `{ path: photo((jobId || 1) - 1) }`. The mock's
+        // pictures are per frame, so job 2 is frame 1001.
+        let cover = call("cover", json!({ "jobId": 2 }));
+        assert!(cover["path"].as_str().unwrap().ends_with("thumb-1001.jpg"));
+        let first = call("cover", json!({ "jobId": 1 }));
+        assert!(first["path"].as_str().unwrap().ends_with("thumb-1000.jpg"));
+
+        // mock.ts:717 `cache_info`: `{total: {files: 64, bytes: 3200000}}`.
+        assert_eq!(
+            call("cache_info", json!({})),
+            json!({ "total": { "files": 64, "bytes": 3_200_000 } })
+        );
+        // mock.ts:1047: `cache_clear` has no case, so the default answers null.
+        assert_eq!(
+            call("cache_clear", json!({ "orphaned": true })),
+            Value::Null
+        );
+
+        // mock.ts:818-820: the known vehicles' CSV and the entry list.
+        assert_eq!(
+            call("import_known", json!({ "csv": "plate,make" })),
+            json!({ "written": 1 })
+        );
+        assert_eq!(
+            call("export_known", json!({})),
+            json!("plate,make,model\nABC123,Ford,Falcon\n")
+        );
+        assert_eq!(
+            call("import_entries", json!({ "csv": "7,Norris" })),
+            json!({ "count": 12 })
+        );
+
+        // mock.ts:601-602: no folder watcher in the mock.
+        assert_eq!(
+            call("watch_status", json!({})),
+            json!({ "active": false, "jobId": null })
+        );
+        assert_eq!(
+            call("set_watch", json!({ "active": true, "path": "/photos" })),
+            json!({ "active": true, "path": "/photos" })
+        );
+
+        // mock.ts:989 `composition`: the album echoed back.
+        assert_eq!(
+            call("composition", json!({ "jobId": 3 })),
+            json!({ "jobId": 3 })
+        );
+    }
+
+    /// The Lightroom bridge, as `mock.ts:793-813` answers it.
+    #[test]
+    fn the_lightroom_bridge_answers_like_the_browser_mock() {
+        let export = call("lightroom_export", json!({ "jobId": 1 }));
+        let package = export["package"].as_str().expect("a package name");
+        assert!(package.starts_with("challenge-bathurst-"), "{package}");
+        assert_eq!(export["photos"], json!(64));
+        assert!(export["path"]
+            .as_str()
+            .unwrap()
+            .ends_with(&format!("{package}.json")));
+
+        // `dir` defaults to `in`; anything else is empty (mock.ts:801).
+        let pending = call("lightroom_pending", json!({}));
+        let packages = pending["packages"].as_array().expect("packages");
+        assert_eq!(packages.len(), 2);
+        assert_eq!(packages[0]["name"], json!("challenge-bathurst-1763600000"));
+        assert_eq!(packages[0]["photos"], json!(64));
+        assert_eq!(packages[1]["age_s"], json!(7200));
+        assert_eq!(
+            call("lightroom_pending", json!({ "dir": "out" })),
+            json!({ "packages": [] })
+        );
+
+        // mock.ts:810: 66% of the album matched.
+        let import = call("lightroom_import", json!({ "jobId": 1 }));
+        assert_eq!(import["matched"], json!(42));
+        assert_eq!(import["unmatched"], json!(22));
+        assert_eq!(import["missing"], json!(9));
+        assert_eq!(import["percent"], json!(66));
+    }
+
+    /// The bench, the plug-in card and start-up status have no `mock.ts` case:
+    /// its default answers null (`mock.ts:1047`), and so does the Rust mock.
+    #[test]
+    fn the_unmocked_actions_answer_null_like_the_browser_mocks_default() {
+        for (action, args) in [
+            ("bench_pick", json!({})),
+            ("bench_run", json!({ "items": [], "models": [] })),
+            ("describe_image", json!({ "path": "x.jpg" })),
+            ("lightroom_plugin_status", json!({})),
+            ("install_lightroom_plugin", json!({})),
+            ("remove_lightroom_plugin", json!({})),
+            ("startup_status", json!({})),
+            ("model_overrides", json!({})),
+        ] {
+            assert_eq!(call(action, args), Value::Null, "{action}");
+        }
+    }
+
+    /// `scan_status` (`mock.ts:845`): a finished album is done with nothing
+    /// queued, and the scanning one reads running.
+    #[test]
+    fn scan_status_of_a_finished_album_is_done() {
+        let status = call("scan_status", json!({ "jobId": 1 }));
+        assert_eq!(status["state"], json!("done"));
+        assert_eq!(status["paused"], json!(false));
+        assert_eq!(status["progress"], Value::Null);
+        assert_eq!(status["queue_position"], Value::Null);
+        assert_eq!(status["resume_stage"], json!("done"));
+        let scanning = call("scan_status", json!({ "jobId": 3 }));
+        assert_eq!(scanning["state"], json!("running"));
+    }
+
+    /// The asset accessors hand the image services the same files the mock's
+    /// payloads name: a frame's thumbnail and view, a detection's frame crop,
+    /// and the album cover.
+    #[test]
+    fn asset_paths_are_the_mocks_image_files() {
+        let mock = mock();
+        assert!(mock.thumb_path(1000).unwrap().ends_with("thumb-1000.jpg"));
+        assert!(mock.preview_path(1000).unwrap().ends_with("view-1000.jpg"));
+        // Detection 5000 is frame 1000's car; its crop is painted per frame.
+        assert!(mock.crop_path(5000).unwrap().ends_with("crop-1000.jpg"));
+        assert!(mock.cover_path(1, false).unwrap().ends_with("thumb-1000.jpg"));
     }
 }

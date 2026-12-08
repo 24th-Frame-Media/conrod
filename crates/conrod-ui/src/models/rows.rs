@@ -1,0 +1,339 @@
+//! The browser's rows: one cheap view-model a frame.
+//!
+//! The review payload is the album's frames and detections; the facts and the
+//! burst arithmetic are `conrod_view::review`'s (a port of the React review
+//! model). This module only collects them into what a cell draws: its stars
+//! and verdict, its keep/cull, whether it is its burst's keeper or the
+//! engine's suggestion, the burst's size and the frame's place in it, the
+//! car chips under it, and the shape its picture is laid out at. No picture
+//! is decoded here: the image is filled in as the thumbnail service lands it.
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+
+use conrod_view::review::{self, ReviewFrameFacts};
+use conrod_view::types::{Review, ReviewFrame};
+
+use crate::{Thumb, ThumbChips};
+
+/// The stars a burst must reach for the engine to keep one of its frames:
+/// `softBursts`' KEEPER_STARS, mirroring the engine's own bound.
+const KEEPER_STARS: i64 = 3;
+
+/// One frame as the grid draws it.
+pub struct Row {
+    pub id: i64,
+    /// The 320 px thumbnail, when the engine has written one.
+    pub thumb_path: Option<PathBuf>,
+    /// The picture's shape, height over width; 0 when the payload has none.
+    pub aspect: f32,
+    /// The cell's data; `thumb.image` is empty until the thumbnail lands.
+    pub thumb: Thumb,
+}
+
+/// Every frame of `review`, in its order, as rows.
+pub fn from_review(review: &Review) -> Vec<Row> {
+    let facts = review::build_facts(review);
+    let groups = bursts(&review.frames);
+    let mut sizes: HashMap<i64, usize> = HashMap::new();
+    let mut places: HashMap<i64, usize> = HashMap::new();
+    let mut keepers: HashSet<i64> = HashSet::new();
+    let mut soft: HashSet<i64> = HashSet::new();
+    for group in groups.values() {
+        let kept = keepers_of(group, &facts);
+        keepers.extend(kept.iter().copied());
+        for (at, frame) in group.iter().enumerate() {
+            sizes.insert(frame.id, group.len());
+            places.insert(frame.id, at + 1);
+        }
+        // Nothing worth keeping: every live frame is under three stars and
+        // the engine picked none, so the grid says "No keeper" rather than
+        // leaving a gap where a green suggestion would be.
+        if group.len() > 1 && kept.is_empty() {
+            let live: Vec<&ReviewFrame> = group
+                .iter()
+                .copied()
+                .filter(|frame| !rejected(frame, &facts))
+                .collect();
+            if !live.is_empty() && live.iter().map(|f| review::frame_stars(f)).max().unwrap_or(0) < KEEPER_STARS {
+                soft.extend(group.iter().map(|frame| frame.id));
+            }
+        }
+    }
+    let ranks = review::burst_rank_map(&review.frames, &keepers);
+    review
+        .frames
+        .iter()
+        .map(|frame| row(frame, &facts, &sizes, &places, &keepers, &soft, &ranks))
+        .collect()
+}
+
+/// The frames grouped by burst; a frame with no burst is its own group.
+fn bursts(frames: &[ReviewFrame]) -> HashMap<i64, Vec<&ReviewFrame>> {
+    let mut groups: HashMap<i64, Vec<&ReviewFrame>> = HashMap::new();
+    for frame in frames {
+        let key = frame.burst_key.unwrap_or(-frame.id - 1);
+        groups.entry(key).or_default().push(frame);
+    }
+    groups
+}
+
+/// The burst's keepers, as React's `keepersOf`: the hand picks first, else
+/// the engine's pick on a frame that is not rejected.
+fn keepers_of(group: &[&ReviewFrame], facts: &HashMap<i64, ReviewFrameFacts>) -> Vec<i64> {
+    let picked: Vec<i64> = group
+        .iter()
+        .filter(|frame| frame.picked != 0)
+        .map(|frame| frame.id)
+        .collect();
+    if !picked.is_empty() {
+        return picked;
+    }
+    group
+        .iter()
+        .filter(|frame| {
+            frame.rejected == 0 && facts.get(&frame.id).is_some_and(|facts| facts.pick)
+        })
+        .map(|frame| frame.id)
+        .collect()
+}
+
+/// A frame is set aside by a hand reject or the engine's cull.
+fn rejected(frame: &ReviewFrame, facts: &HashMap<i64, ReviewFrameFacts>) -> bool {
+    frame.rejected != 0 || facts.get(&frame.id).is_some_and(|facts| facts.cull.is_some())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn row(
+    frame: &ReviewFrame,
+    facts: &HashMap<i64, ReviewFrameFacts>,
+    sizes: &HashMap<i64, usize>,
+    places: &HashMap<i64, usize>,
+    keepers: &HashSet<i64>,
+    soft: &HashSet<i64>,
+    ranks: &HashMap<i64, i64>,
+) -> Row {
+    let fact = facts.get(&frame.id);
+    let stars = review::frame_stars(frame);
+    let rejected = frame.rejected != 0;
+    let cull = fact.and_then(|f| f.cull.clone()).unwrap_or_default();
+    let keeper = keepers.contains(&frame.id);
+    let size = sizes.get(&frame.id).copied().unwrap_or(1);
+    let suggested = keeper && frame.picked == 0 && !rejected && cull.is_empty() && size > 1;
+    let soft = soft.contains(&frame.id) && !keeper;
+    let cull_words = cull.to_lowercase();
+    let soft_frame = cull_words.contains("soft")
+        || cull_words.contains("blur")
+        || cull_words.contains("defocus");
+    let af_miss = frame.af_x1.is_some() && frame.af_sharpness.is_some_and(|sharp| sharp < 0.6);
+    let aspect = match (frame.width, frame.height) {
+        (Some(width), Some(height)) if width > 0 && height > 0 => height as f32 / width as f32,
+        _ => 0.0,
+    };
+    let chips = fact.map(chips_of).unwrap_or_default();
+    let thumb = Thumb {
+        image: slint::Image::default(),
+        name: review::filename(&frame.path).into(),
+        stars: stars as i32,
+        stars_text: if stars > 0 {
+            "★".repeat(stars as usize).into()
+        } else {
+            "-".into()
+        },
+        verdict: review::verdict_of(stars).into(),
+        by_hand: frame.manual_stars.is_some(),
+        picked: frame.picked != 0,
+        rejected,
+        chosen: false,
+        keeper,
+        suggested,
+        no_keeper: soft,
+        rank: if keeper {
+            0
+        } else {
+            ranks.get(&frame.id).copied().unwrap_or(0) as i32
+        },
+        panning: fact.is_some_and(|f| f.panned),
+        sharp_end: fact.and_then(|f| f.sharp_end.clone()).unwrap_or_default().into(),
+        soft: soft_frame,
+        af_miss,
+        set_kind: frame.set_kind.clone().unwrap_or_default().into(),
+        stack: if size > 1 { size as i32 } else { 0 },
+        stack_place: places.get(&frame.id).copied().unwrap_or(1) as i32,
+        stack_open: false,
+        cull: cull.into(),
+        failed: frame.status == "error" || frame.error.is_some(),
+        offline: false,
+        status: frame.status.clone().into(),
+        chips,
+    };
+    Row {
+        id: frame.id,
+        thumb_path: frame.thumb_path.as_ref().map(PathBuf::from),
+        aspect,
+        thumb,
+    }
+}
+
+/// The car facts under a frame, as `FrameChips` shows them.
+fn chips_of(facts: &ReviewFrameFacts) -> ThumbChips {
+    let swatch = facts
+        .colour_css
+        .as_deref()
+        .and_then(parse_css_colour);
+    ThumbChips {
+        plate: facts.plate.clone().unwrap_or_default().into(),
+        number: facts.number.clone().unwrap_or_default().into(),
+        vehicle: facts.vehicle.clone().unwrap_or_default().into(),
+        colour: facts.colour.clone().unwrap_or_default().into(),
+        colour_swatch: swatch.unwrap_or(slint::Color::from_rgb_u8(0, 0, 0)),
+        has_swatch: swatch.is_some(),
+        team: facts.team.clone().unwrap_or_default().into(),
+    }
+}
+
+/// A CSS colour the window can draw: `#rgb`, `#rrggbb` or `#rrggbbaa`.
+/// Anything else (a name, a function) has no swatch.
+fn parse_css_colour(text: &str) -> Option<slint::Color> {
+    let hex = text.trim().strip_prefix('#')?;
+    let byte = |at: usize| u8::from_str_radix(&hex[at..at + 2], 16).ok();
+    match hex.len() {
+        3 => {
+            let part = |at: usize| {
+                let digit = hex.get(at..at + 1)?;
+                u8::from_str_radix(&format!("{digit}{digit}"), 16).ok()
+            };
+            Some(slint::Color::from_rgb_u8(part(0)?, part(1)?, part(2)?))
+        }
+        6 => Some(slint::Color::from_rgb_u8(byte(0)?, byte(2)?, byte(4)?)),
+        8 => Some(slint::Color::from_argb_u8(byte(6)?, byte(0)?, byte(2)?, byte(4)?)),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use conrod_view::types::ReviewDetection;
+
+    fn frame(id: i64, burst: i64, rating: Option<f64>) -> ReviewFrame {
+        ReviewFrame {
+            id,
+            path: format!("/photos/frame-{id}.CR3"),
+            status: "done".into(),
+            width: Some(6000),
+            height: Some(4000),
+            rating,
+            burst_key: Some(burst),
+            thumb_path: Some(format!("/thumbs/{id}.jpg")),
+            ..ReviewFrame::default()
+        }
+    }
+
+    #[test]
+    fn a_burst_keeps_its_best_frame_and_suggests_it_until_picked() {
+        // The engine's pick rides on the frame as `burst_pick`.
+        let mut best = frame(1, 10, Some(0.9));
+        best.burst_pick = Some(1);
+        let review = Review {
+            frames: vec![best, frame(2, 10, Some(0.6)), frame(3, 10, Some(0.3))],
+            ..Review::default()
+        };
+        let rows = from_review(&review);
+        assert_eq!(rows.len(), 3);
+        let keeper = &rows[0];
+        assert!(keeper.thumb.keeper, "the best of the burst is its keeper");
+        assert!(
+            keeper.thumb.suggested,
+            "an unaccepted keeper is the suggestion"
+        );
+        assert_eq!(keeper.thumb.stack, 3, "the burst's size");
+        assert_eq!(keeper.thumb.stack_place, 1);
+        assert_eq!(keeper.thumb.rank, 0, "the keeper carries no rank badge");
+        assert_eq!(rows[1].thumb.rank, 2, "the runner-up is #2");
+        assert_eq!(rows[2].thumb.rank, 3);
+        assert!(!rows[1].thumb.keeper && !rows[1].thumb.suggested);
+        assert_eq!(keeper.thumb.stars, 4, "0.9 is four stars");
+        assert_eq!(keeper.thumb.verdict, "good");
+        assert_eq!(keeper.aspect, 4000.0 / 6000.0);
+        assert_eq!(keeper.thumb.name, "frame-1.CR3");
+        assert_eq!(keeper.thumb_path.as_deref(), Some(std::path::Path::new("/thumbs/1.jpg")));
+    }
+
+    #[test]
+    fn a_hand_pick_wins_and_a_picked_burst_is_no_suggestion() {
+        let mut second = frame(2, 10, Some(0.6));
+        second.picked = 1;
+        let review = Review {
+            frames: vec![frame(1, 10, Some(0.9)), second],
+            ..Review::default()
+        };
+        let rows = from_review(&review);
+        assert!(rows[1].thumb.keeper, "the hand pick is the keeper");
+        assert!(!rows[1].thumb.suggested, "a picked keeper is no suggestion");
+        assert!(!rows[0].thumb.keeper);
+        assert_eq!(rows[0].thumb.rank, 2);
+    }
+
+    #[test]
+    fn a_burst_under_three_stars_says_no_keeper() {
+        let review = Review {
+            frames: vec![frame(1, 10, Some(0.5)), frame(2, 10, Some(0.4))],
+            ..Review::default()
+        };
+        let rows = from_review(&review);
+        for row in &rows {
+            assert!(!row.thumb.keeper);
+            assert!(row.thumb.no_keeper, "nothing is worth keeping");
+        }
+    }
+
+    #[test]
+    fn a_lone_frame_has_no_stack_chrome() {
+        let review = Review {
+            frames: vec![frame(7, 70, Some(0.9))],
+            ..Review::default()
+        };
+        let rows = from_review(&review);
+        assert_eq!(rows[0].thumb.stack, 0);
+        assert!(!rows[0].thumb.suggested);
+    }
+
+    #[test]
+    fn the_chips_name_the_car_and_its_colour_swatch() {
+        let mut detection = ReviewDetection {
+            id: 1,
+            image_id: 1,
+            ..ReviewDetection::default()
+        };
+        detection.attributes = Some(
+            r##"{"make":"Porsche","model":"911","colour":"Red","colour_hex":"#cc2222","team":"Falcon","race_number":"44","plate":"AB12CD"}"##
+                .into(),
+        );
+        let review = Review {
+            frames: vec![frame(1, 10, Some(0.9))],
+            detections: vec![detection],
+            ..Review::default()
+        };
+        let rows = from_review(&review);
+        let chips = &rows[0].thumb.chips;
+        assert_eq!(chips.plate.as_str(), "AB12CD");
+        assert_eq!(chips.number.as_str(), "44");
+        assert_eq!(chips.team.as_str(), "Falcon");
+        assert_eq!(chips.colour.as_str(), "Red");
+        assert!(chips.has_swatch);
+        assert_eq!(chips.colour_swatch, slint::Color::from_rgb_u8(0xcc, 0x22, 0x22));
+    }
+
+    #[test]
+    fn a_css_colour_is_read_in_its_three_forms_and_refused_otherwise() {
+        assert_eq!(parse_css_colour("#abc"), Some(slint::Color::from_rgb_u8(0xaa, 0xbb, 0xcc)));
+        assert_eq!(parse_css_colour("#112233"), Some(slint::Color::from_rgb_u8(0x11, 0x22, 0x33)));
+        assert_eq!(
+            parse_css_colour("#11223380"),
+            Some(slint::Color::from_argb_u8(0x80, 0x11, 0x22, 0x33))
+        );
+        assert_eq!(parse_css_colour("red"), None);
+        assert_eq!(parse_css_colour("rgb(1,2,3)"), None);
+    }
+}

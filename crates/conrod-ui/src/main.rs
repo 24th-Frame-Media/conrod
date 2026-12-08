@@ -19,6 +19,7 @@ mod bridge;
 mod capture;
 mod color;
 mod images;
+mod models;
 mod navigation;
 mod prefs;
 mod screens;
@@ -122,6 +123,7 @@ fn run() -> Result<(), String> {
     install_whats_new(&app, &shell);
     install_shell(&app, shell.clone());
     screens::kit::install(&app, cli.state.as_deref());
+    screens::scan::install(&app, cli.state.as_deref());
 
     // Frames drawn, for the snapshot's idle test.
     capture::install(&app);
@@ -261,6 +263,7 @@ fn run() -> Result<(), String> {
 
     let adopt = slint::Timer::default();
     let adopted = std::rc::Rc::new(std::cell::Cell::new(false));
+    let grid_demo = cli.page == "grid-demo";
     {
         let adopted = adopted.clone();
         let weak = app.as_weak();
@@ -301,7 +304,12 @@ fn run() -> Result<(), String> {
                         .clone()
                     {
                         *exec.borrow_mut() = Some(bridge::exec::Exec::new(engine.clone()));
-                        *pump.borrow_mut() = Some(Pump::start(engine, &app));
+                        *pump.borrow_mut() = Some(Pump::start(engine.clone(), &app));
+                        // The review grid's demo page: the mock album's
+                        // frames over the sheet (`--page grid-demo`).
+                        if grid_demo {
+                            screens::grid_ctl::install(&app, Some(engine));
+                        }
                         adopted.set(true);
                         // The album count decides the first-run wizard, as
                         // `useWizard`'s `albums` does: no albums, no profile,
@@ -856,7 +864,10 @@ fn install_whats_new(app: &App, shell: &Rc<RefCell<ShellState>>) {
     sheet.set_fresh(model(fresh.into_iter().map(entry_row).collect()));
     sheet.set_earlier(model(earlier.into_iter().map(entry_row).collect()));
     sheet.set_seen(seen.unwrap_or_default().into());
-    if open {
+    // A structure snapshot (`--page shell`) or the gallery wants the bare
+    // window, not the first-run sheet over it.
+    let quiet = matches!(shell.borrow().page, Page::Shell | Page::Kit);
+    if open && !quiet {
         open_sheet(app, "whats-new");
     }
     // Closing the sheet marks this build's notes as read, as React's `close`
