@@ -23,7 +23,7 @@ Branch: `feat/slint-ui` · Plan: `docs/plans/slint-port.md` · Orchestrator: Sub
 | L31c-grid-fix | merged | ses_dab1f2d8cffenstex7BjQ1kuVT | slint/L31c-grid-fix | 429fa84 / c0f16a0 | grid::LABEL 22->44, overlay-* tokens | Sonnet must-fix: caption/chips, Light pill contrast, undo icon, #N rank, 900 px gutters |
 | L47d-scan-fix | merged | ses_dab1f11e8ffeZUclchj7gIQ0mT | slint/L47d-scan-fix | 1b2974b / c3c89eb | | Sonnet must-fix: top-align, found row, overall bar, banner layout, bordered secondaries |
 | L12c-kit-fix | merged | ses_dab1ef446ffe8We5sAfwn7HhgY | slint/L12c-kit-fix | 2b19ab6 / 6e6a949 | Grey text ladder compressed (muted vs secondary 1.08:1) - re-review | Sonnet should-fix: range fill, muted contrast, missing sheet/confirm/toast shots |
-| L32-stacks | running | ses_daa030e73ffe8vB9maAYvX2gmS | slint/L32-stacks | | SubQ |
+| L32-stacks | merged | ses_daa030e73ffe8vB9maAYvX2gmS | slint/L32-stacks | 3baf5d8 | open: markMany for one-step undo | SubQ |
 | L33-strip-loupe | merged | ses_dac129d27ffe3hfx4ozk9COOYz | slint/L33-strip-loupe | 2f14e05 / 46e1afc | filmstrip, loupe, BurstFilmstrip, idle.rs | SubQ |
 | L34-shell | split (no delivery) | ses_dac9af2c6ffeme5wvrxGslrVXO | slint/L34-shell | none | stopped after reading; split into L34a + L34b per R5 |
 | L34a-chrome | merged | ses_dac894ef8ffe0mP6z57iTGHFtN | slint/L34a-chrome | a387e1d / d5b51d2 | React titlebar (40 px, crumbs); Sonnet review ses_dab8da399ffeoUWacpyOX6if35 Wave 3 |
@@ -41,7 +41,7 @@ Branch: `feat/slint-ui` · Plan: `docs/plans/slint-port.md` · Orchestrator: Sub
 | L44a-shoot | running | ses_da91c5ea3ffedu6G4zTRonKNm0 | slint/L44a-shoot | | DeepSeek; owns WorkflowSettings; L44b todo |
 | L45-loupe-compare | todo | | | | |
 | L46a-import | merged | ses_dab21a1d6ffe6cgssrXYPpEIpE | slint/L46a-import | 1919363 | | DeepSeek; L46b advanced todo |
-| L47b-flow | running | ses_da91ca77dffe3Ha0vPnpQq4Cbk | slint/L47b-flow | | DeepSeek; L47c workers todo |
+| L47b-flow | merged | ses_da91ca77dffe3Ha0vPnpQq4Cbk | slint/L47b-flow | 25fb3fc / fc08c59 | open: live ScanLive refresh | DeepSeek; L47c workers todo |
 | L47a-scan | merged | ses_dabc0c9feffe0qKSu9xyR8W2rO | slint/L47a-scan | 4adb5df / merge after 3ccd991 | open: hero/notice actions local, need shell wiring | DeepSeek; L47b flow, L47c workers todo |
 | L48-identify | todo | | | | |
 | L49a-library | running | ses_dab218f15ffeVM4X357GrBrDFO | slint/L49a-library | | DeepSeek; L49b global stats todo |
@@ -49,7 +49,7 @@ Branch: `feat/slint-ui` · Plan: `docs/plans/slint-port.md` · Orchestrator: Sub
 | L51a-settings | merged | ses_dabc0da1bffe4Uu9bXTMwZCFuS | slint/L51a-settings | b5a6a97 / 4297879 | hosts AiSettingsView |
 | L51b-settings | running | ses_da91c7350ffeUtkdGe2AlpfP4J | slint/L51b-settings | | SubQ; maintenance, about/updates, advanced, Display section |
 | L52a-ai | merged | ses_dab217c4bffeb1dJ9uIFIqS4DQ | slint/L52a-ai | a92d5de | SubQ; L52b todo |
-| L53a-wizard | running | ses_dabc0b9baffepg45bCInm7LJ3L | slint/L53a-wizard | | DeepSeek; L53b todo |
+| L53a-wizard | merged | ses_dabc0b9baffepg45bCInm7LJ3L | slint/L53a-wizard | e4afc41 / cc7a5d0 | in SHEET:wizard slot | DeepSeek; L53b todo |
 | L60-os | todo | | | | |
 | L61-updater | merged (Rust half) | ses_dad0aad80ffe1kgTOZuGKzyXZe | slint/L61-updater | 8c5260c / merge 3a7a3d6 | 24 UI tests, xwin pass; settings UI deferred to L51 |
 | L70-parity | todo | | | | |
@@ -150,3 +150,8 @@ Screens are built standalone (`--page`/`--sheet` demos); these joins are owed:
   sheets need Tab trapping via Sheet.stepped (shortcuts sheet); Escape's third step (clear selection /
   collapse stack) needs the Review selection model.
 - AiSettingsView sits in a bounded scroll slot in Settings > Photo reading; needs a card variant (L52b).
+- 2026-12-09: user approved pushing feat/slint-ui to GitHub as a backup (branch only; no tags, no PR,
+  no main). Push via SSH: GIT_SSH_COMMAND='ssh -F /dev/null -o BatchMode=yes -i ~/.ssh/id_ed25519'
+  git push git@github.com:24th-Frame-Media/conrod.git feat/slint-ui. First push at fc08c59.
+- Reported by L32, to check: `--page grid-demo` routing rejected by navigation::route after L34b; and a
+  redraw loop makes `--snapshot` idle-wait hit its 20 s cap on library/stacks pages.
