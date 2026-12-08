@@ -82,4 +82,4 @@ Measured on the laptop over SSH (scheduled task in the user session), 9,349-fram
   desktop: fling fps, RAM after a full LRU scroll, chrome/drop/HiDPI/loupe by hand.
 - 2026-12-08 handover: orchestrator is now Claude Opus 5.5 (teamclaude/claude-opus-5-5). Workers:
   tokenrouter/deepseek/deepseek-v4.1-flash-1017-free for well-scoped implementation lanes;
-  subq/subq-savant-1.4 for long lanes, code reading/exploration and vision reviews.
+  subq/subq-savant-1.4 for long lanes and code reading/exploration; teamclaude/claude-sonnet-5-5 for ALL vision/screenshot reviews (SubQ has vision issues).
