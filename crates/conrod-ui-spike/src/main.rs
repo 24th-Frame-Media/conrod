@@ -815,6 +815,12 @@ impl Ctl {
         };
         match fling.end {
             None => {
+                // The window's first layout can land after the fling's first
+                // tick; without this the stale empty layout reads as "fits".
+                if self.layout_key != (self.cell.to_bits(), self.columns, self.count()) {
+                    self.columns = grid::columns(self.view_w, self.cell);
+                    self.relayout(app);
+                }
                 if self.max_scroll() <= 0.0 {
                     println!(
                         "fling: nothing to scroll ({} frames fit the window)",
