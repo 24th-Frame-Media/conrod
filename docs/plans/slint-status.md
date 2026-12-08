@@ -83,3 +83,7 @@ Measured on the laptop over SSH (scheduled task in the user session), 9,349-fram
 - 2026-12-08 handover: orchestrator is now Claude Opus 5.5 (teamclaude/claude-opus-5-5). Workers:
   tokenrouter/deepseek/deepseek-v4.1-flash-1017-free for well-scoped implementation lanes;
   subq/subq-savant-1.4 for long lanes and code reading/exploration; teamclaude/claude-sonnet-5-5 for ALL vision/screenshot reviews (SubQ has vision issues).
+- 2026-12-08: core (engine) work is happening in parallel on other branches; no UI work. Before each
+  wave and before L70-parity/L71-cutover: merge `main` into feat/slint-ui, then diff
+  crates/conrod-app/src (Tauri commands/events) and frontend/src/lib/api.ts since the last sync and
+  mirror any IPC change into crates/conrod-ui/src/bridge. Last sync: main == merge-base (0 ahead).
