@@ -3049,6 +3049,11 @@ mod tests {
     #[test]
     fn a_feature_switch_is_saved_and_the_frame_is_rated_without_the_switched_off_kind() {
         let lib = Lib::new("feature");
+        // Portraits are off by default; the override brings its policy back
+        // for this test of the face switch.
+        crate::lock(&lib.d().settings)
+            .preset_overrides
+            .insert("portrait".into(), true);
         lib.run(
             "update_job_settings",
             json!({"jobId": lib.job, "patch": {"scan_profile": "portrait"}}),

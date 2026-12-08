@@ -323,11 +323,17 @@ pub fn choose(settings: &Settings, preset: ShootPreset) -> Choice {
 
 /// [`choose`] with the install predicate passed in, so it is pure and tests can
 /// stub which packs are on disk.
+///
+/// A shoot type this build does not offer reads as its enabled fallback (see
+/// [`crate::capabilities::resolve_preset`]): an album already stored with a
+/// disabled type keeps its own policy and still scans, it just never pulls a
+/// reader that was never trained for it.
 pub fn choose_with(
     settings: &Settings,
     preset: ShootPreset,
     installed: impl Fn(&VisionPack) -> bool,
 ) -> Choice {
+    let preset = crate::capabilities::resolve_preset(preset, settings);
     let wanted = pack_for_preset(preset);
     let word = settings.vlm_pack.trim();
     let has_override = !word.is_empty() && !word.eq_ignore_ascii_case(PACK_AUTO);
@@ -667,6 +673,26 @@ mod tests {
         let stock = choose_with(&Settings::default(), ShootPreset::Auto, stub(&["stock"]));
         assert_eq!(stock.reason, ChoiceReason::Stock);
         assert_eq!(stock.pack.id, "stock");
+    }
+
+    #[test]
+    fn a_disabled_shoot_type_reads_as_its_vehicle_fallback_unless_overridden() {
+        // Rail is disabled by default: its reader choice is the vehicle
+        // fallback's, not the unpublished general reader.
+        let rail = choose_with(
+            &Settings::default(),
+            ShootPreset::Rail,
+            stub(&["vehicles", "stock"]),
+        );
+        assert_eq!(rail.wanted.id, "vehicles");
+        assert_eq!(rail.reason, ChoiceReason::Wanted);
+
+        // An override re-enables it, and its own reader is wanted again.
+        let mut settings = Settings::default();
+        settings.preset_overrides.insert("rail".into(), true);
+        let rail = choose_with(&settings, ShootPreset::Rail, stub(&["general", "stock"]));
+        assert_eq!(rail.wanted.id, "general");
+        assert_eq!(rail.pack.id, "general");
     }
 
     #[test]

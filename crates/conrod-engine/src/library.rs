@@ -35,8 +35,12 @@ pub fn rename_job(d: &Desktop, a: &RenameArgs) -> Result<Value> {
 
 pub fn update_job_settings(d: &Desktop, a: &UpdateJobSettingsArgs) -> Result<Value> {
     require_job(d, a.job_id)?;
+    // Read once, outside the database lock: a capability check never nests
+    // the settings lock inside the database lock.
+    let capabilities = lock(&d.settings).clone();
     let regroup_keys = ["burst_gap", "scan_profile", "overrides"];
     let wants_regroup = a.patch.keys().any(|k| regroup_keys.contains(&k.as_str()));
+    let mut fallback_note = None;
     let updated_json = {
         let db = lock(&d.db);
         let current_raw: Option<String> = db
@@ -86,6 +90,31 @@ pub fn update_job_settings(d: &Desktop, a: &UpdateJobSettingsArgs) -> Result<Val
                         map.insert(k.clone(), Value::String(s.trim().to_string()));
                         continue;
                     };
+                    // A stored type is never rewritten just because the sheet
+                    // sent it back: an old album keeps what it has. A *new*
+                    // choice of a type with no trained reader falls back, like
+                    // a new album does.
+                    let stored_same =
+                        map.get("scan_profile")
+                            .and_then(Value::as_str)
+                            .is_some_and(|stored| {
+                                conrod_core::profile::ShootPreset::parse(stored) == preset
+                            });
+                    let resolved = if stored_same
+                        || conrod_core::capabilities::preset_enabled(preset, &capabilities)
+                    {
+                        preset
+                    } else {
+                        conrod_core::capabilities::resolve_preset(preset, &capabilities)
+                    };
+                    if resolved != preset {
+                        fallback_note = Some(format!(
+                            "Shoot type `{}` is not available in this build; using `{}`",
+                            preset.name(),
+                            resolved.name()
+                        ));
+                    }
+                    let preset = resolved;
                     // A new shoot type takes the photographer's defaults for
                     // that type; the album's own overrides stay as sent.
                     if map.get("scan_profile").and_then(Value::as_str) != Some(preset.name()) {
@@ -133,6 +162,9 @@ pub fn update_job_settings(d: &Desktop, a: &UpdateJobSettingsArgs) -> Result<Val
         updated_json
     };
     let map: Map<String, Value> = serde_json::from_str(&updated_json).unwrap_or_default();
+    if let Some(note) = fallback_note {
+        d.hub.note(note);
+    }
     // A burst gap or preset change needs no rescan: regroup in place now, so the
     // album on screen changes as the control does. Not while a scan is writing
     // the same album: it regroups at the end anyway.
@@ -498,6 +530,11 @@ mod tests {
     #[test]
     fn a_portrait_album_covers_with_the_thumbnail_not_a_face_crop() {
         let lib = Lib::new("cover-portrait");
+        // Portraits are disabled by default; the override is the registry's
+        // own way back in, and this test is about the portraits policy.
+        crate::lock(&lib.d().settings)
+            .preset_overrides
+            .insert("portrait".into(), true);
         lib.run(
             "update_job_settings",
             json!({"jobId": lib.job, "patch": {"scan_profile": "portrait"}}),
@@ -591,7 +628,7 @@ mod tests {
         let out = lib
             .run(
                 "update_job_settings",
-                json!({"jobId": lib.job, "patch": {"scan_profile": "portrait"}}),
+                json!({"jobId": lib.job, "patch": {"scan_profile": "motorsport-track"}}),
             )
             .unwrap();
         assert_eq!(out["regroup"]["bursts"], 1, "a preset change regroups too");
@@ -641,6 +678,53 @@ mod tests {
             res["settings"]["native_identify_stale"], true,
             "a changed reader says why the album may be worth reading again"
         );
+    }
+
+    #[test]
+    fn a_disabled_type_is_not_offered_but_a_stored_one_round_trips() {
+        let lib = Lib::new("update_settings_capability");
+        // An album already stored with a disabled type keeps it when the same
+        // value comes back (an old album's sheet must not rewrite it).
+        lib.sql(
+            "UPDATE jobs SET settings_json=json_set(settings_json,'$.scan_profile','wedding') WHERE id=?",
+            [lib.job],
+        );
+        let out = lib
+            .run(
+                "update_job_settings",
+                json!({"jobId": lib.job, "patch": {"scan_profile": "wedding"}}),
+            )
+            .unwrap();
+        assert_eq!(out["settings"]["scan_profile"], "wedding");
+
+        // A new choice of a disabled type falls back.
+        let out = lib
+            .run(
+                "update_job_settings",
+                json!({"jobId": lib.job, "patch": {"scan_profile": "landscape"}}),
+            )
+            .unwrap();
+        assert_eq!(out["settings"]["scan_profile"], "motorsport");
+        assert!(
+            lib.d()
+                .hub
+                .log()
+                .iter()
+                .any(|l| l.contains("not available")),
+            "the fallback says why"
+        );
+
+        // An override re-enables it.
+        crate::lock(&lib.d().settings)
+            .preset_overrides
+            .insert("landscape".into(), true);
+        let out = lib
+            .run(
+                "update_job_settings",
+                json!({"jobId": lib.job, "patch": {"scan_profile": "landscape"}}),
+            )
+            .unwrap();
+        assert_eq!(out["settings"]["scan_profile"], "landscape");
     }
 
     #[test]

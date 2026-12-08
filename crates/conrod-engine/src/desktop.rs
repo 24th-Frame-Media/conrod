@@ -1081,8 +1081,9 @@ impl Desktop {
                 let settings = lock(&self.settings).clone();
                 let identify_vram = crate::vram_fit::snapshot(&settings);
                 let model_updates = crate::updates::snapshot(&settings);
+                let models = self.models(&settings);
                 Ok(
-                    json!({"settings": settings, "jobs": self.jobs()?, "models": self.models(), "status": self.status(),
+                    json!({"settings": settings, "jobs": self.jobs()?, "models": models, "status": self.status(),
                     "identifyVram": identify_vram, "modelUpdates": model_updates,
                     "install_kind": install_kind(),
                     "dev": dev, "devUrl": dev_url, "devServer": dev_server, "devHome": dev_home}),
@@ -1090,7 +1091,7 @@ impl Desktop {
             }
             Command::Health {} => {
                 let settings = lock(&self.settings).clone();
-                let mut models = self.models();
+                let mut models = self.models(&settings);
                 let pack = conrod_core::packs::default_for(&settings);
                 models
                     .as_array_mut()
@@ -1281,19 +1282,27 @@ impl Desktop {
             }
             Command::PresetPolicy(a) => {
                 let preset = ShootPreset::parse(&a.preset);
+                let enabled =
+                    conrod_core::capabilities::preset_enabled(preset, &lock(&self.settings));
                 // An album carries its own copy of the photographer's defaults;
                 // the import sheet shows what a new album would take.
                 let user = match &a.user_defaults {
                     Some(map) => conrod_core::profile::Overrides::from_map(map),
                     None => lock(&self.settings).profile().defaults_for(preset),
                 };
-                Ok(conrod_core::profile::Lanes::resolve_with(
+                let mut summary = conrod_core::profile::Lanes::resolve_with(
                     preset,
                     a.include_people,
                     &conrod_core::profile::Overrides::from_map(&a.overrides),
                     &user,
                 )
-                .summary())
+                .summary();
+                // The old frontend ignores the extra field; a new one can gray
+                // out what this build does not offer without a new command.
+                if let Some(map) = summary.as_object_mut() {
+                    map.insert("enabled".into(), json!(enabled));
+                }
+                Ok(summary)
             }
             Command::SetFeature(a) => {
                 crate::passes::set_feature(self, a.job_id, &a.feature, a.value)
@@ -1445,12 +1454,12 @@ impl Desktop {
         Ok(json!({"removed": removed}))
     }
 
-    fn models(&self) -> Value {
+    fn models(&self, settings: &Settings) -> Value {
         let mut rows = crate::setup::rows();
         if let Some(list) = rows.as_array_mut() {
             // One row per published reader pack, then the decider, then the
             // built-in row kept as an alias for the wizard and the old AI card.
-            if let Some(packs) = crate::setup::pack_rows().as_array().cloned() {
+            if let Some(packs) = crate::setup::pack_rows(settings).as_array().cloned() {
                 list.extend(packs);
             }
             list.push(crate::decider::service().model_row());
@@ -1507,11 +1516,11 @@ impl Desktop {
         let settings = lock(&self.settings).clone();
         let identify_vram = crate::vram_fit::snapshot(&settings);
         json!({
-            "rows": self.models(),
+            "rows": self.models(&settings),
             // The same reader-pack rows, for the Reader packs section.
-            "packs": crate::setup::pack_rows(),
+            "packs": crate::setup::pack_rows(&settings),
             // Every reader in the table, so unpublished ones show as not out yet.
-            "catalogue": crate::setup::pack_catalogue(),
+            "catalogue": crate::setup::pack_catalogue(&settings),
             // Downloads waiting their turn, by row id ("pack:vehicles").
             "queue": crate::setup::queue(),
             "install": crate::setup::install_progress(),
@@ -2004,7 +2013,19 @@ impl Desktop {
                         .as_deref()
                         .or(a.profile.as_deref())
                         .unwrap_or(&settings.scan_profile);
-                    settings.scan_profile = ShootPreset::parse(profile).name().into();
+                    // A type with no trained reader falls back for a NEW album only:
+                    // an existing album keeps its stored type when it is opened or
+                    // rescanned (its lanes are read from settings_json as written).
+                    let chosen = ShootPreset::parse(profile);
+                    let preset = conrod_core::capabilities::resolve_preset(chosen, &settings);
+                    if preset != chosen {
+                        task.detail(format!(
+                            "Shoot type `{}` is not available in this build; using `{}`",
+                            chosen.name(),
+                            preset.name()
+                        ));
+                    }
+                    settings.scan_profile = preset.name().into();
                     // The photographer's own defaults for this type, copied in now:
                     // the album keeps them whatever the profile does later.
                     settings.take_profile_defaults(a.blur_strictness.is_some());
@@ -3829,7 +3850,11 @@ mod tests {
     fn an_exposure_bracket_becomes_one_keep_set_and_is_never_culled_alone() {
         use crate::testkit::Lib;
         let lib = Lib::new("bracket-set");
-        // A landscape album: keep-sets, deliver-most, level.
+        // A landscape album: keep-sets, deliver-most, level. Landscape is off
+        // by default, so the override is what brings its policy back.
+        crate::lock(&lib.d().settings)
+            .preset_overrides
+            .insert("landscape".into(), true);
         lib.run(
             "update_job_settings",
             json!({"jobId": lib.job, "patch": {"scan_profile": "landscape"}}),
@@ -3989,7 +4014,7 @@ mod tests {
                     "root": root.to_string_lossy(),
                     "label": "Sheet album",
                     "stage": "index",
-                    "scanProfile": "portrait",
+                    "scanProfile": "motorsport-track",
                     "blurStrictness": "lenient",
                     "burstGap": 2.5,
                 }),
@@ -4003,12 +4028,9 @@ mod tests {
             })
             .unwrap();
         let map: Map<String, Value> = serde_json::from_str(&stored).unwrap();
-        assert!(
-            map["scan_profile"]
-                .as_str()
-                .unwrap()
-                .starts_with("portrait"),
-            "{map:?}"
+        assert_eq!(
+            map["scan_profile"], "motorsport-track",
+            "an enabled type is stored as chosen"
         );
         assert_eq!(map["blur_strictness"], "lenient");
         assert_eq!(
@@ -4036,6 +4058,55 @@ mod tests {
         ] {
             assert!(desktop.dispatch("scan", args).is_err());
         }
+        drop(desktop);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_new_album_falls_back_from_a_disabled_shoot_type_but_an_old_album_keeps_its_own() {
+        let root =
+            std::env::temp_dir().join(format!("conrod-fallback-{}-{}", std::process::id(), now()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("a.jpg"), b"x").unwrap();
+        let desktop = Desktop::open(root.clone()).unwrap();
+
+        let out = desktop
+            .dispatch(
+                "scan",
+                json!({"root": root.to_string_lossy(), "stage": "index", "scanProfile": "wedding"}),
+            )
+            .unwrap();
+        let job = out["jobId"].as_i64().unwrap();
+        let stored: String = lock(&desktop.db)
+            .query_row("SELECT settings_json FROM jobs WHERE id=?", [job], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        let map: Map<String, Value> = serde_json::from_str(&stored).unwrap();
+        assert_eq!(
+            map["scan_profile"], "motorsport",
+            "a type with no trained reader falls back for a new album"
+        );
+        assert!(
+            desktop.status()["tasks"]
+                .to_string()
+                .contains("is not available in this build"),
+            "the fallback says why"
+        );
+
+        // An album already stored with the disabled type still opens and
+        // rescans with its own policy: only NEW albums fall back.
+        lock(&desktop.db)
+            .execute(
+                "UPDATE jobs SET settings_json=json_set(settings_json,'$.scan_profile','wedding') WHERE id=?",
+                [job],
+            )
+            .unwrap();
+        let effective = crate::operations::settings(&desktop, job).unwrap();
+        assert_eq!(effective.scan_profile, "wedding");
+        assert_eq!(effective.lanes().preset, ShootPreset::Wedding);
+
         drop(desktop);
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -4267,6 +4338,14 @@ mod tests {
             .dispatch("preset_policy", json!({"preset": "motorsport-track"}))
             .unwrap();
         assert_eq!(sheet["detects"][2]["on"], false);
+        assert_eq!(sheet["enabled"], true, "an offered type says so");
+        let disabled = desktop
+            .dispatch("preset_policy", json!({"preset": "wedding"}))
+            .unwrap();
+        assert_eq!(
+            disabled["enabled"], false,
+            "a type with no trained reader is still summarised, marked off"
+        );
         // Turning faces on started the people pass on the second album; let it
         // end so the library's database is closed before the folder is removed.
         for _ in 0..2400 {

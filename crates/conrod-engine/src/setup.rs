@@ -8,6 +8,7 @@ use crate::lock;
 use conrod_core::model_size::{self, SizedModel};
 use conrod_core::models;
 use conrod_core::packs::{self, VisionPack};
+use conrod_core::settings::Settings;
 use conrod_core::tasks::TaskHub;
 use conrod_io::assets::{self, Asset};
 use serde_json::{json, Value};
@@ -346,7 +347,7 @@ pub fn vision_row() -> Value {
 
 /// One reader pack row: disk truth from the manifest, with the pack's own name,
 /// size, licence and source. Unpublished packs read as "not trained yet".
-pub fn pack_row(pack: &VisionPack) -> Value {
+pub fn pack_row(pack: &VisionPack, settings: &Settings) -> Value {
     let [weights, mmproj] = pack_assets(pack);
     let manifest = assets::manifest();
     let have_weights = models::find(weights).is_some();
@@ -394,7 +395,7 @@ pub fn pack_row(pack: &VisionPack) -> Value {
         "assets": [weights, mmproj], "bytes": missing_bytes, "total_bytes": total_bytes,
         // The fields a pack card needs; none of them is a file name in the
         // primary view.
-        "pack": pack.id, "reads": pack.reads, "presets": pack.presets.iter().map(|p| p.name()).collect::<Vec<_>>(),
+        "pack": pack.id, "reads": pack.reads, "presets": pack.presets.iter().filter(|preset| conrod_core::capabilities::preset_enabled(**preset, settings)).map(|p| p.name()).collect::<Vec<_>>(),
         "licence": pack.licence, "source": pack.source, "version": pack.version,
         "published": pack.published, "vramBytes": models::pack_vram(pack),
         "size": size,
@@ -405,12 +406,12 @@ pub fn pack_row(pack: &VisionPack) -> Value {
 
 /// Every published reader pack a photographer may choose. The stock model is
 /// deliberately absent: it is the safety net, not a reader.
-pub fn pack_rows() -> Value {
+pub fn pack_rows(settings: &Settings) -> Value {
     Value::Array(
         packs::PACKS
             .iter()
             .filter(|pack| pack.published && !pack.is_stock())
-            .map(pack_row)
+            .map(|pack| pack_row(pack, settings))
             .collect(),
     )
 }
@@ -419,12 +420,12 @@ pub fn pack_rows() -> Value {
 /// Unpublished entries carry `published: false` and the "Not trained yet"
 /// detail, so the card can show them without offering a download. The stock
 /// model stays out: it is the fallback, not a reader.
-pub fn pack_catalogue() -> Value {
+pub fn pack_catalogue(settings: &Settings) -> Value {
     Value::Array(
         packs::PACKS
             .iter()
             .filter(|pack| !pack.is_stock())
-            .map(pack_row)
+            .map(|pack| pack_row(pack, settings))
             .collect(),
     )
 }
@@ -1055,23 +1056,52 @@ mod tests {
     fn reader_pack_rows_and_progress_ids_use_the_pack_and_hide_stock() {
         let _guard = HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let home = Home::new("pack-rows");
-        let rows = pack_rows();
+        let rows = pack_rows(&Settings::default());
         let list = rows.as_array().unwrap();
         assert_eq!(list.len(), 1, "only the vehicles reader is published");
         let row = &list[0];
         assert_eq!(row["id"], "pack:vehicles");
         assert_eq!(row["name"], "Cars and bikes");
         assert_eq!(row["pack"], "vehicles");
+        assert_eq!(
+            row["presets"].as_array().unwrap().len(),
+            13,
+            "only the offered shoot types are listed"
+        );
         assert_eq!(row["downloaded"], false);
         assert_eq!(row["available"], true);
         assert_eq!(row["vramBytes"], 35u64 * (1 << 30) / 10);
         // No stock row: it is the safety net, not a reader.
         assert!(list.iter().all(|row| row["pack"] != "stock"));
         std::fs::write(home.dir.join("models").join(models::SPOTTER), b"x").unwrap();
-        assert_eq!(pack_rows()[0]["downloaded"], false, "both files are needed");
+        assert_eq!(
+            pack_rows(&Settings::default())[0]["downloaded"],
+            false,
+            "both files are needed"
+        );
         std::fs::write(home.dir.join("models").join(models::SPOTTER_MMPROJ), b"x").unwrap();
-        assert_eq!(pack_rows()[0]["downloaded"], true);
-        assert_eq!(pack_rows()[0]["detail"], "On this PC.");
+        assert_eq!(pack_rows(&Settings::default())[0]["downloaded"], true);
+        assert_eq!(pack_rows(&Settings::default())[0]["detail"], "On this PC.");
+        // An unpublished pack lists nothing until an override re-enables one
+        // of its types.
+        let catalogue = pack_catalogue(&Settings::default());
+        let people = catalogue
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["pack"] == "people")
+            .unwrap();
+        assert_eq!(people["presets"], json!([]));
+        let mut weddings_on = Settings::default();
+        weddings_on.preset_overrides.insert("wedding".into(), true);
+        let catalogue = pack_catalogue(&weddings_on);
+        let people = catalogue
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["pack"] == "people")
+            .unwrap();
+        assert_eq!(people["presets"], json!(["wedding"]));
         // Progress is keyed by the pack, and the stock pair keeps the old row.
         assert_eq!(row_id_for(models::SPOTTER), "pack:vehicles");
         assert_eq!(row_id_for(models::SPOTTER_MMPROJ), "pack:vehicles");
@@ -1137,13 +1167,21 @@ mod tests {
             "a head trained on this PC has no download to offer"
         );
         assert_eq!(row("vehicle-classifier")["ready"], false);
-        std::fs::write(home.dir.join("models").join(models::VEHICLE_RACE_TOWER), b"x").unwrap();
+        std::fs::write(
+            home.dir.join("models").join(models::VEHICLE_RACE_TOWER),
+            b"x",
+        )
+        .unwrap();
         assert_eq!(
             row("vehicle-classifier-race")["ready"],
             false,
             "the tower alone is not the pair"
         );
-        std::fs::write(home.dir.join("models").join(models::VEHICLE_RACE_HEAD), b"x").unwrap();
+        std::fs::write(
+            home.dir.join("models").join(models::VEHICLE_RACE_HEAD),
+            b"x",
+        )
+        .unwrap();
         assert_eq!(row("vehicle-classifier-race")["ready"], true);
         assert_eq!(
             row("vehicle-classifier")["ready"],
