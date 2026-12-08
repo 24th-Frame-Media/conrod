@@ -20,6 +20,9 @@ Branch: `feat/slint-ui` · Plan: `docs/plans/slint-port.md` · Orchestrator: Sub
 | L30-images | merged | ses_dac9f6005ffesrUwvZF2rdg86D | slint/L30-images | fb226d9 / 4cfdec2 | conrod-ui 62 tests; no DCT-scaled decode (zune); HDR skip missing -> L30b |
 | L30b-hdr | merged | ses_dac12edeeffeB7Huu3EYS6hOtx | slint/L30b-hdr | b040108 / 7502c4b | conrod-ui 67; HDR path untested on real hardware (R-GATE-1 item) DeepSeek; was todo | | | | Detect Windows Advanced Color/HDR (DisplayConfig advanced color info) and skip the lcms transform; plan risk table line 721 |
 | L31-grid | merged | ses_dac12c23effePjJssgMFTtrJQu | slint/L31-grid | 94982f7 / f893676+8ce3861 | SubQ |
+| L31c-grid-fix | running | ses_dab1f2d8cffenstex7BjQ1kuVT | slint/L31c-grid-fix | | Sonnet must-fix: caption/chips, Light pill contrast, undo icon, #N rank, 900 px gutters |
+| L47d-scan-fix | running | ses_dab1f11e8ffeZUclchj7gIQ0mT | slint/L47d-scan-fix | | Sonnet must-fix: top-align, found row, overall bar, banner layout, bordered secondaries |
+| L12c-kit-fix | running | ses_dab1ef446ffe8We5sAfwn7HhgY | slint/L12c-kit-fix | | Sonnet should-fix: range fill, muted contrast, missing sheet/confirm/toast shots |
 | L32-stacks | todo | | | | |
 | L33-strip-loupe | running | ses_dac129d27ffe3hfx4ozk9COOYz | slint/L33-strip-loupe | | SubQ |
 | L34-shell | split (no delivery) | ses_dac9af2c6ffeme5wvrxGslrVXO | slint/L34-shell | none | stopped after reading; split into L34a + L34b per R5 |
