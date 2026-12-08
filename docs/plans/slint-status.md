@@ -21,7 +21,9 @@ Branch: `feat/slint-ui` · Plan: `docs/plans/slint-port.md` · Orchestrator: Sub
 | L31-grid | todo | | | | |
 | L32-stacks | todo | | | | |
 | L33-strip-loupe | todo | | | | |
-| L34-shell | todo | | | | |
+| L34-shell | split (no delivery) | ses_dac9af2c6ffeme5wvrxGslrVXO | slint/L34-shell | none | stopped after reading; split into L34a + L34b per R5 |
+| L34a-chrome | running | ses_dac894ef8ffe0mP6z57iTGHFtN | slint/L34a-chrome | | Wave 3 |
+| L34b-structure | running | ses_dac894ee9ffeQ6PYztS4VqEuly | slint/L34b-structure | | Wave 3 |
 | L40-review-top | todo | | | | |
 | L41-review-body | todo | | | | |
 | L42-inspector | todo | | | | |
@@ -71,3 +73,10 @@ Measured on the laptop over SSH (scheduled task in the user session), 9,349-fram
 - The release exe is already built on the laptop and the gate doc there is current (job 116, Tauri 1.0.7 baseline).
 - Vision routing note (user, 2026-12-08): Sonnet 5.5 (`teamclaude/claude-sonnet-5-5`) reads screenshot text
   better than the first SubQ pass; use it for image reviews where text legibility matters, SubQ for geometry.
+- Remote session follow-up (PsExec -i 1 into the console session, user present): the fling runs end to end
+  (scroll 269008 of 269008, 112 thumbs decoded, peak RSS 222-224 MB) but winit reports 0 RedrawRequested
+  frames in an SSH-spawned process, so the fps counter is unusable there. `--snapshot` DOES render on
+  Windows (gate-grid.png, exit 0), and the full metrics block prints on a clean close.
+- Windows numbers so far: review open 250-345 ms (9,349 frames, borderline vs 300 ms), thumb decode p50
+  ~4 ms / p95 ~5.3 ms, lcms 0.20 ms, peak RSS 222-300 MB at one window. Still needed at the physical
+  desktop: fling fps, RAM after a full LRU scroll, chrome/drop/HiDPI/loupe by hand.
