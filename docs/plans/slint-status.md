@@ -36,7 +36,7 @@ Branch: `feat/slint-ui` · Plan: `docs/plans/slint-port.md` · Orchestrator: Sub
 | L52-ai-settings | todo | | | | |
 | L53-wizard-lr | todo | | | | |
 | L60-os | todo | | | | |
-| L61-updater | todo | | | | |
+| L61-updater | running | ses_dad0aad80ffe1kgTOZuGKzyXZe | slint/L61-updater | | Wave 5, Rust/packaging half; UI part waits for L51 |
 | L70-parity | todo | | | | |
 | L71-cutover | todo | | | | |
 
