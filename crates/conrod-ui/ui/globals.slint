@@ -12,6 +12,14 @@ export global AppState {
     in-out property <bool> dev: false;
 }
 
+/// The keyboard's scope, from `frontend/src/lib/hotkeyScope.mjs`: while a text
+/// field has focus the window's shortcuts stay out, exactly as `useHotkeys`
+/// returns on an editable target. The fields keep it true while they hold the
+/// focus; `src/hotkeys.rs` is the only reader.
+export global Keys {
+    in-out property <bool> typing: false;
+}
+
 /// One start-up step the splash shows.
 export struct StartupStep {
     step: string,

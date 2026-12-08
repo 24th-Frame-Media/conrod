@@ -1,0 +1,929 @@
+//! The window's one key table: a key press and the shell's scope in, an action
+//! out. A port of `frontend/src/state/useHotkeys.ts:47-104` and its two scope
+//! helpers (`frontend/src/lib/hotkeyScope.mjs`).
+//!
+//! Pure on purpose: no window, no Slint component, so a test can pin every row
+//! of `docs/plans/slint-nav-parity.md` §3. The root `FocusScope` in
+//! `ui/app.slint` sends the keys a page or a sheet did not take to
+//! `src/main.rs`, which asks [`action`] and performs the answer. A page's own
+//! scope (the grid's arrows, the loupe's viewer keys) accepts first, so the
+//! table only ever sees a key its owner passed on — the same split React has
+//! between `useHotkeys` and the Viewer's own listener.
+//!
+//! The rules, in the React handler's order: a typing field or Alt swallows
+//! everything; Ctrl/Cmd+I, A and Z come first; any other modifier is left
+//! alone; Escape and `?` are global; `+`/`-` only where a grid takes them;
+//! F6/F7/F8 and `\` are global but `\` and the grid keys stand down under an
+//! open sheet; the review keys follow, and the decision keys stand down under
+//! an open sheet while Tab and the arrows stay live.
+
+use conrod_view::layout::Panel;
+
+/// A key as the window sees it. `key` is [`key_name`]'s word for the event,
+/// lowercased for a letter so `P` and `p` are one row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Press<'a> {
+    pub key: &'a str,
+    /// Ctrl or Cmd (`e.ctrlKey || e.metaKey`).
+    pub control: bool,
+    /// Cmd on its own; folded into `control` by the window.
+    pub meta: bool,
+    pub shift: bool,
+    pub alt: bool,
+    /// A held key's repeat (`e.repeat`).
+    pub repeat: bool,
+}
+
+/// Where the window is when the key lands: the page, the Review view, whether
+/// a sheet is up, whether a text field has focus, and whether a chrome control
+/// owns Enter and Space.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Scope<'a> {
+    pub page: &'a str,
+    /// "grid", "loupe" or "compare" in Review; "" elsewhere.
+    pub view: &'a str,
+    pub sheet_open: bool,
+    /// A text field has focus: `isEditableTarget` is true.
+    pub typing: bool,
+    /// A focused pressable control inside chrome: `ownsActivationKeys`.
+    pub chrome: bool,
+}
+
+/// The Review views a key can choose.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum View {
+    Grid,
+    Loupe,
+    Compare,
+}
+
+impl View {
+    pub fn id(self) -> &'static str {
+        match self {
+            View::Grid => "grid",
+            View::Loupe => "loupe",
+            View::Compare => "compare",
+        }
+    }
+}
+
+/// A decision a key asks for, before it is turned into mark values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mark {
+    /// 0–5: that many stars (0 clears back to the measured rating).
+    Stars(i32),
+    Cull,
+    Keep,
+    /// U: clear keeper, reject and stars.
+    Clear,
+    /// B: keep this frame, cull the rest of its stack.
+    KeepStack,
+    /// Shift+B: cull the whole stack.
+    CullStack,
+}
+
+/// One thing a key does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    OpenImport,
+    SelectAll,
+    Undo,
+    Redo,
+    /// Escape: a sheet first, then the loupe, then Review's own escape.
+    CloseOverlays,
+    ToggleHelp,
+    /// `+`, `=`, `-`, `_`: the grid's cell size.
+    StepSize(i32),
+    TogglePanel(Panel),
+    ToggleAllPanels,
+    /// Tab / Shift+Tab.
+    NextBurst(i32),
+    /// → / J and ← / K; `repeat` says the key is held.
+    StepFrame { delta: i32, repeat: bool },
+    /// ↓ / ↑.
+    StepBurst(i32),
+    Mark(Mark),
+    ToggleSelection,
+    NextUndecided,
+    Enter,
+    OpenViewer,
+    SetView(View),
+}
+
+/// Whether a page id names React's `Review` (the shell's id is lowercase).
+pub fn is_review(page: &str) -> bool {
+    page.eq_ignore_ascii_case("review")
+}
+
+/// Whether a page id names React's `Library`.
+pub fn is_library(page: &str) -> bool {
+    page.eq_ignore_ascii_case("library")
+}
+
+/// The size keys belong to a grid: the album grid on Library, the burst grid
+/// in Review. The loupe keeps `+` and `-` for its zoom.
+fn takes_size(scope: &Scope) -> bool {
+    is_library(scope.page) || (is_review(scope.page) && scope.view == "grid")
+}
+
+fn is_key(text: &str, key: slint::platform::Key) -> bool {
+    let wanted: char = key.into();
+    text.len() == wanted.len_utf8() && text.starts_with(wanted)
+}
+
+/// A key event's text as the table names it: ASCII letters lowered, the special
+/// keys spelled out (`escape`, `tab`, `arrowright`, `enter`, `delete`, `f6`…)
+/// and a plain character kept as it is (`?`, `\`, `+`, ` `).
+pub fn key_name(text: &str) -> String {
+    use slint::platform::Key;
+    let special = [
+        (Key::Escape, "escape"),
+        (Key::Tab, "tab"),
+        (Key::Backtab, "tab"),
+        (Key::Return, "enter"),
+        (Key::Delete, "delete"),
+        (Key::UpArrow, "arrowup"),
+        (Key::DownArrow, "arrowdown"),
+        (Key::LeftArrow, "arrowleft"),
+        (Key::RightArrow, "arrowright"),
+        (Key::Home, "home"),
+        (Key::End, "end"),
+        (Key::PageUp, "pageup"),
+        (Key::PageDown, "pagedown"),
+        (Key::F6, "f6"),
+        (Key::F7, "f7"),
+        (Key::F8, "f8"),
+    ];
+    for (key, name) in special {
+        if is_key(text, key) {
+            return name.to_string();
+        }
+    }
+    text.to_ascii_lowercase()
+}
+
+/// One key press, decided. `None` means the key is not the window's: it is
+/// ignored (a typing field, Alt, an unhandled key) or belongs to a page.
+pub fn action(press: &Press, scope: &Scope) -> Option<Action> {
+    if scope.typing || press.alt {
+        return None;
+    }
+    let command = press.control || press.meta;
+    let key = press.key.to_ascii_lowercase();
+    if command && key == "i" && !press.shift {
+        return Some(Action::OpenImport);
+    }
+    if command
+        && key == "a"
+        && is_review(scope.page)
+        && !press.shift
+        && !scope.sheet_open
+    {
+        return Some(Action::SelectAll);
+    }
+    if command && key == "z" {
+        if !is_review(scope.page) {
+            return None;
+        }
+        return Some(if press.shift { Action::Redo } else { Action::Undo });
+    }
+    if command {
+        return None;
+    }
+    if key == "escape" {
+        return Some(Action::CloseOverlays);
+    }
+    if key == "?" {
+        return Some(Action::ToggleHelp);
+    }
+    if matches!(key.as_str(), "+" | "=" | "-" | "_") && !scope.sheet_open && takes_size(scope) {
+        let delta = if key == "+" || key == "=" { 1 } else { -1 };
+        return Some(Action::StepSize(delta));
+    }
+    if key == "f6" {
+        return Some(Action::TogglePanel(Panel::Strip));
+    }
+    if key == "f7" {
+        return Some(Action::TogglePanel(Panel::Side));
+    }
+    if key == "f8" {
+        return Some(Action::TogglePanel(Panel::Insp));
+    }
+    if key == "\\" && !scope.sheet_open {
+        return Some(Action::ToggleAllPanels);
+    }
+    if !is_review(scope.page) {
+        return None;
+    }
+    if key == "tab" {
+        return Some(Action::NextBurst(if press.shift { -1 } else { 1 }));
+    }
+    if key == "arrowright" || key == "j" {
+        return Some(Action::StepFrame {
+            delta: 1,
+            repeat: press.repeat,
+        });
+    }
+    if key == "arrowleft" || key == "k" {
+        return Some(Action::StepFrame {
+            delta: -1,
+            repeat: press.repeat,
+        });
+    }
+    if key == "arrowdown" {
+        return Some(Action::StepBurst(1));
+    }
+    if key == "arrowup" {
+        return Some(Action::StepBurst(-1));
+    }
+    // A modal owns the decision keys; the arrows and Tab above stay live, as
+    // React's handler has them above the `dialog[open]` check.
+    if scope.sheet_open {
+        return None;
+    }
+    if let Some(digit) = key.chars().next() {
+        if key.chars().count() == 1 && ('0'..='5').contains(&digit) {
+            return Some(Action::Mark(Mark::Stars(digit as i32 - '0' as i32)));
+        }
+    }
+    match key.as_str() {
+        "x" | "delete" => Some(Action::Mark(Mark::Cull)),
+        "p" => Some(Action::Mark(Mark::Keep)),
+        "u" => Some(Action::Mark(Mark::Clear)),
+        "b" => Some(Action::Mark(if press.shift {
+            Mark::CullStack
+        } else {
+            Mark::KeepStack
+        })),
+        "s" => Some(Action::ToggleSelection),
+        "n" => Some(Action::NextUndecided),
+        "enter" if !scope.chrome => Some(Action::Enter),
+        " " if !scope.chrome => Some(Action::OpenViewer),
+        "g" => Some(Action::SetView(View::Grid)),
+        "e" => Some(Action::SetView(View::Loupe)),
+        "c" => Some(Action::SetView(View::Compare)),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn press(key: &'static str) -> Press<'static> {
+        Press {
+            key,
+            control: false,
+            meta: false,
+            shift: false,
+            alt: false,
+            repeat: false,
+        }
+    }
+
+    fn command(key: &'static str) -> Press<'static> {
+        Press {
+            control: true,
+            ..press(key)
+        }
+    }
+
+    fn shifted(key: &'static str) -> Press<'static> {
+        Press {
+            shift: true,
+            ..press(key)
+        }
+    }
+
+    fn scope(page: &'static str) -> Scope<'static> {
+        Scope {
+            page,
+            view: "grid",
+            sheet_open: false,
+            typing: false,
+            chrome: false,
+        }
+    }
+
+    fn review() -> Scope<'static> {
+        scope("Review")
+    }
+
+    #[test]
+    fn ctrl_i_opens_import_from_every_page() {
+        for page in ["Library", "Review", "Scan", "Settings"] {
+            assert_eq!(
+                action(&command("i"), &scope(page)),
+                Some(Action::OpenImport)
+            );
+        }
+        assert_eq!(
+            action(
+                &Press {
+                    control: true,
+                    shift: true,
+                    ..press("i")
+                },
+                &review()
+            ),
+            None,
+            "no Shift"
+        );
+    }
+
+    #[test]
+    fn ctrl_a_selects_every_frame_only_in_review_and_not_under_a_sheet() {
+        assert_eq!(action(&command("a"), &review()), Some(Action::SelectAll));
+        assert_eq!(action(&command("a"), &scope("Library")), None);
+        assert_eq!(
+            action(
+                &command("a"),
+                &Scope {
+                    sheet_open: true,
+                    ..review()
+                }
+            ),
+            None
+        );
+        assert_eq!(
+            action(&Press { control: true, shift: true, ..press("a") }, &review()),
+            None
+        );
+    }
+
+    #[test]
+    fn ctrl_z_undoes_ctrl_shift_z_redoes_only_in_review() {
+        assert_eq!(action(&command("z"), &review()), Some(Action::Undo));
+        assert_eq!(
+            action(&Press { control: true, shift: true, ..press("z") }, &review()),
+            Some(Action::Redo)
+        );
+        assert_eq!(action(&command("z"), &scope("Library")), None);
+        // Undo works under a sheet, as React undoes before its dialog check.
+        assert_eq!(
+            action(
+                &command("z"),
+                &Scope {
+                    sheet_open: true,
+                    ..review()
+                }
+            ),
+            Some(Action::Undo)
+        );
+    }
+
+    #[test]
+    fn escape_closes_overlays_from_every_page() {
+        for page in ["Library", "Review", "Scan", "Settings"] {
+            assert_eq!(
+                action(&press("escape"), &scope(page)),
+                Some(Action::CloseOverlays)
+            );
+        }
+    }
+
+    #[test]
+    fn question_toggles_the_shortcuts_sheet() {
+        assert_eq!(action(&press("?"), &scope("Library")), Some(Action::ToggleHelp));
+        assert_eq!(action(&press("?"), &review()), Some(Action::ToggleHelp));
+        // Typed from a keyboard where Shift+/ spells "?", not Ctrl+?.
+        assert_eq!(
+            action(&shifted("?"), &review()),
+            Some(Action::ToggleHelp)
+        );
+    }
+
+    #[test]
+    fn plus_and_minus_step_the_cells_only_where_a_grid_takes_them() {
+        assert_eq!(action(&press("+"), &scope("Library")), Some(Action::StepSize(1)));
+        assert_eq!(action(&press("="), &scope("Library")), Some(Action::StepSize(1)));
+        assert_eq!(action(&press("-"), &scope("Library")), Some(Action::StepSize(-1)));
+        assert_eq!(action(&press("_"), &scope("Library")), Some(Action::StepSize(-1)));
+        assert_eq!(action(&press("+"), &review()), Some(Action::StepSize(1)));
+        let loupe = Scope {
+            view: "loupe",
+            ..review()
+        };
+        assert_eq!(action(&press("+"), &loupe), None, "the loupe keeps + for zoom");
+        assert_eq!(action(&press("+"), &scope("Scan")), None);
+        assert_eq!(
+            action(
+                &press("+"),
+                &Scope {
+                    sheet_open: true,
+                    ..review()
+                }
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn f6_f7_f8_toggle_the_filmstrip_sidebar_and_inspector() {
+        assert_eq!(
+            action(&press("f6"), &review()),
+            Some(Action::TogglePanel(Panel::Strip))
+        );
+        assert_eq!(
+            action(&press("f7"), &scope("Library")),
+            Some(Action::TogglePanel(Panel::Side))
+        );
+        assert_eq!(
+            action(&press("f8"), &review()),
+            Some(Action::TogglePanel(Panel::Insp))
+        );
+        // React sends F8 everywhere; a mode without an inspector ignores it.
+        assert_eq!(
+            action(&press("f8"), &scope("Library")),
+            Some(Action::TogglePanel(Panel::Insp))
+        );
+    }
+
+    #[test]
+    fn backslash_hides_or_restores_every_panel_except_under_a_sheet() {
+        assert_eq!(
+            action(&press("\\"), &scope("Library")),
+            Some(Action::ToggleAllPanels)
+        );
+        assert_eq!(
+            action(
+                &press("\\"),
+                &Scope {
+                    sheet_open: true,
+                    ..review()
+                }
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn tab_and_shift_tab_move_bursts_in_review() {
+        assert_eq!(action(&press("tab"), &review()), Some(Action::NextBurst(1)));
+        assert_eq!(
+            action(&shifted("tab"), &review()),
+            Some(Action::NextBurst(-1))
+        );
+        assert_eq!(action(&press("tab"), &scope("Library")), None);
+        // A sheet leaves Tab to the page: React runs it before the dialog check.
+        assert_eq!(
+            action(
+                &press("tab"),
+                &Scope {
+                    sheet_open: true,
+                    ..review()
+                }
+            ),
+            Some(Action::NextBurst(1))
+        );
+    }
+
+    #[test]
+    fn right_and_j_step_frames_on_left_and_k_step_back() {
+        for key in ["arrowright", "j"] {
+            assert_eq!(
+                action(&press(key), &review()),
+                Some(Action::StepFrame {
+                    delta: 1,
+                    repeat: false
+                })
+            );
+        }
+        for key in ["arrowleft", "k"] {
+            assert_eq!(
+                action(&press(key), &review()),
+                Some(Action::StepFrame {
+                    delta: -1,
+                    repeat: false
+                })
+            );
+        }
+        let held = Press {
+            repeat: true,
+            ..press("arrowright")
+        };
+        assert_eq!(
+            action(&held, &review()),
+            Some(Action::StepFrame {
+                delta: 1,
+                repeat: true
+            })
+        );
+        assert_eq!(action(&press("j"), &scope("Library")), None);
+    }
+
+    #[test]
+    fn down_and_up_step_bursts() {
+        assert_eq!(action(&press("arrowdown"), &review()), Some(Action::StepBurst(1)));
+        assert_eq!(action(&press("arrowup"), &review()), Some(Action::StepBurst(-1)));
+        assert_eq!(action(&press("arrowdown"), &scope("Scan")), None);
+    }
+
+    #[test]
+    fn digits_one_to_five_set_stars_and_zero_clears_them() {
+        for digit in 0..=5 {
+            let key = match digit {
+                0 => "0",
+                1 => "1",
+                2 => "2",
+                3 => "3",
+                4 => "4",
+                _ => "5",
+            };
+            assert_eq!(
+                action(&press(key), &review()),
+                Some(Action::Mark(Mark::Stars(digit)))
+            );
+        }
+        assert_eq!(action(&press("6"), &review()), None);
+    }
+
+    #[test]
+    fn x_and_delete_cull_and_p_keeps() {
+        assert_eq!(action(&press("x"), &review()), Some(Action::Mark(Mark::Cull)));
+        assert_eq!(
+            action(&press("delete"), &review()),
+            Some(Action::Mark(Mark::Cull))
+        );
+        assert_eq!(action(&press("p"), &review()), Some(Action::Mark(Mark::Keep)));
+        assert_eq!(action(&press("X"), &review()), Some(Action::Mark(Mark::Cull)), "shifted X is still cull");
+        assert_eq!(action(&press("x"), &scope("Library")), None);
+    }
+
+    #[test]
+    fn u_clears_and_b_or_shift_b_act_on_the_stack() {
+        assert_eq!(action(&press("u"), &review()), Some(Action::Mark(Mark::Clear)));
+        assert_eq!(
+            action(&press("b"), &review()),
+            Some(Action::Mark(Mark::KeepStack))
+        );
+        assert_eq!(
+            action(&shifted("b"), &review()),
+            Some(Action::Mark(Mark::CullStack))
+        );
+    }
+
+    #[test]
+    fn s_toggles_selection_and_n_jumps_to_the_next_undecided_frame() {
+        assert_eq!(action(&press("s"), &review()), Some(Action::ToggleSelection));
+        assert_eq!(action(&press("n"), &review()), Some(Action::NextUndecided));
+        assert_eq!(action(&press("s"), &scope("Library")), None);
+    }
+
+    #[test]
+    fn enter_opens_the_photo_unless_a_chrome_control_owns_it() {
+        assert_eq!(action(&press("enter"), &review()), Some(Action::Enter));
+        let chrome = Scope {
+            chrome: true,
+            ..review()
+        };
+        assert_eq!(action(&press("enter"), &chrome), None);
+    }
+
+    #[test]
+    fn space_opens_the_viewer_outside_a_sheet_and_not_on_a_chrome_control() {
+        assert_eq!(action(&press(" "), &review()), Some(Action::OpenViewer));
+        assert_eq!(
+            action(
+                &press(" "),
+                &Scope {
+                    sheet_open: true,
+                    ..review()
+                }
+            ),
+            None
+        );
+        let chrome = Scope {
+            chrome: true,
+            ..review()
+        };
+        assert_eq!(action(&press(" "), &chrome), None);
+    }
+
+    #[test]
+    fn g_e_c_choose_the_review_view_in_review_only() {
+        assert_eq!(action(&press("g"), &review()), Some(Action::SetView(View::Grid)));
+        assert_eq!(action(&press("e"), &review()), Some(Action::SetView(View::Loupe)));
+        assert_eq!(action(&press("c"), &review()), Some(Action::SetView(View::Compare)));
+        for page in ["Library", "Scan", "Settings"] {
+            assert_eq!(action(&press("g"), &scope(page)), None);
+        }
+    }
+
+    #[test]
+    fn a_sheet_keeps_the_decision_keys_out_but_leaves_frames_navigation_live() {
+        let sheet = Scope {
+            sheet_open: true,
+            ..review()
+        };
+        for key in ["0", "5", "x", "p", "u", "b", "s", "n", "enter", " "] {
+            assert_eq!(action(&press(key), &sheet), None, "{key} under a sheet");
+        }
+        for key in ["arrowleft", "arrowright", "arrowdown", "arrowup", "tab"] {
+            assert!(action(&press(key), &sheet).is_some(), "{key} stays live");
+        }
+    }
+
+    #[test]
+    fn typing_or_alt_ignores_every_key() {
+        for key in ["p", "x", "escape", "?", "f7", "\\", "tab", "arrowright"] {
+            let typing = Scope {
+                typing: true,
+                ..review()
+            };
+            assert_eq!(action(&press(key), &typing), None, "{key} while typing");
+            let alt = Press {
+                alt: true,
+                ..press(key)
+            };
+            assert_eq!(action(&alt, &review()), None, "{key} with Alt");
+        }
+    }
+
+    #[test]
+    fn modified_letters_other_than_i_a_and_z_are_left_to_the_page() {
+        for key in ["p", "x", "s", "g", "e", "c", "n", "b"] {
+            assert_eq!(action(&command(key), &review()), None, "Ctrl+{key}");
+        }
+        let meta = Press {
+            meta: true,
+            ..press("x")
+        };
+        assert_eq!(action(&meta, &review()), None);
+    }
+
+    #[test]
+    fn a_key_event_names_itself_for_the_table() {
+        use slint::platform::Key;
+        let named = |key: Key| {
+            let text: slint::SharedString = key.into();
+            key_name(&text)
+        };
+        assert_eq!(named(Key::Escape), "escape");
+        assert_eq!(named(Key::Tab), "tab");
+        assert_eq!(named(Key::Backtab), "tab");
+        assert_eq!(named(Key::Return), "enter");
+        assert_eq!(named(Key::Delete), "delete");
+        assert_eq!(named(Key::RightArrow), "arrowright");
+        assert_eq!(named(Key::LeftArrow), "arrowleft");
+        assert_eq!(named(Key::UpArrow), "arrowup");
+        assert_eq!(named(Key::DownArrow), "arrowdown");
+        assert_eq!(named(Key::F6), "f6");
+        assert_eq!(named(Key::F7), "f7");
+        assert_eq!(named(Key::F8), "f8");
+        assert_eq!(key_name("P"), "p");
+        assert_eq!(key_name("?"), "?");
+        assert_eq!(key_name("\\"), "\\");
+        assert_eq!(key_name(" "), " ");
+    }
+}
+
+/// The window's own share: the root scope, the shell host, and the shortcuts
+/// sheet, driven through the testing backend.
+#[cfg(test)]
+mod window_tests {
+    use std::cell::RefCell;
+    use std::path::PathBuf;
+    use std::rc::Rc;
+
+    use conrod_view::layout::LayoutMode;
+    use slint::platform::{Key, PointerEventButton, WindowEvent};
+    use slint::{ComponentHandle, LogicalPosition};
+
+    use crate::navigation::Page;
+    use crate::prefs::Prefs;
+    use crate::testing::window;
+    use crate::{
+        install_hotkeys, install_shell, open_sheet, App, AppState, Keys, Shell, ShellState,
+    };
+
+    /// A window on the testing backend with the shell and the root hotkeys
+    /// wired, and a prefs file in its own directory.
+    struct Fixture {
+        app: App,
+        state: Rc<RefCell<ShellState>>,
+        dir: PathBuf,
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    fn fixture(name: &str, page: Page, view: &'static str) -> Fixture {
+        let dir = std::env::temp_dir().join(format!(
+            "conrod-hotkeys-{}-{name}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a test directory");
+        let app = window();
+        app.global::<AppState>().set_page(page.id().into());
+        let state = Rc::new(RefCell::new(ShellState::new(
+            page,
+            view,
+            false,
+            false,
+            Prefs::load(dir.join("ui-prefs.json")),
+        )));
+        install_shell(&app, state.clone());
+        install_hotkeys(&app, state.clone());
+        Fixture { app, state, dir }
+    }
+
+    fn key(app: &App, key: Key) {
+        let text: slint::SharedString = key.into();
+        app.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        app.window()
+            .dispatch_event(WindowEvent::KeyReleased { text });
+    }
+
+    fn text(app: &App, pressed: &str) {
+        let text: slint::SharedString = pressed.into();
+        app.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        app.window()
+            .dispatch_event(WindowEvent::KeyReleased { text });
+    }
+
+    fn with_modifier(app: &App, modifier: Key, pressed: &str) {
+        app.window().dispatch_event(WindowEvent::KeyPressed {
+            text: modifier.into(),
+        });
+        text(app, pressed);
+        app.window().dispatch_event(WindowEvent::KeyReleased {
+            text: modifier.into(),
+        });
+    }
+
+    fn click(app: &App, x: f32, y: f32) {
+        let position = LogicalPosition::new(x, y);
+        for event in [
+            WindowEvent::PointerMoved { position },
+            WindowEvent::PointerPressed {
+                position,
+                button: PointerEventButton::Left,
+            },
+            WindowEvent::PointerReleased {
+                position,
+                button: PointerEventButton::Left,
+            },
+        ] {
+            app.window().dispatch_event(event);
+        }
+    }
+
+    #[test]
+    fn f7_hides_and_shows_the_sidebar_and_stores_the_choice() {
+        let fix = fixture("f7", Page::Review, "grid");
+        let app = &fix.app;
+        assert!(!app.global::<Shell>().get_side_hidden());
+        key(app, Key::F7);
+        assert!(app.global::<Shell>().get_side_hidden());
+        assert_eq!(
+            fix.state.borrow().prefs.layout(LayoutMode::Grid).side_hidden,
+            Some(true)
+        );
+        key(app, Key::F7);
+        assert!(!app.global::<Shell>().get_side_hidden());
+        assert_eq!(
+            fix.state.borrow().prefs.layout(LayoutMode::Grid).side_hidden,
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn f8_opens_and_closes_the_inspector() {
+        let fix = fixture("f8", Page::Review, "grid");
+        let app = &fix.app;
+        // A compact window's grid starts with the inspector away.
+        assert!(app.global::<Shell>().get_insp_hidden());
+        key(app, Key::F8);
+        assert!(!app.global::<Shell>().get_insp_hidden());
+        assert_eq!(
+            fix.state.borrow().prefs.layout(LayoutMode::Grid).insp_hidden,
+            Some(false)
+        );
+        key(app, Key::F8);
+        assert!(app.global::<Shell>().get_insp_hidden());
+    }
+
+    #[test]
+    fn f6_hides_and_shows_the_filmstrip_in_the_loupe() {
+        let fix = fixture("f6", Page::Review, "loupe");
+        let app = &fix.app;
+        assert!(!app.global::<Shell>().get_strip_hidden());
+        key(app, Key::F6);
+        assert!(app.global::<Shell>().get_strip_hidden());
+        assert_eq!(
+            fix.state.borrow().prefs.layout(LayoutMode::Loupe).strip_hidden,
+            Some(true)
+        );
+        key(app, Key::F6);
+        assert!(!app.global::<Shell>().get_strip_hidden());
+    }
+
+    #[test]
+    fn backslash_hides_every_panel_and_brings_back_the_same_set() {
+        let fix = fixture("backslash", Page::Review, "loupe");
+        let app = &fix.app;
+        // The loupe starts with its sidebar away and the other two showing.
+        assert!(app.global::<Shell>().get_side_hidden());
+        assert!(!app.global::<Shell>().get_insp_hidden());
+        assert!(!app.global::<Shell>().get_strip_hidden());
+        text(app, "\\");
+        assert!(app.global::<Shell>().get_side_hidden());
+        assert!(app.global::<Shell>().get_insp_hidden());
+        assert!(app.global::<Shell>().get_strip_hidden());
+        text(app, "\\");
+        assert!(
+            app.global::<Shell>().get_side_hidden(),
+            "the sidebar stays away: it was away when the panels went"
+        );
+        assert!(!app.global::<Shell>().get_insp_hidden());
+        assert!(!app.global::<Shell>().get_strip_hidden());
+    }
+
+    #[test]
+    fn question_opens_the_shortcuts_sheet_and_escape_closes_it() {
+        let fix = fixture("shortcuts", Page::Review, "grid");
+        let app = &fix.app;
+        text(app, "?");
+        assert_eq!(app.global::<Shell>().get_sheet(), "shortcuts");
+        assert!(app.global::<Shell>().get_sheet_shortcuts());
+        key(app, Key::Escape);
+        assert_eq!(app.global::<Shell>().get_sheet(), "");
+        assert!(!app.global::<Shell>().get_sheet_shortcuts());
+    }
+
+    #[test]
+    fn escape_closes_the_top_sheet_before_anything_else() {
+        let fix = fixture("escape-sheet", Page::Review, "grid");
+        let app = &fix.app;
+        open_sheet(app, "import");
+        app.global::<Shell>().set_review_view("loupe".into());
+        assert!(app.global::<Shell>().get_sheet_import());
+        key(app, Key::Escape);
+        assert_eq!(app.global::<Shell>().get_sheet(), "");
+        assert!(!app.global::<Shell>().get_sheet_import());
+    }
+
+    #[test]
+    fn escape_leaves_the_loupe_for_the_grid_when_no_sheet_is_up() {
+        let fix = fixture("escape-loupe", Page::Review, "loupe");
+        let app = &fix.app;
+        key(app, Key::Escape);
+        assert_eq!(app.global::<Shell>().get_review_view(), "grid");
+        assert_eq!(app.global::<Shell>().get_sheet(), "");
+    }
+
+    #[test]
+    fn ctrl_i_opens_the_import_sheet_from_any_page() {
+        let fix = fixture("ctrl-i", Page::Library, "");
+        let app = &fix.app;
+        with_modifier(app, Key::Control, "i");
+        assert_eq!(app.global::<Shell>().get_sheet(), "import");
+        assert!(app.global::<Shell>().get_sheet_import());
+    }
+
+    #[test]
+    fn a_text_field_keeps_p_and_x_and_f7_out_of_the_window() {
+        let fix = fixture("typing", Page::Kit, "");
+        let app = &fix.app;
+        let field = i_slint_backend_testing::ElementHandle::find_by_accessible_label(
+            app,
+            "Name, keyword, or camera:R6",
+        )
+        .next()
+        .expect("the kit's search field");
+        let at = field.absolute_position();
+        let size = field.size();
+        click(
+            app,
+            at.x + size.width / 2.0,
+            at.y + size.height / 2.0,
+        );
+        assert!(
+            app.global::<Keys>().get_typing(),
+            "the focused text field owns the keyboard"
+        );
+        text(app, "p");
+        text(app, "x");
+        let field = i_slint_backend_testing::ElementHandle::find_by_accessible_label(
+            app,
+            "Name, keyword, or camera:R6",
+        )
+        .next()
+        .expect("the field again");
+        assert_eq!(field.accessible_value().as_deref(), Some("px"));
+        // A global key the window would otherwise answer stays with the field.
+        key(app, Key::F7);
+        assert!(
+            !app.global::<Shell>().get_side_hidden(),
+            "F7 is ignored while a text field has focus"
+        );
+        assert!(app.global::<Keys>().get_typing());
+    }
+}

@@ -64,6 +64,8 @@ export global GridState {
     callback size-step(int);
     /// S: in or out of multi-select.
     callback toggle-selecting();
+    /// Ctrl+A: every frame in the current filter, in multi-select.
+    callback select-all();
 
     /// Where row `i` sits at layout `shape`.
     pure callback place(int, int) -> GridPlace;

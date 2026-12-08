@@ -1,0 +1,173 @@
+// The keyboard shortcuts sheet: React's `KeysDialog` (`basics.tsx:205-233`),
+// on the shell's Sheet. One row per key and what it does, in the same order,
+// with the same words, plus the footnote. `?` opens and closes it; the host
+// owns that (`src/main.rs`), this file only draws the table.
+
+import { Theme } from "../theme.slint";
+import { Sheet } from "../controls.slint";
+
+/// One row: the key or keys, and the sentence beside them.
+struct ShortcutRow {
+    keys: string,
+    what: string,
+}
+
+export component ShortcutsSheet inherits Rectangle {
+    in-out property <bool> open: false;
+    callback closed();
+    callback stepped(int);
+    width: 100%;
+    height: 100%;
+    background: transparent;
+
+    // `basics.tsx:205-232`, in order and in the same words.
+    property <[ShortcutRow]> rows: [
+        {
+            keys: "←  /  →",
+            what: @tr("Previous or next photo in the burst, and on into the next stack (flat view: previous or next photo)"),
+        },
+        {
+            keys: "↑  /  ↓",
+            what: @tr("Previous or next burst (flat view: one row up or down)"),
+        },
+        {
+            keys: "Tab  /  Shift+Tab",
+            what: @tr("Done with this burst: next or previous burst"),
+        },
+        {
+            keys: "N",
+            what: @tr("Next undecided burst or photo"),
+        },
+        {
+            keys: "Enter",
+            what: @tr("Enter opens the focused photo; on a closed stack it opens the burst"),
+        },
+        {
+            keys: "Esc",
+            what: @tr("Clear a selection, close the full frame, then collapse the burst"),
+        },
+        {
+            keys: "P",
+            what: @tr("Keep this photo (click the keep segment again to clear it)"),
+        },
+        {
+            keys: "X  /  Del",
+            what: @tr("Cull this photo"),
+        },
+        {
+            keys: "U",
+            what: @tr("Clear stars, reject and keeper on this photo"),
+        },
+        {
+            keys: "B  /  Shift+B",
+            what: @tr("keep this photo and cull its stack / cull the whole stack"),
+        },
+        {
+            keys: "S",
+            what: @tr("select several photos for a bulk edit; Shift+click picks a range and Cmd/Ctrl+click adds one"),
+        },
+        {
+            keys: "Ctrl+A",
+            what: @tr("select every photo in the current filter"),
+        },
+        {
+            keys: "1 – 5",
+            what: @tr("give it that many stars"),
+        },
+        {
+            keys: "0",
+            what: @tr("clear the stars, back to the measured rating"),
+        },
+        {
+            keys: "Ctrl+Z  /  Ctrl+Shift+Z",
+            what: @tr("undo / redo the last decision (a stack action is one step)"),
+        },
+        {
+            keys: "G  /  E  /  C",
+            what: @tr("grid, full frame, compare the burst side by side"),
+        },
+        {
+            keys: "O",
+            what: @tr("show or hide the outlines on the full frame"),
+        },
+        {
+            keys: "L  /  Z  /  F",
+            what: @tr("full frame: box labels, 1:1 zoom, zoom to the subject"),
+        },
+        {
+            keys: "+  /  -",
+            what: @tr("bigger or smaller photos in the grid; zoom in the full frame"),
+        },
+        {
+            keys: "Home  /  End",
+            what: @tr("full frame: first or last photo of the burst"),
+        },
+        {
+            keys: "F6  /  F7  /  F8",
+            what: @tr("show or hide the filmstrip, the sidebar, the inspector"),
+        },
+        {
+            keys: "\\",
+            what: @tr("hide or bring back every panel"),
+        },
+        {
+            keys: "Ctrl+I",
+            what: @tr("import photos"),
+        },
+        {
+            keys: "?",
+            what: @tr("this list"),
+        },
+    ];
+
+    sheet := Sheet {
+        open <=> root.open;
+        title: @tr("Keyboard shortcuts");
+        sheet-width: 680px;
+        show-close: true;
+        confirm-text: "";
+        cancel-text: "";
+        closed => { root.closed(); }
+        stepped(dir) => { root.stepped(dir); }
+
+        for row in root.rows: HorizontalLayout {
+            spacing: Theme.space-3;
+            cross-axis-alignment: start;
+            Rectangle {
+                width: 176px;
+                height: max(22px, words.preferred-height + 6px);
+                border-radius: Theme.radius-sm;
+                background: Theme.raised;
+                border-width: 1px;
+                border-color: Theme.border;
+                words := Text {
+                    accessible-role: none;
+                    x: Theme.space-2;
+                    width: parent.width - 2 * Theme.space-2;
+                    y: (parent.height - self.height) / 2;
+                    text: row.keys;
+                    color: Theme.text;
+                    font-size: Theme.font-xs;
+                    font-weight: Theme.weight-medium;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                }
+            }
+            Text {
+                text: row.what;
+                color: Theme.text-secondary;
+                font-size: Theme.font-sm;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                wrap: word-wrap;
+            }
+        }
+
+        Text {
+            text: @tr("With auto-advance on (Manage shoot), P and X move on to the next burst or frame, and with cross-stack arrows on, ← and → carry on into the stack beside them.");
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+        }
+    }
+}
