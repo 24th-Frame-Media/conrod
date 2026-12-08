@@ -1,0 +1,683 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// The control kit's gallery: every control the screens share, in the states
+// they have, over sample data. `--page kit` opens it; the theme switch in the
+// head writes `Theme.name`, so a Charcoal, Grey and Light snapshot of one run
+// is the whole kit. `src/screens/kit.rs` fills the sample models and answers
+// the page's actions; the defaults here keep the page whole before it runs.
+
+import { Theme } from "../theme.slint";
+import {
+    Button, ButtonKind, IconButton, SplitButton, MenuButton, Switch, Toggle, Checkbox,
+    Radio, Segmented, TextField, ValueField, NumberField, Select, Slider,
+    StrictnessSlider, Chip, ChipTone, ChipRun, FilterBar, ChipData, RangeFacet, ProgressBar,
+    StackedBar, HBar, Section, SectionStack, Tabs, Card, EmptyState, ScrollPane,
+    DragEdge, Sheet, SheetRow, ConfirmSheet, ToastNote, ToastHost, Pill, PillKind, Stars,
+    Spinner, KeyHint,
+} from "../controls.slint";
+
+/// What the gallery shows and what its actions come to. The sample models are
+/// replaced by `src/screens/kit.rs` when the window runs; the defaults make
+/// the page complete for a test that builds the window without it.
+export global KitState {
+    /// The filter bar's chips, ISO and focal ranges, and search words.
+    in-out property <[ChipData]> chips: [
+        { text: "Any", count: 6912, on: true, out: false },
+        { text: "1+", count: 6912, on: false, out: false },
+        { text: "Keep", count: 2104, on: false, out: false },
+        { text: "Cull", count: 803, on: false, out: false },
+        { text: "Suggested", count: 412, on: false, out: false },
+        { text: "No keeper", count: 0, on: false, out: false },
+        { text: "Pan", count: 57, on: false, out: false },
+        { text: "Soft", count: 231, on: false, out: false },
+        { text: "AF miss", count: 66, on: false, out: false },
+        { text: "Car", count: 1892, on: false, out: false },
+        { text: "Make Canon", count: 4310, on: false, out: false },
+        { text: "Lens 24-70", count: 3890, on: false, out: false },
+        { text: "Plate", count: 902, on: false, out: false },
+        { text: "Pick", count: 38, on: false, out: false },
+        { text: "Reject", count: 25, on: false, out: false },
+        { text: "Colour Red", count: 640, on: false, out: false },
+        { text: "Team A", count: 1204, on: false, out: false },
+        { text: "Keywords", count: 88, on: false, out: false },
+        { text: "Day 12 Dec", count: 412, on: false, out: false },
+        { text: "Style", count: 76, on: false, out: false },
+    ];
+    in-out property <[RangeFacet]> ranges: [
+        { name: "ISO", values: ["100", "200", "400", "800", "1600", "3200", "6400", "12800"], low: 0, high: 7 },
+        { name: "Focal", values: ["16", "24", "35", "50", "85", "135", "200"], low: 0, high: 6 },
+    ];
+    in-out property <string> search: "";
+    in-out property <int> shown: 5231;
+    in-out property <int> total: 6912;
+
+    /// The Select's options and current choice.
+    in-out property <[string]> apertures: ["f/1.4", "f/2", "f/2.8", "f/4", "f/5.6", "f/8", "f/11", "f/16"];
+    in-out property <int> aperture: 3;
+    in-out property <string> aperture-other: "";
+
+    /// The sliders' values.
+    in-out property <float> exposure: 0.4;
+    in-out property <float> iso: 800;
+    in-out property <int> strictness: 1;
+    in-out property <int> range-low: 0;
+    in-out property <int> range-high: 6;
+
+    /// The structure samples.
+    in-out property <int> tab: 0;
+    in-out property <bool> details-folded: false;
+    in-out property <bool> history-folded: true;
+    in-out property <bool> verify: true;
+    in-out property <bool> sharpness: true;
+
+    /// The overlays.
+    in-out property <bool> sheet-open: false;
+    in-out property <bool> confirm-open: false;
+    in-out property <[ToastNote]> toasts: [];
+    /// The last action the page asked Rust for, shown under the head.
+    in-out property <string> last-action: "";
+    /// An action from the gallery: Rust records it and opens an overlay when
+    /// the words name one.
+    callback act(string);
+    /// A sheet's focus ring asks for a Tab (1) or a Shift+Tab (-1): Rust
+    /// sends it, since Slint has no focus-next a component can call.
+    callback stepped(int);
+}
+
+export component KitPage inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: Theme.canvas;
+
+    VerticalLayout {
+        padding: Theme.space-2;
+        padding-bottom: Theme.space-1;
+        spacing: Theme.space-2;
+
+        // The head: what this page is, the theme switch, and the last action.
+        HorizontalLayout {
+            spacing: Theme.space-3;
+            Text {
+                text: @tr("Conrod control kit");
+                color: Theme.text;
+                font-size: Theme.font-xl;
+                font-weight: Theme.weight-semibold;
+                vertical-alignment: center;
+            }
+            Text {
+                text: @tr("Every shared control, sample data");
+                color: Theme.text-secondary;
+                font-size: Theme.font-sm;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            if KitState.last-action != "": Text {
+                text: KitState.last-action;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+                overflow: elide;
+                max-width: 320px;
+            }
+            Segmented {
+                label: @tr("Theme");
+                options: ["charcoal", "grey", "light"];
+                labels: [@tr("Charcoal"), @tr("Grey"), @tr("Light")];
+                current <=> Theme.name;
+            }
+        }
+
+        // The filter bar, as Review's grid header shows it.
+        FilterBar {
+            width: 100%;
+            chips: KitState.chips;
+            ranges: KitState.ranges;
+            text <=> KitState.search;
+            shown: KitState.shown;
+            total: KitState.total;
+            chip-clicked(index, ctrl) => {
+                KitState.act(ctrl ? "exclude chip " + index : "toggle chip " + index);
+            }
+            range-moved(index, end, stop) => {
+                KitState.act("range " + index + " end " + end + " stop " + stop);
+            }
+            range-reset(index) => { KitState.act("reset range " + index); }
+            text-edited(words) => { KitState.act("search " + words); }
+            cleared => { KitState.act("clear filter"); }
+        }
+
+        HorizontalLayout {
+            spacing: Theme.space-4;
+
+            // ── Column one: buttons and fields ────────────────────────
+            col-one := VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: Theme.space-2;
+                Section {
+                    body-spacing: 4px;
+                    title: @tr("BUTTONS");
+                    VerticalLayout {
+                        spacing: Theme.space-2;
+                        HorizontalLayout {
+                            spacing: Theme.space-2;
+                            alignment: start;
+                            Button {
+                                text: @tr("Primary");
+                                kind: ButtonKind.primary;
+                                clicked => { KitState.act("primary"); }
+                            }
+                            Button {
+                                text: @tr("Secondary");
+                                clicked => { KitState.act("secondary"); }
+                            }
+                            Button {
+                                text: @tr("Ghost");
+                                kind: ButtonKind.ghost;
+                                clicked => { KitState.act("ghost"); }
+                            }
+                            Button {
+                                text: @tr("Danger");
+                                kind: ButtonKind.danger;
+                                clicked => { KitState.act("danger"); }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: Theme.space-2;
+                            alignment: start;
+                            Button {
+                                text: @tr("Icon");
+                                icon: @image-url("../icons/folder.svg");
+                                kind: ButtonKind.primary;
+                                clicked => { KitState.act("icon button"); }
+                            }
+                            IconButton {
+                                icon: @image-url("../icons/settings.svg");
+                                label: @tr("Settings");
+                                shortcut: "Ctrl ,";
+                                clicked => { KitState.act("settings"); }
+                            }
+                            IconButton {
+                                icon: @image-url("../icons/undo-2.svg");
+                                label: @tr("Undo");
+                                shortcut: "Ctrl Z";
+                                enabled: false;
+                            }
+                            SplitButton {
+                                text: @tr("Import");
+                                icon: @image-url("../icons/arrow-down-to-line.svg");
+                                kind: ButtonKind.primary;
+                                clicked => { KitState.act("import"); }
+                                menu => { KitState.act("import menu"); }
+                            }
+                            MenuButton {
+                                text: @tr("Sort");
+                                items: [@tr("Name"), @tr("Date taken"), @tr("Rating")];
+                                checked: 1;
+                                picked(index) => { KitState.act("sort " + index); }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: Theme.space-3;
+                            alignment: start;
+                            Toggle {
+                                label: @tr("Verify copies");
+                                checked <=> KitState.verify;
+                            }
+                            Switch {
+                                label: @tr("Sharpness");
+                                checked <=> KitState.sharpness;
+                            }
+                            Checkbox {
+                                label: @tr("Keep originals");
+                                checked: true;
+                            }
+                            Radio {
+                                label: @tr("Copy");
+                                checked: true;
+                            }
+                            Pill {
+                                text: @tr("Suggested");
+                                kind: PillKind.suggested;
+                            }
+                            Pill {
+                                text: @tr("Keep");
+                                kind: PillKind.keep;
+                            }
+                            Pill {
+                                text: @tr("Cull");
+                                kind: PillKind.cull;
+                            }
+                        }
+                        Stars {
+                            value: 3;
+                            label: @tr("Rating");
+                        }
+                        KeyHint { keys: "P"; text: @tr("Keep"); }
+                    }
+                }
+                Section {
+                    body-spacing: 4px;
+                    title: @tr("FIELDS");
+                    VerticalLayout {
+                        spacing: Theme.space-2;
+                        TextField {
+                            label: @tr("Frame name");
+                            placeholder-text: @tr("Frame name");
+                            text: "Bathurst 108";
+                        }
+                        HorizontalLayout {
+                            spacing: Theme.space-2;
+                            NumberField {
+                                width: 120px;
+                                label: @tr("Sequence");
+                                value: 108;
+                                suffix: "";
+                            }
+                            NumberField {
+                                width: 120px;
+                                label: @tr("Exposure");
+                                value: 0.4;
+                                decimals: 1;
+                                step: 0.1;
+                                suffix: "EV";
+                            }
+                            ValueField {
+                                width: 120px;
+                                boxed: true;
+                                label: @tr("Camera");
+                                shown: "Canon R6";
+                            }
+                        }
+                        Select {
+                            width: 100%;
+                            label: @tr("Aperture");
+                            options: KitState.apertures;
+                            current <=> KitState.aperture;
+                            other-text <=> KitState.aperture-other;
+                            allow-other: true;
+                            placeholder: @tr("Not set");
+                            picked(index) => { KitState.act("aperture " + index); }
+                            other(words) => { KitState.act("aperture other " + words); }
+                        }
+                        HorizontalLayout {
+                            spacing: Theme.space-2;
+                            Segmented {
+                                label: @tr("View");
+                                options: ["grid", "loupe"];
+                                labels: [@tr("Grid"), @tr("Loupe")];
+                                current: "grid";
+                            }
+                            Tabs {
+                                label: @tr("Panel tabs");
+                                tabs: ["Review", "Metadata"];
+                                current: 0;
+                            }
+                        }
+                    }
+                }
+                Section {
+                    body-spacing: 4px;
+                    title: @tr("EMPTY STATE");
+                    EmptyState {
+                        height: 96px;
+                        title: @tr("No album open");
+                        text: @tr("Pick an album in the library to start reviewing.");
+                        action-text: @tr("Open library");
+                        action => { KitState.act("open library"); }
+                    }
+                }
+                Section {
+                    body-spacing: 4px;
+                    title: @tr("OVERLAYS");
+                    VerticalLayout {
+                        spacing: Theme.space-2;
+                        HorizontalLayout {
+                            spacing: Theme.space-2;
+                            Button {
+                                text: @tr("Open sheet");
+                                kind: ButtonKind.primary;
+                                clicked => { KitState.act("open sheet"); }
+                            }
+                            Button {
+                                text: @tr("Delete...");
+                                kind: ButtonKind.danger;
+                                clicked => { KitState.act("open confirm"); }
+                            }
+                            Button {
+                                text: @tr("Toast");
+                                kind: ButtonKind.ghost;
+                                clicked => { KitState.act("toast"); }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ── Column two: sliders, chips, progress ─────────────────
+            col-two := VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: Theme.space-2;
+                Section {
+                    body-spacing: 4px;
+                    title: @tr("SLIDERS");
+                    VerticalLayout {
+                        spacing: Theme.space-2;
+                        Slider {
+                            label: @tr("ISO");
+                            text: KitState.iso.to-fixed(0);
+                            minimum: 100;
+                            maximum: 12800;
+                            step: 50;
+                            big-step: 500;
+                            value <=> KitState.iso;
+                        }
+                        Slider {
+                            label: @tr("Exposure");
+                            text: (KitState.exposure >= 0 ? "+" : "") + KitState.exposure.to-fixed(2) + " EV";
+                            minimum: -5;
+                            maximum: 5;
+                            step: 0.1;
+                            big-step: 0.33;
+                            value <=> KitState.exposure;
+                        }
+                        StrictnessSlider {
+                            level <=> KitState.strictness;
+                            selected(level) => { KitState.act("strictness " + level); }
+                        }
+                    }
+                }
+                Section {
+                    body-spacing: 4px;
+                    title: @tr("CHIPS");
+                    VerticalLayout {
+                        spacing: Theme.space-2;
+                        Text {
+                            text: @tr("Counts, dots, and a tone; a zero is dimmed");
+                            color: Theme.text-muted;
+                            font-size: Theme.font-xs;
+                        }
+                        ChipRun {
+                            chips: KitState.chips;
+                            to: 8;
+                            clicked(index, ctrl) => { KitState.act("chip " + index); }
+                        }
+                        HorizontalLayout {
+                            spacing: Theme.space-1;
+                            alignment: start;
+                            Chip {
+                                text: @tr("Keep");
+                                count: 2104;
+                                on: true;
+                            }
+                            Chip {
+                                text: @tr("Cull");
+                                count: 803;
+                                tone: ChipTone.cull;
+                            }
+                            Chip {
+                                text: @tr("Suggested");
+                                count: 412;
+                                has-dot: true;
+                                dot: Theme.ok-green;
+                            }
+                            Chip {
+                                text: @tr("Red");
+                                count: 0;
+                                has-dot: true;
+                                dot: Theme.warn-red;
+                                outlined: true;
+                            }
+                            Chip {
+                                text: "";
+                                count: 0;
+                                shows-count: false;
+                                has-dot: true;
+                                dot: Theme.pan;
+                                name: @tr("Pan");
+                            }
+                        }
+                    }
+                }
+                Section {
+                    body-spacing: 4px;
+                    title: @tr("PROGRESS");
+                    VerticalLayout {
+                        spacing: Theme.space-3;
+                        ProgressBar {
+                            width: 100%;
+                            value: 0.72;
+                            label: @tr("Import progress");
+                        }
+                        StackedBar {
+                            width: 100%;
+                            label: @tr("Culling breakdown");
+                            parts: [
+                                { value: 2104, color: Theme.keep, label: @tr("Keep 2104") },
+                                { value: 803, color: Theme.cull, label: @tr("Cull 803") },
+                                { value: 4005, color: Theme.text-muted, label: @tr("Undecided 4005") },
+                            ];
+                        }
+                        HBar {
+                            label: @tr("1 star");
+                            value: 812;
+                            maximum: 2104;
+                            text: "812";
+                        }
+                        HorizontalLayout {
+                            spacing: Theme.space-3;
+                            alignment: start;
+                            Spinner { label: @tr("Scanning"); }
+                            Text {
+                                text: @tr("A spinner turns only while it is running");
+                                color: Theme.text-secondary;
+                                font-size: Theme.font-xs;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+                Section {
+                    body-spacing: 4px;
+                    title: @tr("SCROLLING");
+                    Rectangle {
+                        height: 56px;
+                        border-radius: Theme.radius-sm;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        background: Theme.base;
+                        pane := ScrollPane {
+                            content-width: self.visible-width;
+                            content-height: 16 * 20px;
+                            for i in 16: Text {
+                                x: Theme.space-2;
+                                y: i * 20px;
+                                width: pane.visible-width - Theme.space-3;
+                                height: 20px;
+                                text: @tr("Row") + " " + (i + 1);
+                                color: Theme.text-secondary;
+                                font-size: Theme.font-xs;
+                                vertical-alignment: center;
+                            }
+                        }
+                        DragEdge {
+                            x: parent.width - 4px;
+                            width: 4px;
+                            height: 100%;
+                            along-y: false;
+                            label: @tr("Resize list");
+                        }
+                    }
+                }
+            }
+
+            // ── Column three: structure and overlays ─────────────────
+            col-three := VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: Theme.space-2;
+                Section {
+                    body-spacing: 4px;
+                    title: @tr("SECTIONS");
+                    SectionStack {
+                        Section {
+                            title: @tr("DETAILS");
+                            hint: @tr("Shift D");
+                            note: @tr("3");
+                            action: @tr("Reset");
+                            collapsed <=> KitState.details-folded;
+                            folded(closed) => { KitState.act(closed ? "details folded" : "details open"); }
+                            Toggle {
+                                label: @tr("Verify copies");
+                                checked <=> KitState.verify;
+                            }
+                            Slider {
+                                label: @tr("ISO");
+                                text: KitState.iso.to-fixed(0);
+                                minimum: 100;
+                                maximum: 12800;
+                                step: 50;
+                                value <=> KitState.iso;
+                            }
+                        }
+                        Section {
+                            title: @tr("HISTORY");
+                            hint: @tr("Ctrl Z");
+                            collapsed <=> KitState.history-folded;
+                            Text {
+                                text: @tr("Two steps");
+                                color: Theme.text-secondary;
+                                font-size: Theme.font-xs;
+                            }
+                        }
+                    }
+                }
+                Section {
+                    body-spacing: 4px;
+                    title: @tr("CARDS");
+                    VerticalLayout {
+                        spacing: Theme.space-2;
+                        Card {
+                            title: @tr("Bathurst 108");
+                            note: @tr("Day one · 6,912 frames · 28% kept");
+                            interactive: true;
+                            clicked => { KitState.act("open card"); }
+                        }
+                    }
+                }
+                Section {
+                    body-spacing: 4px;
+                    title: @tr("SHEET");
+                    Rectangle {
+                        height: 248px;
+                        Sheet {
+                            inline: true;
+                            open: true;
+                            title: @tr("Shoot settings");
+                            confirm-text: @tr("Save");
+                            cancel-text: @tr("Cancel");
+                            confirmed => { KitState.act("sheet saved"); }
+                            cancelled => { KitState.act("sheet cancelled"); }
+                            SheetRow {
+                                label: @tr("Preset");
+                                Select {
+                                    horizontal-stretch: 1;
+                                    label: @tr("Preset");
+                                    options: ["Neutral", "Landscape", "Portrait"];
+                                    current: 0;
+                                }
+                            }
+                            SheetRow {
+                                row-height: 44px;
+                                label: @tr("Strictness");
+                                StrictnessSlider {
+                                    horizontal-stretch: 1;
+                                    level <=> KitState.strictness;
+                                }
+                            }
+                            Text {
+                                text: @tr("The sheet's footer holds Cancel and the accent action.");
+                                color: Theme.text-muted;
+                                font-size: Theme.font-xs;
+                                wrap: word-wrap;
+                                height: self.preferred-height;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // The overlays, over the page; a state opens one for its snapshot.
+    ConfirmSheet {
+        open <=> KitState.confirm-open;
+        title: @tr("Delete 3 frames?");
+        text: @tr("They go to the trash with their sidecars. This cannot be undone from Conrod.");
+        confirm-text: @tr("Move to trash");
+        danger: true;
+        answered(yes) => {
+            KitState.confirm-open = false;
+            KitState.act(yes ? "confirmed" : "cancelled");
+        }
+        closed => { KitState.confirm-open = false; }
+        stepped(dir) => { KitState.stepped(dir); }
+    }
+    Sheet {
+        open <=> KitState.sheet-open;
+        title: @tr("Shoot settings");
+        confirm-text: @tr("Save");
+        cancel-text: @tr("Cancel");
+        confirmed => {
+            KitState.sheet-open = false;
+            KitState.act("sheet saved");
+        }
+        cancelled => { KitState.act("sheet cancelled"); }
+        closed => { KitState.sheet-open = false; }
+        stepped(dir) => { KitState.stepped(dir); }
+        SheetRow {
+            label: @tr("Preset");
+            Select {
+                horizontal-stretch: 1;
+                label: @tr("Preset");
+                options: ["Neutral", "Landscape", "Portrait"];
+                current: 1;
+            }
+        }
+        SheetRow {
+            row-height: 44px;
+            label: @tr("Strictness");
+            StrictnessSlider {
+                horizontal-stretch: 1;
+                level <=> KitState.strictness;
+            }
+        }
+        SheetRow {
+            label: @tr("Verify");
+            Toggle {
+                label: @tr("Verify copies");
+                checked <=> KitState.verify;
+            }
+        }
+        SheetRow {
+            label: @tr("Aperture");
+            Select {
+                horizontal-stretch: 1;
+                label: @tr("Aperture");
+                options: KitState.apertures;
+                current <=> KitState.aperture;
+                allow-other: true;
+            }
+        }
+        Text {
+            text: @tr("The body scrolls when it is taller than the window; the footer stays in reach.");
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+            height: self.preferred-height;
+        }
+    }
+    ToastHost {
+        notes: KitState.toasts;
+        auto-dismiss: false;
+        dismissed(index) => { KitState.act("dismiss toast " + index); }
+    }
+}
