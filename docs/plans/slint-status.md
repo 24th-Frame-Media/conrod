@@ -109,3 +109,8 @@ Measured on the laptop over SSH (scheduled task in the user session), 9,349-fram
   ses_dac172a71ffe1Vx9FyDsLVHiHb).
 - 2026-12-08: merged engine branch feat/scan-focus-106 (665558e). UI asks from the backend agent's memory
   handoff are in docs/plans/screens/INDEX.md "Engine handoff". Re-merge it when it moves.
+- 2026-12-08 DISK: fell to 15 GB free. Cause: cargo 1.100 build-dir keeps one ~1.3 GB conrod-ui copy
+  per worktree/feature set (37 stale copies, 16 GB), plus L34b's private target/wt-ui-l34b (9.6 GB,
+  told to delete). Pruned dirs untouched >90 min -> 29 GB. Automation aut_25449f1e1001NkzInWSC3xJSi3
+  prunes target/wt-ui/debug/build/conrod-ui{,-spike}/* older than 90 min every 30 min (expires 7 days).
+  Rule: no lane creates its own target dir.
