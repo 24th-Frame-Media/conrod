@@ -157,13 +157,14 @@ struct Db {
     identify_skipped: bool,
 }
 
-/// `mockSizes`'s per-model facts, in bytes.
-fn size_facts(model: &str, size: &str) -> (u64, f64) {
+/// `mockSizes`'s per-model facts, in whole bytes: the engine sends counts, not
+/// fractions, and the typed bridge structs read `i64`.
+fn size_facts(model: &str, size: &str) -> (u64, u64) {
     match (model, size) {
-        ("spotter", "best") => (1_834_427_520 + 819_394_784, 3.5 * GIB as f64),
-        ("spotter", _) => (1_107_410_272 + 819_394_784, 2.75 * GIB as f64),
-        ("decider", "best") => (2_165_040_512 + 819_394_816, 4.25 * GIB as f64),
-        _ => (1_357_800_832 + 445_053_152, 3.3 * GIB as f64),
+        ("spotter", "best") => (1_834_427_520 + 819_394_784, 3_758_096_384),
+        ("spotter", _) => (1_107_410_272 + 819_394_784, 2_952_790_016),
+        ("decider", "best") => (2_165_040_512 + 819_394_816, 4_563_402_752),
+        _ => (1_357_800_832 + 445_053_152, 3_543_348_019),
     }
 }
 
@@ -2088,14 +2089,14 @@ impl Mock {
             {
                 "id": "decider", "name": "Decision model", "file": "conrod-decider-2b-v4-q8_0.gguf",
                 "ready": decider_ready, "downloaded": decider_ready, "optional": true,
-                "total_bytes": 2_165_040_512u64 + 819_394_816, "vramBytes": 4.25 * GIB as f64,
+                "total_bytes": 2_165_040_512u64 + 819_394_816, "vramBytes": 4_563_402_752u64,
                 "available": true,
                 "detail": if decider_ready { "Ready" } else { "Not installed yet." },
             },
             {
                 "id": "builtin-vision", "name": "Spotter 2B (built-in)", "file": "conrod-spotter-2b-v4-q8_0.gguf",
                 "assets": ["conrod-spotter-2b-v4-q8_0.gguf", "mmproj-conrod-spotter-2b-v4-f16.gguf"],
-                "bytes": VISION_TOTAL, "total_bytes": VISION_TOTAL, "vramBytes": 3.5 * GIB as f64,
+                "bytes": VISION_TOTAL, "total_bytes": VISION_TOTAL, "vramBytes": 3_758_096_384u64,
                 "ready": vision, "downloaded": vision, "optional": true, "available": true,
                 "detail": if vision { "On this PC." } else { "Not downloaded yet (2.5 GB)." },
             },
@@ -2160,7 +2161,7 @@ impl Mock {
                         "pack": pack, "reads": reads, "licence": "Apache-2.0",
                         "source": "https://huggingface.co/kapsikkum",
                         "version": "v1", "published": published,
-                        "vramBytes": 3.5 * GIB as f64, "progressId": format!("pack:{pack}"),
+                        "vramBytes": 3_758_096_384u64, "progressId": format!("pack:{pack}"),
                         "isStock": false,
                         "detail": if !*published {
                             "Not trained yet."
@@ -2183,7 +2184,7 @@ impl Mock {
         } else {
             "auto"
         };
-        let free = 7.1 * GIB as f64;
+        let free = 7_623_566_950u64;
         let pick = |model: &str, sizes: &[&'static str]| -> Option<String> {
             sizes
                 .iter()
@@ -2273,8 +2274,8 @@ impl Mock {
         json!({
             "state": "ready", "enabled": true, "installed": true, "needs_install": false,
             "download_bytes": 0,
-            "gpu": { "name": "NVIDIA GeForce RTX 3070 Ti Laptop GPU", "total": 8 * GIB, "free": 7.1 * GIB as f64 },
-            "needs": 4.25 * GIB as f64,
+            "gpu": { "name": "NVIDIA GeForce RTX 3070 Ti Laptop GPU", "total": 8 * GIB, "free": 7_623_566_950u64 },
+            "needs": 4_563_402_752u64,
             "message": "Ready", "install": null,
         })
     }

@@ -90,7 +90,24 @@ pub fn install(app: &App, exec: Option<Rc<RefCell<Option<Exec>>>>, step: usize) 
     POOL.with(|slot| *slot.borrow_mut() = exec);
     wire(app);
     render(app);
+    // A run that opens straight on the computer screen asks it at once, as
+    // React's effect did on entering the screen.
+    maybe_ask_hardware(app);
     load_settings(app);
+}
+
+/// The fourth screen asks the engine once, whether it is reached by Next or
+/// opened straight on (`--step 3`).
+fn maybe_ask_hardware(app: &App) {
+    let step = WIZARD.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .map(|wizard| wizard.step)
+            .unwrap_or(0)
+    });
+    if step == 3 {
+        ask_hardware(app);
+    }
 }
 
 /// Run a command on this window's pool, handing the reply to `done` on the
@@ -526,6 +543,8 @@ impl Wizard {
         state.set_next_text(next_text.into());
         state.set_next_primary(!(step == 0 && self.selected.is_empty() && !last));
         state.set_saving(self.saving);
+        // The sheet's keys come back after the screen is rebuilt.
+        state.set_focus_tick(state.get_focus_tick().wrapping_add(1));
 
         match step {
             0 => self.render_shoots(&state),
@@ -1005,28 +1024,26 @@ fn ask_hardware(app: &App) {
 
 /// Next: another screen, or the save on the last one.
 fn advance(app: &App) {
-    let (last, step) = WIZARD.with(|slot| {
+    let last = WIZARD.with(|slot| {
         let mut slot = slot.borrow_mut();
         let Some(wizard) = slot.as_mut() else {
-            return (false, 0);
+            return true;
         };
         if wizard.saving {
-            return (false, wizard.step);
+            return false;
         }
         let last = wizard.step == WIZARD_STEPS.len() - 1;
         if !last {
             wizard.step += 1;
         }
-        (last, wizard.step)
+        last
     });
     if last {
         save(app, false, false);
         return;
     }
     render(app);
-    if step == 3 {
-        ask_hardware(app);
-    }
+    maybe_ask_hardware(app);
 }
 
 fn back(app: &App) {
@@ -1596,6 +1613,68 @@ mod tests {
         assert!(at(&app, "Only clearly blurred frames count as soft.").is_some());
     }
 
+    /// The computer screen over the mock engine's own answers: the card, both
+    /// sizes, and the two helpers it would download.
+    #[test]
+    fn the_computer_screen_reads_the_mocks_card_and_sizes() {
+        use crate::bridge::{mock::Mock, EngineApi};
+
+        let mock = Mock::new(None, "wizard");
+        let settings: Settings = serde_json::from_value(
+            mock.call("bootstrap", json!({})).unwrap()["settings"].clone(),
+        )
+        .expect("the mock's settings");
+        let status: DeciderStatus = serde_json::from_value(
+            mock.call("decider_status", json!({})).unwrap(),
+        )
+        .expect("the mock's card");
+        let models = mock.call("models_status", json!({})).unwrap();
+        let rows: Vec<ModelInfo> =
+            serde_json::from_value(models["rows"].clone()).expect("the mock's rows");
+        let sizes: ModelSizes =
+            serde_json::from_value(models["sizes"].clone()).expect("the mock's sizes");
+        let row = |id: &str| rows.iter().find(|row| row.id.as_deref() == Some(id)).cloned();
+
+        let app = window();
+        app.global::<AppState>().set_page("wizard".into());
+        WIZARD.with(|slot| {
+            let mut wizard = Wizard::new(3);
+            wizard.seed(settings);
+            wizard.status = Some(status);
+            wizard.sizes = Some(sizes);
+            wizard.vision_row = row("builtin-vision");
+            wizard.decider_row = row("decider");
+            *slot.borrow_mut() = Some(wizard);
+        });
+        render(&app);
+        settle(&app);
+
+        assert!(!app.global::<WizardState>().get_checking(), "the card answered");
+        for label in [
+            "NVIDIA GeForce RTX 3070 Ti Laptop GPU",
+            "Model size",
+            "Best quality (needs about 4.3 GB of video memory)",
+            "Smaller and faster (needs about 3.3 GB of video memory)",
+            "Recommended for your card",
+            "Download the built-in reader",
+            "Use the moment judge",
+        ] {
+            assert!(at(&app, label).is_some(), "{label} is on the screen");
+        }
+        // Both helpers say what they need, in the model size's own figures.
+        let state = app.global::<WizardState>();
+        assert!(
+            state.get_vision_needs().contains("video memory"),
+            "{}",
+            state.get_vision_needs()
+        );
+        assert!(
+            state.get_decider_needs().contains("video memory"),
+            "{}",
+            state.get_decider_needs()
+        );
+    }
+
     /// The settings screen asks the engine, and says so until it answers.
     #[test]
     fn the_computer_screen_waits_for_the_card() {
@@ -1611,4 +1690,5 @@ mod tests {
         );
     }
 }
+
 
