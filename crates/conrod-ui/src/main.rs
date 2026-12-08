@@ -83,7 +83,14 @@ fn run() -> Result<(), String> {
     // The shell's own choices, and the page the command line asked for. A
     // named `--page` is obeyed and stays put; with none, start-up lands the
     // window on Library (or the wizard) by itself.
-    let route = navigation::route(&cli.page)
+    // The wizard is a sheet (React), not a page: `--page wizard` opens it over
+    // Library, where it is a modal.
+    let asked = if cli.page.eq_ignore_ascii_case("wizard") {
+        "library"
+    } else {
+        cli.page.as_str()
+    };
+    let route = navigation::route(asked)
         .ok_or_else(|| format!("--page {}: no such page", cli.page))?;
     let shell = Rc::new(RefCell::new(ShellState::new(
         route.page,
@@ -152,6 +159,11 @@ fn run() -> Result<(), String> {
         None
     };
     let settings = screens::settings::install(&app, cli.tab.as_deref(), seed, exec.clone());
+    // The wizard is a sheet: `--sheet wizard` (or `--page wizard`) opens it over
+    // the page the shell routes to, on the mock's settings and card.
+    if cli.sheet.as_deref() == Some("wizard") || cli.page.eq_ignore_ascii_case("wizard") {
+        open_sheet(&app, "wizard");
+    }
     // The filmstrip and the loupe demo (L33): its own mock frames and image
     // services. The services live until the window closes.
     let mut loupe: Option<screens::loupe_ctl::Services> = None;
@@ -307,6 +319,7 @@ fn run() -> Result<(), String> {
     // manifest (Phase 8.4).
     update::launch_check(&app);
 
+    let wizard_step = cli.step.unwrap_or(0);
     let adopt = slint::Timer::default();
     let adopted = std::rc::Rc::new(std::cell::Cell::new(false));
     let grid_demo = cli.page == "grid-demo";
@@ -359,6 +372,9 @@ fn run() -> Result<(), String> {
                         if let Some(exec) = exec.borrow().as_ref() {
                             settings.load(&app, exec);
                         }
+                        // The wizard's controller: its answers, the card it
+                        // asks about, and the one save.
+                        screens::wizard::install(&app, Some(exec.clone()), wizard_step);
                         // The review grid's demo page: the mock album's
                         // frames over the sheet (`--page grid-demo`).
                         if grid_demo {
@@ -1543,6 +1559,8 @@ struct Cli {
     press: Option<String>,
     keys: Option<String>,
     sheet: Option<String>,
+    /// The wizard screen `--page wizard` opens on.
+    step: Option<usize>,
     help: bool,
 }
 
@@ -1584,6 +1602,13 @@ impl Cli {
                 "--press" => cli.press = Some(value("--press")?),
                 "--keys" => cli.keys = Some(value("--keys")?),
                 "--sheet" => cli.sheet = Some(value("--sheet")?),
+                "--step" => {
+                    let text = value("--step")?;
+                    cli.step = Some(
+                        text.parse()
+                            .map_err(|error| format!("--step {text}: {error}"))?,
+                    );
+                }
                 "--zoom" => cli.zoom = Some(value("--zoom")?),
                 "--help" | "-h" => cli.help = true,
                 other => return Err(format!("unknown argument {other}\n{}", usage())),
@@ -1612,6 +1637,7 @@ fn usage() -> &'static str {
   --window-size WxH      open at this logical size, e.g. 1440x920 (--size works too)
   --snapshot FILE        write a PNG once the window is idle, then quit
   --sheet NAME           open a sheet before the snapshot (sheets from L13)
+  --step N               the wizard screen to open on, 0 to 4 (L53a)
   --zoom NAME            the loupe demo's zoom: fit, 1:1, 2:1, or a number
   --press KEY            press a key before the snapshot
   --keys \"...\"           send these keys before the snapshot"

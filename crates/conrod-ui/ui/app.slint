@@ -36,6 +36,7 @@ import { ImportSheet, ImportState } from "panel/import.slint";
 import { ScanPage } from "panel/scan.slint";
 import { AiSettingsView, AiState } from "panel/settings/ai.slint";
 import { ShortcutsSheet } from "panel/shortcuts.slint";
+import { WizardSheet } from "panel/wizard.slint";
 
 // Every global and struct the Rust side names must be exported from the
 // window, not just the file that defines it.
@@ -58,6 +59,10 @@ export { ImportState } from "panel/import.slint";
 export { Thumb, ThumbChips, CellRow, GridPlace } from "panel/thumb-cell.slint";
 export { ScanState, ScanFoundRow, ScanStepRow, ScanHoldRow, ScanQueueRow, ScanFailedRow } from "panel/scan.slint";
 export { AiState, AiSizeRow, AiModelRow, AiPackRow, AiUpdateRow, AiServiceRow, AiHelperRow } from "panel/settings/ai.slint";
+export {
+    WizardState, WizardChip, WizardGroup, WizardOption, WizardAsk, WizardRead,
+    WizardSize, WizardSummary,
+} from "panel/wizard.slint";
 export { Theme } from "theme.slint";
 export { ChipData, RangeFacet, BarPart, ToastNote } from "controls.slint";
 
@@ -728,11 +733,11 @@ export component App inherits Window {
     }
 
     // SHEET:wizard
-    Sheet {
+    // The first-run setup (L53a) draws its own plate: its head is the step
+    // word and the language, and its foot Back and Next, which the kit Sheet's
+    // title and Cancel/Confirm row cannot hold.
+    WizardSheet {
         open <=> Shell.sheet-wizard;
-        title: @tr("Set up Conrod");
-        sheet-width: 640px;
-        closed => { Shell.sheet = ""; }
     }
 
     // SHEET:whats-new
