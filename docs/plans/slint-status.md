@@ -25,6 +25,10 @@ Branch: `feat/slint-ui` · Plan: `docs/plans/slint-port.md` · Orchestrator: Sub
 | L34-shell | split (no delivery) | ses_dac9af2c6ffeme5wvrxGslrVXO | slint/L34-shell | none | stopped after reading; split into L34a + L34b per R5 |
 | L34a-chrome | running | ses_dac894ef8ffe0mP6z57iTGHFtN | slint/L34a-chrome | | Wave 3 |
 | L34b-structure | running | ses_dac894ee9ffeQ6PYztS4VqEuly | slint/L34b-structure | | Wave 3 |
+| G1a-view-ports | running | ses_dac060ed5fferLdGZrL5UDDfsK | slint/G1a-view | | DeepSeek; inspector, comparePanes, importSheet, bulk, cullQueue, gridGuard |
+| G1b-view-ports | running | ses_dac05f03bffeW4DNZCCFKdQ4Pv | slint/G1b-view | | DeepSeek; sideFilters, modelSize, modelUpdates, updates, filmstrip extras, getCategory |
+| G2-bridge | running | ses_dac05c6e6ffeewDTIs7j8JcD2p | slint/G2-bridge | | SubQ; all call()/invoke() commands + asset paths |
+| G3-baselines | running | ses_dac05a771ffe0761emQKXLrhh6 | slint/G3-baselines | | DeepSeek; import sheet, scan notices |
 | L40-review-top | todo | | | | |
 | L41-review-body | todo | | | | |
 | L42-inspector | todo | | | | |
