@@ -94,3 +94,7 @@ Measured on the laptop over SSH (scheduled task in the user session), 9,349-fram
   Parity spec: docs/plans/slint-nav-parity.md (SubQ, ses_dac3e7dceffegzWj1a0kBV71Bs); its checklist
   joins every screen lane's done-criteria and the L70 Sonnet visual review. Logos verified: in-app
   mark == conrod-app/icons/conrod-mark.svg; exe + installer use conrod.ico.
+- 2026-12-08 user refinement: the left side (sidebar/left pane) is mostly good but MAY be improved —
+  keep its entries, grouping and navigation behaviour, but spacing, hierarchy, density and polish
+  there are open to greycard-style improvement. Everything else (title bar, crumbs, hotkeys, flow,
+  branding) stays strict React parity.
