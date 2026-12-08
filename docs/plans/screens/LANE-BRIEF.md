@@ -3,7 +3,9 @@
 Worktree <wt> is given in the lane prompt. FIRST, as its own shell call in <wt>:
 `git switch -c slint/<lane> feat/slint-ui`.
 
-Build: every cargo command is
+Build: run every cargo command through `scripts/slint-run.sh <wt> cargo ...` (it enters the dev
+shell, sets the shared target dir and extends LD_LIBRARY_PATH correctly; snapshots work through it).
+The equivalent by hand is
 `nix develop <wt> -c env CARGO_TARGET_DIR=/mnt/nvme-1tb/code/src/photo/conrod/target/wt-ui CARGO_BUILD_JOBS=4 ...`
 (shared with ~10 lanes: if cargo waits on a lock, wait; use long timeouts). Tests and snapshots:
 APPEND `LD_LIBRARY_PATH=/mnt/nvme-1tb/code/src/photo/conrod/target/wt-ui/debug/build:$LD_LIBRARY_PATH`.
