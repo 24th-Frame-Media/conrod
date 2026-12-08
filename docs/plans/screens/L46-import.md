@@ -76,9 +76,10 @@ which navigates to the Scan page for the new album (`App.tsx:589`).
 
 ## 5. Baseline PNGs
 
-**None.** `target/slint/baseline/react/` has no import-sheet PNG (the 0B list at
-`slint-port.md:869-874` omits it). Use `lightroom-import-*.png` for the sibling dialog and the
-greycard import reference for look; capture an import baseline before L46.
+**`import-sheet-*.png`** (default sheet, folder typed, label follows) and
+**`import-sheet-advanced-*.png`** (the **Advanced** block expanded, body scrolled to its end), each
+dark and light. Captured by lane G3-baselines on 2026-12-08 from the browser mock. Use
+`lightroom-import-*.png` for the sibling dialog and the greycard import reference for look.
 
 ## 6. Lane split advice
 

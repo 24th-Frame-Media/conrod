@@ -184,6 +184,10 @@ export const FIELDS = {
     label: tx('Read action'), kind: 'toggle', album: true,
     hint: tx('Dust, tyre smoke, airborne, flames and contact, read by the vision model.'),
   },
+  use_vehicle_classifier: {
+    label: tx('Read make and model on this PC'), kind: 'toggle',
+    hint: tx('A small local model names the car from its shape. It fills a blank model and agrees with the vision model; it never overwrites a plate or badge reading.'),
+  },
   use_known_vehicles: {
     label: tx('Use known vehicles'), kind: 'toggle',
     hint: tx('Fill blanks from cars you have met before.'),
@@ -343,6 +347,11 @@ export const SECTIONS = [
     ],
   },
   {
+    id: 'vehicle-classifier', tab: 'identification', title: tx('Make and model on this PC'),
+    hint: tx('Runs on this machine: nothing about the photo leaves it.'),
+    keys: ['use_vehicle_classifier'],
+  },
+  {
     id: 'moments-tuning', tab: 'identification', title: tx('Moment confidence'), advanced: true,
     hint: tx('How sure a moment must be before it is shown as sure or can make a frame a stronger pick.'),
     keys: ['moments_threshold'],
@@ -399,8 +408,15 @@ export const OVERRIDABLE = [
   { key: 'moments_threshold', label: tx('Moment confidence') },
 ];
 
-/** Whole objects that behave like one field on the page, and the tab they dirty. */
-const EXTRA_KEY_TABS = { vlm_services: 'identification', moments_services: 'identification', model_size: 'identification' };
+/** Whole objects and thin keys that behave like one field on the page, and the tab they dirty. */
+const EXTRA_KEY_TABS = {
+  vlm_services: 'identification',
+  moments_services: 'identification',
+  model_size: 'identification',
+  // Changed from the AI card, but not a row of its own on the page.
+  vlm_pack: 'identification',
+  identify_decision: 'identification',
+};
 
 const sectionOf = new Map();
 for (const section of SECTIONS) for (const key of section.keys) sectionOf.set(key, section);
@@ -418,7 +434,7 @@ export function fieldsOf(sectionId) {
   return (section?.keys ?? []).map((key) => FIELDS[key]).filter(Boolean);
 }
 
-function sameValue(a, b) {
+export function sameValue(a, b) {
   if (a === b) return true;
   if (typeof a !== typeof b) return false;
   if (a && b && typeof a === 'object') {

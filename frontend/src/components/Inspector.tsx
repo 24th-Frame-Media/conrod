@@ -38,7 +38,7 @@ type Props = {
   /** The album's plain-words verdict for this frame: the main car and why it was kept or set aside. */
   why?: string | null;
   /** What was read for the head: the car's number, make and model, team, colour and plate. */
-  facts?: { number: string | null; vehicle: string | null; plate: string | null; team: string | null; colour: string | null } | null;
+  facts?: { number: string | null; vehicle: string | null; plate: string | null; team: string | null; colour: string | null; classifier?: { label: string; confidence: number | null } | null } | null;
   /** The burst this frame is in, where that burst sits in the album, and the album's keepers. */
   stack: Stack<Frame> | null;
   burstAt?: { burst: number; bursts: number };
@@ -160,9 +160,11 @@ export function Inspector({
                 </div>
               </section>
             )}
-            {seen && (seen.sure.length > 0 || seen.maybe.length > 0 || seen.peak) && (
+            {seen && (
               <section className="insp-section" aria-label={t("Moments")}>
                 <h3>{t("Moments")}</h3>
+                {seen.none && <p className="muted">{t("Moments were judged; none were found in this frame.")}</p>}
+                {!seen.judged && <p className="muted">{t("Moments have not been judged for this frame.")}</p>}
                 <div className="moment-tags">
                   {seen.sure.map((m) => <span key={m.tag} className="tag moment sure" title={t(describe(m))}>{t(m.label)}</span>)}
                   {seen.maybe.map((m) => <span key={m.tag} className="tag moment maybe" title={t('{moment}. Not sure enough to change the order.', { moment: t(describe(m)) })}>{t('Maybe: {moment}', { moment: t(m.label) })}</span>)}
@@ -170,6 +172,12 @@ export function Inspector({
                   {lifted && <small className="moment-lift muted">{t(lifted)}</small>}
                 </div>
               </section>
+            )}
+            {facts?.classifier && (
+              <p className="muted insp-classifier" title={t("Read by the local make and model classifier. It fills a blank model and never overwrites a plate or badge reading.")}>
+                {t("Classifier")}: {facts.classifier.label}
+                {facts.classifier.confidence != null ? ` · ${Math.round(facts.classifier.confidence * 100)}%` : ''}
+              </p>
             )}
             <section className="insp-section" aria-label={t("Details")}>
               <h3>{t("Details")}</h3>

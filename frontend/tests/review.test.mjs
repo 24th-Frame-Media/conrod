@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {filterFrames,flawWords,frameExcluded,frameFlaw,frameStars,filename,subjectExcluded} from '../src/review.mjs';
+import {filterFrames,flawWords,frameExcluded,frameFlaw,frameStars,filename,makesAgree,makeKey,subjectExcluded} from '../src/review.mjs';
 test('manual zero stars wins over an automatic keeper, filtering preserves rejects',()=>{
  const frames=[{id:1,path:'C:\\Photos\\A.CR3',rating:.95,manual_stars:0,rejected:1},{id:2,path:'C:\\Photos\\B.CR3',rating:.85,manual_stars:null,rejected:0}];
  assert.equal(frameStars(frames[0]),0);assert.equal(frameStars(frames[1]),4);
@@ -41,4 +41,20 @@ test('a frame with its own fault is excluded, unless a hand star or a bracket ex
   assert.equal(frameFlaw({ ...blown, set_id: 3 }), null, 'a bracket member is not faulted for exposure');
   assert.equal(frameFlaw({ ...blurred, set_id: 3 }), 'blurred');
   assert.equal(frameFlaw({ id: 3, rejected: 0, flaw: null }), null);
+});
+
+test('a classifier answer only counts when its marque matches the make already read',()=>{
+  // Blank on either side is not a contradiction: the classifier may fill a gap.
+  assert.equal(makesAgree(null,'Ford'),true);
+  assert.equal(makesAgree('Ford',null),true);
+  assert.equal(makesAgree('Ford','ford'),true);
+  // Same marque spelled two ways.
+  assert.equal(makeKey('Mercedes-Benz'),'mercedes');
+  assert.equal(makesAgree('Mercedes-Benz','Mercedes'),true);
+  assert.equal(makesAgree('VW','Volkswagen'),true);
+  assert.equal(makesAgree('Chevy','Chevrolet'),true);
+  // A rally Polo read from its livery is not a Ford Falcon, however sure the
+  // classifier is: Review must not print two makes on one car.
+  assert.equal(makesAgree('Volkswagen','Ford'),false);
+  assert.equal(makesAgree('Lada','Holden'),false);
 });

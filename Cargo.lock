@@ -1279,7 +1279,7 @@ dependencies = [
 
 [[package]]
 name = "conrod-app"
-version = "1.0.5"
+version = "1.0.7"
 dependencies = [
  "conrod-core",
  "conrod-engine",
@@ -1296,7 +1296,7 @@ dependencies = [
 
 [[package]]
 name = "conrod-cli"
-version = "1.0.5"
+version = "1.0.7"
 dependencies = [
  "conrod-core",
  "conrod-engine",
@@ -1305,7 +1305,7 @@ dependencies = [
 
 [[package]]
 name = "conrod-core"
-version = "1.0.5"
+version = "1.0.7"
 dependencies = [
  "csv",
  "serde",
@@ -1314,7 +1314,7 @@ dependencies = [
 
 [[package]]
 name = "conrod-decider"
-version = "1.0.5"
+version = "1.0.7"
 dependencies = [
  "base64 0.22.1",
  "conrod-core",
@@ -1327,7 +1327,7 @@ dependencies = [
 
 [[package]]
 name = "conrod-engine"
-version = "1.0.5"
+version = "1.0.7"
 dependencies = [
  "conrod-core",
  "conrod-decider",
@@ -1347,7 +1347,7 @@ dependencies = [
 
 [[package]]
 name = "conrod-io"
-version = "1.0.5"
+version = "1.0.7"
 dependencies = [
  "base64 0.22.1",
  "conrod-core",
@@ -1362,7 +1362,7 @@ dependencies = [
 
 [[package]]
 name = "conrod-store"
-version = "1.0.5"
+version = "1.0.7"
 dependencies = [
  "conrod-core",
  "rusqlite",
@@ -1371,7 +1371,7 @@ dependencies = [
 
 [[package]]
 name = "conrod-ui"
-version = "1.0.5"
+version = "1.0.7"
 dependencies = [
  "anyhow",
  "cargo-packager-updater",
@@ -1394,7 +1394,7 @@ dependencies = [
 
 [[package]]
 name = "conrod-ui-spike"
-version = "1.0.5"
+version = "1.0.7"
 dependencies = [
  "conrod-core",
  "conrod-engine",
@@ -1411,7 +1411,7 @@ dependencies = [
 
 [[package]]
 name = "conrod-view"
-version = "1.0.5"
+version = "1.0.7"
 dependencies = [
  "conrod-core",
  "conrod-engine",
@@ -1422,7 +1422,7 @@ dependencies = [
 
 [[package]]
 name = "conrod-vision"
-version = "1.0.5"
+version = "1.0.7"
 dependencies = [
  "conrod-core",
  "conrod-io",

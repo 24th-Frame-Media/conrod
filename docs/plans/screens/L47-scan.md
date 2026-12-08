@@ -88,8 +88,9 @@ Import sheet after starting, from Review's `Watch scan`, and from queue links. L
 
 ## 5. Baseline PNGs
 
-`target/slint/baseline/react/scan-running-dark.png` / `-light.png`; `menu-open-*.png` for the
-stepper menu; `toast-*.png` for scan toasts. Queued/stopped/done notices have no baseline.
+`target/slint/baseline/react/scan-running-dark.png` / `-light.png`; `scan-queued-*`,
+`scan-stopped-*` and `scan-done-*` for the three notices (G3-baselines, 2026-12-08);
+`menu-open-*.png` for the stepper menu; `toast-*.png` for scan toasts.
 
 ## 6. Lane split advice
 

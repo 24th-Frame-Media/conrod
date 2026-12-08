@@ -662,7 +662,7 @@ pub fn pick_of_pass(
                 culled: (!set_member && r["culled"].as_i64().unwrap_or(0) != 0)
                     || r["shut_eye"].as_i64().unwrap_or(0) != 0
                     || (!set_member && !keeps_dark && dark)
-                    || flaw.is_some(),
+                    || flaw.is_some_and(crate::flaw::Flaw::culls),
                 // Only a truly dark frame loses here: a bright sky or a crushed
                 // shadow is a flag, not a ranking fault. The readiness motorsport
                 // case proved a clipped sky must not outrank sharpness.
@@ -761,7 +761,8 @@ pub fn pick_of_pass(
                 on_frame: af_subject.is_none(),
                 af_subject: af_subject.is_some(),
                 by_hand: r["by_hand"].as_i64().unwrap_or(0),
-                culled: (!set_member && !keeps_dark && dark) || flaw.is_some(),
+                culled: (!set_member && !keeps_dark && dark)
+                    || flaw.is_some_and(crate::flaw::Flaw::culls),
                 bright: set_member || keeps_dark || r["exposure_verdict"].as_str() != Some("dark"),
                 moment: moment_signal(r["moments"].as_str(), lanes).0,
                 peak: moment_signal(r["moments"].as_str(), lanes).1,

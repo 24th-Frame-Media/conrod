@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { engine, asset, call } from '../lib/api';
 import type { OllamaModel, Settings, Status, Toaster, VlmService } from '../lib/types';
 import { usePreview, type Runner } from '../state/hooks';
@@ -223,8 +223,8 @@ export function Benchmark({ run, toast, settings, status }: Props) {
           </thead>
           <tbody>
             {rows.map((r, i) => (
-              <>
-                <tr key={`${r.serviceId}:${r.model}`} onClick={() => setExpanded(expanded === i ? null : i)} style={{ cursor: 'pointer' }}>
+              <Fragment key={`${r.serviceId}:${r.model}`}>
+                <tr onClick={() => setExpanded(expanded === i ? null : i)} style={{ cursor: 'pointer' }}>
                   <td>{i + 1}</td>
                   <td>{r.provider}/{r.model}</td>
                   <td>{Math.round(r.score * 100)}%</td>
@@ -232,7 +232,7 @@ export function Benchmark({ run, toast, settings, status }: Props) {
                   <td>{r.errors}</td>
                 </tr>
                 {expanded === i && (
-                  <tr key={`${r.serviceId}:${r.model}-detail`}>
+                  <tr>
                     <td colSpan={5}>
                       <table className="mono" style={{ width: '100%' }}>
                         <thead><tr><th>{t("Image")}</th>{FIELDS.map((f) => <th key={f}>{f}</th>)}</tr></thead>
@@ -256,7 +256,7 @@ export function Benchmark({ run, toast, settings, status }: Props) {
                     </td>
                   </tr>
                 )}
-              </>
+              </Fragment>
             ))}
           </tbody>
         </table>

@@ -46,6 +46,8 @@ export function dirtyKeys(
   draft: Record<string, unknown> | null | undefined,
   saved: Record<string, unknown> | null | undefined,
 ): string[];
+/** Deep equality for one setting value (objects and lists compare by content). */
+export function sameValue(a: unknown, b: unknown): boolean;
 export function dirtyTabs(
   draft: Record<string, unknown> | null | undefined,
   saved: Record<string, unknown> | null | undefined,

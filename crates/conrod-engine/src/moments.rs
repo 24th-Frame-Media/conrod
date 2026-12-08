@@ -9,7 +9,7 @@ use crate::desktop::{rows, Desktop, Result};
 use crate::identify_live::{IdentifyLive, MOMENTS_PHASE, PEAKS_PHASE};
 use crate::{err, lock};
 use conrod_core::decision::{peak_frame, InProcess};
-use conrod_core::moments::MomentVerdict;
+use conrod_core::moments::{Moment, MomentReading, MomentVerdict};
 use conrod_core::profile::{Lanes, ShootPreset};
 use conrod_core::progress::IDENTIFY_DECISION;
 use conrod_core::settings::{self, Settings};
@@ -314,6 +314,60 @@ fn store(d: &Desktop, image: i64, verdict: &MomentVerdict) -> Result<()> {
     Ok(())
 }
 
+/// The action tags the car reader already stored for this frame, as unverified
+/// moments. This is a real read of the subject crop, not a made-up answer: only
+/// tags the reader actually named are kept, and only those in the album's
+/// vocabulary. An empty `action` list leaves the verdict empty, so a frame with
+/// no moment never gains one here.
+fn detector_action_readings(d: &Desktop, image: i64, vocab: &[Moment]) -> Vec<MomentReading> {
+    let Ok(detections) = rows(
+        &lock(&d.reader),
+        "SELECT attributes FROM detections WHERE image_id=? AND attributes IS NOT NULL AND attributes!=''",
+        [image],
+    ) else {
+        return Vec::new();
+    };
+    let mut readings: Vec<MomentReading> = Vec::new();
+    for detection in detections {
+        let Some(text) = detection["attributes"].as_str() else {
+            continue;
+        };
+        let Ok(value) = serde_json::from_str::<Value>(text) else {
+            continue;
+        };
+        for tag in value
+            .get("action")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let Some(tag) = tag
+                .as_str()
+                .map(|tag| tag.trim().to_lowercase().replace([' ', '-'], "_"))
+            else {
+                continue;
+            };
+            if vocab.iter().any(|m| m.key == tag.as_str()) && !readings.iter().any(|r| r.tag == tag)
+            {
+                readings.push(MomentReading {
+                    tag,
+                    p: conrod_io::moments::VLM_CONFIDENT_P,
+                    calibrated: false,
+                });
+            }
+        }
+    }
+    readings
+}
+
+/// Fill a vision-model verdict that found nothing from the action tags its own
+/// car read stored. A decision model's calibrated "none" is never overridden.
+fn add_detector_actions(d: &Desktop, image: i64, vocab: &[Moment], verdict: &mut MomentVerdict) {
+    if verdict.backend == "vlm" && verdict.readings.is_empty() {
+        verdict.readings = detector_action_readings(d, image, vocab);
+    }
+}
+
 /// Judge the album's frames. Returns how many frames were judged. `rejudge`
 /// looks at frames that already carry a verdict too (a manual "judge again");
 /// otherwise only frames nobody has judged are asked.
@@ -508,6 +562,7 @@ fn run_with(
                     judge.judge_pair(context, vocab, &url, crop.as_deref())
                 });
                 if let Ok(mut verdict) = verdict {
+                    add_detector_actions(d, id, vocab, &mut verdict);
                     // The burst pass owns `peak`: reading a frame again (a
                     // rejudge) must not wipe the peak an earlier pass stored.
                     if verdict.peak.is_none() {
@@ -665,7 +720,8 @@ pub(crate) fn run_type_round(
             let verdict = shown_as(&label, thumb, || {
                 judge.judge_pair(context, vocab, &url, crop.as_deref())
             });
-            if let Ok(verdict) = verdict {
+            if let Ok(mut verdict) = verdict {
+                add_detector_actions(d, id, vocab, &mut verdict);
                 let _ = store(d, id, &verdict);
             }
             done += 1;
@@ -1094,6 +1150,60 @@ mod tests {
         );
         assert_eq!(task["detail"], "Compared 0 bursts for their peak");
         assert_eq!(feed.snapshot()["phase"]["total"], 0);
+    }
+
+    #[test]
+    fn a_vision_verdict_with_no_moment_keeps_the_readers_populated_action_tags() {
+        use crate::testkit::Lib;
+
+        let lib = Lib::new("moments-actions");
+        let shot = preview(&lib, "action.jpg");
+        let frame = lib.frame("action.jpg", Some(1));
+        lib.sql(
+            "UPDATE images SET preview_path=?,burst_pick=1 WHERE id=?",
+            rusqlite::params![shot, frame],
+        );
+        let detection = lib.detection(frame, "vehicle", 0.9);
+        lib.sql(
+            "UPDATE detections SET attributes=? WHERE id=?",
+            rusqlite::params![
+                json!({"action": ["tyre smoke", "wheel_lift"]}).to_string(),
+                detection
+            ],
+        );
+        let vocab = vocabulary(ShootPreset::MotorsportTrack);
+        let mut verdict = MomentVerdict {
+            backend: "vlm".into(),
+            ..MomentVerdict::default()
+        };
+        add_detector_actions(lib.d(), frame, vocab, &mut verdict);
+        let tags: Vec<&str> = verdict.readings.iter().map(|r| r.tag.as_str()).collect();
+        assert_eq!(tags, ["tyre_smoke", "wheel_lift"]);
+        assert!(verdict.readings.iter().all(|r| !r.calibrated));
+
+        // The same frame with an empty action list stays a judged "none", not a moment.
+        lib.sql(
+            "UPDATE detections SET attributes='{\"action\":[]}' WHERE id=?",
+            [detection],
+        );
+        let mut empty = MomentVerdict {
+            backend: "vlm".into(),
+            ..MomentVerdict::default()
+        };
+        add_detector_actions(lib.d(), frame, vocab, &mut empty);
+        assert!(empty.readings.is_empty());
+
+        // A calibrated decision model's answer is never replaced by the car reader.
+        let mut decider = MomentVerdict {
+            backend: "decider".into(),
+            ..MomentVerdict::default()
+        };
+        lib.sql(
+            "UPDATE detections SET attributes=? WHERE id=?",
+            rusqlite::params![json!({"action": ["tyre_smoke"]}).to_string(), detection],
+        );
+        add_detector_actions(lib.d(), frame, vocab, &mut decider);
+        assert!(decider.readings.is_empty());
     }
 
     #[test]

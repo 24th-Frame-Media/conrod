@@ -3,7 +3,7 @@ import { Confirm, Empty, FilePick, Icon } from '../components/basics';
 import { call, engine } from '../lib/api';
 import type { KnownVehicle, Toaster } from '../lib/types';
 import type { Runner } from '../state/hooks';
-import { t, tn } from '../lib/i18n.mjs';
+import { fmtNumber, t, tn } from '../lib/i18n.mjs';
 
 const FIELDS = ['make', 'model', 'colour', 'team', 'race_number', 'driver', 'country'] as const;
 /** Column names in the house Title case, not the lowercase field ids. */
@@ -350,7 +350,7 @@ export function Known({ run, toast, onCount }: { run: Runner; toast: Toaster; on
             onChange={(e) => setSearch(e.target.value)}
           />
           <span className="muted">
-            <b>{shown.length.toLocaleString()}</b> {t("of")} {rows.length.toLocaleString()} {rows.length === 1 ? t('vehicle') : t('vehicles')}</span>
+            <b>{fmtNumber(shown.length)}</b> {t("of")} {fmtNumber(rows.length)} {rows.length === 1 ? t('vehicle') : t('vehicles')}</span>
 
           {selectedPlates.size === 2 && (
             <button type="button" className="primary small" onClick={handleMergeSelected}>
@@ -503,14 +503,14 @@ export function Known({ run, toast, onCount }: { run: Runner; toast: Toaster; on
       {confirmRemoveAll && (
         <Confirm
           title={t("Remove all known vehicles?")}
-          action={t('Remove {count} vehicles', { count: rows.length.toLocaleString() })}
+          action={t('Remove {count} vehicles', { count: fmtNumber(rows.length) })}
           onCancel={() => setConfirmRemoveAll(false)}
           onConfirm={() => {
             setConfirmRemoveAll(false);
             void run(async () => {
               const result = await engine.deleteAllKnown();
               setAll([]);
-              toast(tn('{n} known vehicle removed', '{n} known vehicles removed', result.removed, { n: result.removed.toLocaleString() }));
+              toast(tn('{n} known vehicle removed', '{n} known vehicles removed', result.removed, { n: fmtNumber(result.removed) }));
             });
           }}
         >
