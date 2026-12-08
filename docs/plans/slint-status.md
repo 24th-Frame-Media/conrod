@@ -25,8 +25,8 @@ Branch: `feat/slint-ui` · Plan: `docs/plans/slint-port.md` · Orchestrator: Sub
 | L34-shell | split (no delivery) | ses_dac9af2c6ffeme5wvrxGslrVXO | slint/L34-shell | none | stopped after reading; split into L34a + L34b per R5 |
 | L34a-chrome | running | ses_dac894ef8ffe0mP6z57iTGHFtN | slint/L34a-chrome | | Wave 3 |
 | L34b-structure | running | ses_dac894ee9ffeQ6PYztS4VqEuly | slint/L34b-structure | | Wave 3 |
-| G1a-view-ports | running | ses_dac060ed5fferLdGZrL5UDDfsK | slint/G1a-view | | DeepSeek; inspector, comparePanes, importSheet, bulk, cullQueue, gridGuard |
-| G1b-view-ports | running | ses_dac05f03bffeW4DNZCCFKdQ4Pv | slint/G1b-view | | DeepSeek; sideFilters, modelSize, modelUpdates, updates, filmstrip extras, getCategory |
+| G1a-view-ports | merged | ses_dac060ed5fferLdGZrL5UDDfsK | slint/G1a-view | 9527ce3 / c9e63fb | DeepSeek; inspector, comparePanes, importSheet, bulk, cullQueue, gridGuard |
+| G1b-view-ports | merged | ses_dac05f03bffeW4DNZCCFKdQ4Pv | slint/G1b-view | a657cab / d7bebf8 | conrod-view 650 tests. CUTOVER: drop model_size test 13 (reads frontend/src/components/SetupWizard.tsx) | DeepSeek; sideFilters, modelSize, modelUpdates, updates, filmstrip extras, getCategory |
 | G2-bridge | running | ses_dac05c6e6ffeewDTIs7j8JcD2p | slint/G2-bridge | | SubQ; all call()/invoke() commands + asset paths |
 | G3-baselines | merged | ses_dac05a771ffe0761emQKXLrhh6 | slint/G3-baselines | a48e613 / 9637ae5 | DeepSeek; import sheet, scan notices |
 | L40-review-top | todo | | | | |
@@ -36,13 +36,13 @@ Branch: `feat/slint-ui` · Plan: `docs/plans/slint-port.md` · Orchestrator: Sub
 | L44-review-sheets | todo | | | | |
 | L45-loupe-compare | todo | | | | |
 | L46-import | todo | | | | |
-| L47-scan | todo | | | | |
+| L47a-scan | running | ses_dabc0c9feffe0qKSu9xyR8W2rO | slint/L47a-scan | | DeepSeek; L47b flow, L47c workers todo |
 | L48-identify | todo | | | | |
 | L49-library | todo | | | | |
 | L50-known-bench | todo | | | | |
-| L51-settings | todo | | | | |
+| L51a-settings | running | ses_dabc0da1bffe4Uu9bXTMwZCFuS | slint/L51a-settings | | SubQ; L51b todo |
 | L52-ai-settings | todo | | | | |
-| L53-wizard-lr | todo | | | | |
+| L53a-wizard | running | ses_dabc0b9baffepg45bCInm7LJ3L | slint/L53a-wizard | | DeepSeek; L53b todo |
 | L60-os | todo | | | | |
 | L61-updater | merged (Rust half) | ses_dad0aad80ffe1kgTOZuGKzyXZe | slint/L61-updater | 8c5260c / merge 3a7a3d6 | 24 UI tests, xwin pass; settings UI deferred to L51 |
 | L70-parity | todo | | | | |
