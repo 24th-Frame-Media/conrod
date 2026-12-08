@@ -33,19 +33,21 @@ Branch: `feat/slint-ui` · Plan: `docs/plans/slint-port.md` · Orchestrator: Sub
 | G1b-view-ports | merged | ses_dac05f03bffeW4DNZCCFKdQ4Pv | slint/G1b-view | a657cab / d7bebf8 | conrod-view 650 tests. CUTOVER: drop model_size test 13 (reads frontend/src/components/SetupWizard.tsx) | DeepSeek; sideFilters, modelSize, modelUpdates, updates, filmstrip extras, getCategory |
 | G2-bridge | merged | ses_dac05c6e6ffeewDTIs7j8JcD2p | slint/G2-bridge | 66f8794 / 53395ff | 91 commands bridged + inventory test; docs/plans/bridge-inventory.md; added Desktop::thumb_path/crop_path (read-only) in conrod-engine | SubQ; all call()/invoke() commands + asset paths |
 | G3-baselines | merged | ses_dac05a771ffe0761emQKXLrhh6 | slint/G3-baselines | a48e613 / 9637ae5 | DeepSeek; import sheet, scan notices |
-| L35-hotkeys | running | ses_daa02e97bffeq2Qy20PO4XUuJM | slint/L35-hotkeys | | DeepSeek; gap: hotkeys were out of L34b's scope |
+| L35-hotkeys | merged | ses_daa02e97bffeq2Qy20PO4XUuJM | slint/L35-hotkeys | 10c0884 | DeepSeek; gap: hotkeys were out of L34b's scope |
 | L40-review-top | todo | | | | |
 | L41-review-body | todo | | | | |
 | L42-inspector | todo | | | | |
 | L43-detections | todo | | | | |
-| L44-review-sheets | todo | | | | |
+| L44a-shoot | running | ses_da91c5ea3ffedu6G4zTRonKNm0 | slint/L44a-shoot | | DeepSeek; owns WorkflowSettings; L44b todo |
 | L45-loupe-compare | todo | | | | |
 | L46a-import | merged | ses_dab21a1d6ffe6cgssrXYPpEIpE | slint/L46a-import | 1919363 | | DeepSeek; L46b advanced todo |
+| L47b-flow | running | ses_da91ca77dffe3Ha0vPnpQq4Cbk | slint/L47b-flow | | DeepSeek; L47c workers todo |
 | L47a-scan | merged | ses_dabc0c9feffe0qKSu9xyR8W2rO | slint/L47a-scan | 4adb5df / merge after 3ccd991 | open: hero/notice actions local, need shell wiring | DeepSeek; L47b flow, L47c workers todo |
 | L48-identify | todo | | | | |
 | L49a-library | running | ses_dab218f15ffeVM4X357GrBrDFO | slint/L49a-library | | DeepSeek; L49b global stats todo |
-| L50-known-bench | todo | | | | |
-| L51a-settings | running | ses_dabc0da1bffe4Uu9bXTMwZCFuS | slint/L51a-settings | | SubQ; L51b todo |
+| L50a-known | running | ses_da91c9456ffec9FNkAAJTuQJe7 | slint/L50a-known | | DeepSeek; L50b bench todo |
+| L51a-settings | merged | ses_dabc0da1bffe4Uu9bXTMwZCFuS | slint/L51a-settings | b5a6a97 / 4297879 | hosts AiSettingsView |
+| L51b-settings | running | ses_da91c7350ffeUtkdGe2AlpfP4J | slint/L51b-settings | | SubQ; maintenance, about/updates, advanced, Display section |
 | L52a-ai | merged | ses_dab217c4bffeb1dJ9uIFIqS4DQ | slint/L52a-ai | a92d5de | SubQ; L52b todo |
 | L53a-wizard | running | ses_dabc0b9baffepg45bCInm7LJ3L | slint/L53a-wizard | | DeepSeek; L53b todo |
 | L60-os | todo | | | | |
@@ -143,3 +145,8 @@ Screens are built standalone (`--page`/`--sheet` demos); these joins are owed:
 - Settings edits from L52a's AI view persist through L51a's save bar.
 - Drop overlay + folder drop (L60) -> import sheet `folder-edited`.
 - Presets: `settings.preset_overrides` read now; switch to the capability command when the engine lands it.
+- Hotkey follow-ups (L35 open): Review page must bind Shell.hotkey verbs (undo, redo, next-burst,
+  next-undecided, stack-keep, stack-cull, stars, clear) and mount GridState; Compare keys await L45;
+  sheets need Tab trapping via Sheet.stepped (shortcuts sheet); Escape's third step (clear selection /
+  collapse stack) needs the Review selection model.
+- AiSettingsView sits in a bounded scroll slot in Settings > Photo reading; needs a card variant (L52b).
