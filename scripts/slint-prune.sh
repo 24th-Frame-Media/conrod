@@ -7,7 +7,12 @@ repo=/mnt/nvme-1tb/code/src/photo/conrod
 wts=$HOME/.local/share/opencode/worktree/db4bf7
 for build in "$repo/target/wt-ui" "$repo/target/wt-view"; do
   for crate in "$build"/debug/build/conrod-* "$build"/x86_64-pc-windows-msvc/debug/build/conrod-*; do
-    [[ -d $crate ]] && find "$crate" -mindepth 1 -maxdepth 1 -type d -mmin +90 -exec rm -rf {} +
+    [[ -d $crate ]] || continue
+    for unit in "$crate"/*/; do
+      # A unit is stale only when nothing inside it changed for 90 minutes (a directory's own
+      # mtime stays old while a build rewrites the files in it).
+      [[ -z $(find "$unit" -mmin -90 -print -quit 2>/dev/null) ]] && rm -rf "$unit"
+    done
   done
 done
 for out in "$repo"/target/out/*/; do
