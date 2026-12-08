@@ -18,7 +18,7 @@ Branch: `feat/slint-ui` · Plan: `docs/plans/slint-port.md` · Orchestrator: Sub
 | L24-P5 | merged | ses_dad2b0b75ffenEG4XkIjqLQSwG | slint/L24-P5 | 897a6ab / merge 490f395 | 53 tests (47 greycard + 6 JS) |
 | L26-mock | merged | ses_dad495826ffeQOYbB0mEWZaiy3 | slint/L26-mock | 0282fce / merge f12ba5e | 13 UI tests, mock snapshot byte-identical |
 | L30-images | merged | ses_dac9f6005ffesrUwvZF2rdg86D | slint/L30-images | fb226d9 / 4cfdec2 | conrod-ui 62 tests; no DCT-scaled decode (zune); HDR skip missing -> L30b |
-| L30b-hdr | running | ses_dac12edeeffeB7Huu3EYS6hOtx | slint/L30b-hdr | | DeepSeek; was todo | | | | Detect Windows Advanced Color/HDR (DisplayConfig advanced color info) and skip the lcms transform; plan risk table line 721 |
+| L30b-hdr | merged | ses_dac12edeeffeB7Huu3EYS6hOtx | slint/L30b-hdr | b040108 / 7502c4b | conrod-ui 67; HDR path untested on real hardware (R-GATE-1 item) DeepSeek; was todo | | | | Detect Windows Advanced Color/HDR (DisplayConfig advanced color info) and skip the lcms transform; plan risk table line 721 |
 | L31-grid | running | ses_dac12c23effePjJssgMFTtrJQu | slint/L31-grid | | SubQ |
 | L32-stacks | todo | | | | |
 | L33-strip-loupe | running | ses_dac129d27ffe3hfx4ozk9COOYz | slint/L33-strip-loupe | | SubQ |
