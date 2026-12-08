@@ -18,6 +18,7 @@ slint::include_modules!();
 mod bridge;
 mod capture;
 mod color;
+mod idle;
 mod images;
 mod models;
 mod navigation;
@@ -123,6 +124,16 @@ fn run() -> Result<(), String> {
     install_whats_new(&app, &shell);
     install_shell(&app, shell.clone());
     screens::kit::install(&app, cli.state.as_deref());
+    // The filmstrip and the loupe demo (L33): its own mock frames and image
+    // services. The services live until the window closes.
+    let mut loupe: Option<screens::loupe_ctl::Services> = None;
+    if cli.page == "loupe-demo" {
+        loupe = Some(screens::loupe_ctl::install(
+            &app,
+            cli.frames,
+            cli.zoom.as_deref(),
+        ));
+    }
     screens::scan::install(&app, cli.state.as_deref());
 
     // Frames drawn, for the snapshot's idle test.
@@ -412,6 +423,8 @@ fn run() -> Result<(), String> {
     drop(adopt);
     drop(tick);
     drop(capture_timer);
+    // The loupe's image threads stop with the window's services.
+    drop(loupe);
 
     // The last choices a drag made, written whole.
     if let Err(error) = shell.borrow_mut().prefs.flush() {
@@ -1288,6 +1301,8 @@ struct Cli {
     theme: Option<String>,
     snapshot: Option<PathBuf>,
     window_size: Option<(f32, f32)>,
+    /// The loupe demo's zoom: `fit`, `1:1`, `2:1`, or a scale number.
+    zoom: Option<String>,
     press: Option<String>,
     keys: Option<String>,
     sheet: Option<String>,
@@ -1331,6 +1346,7 @@ impl Cli {
                 "--press" => cli.press = Some(value("--press")?),
                 "--keys" => cli.keys = Some(value("--keys")?),
                 "--sheet" => cli.sheet = Some(value("--sheet")?),
+                "--zoom" => cli.zoom = Some(value("--zoom")?),
                 "--help" | "-h" => cli.help = true,
                 other => return Err(format!("unknown argument {other}\n{}", usage())),
             }
@@ -1357,6 +1373,7 @@ fn usage() -> &'static str {
   --window-size WxH      open at this logical size, e.g. 1440x920
   --snapshot FILE        write a PNG once the window is idle, then quit
   --sheet NAME           open a sheet before the snapshot (sheets from L13)
+  --zoom NAME            the loupe demo's zoom: fit, 1:1, 2:1, or a number
   --press KEY            press a key before the snapshot
   --keys \"...\"           send these keys before the snapshot"
 }

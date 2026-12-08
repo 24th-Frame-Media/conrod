@@ -1,0 +1,1388 @@
+//! The loupe demo page (`--page loupe-demo`): the filmstrip and the loupe
+//! over a handful of mock frames, and the controller that keeps the zoom
+//! state, the box overlay and the strip's scroll in step.
+//!
+//! The arithmetic is not here: `conrod_view::zoom` fits, clamps and zooms,
+//! `conrod_view::strip` places and reveals the cells, `conrod_view::viewer`
+//! reads the AF area. This module owns the state those functions are called
+//! with and the Slint properties they are written to.
+//!
+//! The window's callbacks write the state; `apply` is the one place that
+//! reads it back into `LoupeState`, so a wheel tick and a filmstrip click
+//! cannot disagree about where the picture is.
+//!
+//! Pictures come from the services in `crate::images`: thumbnails for the
+//! filmstrip and `PreviewService` for the stage (fit first, then full), their
+//! deliveries marshalled to the event loop where a `slint::Image` may be made.
+//! The service handles are returned in [`Services`] and held by `main` for the
+//! window's life.
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
+
+use conrod_view::review::box_of;
+use conrod_view::review_types::ReviewDetection;
+use conrod_view::strip;
+use conrod_view::types::Frame as ReviewFrame;
+use conrod_view::viewer::af_box;
+use conrod_view::zoom::{self, clamp_pan, fit_scale_and_size, focus_view, View, ZoomToPoint};
+
+use crate::color::monitor::MonitorProfile;
+use crate::color::ColorState;
+use crate::idle::Idle;
+use crate::images::mock::Library;
+use crate::images::preview::{PreviewService, PreviewSettings};
+use crate::images::thumbs::{ThumbEvent, ThumbService, ThumbSettings, PREFETCH, VISIBLE};
+use crate::images::Picture;
+use crate::{App, FilmFrame, LoupeBox, LoupeState, StripPlace};
+
+/// The first mock frame id: the same numbering the mock engine uses.
+const FIRST_ID: i64 = 1000;
+/// The most frames the demo paints: every frame is three JPEGs on disk, and
+/// the loupe only needs a burst's worth. `--frames` beyond this is cut.
+const MOST_FRAMES: usize = 64;
+/// The delight of the strip's panel: its pictures, above the name line and
+/// the pads.
+const STRIP_CHROME: f32 = 50.0;
+
+/// The services the window keeps alive: dropping them stops their threads.
+pub struct Services {
+    _thumbs: Arc<ThumbService>,
+    _preview: Arc<PreviewService>,
+}
+
+/// The zoom state of the stage: the photo's fit size, its own size, the
+/// scale that shows it at 1:1, and the view in hand.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Zoom {
+    stage: (f64, f64),
+    /// The photo's size at scale 1: fit-contained in the stage, never
+    /// enlarged past the photo's own pixels.
+    image: (f64, f64),
+    /// The photo's own size.
+    natural: (f64, f64),
+    scale1to1: f64,
+    view: View,
+}
+
+/// The photo's fit size inside `stage` and the scale that shows it at its
+/// own pixels. `conrod_view::zoom::fit_scale_and_size` fills the stage with
+/// the photo's shape; a photo smaller than the stage is held at its own size
+/// instead, so Fit never enlarges (the plan's rule, and `effective`'s).
+fn fit(stage: (f64, f64), natural: (f64, f64)) -> ((f64, f64), f64) {
+    let fitted = fit_scale_and_size(stage.0, stage.1, natural.0, natural.1);
+    let shrink = if natural.0 > 0.0 && natural.1 > 0.0 && fitted.image_w > 0.0 && fitted.image_h > 0.0
+    {
+        (natural.0 / fitted.image_w)
+            .min(natural.1 / fitted.image_h)
+            .min(1.0)
+    } else {
+        1.0
+    };
+    let image = (fitted.image_w * shrink, fitted.image_h * shrink);
+    let scale1to1 = if image.0 > 0.0 {
+        (natural.0 / image.0).max(1.0)
+    } else {
+        1.0
+    };
+    (image, scale1to1)
+}
+
+impl Zoom {
+    fn new(stage: (f64, f64), natural: (f64, f64)) -> Zoom {
+        let (image, scale1to1) = fit(stage, natural);
+        Zoom {
+            stage,
+            image,
+            natural,
+            scale1to1,
+            view: View::identity(),
+        }
+    }
+
+    /// A new frame: its own shape, at fit.
+    fn rephoto(&mut self, natural: (f64, f64)) {
+        self.natural = natural;
+        self.view = View::identity();
+        let (image, scale1to1) = fit(self.stage, natural);
+        self.image = image;
+        self.scale1to1 = scale1to1;
+    }
+
+    /// The stage changed size: a fit stays a fit, a zoom keeps its scale
+    /// but is held inside the new stage.
+    fn resize(&mut self, stage: (f64, f64)) {
+        let was_fit = self.view.scale <= 1.02;
+        self.stage = stage;
+        let (image, scale1to1) = fit(stage, self.natural);
+        self.image = image;
+        self.scale1to1 = scale1to1;
+        if was_fit {
+            self.view = View::identity();
+        } else {
+            self.view.x = clamp_pan(self.view.x, self.view.scale, self.image.0, self.stage.0);
+            self.view.y = clamp_pan(self.view.y, self.view.scale, self.image.1, self.stage.1);
+        }
+    }
+
+    fn max_scale(&self) -> f64 {
+        (16.0f64).max(self.scale1to1 * 4.0)
+    }
+
+    /// The picture's place in the stage: x, y, width, height.
+    fn rect(&self) -> (f64, f64, f64, f64) {
+        let (w, h) = (self.image.0 * self.view.scale, self.image.1 * self.view.scale);
+        (
+            self.stage.0 / 2.0 - w / 2.0 + self.view.x,
+            self.stage.1 / 2.0 - h / 2.0 + self.view.y,
+            w,
+            h,
+        )
+    }
+
+    /// A fractional box of the photo (x1, y1, x2, y2 of 0..1), in stage
+    /// pixels.
+    fn box_rect(&self, box_: [f64; 4]) -> (f64, f64, f64, f64) {
+        let (x1, y1) = self.on_stage((box_[0], box_[1]));
+        let (x2, y2) = self.on_stage((box_[2], box_[3]));
+        (x1, y1, x2 - x1, y2 - y1)
+    }
+
+    /// Where a point of the photo (fractions of it) sits in the stage.
+    fn on_stage(&self, at: (f64, f64)) -> (f64, f64) {
+        (
+            self.stage.0 / 2.0 + self.view.x + (at.0 - 0.5) * self.image.0 * self.view.scale,
+            self.stage.1 / 2.0 + self.view.y + (at.1 - 0.5) * self.image.1 * self.view.scale,
+        )
+    }
+
+    /// The point of the photo under a stage point, in fractions. The tests
+    /// read a zoom back through it.
+    #[cfg(test)]
+    fn under(&self, at: (f64, f64)) -> (f64, f64) {
+        let w = self.image.0 * self.view.scale;
+        let h = self.image.1 * self.view.scale;
+        (
+            (at.0 - self.stage.0 / 2.0 - self.view.x) / w + 0.5,
+            (at.1 - self.stage.1 / 2.0 - self.view.y) / h + 0.5,
+        )
+    }
+
+    fn reset(&mut self) {
+        self.view = View::identity();
+    }
+
+    /// Ask for `asked` scale, about `at` (stage pixels): a click puts the
+    /// point in the middle, a wheel keeps it under the cursor.
+    fn zoom_to(&mut self, asked: f64, at: Option<(f64, f64)>, centre: bool) {
+        let scale = asked.clamp(1.0, self.max_scale());
+        if scale <= 1.01 {
+            self.reset();
+            return;
+        }
+        let (offset_x, offset_y) = match at {
+            Some((x, y)) => (
+                Some(x - self.stage.0 / 2.0),
+                Some(y - self.stage.1 / 2.0),
+            ),
+            None => (None, None),
+        };
+        self.view = zoom::zoom_to_point(ZoomToPoint {
+            offset_x,
+            offset_y,
+            view: self.view,
+            scale,
+            image_w: self.image.0,
+            image_h: self.image.1,
+            container_w: self.stage.0,
+            container_h: self.stage.1,
+            centre,
+        });
+    }
+
+    fn zoom_factor(&mut self, factor: f64, at: (f64, f64)) {
+        self.zoom_to(self.view.scale * factor, Some(at), false);
+    }
+
+    fn step(&mut self, dir: i32) {
+        let factor = if dir > 0 { 1.3 } else { 1.0 / 1.3 };
+        self.zoom_to(self.view.scale * factor, None, false);
+    }
+
+    fn preset(&mut self, name: &str) {
+        match name {
+            "fit" => self.reset(),
+            "1:1" => self.zoom_to(self.scale1to1, None, false),
+            "2:1" => self.zoom_to(self.scale1to1 * 2.0, None, false),
+            other => {
+                if let Ok(scale) = other.parse::<f64>() {
+                    self.zoom_to(scale, None, false);
+                }
+            }
+        }
+    }
+
+    /// A click: Fit goes to 1:1 about the point, anything past it goes back.
+    fn toggle(&mut self, at: (f64, f64)) {
+        if self.view.scale > 1.05 {
+            self.reset();
+        } else {
+            self.zoom_to(self.scale1to1, Some(at), true);
+        }
+    }
+
+    /// A double-click: Fit -> 1:1, any zoom -> Fit. Each click of the pair has
+    /// already toggled, so this reads the state it lands on, not a count.
+    fn double_click(&mut self, at: (f64, f64)) {
+        if self.view.scale <= 1.05 {
+            self.zoom_to(self.scale1to1, Some(at), true);
+        } else {
+            self.reset();
+        }
+    }
+
+    /// A drag of the picture: the offset moves by the pointer, held to the
+    /// photo's edges.
+    fn pan(&mut self, dx: f64, dy: f64) {
+        if self.view.scale <= 1.01 {
+            return;
+        }
+        self.view.x = clamp_pan(
+            self.view.x + dx,
+            self.view.scale,
+            self.image.0,
+            self.stage.0,
+        );
+        self.view.y = clamp_pan(
+            self.view.y + dy,
+            self.view.scale,
+            self.image.1,
+            self.stage.1,
+        );
+    }
+
+    /// Put a fractional box of the photo in the middle.
+    fn focus_box(&mut self, box_: [f64; 4]) {
+        self.view = focus_view(
+            box_,
+            self.stage.0,
+            self.stage.1,
+            self.image.0,
+            self.image.1,
+            self.scale1to1,
+        );
+    }
+}
+
+/// One frame of the demo, in the order the filmstrip walks.
+#[derive(Debug, Clone)]
+struct FrameRow {
+    id: i64,
+    name: String,
+    view: PathBuf,
+    thumb: PathBuf,
+    /// Height over width, as the strip's layout takes it.
+    aspect: f32,
+    width: f64,
+    height: f64,
+    stars: i32,
+    kept: bool,
+    picked: bool,
+    culled: bool,
+    rank: i32,
+}
+
+/// A detection box of the selected frame: its identity, what it read, and
+/// where it is as fractions of the photo.
+#[derive(Debug, Clone)]
+struct BoxSpec {
+    id: i64,
+    label: String,
+    frac: [f64; 4],
+}
+
+/// The whole demo's state. Plain data and service-free, so a callback that
+/// must be `Send` (the preview's) can hold it behind a lock.
+struct Inner {
+    frames: Vec<FrameRow>,
+    selected: usize,
+    zoom: Zoom,
+    boxes: Vec<BoxSpec>,
+    af: Option<[f64; 4]>,
+    show_boxes: bool,
+    show_labels: bool,
+    /// -1 for none, else the box the F key is on.
+    focus: i32,
+    strip: strip::Layout,
+    strip_photo: f32,
+    strip_view: f32,
+    /// The Flickable's content offset, negative when scrolled along.
+    strip_x: f32,
+    strip_shape: i32,
+    strip_hidden: bool,
+    strip_height: f32,
+    /// The stage has been laid out once: the strip takes its default from
+    /// the window's width then, and only clamps after.
+    sized: bool,
+    /// A zoom named on the command line, applied once the stage is known.
+    preset: Option<String>,
+    /// What the stage shows now: the frame and how sharp its picture is.
+    shown: Option<(i64, bool)>,
+}
+
+/// The state shared by the window's callbacks and the decoders' deliveries.
+type Shared = Arc<Mutex<Inner>>;
+
+fn lock(shared: &Shared) -> MutexGuard<'_, Inner> {
+    shared.lock().unwrap_or_else(|error| error.into_inner())
+}
+
+/// The demo's frame rows: `count` mock ids from [`FIRST_ID`], a burst's worth
+/// of marks and shapes.
+fn rows(library: &Library, count: usize) -> Vec<FrameRow> {
+    (0..count)
+        .map(|i| {
+            let id = FIRST_ID + i as i64;
+            FrameRow {
+                id,
+                name: format!("IMG_{id}.CR3"),
+                view: PathBuf::from(library.view(id)),
+                thumb: PathBuf::from(library.thumb(id)),
+                aspect: 2000.0 / 3000.0,
+                width: 3000.0,
+                height: 2000.0,
+                stars: ((i * 3) % 6) as i32,
+                kept: i % 4 == 1,
+                picked: i % 8 == 1,
+                culled: i % 4 == 2,
+                rank: if i % 5 == 0 { (i % 3) as i32 + 1 } else { 0 },
+            }
+        })
+        .collect()
+}
+
+/// The selected frame's detection boxes, as the review payload would carry
+/// them: full-frame pixels turned into fractions by
+/// `conrod_view::review::box_of`. A vehicle with its plate, and a face.
+fn boxes_for(row: &FrameRow) -> Vec<BoxSpec> {
+    let frame = ReviewFrame {
+        id: row.id,
+        path: row.name.clone(),
+        width: Some(row.width as i64),
+        height: Some(row.height as i64),
+        ..ReviewFrame::default()
+    };
+    let det = |id: i64, cls: &str, number: Option<&str>, plate: Option<&str>, pixels: [f64; 4]| {
+        ReviewDetection {
+            id,
+            image_id: row.id,
+            cls: Some(cls.into()),
+            number: number.map(str::to_owned),
+            plate: plate.map(str::to_owned),
+            x1: Some(pixels[0]),
+            y1: Some(pixels[1]),
+            x2: Some(pixels[2]),
+            y2: Some(pixels[3]),
+            ..ReviewDetection::default()
+        }
+    };
+    [
+        (
+            det(1, "car", Some("1234"), None, [1050.0, 700.0, 1950.0, 1200.0]),
+            "car 1234",
+        ),
+        (
+            det(2, "plate", None, Some("AB-12-CD"), [1260.0, 1000.0, 1650.0, 1160.0]),
+            "plate AB-12-CD",
+        ),
+        (
+            det(3, "face", None, None, [1500.0, 900.0, 1800.0, 1100.0]),
+            "face 0.81",
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(detection, label)| {
+        Some(BoxSpec {
+            id: detection.id,
+            label: label.into(),
+            frac: box_of(&detection, &frame)?,
+        })
+    })
+    .collect()
+}
+
+/// The selected frame's autofocus area, as `conrod_view::viewer` reads it.
+fn af_for(row: &FrameRow) -> Option<[f64; 4]> {
+    let frame = ReviewFrame {
+        id: row.id,
+        af_x1: Some(0.38),
+        af_y1: Some(0.40),
+        af_x2: Some(0.60),
+        af_y2: Some(0.65),
+        ..ReviewFrame::default()
+    };
+    af_box(Some(&frame))
+}
+
+/// The dashed outline of a box `w` by `h`: segments of `dash` with `gap`
+/// between, walking the four sides. Slint's `Path` has no dash array, so the
+/// segments are the commands.
+fn dashed_box(w: f32, h: f32) -> String {
+    const DASH: f32 = 6.0;
+    const GAP: f32 = 4.0;
+    let mut commands = String::new();
+    let mut side = |x0: f32, y0: f32, x1: f32, y1: f32| {
+        let (dx, dy) = (x1 - x0, y1 - y0);
+        let len = (dx * dx + dy * dy).sqrt();
+        if len <= 0.0 {
+            return;
+        }
+        let (ux, uy) = (dx / len, dy / len);
+        let mut at = 0.0;
+        while at < len {
+            let to = (at + DASH).min(len);
+            let (ax, ay) = (x0 + ux * at, y0 + uy * at);
+            let (bx, by) = (x0 + ux * to, y0 + uy * to);
+            commands.push_str(&format!("M {ax} {ay} L {bx} {by} "));
+            at += DASH + GAP;
+        }
+    };
+    side(0.0, 0.0, w, 0.0);
+    side(w, 0.0, w, h);
+    side(w, h, 0.0, h);
+    side(0.0, h, 0.0, 0.0);
+    commands
+}
+
+/// "Burst 1 · 12 frames · 3 keepers", the strip's head line
+/// (`conrod_view::filmstrip::burst_head`).
+fn strip_head(frames: usize, keepers: usize) -> String {
+    conrod_view::filmstrip::burst_head(1, frames as i64, keepers as i64)
+}
+
+/// Rebuild the strip's layout from the frames and the pictures' height,
+/// keeping the view steady under the new cells (or revealing the selection
+/// when the selection is what changed).
+fn relayout(inner: &mut Inner, keep_view: bool) {
+    let aspects: Vec<f32> = inner.frames.iter().map(|row| row.aspect).collect();
+    let after = strip::Layout::new(inner.frames.len(), inner.strip_photo, |i| aspects[i]);
+    let view = inner.strip_view;
+    let offset = -inner.strip_x;
+    let selected = inner.selected as i32;
+    let scroll = if keep_view && inner.strip.len() == after.len() {
+        strip::held(&inner.strip, &after, offset, view, selected)
+    } else {
+        after.reveal(offset, view, selected)
+    };
+    inner.strip = after;
+    inner.strip_x = -scroll;
+    inner.strip_shape += 1;
+}
+
+/// The strip height the window's size asks for: 120, 96 under 1600 wide,
+/// 140 from 2400, held to 88..25% of the window.
+fn strip_default(width: f32) -> f32 {
+    if width < 1600.0 {
+        96.0
+    } else if width >= 2400.0 {
+        140.0
+    } else {
+        120.0
+    }
+}
+
+fn strip_most(stage_height: f32, strip_height: f32) -> f32 {
+    (0.25 * (stage_height + strip_height)).round().max(88.0)
+}
+
+/// One snapshot of the state, taken under the lock and written to the window
+/// after it is released.
+struct Shown {
+    rect: (f64, f64, f64, f64),
+    view: View,
+    scale1to1: f64,
+    boxes: Vec<LoupeBox>,
+    af: Option<(f64, f64, f64, f64)>,
+    show_boxes: bool,
+    show_labels: bool,
+    strip_shape: i32,
+    strip_photo: f32,
+    strip_x: f32,
+    strip_head: String,
+    strip_next: String,
+}
+
+fn snapshot(inner: &Inner) -> Shown {
+    let keepers = inner.frames.iter().filter(|row| row.kept).count();
+    Shown {
+        rect: inner.zoom.rect(),
+        view: inner.zoom.view,
+        scale1to1: inner.zoom.scale1to1,
+        boxes: inner
+            .boxes
+            .iter()
+            .enumerate()
+            .map(|(i, spec)| {
+                let (x, y, w, h) = inner.zoom.box_rect(spec.frac);
+                LoupeBox {
+                    id: spec.id as i32,
+                    label: spec.label.clone().into(),
+                    x: x as f32,
+                    y: y as f32,
+                    w: w as f32,
+                    h: h as f32,
+                    focused: inner.focus == i as i32,
+                }
+            })
+            .collect(),
+        af: inner.af.map(|box_| inner.zoom.box_rect(box_)),
+        show_boxes: inner.show_boxes,
+        show_labels: inner.show_labels,
+        strip_shape: inner.strip_shape,
+        strip_photo: inner.strip_photo,
+        strip_x: inner.strip_x,
+        strip_head: strip_head(inner.frames.len(), keepers),
+        strip_next: String::new(),
+    }
+}
+
+/// Write the state to `LoupeState`: the one place the window's picture
+/// geometry, overlay places and strip section are set from.
+fn apply(app: &App, shared: &Shared) {
+    let shown = snapshot(&lock(shared));
+    let state = app.global::<LoupeState>();
+    state.set_picture_x(shown.rect.0 as f32);
+    state.set_picture_y(shown.rect.1 as f32);
+    state.set_picture_width(shown.rect.2 as f32);
+    state.set_picture_height(shown.rect.3 as f32);
+    state.set_show_boxes(shown.show_boxes);
+    state.set_show_labels(shown.show_labels);
+    state.set_zoom_percent(
+        format!(
+            "{}%",
+            (shown.view.scale / shown.scale1to1 * 100.0).round() as i64
+        )
+        .into(),
+    );
+    state.set_at_fit(shown.view.scale <= 1.02);
+    state.set_at_one_to_one(
+        shown.view.scale > 1.02
+            && (shown.view.scale - shown.scale1to1).abs() / shown.scale1to1 < 0.05,
+    );
+    state.set_at_two_to_one(
+        shown.view.scale > 1.02
+            && (shown.view.scale - shown.scale1to1 * 2.0).abs() / (shown.scale1to1 * 2.0) < 0.05,
+    );
+    match shown.af {
+        Some((x, y, w, h)) => {
+            state.set_has_af(true);
+            state.set_af_x(x as f32);
+            state.set_af_y(y as f32);
+            state.set_af_width(w as f32);
+            state.set_af_height(h as f32);
+            state.set_af_path(dashed_box(w as f32, h as f32).into());
+        }
+        None => {
+            state.set_has_af(false);
+            state.set_af_path("".into());
+        }
+    }
+    // The boxes update in place, as the review grid's rows do: a zoom tick
+    // must not swap the whole model under the window.
+    let model = state.get_boxes();
+    if model.row_count() != shown.boxes.len() {
+        state.set_boxes(ModelRc::new(VecModel::from(shown.boxes)));
+    } else {
+        for (i, row) in shown.boxes.into_iter().enumerate() {
+            model.set_row_data(i, row);
+        }
+    }
+    state.set_strip_shape(shown.strip_shape);
+    state.set_strip_photo(shown.strip_photo);
+    state.set_strip_content_x(shown.strip_x);
+    state.set_strip_head(shown.strip_head.into());
+    state.set_strip_next(shown.strip_next.into());
+}
+
+/// The marks and words of the selected frame, outside the lock.
+fn show_frame_words(app: &App, shared: &Shared) {
+    let inner = lock(shared);
+    let row = &inner.frames[inner.selected];
+    let state = app.global::<LoupeState>();
+    state.set_selected(inner.selected as i32);
+    state.set_rating(row.stars);
+    state.set_kept(row.kept);
+    state.set_rejected(row.culled);
+    state.set_caption(row.name.clone().into());
+    state.set_position(
+        format!("Frame {} of {} · burst 1 of 1", inner.selected + 1, inner.frames.len()).into(),
+    );
+}
+
+/// Open frame `index`: its shape, its boxes, its picture, and its neighbours
+/// warmed.
+fn open_frame(app: &App, shared: &Shared, index: usize, preview: &Arc<PreviewService>) {
+    let (id, neighbours) = {
+        let mut inner = lock(shared);
+        let index = index.min(inner.frames.len().saturating_sub(1));
+        inner.selected = index;
+        inner.focus = -1;
+        inner.shown = None;
+        let row = inner.frames[index].clone();
+        inner.zoom.rephoto((row.width, row.height));
+        inner.boxes = boxes_for(&row);
+        inner.af = af_for(&row);
+        inner.strip_x = -inner.strip.reveal(
+            -inner.strip_x,
+            inner.strip_view,
+            index as i32,
+        );
+        let neighbours: Vec<i64> = [index.wrapping_sub(1), index + 1]
+            .into_iter()
+            .filter_map(|at| inner.frames.get(at).map(|row| row.id))
+            .collect();
+        (row.id, neighbours)
+    };
+    show_frame_words(app, shared);
+    apply(app, shared);
+
+    let fit_weak = app.as_weak();
+    let fit_shared = shared.clone();
+    let full_weak = app.as_weak();
+    let full_shared = shared.clone();
+    preview.open(
+        id,
+        move |image| {
+            if let Some(app) = fit_weak.upgrade() {
+                picture_landed(&app, &fit_shared, image, false);
+            }
+        },
+        move |image| {
+            if let Some(app) = full_weak.upgrade() {
+                picture_landed(&app, &full_shared, image, true);
+            }
+        },
+    );
+    preview.prefetch(&neighbours);
+}
+
+/// A preview arrived: show it, unless the stage already shows this frame at
+/// this sharpness (the idle-redraw gotcha: an unchanged Image is never set).
+fn picture_landed(app: &App, shared: &Shared, image: slint::Image, full: bool) {
+    let size = image.size();
+    {
+        let mut inner = lock(shared);
+        let id = inner.frames[inner.selected].id;
+        if inner.shown == Some((id, full)) {
+            return;
+        }
+        if full && size.width > 0 && size.height > 0 {
+            // The full picture is the photo's true size: the stage's 1:1
+            // scale is read from it from now on.
+            inner.zoom.natural = (size.width as f64, size.height as f64);
+            let stage = inner.zoom.stage;
+            inner.zoom.resize(stage);
+        }
+        inner.shown = Some((id, full));
+    }
+    app.global::<LoupeState>().set_picture(image);
+    apply(app, shared);
+    maybe_preset(app, shared);
+}
+
+/// Apply a `--zoom` once the stage has a size and the picture is on it: the
+/// layout has settled by the time a decode lands, so 1:1 is the final 1:1 and
+/// not the scale of a stage that is about to change.
+fn maybe_preset(app: &App, shared: &Shared) {
+    let name = {
+        let mut inner = lock(shared);
+        if inner.zoom.stage.0 <= 0.0 || inner.shown.is_none() {
+            return;
+        }
+        inner.preset.take()
+    };
+    if let Some(name) = name {
+        let mut inner = lock(shared);
+        inner.zoom.preset(&name);
+        drop(inner);
+        app.global::<LoupeState>().set_animate(false);
+        apply(app, shared);
+    }
+}
+
+/// A thumbnail landed for `id`: put it in its filmstrip row, in place.
+fn deliver_thumb(app: &App, shared: &Shared, id: i64, picture: &Picture) {
+    let index = lock(shared).frames.iter().position(|row| row.id == id);
+    let Some(index) = index else { return };
+    let state = app.global::<LoupeState>();
+    let model = state.get_frames();
+    if let Some(mut row) = model.row_data(index) {
+        row.image = picture.to_image();
+        model.set_row_data(index, row);
+    }
+}
+
+/// Fill the gallery's models, wire its actions, and start its decoders.
+pub fn install(app: &App, frames: Option<usize>, zoom_preset: Option<&str>) -> Services {
+    let count = frames.unwrap_or(12).clamp(3, MOST_FRAMES);
+    // The loupe's own folder: the mock engine paints `conrod-mock/images`
+    // for the other demo pages, and two painters of one JPEG would race.
+    let dir = std::env::temp_dir()
+        .join("conrod-mock")
+        .join("loupe");
+    // No background pass: the demo paints just its frames, now, so a decode
+    // never races a half-written JPEG.
+    let library = Library::new(dir, FIRST_ID, 0);
+    let painters = std::thread::available_parallelism()
+        .map(|cores| (cores.get() / 4).clamp(1, 4))
+        .unwrap_or(1)
+        .min(count);
+    std::thread::scope(|scope| {
+        for painter in 0..painters {
+            let library = &library;
+            scope.spawn(move || {
+                let mut index = painter;
+                while index < count {
+                    let id = FIRST_ID + index as i64;
+                    if let Err(error) = library.render_frame(id) {
+                        eprintln!("Conrod loupe demo: painting frame {id}: {error}");
+                    }
+                    index += painters;
+                }
+            });
+        }
+    });
+
+    let frames_rows = rows(&library, count);
+    let keepers = frames_rows.iter().filter(|row| row.kept).count();
+    let state = app.global::<LoupeState>();
+    state.set_frames(ModelRc::new(VecModel::from(
+        frames_rows
+            .iter()
+            .map(|row| FilmFrame {
+                id: row.id as i32,
+                name: row.name.clone().into(),
+                image: slint::Image::default(),
+                kept: row.kept,
+                picked: row.picked,
+                culled: row.culled,
+                stars: row.stars,
+                rank: row.rank,
+            })
+            .collect::<Vec<_>>(),
+    )));
+    state.set_boxes(ModelRc::new(VecModel::from(Vec::<LoupeBox>::new())));
+    state.set_strip_photo(70.0);
+    state.set_strip_height(120.0);
+    state.set_strip_head(strip_head(count, keepers).into());
+    state.set_strip_next("".into());
+
+    let first = &frames_rows[0];
+    let first_zoom = Zoom::new((0.0, 0.0), (first.width, first.height));
+    let strip = strip::Layout::new(0, 70.0, |_| 0.0);
+    let shared: Shared = Arc::new(Mutex::new(Inner {
+        frames: frames_rows,
+        selected: 0,
+        zoom: first_zoom,
+        boxes: Vec::new(),
+        af: None,
+        show_boxes: true,
+        show_labels: true,
+        focus: -1,
+        strip,
+        strip_photo: 70.0,
+        strip_view: 0.0,
+        strip_x: 0.0,
+        strip_shape: 0,
+        strip_hidden: false,
+        strip_height: 120.0,
+        sized: false,
+        preset: zoom_preset.map(str::to_owned),
+        shown: None,
+    }));
+
+    let colors = Arc::new(ColorState::new(MonitorProfile::srgb()));
+    let preview = PreviewService::new(
+        {
+            let paths: Vec<(i64, PathBuf)> = lock(&shared)
+                .frames
+                .iter()
+                .map(|row| (row.id, row.view.clone()))
+                .collect();
+            move |id| {
+                paths
+                    .iter()
+                    .find(|(frame, _)| *frame == id)
+                    .map(|(_, path)| path.clone())
+            }
+        },
+        PreviewSettings::default(),
+        colors.clone(),
+    );
+
+    // The idle timer: the loupe dims its tools and hides its arrows while the
+    // pointer rests; a move, a press, a key or a picture landing wakes it.
+    let idle_weak = app.as_weak();
+    let idle = Idle::new(2000, move |idle| {
+        if let Some(app) = idle_weak.upgrade() {
+            app.global::<LoupeState>().set_idle(idle);
+        }
+    });
+    let wake = {
+        let idle = idle.clone();
+        move || idle.wake()
+    };
+    {
+        let idle = idle.clone();
+        app.global::<LoupeState>().on_activity(move || idle.wake());
+    }
+
+    // A wheel over the stage zooms about the pointer, softly: the factor is
+    // React's `exp(-deltaY * 0.0025)`.
+    {
+        let weak = app.as_weak();
+        let shared = shared.clone();
+        let wake = wake.clone();
+        app.global::<LoupeState>().on_wheel(move |delta, x, y| {
+            wake();
+            let Some(app) = weak.upgrade() else { return };
+            {
+                let mut inner = lock(&shared);
+                let factor = ((-delta as f64) * 0.0025).exp();
+                inner.zoom.zoom_factor(factor, (x as f64, y as f64));
+            }
+            app.global::<LoupeState>().set_animate(false);
+            apply(&app, &shared);
+        });
+    }
+    {
+        let weak = app.as_weak();
+        let shared = shared.clone();
+        let wake = wake.clone();
+        app.global::<LoupeState>().on_pan(move |dx, dy| {
+            wake();
+            let Some(app) = weak.upgrade() else { return };
+            lock(&shared).zoom.pan(dx as f64, dy as f64);
+            app.global::<LoupeState>().set_animate(false);
+            apply(&app, &shared);
+        });
+    }
+    {
+        let weak = app.as_weak();
+        let shared = shared.clone();
+        let wake = wake.clone();
+        app.global::<LoupeState>().on_toggle_zoom(move |x, y| {
+            wake();
+            let Some(app) = weak.upgrade() else { return };
+            lock(&shared).zoom.toggle((x as f64, y as f64));
+            app.global::<LoupeState>().set_animate(true);
+            apply(&app, &shared);
+        });
+    }
+    {
+        let weak = app.as_weak();
+        let shared = shared.clone();
+        let wake = wake.clone();
+        app.global::<LoupeState>().on_double_click(move |x, y| {
+            wake();
+            let Some(app) = weak.upgrade() else { return };
+            lock(&shared).zoom.double_click((x as f64, y as f64));
+            app.global::<LoupeState>().set_animate(true);
+            apply(&app, &shared);
+        });
+    }
+    {
+        let weak = app.as_weak();
+        let shared = shared.clone();
+        let wake = wake.clone();
+        app.global::<LoupeState>().on_pinch(move |factor, x, y| {
+            wake();
+            let Some(app) = weak.upgrade() else { return };
+            lock(&shared)
+                .zoom
+                .zoom_factor(factor as f64, (x as f64, y as f64));
+            app.global::<LoupeState>().set_animate(false);
+            apply(&app, &shared);
+        });
+    }
+    {
+        let weak = app.as_weak();
+        let shared = shared.clone();
+        let wake = wake.clone();
+        app.global::<LoupeState>().on_preset(move |name| {
+            wake();
+            let Some(app) = weak.upgrade() else { return };
+            lock(&shared).zoom.preset(name.as_str());
+            app.global::<LoupeState>().set_animate(true);
+            apply(&app, &shared);
+        });
+    }
+    {
+        let weak = app.as_weak();
+        let shared = shared.clone();
+        let wake = wake.clone();
+        app.global::<LoupeState>().on_zoom_step(move |dir| {
+            wake();
+            let Some(app) = weak.upgrade() else { return };
+            lock(&shared).zoom.step(dir);
+            app.global::<LoupeState>().set_animate(true);
+            apply(&app, &shared);
+        });
+    }
+    {
+        let weak = app.as_weak();
+        let shared = shared.clone();
+        app.global::<LoupeState>().on_toggle_boxes(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let on = !lock(&shared).show_boxes;
+            lock(&shared).show_boxes = on;
+            app.global::<LoupeState>().set_show_boxes(on);
+        });
+    }
+    {
+        let weak = app.as_weak();
+        let shared = shared.clone();
+        app.global::<LoupeState>().on_toggle_labels(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let on = !lock(&shared).show_labels;
+            lock(&shared).show_labels = on;
+            app.global::<LoupeState>().set_show_labels(on);
+        });
+    }
+    // F: vehicle, plate, face, then back to Fit.
+    {
+        let weak = app.as_weak();
+        let shared = shared.clone();
+        app.global::<LoupeState>().on_cycle_box(move || {
+            let Some(app) = weak.upgrade() else { return };
+            {
+                let mut inner = lock(&shared);
+                let count = inner.boxes.len() as i32;
+                inner.focus = if inner.focus + 1 >= count {
+                    -1
+                } else {
+                    inner.focus + 1
+                };
+                if inner.focus >= 0 {
+                    let box_ = inner.boxes[inner.focus as usize].frac;
+                    inner.zoom.focus_box(box_);
+                } else {
+                    inner.zoom.reset();
+                }
+            }
+            app.global::<LoupeState>().set_animate(true);
+            apply(&app, &shared);
+        });
+    }
+    {
+        let weak = app.as_weak();
+        let shared = shared.clone();
+        let preview = preview.clone();
+        app.global::<LoupeState>().on_step_frame(move |delta| {
+            let Some(app) = weak.upgrade() else { return };
+            let index = {
+                let inner = lock(&shared);
+                (inner.selected as i64 + i64::from(delta))
+                    .clamp(0, inner.frames.len().saturating_sub(1) as i64) as usize
+            };
+            open_frame(&app, &shared, index, &preview);
+        });
+    }
+    {
+        let weak = app.as_weak();
+        let shared = shared.clone();
+        let preview = preview.clone();
+        app.global::<LoupeState>().on_select_frame(move |index| {
+            let Some(app) = weak.upgrade() else { return };
+            open_frame(&app, &shared, index.max(0) as usize, &preview);
+        });
+    }
+    // The stage reports its size: the zoom's stage, and the strip's height
+    // against the window's.
+    {
+        let weak = app.as_weak();
+        let shared = shared.clone();
+        app.global::<LoupeState>().on_stage_sized(move |width, height| {
+            let Some(app) = weak.upgrade() else { return };
+            let (width, height) = (width.max(1.0), height.max(1.0));
+            {
+                let mut inner = lock(&shared);
+                inner.zoom.resize((width as f64, height as f64));
+                let most = strip_most(height, inner.strip_height);
+                if !inner.sized {
+                    inner.sized = true;
+                    inner.strip_height = strip_default(width);
+                }
+                inner.strip_height = inner.strip_height.clamp(88.0, most);
+                inner.strip_photo = (inner.strip_height - STRIP_CHROME).max(40.0);
+                relayout(&mut inner, true);
+            }
+            maybe_preset(&app, &shared);
+            app.global::<LoupeState>()
+                .set_strip_height(lock(&shared).strip_height);
+            apply(&app, &shared);
+        });
+    }
+    // A drag on the filmstrip's top edge: taller dragging up, held between
+    // 88 and a quarter of the window.
+    {
+        let weak = app.as_weak();
+        let shared = shared.clone();
+        app.global::<LoupeState>().on_strip_resized(move |delta| {
+            let Some(app) = weak.upgrade() else { return };
+            {
+                let mut inner = lock(&shared);
+                let most = strip_most(inner.zoom.stage.1 as f32, inner.strip_height);
+                inner.strip_height = (inner.strip_height - delta).clamp(88.0, most);
+                inner.strip_photo = (inner.strip_height - STRIP_CHROME).max(40.0);
+                relayout(&mut inner, true);
+            }
+            app.global::<LoupeState>()
+                .set_strip_height(lock(&shared).strip_height);
+            apply(&app, &shared);
+        });
+    }
+    // A double-click on the edge: the default for this window's width.
+    {
+        let weak = app.as_weak();
+        let shared = shared.clone();
+        app.global::<LoupeState>().on_strip_reset(move || {
+            let Some(app) = weak.upgrade() else { return };
+            {
+                let mut inner = lock(&shared);
+                let width = inner.zoom.stage.0 as f32;
+                let most = strip_most(inner.zoom.stage.1 as f32, inner.strip_height);
+                inner.strip_height = strip_default(width).clamp(88.0, most);
+                inner.strip_photo = (inner.strip_height - STRIP_CHROME).max(40.0);
+                relayout(&mut inner, true);
+            }
+            app.global::<LoupeState>()
+                .set_strip_height(lock(&shared).strip_height);
+            apply(&app, &shared);
+        });
+    }
+    {
+        let weak = app.as_weak();
+        let shared = shared.clone();
+        app.global::<LoupeState>().on_strip_collapse(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let hidden = !lock(&shared).strip_hidden;
+            lock(&shared).strip_hidden = hidden;
+            app.global::<LoupeState>().set_strip_hidden(hidden);
+        });
+    }
+    // The person's own scrolling is the strip's now: the reveal arithmetic
+    // starts from it.
+    {
+        let shared = shared.clone();
+        app.global::<LoupeState>().on_strip_scrolled(move |x| {
+            lock(&shared).strip_x = x;
+        });
+    }
+    {
+        let weak = app.as_weak();
+        let shared = shared.clone();
+        app.global::<LoupeState>().on_strip_view_changed(move |width| {
+            let Some(app) = weak.upgrade() else { return };
+            {
+                let mut inner = lock(&shared);
+                inner.strip_view = width;
+                relayout(&mut inner, false);
+            }
+            apply(&app, &shared);
+        });
+    }
+
+    // The strip's arithmetic, answered from `conrod_view::strip`.
+    {
+        let shared = shared.clone();
+        app.global::<LoupeState>().on_strip_place(move |row, _shape| {
+            let inner = lock(&shared);
+            match (inner.strip.place(row), inner.strip.photo(row)) {
+                (Some((x, width)), Some((inset, photo))) => StripPlace {
+                    x,
+                    width,
+                    inset,
+                    photo,
+                },
+                _ => StripPlace {
+                    x: 0.0,
+                    width: 0.0,
+                    inset: 0.0,
+                    photo: 0.0,
+                },
+            }
+        });
+    }
+    {
+        let shared = shared.clone();
+        app.global::<LoupeState>().on_strip_length(move |_shape| {
+            lock(&shared).strip.length()
+        });
+    }
+
+    // The filmstrip's thumbnails, decoded off the event loop and set into
+    // their rows there.
+    let delivered = {
+        let weak = app.as_weak();
+        let shared = shared.clone();
+        move |event: ThumbEvent| match event {
+            ThumbEvent::Ready {
+                id,
+                picture,
+                pending,
+                ..
+            } => {
+                let weak = weak.clone();
+                let shared = shared.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(app) = weak.upgrade() {
+                        deliver_thumb(&app, &shared, id, &picture);
+                    }
+                    pending.done();
+                });
+            }
+            ThumbEvent::Failed {
+                id,
+                error,
+                pending,
+                ..
+            } => {
+                eprintln!("Conrod filmstrip: frame {id}: {error}");
+                pending.done();
+            }
+        }
+    };
+    let thumbs = ThumbService::new(ThumbSettings::default(), colors, delivered);
+    {
+        let inner = lock(&shared);
+        let px = strip::render_size(inner.strip_photo);
+        for (i, row) in inner.frames.iter().enumerate() {
+            thumbs.request(
+                row.id,
+                row.thumb.clone(),
+                px,
+                if i == inner.selected { VISIBLE } else { PREFETCH },
+                0,
+            );
+        }
+    }
+
+    open_frame(app, &shared, 0, &preview);
+    Services {
+        _thumbs: thumbs,
+        _preview: preview,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LANDSCAPE: f32 = 2.0 / 3.0;
+
+    /// The demo page, shown, its layout settled.
+    fn page() -> crate::App {
+        use slint::platform::WindowEvent;
+        use slint::LogicalPosition;
+        let app = crate::testing::window();
+        app.global::<crate::AppState>()
+            .set_page("loupe-demo".into());
+        app.window().dispatch_event(WindowEvent::PointerMoved {
+            position: LogicalPosition::new(0.0, 0.0),
+        });
+        app
+    }
+
+    #[test]
+    fn the_loupe_stage_takes_the_viewer_keys() {
+        use slint::platform::{PointerEventButton, WindowEvent};
+        use slint::{LogicalPosition, SharedString};
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        let app = page();
+        let stage =
+            i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, "Photo stage")
+                .next()
+                .expect("the stage is named");
+        let at = stage.absolute_position();
+        let size = stage.size();
+        let centre = LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height / 2.0);
+        for event in [
+            WindowEvent::PointerMoved { position: centre },
+            WindowEvent::PointerPressed {
+                position: centre,
+                button: PointerEventButton::Left,
+            },
+            WindowEvent::PointerReleased {
+                position: centre,
+                button: PointerEventButton::Left,
+            },
+        ] {
+            app.window().dispatch_event(event);
+        }
+
+        // The controller answers the keys; here the test stands in for it and
+        // counts what the FocusScope on the stage hands over.
+        let state = app.global::<crate::LoupeState>();
+        let labels = Rc::new(Cell::new(0));
+        let seen = labels.clone();
+        state.on_toggle_labels(move || seen.set(seen.get() + 1));
+        let boxes = Rc::new(Cell::new(0));
+        let seen = boxes.clone();
+        state.on_toggle_boxes(move || seen.set(seen.get() + 1));
+
+        let press = |text: &str| {
+            let text: SharedString = text.into();
+            app.window().dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+            app.window().dispatch_event(WindowEvent::KeyReleased { text });
+        };
+        press("l");
+        assert_eq!(labels.get(), 1, "L toggles the labels");
+        press("o");
+        assert_eq!(boxes.get(), 1, "O toggles the outlines");
+        press("q");
+        assert_eq!(
+            (labels.get(), boxes.get()),
+            (1, 1),
+            "a key the viewer does not know is left alone"
+        );
+    }
+
+    #[test]
+    fn the_picture_sits_where_the_zoom_state_puts_it() {
+        use slint::platform::WindowEvent;
+        use slint::LogicalPosition;
+
+        let app = page();
+        let state = app.global::<crate::LoupeState>();
+        state.set_picture_x(10.0);
+        state.set_picture_y(20.0);
+        state.set_picture_width(100.0);
+        state.set_picture_height(50.0);
+        app.window().dispatch_event(WindowEvent::PointerMoved {
+            position: LogicalPosition::new(0.0, 0.0),
+        });
+        let image = i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, "Photo")
+            .next()
+            .expect("the picture is named");
+        // The title bar sits above the page, so the stage's own place is the
+        // origin the picture is measured from (40 px down).
+        let stage =
+            i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, "Photo stage")
+                .next()
+                .expect("the stage is named");
+        let at = image.absolute_position();
+        let origin = stage.absolute_position();
+        let size = image.size();
+        assert_eq!(
+            (at.x - origin.x, at.y - origin.y),
+            (10.0, 20.0),
+            "the picture is where it was put"
+        );
+        assert_eq!((size.width, size.height), (100.0, 50.0));
+    }
+
+    #[test]
+    fn fit_never_enlarges_a_small_photo() {
+        // A 400 x 300 photo in a 1000 x 800 stage fills neither: its own
+        // pixels, and 1:1 is the fit.
+        let (image, scale1to1) = fit((1000.0, 800.0), (400.0, 300.0));
+        assert_eq!(image, (400.0, 300.0));
+        assert_eq!(scale1to1, 1.0);
+        // A big photo is fitted inside and 1:1 is the enlargement back to it.
+        let (image, scale1to1) = fit((1000.0, 800.0), (6000.0, 4000.0));
+        assert!((image.0 - 1000.0).abs() < 1e-9 && (image.1 - 2000.0 / 3.0).abs() < 1e-9);
+        assert!((scale1to1 - 6.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_wheel_zoom_keeps_the_point_under_the_cursor() {
+        let mut zoom = Zoom::new((1000.0, 800.0), (3000.0, 2000.0));
+        zoom.zoom_to(2.0, Some((100.0, 100.0)), false);
+        // A point of the photo, and where the stage shows it.
+        let point = (0.32, 0.41);
+        let before = zoom.on_stage(point);
+        let back = zoom.under(before);
+        assert!(
+            (back.0 - point.0).abs() < 1e-9 && (back.1 - point.1).abs() < 1e-9,
+            "{point:?} -> {back:?}"
+        );
+        // Zoom again about the point under the cursor.
+        zoom.zoom_factor(2.0, before);
+        let after = zoom.on_stage(point);
+        assert!(
+            (after.0 - before.0).abs() < 1e-9 && (after.1 - before.1).abs() < 1e-9,
+            "{before:?} -> {after:?}"
+        );
+    }
+
+    #[test]
+    fn a_pan_stops_at_the_photos_edges() {
+        let mut zoom = Zoom::new((1000.0, 800.0), (3000.0, 2000.0));
+        zoom.zoom_to(4.0, None, false);
+        zoom.pan(10_000.0, 10_000.0);
+        let (x, y, w, h) = zoom.rect();
+        assert!(
+            (x + w / 2.0 - (500.0 + (w - 1000.0) / 2.0)).abs() < 1e-9,
+            "held at the right edge"
+        );
+        assert!(
+            (y + h / 2.0 - (400.0 + (h - 800.0) / 2.0)).abs() < 1e-9,
+            "held at the bottom"
+        );
+        zoom.pan(-20_000.0, -20_000.0);
+        let (x, y, w, h) = zoom.rect();
+        assert!(
+            (x + w / 2.0 - (500.0 - (w - 1000.0) / 2.0)).abs() < 1e-9,
+            "held at the left"
+        );
+        assert!(
+            (y + h / 2.0 - (400.0 - (h - 800.0) / 2.0)).abs() < 1e-9,
+            "held at the top"
+        );
+        // A fit has nowhere to go.
+        zoom.preset("fit");
+        zoom.pan(200.0, 200.0);
+        assert_eq!(zoom.view, View::identity());
+    }
+
+    #[test]
+    fn the_filmstrip_keeps_the_current_frame_in_view() {
+        let layout = strip::Layout::new(60, 70.0, |_| LANDSCAPE);
+        let view = 700.0;
+        for selected in [0, 9, 40, 59] {
+            let scroll = layout.reveal(0.0, view, selected);
+            let (left, width) = layout.place(selected).unwrap();
+            assert!(
+                left - strip::PAD >= scroll - 0.001
+                    && left + width + strip::PAD <= scroll + view + 0.001,
+                "frame {selected} at {left}..{} not in {scroll}..{}",
+                left + width,
+                scroll + view
+            );
+        }
+    }
+
+    #[test]
+    fn a_dashed_box_walks_all_four_sides_in_segments() {
+        let path = dashed_box(100.0, 50.0);
+        // The perimeter is 300: dashes of 6 and gaps of 4 leave 30 segments.
+        assert_eq!(path.matches('M').count(), 30);
+        assert!(path.starts_with("M 0 0 L 6 0"));
+        assert!(path.ends_with(' '));
+    }
+
+    #[test]
+    fn the_default_strip_follows_the_window() {
+        assert_eq!(strip_default(1440.0), 96.0, "compact under 1600");
+        assert_eq!(strip_default(1200.0), 96.0);
+        assert_eq!(strip_default(1800.0), 120.0);
+        assert_eq!(strip_default(2560.0), 140.0, "large from 2400");
+        assert_eq!(strip_most(800.0, 120.0), 230.0);
+        assert_eq!(strip_most(100.0, 96.0), 88.0, "never under the least");
+    }
+}

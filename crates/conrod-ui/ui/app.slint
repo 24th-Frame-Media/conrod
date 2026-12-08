@@ -25,6 +25,8 @@ import { Splash } from "panel/splash.slint";
 import { SidePane, PaneEdge, FilmstripRegion } from "panel/panes.slint";
 import { KitPage, KitState } from "panel/kit.slint";
 import { WhatsNewSheet, WhatsNewState } from "panel/whats-new.slint";
+import { LoupePage, LoupeState, LoupeBox } from "panel/loupe.slint";
+import { FilmFrame, StripPlace } from "panel/filmstrip.slint";
 import { Breadcrumb, TitleBar, WindowEdges } from "panel/titlebar.slint";
 import { GridState, PhotoGrid } from "panel/photo-grid.slint";
 import { ScanPage } from "panel/scan.slint";
@@ -39,6 +41,8 @@ export {
 } from "globals.slint";
 export { KitState } from "panel/kit.slint";
 export { WhatsNewState, WhatsNewEntry, WhatsNewSection } from "panel/whats-new.slint";
+export { LoupeState, LoupeBox } from "panel/loupe.slint";
+export { FilmFrame, StripPlace } from "panel/filmstrip.slint";
 export { Chrome, Breadcrumb } from "panel/titlebar.slint";
 export { GridState } from "panel/photo-grid.slint";
 export { Thumb, ThumbChips, CellRow, GridPlace } from "panel/thumb-cell.slint";
@@ -284,6 +288,7 @@ export component App inherits Window {
     in-out property <[Breadcrumb]> crumbs: [{
         label: AppState.page == "kit" ? @tr("Control kit")
             : AppState.page == "splash" ? @tr("Starting")
+            : AppState.page == "loupe-demo" ? @tr("Loupe")
             : @tr("Library"),
         clickable: false,
         mono: false,
@@ -729,6 +734,13 @@ export component App inherits Window {
         data-home: Shell.dev-home;
     }
 
+    // The filmstrip and the loupe (L33), over mock frames.
+    LoupePage {
+        visible: AppState.page == "loupe-demo";
+        y: 40px;
+        height: parent.height - 40px;
+    }
+
     // The review grid's demo page (L31): the mock album as a contact sheet.
     PhotoGrid {
         visible: AppState.page == "grid-demo";
@@ -741,5 +753,4 @@ export component App inherits Window {
     WindowEdges {
         resize-window(direction) => { root.resize-window(direction); }
     }
-
 }

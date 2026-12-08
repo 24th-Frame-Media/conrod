@@ -1,0 +1,444 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Adapted from greycard crates/greycard-slint/ui/panel/strip.slint @0f3e037
+
+// The filmstrip, twice over:
+//
+// - `BurstFilmstrip`: one burst's frames in a row, fixed-size items, scrolled
+//   sideways, the selected frame kept in view. The stack grid's expanded card
+//   shows it too (L32), so it takes its frames, its item width and its
+//   selection as plain properties and asks its host nothing else.
+// - `Filmstrip`: the bottom section of the loupe: a head line, a collapse
+//   chevron, a drag on its top edge, and the navigation order's frames placed
+//   by `conrod-view`'s strip arithmetic through the host's pure callbacks.
+//
+// The cells' look is shared: a picture inside a selection ring, the name under
+// it, the keeper/cull mark over it. `StripCell` draws both.
+
+import { Theme } from "../theme.slint";
+import { DragEdge, Icon } from "../controls.slint";
+
+/// One frame of a strip: its row's identity, the picture in hand (empty until
+/// its thumbnail lands), and the marks a cull shows.
+export struct FilmFrame {
+    id: int,
+    name: string,
+    image: image,
+    /// Kept by the engine or by hand.
+    kept: bool,
+    /// The keeper was picked by the person, not the engine.
+    picked: bool,
+    culled: bool,
+    /// 0..5.
+    stars: int,
+    /// The engine's rank in the burst, 0 for none.
+    rank: int,
+}
+
+/// Where a row's cell is along the strip, its width, its picture's inset from
+/// the cell's left edge and the picture's width: the arithmetic in
+/// `conrod_view::strip`, answered by the host.
+export struct StripPlace {
+    x: length,
+    width: length,
+    inset: length,
+    photo: length,
+}
+
+/// The star a rating draws, filled in the accent or outlined when not.
+export component StarGlyph inherits Path {
+    in property <bool> filled: true;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    fill: root.filled ? Theme.accent : transparent;
+    stroke: root.filled ? Theme.accent : Theme.text-muted;
+    stroke-width: 1.5px;
+    commands: "M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z";
+}
+
+/// One frame's cell: the picture in its ring, the name below, the marks over.
+/// `cell-width` is the row's whole cell; the picture is centred in it when the
+/// cell is wider than the picture.
+component StripCell inherits Rectangle {
+    in property <FilmFrame> frame;
+    in property <bool> selected: false;
+    in property <length> photo: 70px;
+    in property <length> ring: 2px;
+    in property <length> inset: 0px;
+    in property <length> picture-width: 70px;
+    in property <length> name-height: 14px;
+    in property <string> label: "";
+    accessible-role: list-item;
+    accessible-label: root.label != "" ? root.label : root.frame.name;
+    accessible-item-selected: root.selected;
+    // A culled frame is still there to step to, dimmed as React dims it.
+    opacity: root.frame.culled ? 0.6 : 1.0;
+
+    // The ring and the selected ground hug the picture, never the name.
+    frame-plate := Rectangle {
+        x: root.inset;
+        y: 0;
+        width: root.picture-width + 2 * root.ring;
+        height: root.ring + root.photo + root.ring;
+        border-radius: Theme.radius-sm;
+        background: root.selected ? Theme.selection : transparent;
+        border-width: root.selected ? 2px : 0px;
+        border-color: Theme.accent-text;
+
+        Image {
+            x: root.ring;
+            y: root.ring;
+            width: root.picture-width;
+            height: root.photo;
+            source: root.frame.image;
+            image-fit: contain;
+        }
+    }
+    // The keeper and cull marks, at the picture's top right corner.
+    Rectangle {
+        visible: root.frame.kept || root.frame.culled;
+        x: root.inset + root.picture-width + 2 * root.ring - 15px;
+        y: root.ring + 2px;
+        width: 14px;
+        height: 14px;
+        border-radius: 7px;
+        background: root.frame.culled ? Theme.cull : Theme.keep;
+        border-width: 1px;
+        border-color: #00000060;
+        Icon {
+            width: 9px;
+            height: 9px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            source: root.frame.culled ? @image-url("../icons/x.svg") : @image-url("../icons/check.svg");
+            tint: #ffffff;
+        }
+    }
+    // The engine's rank, top left.
+    Rectangle {
+        visible: root.frame.rank > 0;
+        x: root.inset + root.ring + 2px;
+        y: root.ring + 2px;
+        width: 14px;
+        height: 14px;
+        border-radius: 7px;
+        background: #000000b3;
+        Text {
+            width: parent.width;
+            height: parent.height;
+            text: root.frame.rank;
+            color: #ffffff;
+            font-size: 9px;
+            font-weight: Theme.weight-semibold;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+    // The stars, bottom left of the picture: one star and the count.
+    Rectangle {
+        visible: root.frame.stars > 0;
+        x: root.inset + root.ring + 2px;
+        y: root.ring + root.photo - 15px;
+        width: 27px;
+        height: 14px;
+        border-radius: 7px;
+        background: #000000b3;
+        StarGlyph {
+            x: 2px;
+            y: 2px;
+            width: 10px;
+            height: 10px;
+        }
+        Text {
+            x: 13px;
+            width: parent.width - 15px;
+            height: parent.height;
+            text: root.frame.stars;
+            color: #ffffff;
+            font-size: 9px;
+            vertical-alignment: center;
+        }
+    }
+    name := Text {
+        x: 0;
+        y: root.ring + root.photo + 2px;
+        width: root.width;
+        height: root.name-height;
+        text: root.frame.name;
+        color: root.selected ? Theme.text : Theme.text-secondary;
+        font-size: Theme.font-xs;
+        horizontal-alignment: center;
+        vertical-alignment: top;
+        overflow: elide;
+        accessible-role: none;
+    }
+}
+
+/// One burst's frames in a row: fixed-width items, scrolled sideways by the
+/// wheel and dragged by the hand, the selected item kept in view when the
+/// selection changes. The stack grid's expanded burst card (L32) and the
+/// bottom filmstrip's own row both come from here.
+export component BurstFilmstrip inherits Rectangle {
+    in property <[FilmFrame]> frames;
+    /// The selected row's index in `frames`.
+    in property <int> selected: 0;
+    /// One item's width: its picture is 3:2 inside it.
+    in property <length> item-width: 120px;
+    in property <length> gap: Theme.space-2;
+    in property <length> pad: Theme.space-3;
+    /// The name under each picture.
+    in property <bool> names: true;
+    callback frame-selected(int);
+    callback frame-opened(int);
+    /// For a screen reader and the tests: what the row is.
+    in property <string> label: @tr("Burst frames");
+
+    clip: true;
+    accessible-role: list;
+    accessible-label: root.label;
+    out property <length> photo-height: root.item-width / 1.5;
+    out property <length> item-height: self.photo-height + (root.names ? 15px : 0px);
+    out property <length> content-width: root.frames.length == 0 ? 0px
+        : root.pad + root.frames.length * (root.item-width + root.gap) - root.gap + root.pad;
+
+    // A wheel over the row scrolls it sideways: the Flickable only moves in x,
+    // so a vertical wheel is turned here. The rows are inside the area, so
+    // their own presses reach them first.
+    TouchArea {
+        width: parent.width;
+        height: root.item-height;
+        scroll-event(e) => {
+            if (e.delta-y == 0px) { return reject; }
+            strip.content-x = clamp(strip.content-x - e.delta-y,
+                min(0px, strip.width - strip.content-width), 0px);
+            return accept;
+        }
+        strip := Flickable {
+            width: parent.width;
+            height: root.item-height;
+            content-width: max(self.width, root.content-width);
+            content-height: self.height;
+            interactive: true;
+            for f[i] in root.frames: item := Rectangle {
+                x: root.pad + i * (root.item-width + root.gap);
+                y: 0;
+                width: root.item-width;
+                height: root.item-height;
+                StripCell {
+                    width: parent.width;
+                    height: parent.height;
+                    frame: f;
+                    selected: i == root.selected;
+                    photo: root.photo-height;
+                    picture-width: min(root.photo-height * 1.5, parent.width - 4px);
+                    inset: (parent.width - self.picture-width - 4px) / 2;
+                    label: @tr("Frame {}", i + 1);
+                }
+                TouchArea {
+                    clicked => { root.frame-selected(i); }
+                    double-clicked => { root.frame-opened(i); }
+                }
+            }
+        }
+    }
+    // The selected item in view: the smallest scroll that shows it whole
+    // with a gap beside it, held to the row's ends.
+    changed selected => {
+        if (root.frames.length == 0) { return; }
+        let i = clamp(root.selected, 0, root.frames.length - 1);
+        let left = root.pad + i * (root.item-width + root.gap);
+        let right = left + root.item-width;
+        let at = -strip.content-x;
+        let wanted = left < at ? left - root.gap
+            : right > at + strip.width ? right + root.gap - strip.width
+            : at;
+        strip.content-x = clamp(-wanted,
+            min(0px, strip.width - strip.content-width), 0px);
+    }
+}
+
+/// The bottom section of the loupe: the head line, a collapse chevron, a drag
+/// on its top edge that resizes it, and the frames laid out by
+/// `conrod_view::strip` (the host answers the pure callbacks from the same
+/// numbers it tested).
+export component Filmstrip inherits Rectangle {
+    in property <[FilmFrame]> frames;
+    in property <int> selected: 0;
+    /// The pictures' height, from the panel's height by the page.
+    in property <length> photo: 70px;
+    /// The layout's number: changes as the shapes or the height do, so a
+    /// binding that asks `strip-place` asks again.
+    in property <int> shape: 0;
+    /// The head line ("Burst 1 · 12 frames · 3 keepers") and the next burst.
+    in property <string> head: "";
+    in property <string> next: "";
+    /// The Flickable's content offset, negative when scrolled along: the page
+    /// writes it to reveal a frame, and the strip reports the person's own
+    /// scrolls back.
+    in property <length> content-x: 0px;
+    callback frame-clicked(int);
+    /// A drag on the top edge, in pixels: the page clamps and applies it.
+    callback resized(length);
+    /// A double-click on the top edge: back to the default height.
+    callback reset();
+    callback collapse();
+    /// The person scrolled: the new content offset.
+    callback scrolled(length);
+    /// The row's visible width, for the page's reveal arithmetic.
+    callback view-changed(length);
+    pure callback strip-place(int, int) -> StripPlace;
+    pure callback strip-length(int) -> length;
+    in property <length> ring: 2px;
+    in property <length> pad-top: 8px;
+    in property <length> name-height: 14px;
+
+    clip: true;
+    background: Theme.canvas;
+    height: 100%;
+
+    Rectangle {
+        y: 0;
+        width: parent.width;
+        height: 1px;
+        background: Theme.border;
+    }
+    DragEdge {
+        y: 1px;
+        width: parent.width;
+        height: 4px;
+        label: @tr("Resize the filmstrip");
+        dragged(delta) => { root.resized(delta); }
+        evened => { root.reset(); }
+    }
+    // The head: the current burst's count and the one after it.
+    HorizontalLayout {
+        x: Theme.space-3;
+        y: 5px;
+        width: parent.width - Theme.space-3 - 36px;
+        height: 16px;
+        spacing: Theme.space-2;
+        Text {
+            text: root.head;
+            color: Theme.text-secondary;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            text: root.next;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+    }
+    // The collapse chevron, 32 by 14 at the top right, as React's.
+    collapse-button := Rectangle {
+        x: parent.width - 36px;
+        y: 4px;
+        width: 32px;
+        height: 14px;
+        border-radius: Theme.radius-sm;
+        background: collapse-ta.has-hover ? Theme.hover : transparent;
+        accessible-role: button;
+        accessible-label: @tr("Hide the filmstrip");
+        Icon {
+            width: 12px;
+            height: 12px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            source: @image-url("../icons/chevron-down.svg");
+            tint: Theme.text-secondary;
+        }
+        collapse-ta := TouchArea {
+            clicked => { root.collapse(); }
+        }
+    }
+    // The frames: placed by the host's strip arithmetic, drawn where it puts
+    // them. The Flickable drags; the wheel turns vertical motion into the
+    // row's own.
+    TouchArea {
+        x: 0;
+        y: 22px;
+        width: parent.width;
+        height: parent.height - self.y - 6px;
+        scroll-event(e) => {
+            if (e.delta-y == 0px) { return reject; }
+            strip.content-x = clamp(strip.content-x - e.delta-y,
+                min(0px, strip.width - strip.content-width), 0px);
+            return accept;
+        }
+        strip := Flickable {
+            width: parent.width;
+            height: parent.height;
+            content-width: max(self.width, root.strip-length(root.shape));
+            content-height: self.height;
+            changed width => { root.view-changed(self.width); }
+            changed content-x => { root.scrolled(self.content-x); }
+            for f[i] in root.frames: cell := Rectangle {
+                property <StripPlace> place: root.strip-place(i, root.shape);
+                x: self.place.x;
+                y: root.pad-top;
+                width: self.place.width;
+                height: root.ring + root.photo + root.ring + 2px + root.name-height;
+                StripCell {
+                    width: parent.width;
+                    height: parent.height;
+                    frame: f;
+                    selected: i == root.selected;
+                    photo: root.photo;
+                    ring: root.ring;
+                    inset: cell.place.inset;
+                    picture-width: cell.place.photo;
+                    name-height: root.name-height;
+                }
+                TouchArea {
+                    clicked => { root.frame-clicked(i); }
+                }
+            }
+        }
+    }
+    // The page's content offset lands in the Flickable. Written as a handler,
+    // not a binding: the Flickable owns its offset while the hand drags it.
+    changed content-x => { strip.content-x = root.content-x; }
+    // The row's scroll thumb along the foot, drawn at rest as the grid's is.
+    bar := Rectangle {
+        visible: strip.content-width > strip.width;
+        x: bar-ta.scroll-at;
+        y: parent.height - 5px;
+        width: bar-ta.thumb;
+        height: 3px;
+        border-radius: 2px;
+        background: bar-ta.has-hover || bar-ta.pressed ? Theme.scrollbar-thumb-hover : Theme.scrollbar-thumb;
+    }
+    bar-ta := TouchArea {
+        x: 8px;
+        y: parent.height - 8px;
+        width: parent.width - 16px;
+        height: 8px;
+        property <length> most: max(0px, strip.content-width - strip.width);
+        property <length> thumb: max(24px, self.width * self.width / max(self.width, strip.content-width));
+        property <length> scroll-at: self.most > 0 ? (self.width - self.thumb) * (-strip.content-x) / self.most : 0px;
+        property <length> from;
+        property <length> start;
+        pointer-event(e) => {
+            if (e.button != PointerEventButton.left) { return; }
+            if (e.kind == PointerEventKind.down) {
+                self.from = self.mouse-x;
+                self.start = strip.content-x;
+            }
+        }
+        moved => {
+            if (!self.pressed || self.most <= 0) { return; }
+            let by = (self.mouse-x - self.from) * self.most / max(1px, self.width - self.thumb);
+            strip.content-x = clamp(self.start + by, -self.most, 0px);
+        }
+        clicked => {
+            if (self.mouse-x < bar.x) {
+                strip.content-x = clamp(strip.content-x + strip.width, -self.most, 0px);
+            } else if (self.mouse-x > bar.x + bar.width) {
+                strip.content-x = clamp(strip.content-x - strip.width, -self.most, 0px);
+            }
+        }
+    }
+}
