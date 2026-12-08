@@ -126,6 +126,31 @@ mod tests {
 
     const PALETTES: [&Palette; 3] = [&CHARCOAL, &GREY, &LIGHT];
 
+    // Keep in step with `ui/theme.slint`'s `overlay-*`: the pills over a
+    // photograph are the same in every palette, since a picture's
+    // brightness does not follow the page's. Charcoal's dark words on
+    // Light's pale surface would vanish on the plate.
+    const OVERLAY_PLATE: Rgb = Rgb::new(0x00, 0x00, 0x00);
+    const OVERLAY_ALPHA: f64 = 0.8;
+    const OVERLAY_TEXT: Rgb = Rgb::new(0xf2, 0xf2, 0xf2);
+    const OVERLAY_DIM: Rgb = Rgb::new(0xb9, 0xb9, 0xbe);
+    const OVERLAY_BAD: Rgb = Rgb::new(0xf0, 0x78, 0x7c);
+    const OVERLAY_GOOD: Rgb = Rgb::new(0x4c, 0xc3, 0x8a);
+    const OVERLAY_WARN: Rgb = Rgb::new(0xcf, 0xae, 0x5a);
+
+    /// `top` drawn at `alpha` over `under`, as the renderer composites a
+    /// pill's translucent plate on the picture beneath it.
+    fn over(top: Rgb, alpha: f64, under: Rgb) -> Rgb {
+        let mix = |a: u8, b: u8| {
+            (f64::from(a) * alpha + f64::from(b) * (1.0 - alpha)).round() as u8
+        };
+        Rgb::new(
+            mix(top.r, under.r),
+            mix(top.g, under.g),
+            mix(top.b, under.b),
+        )
+    }
+
     /// The pairs every palette promises, with the least ratio allowed.
     const PAIRS: [(&str, fn(&Palette) -> Rgb, fn(&Palette) -> Rgb, f64); 9] = [
         ("on-accent on accent", |p| p.on_accent, |p| p.accent, 4.5),
@@ -250,5 +275,31 @@ mod tests {
                 palette.name
             );
         }
+    }
+
+    #[test]
+    fn every_pill_reads_on_its_plate_over_a_white_frame() {
+        // The plate's worst ground is a blown white photograph: 80 % black
+        // over it is #333333. Every mark the grid draws on the plate (the
+        // stars, the state marks, the burst's rank) must still read there,
+        // in every palette, since the plate does not change with the page.
+        let plate = over(OVERLAY_PLATE, OVERLAY_ALPHA, Rgb::new(255, 255, 255));
+        for (what, ink) in [
+            ("overlay-text", OVERLAY_TEXT),
+            ("overlay-dim", OVERLAY_DIM),
+            ("overlay-bad", OVERLAY_BAD),
+            ("overlay-good", OVERLAY_GOOD),
+            ("overlay-warn", OVERLAY_WARN),
+        ] {
+            let ratio = ink.contrast(plate);
+            assert!(
+                ratio >= 4.5,
+                "{what} on the overlay plate is {ratio:.2}:1, below 4.5:1"
+            );
+        }
+        // And a plate never brightens a mark: its own ink on it, over the
+        // darkest picture, reads too.
+        let dark = over(OVERLAY_PLATE, OVERLAY_ALPHA, Rgb::new(0, 0, 0));
+        assert!(OVERLAY_DIM.contrast(dark) > OVERLAY_DIM.contrast(plate));
     }
 }

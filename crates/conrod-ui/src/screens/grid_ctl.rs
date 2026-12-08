@@ -227,10 +227,17 @@ impl GridCtl {
         self.rows.borrow().len() as i32
     }
 
+    /// The width a cell is drawn at: `self.cell` is the least it may be,
+    /// and `grid::cell_width` shares the sheet's room among the columns
+    /// that fit, so the row fills the sheet as React's grid does.
+    fn fit(&self) -> f32 {
+        grid::cell_width(self.width.get(), self.cell.get())
+    }
+
     /// The rows a page moves: what the sheet's height fits at the common
     /// row pitch, at least one.
     fn page_rows(&self) -> i32 {
-        let pitch = grid::common_pitch(self.cell.get());
+        let pitch = grid::common_pitch(self.fit());
         if pitch <= 0.0 {
             return 1;
         }
@@ -240,7 +247,7 @@ impl GridCtl {
     /// The layout at the current cell size, columns and shapes: the one
     /// last made when nothing changed, else made now.
     fn layout(&self) -> Rc<Layout> {
-        let cell = self.cell.get();
+        let cell = self.fit();
         let columns = self.columns.get();
         let count = self.count();
         let shape = self.shape.get();
@@ -258,10 +265,11 @@ impl GridCtl {
         made
     }
 
-    /// Where row `row` sits, from the layout and the window's width:
-    /// centred as `grid::slack` has it, on the row's top.
+    /// Where row `row` sits, from the layout and the window's width: the
+    /// padding, then its column of cells as wide as the row's share, on
+    /// the row's top.
     fn place(&self, row: i32) -> GridPlace {
-        let cell = self.cell.get();
+        let cell = self.fit();
         let layout = self.layout();
         let aspect = self
             .rows
@@ -271,7 +279,7 @@ impl GridCtl {
             .unwrap_or(0.0);
         match layout.place(row) {
             Some(place) => {
-                let left = grid::PAD + grid::slack(self.width.get(), cell, self.columns.get());
+                let left = grid::PAD;
                 GridPlace {
                     x: (left + place.col as f32 * (cell + grid::GAP)).into(),
                     y: (grid::PAD + place.y).into(),
@@ -342,7 +350,7 @@ impl GridCtl {
         };
         let state = app.global::<GridState>();
         state.set_columns(self.columns.get());
-        state.set_cell_size(self.cell.get());
+        state.set_cell_size(self.fit());
         state.set_scroll(self.scroll.get());
         state.set_max_scroll(self.max_scroll.get());
         state.set_count(self.count());
@@ -393,7 +401,7 @@ impl GridCtl {
         self.thumbs.request(
             id,
             path,
-            grid::render_size(self.cell.get()),
+            grid::render_size(self.fit()),
             priority,
             self.generation.get(),
         );
@@ -880,7 +888,8 @@ mod tests {
         let layout = ctl.layout();
         let place = layout.place(focused).expect("the focused row");
         let top = grid::PAD + place.y;
-        let bottom = top + 117.0 + grid::LABEL;
+        let room = grid::picture_room(ctl.fit(), 2.0 / 3.0);
+        let bottom = top + room + grid::LABEL;
         assert!(top >= ctl.scroll.get() - 1.0, "the row's top is on screen");
         assert!(
             bottom <= ctl.scroll.get() + ctl.height.get() + 1.0,
@@ -927,6 +936,15 @@ mod tests {
             ctl.wheel(-120.0, true);
         }
         assert_eq!(ctl.cell.get(), grid::STEPS[grid::STEPS.len() - 1]);
+    }
+
+    #[test]
+    fn the_caption_has_two_lines_under_the_picture() {
+        // The cell draws its caption in `label-height`, which
+        // `photo-grid.slint` sets to `grid::LABEL`: React's `.body`, the
+        // file's name and then the car's chips. A footer a line short
+        // would clip the chips and a line long would leave a gap.
+        assert_eq!(grid::LABEL, 44.0);
     }
 
     #[test]
