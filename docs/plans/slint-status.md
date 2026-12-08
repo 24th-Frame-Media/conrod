@@ -20,7 +20,7 @@ Branch: `feat/slint-ui` · Plan: `docs/plans/slint-port.md` · Orchestrator: Sub
 | L30-images | merged | ses_dac9f6005ffesrUwvZF2rdg86D | slint/L30-images | fb226d9 / 4cfdec2 | conrod-ui 62 tests; no DCT-scaled decode (zune); HDR skip missing -> L30b |
 | L30b-hdr | merged | ses_dac12edeeffeB7Huu3EYS6hOtx | slint/L30b-hdr | b040108 / 7502c4b | conrod-ui 67; HDR path untested on real hardware (R-GATE-1 item) DeepSeek; was todo | | | | Detect Windows Advanced Color/HDR (DisplayConfig advanced color info) and skip the lcms transform; plan risk table line 721 |
 | L31-grid | merged | ses_dac12c23effePjJssgMFTtrJQu | slint/L31-grid | 94982f7 / f893676+8ce3861 | SubQ |
-| L31c-grid-fix | running | ses_dab1f2d8cffenstex7BjQ1kuVT | slint/L31c-grid-fix | | Sonnet must-fix: caption/chips, Light pill contrast, undo icon, #N rank, 900 px gutters |
+| L31c-grid-fix | merged | ses_dab1f2d8cffenstex7BjQ1kuVT | slint/L31c-grid-fix | 429fa84 / c0f16a0 | grid::LABEL 22->44, overlay-* tokens | Sonnet must-fix: caption/chips, Light pill contrast, undo icon, #N rank, 900 px gutters |
 | L47d-scan-fix | merged | ses_dab1f11e8ffeZUclchj7gIQ0mT | slint/L47d-scan-fix | 1b2974b / c3c89eb | | Sonnet must-fix: top-align, found row, overall bar, banner layout, bordered secondaries |
 | L12c-kit-fix | merged | ses_dab1ef446ffe8We5sAfwn7HhgY | slint/L12c-kit-fix | 2b19ab6 / 6e6a949 | Grey text ladder compressed (muted vs secondary 1.08:1) - re-review | Sonnet should-fix: range fill, muted contrast, missing sheet/confirm/toast shots |
 | L32-stacks | running | ses_daa030e73ffe8vB9maAYvX2gmS | slint/L32-stacks | | SubQ |
@@ -40,13 +40,13 @@ Branch: `feat/slint-ui` · Plan: `docs/plans/slint-port.md` · Orchestrator: Sub
 | L43-detections | todo | | | | |
 | L44-review-sheets | todo | | | | |
 | L45-loupe-compare | todo | | | | |
-| L46a-import | running | ses_dab21a1d6ffe6cgssrXYPpEIpE | slint/L46a-import | | DeepSeek; L46b advanced todo |
+| L46a-import | merged | ses_dab21a1d6ffe6cgssrXYPpEIpE | slint/L46a-import | 1919363 | | DeepSeek; L46b advanced todo |
 | L47a-scan | merged | ses_dabc0c9feffe0qKSu9xyR8W2rO | slint/L47a-scan | 4adb5df / merge after 3ccd991 | open: hero/notice actions local, need shell wiring | DeepSeek; L47b flow, L47c workers todo |
 | L48-identify | todo | | | | |
 | L49a-library | running | ses_dab218f15ffeVM4X357GrBrDFO | slint/L49a-library | | DeepSeek; L49b global stats todo |
 | L50-known-bench | todo | | | | |
 | L51a-settings | running | ses_dabc0da1bffe4Uu9bXTMwZCFuS | slint/L51a-settings | | SubQ; L51b todo |
-| L52a-ai | running | ses_dab217c4bffeb1dJ9uIFIqS4DQ | slint/L52a-ai | | SubQ; L52b todo |
+| L52a-ai | merged | ses_dab217c4bffeb1dJ9uIFIqS4DQ | slint/L52a-ai | a92d5de | SubQ; L52b todo |
 | L53a-wizard | running | ses_dabc0b9baffepg45bCInm7LJ3L | slint/L53a-wizard | | DeepSeek; L53b todo |
 | L60-os | todo | | | | |
 | L61-updater | merged (Rust half) | ses_dad0aad80ffe1kgTOZuGKzyXZe | slint/L61-updater | 8c5260c / merge 3a7a3d6 | 24 UI tests, xwin pass; settings UI deferred to L51 |
@@ -130,3 +130,16 @@ Measured on the laptop over SSH (scheduled task in the user session), 9,349-fram
   workspace crate; deps still shared. Cost: ~5 GB of crate copies per active worktree -> disk is now
   the lane cap (~8 build lanes). scripts/slint-prune.sh (automation aut_255fca7750018q22WDL7mLidsV,
   every 30 min) drops copies untouched >90 min and target/out dirs of removed worktrees.
+
+## Integration debt (for lane L36-integrate, after the Wave 4 screens land)
+Screens are built standalone (`--page`/`--sheet` demos); these joins are owed:
+- Sheets into the shell's `// SHEET:` slots: Import (L46a `ImportSheet` sits beside the shell's empty
+  import Sheet; bind Shell.sheet-import <-> ImportState.open, sidebar Import photos + Ctrl+I open it,
+  start -> navigate to Scan for the new album), wizard (L53a), whats-new, export/shoot/... as they land.
+- Pages into `// PAGE:` slots: settings (L51a) hosting AiSettingsView (L52a) in Photo reading; library
+  (L49a); grid/stacks/loupe as Review subviews; scan (already in its slot).
+- Scan actions (L47a): pause/resume_scan/stop/retry/unqueue/stage_pause/stage_skip are local mock
+  transitions -> bridge calls; job label/queue names from `jobs`.
+- Settings edits from L52a's AI view persist through L51a's save bar.
+- Drop overlay + folder drop (L60) -> import sheet `folder-edited`.
+- Presets: `settings.preset_overrides` read now; switch to the capability command when the engine lands it.
