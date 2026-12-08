@@ -60,18 +60,20 @@ mod tests {
     // Keep in step with `ui/theme.slint`: the same palettes and the same
     // semantic pairs. The Light accent and fill are one 2 % lightness
     // step darker than the brief's #a86c0c, which read only 4.19:1
-    // against `on-accent`; the step takes it to 4.63:1. `text-muted` is
-    // also checked on a chip's plate (`base`) and on a raised plate (the
-    // spinner's ring), where a dimmed zero chip and the ring that has no
-    // accent arc yet must still be seen.
+    // against `on-accent`; the step takes it to 4.63:1. A hint is read at
+    // 11 px, so `text-muted` has to clear 4.5:1 on every plate it sits on
+    // (a section body is `raised`, a sheet's is `sheet`), and the words of
+    // a zero chip are a deliberate step below that, at 3:1 on their plate.
     struct Palette {
         name: &'static str,
         surface: Rgb,
         base: Rgb,
         raised: Rgb,
+        sheet: Rgb,
         text: Rgb,
         text_secondary: Rgb,
         text_muted: Rgb,
+        text_dim: Rgb,
         accent: Rgb,
         accent_text: Rgb,
         on_accent: Rgb,
@@ -82,9 +84,11 @@ mod tests {
         surface: Rgb::new(0x1e, 0x1e, 0x1e),
         base: Rgb::new(0x17, 0x17, 0x17),
         raised: Rgb::new(0x26, 0x26, 0x26),
+        sheet: Rgb::new(0x23, 0x23, 0x23),
         text: Rgb::new(0xec, 0xec, 0xec),
         text_secondary: Rgb::new(0xa9, 0xa9, 0xa9),
-        text_muted: Rgb::new(0x73, 0x73, 0x73),
+        text_muted: Rgb::new(0x96, 0x96, 0x96),
+        text_dim: Rgb::new(0x7c, 0x7c, 0x7c),
         accent: Rgb::new(0xe3, 0xa8, 0x3a),
         accent_text: Rgb::new(0xe3, 0xa8, 0x3a),
         on_accent: Rgb::new(0x1a, 0x14, 0x07),
@@ -95,9 +99,11 @@ mod tests {
         surface: Rgb::new(0x49, 0x49, 0x49),
         base: Rgb::new(0x41, 0x41, 0x41),
         raised: Rgb::new(0x4f, 0x4f, 0x4f),
+        sheet: Rgb::new(0x4c, 0x4c, 0x4c),
         text: Rgb::new(0xf4, 0xf4, 0xf4),
         text_secondary: Rgb::new(0xd2, 0xd2, 0xd2),
-        text_muted: Rgb::new(0xa3, 0xa3, 0xa3),
+        text_muted: Rgb::new(0xc9, 0xc9, 0xc9),
+        text_dim: Rgb::new(0xad, 0xad, 0xad),
         accent: Rgb::new(0xe3, 0xa8, 0x3a),
         accent_text: Rgb::new(0xef, 0xbb, 0x58),
         on_accent: Rgb::new(0x1a, 0x14, 0x07),
@@ -108,9 +114,11 @@ mod tests {
         surface: Rgb::new(0xf4, 0xf4, 0xf4),
         base: Rgb::new(0xed, 0xed, 0xed),
         raised: Rgb::new(0xfa, 0xfa, 0xfa),
+        sheet: Rgb::new(0xef, 0xef, 0xef),
         text: Rgb::new(0x16, 0x16, 0x16),
         text_secondary: Rgb::new(0x3f, 0x3f, 0x3f),
-        text_muted: Rgb::new(0x5f, 0x5f, 0x5f),
+        text_muted: Rgb::new(0x4f, 0x4f, 0x4f),
+        text_dim: Rgb::new(0x5f, 0x5f, 0x5f),
         accent: Rgb::new(0x9e, 0x66, 0x0b),
         accent_text: Rgb::new(0x7a, 0x52, 0x00),
         on_accent: Rgb::new(0xff, 0xfa, 0xf0),
@@ -119,7 +127,7 @@ mod tests {
     const PALETTES: [&Palette; 3] = [&CHARCOAL, &GREY, &LIGHT];
 
     /// The pairs every palette promises, with the least ratio allowed.
-    const PAIRS: [(&str, fn(&Palette) -> Rgb, fn(&Palette) -> Rgb, f64); 6] = [
+    const PAIRS: [(&str, fn(&Palette) -> Rgb, fn(&Palette) -> Rgb, f64); 9] = [
         ("on-accent on accent", |p| p.on_accent, |p| p.accent, 4.5),
         (
             "accent-text on surface",
@@ -135,8 +143,26 @@ mod tests {
             4.5,
         ),
         (
-            "a zero chip's label on its plate",
+            "a hint on the surface",
             |p| p.text_muted,
+            |p| p.surface,
+            4.5,
+        ),
+        (
+            "a hint in a section body",
+            |p| p.text_muted,
+            |p| p.raised,
+            4.5,
+        ),
+        (
+            "a hint in a sheet",
+            |p| p.text_muted,
+            |p| p.sheet,
+            4.5,
+        ),
+        (
+            "a zero chip's label on its plate",
+            |p| p.text_dim,
             |p| p.base,
             3.0,
         ),
@@ -204,13 +230,25 @@ mod tests {
     }
 
     #[test]
-    fn muted_text_is_a_label_only() {
-        // Documented rather than enforced: Charcoal keeps `text-muted` at
-        // 3.6:1 on its surface, for the labels of disabled controls only.
-        let ratio = Rgb::new(0x73, 0x73, 0x73).contrast(CHARCOAL.surface);
-        assert!(
-            (3.5..4.5).contains(&ratio),
-            "charcoal muted text measured {ratio:.2}:1"
-        );
+    fn a_hint_clears_the_readable_word_bar_and_a_zero_chip_steps_one_below_it() {
+        // The muted ink is words, not decoration: 4.5:1 wherever a hint or a
+        // count sits, and `text-dim`, the zero chip's ink, is still a
+        // deliberate step down from it on a plate. Pin both so a future
+        // palette edit cannot quietly make the step vanish or drop the dim
+        // words under 3:1.
+        for palette in PALETTES {
+            let muted = palette.text_muted.contrast(palette.surface);
+            let dim = palette.text_dim.contrast(palette.base);
+            assert!(
+                muted > dim,
+                "{}: a hint ({muted:.2}:1) must read above a dimmed chip ({dim:.2}:1)",
+                palette.name
+            );
+            assert!(
+                dim >= 3.0,
+                "{}: a zero chip's label is {dim:.2}:1, below 3:1",
+                palette.name
+            );
+        }
     }
 }
