@@ -10,6 +10,7 @@ Branch: `feat/slint-ui` · Plan: `docs/plans/slint-port.md` · Orchestrator: Sub
 | L10-core | merged | ses_dae5bf720ffeckFpTi3wWseZkj | slint/L10-core | 5ef77fa / merge b3ec509 | engine review 10 pass 2 ignored, UI smoke 1, xwin pass |
 | L11-theme | merged | ses_dadda26deffezALjDrRptIx5hq | slint/L11-theme | b43a0cd / merge | 6 contrast tests, kitcheck builds, 31 icons; light accent -> #9e660b |
 | L12-kit | merged | ses_dada2f3f8ffeQ86Rv9106kojxX | slint/L12-kit | b8e3d66 / merge 3825601 | 4 kit tests + full controls; 6 gallery/overlay snapshots |
+| L12b-polish | todo | | | | Fix target/slint/reviews/L12-kit-sonnet.md (theme palettes, slider fills, sheet column, toast corner, control heights); deps L12 |
 | L20-P1 | merged | ses_dadda26d9ffewf8XZOqffquMVU | slint/L20-P1 | f63b86e / merge ee63b13 | 94 tests (97 JS - 3 explained) |
 | L21-P2 | merged | ses_dada3adebffelIwnmPgSY0Ddjf | slint/L21-P2 | 4d63675 / merge 2b69791 | 197 total view tests |
 | L22-P3 | merged | ses_dada3ade7ffepVjcKD6zxW04xl | slint/L22-P3 | fd8c386 / merge 2968a01 | 183 tests (186 JS - 3 cross-lane) |
@@ -36,7 +37,7 @@ Branch: `feat/slint-ui` · Plan: `docs/plans/slint-port.md` · Orchestrator: Sub
 | L52-ai-settings | todo | | | | |
 | L53-wizard-lr | todo | | | | |
 | L60-os | todo | | | | |
-| L61-updater | running | ses_dad0aad80ffe1kgTOZuGKzyXZe | slint/L61-updater | | Wave 5, Rust/packaging half; UI part waits for L51 |
+| L61-updater | merged (Rust half) | ses_dad0aad80ffe1kgTOZuGKzyXZe | slint/L61-updater | 8c5260c / merge 3a7a3d6 | 24 UI tests, xwin pass; settings UI deferred to L51 |
 | L70-parity | todo | | | | |
 | L71-cutover | todo | | | | |
 
