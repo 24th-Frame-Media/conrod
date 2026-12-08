@@ -9,10 +9,12 @@
 //! deliberately a linear probe: adding a class means retraining a few seconds of
 //! logistic regression, not a GPU run, and the shipped tower never changes.
 //!
-//! Preprocessing is the taste experiment's squash to 224x224: a race car fills
-//! a wide crop, and squashing keeps the whole car rather than cropping its nose
-//! and tail away. The Rust and Python sides must stay identical (LANCZOS,
-//! ImageNet mean/std, CLS token, unit norm).
+//! Preprocessing is whatever the head was trained with: it records its own
+//! input `width`/`height` (or the older square `edge`, default 224) and whether
+//! the crop was squashed or letterboxed. A race car fills a wide crop, so a
+//! wide head keeps more detail and squashing keeps the whole car rather than
+//! cropping its nose and tail away. The Rust and Python sides must stay
+//! identical (LANCZOS, ImageNet mean/std, CLS token, unit norm).
 
 use crate::detect::Device;
 use crate::imageops::{Filter, Rgb};
@@ -22,7 +24,7 @@ use ort::value::Tensor;
 use serde_json::Value;
 use std::path::Path;
 
-/// The tower's input geometry.
+/// The tower input edge a head gets when it names no size at all.
 pub const EDGE: usize = 224;
 const MEAN: [f32; 3] = [0.485, 0.456, 0.406];
 const STD: [f32; 3] = [0.229, 0.224, 0.225];
@@ -75,6 +77,11 @@ pub struct Head {
     pub temperature: f32,
     pub threshold: f32,
     pub fit: Fit,
+    /// The tower input this head was fitted for. Older heads only carried a
+    /// square `edge`; the trainer now writes a real width and height so a wide
+    /// crop reaches the tower without being squashed into a square.
+    pub width: usize,
+    pub height: usize,
     /// Per-domain calibration: a race album and a road album want different
     /// abstain points for the same weights. Each entry is (temperature,
     /// threshold) keyed by domain, fitted on that domain's own val split.
@@ -95,19 +102,20 @@ pub struct Hierarchy {
     pub class_make: Vec<usize>,
 }
 
-/// Scale a crop to fit inside `edge` without distorting it, and centre it on a
-/// neutral grey field. The padding colour is the one the training pipeline uses.
-fn fit_letterbox(image: &Rgb, edge: usize) -> Rgb {
+/// Scale a crop to fit inside `width` x `height` without distorting it, and
+/// centre it on a neutral grey field. The padding colour is the one the
+/// training pipeline uses.
+fn fit_letterbox(image: &Rgb, width: usize, height: usize) -> Rgb {
     let (w, h) = (image.width, image.height);
-    let scale = (edge as f32 / w as f32).min(edge as f32 / h as f32);
-    let nw = ((w as f32 * scale).round() as usize).clamp(1, edge);
-    let nh = ((h as f32 * scale).round() as usize).clamp(1, edge);
+    let scale = (width as f32 / w as f32).min(height as f32 / h as f32);
+    let nw = ((w as f32 * scale).round() as usize).clamp(1, width);
+    let nh = ((h as f32 * scale).round() as usize).clamp(1, height);
     let scaled = image.resize(nw, nh, Filter::Lanczos);
-    let (ox, oy) = ((edge - nw) / 2, (edge - nh) / 2);
-    let mut out = Rgb::new(edge, edge, vec![114u8; edge * edge * 3]);
+    let (ox, oy) = ((width - nw) / 2, (height - nh) / 2);
+    let mut out = Rgb::new(width, height, vec![114u8; width * height * 3]);
     for y in 0..nh {
         let src = y * nw * 3;
-        let dst = ((y + oy) * edge + ox) * 3;
+        let dst = ((y + oy) * width + ox) * 3;
         out.data[dst..dst + nw * 3].copy_from_slice(&scaled.data[src..src + nw * 3]);
     }
     out
@@ -174,6 +182,19 @@ impl Head {
             Some("letterbox") => Fit::Letterbox,
             _ => Fit::Squash,
         };
+        // The old trainer wrote only a square `edge`; the new one adds a real
+        // width and height (DINOv2 is patch-14, so they need not be equal).
+        // Each axis falls back to the old key, then to the historic 224, so an
+        // old head keeps exactly the input it always had.
+        let size = |key: &str| {
+            doc["preprocess"][key]
+                .as_u64()
+                .filter(|&v| v > 0)
+                .map(|v| v as usize)
+        };
+        let edge = size("edge").unwrap_or(EDGE);
+        let width = size("width").unwrap_or(edge);
+        let height = size("height").unwrap_or(edge);
         let temperature = doc["temperature"].as_f64().unwrap_or(1.0) as f32;
         let threshold = doc["threshold"].as_f64().unwrap_or(0.5) as f32;
         if !temperature.is_finite() || temperature <= 0.0 {
@@ -234,6 +255,8 @@ impl Head {
             temperature,
             threshold,
             fit,
+            width,
+            height,
             domains,
             hierarchy,
         })
@@ -246,6 +269,32 @@ impl Head {
             .iter()
             .find(|(name, _, _)| name == domain)
             .map_or((self.temperature, self.threshold), |(_, t, th)| (*t, *th))
+    }
+
+    /// The tower input this head was fitted for, in pixels.
+    pub fn input_size(&self) -> (usize, usize) {
+        (self.width, self.height)
+    }
+
+    /// Fit one crop to this head's input box, before normalisation.
+    fn fit_image(&self, image: &Rgb) -> Rgb {
+        match self.fit {
+            Fit::Squash => image.resize(self.width, self.height, Filter::Lanczos),
+            Fit::Letterbox => fit_letterbox(image, self.width, self.height),
+        }
+    }
+
+    /// One crop as the tower's input: NCHW floats at this head's own size.
+    fn input(&self, image: &Rgb) -> ([usize; 4], Vec<f32>) {
+        let fitted = self.fit_image(image);
+        let plane = self.width * self.height;
+        let mut data = vec![0f32; 3 * plane];
+        for (i, px) in fitted.data.as_chunks::<3>().0.iter().enumerate() {
+            for c in 0..3 {
+                data[c * plane + i] = (f32::from(px[c]) / 255.0 - MEAN[c]) / STD[c];
+            }
+        }
+        ([1, 3, self.height, self.width], data)
     }
 
     /// The top class for one embedding, or `None` when the calibrated answer is
@@ -590,19 +639,8 @@ impl VehicleClassifier {
     }
 
     fn embed(&mut self, image: &Rgb) -> Result<Vec<f32>, String> {
-        let square = match self.head.fit {
-            Fit::Squash => image.resize(EDGE, EDGE, Filter::Lanczos),
-            Fit::Letterbox => fit_letterbox(image, EDGE),
-        };
-        let plane = EDGE * EDGE;
-        let mut data = vec![0f32; 3 * plane];
-        for (i, px) in square.data.as_chunks::<3>().0.iter().enumerate() {
-            for c in 0..3 {
-                data[c * plane + i] = (f32::from(px[c]) / 255.0 - MEAN[c]) / STD[c];
-            }
-        }
-        let tensor = Tensor::from_array(([1usize, 3, EDGE, EDGE], data))
-            .map_err(|e| e.to_string())?;
+        let (shape, data) = self.head.input(image);
+        let tensor = Tensor::from_array((shape, data)).map_err(|e| e.to_string())?;
         let outputs = self
             .session
             .run(ort::inputs![tensor])
@@ -649,6 +687,26 @@ mod tests {
             "classes": classes, "weights": weights, "bias": vec![0.0; n]
         })
         .to_string()
+    }
+
+    /// A small non-uniform crop: a flat image would hide a wrong resize.
+    fn synthetic_image() -> Rgb {
+        let (w, h) = (60, 20);
+        let mut data = Vec::with_capacity(w * h * 3);
+        for y in 0..h {
+            for x in 0..w {
+                data.push((x * 4) as u8);
+                data.push((y * 11) as u8);
+                data.push(((x + y) * 2) as u8);
+            }
+        }
+        Rgb::new(w, h, data)
+    }
+
+    /// The 224 square squash every old head used, kept here as the reference
+    /// the new code must reproduce byte for byte.
+    fn legacy_squash(image: &Rgb) -> Rgb {
+        image.resize(EDGE, EDGE, Filter::Lanczos)
     }
 
     #[test]
@@ -765,7 +823,7 @@ mod tests {
         // A 3:1 crop must keep the car's proportions and gain grey bars, which
         // is what a race crop looks like after the tower's own 224 square.
         let wide = Rgb::new(60, 20, vec![200u8; 60 * 20 * 3]);
-        let fit = fit_letterbox(&wide, 32);
+        let fit = fit_letterbox(&wide, 32, 32);
         assert_eq!((fit.width, fit.height), (32, 32));
         let at = |x: usize, y: usize| &fit.data[(y * 32 + x) * 3..(y * 32 + x) * 3 + 3];
         assert_eq!(at(16, 16), &[200, 200, 200], "the crop fills the middle band");
@@ -778,6 +836,86 @@ mod tests {
         let mut doc = json.clone();
         doc["preprocess"] = serde_json::json!({ "geometry": "letterbox" });
         assert_eq!(Head::parse(&doc.to_string()).unwrap().fit, Fit::Letterbox);
+    }
+
+    #[test]
+    fn an_old_head_keeps_the_224_square_input() {
+        let mut doc: Value = serde_json::from_str(&head_json(2, 4)).unwrap();
+        doc["preprocess"] = serde_json::json!({
+            "edge": 224, "resize": "lanczos",
+            "mean": [0.485, 0.456, 0.406], "std": [0.229, 0.224, 0.225],
+            "normalise": true
+        });
+        let head = Head::parse(&doc.to_string()).unwrap();
+        assert_eq!(head.fit, Fit::Squash);
+        assert_eq!(head.input_size(), (224, 224));
+        let image = synthetic_image();
+        assert_eq!(
+            head.fit_image(&image).data,
+            legacy_squash(&image).data,
+            "an old head's pixels are unchanged"
+        );
+        let (shape, planes) = head.input(&image);
+        assert_eq!(shape, [1, 3, 224, 224]);
+        assert_eq!(planes.len(), 3 * 224 * 224);
+        // No preprocess block at all is the same 224 square.
+        let bare = Head::parse(&head_json(2, 4)).unwrap();
+        assert_eq!(bare.input_size(), (224, 224));
+    }
+
+    #[test]
+    fn a_head_without_width_and_height_falls_back_to_edge() {
+        let mut doc: Value = serde_json::from_str(&head_json(2, 4)).unwrap();
+        doc["preprocess"] = serde_json::json!({ "edge": 448 });
+        assert_eq!(Head::parse(&doc.to_string()).unwrap().input_size(), (448, 448));
+        // One axis named, the other still follows the old key.
+        doc["preprocess"] = serde_json::json!({ "edge": 224, "width": 448 });
+        assert_eq!(Head::parse(&doc.to_string()).unwrap().input_size(), (448, 224));
+    }
+
+    #[test]
+    fn a_wide_letterbox_head_pads_to_its_own_width_and_height() {
+        let mut doc: Value = serde_json::from_str(&head_json(2, 4)).unwrap();
+        // New keys the Rust side does not read must not upset the parse.
+        doc["tower_base"] = serde_json::json!("facebook/dinov2-base");
+        doc["preprocess"] = serde_json::json!({
+            "edge": 224, "width": 448, "height": 224, "resize": "lanczos",
+            "geometry": "letterbox",
+            "mean": [0.485, 0.456, 0.406], "std": [0.229, 0.224, 0.225],
+            "normalise": true
+        });
+        let head = Head::parse(&doc.to_string()).unwrap();
+        assert_eq!(head.input_size(), (448, 224));
+        assert_eq!(head.fit, Fit::Letterbox);
+        let image = synthetic_image(); // 60x20
+        let fitted = head.fit_image(&image);
+        assert_eq!((fitted.width, fitted.height), (448, 224));
+        let at = |x: usize, y: usize| &fitted.data[(y * 448 + x) * 3..(y * 448 + x) * 3 + 3];
+        // scale = min(448/60, 224/20): full width, 149 rows, 37 rows on top.
+        assert_eq!(at(10, 0), &[114, 114, 114], "top bar is padding");
+        assert_eq!(at(10, 36), &[114, 114, 114], "last padded row");
+        assert_ne!(at(10, 37), &[114, 114, 114], "content starts here");
+        assert_eq!(at(10, 223), &[114, 114, 114], "bottom bar is padding");
+        assert_ne!(at(0, 112), &[114, 114, 114], "content spans the full width");
+        let (shape, planes) = head.input(&image);
+        assert_eq!(shape, [1, 3, 224, 448]);
+        assert_eq!(planes.len(), 3 * 224 * 448);
+    }
+
+    #[test]
+    fn a_wide_squash_head_stretches_to_its_own_shape() {
+        let mut doc: Value = serde_json::from_str(&head_json(2, 4)).unwrap();
+        doc["preprocess"] = serde_json::json!({ "width": 448, "height": 224, "geometry": "squash" });
+        let head = Head::parse(&doc.to_string()).unwrap();
+        assert_eq!(head.fit, Fit::Squash);
+        let image = synthetic_image();
+        assert_eq!(
+            head.fit_image(&image).data,
+            image.resize(448, 224, Filter::Lanczos).data
+        );
+        let (shape, planes) = head.input(&image);
+        assert_eq!(shape, [1, 3, 224, 448]);
+        assert_eq!(planes.len(), 3 * 224 * 448);
     }
 
     #[test]
