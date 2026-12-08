@@ -13,6 +13,7 @@ slint::include_modules!();
 mod bridge;
 mod capture;
 mod images;
+mod screens;
 #[cfg(test)]
 mod testing;
 
@@ -64,6 +65,16 @@ fn run() -> Result<(), String> {
         app.window()
             .set_size(slint::LogicalSize::new(width, height));
     }
+    // The theme and the kit gallery's sample data. `--theme` names one of the
+    // three palettes; anything else stays Charcoal. `--state` opens an overlay
+    // over the gallery for a snapshot (`sheet`, `confirm`, `toast`).
+    let theme = match cli.theme.as_deref() {
+        Some("grey") => "grey",
+        Some("light") => "light",
+        _ => "charcoal",
+    };
+    app.global::<Theme>().set_name(theme.into());
+    screens::kit::install(&app, cli.state.as_deref());
 
     // Frames drawn, for the snapshot's idle test.
     capture::install(&app);
@@ -181,7 +192,7 @@ fn run() -> Result<(), String> {
 
     // From L11 the screens read these; L10 accepts them now so capture scripts
     // keep the same shape between lanes.
-    let _ = (&cli.state, &cli.theme, &cli.sheet);
+    let _ = &cli.sheet;
     let _ = cli.frames;
 
     slint::run_event_loop().map_err(|error| format!("the event loop: {error}"))?;

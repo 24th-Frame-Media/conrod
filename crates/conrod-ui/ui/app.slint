@@ -3,6 +3,7 @@
 // with the theme and control kits.
 
 import { AppState, Startup } from "globals.slint";
+import { KitPage, KitState } from "panel/kit.slint";
 
 // Every global and struct the Rust side names must be exported from the
 // window, not just the file that defines it.
@@ -12,6 +13,9 @@ export {
     IdentifyLive, IdentifyItem, IdentifyPhase, DeciderLive, DeciderAsk,
     DeciderCurrent, DeciderBar, DeciderSaid, DeciderRecent,
 } from "globals.slint";
+export { KitState } from "panel/kit.slint";
+export { Theme } from "theme.slint";
+export { ChipData, RangeFacet, BarPart, ToastNote } from "controls.slint";
 
 export component App inherits Window {
     title: AppState.title;
@@ -155,5 +159,10 @@ export component App inherits Window {
             horizontal-alignment: center;
             vertical-alignment: center;
         }
+    }
+
+    // The control kit's gallery (L12): every shared control over sample data.
+    KitPage {
+        visible: AppState.page == "kit";
     }
 }

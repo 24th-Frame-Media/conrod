@@ -3,21 +3,28 @@
 
 //! The headless backend the window tests run on, and their helpers.
 //!
-//! Slint can only install a platform once per process, so the tests share one
-//! [`Once`]; the software renderer is not needed to find a control, only to
-//! draw one.
+//! Slint can only install a platform on a thread that has none yet, and a
+//! test binary runs its tests on several threads: each installs the backend
+//! for itself, once. The software renderer is not needed to find a control,
+//! only to draw one.
 
-use std::sync::Once;
+use std::cell::Cell;
 
 use slint::ComponentHandle;
 
 use crate::App;
 
-static BACKEND: Once = Once::new();
+thread_local! {
+    static BACKEND: Cell<bool> = const { Cell::new(false) };
+}
 
-/// Install the testing backend, once for the whole test binary.
+/// Install the testing backend on this test's thread, once for it.
 pub fn backend() {
-    BACKEND.call_once(i_slint_backend_testing::init_no_event_loop);
+    BACKEND.with(|set| {
+        if !set.replace(true) {
+            i_slint_backend_testing::init_no_event_loop();
+        }
+    });
 }
 
 /// A window on the testing backend: built, shown, and ready to be asked for
