@@ -1,0 +1,685 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// The Scan page, split lane L47a: the notice cards (queued, stopped, done,
+// failed), the live hero, the found line, the step strip, stage holds, the
+// queue lock, failed stages and the scan summary. The flowchart (L47b) and the
+// worker lanes with their rail (L47c) own the handoff slot below the summary.
+//
+// React is the content reference (`Scan.tsx`, `Ingest.tsx:401-541`) and the
+// look follows the shared tokens in `theme.slint`; the controller in
+// `src/screens/scan.rs` fills every model from the ported conrod-view logic.
+
+import { Theme } from "../theme.slint";
+import {
+    Button, ButtonKind, Icon, ProgressBar, ScrollPane, TipArea,
+} from "../controls.slint";
+
+/// One figure in the "Found so far" line.
+export struct ScanFoundRow {
+    label: string,
+    value: string,
+    zero: bool,
+}
+
+/// One numbered step of the run.
+export struct ScanStepRow {
+    number: string,
+    name: string,
+    state: string,
+    off: bool,
+}
+
+/// A parked or skipped stage and the way back.
+export struct ScanHoldRow {
+    kind: string,
+    text: string,
+    note: string,
+    action: string,
+    stage: string,
+}
+
+/// One album waiting its turn.
+export struct ScanQueueRow {
+    id: int,
+    label: string,
+    action: string,
+}
+
+/// One failed stage and its plain reason.
+export struct ScanFailedRow {
+    text: string,
+}
+
+/// Everything L47a draws. The controller fills it from the ported scan view,
+/// phase, sentence and ETA logic; the Slint tree only lays it out.
+export global ScanState {
+    /// "live" for the running page, "notice" for a queued, stopped, done or
+    /// failed album.
+    in-out property <string> mode: "live";
+    /// "queued" | "stopped" | "done" | "error".
+    in-out property <string> notice-tone: "queued";
+    in-out property <string> notice-title;
+    in-out property <string> notice-note;
+    in-out property <int> notice-job: 0;
+    in-out property <bool> notice-remove: false;
+    in-out property <bool> notice-resume: false;
+    in-out property <string> notice-resume-label: "Resume scan";
+    in-out property <bool> notice-review: false;
+    in-out property <string> notice-review-label: "Review";
+    in-out property <bool> notice-retry: false;
+    in-out property <bool> notice-library: false;
+
+    /// The album and the hero's words.
+    in-out property <string> album;
+    in-out property <string> eyebrow: "Import";
+    in-out property <string> sentence;
+    in-out property <string> review-note;
+    in-out property <string> vision-note;
+    in-out property <string> shared-note;
+    in-out property <string> drive-note;
+    in-out property <string> state-word;
+    /// "starting" | "running" | "stopped" | "done" | "error".
+    in-out property <string> state-tone: "running";
+    in-out property <bool> paused: false;
+    in-out property <bool> stopping: false;
+    in-out property <bool> live: true;
+    in-out property <float> fraction: 0.0;
+    in-out property <int> percent: 0;
+    in-out property <bool> starting: false;
+    in-out property <int> done-count: 0;
+    in-out property <int> total-count: 0;
+
+    in-out property <[ScanFoundRow]> found;
+    in-out property <[ScanStepRow]> steps;
+    in-out property <[ScanHoldRow]> holds;
+    in-out property <[ScanQueueRow]> queue;
+    in-out property <string> queue-line;
+    in-out property <bool> has-queue: false;
+    in-out property <[ScanFailedRow]> failed;
+    in-out property <string> failed-note;
+    in-out property <bool> has-failed: false;
+    in-out property <bool> has-summary: false;
+    in-out property <string> summary-tone: "done";
+    in-out property <string> summary-title;
+    in-out property <string> summary-note;
+
+    /// The Details fold; its body is the L47b / L47c handoff.
+    in-out property <bool> details-open: false;
+    in-out property <string> last-action;
+
+    callback pause();
+    callback resume();
+    callback stop();
+    callback retry();
+    callback review();
+    callback library();
+    callback unqueue(int);
+    callback resume-stage(string);
+    callback undo-skip(string);
+}
+
+// A round mark: a tick for a finished run, a cross for a failure, an hourglass
+// while it waits or stopped.
+component Mark inherits Rectangle {
+    in property <string> tone: "queued";
+    property <bool> bad: root.tone == "error";
+    property <bool> done: root.tone == "done";
+    width: 36px;
+    height: 36px;
+    border-radius: 18px;
+    background: transparent;
+    border-width: 1px;
+    border-color: root.bad ? Theme.warn-red.mix(transparent, 0.65)
+        : root.done ? Theme.ok-green.mix(transparent, 0.65)
+        : Theme.ok-green.mix(transparent, 0.65);
+    Icon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        icon-size: 20px;
+        source: root.done ? @image-url("../icons/check.svg")
+            : root.bad ? @image-url("../icons/x.svg")
+            : @image-url("../icons/hourglass.svg");
+        tint: root.bad ? Theme.warn-red : Theme.ok-green;
+    }
+}
+
+component NoticeCard inherits Rectangle {
+    height: body.preferred-height + 2 * Theme.space-4;
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: ScanState.notice-tone == "error" ? Theme.warn-red.mix(transparent, 0.55)
+        : Theme.border;
+    background: Theme.raised;
+    body := HorizontalLayout {
+        x: Theme.space-5;
+        y: Theme.space-4;
+        width: parent.width - 2 * Theme.space-5;
+        height: parent.height - 2 * Theme.space-4;
+        spacing: Theme.space-4;
+        alignment: center;
+        Mark {
+            tone: ScanState.notice-tone;
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 2px;
+            Text {
+                text: ScanState.notice-title;
+                color: Theme.text;
+                font-size: Theme.font-lg;
+                font-weight: Theme.weight-medium;
+                overflow: elide;
+            }
+            if ScanState.notice-note != "": Text {
+                text: ScanState.notice-note;
+                color: Theme.text-secondary;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+            }
+        }
+        HorizontalLayout {
+            spacing: Theme.space-2;
+            alignment: center;
+            if ScanState.notice-remove: Button {
+                text: @tr("Remove from queue");
+                kind: ButtonKind.ghost;
+                clicked => { ScanState.unqueue(ScanState.notice-job); }
+            }
+            if ScanState.notice-resume: Button {
+                text: ScanState.notice-resume-label;
+                kind: ButtonKind.primary;
+                clicked => { ScanState.retry(); }
+            }
+            if ScanState.notice-retry: Button {
+                text: @tr("Retry failed photos");
+                kind: ButtonKind.ghost;
+                clicked => { ScanState.retry(); }
+            }
+            if ScanState.notice-review: Button {
+                text: ScanState.notice-review-label;
+                kind: ScanState.notice-tone == "done" ? ButtonKind.primary : ButtonKind.ghost;
+                clicked => { ScanState.review(); }
+            }
+            if ScanState.notice-library: Button {
+                text: @tr("Library");
+                kind: ButtonKind.ghost;
+                clicked => { ScanState.library(); }
+            }
+        }
+    }
+}
+
+// The hero card: eyebrow, album, one sentence, the state and its actions, the
+// overall bar and the counts the run already has.
+component HeroCard inherits Rectangle {
+    height: body.preferred-height + 18px + 16px;
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: Theme.surface;
+
+    body := VerticalLayout {
+        x: 20px;
+        y: 18px;
+        width: parent.width - 40px;
+        spacing: 14px;
+
+        HorizontalLayout {
+            spacing: 24px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 3px;
+                Text {
+                    text: ScanState.eyebrow;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-sm;
+                }
+                Text {
+                    text: ScanState.album;
+                    color: Theme.text;
+                    font-size: Theme.font-xl;
+                    font-weight: Theme.weight-semibold;
+                    overflow: elide;
+                }
+                if ScanState.sentence != "": Text {
+                    text: ScanState.sentence;
+                    color: Theme.text;
+                    font-size: 16px;
+                    wrap: word-wrap;
+                }
+                if ScanState.vision-note != "": Text {
+                    text: ScanState.vision-note;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-sm;
+                    wrap: word-wrap;
+                }
+                if ScanState.shared-note != "": Text {
+                    text: ScanState.shared-note;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-sm;
+                    wrap: word-wrap;
+                }
+                if ScanState.drive-note != "": Text {
+                    text: ScanState.drive-note;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-sm;
+                    wrap: word-wrap;
+                }
+                if ScanState.review-note != "": Text {
+                    text: ScanState.review-note;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-sm;
+                    wrap: word-wrap;
+                }
+            }
+            VerticalLayout {
+                alignment: end;
+                spacing: 10px;
+                Rectangle {
+                    height: 22px;
+                    border-radius: Theme.radius-md;
+                    background: Theme.raised;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    HorizontalLayout {
+                        padding-left: 9px;
+                        padding-right: 9px;
+                        spacing: 7px;
+                        alignment: center;
+                        Rectangle {
+                            width: 7px;
+                            height: 7px;
+                            border-radius: 4px;
+                            background: ScanState.state-tone == "done" ? Theme.ok-green
+                                : ScanState.state-tone == "stopped" ? Theme.warn-yellow
+                                : ScanState.state-tone == "error" ? Theme.warn-red
+                                : ScanState.state-tone == "starting" ? Theme.text-muted
+                                : Theme.accent;
+                        }
+                        Text {
+                            text: ScanState.state-word;
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-sm;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: Theme.space-2;
+                    alignment: end;
+                    if ScanState.live: Button {
+                        text: ScanState.paused ? @tr("Resume") : @tr("Pause");
+                        kind: ButtonKind.ghost;
+                        clicked => {
+                            if (ScanState.paused) { ScanState.resume(); }
+                            else { ScanState.pause(); }
+                        }
+                    }
+                    if ScanState.live: Button {
+                        text: ScanState.stopping ? @tr("Stopping…") : @tr("Stop");
+                        kind: ButtonKind.danger;
+                        enabled: !ScanState.stopping;
+                        tip: @tr("Stop this run. Anything already read is kept and can be resumed.");
+                        clicked => { ScanState.stop(); }
+                    }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 14px;
+            alignment: center;
+            Text {
+                text: @tr("Overall");
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+            }
+            ProgressBar {
+                horizontal-stretch: 1;
+                label: @tr("Overall progress");
+                value: ScanState.starting ? 0.35 : ScanState.fraction;
+                bar-height: 10px;
+                tint: Theme.accent;
+            }
+            Text {
+                text: ScanState.starting ? "" : ScanState.percent + "%";
+                width: 44px;
+                color: Theme.text-secondary;
+                font-size: Theme.font-md;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+            }
+        }
+
+        if ScanState.found.length > 0: Rectangle {
+            height: found-body.preferred-height + 13px;
+            background: transparent;
+            Rectangle {
+                width: 100%;
+                height: 1px;
+                background: Theme.border;
+            }
+            found-body := HorizontalLayout {
+                y: 13px;
+                width: 100%;
+                spacing: 18px;
+                alignment: start;
+                Text {
+                    text: @tr("Found so far");
+                    color: Theme.text-muted;
+                    font-size: Theme.font-sm;
+                    vertical-alignment: bottom;
+                }
+                FlexboxLayout {
+                    horizontal-stretch: 1;
+                    spacing: 28px;
+                    alignment: start;
+                    for item in ScanState.found: HorizontalLayout {
+                        spacing: 8px;
+                        alignment: center;
+                        Text {
+                            text: item.label;
+                            color: Theme.text-muted;
+                            font-size: Theme.font-sm;
+                            vertical-alignment: bottom;
+                        }
+                        Text {
+                            text: item.value;
+                            color: item.zero ? Theme.text-muted : Theme.text;
+                            font-size: Theme.font-xl;
+                            font-weight: Theme.weight-medium;
+                            vertical-alignment: bottom;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The run's numbered steps, one line, coloured by what the engine says.
+component StepStrip inherits HorizontalLayout {
+    spacing: 4px;
+    for step in ScanState.steps: Rectangle {
+        horizontal-stretch: 1;
+        min-width: 80px;
+        height: 50px;
+        background: transparent;
+        opacity: step.off ? 0.35 : 1;
+        Rectangle {
+            width: 100%;
+            height: 2px;
+            background: step.state == "done" ? Theme.ok-green.mix(transparent, 0.45)
+                : step.state == "active" ? Theme.accent
+                : step.state == "failed" ? Theme.warn-red
+                : Theme.border;
+        }
+        VerticalLayout {
+            y: 8px;
+            width: 100%;
+            spacing: 4px;
+            Text {
+                text: step.number;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+            }
+            Text {
+                text: step.name;
+                color: step.state == "active" ? Theme.text
+                    : step.state == "failed" ? Theme.warn-red
+                    : Theme.text-secondary;
+                font-size: Theme.font-sm;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+component HoldsRow inherits FlexboxLayout {
+    spacing: Theme.space-2;
+    for hold in ScanState.holds: Rectangle {
+        height: 36px;
+        border-radius: Theme.radius-sm;
+        border-width: 1px;
+        border-color: hold.kind == "paused" ? Theme.warn-yellow.mix(transparent, 0.55)
+            : Theme.border-strong;
+        background: Theme.surface;
+        HorizontalLayout {
+            padding-left: Theme.space-3;
+            padding-right: Theme.space-1;
+            spacing: Theme.space-2;
+            alignment: center;
+            Text {
+                text: hold.text;
+                color: Theme.text-secondary;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+            }
+            if hold.note != "": Text {
+                text: hold.note;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+            }
+            Button {
+                text: hold.action;
+                kind: ButtonKind.ghost;
+                clicked => {
+                    if (hold.kind == "paused") { ScanState.resume-stage(hold.stage); }
+                    else { ScanState.undo-skip(hold.stage); }
+                }
+            }
+        }
+    }
+}
+
+// The album waiting behind this one, with its own way out of the line.
+component QueueLock inherits Rectangle {
+    height: 30px;
+    background: transparent;
+    HorizontalLayout {
+        width: 100%;
+        spacing: Theme.space-2;
+        alignment: start;
+        Icon {
+            source: @image-url("../icons/hourglass.svg");
+            tint: Theme.text-muted;
+            icon-size: 13px;
+            y: (parent.height - self.height) / 2;
+        }
+        Text {
+            text: ScanState.queue-line;
+            color: Theme.text-secondary;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+        }
+        for row in ScanState.queue: Button {
+            text: row.action;
+            kind: ButtonKind.ghost;
+            clicked => { ScanState.unqueue(row.id); }
+        }
+    }
+}
+
+// A summary or failure card shared by the failed-stage block and the run's end.
+component BannerCard inherits Rectangle {
+    in property <string> tone: "done";
+    in property <string> heading;
+    in property <string> note;
+    in property <string> action;
+    in property <bool> primary-action: true;
+    callback acted();
+
+    height: body.preferred-height + 2 * Theme.space-4;
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: root.tone == "error" ? Theme.warn-red.mix(transparent, 0.55) : Theme.border;
+    background: Theme.raised;
+
+    body := HorizontalLayout {
+        x: Theme.space-5;
+        y: Theme.space-4;
+        width: parent.width - 2 * Theme.space-5;
+        height: parent.height - 2 * Theme.space-4;
+        spacing: Theme.space-4;
+        alignment: center;
+        Mark { tone: root.tone; }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 2px;
+            Text {
+                text: root.heading;
+                color: Theme.text;
+                font-size: Theme.font-lg;
+                font-weight: Theme.weight-medium;
+                wrap: word-wrap;
+            }
+            if root.note != "": Text {
+                text: root.note;
+                color: Theme.text-secondary;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+            }
+        }
+        if root.action != "": Button {
+            text: root.action;
+            kind: root.primary-action ? ButtonKind.primary : ButtonKind.ghost;
+            clicked => { root.acted(); }
+        }
+    }
+}
+
+// Closed by default, as the React `<details>` is. Its body is the handoff for
+// the two other lanes and draws no content here.
+component DetailsFold inherits VerticalLayout {
+    spacing: 0px;
+    Rectangle {
+        height: 42px;
+        border-radius: Theme.radius-lg;
+        border-width: 1px;
+        border-color: Theme.border;
+        background: Theme.surface;
+        accessible-role: button;
+        accessible-label: @tr("Details");
+        accessible-expandable: true;
+        accessible-expanded: ScanState.details-open;
+        accessible-action-default => { ScanState.details-open = !ScanState.details-open; }
+        HorizontalLayout {
+            padding-left: Theme.space-4;
+            padding-right: Theme.space-4;
+            spacing: Theme.space-3;
+            alignment: start;
+            Text {
+                width: 14px;
+                text: ScanState.details-open ? "–" : "+";
+                color: Theme.text-muted;
+                font-size: Theme.font-md;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            Text {
+                text: @tr("Details");
+                color: Theme.text-secondary;
+                font-size: Theme.font-md;
+                vertical-alignment: center;
+            }
+        }
+        ta := TipArea {
+            words: @tr("Details");
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { ScanState.details-open = !ScanState.details-open; }
+        }
+    }
+    if ScanState.details-open: HorizontalLayout {
+        width: 100%;
+        height: 1px;
+        spacing: Theme.space-4;
+        Rectangle { // L47b: the flowchart column (scan-flow.slint)
+            horizontal-stretch: 3;
+            height: 1px;
+            background: transparent;
+        }
+        Rectangle { // L47c: the worker lanes and the worker-count rail
+            horizontal-stretch: 2;
+            height: 1px;
+            background: transparent;
+        }
+    }
+}
+
+// The live page.
+component LivePage inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: Theme.canvas;
+    ScrollPane {
+        width: 100%;
+        height: 100%;
+        column := Rectangle {
+            x: (parent.width - self.width) / 2;
+            width: min(parent.width - 56px, 1680px);
+            height: stack.preferred-height;
+            background: transparent;
+            stack := VerticalLayout {
+                width: 100%;
+                padding-top: Theme.space-6;
+                padding-bottom: Theme.space-6;
+                spacing: Theme.space-4;
+                HeroCard {}
+                StepStrip {}
+                if ScanState.holds.length > 0: HoldsRow {}
+                if ScanState.has-queue: QueueLock {}
+                if ScanState.has-failed: BannerCard {
+                    tone: "error";
+                    heading: @tr("These steps did not finish");
+                    note: ScanState.failed-note;
+                    action: @tr("Try again");
+                    primary-action: true;
+                    acted => { ScanState.retry(); }
+                }
+                if ScanState.has-summary: BannerCard {
+                    tone: ScanState.summary-tone;
+                    heading: ScanState.summary-title;
+                    note: ScanState.summary-note;
+                    action: @tr("Review");
+                    primary-action: true;
+                    acted => { ScanState.review(); }
+                }
+                // L47c owns the "Just finished" recent strip that sits here.
+                DetailsFold {}
+            }
+        }
+    }
+}
+
+// The queued / stopped / done / failed page.
+component NoticePage inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: Theme.canvas;
+    ScrollPane {
+        width: 100%;
+        height: 100%;
+        column := Rectangle {
+            x: (parent.width - self.width) / 2;
+            width: min(parent.width - 56px, 1440px);
+            height: stack.preferred-height;
+            background: transparent;
+            stack := VerticalLayout {
+                width: 100%;
+                padding-top: Theme.space-6;
+                padding-bottom: Theme.space-6;
+                NoticeCard {}
+            }
+        }
+    }
+}
+
+export component ScanPage inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: Theme.canvas;
+    if ScanState.mode == "notice": NoticePage {}
+    if ScanState.mode != "notice": LivePage {}
+}

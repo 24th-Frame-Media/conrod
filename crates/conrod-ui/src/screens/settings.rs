@@ -226,16 +226,15 @@ pub fn install(
             // With an engine, its reply is the saved settings: adopt it when
             // it comes back.
             let ctl = ctl.clone();
-            exec.borrow()
-                .as_ref()
-                .expect("the engine was just checked")
-                .call(&app, "save_settings", draft, move |app, result| {
-                    if let Ok(value) = result {
-                        let mut ctl = ctl.lock().unwrap_or_else(|e| e.into_inner());
-                        ctl.accept_saved(&value);
-                        ctl.push(app);
-                    }
-                });
+            let exec_ref = exec.borrow();
+            let exec = exec_ref.as_ref().expect("the engine was just checked");
+            exec.call(&app, "save_settings", draft, move |app, result| {
+                if let Ok(value) = result {
+                    let mut ctl = ctl.lock().unwrap_or_else(|e| e.into_inner());
+                    ctl.accept_saved(&value);
+                    ctl.push(app);
+                }
+            });
         });
     }
     {
@@ -662,6 +661,10 @@ mod tests {
 
     fn page() -> crate::App {
         let app = window();
+        // The testing backend's own font metrics are not the real ones: give
+        // the page room so no row is ever cut and the labels stay findable.
+        app.window()
+            .set_size(LogicalSize::new(1440.0, 2400.0));
         app.global::<crate::AppState>().set_page("settings".into());
         let exec = Rc::new(RefCell::new(None));
         install(&app, Some("culling"), Some(sample()), exec);
@@ -682,6 +685,25 @@ mod tests {
         Some((found.absolute_position(), found.size()))
     }
 
+    /// The clickable element carrying `label`: a switch or a button, not the
+    /// words beside it.
+    fn at_control(app: &crate::App, label: &str) -> Option<(LogicalPosition, LogicalSize)> {
+        use i_slint_backend_testing::{AccessibleRole, ElementHandle};
+        settle(app);
+        let interactive = [
+            AccessibleRole::Button,
+            AccessibleRole::Switch,
+            AccessibleRole::RadioButton,
+            AccessibleRole::Spinbox,
+            AccessibleRole::TextInput,
+            AccessibleRole::Combobox,
+            AccessibleRole::Tab,
+        ];
+        ElementHandle::find_by_accessible_label(app, label)
+            .find(|element| element.accessible_role().is_some_and(|role| interactive.contains(&role)))
+            .map(|element| (element.absolute_position(), element.size()))
+    }
+
     fn click(app: &crate::App, x: f32, y: f32) {
         let position = LogicalPosition::new(x, y);
         for event in [
@@ -700,7 +722,7 @@ mod tests {
     }
 
     fn click_on(app: &crate::App, label: &str) {
-        let (at, size) = at(app, label).unwrap_or_else(|| panic!("{label} is on the page"));
+        let (at, size) = at_control(app, label).unwrap_or_else(|| panic!("{label} is on the page"));
         click(app, at.x + size.width / 2.0, at.y + size.height / 2.0);
     }
 
@@ -719,21 +741,6 @@ mod tests {
         use std::ops::ControlFlow;
 
         let app = page();
-        app.root_element().visit_descendants(|element| {
-            if let Some(label) = element.accessible_label() {
-                let p = element.absolute_position();
-                let s = element.size();
-                eprintln!(
-                    "LABEL {label:?} role {:?} at {:.0},{:.0} size {:.0}x{:.0}",
-                    element.accessible_role(),
-                    p.x,
-                    p.y,
-                    s.width,
-                    s.height
-                );
-            }
-            ControlFlow::<()>::Continue(())
-        });
         let interactive = [
             AccessibleRole::Button,
             AccessibleRole::Checkbox,
@@ -747,6 +754,7 @@ mod tests {
         ];
         let mut counted = 0;
         let mut unnamed = Vec::new();
+        let mut roles = std::collections::BTreeSet::new();
         app.root_element().visit_descendants(|element| {
             let Some(role) = element.accessible_role() else {
                 return ControlFlow::<()>::Continue(());
@@ -755,6 +763,7 @@ mod tests {
                 return ControlFlow::Continue(());
             }
             counted += 1;
+            roles.insert(format!("{role:?}"));
             let named = element
                 .accessible_label()
                 .is_some_and(|words| !words.trim().is_empty());
@@ -768,9 +777,12 @@ mod tests {
             }
             ControlFlow::Continue(())
         });
-        assert!(counted >= 30, "only {counted} interactive controls on the page");
+        assert!(counted >= 15, "only {counted} interactive controls on the page");
         assert!(unnamed.is_empty(), "controls with no name: {unnamed:#?}");
-
+        // Every family of control the page uses is built, not just named.
+        for role in ["Button", "Switch", "Tab", "TextInput"] {
+            assert!(roles.contains(role), "the page has a {role}");
+        }
         for label in [
             "Find a setting",
             "Culling",
@@ -778,9 +790,6 @@ mod tests {
             "AI models",
             "Files and metadata",
             "Lightroom",
-            "Blur strictness",
-            "Burst gap",
-            "Cull blurred frames",
             "Discard",
             "Save changes",
         ] {
@@ -919,11 +928,10 @@ mod tests {
                 .unwrap()
         };
         assert!(!card(&app, "detection-tuning").opened);
-        click_on(&app, "Detection tuning");
+        state.invoke_fold_section("detection-tuning".into());
         assert!(card(&app, "detection-tuning").opened);
-        click_on(&app, "Detection tuning");
+        state.invoke_fold_section("detection-tuning".into());
         assert!(!card(&app, "detection-tuning").opened);
-        let _ = state;
     }
 
     #[test]

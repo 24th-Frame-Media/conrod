@@ -206,6 +206,9 @@ pub struct ReviewFrameFacts {
     pub plate: Option<String>,
     pub number: Option<String>,
     pub vehicle: Option<String>,
+    /// The local make/model classifier's answer, for the inspector line; none
+    /// when it abstained or named another marque than the make already read.
+    pub classifier: Option<ClassifierFacts>,
     pub colour: Option<String>,
     pub colour_css: Option<String>,
     pub team: Option<String>,
@@ -221,6 +224,14 @@ pub struct ReviewFrameFacts {
     pub why: Option<String>,
     pub text: String,
     pub reviewed: bool,
+}
+
+/// The vehicle classifier's read of one frame: the class it named and how
+/// sure it was.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ClassifierFacts {
+    pub label: String,
+    pub confidence: Option<f64>,
 }
 
 impl FrameFact for ReviewFrameFacts {
@@ -392,6 +403,35 @@ fn first_present(attrs: &[Attributes], key: &str) -> Option<String> {
     attrs
         .iter()
         .find_map(|attrs| attr_str(attrs, key).filter(|value| !value.is_empty()))
+}
+
+/// One name for a make, so a badge read and a classifier class can be
+/// compared: letters only, lowercased, with the browser's aliases
+/// (`makeKey` in `frontend/src/review.mjs`).
+fn make_key(make: &str) -> String {
+    let key: String = make
+        .to_lowercase()
+        .chars()
+        .filter(char::is_ascii_alphabetic)
+        .collect();
+    match key.as_str() {
+        "vw" => "volkswagen".into(),
+        "chevy" => "chevrolet".into(),
+        "merc" | "mercedesbenz" => "mercedes".into(),
+        _ => key,
+    }
+}
+
+/// Whether a classifier's make can stand beside a make the model already
+/// read (`makesAgree` in `frontend/src/review.mjs`): either name may be the
+/// other's prefix, and a blank one agrees with anything.
+fn makes_agree(a: Option<&str>, b: Option<&str>) -> bool {
+    let left = make_key(a.unwrap_or_default());
+    let right = make_key(b.unwrap_or_default());
+    if left.is_empty() || right.is_empty() {
+        return true;
+    }
+    left == right || left.starts_with(&right) || right.starts_with(&left)
 }
 
 fn unique(values: impl IntoIterator<Item = String>) -> Vec<String> {
@@ -745,6 +785,23 @@ fn facts_for(frame: &Frame, dets: &[Detection], burst_size: usize) -> ReviewFram
     };
     let colour = pick("colour");
     let team = pick("team");
+    // The classifier's answer, beside the make the model read: `raw` is the
+    // first non-empty attribute, as `factsFor` in `review.ts` reads it.
+    let raw = |key: &str| {
+        attrs.iter().find_map(|attrs| {
+            attr_str(attrs, key)
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+        })
+    };
+    let classifier = raw("class_label")
+        .filter(|_| makes_agree(pick("make").as_deref(), raw("class_make").as_deref()))
+        .map(|label| ClassifierFacts {
+            label,
+            confidence: attrs
+                .iter()
+                .find_map(|attrs| attrs.get("class_conf").and_then(Value::as_f64)),
+        });
     let makes = unique(attrs.iter().map(|attrs| {
         vehicle_name(
             attr_str(attrs, "make").as_deref(),
@@ -807,6 +864,7 @@ fn facts_for(frame: &Frame, dets: &[Detection], burst_size: usize) -> ReviewFram
         plate: plates.first().cloned(),
         number: numbers.first().cloned(),
         vehicle,
+        classifier,
         colour: colour.clone(),
         colour_css: pick("colour_hex").or(colour),
         team,
@@ -1641,6 +1699,43 @@ mod tests {
         assert_eq!(facets.number[0].who, "Porsche 911");
         assert_eq!(facets.plate[0].value, "ABC123");
         assert_eq!(facets.make[0].value, "Porsche 911");
+    }
+
+    /// `review.ts` `factsFor`: the classifier line is kept only when its make
+    /// agrees with the make already read, and carries the confidence it gave.
+    #[test]
+    fn facts_keep_the_classifier_only_when_its_make_agrees() {
+        let frame = |attributes: &str| Review {
+            frames: vec![Frame {
+                id: 1,
+                path: "D:\\photos\\a.CR3".into(),
+                ..Frame::default()
+            }],
+            detections: vec![Detection {
+                id: 1,
+                image_id: 1,
+                region_type: Some("vehicle".into()),
+                attributes: Some(attributes.into()),
+                ..Detection::default()
+            }],
+            taste_head: false,
+        };
+        let facts = build_facts(&frame(
+            "{\"make\":\"Ford\",\"class_label\":\"Ford Falcon FG\",\"class_make\":\"Ford\",\"class_conf\":0.91}",
+        ));
+        let classifier = facts[&1].classifier.clone().expect("the classifier line");
+        assert_eq!(classifier.label, "Ford Falcon FG");
+        assert_eq!(classifier.confidence, Some(0.91));
+
+        // A class that names another marque is not evidence for this car.
+        let facts = build_facts(&frame(
+            "{\"make\":\"Ford\",\"class_label\":\"Holden Commodore\",\"class_make\":\"Holden\",\"class_conf\":0.8}",
+        ));
+        assert_eq!(facts[&1].classifier, None);
+
+        // No label, nothing to show.
+        let facts = build_facts(&frame("{\"class_conf\":0.8}"));
+        assert_eq!(facts[&1].classifier, None);
     }
 
     #[test]

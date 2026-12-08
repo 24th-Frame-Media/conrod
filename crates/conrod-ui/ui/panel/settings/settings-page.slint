@@ -115,6 +115,9 @@ export global SettingsState {
     public function pick-section(id: string) {
         root.pick(id);
     }
+    public function fold-section(id: string) {
+        root.folded(id);
+    }
 }
 
 // ── the section list ────────────────────────────────────────────────
@@ -326,6 +329,9 @@ component SettingRow inherits Rectangle {
     callback toggled(string, bool);
     callback selected(string, string);
     property <bool> stacked: root.page-width < 1200px;
+    preferred-height: body.preferred-height;
+    min-height: body.preferred-height;
+    max-height: body.preferred-height;
     background: root.data.has-changes ? Theme.accent.mix(transparent, 0.04) : transparent;
     if !root.data.first: Rectangle {
         accessible-role: none;
@@ -340,6 +346,7 @@ component SettingRow inherits Rectangle {
         background: Theme.accent;
     }
     body := VerticalLayout {
+        height: self.preferred-height;
         padding-top: 12px;
         padding-bottom: 12px;
         padding-left: 12px;
@@ -395,8 +402,12 @@ component SettingsCard inherits Rectangle {
     border-radius: Theme.radius-lg;
     border-width: 1px;
     border-color: Theme.border;
+    preferred-height: body.preferred-height;
+    min-height: body.preferred-height;
+    max-height: body.preferred-height;
 
     body := VerticalLayout {
+        height: self.preferred-height;
         spacing: 0px;
         padding-left: Theme.space-5;
         padding-right: Theme.space-5;
@@ -602,11 +613,13 @@ component DevBanner inherits Rectangle {
 export component SettingsPage inherits Rectangle {
     width: 100%;
     height: 100%;
-    // The window lays its children out as a vertical stack: take the room.
-    vertical-stretch: 1;
     background: Theme.canvas;
 
-    VerticalLayout {
+    // A layout nested in a Rectangle takes only its preferred size, so the
+    // page's own layout is given the whole plate.
+    root-layout := VerticalLayout {
+        width: parent.width;
+        height: parent.height;
         spacing: 0px;
         if AppState.dev: DevBanner { }
 
@@ -617,12 +630,14 @@ export component SettingsPage inherits Rectangle {
             // The one 980 px column of cards, scrolling under its own bar.
             ScrollPane {
                 horizontal-stretch: 1;
-                page := VerticalLayout {
-                    padding: Theme.space-6;
-                    spacing: Theme.space-4;
-                    alignment: start;
-                    column := VerticalLayout {
-                        width: min(980px, max(0px, root.width - 240px - 2 * Theme.space-6));
+                column := Rectangle {
+                    x: Theme.space-6;
+                    width: min(980px, parent.width - 2 * Theme.space-6);
+                    height: stack.preferred-height + 2 * Theme.space-6;
+                    background: transparent;
+                    stack := VerticalLayout {
+                        y: Theme.space-6;
+                        width: 100%;
                         spacing: Theme.space-4;
 
                         // The head: the section's name, or Settings while searching.
@@ -631,7 +646,8 @@ export component SettingsPage inherits Rectangle {
                             Text {
                                 text: SettingsState.heading;
                                 color: Theme.text;
-                                font-size: Theme.font-xl;
+                                // React's h2: --fs-xl (20 px), weight 500.
+                                font-size: 20px;
                                 font-weight: Theme.weight-medium;
                             }
                             if SettingsState.show-lede: Text {

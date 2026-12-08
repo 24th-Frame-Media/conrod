@@ -1,6 +1,9 @@
 //! The window's pages, one module each. L10's splash lives in `app.slint`
-//! still; L12's kit gallery is the first page here, and the screens that
-//! follow add their own modules.
+//! still; L12's kit gallery and the review grid's controller (`--page
+//! grid-demo`) are the pages here, and the screens that follow add their own
+//! modules.
 
+pub mod grid_ctl;
 pub mod kit;
+pub mod scan;
 pub mod settings;

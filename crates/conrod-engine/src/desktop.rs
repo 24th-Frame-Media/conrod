@@ -3780,6 +3780,31 @@ impl Desktop {
         }
         Ok(json!(output))
     }
+
+    /// The cached thumbnail of one frame, for the window's thumbnail service.
+    pub fn thumb_path(&self, image: i64) -> Option<PathBuf> {
+        cached_path(&self.reader, "SELECT thumb_path FROM images WHERE id=?", image)
+    }
+
+    /// The cached subject crop of one detection, for the window's crop service.
+    pub fn crop_path(&self, detection: i64) -> Option<PathBuf> {
+        cached_path(
+            &self.reader,
+            "SELECT crop_path FROM detections WHERE id=?",
+            detection,
+        )
+    }
+}
+
+/// One cached asset's recorded path, if the library has one: the same column
+/// the review payload carries, read for one id.
+fn cached_path(reader: &Mutex<Connection>, sql: &str, id: i64) -> Option<PathBuf> {
+    let reader = reader.lock().unwrap_or_else(|e| e.into_inner());
+    reader
+        .query_row(sql, [id], |row| row.get::<_, Option<String>>(0))
+        .ok()
+        .flatten()
+        .map(PathBuf::from)
 }
 
 /// Store one measured subject of a frame.

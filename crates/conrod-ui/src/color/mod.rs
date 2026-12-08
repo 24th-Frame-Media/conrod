@@ -8,6 +8,10 @@
 //! identity and is skipped; the setting matters only where a profile is
 //! read.
 //!
+//! A monitor Windows drives in advanced colour (HDR) is passthrough too:
+//! the desktop is already wide gamut, so the pictures are shown as stored
+//! and no transform is made to the monitor's profile.
+//!
 //! The setting is `color_manage_previews` in `<data_root>/ui-prefs.json`,
 //! the file the shell (L34) owns, and defaults to on. This module only
 //! reads it and swaps the flag the decoders ask
@@ -163,6 +167,7 @@ mod tests {
             device: "test".into(),
             icc: Some(vec![7; 128]),
             note: None,
+            hdr: false,
         };
         assert!(state.set(profiled.clone()));
         assert_eq!(state.target(), profiled);
