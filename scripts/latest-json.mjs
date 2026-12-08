@@ -1,9 +1,12 @@
-// Build the Tauri updater manifest for one Windows NSIS release.
+// Build the updater manifest for one Windows NSIS release, for both clients.
 //
-// Tauri looks up `{os}-{arch}-{installer}` first and `{os}-{arch}` second, so both
-// keys carry the same signature: newer clients pick the NSIS one, older ones the
-// plain target. The signature is minisign over the installer bytes, so renaming
-// the installer for humans is fine.
+// Tauri looks up `{os}-{arch}-{installer}` first and `{os}-{arch}` second, so
+// both keys carry the same signature and URL: newer clients pick the NSIS one,
+// older ones the plain target. cargo-packager's updater (the Slint build) reads
+// `{os}-{arch}` and requires a `format` — `Tauri`-era manifests had none, and a
+// manifest without it is an error in that client, so every entry carries it.
+// Tauri ignores the field. The signature is minisign over the installer bytes,
+// so renaming the installer for humans is fine.
 //
 // Usage: node scripts/latest-json.mjs <version> <installer.sig> <installer-url> <out.json> [notes]
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -18,7 +21,8 @@ if (!signature) {
   console.error(`${sigPath} is empty: the build was not signed`);
   process.exit(1);
 }
-const platform = { signature, url };
+// Both keys name the same NSIS installer, so both say so.
+const platform = { signature, url, format: 'nsis' };
 const manifest = {
   version,
   notes: notes || 'See the release notes on GitHub.',

@@ -142,3 +142,150 @@ Text 100/125/150 %:      pass / fail (what dropped)
 
 If grid or RAM fails: stop the project and fix the Tauri app instead. Any other
 failure goes back to the lane as a fix, not a drop.
+
+## 6. Upgrade test: the installer and the updater (Phase 8.7)
+
+This is the gate the whole installer-compatibility work exists for. It runs on
+the Windows laptop, on a **clean user account** (`Settings → Accounts → Add
+account`, then sign in with it) so the Tauri install is the only Conrod on the
+machine. The reference is the current Tauri release, `v1.0.5` or whichever is
+live when the gate runs.
+
+`docs/dev/installer-compat.md` explains what is supposed to happen; this section
+is the steps and the pass/fail list.
+
+### 6a. The current Tauri release, installed as a user would
+
+1. On the clean account, download and run the current release's installer:
+
+   ```powershell
+   # from https://github.com/24th-Frame-Media/conrod/releases
+   .\Conrod-1.0.5-win64-setup.exe
+   ```
+
+2. Confirm the identity the new installer must reproduce. Paste the output into
+   the report:
+
+   ```powershell
+   $v = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Conrod"
+   $v | Select-Object DisplayName, DisplayVersion, Publisher, InstallLocation, UninstallString | Format-List
+   Get-ItemPropertyValue "HKCU:\Software\kapsikkum\Conrod" ""
+   Get-ChildItem "$env:LOCALAPPDATA\Conrod" | Select-Object Name
+   Get-ChildItem "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Conrod.lnk", "$env:USERPROFILE\Desktop\Conrod.lnk"
+   ```
+
+   Expected: `DisplayName Conrod`, `Publisher kapsikkum`,
+   `InstallLocation "$env:LOCALAPPDATA\Conrod"`, the same path from
+   `Software\kapsikkum\Conrod`, and `Conrod.exe`, `resources`, `uninstall.exe`
+   in the folder.
+
+3. Start Conrod once, open Bathurst job 108, confirm the grid and the engine
+   work, and note the data root (`$env:USERPROFILE\.conrod`): its size, the
+   album count and one known setting. That is what must survive.
+4. Close Conrod. Pin the Start-menu shortcut to the taskbar and note it — the
+   update must preserve the pin.
+
+### 6b. A test manifest that carries the Slint installer (beta channel)
+
+The Tauri client's endpoint is compiled in, so the update leg runs on the
+channel that follows `beta.json`: a pre-release build.
+
+1. Publish a Slint test release on beta. On the branch with SLINT_RELEASE set
+   (`Settings → Variables`), dispatch **Release (Rust)** with version
+   `1.0.6-beta.1`. The `build-windows-slint` job builds the NSIS installer with
+   cargo-packager, signs it with the release key and refreshes
+   `updater/beta.json`.
+2. Confirm the manifest names the Slint installer and carries the format:
+
+   ```powershell
+   curl.exe -sSL https://github.com/24th-Frame-Media/conrod/releases/download/updater/beta.json
+   ```
+
+   Expected: `"version": "1.0.6-beta.1"` and, under **both** `windows-x86_64`
+   and `windows-x86_64-nsis`, a `url` ending `-win64-setup.exe`,
+   `"format": "nsis"` and a non-empty `signature`.
+3. Install the Tauri client that follows beta.json: the latest `v1.0.5-beta.x`
+   pre-release from the current line. (If none is published, use the stable
+   client and run step 6c by hand from the downloaded installer — that proves
+   the installer, not the download; say so in the report.)
+
+### 6c. Tauri → Slint update
+
+1. In that Tauri client: **Settings → Updates → Check now**. It must offer
+   `v1.0.6-beta.1`.
+2. Click install and watch the passive installer window go by; the app must
+   close, install and **relaunch by itself**.
+3. The relaunched app is the Slint window (no WebView2 chrome, the new title
+   bar). Check the version in Settings → Updates — `1.0.6-beta.1` — and that
+   the grid opens Bathurst job 108 exactly as before.
+4. Paste the same registry / folder / shortcuts block as 6a and compare:
+
+   | Check | Pass |
+   |---|---|
+   | `DisplayVersion` is `1.0.6-beta.1` | |
+   | `Publisher` is still `kapsikkum` | |
+   | `InstallLocation` is still `%LOCALAPPDATA%\Conrod` | |
+   | `%LOCALAPPDATA%\Conrod` holds `Conrod.exe`, `uninstall.exe`, `resources`, `lightroom-plugin`, no Tauri `_up_` folder and no stale files from the old release | |
+   | Start-menu and desktop shortcuts launch the new app | |
+   | Taskbar pin from 6a still launches the new app | |
+   | Data root unchanged (same albums, settings intact) | |
+   | `Add/Remove Programs → Conrod → Modify` is absent, `Uninstall` works | |
+
+5. Uninstall, and confirm `%LOCALAPPDATA%\Conrod` is gone, the shortcuts and the
+   registry key are gone, and the data root is untouched. Reinstall the Slint
+   build from the release for 6d.
+
+### 6d. Slint → Slint update
+
+1. Publish `1.0.6-beta.2` the same way. In the Slint app open **Settings →
+   Updates**, and check the automatic check first: delete the record and
+   restart, so the launch check runs:
+
+   ```powershell
+   notepad "$env:USERPROFILE\.conrod\updates.json"   # set "update_checked_at": 0
+   ```
+
+   On the next launch it must check by itself, and only once a day.
+2. Check now → `v1.0.6-beta.2` → install. Pass:
+
+   | Check | Pass |
+   |---|---|
+   | The download shows progress (bytes rise, the sheet does not freeze) | |
+   | The passive installer runs and the app relaunches | |
+   | Settings → Updates now says up to date | |
+   | Data root, albums, settings and model files unchanged | |
+   | Installer replaced in place: the install folder still has no leftovers from beta.1 | |
+
+3. Start a **scan** on a folder, then click install. The confirm sheet must ask
+   "Stop the scan and update?"; `Cancel` leaves the scan running, `Stop and
+   update` stops it and installs. Paste the sheet's text and the result.
+4. Portable: unzip `Conrod-1.0.6-beta.2-win64.zip` somewhere, run
+   `Conrod.exe`, and check for updates. It must not download an installer: it
+   offers the release's installer as a **Download** link instead (the `portable`
+   marker beside the exe). Pass/fail plus a screenshot.
+5. `latest.json` (stable) must not have moved because of the beta releases:
+
+   ```powershell
+   curl.exe -sSL https://github.com/24th-Frame-Media/conrod/releases/download/updater/latest.json
+   ```
+
+   Expected: still the newest stable version.
+
+### 6e. What to paste back
+
+```
+Tauri release installed:   ______
+DisplayName / Publisher:   ______ / ______
+InstallLocation:           ______
+beta.json version:         ______ (format on both keys: yes/no)
+Tauri -> Slint update:     offered __ installed __ relaunched __ (pass/fail each)
+Registry after update:     DisplayVersion ______ Publisher ______ InstallLocation ______
+Folder after update:       ______ (leftovers?)
+Shortcuts (menu/desktop/pin): pass / fail
+Data root after update:    intact / changed (what)
+Uninstall:                 clean / left ______
+Slint -> Slint update:     progress __ install __ relaunch __ (pass/fail)
+Confirm sheet:             text "______"; cancel / stop-and-update __
+Portable:                  download link only __ (screenshot)
+latest.json unmoved:       yes / no
+```

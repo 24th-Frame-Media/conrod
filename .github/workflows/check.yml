@@ -103,3 +103,81 @@ jobs:
           echo "WebGPU provider: $lib"
           export LD_LIBRARY_PATH="$lib:${LD_LIBRARY_PATH:-}"
           cargo test --workspace
+
+  # The Slint port's own gate (Phase 8.6): the same checks as `check` above,
+  # because the Slint window is what ships once SLINT_RELEASE is set. L71
+  # deletes the two Tauri jobs and this condition.
+  check-slint:
+    if: ${{ vars.SLINT_RELEASE == '1' }}
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+      # Same cold-cache ort-sys layout as the Tauri job above.
+      - name: Prepare the build directories for ort-sys
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force target/debug/build/examples | Out-Null
+          New-Item -ItemType Directory -Force target/debug/build/deps | Out-Null
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --exclude conrod-app --all-targets -- -D warnings
+      - run: cargo test --workspace --exclude conrod-app
+      # The only node in this job: the manifest the updater reads must carry
+      # `format: nsis` under both target keys (the crate rejects a manifest
+      # without it). scripts/latest-json.mjs is the one writer of it.
+      - name: Check the updater manifest shape
+        shell: bash
+        run: |
+          printf 'dW50cnVzdGVkIGNvbW1lbnQ6IHNpZwo=\n' > "$RUNNER_TEMP/fake.sig"
+          node scripts/latest-json.mjs 1.0.6 "$RUNNER_TEMP/fake.sig" \
+            "https://example.invalid/Conrod-1.0.6-win64-setup.exe" "$RUNNER_TEMP/latest.json"
+          node -e '
+            const m = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+            for (const key of ["windows-x86_64", "windows-x86_64-nsis"]) {
+              const platform = m.platforms[key];
+              if (!platform) throw new Error(`${key} missing`);
+              if (platform.format !== "nsis") throw new Error(`${key} has no nsis format`);
+              if (!platform.signature || !platform.url) throw new Error(`${key} incomplete`);
+            }
+            console.log("latest.json ok");
+          ' "$RUNNER_TEMP/latest.json"
+
+  # The Linux half of the Slint gate: conrod-view is shared by both windows,
+  # so it is what the Slint port must not break there.
+  check-slint-linux:
+    if: ${{ vars.SLINT_RELEASE == '1' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Install the Slint build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config curl file clang libclang-dev llvm \
+            fontconfig libfreetype6-dev liblcms2-dev libxkbcommon-dev \
+            libwayland-dev libvulkan-dev libgl1-mesa-dev \
+            libx11-dev libxcursor-dev libxi-dev libxrandr-dev libxext-dev \
+            libxrender-dev libxcb1-dev
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - name: Prepare the build directories for ort-sys
+        run: mkdir -p target/debug/build/examples target/debug/build/deps
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --exclude conrod-app --all-targets -- -D warnings
+      - name: Test conrod-view
+        run: |
+          cargo test -p conrod-view --no-run
+          lib=$(dirname "$(find "$PWD/target" -name 'libwebgpu_dawn.so' -print -quit)")
+          echo "WebGPU provider: $lib"
+          export LD_LIBRARY_PATH="$lib:${LD_LIBRARY_PATH:-}"
+          cargo test -p conrod-view

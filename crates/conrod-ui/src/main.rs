@@ -16,6 +16,7 @@ mod images;
 mod screens;
 #[cfg(test)]
 mod testing;
+mod update;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -145,6 +146,72 @@ fn run() -> Result<(), String> {
         std::rc::Rc::new(std::cell::RefCell::new(None));
     let exec: std::rc::Rc<std::cell::RefCell<Option<bridge::exec::Exec>>> =
         std::rc::Rc::new(std::cell::RefCell::new(None));
+
+    // The updater's entry points. The settings sheet that draws `UpdateState`
+    // is L51's; this lane wires the launch check and the three calls it makes:
+    // "Check now", "Install and restart", and the confirm sheet's yes. The
+    // confirm one stops the scan or identify run on the engine's command pool
+    // first, because the installer restarts the app.
+    {
+        let state = app.global::<UpdateState>();
+
+        let weak = app.as_weak();
+        state.on_check_now(move || {
+            if let Some(app) = weak.upgrade() {
+                update::check_now(&app);
+            }
+        });
+
+        let stop = {
+            let weak = app.as_weak();
+            let exec = exec.clone();
+            move || {
+                let Some(app) = weak.upgrade() else {
+                    return;
+                };
+                if let Some(exec) = exec.borrow().as_ref() {
+                    exec.call(&app, "stop", serde_json::json!({}), |_, _| {});
+                }
+            }
+        };
+        let weak = app.as_weak();
+        let stop_install = stop.clone();
+        state.on_install(move || {
+            if let Some(app) = weak.upgrade() {
+                update::install::request(&app, &stop_install);
+            }
+        });
+        let weak = app.as_weak();
+        state.on_confirm_install(move || {
+            if let Some(app) = weak.upgrade() {
+                update::install::confirmed(&app, &stop);
+            }
+        });
+
+        // The settings sheet's two preferences. Both are stored for the next
+        // launch's check and mirrored into the global it draws.
+        let weak = app.as_weak();
+        state.on_set_channel(move |word| {
+            let channel = update::Channel::parse(&word);
+            update::install::set_channel(channel);
+            if let Some(app) = weak.upgrade() {
+                app.global::<UpdateState>()
+                    .set_channel(channel.word().into());
+            }
+        });
+        let weak = app.as_weak();
+        state.on_set_check_enabled(move |enabled| {
+            update::install::set_enabled(enabled);
+            if let Some(app) = weak.upgrade() {
+                app.global::<UpdateState>().set_enabled(enabled);
+            }
+        });
+    }
+
+    // Once a day, off the start-up path: a signed update from the release's
+    // manifest (Phase 8.4).
+    update::launch_check(&app);
+
     let adopt = slint::Timer::default();
     let adopted = std::rc::Rc::new(std::cell::Cell::new(false));
     {

@@ -123,10 +123,12 @@ jobs:
           cargo test --release --workspace --exclude conrod-app
 
   # Builds the Windows assets and hands them to the publish job below.
+  # Skipped once SLINT_RELEASE is set: the Slint job below builds the same
+  # asset names. L71 deletes this job and the condition with it.
   build-windows:
     needs: [test]
     # An if: on a job replaces the implicit success() check, so ask for it.
-    if: needs.test.result == 'success' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    if: needs.test.result == 'success' && vars.SLINT_RELEASE != '1' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
@@ -294,6 +296,185 @@ jobs:
             dist/latest.json
             dist/release-body.md
 
+  # The Slint window's release assets (Phase 8.6): the NSIS installer
+  # cargo-packager builds from the same identity and template as Tauri's, and
+  # the portable zip. Same asset names as build-windows and mutually exclusive
+  # with it, so the publish job below is unchanged and one `Conrod-windows`
+  # artifact exists per release. SLINT_RELEASE=1 turns it on; L71 drops the
+  # condition (and the Tauri job).
+  build-windows-slint:
+    needs: [test]
+    if: needs.test.result == 'success' && vars.SLINT_RELEASE == '1' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      # Full history and tags: scripts/release-notes.mjs walks commits between
+      # tags, and a shallow, single-tag checkout would not have them.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+
+      - name: Work out the version
+        id: version
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "value=$INPUT_VERSION" >> "$GITHUB_OUTPUT"
+          else
+            echo "value=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          fi
+
+      # One version across Cargo.toml, the Tauri config and the tag while both
+      # release lines exist; L71 trims this to Cargo.toml alone.
+      - name: Check the version everywhere
+        env:
+          VERSION: v${{ steps.version.outputs.value }}
+        run: node scripts/check-version.mjs "$env:VERSION"
+
+      - name: Generate the release notes
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          mkdir -p dist
+          node scripts/release-notes.mjs --version "$VERSION" --body dist/notes.md
+          {
+            echo "## Conrod $VERSION"
+            echo
+            cat dist/notes.md
+            echo
+            echo "---"
+            echo
+            echo "**Installer** (\`-setup.exe\`, per-user, no admin) or **portable** (unzip, run \`Conrod.exe\`)."
+            echo "ExifTool is bundled; the AI models (~97 MB) download and verify themselves on first"
+            echo "run. An existing \`~/.conrod\` library, settings and trained models are used as they are."
+            echo
+            echo "Optional: **Ollama** plus \`ollama pull qwen3-vl:8b-instruct-q4_K_M\` (~6 GB) names make, model,"
+            echo "colour and team. Without it Conrod still culls, reads plates, numbers and livery text."
+            echo
+            echo "The installer is not code-signed, so Windows SmartScreen will ask you to confirm."
+          } > dist/release-body.md
+          cat dist/release-body.md
+
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+
+      # The pinned ExifTool (and the models, when the assets are bundled) go in
+      # `crates/conrod-app/resources`, the directory the installer ships as
+      # `resources/` — the same layout Tauri's bundle had.
+      - name: Fetch the pinned release assets
+        run: powershell -NoProfile -File scripts/fetch-release-assets.ps1
+
+      # Cargo 1.90+ nests a build script's OUT_DIR one level deeper
+      # (build/<crate>/<hash>/out). ort-sys still walks up three ancestors when
+      # it copies DirectML.dll, so it writes to target/release/build and then
+      # expects build/examples and build/deps beside it. A cold cargo build
+      # never creates those, and the copy panics with "The system cannot find
+      # the path specified". Create them so the ONNX Runtime copy succeeds.
+      - name: Prepare the build directories for ort-sys
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force target/release/build/examples | Out-Null
+          New-Item -ItemType Directory -Force target/release/build/deps | Out-Null
+
+      # cargo-packager is the bundler (and signer) for the Slint build. Pinned
+      # to the version whose NSIS template packaging/windows/installer.nsi was
+      # patched from.
+      - name: Install cargo-packager
+        run: cargo install cargo-packager --locked --version 0.11.8
+
+      - name: Build the app
+        run: cargo build -p conrod-ui --release
+
+      # Tauri's bundler copies the Visual C++ runtime out of the Visual Studio
+      # redistributable into the installer; cargo-packager does not, so stage
+      # the same DLLs beside the exe and ship them through the `*.dll`
+      # resource glob in crates/conrod-ui/Cargo.toml. (No ONNX Runtime or
+      # DirectML DLL: ort 2.0 links onnxruntime statically, and Tauri's bundle
+      # does not carry DirectML.dll — see docs/dev/installer-compat.md.)
+      - name: Stage the Visual C++ runtime DLLs
+        shell: powershell
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -property installationPath
+          if (-not $vs) { throw "Visual Studio not found" }
+          $crt = Get-ChildItem "$vs\VC\Redist\MSVC" -Recurse -Directory -Filter 'Microsoft.VC*.CRT' |
+            Where-Object { $_.FullName -match '\\x64\\' } |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $crt) { throw "Visual C++ x64 runtime not found under $vs" }
+          Copy-Item "$($crt.FullName)\*.dll" target/release/
+          Get-ChildItem target/release/*.dll | Select-Object Name, Length
+
+      # The installer itself: `[package.metadata.packager]` in
+      # crates/conrod-ui/Cargo.toml names the product, identity, icon,
+      # resources and the patched NSIS template.
+      - name: Build the installer
+        run: cargo packager --release -f nsis
+
+      - name: Assemble the portable folder and rename the installer
+        shell: powershell
+        env:
+          VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          $v = "$env:VERSION"
+          New-Item -ItemType Directory -Force dist/Conrod | Out-Null
+          Copy-Item target/release/Conrod.exe dist/Conrod/
+          Copy-Item target/release/*.dll dist/Conrod/
+          Copy-Item crates/conrod-app/resources dist/Conrod/resources -Recurse
+          Copy-Item LICENSE dist/Conrod/
+          # The marker beside the exe is what turns the in-app updater into a
+          # download link: a portable copy has no uninstaller to run.
+          New-Item -ItemType File -Force dist/Conrod/portable | Out-Null
+          $setup = Get-ChildItem target/release/Conrod_*_x64-setup.exe | Select-Object -First 1
+          if (-not $setup) { throw "cargo packager produced no NSIS installer" }
+          Move-Item $setup.FullName "dist/Conrod-$v-win64-setup.exe"
+          Compress-Archive -Path dist/Conrod -DestinationPath "dist/Conrod-$v-win64.zip"
+
+      # The same minisign key the Tauri builds use, so the old client's
+      # updater accepts a Slint installer and the new client's accepts a Tauri
+      # one. `signer sign` writes <file>.sig, the base64 signature box Tauri's
+      # updater and cargo-packager-updater both verify.
+      - name: Sign the installer
+        env:
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          VERSION: ${{ steps.version.outputs.value }}
+        run: cargo packager signer sign "dist/Conrod-$env:VERSION-win64-setup.exe"
+
+      - name: Checksums
+        shell: bash
+        working-directory: dist
+        env:
+          VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          sha256sum "Conrod-$VERSION-win64.zip" "Conrod-$VERSION-win64-setup.exe" > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Build the updater manifest
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          v="$VERSION"
+          node scripts/latest-json.mjs "$v" "dist/Conrod-$v-win64-setup.exe.sig" \
+            "https://github.com/${{ github.repository }}/releases/download/v$v/Conrod-$v-win64-setup.exe" \
+            dist/latest.json "$(cat dist/notes.md)"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: Conrod-windows
+          path: |
+            dist/Conrod-*-win64.zip
+            dist/Conrod-*-win64-setup.exe
+            dist/SHA256SUMS.txt
+            dist/latest.json
+            dist/release-body.md
+
   # The Linux assets: the Flatpak bundle the kapsikkum/apps Flatpak repo
   # imports, and a tarball of the same binaries. packaging/flatpak/build.sh
   # compiles inside the org.gnome.Sdk//51 container, so the binaries link the
@@ -391,10 +572,11 @@ jobs:
 
   # Publishes once both platforms built, so a release never goes out with half
   # its assets. contents: write is needed for the softprops steps, so it is
-  # granted here only.
+  # granted here only. The Windows side is either the Tauri job or the Slint
+  # one, whichever SLINT_RELEASE selected.
   publish:
-    needs: [build-windows, build-linux]
-    if: needs.build-windows.result == 'success' && needs.build-linux.result == 'success' && startsWith(github.ref, 'refs/tags/v')
+    needs: [build-windows, build-windows-slint, build-linux]
+    if: ${{ !cancelled() && needs.build-linux.result == 'success' && (needs.build-windows.result == 'success' || needs.build-windows-slint.result == 'success') && startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
