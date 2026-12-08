@@ -8,13 +8,15 @@
 // Charcoal (the default), Grey (a mid grey, as Lightroom's workspace is),
 // and Light, by `name`. The neutrals are greycard's; the accents are
 // Conrod amber. On Charcoal's panel surface (#1e1e1e): text 14:1,
-// text-secondary 7:1, text-muted 3.5:1 (a disabled control's label, and a
-// zero chip's words), accent 7.9:1. Light is a light workspace: its
-// canvas (#e4e4e4) and panels are light, and nothing reads as a scrim over
-// a dark page. A primary button's ink (`on-accent`) on its amber fill,
-// `accent-text` on a surface, and `text-muted` on a chip's plate and on a
-// raised plate (the spinner's ring) stay at their promised ratios in every
-// palette; `conrod_view::contrast` proves it.
+// text-secondary 7:1, text-muted 5.6:1 (a hint, a count, a shortcut: it
+// must read as words at 11 px), text-dim 4.3:1 (a zero chip's label, the
+// one place a label is meant to step back), accent 7.9:1. Light is a
+// light workspace: its canvas (#e4e4e4) and panels are light, and nothing
+// reads as a scrim over a dark page. A primary button's ink (`on-accent`)
+// on its amber fill, `accent-text` on a surface, `text-muted` on a
+// surface, a raised plate and a sheet, and `text-dim` on a chip's plate
+// stay at their promised ratios in every palette; `conrod_view::contrast`
+// proves it.
 
 struct Tones {
     canvas: color,
@@ -30,6 +32,7 @@ struct Tones {
     text: color,
     text-secondary: color,
     text-muted: color,
+    text-dim: color,
     text-strong: color,
     accent: color,
     accent-hover: color,
@@ -118,7 +121,7 @@ export global Theme {
         canvas: #0f0f0f, base: #171717, surface: #1e1e1e, raised: #262626,
         hover: #2e2e2e, hover-veil: #ffffff0d, pressed: #353535,
         border: #303030, border-strong: #3d3d3d, sheet: #232323,
-        text: #ececec, text-secondary: #a9a9a9, text-muted: #737373, text-strong: #ffffff,
+        text: #ececec, text-secondary: #a9a9a9, text-muted: #969696, text-dim: #7c7c7c, text-strong: #ffffff,
         accent: #e3a83a, accent-hover: #efbb58, accent-pressed: #c98f24,
         accent-muted: #e3a83a40, accent-dark: #7a5200, accent-dark-muted: #7a520066,
         selection-ring: #e3a83a99, fill: #e3a83a, accent-text: #e3a83a, on-accent: #1a1407,
@@ -131,7 +134,7 @@ export global Theme {
         canvas: #383838, base: #414141, surface: #494949, raised: #4f4f4f,
         hover: #5a5a5a, hover-veil: #ffffff10, pressed: #646464,
         border: #5c5c5c, border-strong: #6e6e6e, sheet: #4c4c4c,
-        text: #f4f4f4, text-secondary: #d2d2d2, text-muted: #a3a3a3, text-strong: #ffffff,
+        text: #f4f4f4, text-secondary: #d2d2d2, text-muted: #c9c9c9, text-dim: #adadad, text-strong: #ffffff,
         accent: #e3a83a, accent-hover: #efbb58, accent-pressed: #c98f24,
         accent-muted: #e3a83a40, accent-dark: #7a5200, accent-dark-muted: #7a520066,
         selection-ring: #e3a83a99, fill: #e3a83a, accent-text: #efbb58, on-accent: #1a1407,
@@ -148,7 +151,7 @@ export global Theme {
         canvas: #e4e4e4, base: #ededed, surface: #f4f4f4, raised: #fafafa,
         hover: #e5e5e5, hover-veil: #00000010, pressed: #dddddd,
         border: #c9c9c9, border-strong: #a6a6a6, sheet: #efefef,
-        text: #161616, text-secondary: #3f3f3f, text-muted: #5f5f5f, text-strong: #000000,
+        text: #161616, text-secondary: #3f3f3f, text-muted: #4f4f4f, text-dim: #5f5f5f, text-strong: #000000,
         accent: #9e660b, accent-hover: #8a5607, accent-pressed: #734804,
         accent-muted: #a86c0c40, accent-dark: #7a5200, accent-dark-muted: #7a520066,
         selection-ring: #a86c0c99, fill: #9e660b, accent-text: #7a5200, on-accent: #fffaf0,
@@ -184,7 +187,12 @@ export global Theme {
     // Text.
     out property <color> text: now.text;
     out property <color> text-secondary: now.text-secondary;
+    // Words that must still read at 11 px: a section's hint, a count, a
+    // shortcut's words. Brighter than a disabled control's label would be.
     out property <color> text-muted: now.text-muted;
+    // One step under `text-muted`, for the words of a chip that leads
+    // nowhere: dimmed, but never faint (3:1 on its plate at the least).
+    out property <color> text-dim: now.text-dim;
     // A step past `text`: a slider's handle held down.
     out property <color> text-strong: now.text-strong;
 

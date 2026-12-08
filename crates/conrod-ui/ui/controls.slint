@@ -535,15 +535,17 @@ export component Toggle inherits Rectangle {
     };
     height: Theme.control-height;
     // Its words and its switch: a toggle in a row takes its own width, so
-    // the label is never cut to nothing beside the track.
-    out property <length> preferred-w: 34px + Theme.space-2 + lbl.preferred-width;
+    // the label is never cut to nothing beside the track. The track is the
+    // same 28 x 16 px as `Switch`, which is the same control with its label
+    // elsewhere: two switches in one row must not come out two sizes.
+    out property <length> preferred-w: 28px + Theme.space-2 + lbl.preferred-width;
     min-width: root.preferred-w;
     preferred-width: root.preferred-w;
     property <bool> active: root.enabled && (ta.has-hover || ta.pressed || fs.has-focus);
     lbl := Text {
         accessible-role: none;
         x: 0;
-        width: max(0, root.width - 34px - Theme.space-2);
+        width: max(0, root.width - 28px - Theme.space-2);
         height: 100%;
         text: root.label;
         color: root.enabled ? Theme.text : Theme.text-muted;
@@ -554,9 +556,9 @@ export component Toggle inherits Rectangle {
     track := Rectangle {
         x: max(0, root.width - self.width);
         y: (root.height - self.height) / 2;
-        width: 34px;
-        height: 18px;
-        border-radius: 9px;
+        width: 28px;
+        height: 16px;
+        border-radius: 8px;
         background: !root.enabled ? Theme.border
             : root.checked ? (root.active ? Theme.accent-hover : Theme.fill)
             : (root.active ? Theme.hover : Theme.border-strong);
@@ -566,9 +568,9 @@ export component Toggle inherits Rectangle {
         Rectangle {
             x: root.checked ? parent.width - self.width - 2px : 2px;
             y: 2px;
-            width: 14px;
-            height: 14px;
-            border-radius: 7px;
+            width: 12px;
+            height: 12px;
+            border-radius: 6px;
             background: root.enabled ? Theme.knob : Theme.text-muted;
             animate x { duration: 120ms; easing: ease-out; }
         }
@@ -915,7 +917,8 @@ export component Segmented inherits Rectangle {
 }
 
 /// One key and the thing it does, in the muted line under a section:
-/// `P`, then `Keep`.
+/// `P`, then `Keep`. The cap is 11 px like the words beside it: at 10 px the
+/// glyph was a smudge, and a key hint is read in the same glance as its name.
 export component KeyHint inherits HorizontalLayout {
     /// The key cap's words ("P", "Space", "Ctrl Z").
     in property <string> keys;
@@ -940,8 +943,10 @@ export component KeyHint inherits HorizontalLayout {
             width: parent.width - 2 * Theme.space-1;
             height: 100%;
             text: root.keys;
-            color: Theme.text-secondary;
-            font-size: 10px;
+            // The cap's own words are the point of the hint: text ink, not
+            // the muted tone the sentence beside them takes.
+            color: Theme.text;
+            font-size: Theme.font-xs;
             font-weight: Theme.weight-medium;
             horizontal-alignment: center;
             vertical-alignment: center;
@@ -1360,8 +1365,9 @@ export component Chip inherits Rectangle {
         : (ta.has-hover ? Theme.hover : Theme.base);
     // A chip that leads nowhere is dimmed by its words, not by the plate:
     // faded ink took the whole chip under the eye (worst on Light). Its
-    // label drops to the muted ink and its count, dot and border stay as
-    // they are, so it still reads as a chip that would filter.
+    // label and count drop to `text-dim` (still 4:1 on the plate) and its
+    // dot and border stay as they are, so it reads as a chip that would
+    // filter rather than as a hole in the row.
     opacity: root.enabled ? 1 : 0.45;
     animate background { duration: Theme.quick; }
     HorizontalLayout {
@@ -1384,7 +1390,7 @@ export component Chip inherits Rectangle {
             text: root.text;
             color: root.out ? Theme.warn-red
                 : root.on ? (root.tone == ChipTone.keep ? Theme.keep : root.tone == ChipTone.cull ? Theme.cull : Theme.text)
-                : root.nowhere ? Theme.text-muted
+                : root.nowhere ? Theme.text-dim
                 : Theme.text-secondary;
             font-size: Theme.font-xs;
             font-weight: root.on || root.out ? Theme.weight-medium : Theme.weight-regular;
@@ -1394,7 +1400,9 @@ export component Chip inherits Rectangle {
             accessible-role: none;
             text: root.count;
             min-width: max(self.preferred-width, ("" + root.count).character-count * root.digit-width);
-            color: Theme.text-muted;
+            // A zero's own count steps back with its name, and no further:
+            // dimmed is 3:1 on the plate, never an invisible number.
+            color: root.nowhere ? Theme.text-dim : Theme.text-muted;
             font-size: Theme.font-xs;
             vertical-alignment: center;
         }
@@ -1701,15 +1709,16 @@ component RangeHandle inherits Rectangle {
 }
 
 /// A range over a row of named stops: a track and two handles, each on one
-/// stop of `values`, spaced evenly whatever the values are. A handle drags;
-/// a press off both handles does nothing. A double-click asks for the whole
-/// range. The ends are the host's: a drag or an arrow only asks, through
-/// `asked`, and the host moves them.
+/// stop of `values`, spaced evenly whatever the values are. The span between
+/// the handles is the selection and is filled with the accent, from end to
+/// end when the whole set is in range. A handle drags; a press off both
+/// handles does nothing. A double-click asks for the whole range. The ends
+/// are the host's: a drag or an arrow only asks, through `asked`, and the
+/// host moves them.
 export component RangeSlider inherits Rectangle {
     in property <[string]> values;
     in property <int> low: 0;
     in property <int> high: 1;
-    in property <bool> on: false;
     in property <string> label;
     /// An end asked to move: 0 the low, 1 the high, and the stop.
     callback asked(int, int);
@@ -1765,8 +1774,11 @@ export component RangeSlider inherits Rectangle {
         border-radius: self.height / 2;
         background: Theme.border-strong;
         animate height { duration: Theme.quick; }
+        // The span the two handles hold is the filter's selection, whether
+        // the host calls the facet on (a narrowed span) or off (the whole
+        // set): a full span is every value, and reads as the amber of a
+        // selection from the low handle to the high one, never as bare grey.
         Rectangle {
-            visible: root.on;
             x: root.x-of(root.shown-low) - root.inset;
             width: max(0px, root.x-of(root.shown-high) - root.x-of(root.shown-low));
             height: 100%;
@@ -1875,8 +1887,21 @@ export component StrictnessSlider inherits Rectangle {
     out property <bool> focused: fs.has-focus;
     property <int> last: max(1, root.labels.length - 1);
     property <int> count: max(1, root.labels.length);
+    /// Half a stop's dot: the track starts and ends this far in, so an end
+    /// dot sits flush with the control's own edge and lines up with the
+    /// combo above it in a sheet's column.
+    property <length> inset: 5px;
     pure function x-of(i: int) -> length {
-        return Theme.space-2 + (root.width - 2 * Theme.space-2) * clamp(i, 0, root.last) / root.last;
+        return root.inset + (root.width - 2 * root.inset) * clamp(i, 0, root.last) / root.last;
+    }
+    /// A name's box: the first one runs right from the first dot, the last
+    /// ends at the last dot, and a middle one centres on its own dot (which
+    /// is the box's centre), so both ends are clamped the same way and a
+    /// narrow sheet still spells "Lenient" out.
+    pure function label-x(i: int) -> length {
+        return i == 0 ? root.x-of(0)
+            : i == root.last ? root.x-of(root.last) - root.width / root.count
+            : i * root.width / root.count;
     }
     function pick(i: int) {
         if (!root.enabled) { return; }
@@ -1900,17 +1925,19 @@ export component StrictnessSlider inherits Rectangle {
             border-radius: 2px;
             background: root.enabled ? Theme.fill : Theme.text-muted;
         }
-        // The stops before the current one; the current stop (and those
-        // past it) would only peek out beside the handle as a stray dot.
-        for i in root.labels.length: Rectangle {
-            visible: i != root.level;
-            x: root.x-of(i) - self.width / 2;
-            y: -3px;
-            width: 10px;
-            height: 10px;
-            border-radius: 5px;
-            background: i < root.level && root.enabled ? Theme.accent : Theme.border-strong;
-        }
+    }
+    // The stops before the current one; the current stop (and those past
+    // it) would only peek out beside the handle as a stray dot. They are
+    // the track's siblings, drawn in the control's own space: measured
+    // inside the track they landed a whole inset past their stop.
+    for i in root.labels.length: Rectangle {
+        visible: i != root.level;
+        x: root.x-of(i) - self.width / 2;
+        y: 3px;
+        width: 10px;
+        height: 10px;
+        border-radius: 5px;
+        background: i < root.level && root.enabled ? Theme.accent : Theme.border-strong;
     }
     handle := Rectangle {
         x: root.x-of(root.level) - self.width / 2;
@@ -1922,11 +1949,8 @@ export component StrictnessSlider inherits Rectangle {
         border-width: fs.has-focus ? 2px : 0px;
         border-color: Theme.focus-ring;
     }
-    // One third each: the first name left-aligned at the track's start, the
-    // last right-aligned at its end, the middle centred, so a narrow sheet
-    // still spells "Lenient" out.
     for i in root.labels.length: Text {
-        x: i * root.width / root.count;
+        x: root.label-x(i);
         y: 18px;
         width: root.width / root.count;
         height: 18px;
@@ -1962,8 +1986,8 @@ export component StrictnessSlider inherits Rectangle {
         mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
         clicked => {
             fs.focus();
-            let step = max(1px, (root.width - 2 * Theme.space-2) / max(1, root.last));
-            root.pick(round((self.mouse-x - Theme.space-2) / step));
+            let step = max(1px, (root.width - 2 * root.inset) / max(1, root.last));
+            root.pick(round((self.mouse-x - root.inset) / step));
         }
     }
 }
@@ -3403,14 +3427,14 @@ export component DragEdge inherits Rectangle {
 // ── Filter bar ─────────────────────────────────────────────────────
 
 /// The review's filter bar: chips with counts, wrapping onto as many lines as
-/// they need, a 200 px search field, the count of frames shown, Clear, and a
+/// they need, a 280 px search field, the count of frames shown, Clear, and a
 /// range slider for each number facet. Switching a range on at its ends is
 /// the host's: a slider only asks.
 export component FilterBar inherits Rectangle {
     in property <[ChipData]> chips;
     in property <[RangeFacet]> ranges;
     in property <string> label: @tr("Filters");
-    in property <string> placeholder: @tr("Name, keyword, or camera:R6 iso>=3200");
+    in property <string> placeholder: @tr("Name, keyword, or camera:R6");
     in-out property <string> text;
     in property <int> shown: 0;
     in property <int> total: 0;
@@ -3450,8 +3474,9 @@ export component FilterBar inherits Rectangle {
             HorizontalLayout {
                 spacing: Theme.space-2;
                 search := TextField {
-                    width: 240px;
-                    // Filter bar: the search field's hint
+                    width: 280px;
+                    // Filter bar: the search field's hint, short enough to
+                    // read whole in 280 px (it was cut mid-token at 240).
                     placeholder-text: root.placeholder;
                     label: root.placeholder;
                     text <=> root.text;
@@ -3513,7 +3538,6 @@ export component FilterBar inherits Rectangle {
                         values: range.values;
                         low: clamp(range.low, 0, max(0, range.values.length - 1));
                         high: clamp(range.high, 0, max(0, range.values.length - 1));
-                        on: range.low > 0 || range.high < range.values.length - 1;
                         label: range.name;
                         asked(end, stop) => { root.range-moved(i, end, stop); }
                         reset => { root.range-reset(i); }
