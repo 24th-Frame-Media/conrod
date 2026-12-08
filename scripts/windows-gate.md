@@ -13,30 +13,20 @@ in the first row.
 - Rust stable for `x86_64-pc-windows-msvc` (`rustup default stable-x86_64-pc-windows-msvc`).
 - Visual Studio Build Tools with the "Desktop development with C++" workload.
 - Git, and a real Conrod data root (`%USERPROFILE%\.conrod`) with at least one
-  album (Bathurst job 108 is the reference). If there is none, use the
-  `--dir` fallback in step 3.
+  album (job 116, Bathurst Thursday, 9,349 frames with cached thumbs, is the
+  reference). If there is none, use the `--dir` fallback in step 3.
 - The build needs no Nix, no Node, no Tauri.
 
-## 1. Get the code onto the laptop
+## 1. Code on the laptop
 
-The `feat/slint-ui` branch is local to the dev machine and is NOT pushed (no
-push happens without your approval). Pick one:
+The snapshot is already at
+`C:\Users\kapsikkum\OneDrive - kapsikkum\Desktop\slint-conrod`
+(workspace 1.0.5, same vendor tree as `feat/slint-ui`). If the orchestrator says
+it is stale, copy `target/windows-gate/conrod-slint-ui.zip` from the dev machine
+and extract it over that folder (`Expand-Archive -Force`), keeping `target\`.
 
-- **Zip (default)**: copy `target/windows-gate/conrod-slint-ui.zip` from the dev
-  machine, then:
-  ```powershell
-  Expand-Archive conrod-slint-ui.zip -DestinationPath conrod-spike
-  cd conrod-spike
-  ```
-- **Branch, only if you approve the push**: ask the orchestrator to push
-  `feat/slint-ui`, then:
-  ```powershell
-  git clone https://github.com/24th-Frame-Media/conrod.git conrod-spike
-  cd conrod-spike
-  git switch feat/slint-ui
-  ```
-
-The zip is a snapshot; re-request it after any lane merges into the branch.
+The branch is local to the dev machine and is NOT pushed (no push without your
+approval).
 
 ## 2. Build (release; the gates are release numbers)
 
@@ -57,10 +47,10 @@ console, so run it from PowerShell, not by double-clicking.
 Each run prints its metrics when the window closes; the `--fling` run closes
 itself. Copy the whole console block for each into the report.
 
-### 3a. Grid over the real album (Bathurst job 108)
+### 3a. Grid over the real album (job 116, Bathurst Thursday, 9,349 frames)
 
 ```powershell
-.\target\release\conrod-ui-spike.exe --job 108 --fling
+.\target\release\conrod-ui-spike.exe --job 116 --fling
 ```
 
 What it does: opens the real engine (`Desktop::open` on `%USERPROFILE%\.conrod`),
@@ -73,8 +63,8 @@ Read: `review:` (gate < 300 ms), `fling: … frames/s` (gate ≥ 55), `blank cel
 below), `thumb decode p50/p95`, `lcms p50` (gate < 3 ms per thumb), `monitor:`
 (the WCS profile's name and size).
 
-WebView2 baseline (needed for the RAM gate, do it once): install/run the current
-Tauri Conrod release, open Review on Bathurst job 108, wait for the grid, then
+WebView2 baseline (needed for the RAM gate, do it once): run the installed Tauri
+Conrod (1.0.7 on this laptop), open Review on job 116, wait for the grid, then
 read the private working set in Task Manager (Details → `Conrod.exe`) and paste
 it into the table.
 
@@ -141,9 +131,9 @@ Text 100/125/150 %:      pass / fail (what dropped)
 
 | Gate | Pass | Measured | Verdict |
 |---|---|---|---|
-| Grid fling, 6,912 frames | ≥ 55 fps; no blank cells 300 ms after stop | | |
+| Grid fling, 9,349 frames (job 116) | ≥ 55 fps; no blank cells 300 ms after stop | | |
 | RAM after a full scroll | < 50 % of the WebView2 baseline, absolute < 600 MB | | |
-| Review open (typed), job 108 | < 300 ms | | |
+| Review open (typed), job 116 | < 300 ms | | |
 | Loupe 6000 × 4000 at 1:1 | renders; pan ≥ 55 fps | | |
 | Chrome | drag / resize / snap / maximise all work | | |
 | Drop | folder path received | | |
