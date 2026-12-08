@@ -1188,6 +1188,29 @@ mod tests {
     }
 
     #[test]
+    fn the_page_sits_under_the_bar_and_the_found_line_stays_in_its_card() {
+        let app = page("running");
+        // The stack starts 24 px under the bar, inside the hero's own 18 px
+        // top padding: the page is anchored at the top, not centred.
+        let eyebrow = at(&app, "Import").expect("the hero's eyebrow");
+        assert!(
+            (eyebrow.0.y - 82.0).abs() < 0.5,
+            "the hero starts at y=82, found {}",
+            eyebrow.0.y
+        );
+        // The last figure of "Found so far" ends above the card's 16 px bottom
+        // padding, and never reaches the step strip below it.
+        let found = at(&app, "Plates").expect("the last found figure");
+        let step = at(&app, "Reading photos").expect("the first step's title");
+        let card_bottom = step.0.y - 24.0 - 16.0;
+        assert!(
+            found.0.y + found.1.height <= card_bottom,
+            "the found line ends at {}, past the card bottom {card_bottom}",
+            found.0.y + found.1.height
+        );
+    }
+
+    #[test]
     fn the_details_fold_opens_and_closes_with_a_key() {
         let app = page("running");
         let scan = app.global::<ScanState>();
