@@ -73,7 +73,10 @@ export function isPerFileFailure(task) {
  * failure is not a setup failure and not a run-wide failure: it stays on the album's row.
  */
 export function healthStatus({ tasks = [], models = [] } = {}) {
-  const active = (tasks ?? []).find((task) => task.state === 'running' || task.state === 'paused');
+  // A running scan outranks a parked stage: a paused identify queue must not
+  // make the whole app badge say Paused while photos are being read.
+  const active = (tasks ?? []).find((task) => task.state === 'running')
+    ?? (tasks ?? []).find((task) => task.state === 'paused');
   if (active) {
     return {
       tone: active.state === 'paused' ? 'warn' : 'busy',

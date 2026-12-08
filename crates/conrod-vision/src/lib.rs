@@ -20,3 +20,4 @@ pub mod sharpness;
 pub mod similarity;
 pub mod streaks;
 pub mod taste;
+pub mod vehicle;

@@ -20,12 +20,12 @@
 /* The cover wall: 3:2 native RAW ratio, never under a readable width.
    auto-fill lays as many equal columns as fit (3 at 1366, 4 at 1920, 6 at
    2560 on a 248 px sidebar), so a wide window shows a wall instead of a
-   slideshow. The card never drops below 320 px, whatever the slider says;
-   a group with a single album is capped at one and a half cells and centred
-   in the row, so the lone-card scale is deliberate rather than accidental. */
+   slideshow. The card never drops below 320 px, whatever the slider says.
+   Every card is exactly one cell, however many albums a group holds: a lone
+   card lines up with its heading instead of floating in the middle of the row
+   at a different size. */
 .lib-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, max(320px, var(--cell, 340px))), 1fr)); gap: var(--space-4); }
 .lib-card { cursor: pointer; position: relative; min-width: 0; border-radius: var(--radius); animation: stage-in .22s var(--ease) backwards; }
-.lib-card:only-child { grid-column: 1 / -1; justify-self: center; width: 100%; max-width: calc(var(--cell, 340px) * 1.5); }
 .lib-card:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; }
 .lib-shot {
   position: relative; width: 100%;

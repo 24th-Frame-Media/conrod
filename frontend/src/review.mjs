@@ -11,6 +11,7 @@ export const subjectExcluded = (frame, d) => Boolean(frame.rejected || d.rejecte
 export const frameFlaw = frame => frame.flaw && frame.manual_stars == null && !(frame.set_id != null && frame.flaw !== 'blurred') ? frame.flaw : null;
 /** One plain sentence for a frame's own fault. */
 export const flawWords = flaw => flaw === 'blurred' ? t('Nothing in this frame is in focus.')
+  : flaw === 'obstructed' ? t('Something is in front of the subject: a fence, barrier or pole.')
   : flaw === 'overexposed' ? t('Blown out: the highlights are clipped beyond recovery.')
   : flaw === 'underexposed' ? t('Too dark: the shadows are crushed beyond recovery.') : null;
 export const frameExcluded = (frame, detections) => Boolean(frame.rejected || frameFlaw(frame) || (detections.length && detections.every(d => subjectExcluded(frame, d)) && !focusSharp(frame)));
@@ -37,3 +38,16 @@ export function filterFrames(frames, search, minStars, rejected) {
 export const failedFrames = frames => frames.filter(f => f.status === 'error');
 /** Every frame in the album failed to read, so filters and groupings have nothing to work with. */
 export const allFramesFailed = frames => frames.length > 0 && frames.every(f => f.status === 'error');
+
+/** Two names for one make, so a badge read and a classifier class can be compared. */
+const MAKE_ALIAS = { vw: 'volkswagen', chevy: 'chevrolet', merc: 'mercedes', mercedesbenz: 'mercedes', landrover: 'landrover', alfaromeo: 'alfaromeo' };
+export const makeKey = (make) => {
+  const key = String(make ?? '').toLowerCase().replace(/[^a-z]/g, '');
+  return MAKE_ALIAS[key] ?? key;
+};
+/** Whether a classifier's make can stand beside a make the model/VLM already read. */
+export const makesAgree = (a, b) => {
+  const left = makeKey(a), right = makeKey(b);
+  if (!left || !right) return true;
+  return left === right || left.startsWith(right) || right.startsWith(left);
+};

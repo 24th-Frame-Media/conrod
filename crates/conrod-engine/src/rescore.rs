@@ -247,7 +247,7 @@ pub(crate) fn remeasure_pixels(
                                 .map_err(err)?;
                             }
                             tx.execute(
-                                "UPDATE images SET sharpness=COALESCE(?,sharpness),sharpness_whole=?,pan_share=?,detail_edges=?,white_clip=?,black_clip=?,shadow_clip=COALESCE(?,shadow_clip) WHERE id=?",
+                                "UPDATE images SET sharpness=COALESCE(?,sharpness),sharpness_whole=?,pan_share=?,detail_edges=?,white_clip=?,black_clip=?,obstructed=?,shadow_clip=COALESCE(?,shadow_clip) WHERE id=?",
                                 params![
                                     m.sharpness,
                                     m.whole_raw,
@@ -255,6 +255,7 @@ pub(crate) fn remeasure_pixels(
                                     m.census.detail_edges,
                                     m.census.white_clip,
                                     m.census.black_clip,
+                                    m.census.obstructed.map(|v| v as i64),
                                     m.shadow_clip,
                                     id
                                 ],
@@ -646,6 +647,11 @@ fn measure_frame(
                         != "blurred"
                     && conrod_vision::streaks::background_streaks(&grey, bbox)
                         .is_some_and(|s| s >= conrod_vision::streaks::PAN_COHERENCE);
+                // As the scan caps it: a foreground edge crossed over the body
+                // is obstruction, not a sharp car. A held pan is not.
+                if !focus.panning && sharpness::obstructed(&grey, Some(bbox)) == Some(true) {
+                    focus.score = focus.score.min(crate::flaw::OBSTRUCTION_CAP);
+                }
                 Some(focus)
             } else {
                 None
@@ -663,21 +669,22 @@ fn measure_frame(
         }
         out.push((id, focus));
     }
+    // Where the camera focused outside every detection, the focus area is the
+    // subject (the scan's rule, `afsubject::decide`): no pan, and the frame is
+    // rated on it. Decided before the bare-frame score, because a missed frame
+    // is rated on that area, not on a sharp edge elsewhere in the picture.
+    let af_sharpness = afsubject::decide(&grey, af, &boxes, &strictness).subject();
     // A frame with no subject the scan could keep is rated by the same function
     // the scan uses, so the two cannot disagree; one with subjects keeps the
     // plain measured whole-frame score it always had.
     let no_subject = out.is_empty();
     let (sharpness, whole_raw) = if no_subject {
-        let bare = crate::bare_frame(&grey, &strictness);
+        let bare = crate::bare_frame(&grey, &strictness, af_sharpness);
         (bare.score, bare.whole)
     } else {
         let whole = sharpness::measure(&grey, None, None);
         (whole.measured.then_some(whole.score), None)
     };
-    // Where the camera focused outside every detection, the focus area is the
-    // subject (the scan's rule, `afsubject::decide`): no pan, and the frame is
-    // rated on it.
-    let af_sharpness = afsubject::decide(&grey, af, &boxes, &strictness).subject();
     let panning = panning && af_sharpness.is_none();
     let pan_share = panning
         .then(|| sharpness::frame_sharp_share(&grey))
@@ -706,7 +713,7 @@ fn measure_frame(
         (fw, fh),
     );
     let exposure = conrod_vision::exposure::measure(&image, subject_box);
-    let census = crate::flaw::census(&grey, Some(&exposure), subject_box);
+    let census = crate::flaw::census(&grey, Some(&exposure), subject_box, panning);
     Ok(Measures {
         subjects: out,
         unmeasured,
@@ -1494,7 +1501,7 @@ mod tests {
         ];
         let blur = crate::subject_blur(&grey, rect, fw.max(fh));
         let strictness = settings(lib.d(), lib.job).unwrap().effective_blur();
-        sharpness::rating_from_blur(blur.whole, sharpness::BlurStrictness::parse(&strictness))
+        sharpness::rating_from_blur(blur.worst, sharpness::BlurStrictness::parse(&strictness))
             .expect("the AF box measures")
     }
 
@@ -2078,7 +2085,7 @@ mod tests {
         }
         // A frame with no subject is rated by `bare_frame`, as the scan does.
         let whole = if subjects.is_empty() {
-            crate::bare_frame(&grey, &strictness).score
+            crate::bare_frame(&grey, &strictness, None).score
         } else {
             let whole = sharpness::measure(&grey, None, None);
             whole.measured.then_some(whole.score)
@@ -2099,7 +2106,7 @@ mod tests {
             .map(|s| s.bbox);
         let subject_box = crate::flaw::subject_box(None, boxes, (grey.width, grey.height));
         let exposure = conrod_vision::exposure::measure(&image, subject_box);
-        let census = crate::flaw::census(&grey, Some(&exposure), subject_box);
+        let census = crate::flaw::census(&grey, Some(&exposure), subject_box, false);
         let flaw = crate::flaw::judge(
             &census,
             Some(exposure.shadow_clip),
@@ -2145,7 +2152,7 @@ mod tests {
                 crate::desktop::insert_subject(&lib.db(), image, s).unwrap();
             }
             lib.sql(
-                "UPDATE images SET width=3000,height=2000,sharpness=?,rating=?,pan_share=?,detail_edges=?,white_clip=?,black_clip=?,shadow_clip=?,flaw=? WHERE id=?",
+                "UPDATE images SET width=3000,height=2000,sharpness=?,rating=?,pan_share=?,detail_edges=?,white_clip=?,black_clip=?,obstructed=?,shadow_clip=?,flaw=? WHERE id=?",
                 params![
                     whole,
                     rating,
@@ -2153,6 +2160,7 @@ mod tests {
                     census.detail_edges,
                     census.white_clip,
                     census.black_clip,
+                    census.obstructed.map(|v| v as i64),
                     shadow,
                     flaw.map(|f| f.reason()),
                     image

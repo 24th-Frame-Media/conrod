@@ -19,7 +19,7 @@ use conrod_vision::{
     colour,
     detect::{self, Device},
     imageops::Rgb,
-    ocr, plates, sharpness, similarity,
+    ocr, plates, sharpness, similarity, vehicle,
 };
 use rusqlite::params;
 use serde_json::{json, Map, Value};
@@ -319,6 +319,19 @@ pub(crate) fn resolved_vision_settings(
     (resolved.resolved(), Some(preset.prompt_context()))
 }
 
+/// Which calibration the vehicle head should use for an album's shoot type.
+/// A motorsport meet reads like a paddock, a race like a pack of cars at speed,
+/// everything else like a road car.
+pub(crate) fn classifier_domain(profile: &str) -> &'static str {
+    if profile.starts_with("motorsport-meet") {
+        "meet"
+    } else if profile.starts_with("motorsport") {
+        "motorsport"
+    } else {
+        "road"
+    }
+}
+
 /// OCR workers need the plate models and the shared OCR engine, never the
 /// vision client: this stage asks no model.
 fn load_ocr_readers(settings: &Settings, ocr: &Option<Arc<ocr::Ocr>>) -> Result<Readers> {
@@ -388,6 +401,46 @@ fn stored_ocr_pass(row: &Value) -> Option<analyze::OcrPass> {
     Some(analyze::OcrPass::from_stored(VehicleAnalysis::from_json(
         Some(raw),
     )))
+}
+
+/// Merge one local classifier answer into a detection's attributes. The class
+/// is stored as its own measurement even when the VLM read a make/model, so
+/// Review can show both. A blank field is filled; a present one is never
+/// overwritten, and a model is filled only when the makes agree.
+fn apply_classifier(attributes: &mut Map<String, Value>, pred: &vehicle::Prediction) {
+    let text = |key: &str| {
+        attributes
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_owned)
+    };
+    let make = text("make");
+    let model = text("model");
+    let same_make = make
+        .as_deref()
+        .is_none_or(|m| m.eq_ignore_ascii_case(&pred.make));
+    if make.is_none() {
+        attributes.insert("make".into(), json!(pred.make));
+        attributes.insert("make_source".into(), json!("classifier"));
+    }
+    if model.is_none() && same_make {
+        attributes.insert("model".into(), json!(pred.model));
+        attributes.insert("model_source".into(), json!("classifier"));
+    }
+    attributes.insert("class_id".into(), json!(pred.class_id));
+    attributes.insert("class_label".into(), json!(pred.label));
+    attributes.insert("class_make".into(), json!(pred.make));
+    attributes.insert("class_model".into(), json!(pred.model));
+    if let Some(generation) = &pred.generation {
+        attributes.insert("class_generation".into(), json!(generation));
+    }
+    attributes.insert(
+        "class_conf".into(),
+        json!((f64::from(pred.confidence) * 1000.0).round() / 1000.0),
+    );
+    attributes.insert("class_source".into(), json!("local"));
 }
 
 impl Run<'_> {
@@ -702,6 +755,7 @@ impl Run<'_> {
         prompt_context: Option<&str>,
         readers: &mut Readers,
         embedder: &mut Option<similarity::Embedder>,
+        classifier: &mut Option<vehicle::VehicleClassifier>,
         lane: usize,
         passes: &Mutex<HashMap<i64, analyze::OcrPass>>,
     ) -> Result<()> {
@@ -780,6 +834,16 @@ impl Run<'_> {
                 s,
             );
             let kind = row["cls"].as_str().unwrap_or("car");
+            // The local head reads the same crop, before the VLM prompt. A
+            // failure leaves the frame to the VLM: the classifier never blocks
+            // a scan and never replaces a stronger reading.
+            let classified = if kind == "person" || kind == "face" {
+                None
+            } else {
+                classifier
+                    .as_mut()
+                    .and_then(|c| c.classify(&crop).ok().flatten())
+            };
             let burst = row["burst_key"].as_i64().unwrap_or_default();
             let seen_numbers = lock(&self.burst_numbers)
                 .get(&burst)
@@ -817,8 +881,11 @@ impl Run<'_> {
                 self.report(failure.clone());
             }
             let mut analysis = outcome.analysis;
-            let attributes =
+            let mut attributes =
                 analyze::stored_attributes(&outcome.read, &analysis, outcome.entries.as_deref());
+            if let Some(pred) = &classified {
+                apply_classifier(&mut attributes, pred);
+            }
             if let Some(number) = analysis.race_number.clone() {
                 lock(&self.burst_numbers)
                     .entry(burst)
@@ -944,6 +1011,7 @@ pub(crate) fn identify_setting_key(key: &str) -> bool {
             | "identify_colour"
             | "identify_team"
             | "group_vehicles"
+            | "use_vehicle_classifier"
             | "include_cars"
             | "include_trucks"
             | "include_bikes"
@@ -1592,6 +1660,87 @@ pub(crate) fn identify_stage(
                                 Some(Ok(e)) => Some(e),
                                 None => None,
                             };
+                            // Optional local reader: the tower is the same file
+                            // the grouping pass uses, the head is a small JSON
+                            // beside it. Missing files simply leave it off.
+                            let mut classifier = if vision_settings.use_vehicle_classifier {
+                                let road = (
+                                    conrod_core::models::find(conrod_core::models::SIMILARITY),
+                                    conrod_core::models::find(conrod_core::models::VEHICLE_HEAD),
+                                );
+                                // Motorsport crops are their own domain: prefer
+                                // the fine-tuned pair when it is installed, and
+                                // fall back to the road head rather than skip.
+                                let mut race_pair = false;
+                                let pair = if vision_settings
+                                    .scan_profile
+                                    .starts_with("motorsport")
+                                {
+                                    match (
+                                        conrod_core::models::find(
+                                            conrod_core::models::VEHICLE_RACE_TOWER,
+                                        ),
+                                        conrod_core::models::find(
+                                            conrod_core::models::VEHICLE_RACE_HEAD,
+                                        ),
+                                    ) {
+                                        (Some(tower), Some(head)) => {
+                                            race_pair = true;
+                                            (Some(tower), Some(head))
+                                        }
+                                        _ => road,
+                                    }
+                                } else {
+                                    road
+                                };
+                                match pair {
+                                    (Some(tower), Some(head)) => {
+                                        match vehicle::VehicleClassifier::load(
+                                            &tower,
+                                            &head,
+                                            Device::Cpu,
+                                        ) {
+                                            Ok(mut c) => {
+                                                // A race album and a road album want
+                                                // different abstain points; the head
+                                                // carries one calibration per domain.
+                                                c.set_domain(classifier_domain(
+                                                    &vision_settings.scan_profile,
+                                                ));
+                                                // The long tail lives in an optional
+                                                // prototype index; a bad file must not
+                                                // take the trained head down with it.
+                                                // The index is embedded with the race
+                                                // tower, so it only belongs to that
+                                                // pair; the road tower is a different
+                                                // embedding space.
+                                                if let (true, Some(index)) = (
+                                                    race_pair,
+                                                    conrod_core::models::find(
+                                                        conrod_core::models::VEHICLE_PROTOTYPES,
+                                                    ),
+                                                ) {
+                                                    if let Err(e) = c.attach_prototypes(&index) {
+                                                        run.report(format!(
+                                                            "Prototype index is off: {e}"
+                                                        ));
+                                                    }
+                                                }
+                                                Some(c)
+                                            }
+                                            Err(e) => {
+                                                run.report(format!(
+                                                    "Vehicle classifier is off: {e}"
+                                                ));
+                                                None
+                                            }
+                                        }
+                                    }
+                                    _ => None,
+                                }
+                            } else {
+                                None
+                            };
                             while !stop.load(Ordering::Relaxed)
                                 && !run.control.is_skipped(IDENTIFY_VISION)
                                 && lock(failure).is_none()
@@ -1606,6 +1755,7 @@ pub(crate) fn identify_stage(
                                     prompt_context,
                                     &mut readers,
                                     &mut embedder,
+                                    &mut classifier,
                                     lane,
                                     passes,
                                 ) {
@@ -2728,5 +2878,63 @@ mod tests {
         assert!(
             stored_ocr_pass(&row(json!("{\"race_number\":\"12\",\"ocr_read\":false}"))).is_none()
         );
+    }
+
+    fn class_prediction(make: &str, model: &str) -> vehicle::Prediction {
+        vehicle::Prediction {
+            class_id: format!("{make}.{model}"),
+            kind: "car".into(),
+            make: make.into(),
+            model: model.into(),
+            generation: Some("FG".into()),
+            label: format!("{make} {model} FG"),
+            confidence: 0.91,
+            raw_confidence: 0.94,
+        }
+    }
+
+    #[test]
+    fn each_shoot_type_picks_its_own_classifier_calibration() {
+        assert_eq!(classifier_domain("motorsport"), "motorsport");
+        assert_eq!(classifier_domain("motorsport-meet"), "meet");
+        assert_eq!(classifier_domain("auto"), "road");
+        assert_eq!(classifier_domain("portrait"), "road");
+        assert_eq!(classifier_domain("heavy-vehicle"), "road");
+    }
+
+    #[test]
+    fn a_blank_reading_takes_the_classifier_and_keeps_the_class_evidence() {
+        let mut attrs = Map::new();
+        apply_classifier(&mut attrs, &class_prediction("Ford", "Falcon"));
+        assert_eq!(attrs["make"], "Ford");
+        assert_eq!(attrs["model"], "Falcon");
+        assert_eq!(attrs["make_source"], "classifier");
+        assert_eq!(attrs["class_label"], "Ford Falcon FG");
+        assert_eq!(attrs["class_generation"], "FG");
+        assert_eq!(attrs["class_conf"], 0.91);
+    }
+
+    #[test]
+    fn a_read_make_and_model_are_never_overwritten() {
+        let mut attrs = Map::new();
+        attrs.insert("make".into(), json!("Holden"));
+        attrs.insert("model".into(), json!("Commodore"));
+        apply_classifier(&mut attrs, &class_prediction("Ford", "Falcon"));
+        assert_eq!(attrs["make"], "Holden");
+        assert_eq!(attrs["model"], "Commodore");
+        assert_eq!(attrs["class_model"], "Falcon");
+        assert!(attrs.get("model_source").is_none());
+    }
+
+    #[test]
+    fn a_matching_make_fills_its_blank_model_and_a_conflicting_one_does_not() {
+        let mut same = Map::new();
+        same.insert("make".into(), json!("ford"));
+        apply_classifier(&mut same, &class_prediction("Ford", "Falcon"));
+        assert_eq!(same["model"], "Falcon");
+        let mut other = Map::new();
+        other.insert("make".into(), json!("Holden"));
+        apply_classifier(&mut other, &class_prediction("Ford", "Falcon"));
+        assert!(other.get("model").is_none());
     }
 }

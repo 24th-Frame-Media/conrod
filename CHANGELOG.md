@@ -5,6 +5,37 @@ What changed in Conrod, release by release, in plain language. Generated from th
 
 Installers and checksums are on the [releases page](https://github.com/24th-Frame-Media/conrod/releases).
 
+## 1.0.7 - 2026-12-06
+
+The built-in Conrod Decider now judges moments out of the box, so its maybes and sure moments appear in Review.
+
+### Improved
+
+- The built-in Conrod Decider now judges moments whenever it is switched on, even when no moments service has been added. Its calibrated maybes and sure moments appear in Review. A moments service you choose yourself still wins.
+
+## 1.0.6 - 2026-12-06
+
+One frame in focus on the scan screen, sharper culling for blurred and obstructed frames, and honest moments.
+
+### New
+
+- The scan screen keeps one frame in focus with a compact live queue, so readers arriving or finishing no longer move the page.
+
+### Improved
+
+- A photo with a sharp fence, barrier or foreground detail no longer reads sharp when the car behind it is soft. The frame says what is in front and stays as a three-star record instead of being culled.
+- A photo with no detected subject is now rated on the camera's focus area, not on the sharpest detail anywhere in the frame. Blurred frames stop earning a perfect score from a crisp background.
+- The built-in photo reader reads vehicles, not moments. Any action it names is kept as a moment, and the inspector says whether moments were judged with none found or never judged at all. A moments helper gives reliable moments.
+
+### Fixed
+
+- A frame whose result could not be saved is now listed as a failed photo instead of making the whole album read as unfinished.
+- The scan-complete message names the step that actually failed, not the next file read.
+- Review counts ignore unreadable and not-yet-read frames, and the empty state says whether filters or the scan are responsible.
+- Settings no longer show a phantom unsaved change after reordering, a failed model update check no longer sticks on Checking, and every count uses the app language.
+- Escape closes only the open menu, and the app badge and title bar prefer a running scan over a paused stage.
+- A caption is now written even when a frame has no keywords.
+
 ## 1.0.5 - 2026-12-06
 
 A desktop without a tray now says so, and an album whose photos cannot be read lists every file and reason.

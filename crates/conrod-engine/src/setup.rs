@@ -25,6 +25,11 @@ const OPTIONAL: &[&str] = &[models::EYES, models::FACE_ID];
 pub const IDENTIFY_PLATES: &[&str] = &[models::PLATE_DETECTOR, models::PLATE_READER];
 pub const TEXT: &[&str] = &[models::OCR_DETECTOR, models::OCR_RECOGNISER];
 pub const SIMILARITY: &[&str] = &[models::SIMILARITY];
+/// The local make/model head. The tower is [`SIMILARITY`]; this is the small
+/// JSON beside it. Optional: absent means the feature is off, never an error.
+pub const CLASSIFIER: &[&str] = &[models::VEHICLE_HEAD];
+/// The motorsport pair: the fine-tuned tower and its family head.
+pub const CLASSIFIER_RACE: &[&str] = &[models::VEHICLE_RACE_TOWER, models::VEHICLE_RACE_HEAD];
 pub const WRITE: &[&str] = &["exiftool"];
 /// NIMA technical quality. Opt-in: not in `GROUPS`/`everything()`, so a
 /// fresh install or "install everything" never fetches it; only a settings
@@ -55,10 +60,12 @@ fn pack_files_all(pack: &VisionPack) -> Vec<&'static str> {
 }
 
 /// The rows of the Setup card: what a person would name it, and the assets it needs.
-const GROUPS: [(&str, &[&str]); 6] = [
+const GROUPS: [(&str, &[&str]); 8] = [
     ("Detector", SCAN),
     ("Faces", FACES),
     ("Similarity", SIMILARITY),
+    ("Vehicle classifier", CLASSIFIER),
+    ("Motorsport classifier", CLASSIFIER_RACE),
     ("Plates", IDENTIFY_PLATES),
     ("Text (OCR)", TEXT),
     ("ExifTool", WRITE),
@@ -70,6 +77,8 @@ pub fn group_id(name: &str) -> &'static str {
         "Detector" => "detector",
         "Faces" => "faces",
         "Similarity" => "similarity",
+        "Vehicle classifier" => "vehicle-classifier",
+        "Motorsport classifier" => "vehicle-classifier-race",
         "Plates" => "plates",
         "Text (OCR)" => "text",
         "ExifTool" => "exiftool",
@@ -237,10 +246,21 @@ pub(crate) fn name_of(id: &str) -> &str {
 pub fn rows() -> Value {
     let manifest = assets::manifest();
     let asset_for = |id: &str| manifest.iter().find(|a| a.id() == id);
-    let ready = |ids: &[&str]| ids.iter().all(|id| asset_for(id).is_none_or(present));
+    // A file with no manifest entry (the classifier heads are trained here, not
+    // published) is ready only when it is really on disk: saying a row is ready
+    // for a head this PC has never seen is a lie the card would show.
+    let ready = |ids: &[&str]| {
+        ids.iter().all(|id| match asset_for(id) {
+            Some(asset) => present(asset),
+            None => models::find(id).is_some(),
+        })
+    };
+    // Available means "a Download could fetch it", so a file with no manifest
+    // entry is not available: the card must not offer a button that can only
+    // fail.
     let available = |ids: &[&str]| {
         ids.iter()
-            .all(|id| asset_for(id).is_none_or(|a| a.pinned()))
+            .all(|id| asset_for(id).is_some_and(Asset::pinned))
     };
     Value::Array(
         GROUPS
@@ -1093,6 +1113,43 @@ mod tests {
         assert_eq!(q["available"], false);
         assert_eq!(q["downloaded"], false);
         assert!(q["detail"].as_str().unwrap().contains("Not available yet"));
+    }
+
+    #[test]
+    fn the_motorsport_row_is_ready_only_when_its_two_local_files_exist() {
+        let _guard = HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let home = Home::new("motorsport-row");
+        let row = |id: &str| {
+            rows()
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["id"] == id)
+                .cloned()
+                .unwrap_or(Value::Null)
+        };
+        // The heads are trained here, not published, so there is no manifest
+        // entry to trust: the row has to read the disk.
+        assert_eq!(row("vehicle-classifier-race")["ready"], false);
+        assert_eq!(
+            row("vehicle-classifier-race")["available"],
+            false,
+            "a head trained on this PC has no download to offer"
+        );
+        assert_eq!(row("vehicle-classifier")["ready"], false);
+        std::fs::write(home.dir.join("models").join(models::VEHICLE_RACE_TOWER), b"x").unwrap();
+        assert_eq!(
+            row("vehicle-classifier-race")["ready"],
+            false,
+            "the tower alone is not the pair"
+        );
+        std::fs::write(home.dir.join("models").join(models::VEHICLE_RACE_HEAD), b"x").unwrap();
+        assert_eq!(row("vehicle-classifier-race")["ready"], true);
+        assert_eq!(
+            row("vehicle-classifier")["ready"],
+            false,
+            "the road head is a separate row"
+        );
     }
 
     #[test]
