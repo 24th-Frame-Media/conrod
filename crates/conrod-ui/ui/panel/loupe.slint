@@ -1,0 +1,670 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Adapted from greycard crates/greycard-slint/ui/panel/viewport.slint @0f3e037
+
+// The loupe: the frame in a clip, zoomed and panned by the window's zoom
+// state, with its detection boxes and autofocus area drawn over it in view
+// pixels, and the viewer's own keys.
+//
+// Everything about the PHOTO is arithmetic the Rust side owns
+// (`conrod_view::zoom`): this file only places what it is told where. The
+// boxes come as a model of view-pixel rectangles, so a zoom step moves them
+// with the picture without the Slint side measuring anything.
+//
+// `LoupePage` is the demo page and the shape a Review subview takes: the
+// stage, its floating tools, the caption and the filmstrip under it. The
+// state lives in `LoupeState`, written by `src/screens/loupe_ctl.rs`.
+
+import { Theme } from "../theme.slint";
+import { Button, ButtonKind, Icon, IconButton } from "../controls.slint";
+import { Filmstrip, FilmFrame, StripPlace, StarGlyph } from "filmstrip.slint";
+
+/// One detection box, placed in the stage's pixels by the Rust side: the
+/// frame's fraction of the photo mapped through the zoom, and what it read.
+export struct LoupeBox {
+    id: int,
+    label: string,
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+    /// The box the F key is on: drawn heavier, its label always shown.
+    focused: bool,
+}
+
+/// The loupe page's state: what the stage shows, the zoom readout, the
+/// filmstrip's section. `src/screens/loupe_ctl.rs` is the only writer of the
+/// picture, the boxes and the bounds; the page writes what a hand or a key
+/// does and the controller answers.
+export global LoupeState {
+    // The navigation order, and the row on the stage.
+    in-out property <[FilmFrame]> frames;
+    in-out property <int> selected: 0;
+
+    // The picture and where the Rust zoom state puts it, in stage pixels.
+    in-out property <image> picture;
+    in-out property <length> picture-x;
+    in-out property <length> picture-y;
+    in-out property <length> picture-width;
+    in-out property <length> picture-height;
+
+    // Overlays in view pixels, from the frame's fractions and the zoom.
+    in-out property <[LoupeBox]> boxes;
+    in-out property <bool> show-boxes: true;
+    in-out property <bool> show-labels: true;
+    in-out property <bool> has-af: false;
+    in-out property <length> af-x;
+    in-out property <length> af-y;
+    in-out property <length> af-width;
+    in-out property <length> af-height;
+    /// The AF box's dashed outline, from its size: Slint's Path has no dash
+    /// array, so the segments are the commands.
+    in-out property <string> af-path;
+
+    // The frame's marks and words.
+    in-out property <int> rating: 0;
+    in-out property <int> meta-stars: 5;
+    in-out property <bool> kept: false;
+    in-out property <bool> rejected: false;
+    in-out property <string> caption: "";
+    in-out property <string> position: "";
+
+    // The zoom readout.
+    in-out property <string> zoom-percent: "100%";
+    in-out property <bool> at-fit: true;
+    in-out property <bool> at-one-to-one: false;
+    in-out property <bool> at-two-to-one: false;
+    /// A preset or a key glides; a wheel, a drag or a pinch does not.
+    in-out property <bool> animate: false;
+    in-out property <bool> reduced-motion: false;
+    in-out property <bool> idle: false;
+    /// The stage can go back to a grid: the Grid pill and G.
+    in-out property <bool> closable: false;
+
+    // The filmstrip's section.
+    in-out property <bool> strip-hidden: false;
+    in-out property <length> strip-height: 120px;
+    in-out property <length> strip-photo: 70px;
+    in-out property <int> strip-shape: 0;
+    in-out property <length> strip-content-x: 0px;
+    in-out property <length> strip-view: 0px;
+    in-out property <string> strip-head: "";
+    in-out property <string> strip-next: "";
+
+    // What a hand or a key asked; the controller answers.
+    callback wheel(float, length, length);
+    callback pan(length, length);
+    callback toggle-zoom(length, length);
+    callback double-click(length, length);
+    callback pinch(float, length, length);
+    callback preset(string);
+    callback zoom-step(int);
+    callback toggle-boxes();
+    callback toggle-labels();
+    callback cycle-box();
+    callback step-frame(int);
+    callback select-frame(int);
+    callback close();
+    callback stage-sized(length, length);
+    callback strip-resized(length);
+    callback strip-reset();
+    callback strip-collapse();
+    callback strip-scrolled(length);
+    callback strip-view-changed(length);
+    /// A pointer or a key moved: the idle timer starts over.
+    callback activity();
+
+    // The strip's arithmetic, answered from `conrod_view::strip`.
+    pure callback strip-place(int, int) -> StripPlace;
+    pure callback strip-length(int) -> length;
+}
+
+/// The star row: read-only, the frame's rating in the accent.
+component StarRow inherits Rectangle {
+    in property <int> value: 0;
+    in property <int> most: 5;
+    in property <length> star: 13px;
+    width: root.most * root.star;
+    height: root.star;
+    for i in root.most: StarGlyph {
+        x: i * root.star;
+        width: root.star;
+        height: root.star;
+        filled: i < root.value;
+    }
+}
+
+/// A pill over the picture: a stage control with its key, lit when on.
+component StagePill inherits Rectangle {
+    in property <string> text;
+    in property <string> shortcut;
+    in property <bool> on: false;
+    callback clicked();
+    height: 24px;
+    width: words.preferred-width + (root.shortcut == "" ? 0px : 8px + keycap.preferred-width) + 16px;
+    border-radius: 12px;
+    background: ta.pressed ? Theme.pressed : ta.has-hover ? Theme.hover : #000000b3;
+    border-width: root.on ? 1px : 0px;
+    border-color: Theme.accent;
+    accessible-role: button;
+    accessible-label: root.text;
+    words := Text {
+        x: 8px;
+        y: 0;
+        height: parent.height;
+        text: root.text;
+        color: root.on ? Theme.accent : #ffffff;
+        font-size: Theme.font-xs;
+        font-weight: Theme.weight-medium;
+        vertical-alignment: center;
+    }
+    keycap := Text {
+        x: words.x + words.preferred-width + 8px;
+        y: 0;
+        height: parent.height;
+        text: root.shortcut;
+        color: #ffffffa0;
+        font-size: 10px;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+/// The frame in a clip, zoomed and panned, with the boxes and the AF area.
+export component Loupe inherits Rectangle {
+    in property <image> source;
+    in property <length> picture-x: 0px;
+    in property <length> picture-y: 0px;
+    in property <length> picture-width: 0px;
+    in property <length> picture-height: 0px;
+    in property <[LoupeBox]> boxes;
+    in property <bool> show-boxes: true;
+    in property <bool> show-labels: true;
+    in property <bool> has-af: false;
+    in property <length> af-x: 0px;
+    in property <length> af-y: 0px;
+    in property <length> af-width: 0px;
+    in property <length> af-height: 0px;
+    /// The dashed outline of the AF box, from its size.
+    in property <string> af-path;
+    in property <bool> animate: false;
+    in property <bool> reduced-motion: false;
+    /// An asked-for zoom is past the fit: a drag pans only then, as React's.
+    in property <bool> scale-over-one: false;
+    /// A frame exists and there is a grid to go back to: G and the button.
+    in property <bool> closable: false;
+
+    /// The wheel over the stage: the unscaled delta, at the pointer.
+    callback wheel(float, length, length);
+    /// A drag of the picture, in stage pixels.
+    callback pan(length, length);
+    /// A click (never a drag) toggles the zoom at the point.
+    callback toggle-zoom(length, length);
+    callback double-click(length, length);
+    callback pinch(float, length, length);
+    callback zoom-step(int);
+    callback toggle-boxes();
+    callback toggle-labels();
+    callback cycle-box();
+    /// Home and End, or a step: far off either end for first and last.
+    callback step-frame(int);
+    callback close();
+    callback stage-sized(length, length);
+    /// A pointer or a key moved: the idle timer starts over.
+    callback activity();
+
+    clip: true;
+    background: Theme.canvas;
+    accessible-role: image;
+    accessible-label: @tr("Photo stage");
+
+    changed width => { root.stage-sized(self.width, self.height); }
+    changed height => { root.stage-sized(self.width, self.height); }
+
+    // The photo, placed at the scale and offset the zoom state holds. Its
+    // size changes only when zoom or stage does, so no frame re-sets it.
+    picture := Image {
+        x: root.picture-x;
+        y: root.picture-y;
+        width: root.picture-width;
+        height: root.picture-height;
+        source: root.source;
+        image-fit: fill;
+        accessible-role: image;
+        accessible-label: @tr("Photo");
+        animate x, y, width, height {
+            duration: root.animate && !root.reduced-motion ? 80ms : 0ms;
+            easing: ease-out;
+        }
+    }
+
+    // The autofocus area: amber and dashed, under the detection boxes, so
+    // the two never read alike.
+    af := Path {
+        visible: root.has-af && root.show-boxes;
+        x: root.af-x;
+        y: root.af-y;
+        width: root.af-width;
+        height: root.af-height;
+        commands: root.af-path;
+        stroke: Theme.af-box;
+        stroke-width: 1.5px;
+        fill: transparent;
+        animate x, y, width, height {
+            duration: root.animate && !root.reduced-motion ? 80ms : 0ms;
+            easing: ease-out;
+        }
+    }
+    Rectangle {
+        visible: root.has-af && root.show-boxes;
+        x: root.af-x;
+        y: root.af-y - 13px;
+        width: af-label.preferred-width + 6px;
+        height: 13px;
+        border-radius: 2px;
+        background: #000000b3;
+        af-label := Text {
+            x: 3px;
+            y: 0;
+            height: parent.height;
+            text: @tr("AF");
+            color: Theme.af-box;
+            font-size: 9px;
+            font-weight: Theme.weight-semibold;
+            vertical-alignment: center;
+        }
+    }
+
+    // The detections: solid, labelled, the focused one heavier and always
+    // labelled. A hidden overlay draws nothing but keeps its places, so the
+    // toggle never relayouts anything.
+    for b in root.boxes: Rectangle {
+        visible: root.show-boxes;
+        x: b.x;
+        y: b.y;
+        width: b.w;
+        height: b.h;
+        border-width: b.focused ? 2px : 1px;
+        border-color: Theme.detection-box;
+        background: transparent;
+        animate x, y, width, height {
+            duration: root.animate && !root.reduced-motion ? 80ms : 0ms;
+            easing: ease-out;
+        }
+        // A dark inner line, so the box reads on a bright photo too.
+        Rectangle {
+            x: parent.border-width;
+            y: parent.border-width;
+            width: parent.width - 2 * parent.border-width;
+            height: parent.height - 2 * parent.border-width;
+            border-width: 1px;
+            border-color: #00000080;
+            background: transparent;
+        }
+        plate := Rectangle {
+            visible: root.show-labels || b.focused;
+            x: 0px;
+            y: b.y < 16px ? 0px : -15px;
+            width: box-label.preferred-width + 8px;
+            height: 14px;
+            border-radius: 2px;
+            background: Theme.detection-label-bg;
+            box-label := Text {
+                x: 4px;
+                y: 0;
+                height: parent.height;
+                text: b.label;
+                color: #ffffff;
+                font-size: 9px;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    // The gestures: drag pans, a click toggles, a double-click goes Fit <-> 1:1,
+    // a wheel zooms at the pointer, a pinch at its centre. Space held is a
+    // hand: the drag pans and a tap no longer zooms.
+    ta := TouchArea {
+        width: 100%;
+        height: 100%;
+        property <length> down-x;
+        property <length> down-y;
+        property <length> last-x;
+        property <length> last-y;
+        property <bool> dragging;
+        property <bool> middle;
+        property <bool> space-held;
+        property <bool> space-panned;
+        mouse-cursor: self.pressed
+            ? (self.middle || self.space-held ? MouseCursor.grabbing : MouseCursor.default)
+            : self.space-held ? MouseCursor.grab : MouseCursor.default;
+        pointer-event(e) => {
+            root.activity();
+            if (e.kind == PointerEventKind.down) {
+                keys.focus();
+                self.down-x = self.mouse-x;
+                self.down-y = self.mouse-y;
+                self.last-x = self.mouse-x;
+                self.last-y = self.mouse-y;
+                self.dragging = false;
+                self.middle = e.button == PointerEventButton.middle;
+            }
+            if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                self.middle = false;
+            }
+        }
+        moved => {
+            if (!self.pressed) { return; }
+            if (!self.dragging
+                    && (abs(self.mouse-x - self.down-x) > 4px || abs(self.mouse-y - self.down-y) > 4px)) {
+                self.dragging = true;
+            }
+            if (!self.dragging) { return; }
+            if (self.middle || self.space-held || root.scale-over-one) {
+                root.pan(self.mouse-x - self.last-x, self.mouse-y - self.last-y);
+                if (self.space-held) { self.space-panned = true; }
+            }
+            self.last-x = self.mouse-x;
+            self.last-y = self.mouse-y;
+        }
+        clicked => { if (!self.dragging) { root.toggle-zoom(self.mouse-x, self.mouse-y); } }
+        double-clicked => { root.double-click(self.mouse-x, self.mouse-y); }
+        scroll-event(e) => {
+            if (e.delta-y == 0px) { return reject; }
+            root.wheel(e.delta-y / 1px, self.mouse-x, self.mouse-y);
+            return accept;
+        }
+    }
+
+    ScaleRotateGestureHandler {
+        property <float> last-scale: 1;
+        started => { self.last-scale = 1; }
+        updated => {
+            if (self.scale > 0 && self.last-scale > 0) {
+                root.pinch(self.scale / self.last-scale, self.center.x, self.center.y);
+            }
+            self.last-scale = self.scale;
+        }
+    }
+
+    // The viewer's keys, on the stage: L labels, O outlines, Z/Space 1:1,
+    // + and - steps, F cycles the boxes, Home/End the burst's ends, G the grid.
+    keys := FocusScope {
+        key-pressed(e) => {
+            root.activity();
+            if (e.modifiers.control || e.modifiers.meta || e.modifiers.alt) { return reject; }
+            if (e.text == "l" || e.text == "L") { root.toggle-labels(); return accept; }
+            if (e.text == "o" || e.text == "O") { root.toggle-boxes(); return accept; }
+            if (e.text == "z" || e.text == "Z") { root.toggle-zoom(ta.mouse-x, ta.mouse-y); return accept; }
+            if (e.text == " ") { ta.space-held = true; ta.space-panned = false; return accept; }
+            if (e.text == "+" || e.text == "=") { root.zoom-step(1); return accept; }
+            if (e.text == "-" || e.text == "_") { root.zoom-step(-1); return accept; }
+            if (e.text == "f" || e.text == "F") { root.cycle-box(); return accept; }
+            if (e.text == Key.Home) { root.step-frame(-1000000); return accept; }
+            if (e.text == Key.End) { root.step-frame(1000000); return accept; }
+            if (e.text == "g" || e.text == "G") { if (root.closable) { root.close(); } return accept; }
+            return reject;
+        }
+        key-released(e) => {
+            if (e.text == " ") {
+                ta.space-held = false;
+                if (!ta.space-panned) { root.toggle-zoom(ta.mouse-x, ta.mouse-y); }
+                return accept;
+            }
+            return reject;
+        }
+    }
+}
+
+/// The loupe page: the stage with its floating tools and caption, and the
+/// filmstrip under it. Its state is `LoupeState`.
+export component LoupePage inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: Theme.canvas;
+    clip: true;
+
+    // The stage's share: the window less the filmstrip's section.
+    property <length> stage-height: root.height - (LoupeState.strip-hidden ? 0px : LoupeState.strip-height);
+
+    stage := Loupe {
+        y: 0;
+        width: parent.width;
+        height: root.stage-height;
+        source: LoupeState.picture;
+        picture-x: LoupeState.picture-x;
+        picture-y: LoupeState.picture-y;
+        picture-width: LoupeState.picture-width;
+        picture-height: LoupeState.picture-height;
+        boxes: LoupeState.boxes;
+        show-boxes: LoupeState.show-boxes;
+        show-labels: LoupeState.show-labels;
+        has-af: LoupeState.has-af;
+        af-x: LoupeState.af-x;
+        af-y: LoupeState.af-y;
+        af-width: LoupeState.af-width;
+        af-height: LoupeState.af-height;
+        af-path: LoupeState.af-path;
+        animate: LoupeState.animate;
+        reduced-motion: LoupeState.reduced-motion;
+        scale-over-one: !LoupeState.at-fit;
+        closable: LoupeState.closable;
+        wheel(delta, x, y) => { LoupeState.wheel(delta, x, y); }
+        pan(dx, dy) => { LoupeState.pan(dx, dy); }
+        toggle-zoom(x, y) => { LoupeState.toggle-zoom(x, y); }
+        double-click(x, y) => { LoupeState.double-click(x, y); }
+        pinch(factor, x, y) => { LoupeState.pinch(factor, x, y); }
+        zoom-step(dir) => { LoupeState.zoom-step(dir); }
+        toggle-boxes => { LoupeState.toggle-boxes(); }
+        toggle-labels => { LoupeState.toggle-labels(); }
+        cycle-box => { LoupeState.cycle-box(); }
+        step-frame(delta) => { LoupeState.step-frame(delta); }
+        close => { LoupeState.close(); }
+        stage-sized(w, h) => { LoupeState.stage-sized(w, h); }
+        activity => { LoupeState.activity(); }
+    }
+
+    // The step arrows, on either edge, gone while the pointer rests (React
+    // hides them when idle).
+    IconButton {
+        x: Theme.space-3;
+        y: stage.height / 2 - self.height / 2;
+        icon: @image-url("../icons/chevron-left.svg");
+        label: @tr("Previous frame");
+        active: false;
+        opacity: LoupeState.idle ? 0 : 1;
+        animate opacity { duration: 150ms; }
+        clicked => { LoupeState.step-frame(-1); }
+    }
+    IconButton {
+        x: parent.width - self.width - Theme.space-3;
+        y: stage.height / 2 - self.height / 2;
+        icon: @image-url("../icons/chevron-right.svg");
+        label: @tr("Next frame");
+        opacity: LoupeState.idle ? 0 : 1;
+        animate opacity { duration: 150ms; }
+        clicked => { LoupeState.step-frame(1); }
+    }
+
+    // The outlines and labels pills, top left.
+    HorizontalLayout {
+        x: Theme.space-3;
+        y: Theme.space-3;
+        spacing: Theme.space-2;
+        StagePill {
+            text: @tr("Outlines");
+            shortcut: "O";
+            on: LoupeState.show-boxes;
+            clicked => { LoupeState.toggle-boxes(); }
+        }
+        if LoupeState.show-boxes: StagePill {
+            text: @tr("Labels");
+            shortcut: "L";
+            on: LoupeState.show-labels;
+            clicked => { LoupeState.toggle-labels(); }
+        }
+    }
+
+    // The keeper or rejected pill, under them.
+    Rectangle {
+        visible: LoupeState.kept || LoupeState.rejected;
+        x: Theme.space-3;
+        y: Theme.space-3 + 30px;
+        width: state-words.preferred-width + 16px;
+        height: 20px;
+        border-radius: 10px;
+        background: LoupeState.rejected ? Theme.cull.mix(#000000, 0.25) : Theme.keep.mix(#000000, 0.25);
+        state-words := Text {
+            x: 8px;
+            y: 0;
+            height: parent.height;
+            text: LoupeState.rejected ? @tr("Rejected") : @tr("Keeper");
+            color: #ffffff;
+            font-size: Theme.font-xs;
+            font-weight: Theme.weight-medium;
+            vertical-alignment: center;
+        }
+    }
+
+    // The stars, top right.
+    stars-plate := Rectangle {
+        x: parent.width - self.width - Theme.space-3;
+        y: Theme.space-3;
+        width: stars.width + 12px;
+        height: 22px;
+        border-radius: 11px;
+        background: #000000b3;
+        stars := StarRow {
+            x: 6px;
+            y: (parent.height - self.height) / 2;
+            value: LoupeState.rating;
+            most: LoupeState.meta-stars;
+            star: 10px;
+        }
+    }
+    // Back to the grid, when there is one: React's Grid button and G.
+    if LoupeState.closable: StagePill {
+        x: parent.width - stars-plate.width - self.width - 2 * Theme.space-3;
+        y: Theme.space-3;
+        text: @tr("Grid");
+        shortcut: "G";
+        clicked => { LoupeState.close(); }
+    }
+
+    // The zoom tools, floating along the bottom of the stage.
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: stage.height - self.height - Theme.space-3;
+        width: tools.preferred-width + 8px;
+        height: 36px;
+        border-radius: Theme.radius-md;
+        background: #000000b3;
+        tools := HorizontalLayout {
+            x: 4px;
+            y: 4px;
+            height: 28px;
+            spacing: 2px;
+            Button {
+                text: @tr("Fit");
+                kind: LoupeState.at-fit ? ButtonKind.primary : ButtonKind.ghost;
+                clicked => { LoupeState.preset("fit"); }
+            }
+            Button {
+                text: "1:1";
+                kind: LoupeState.at-one-to-one ? ButtonKind.primary : ButtonKind.ghost;
+                clicked => { LoupeState.preset("1:1"); }
+            }
+            Button {
+                text: "2:1";
+                kind: LoupeState.at-two-to-one ? ButtonKind.primary : ButtonKind.ghost;
+                clicked => { LoupeState.preset("2:1"); }
+            }
+            Button {
+                text: "−";
+                kind: ButtonKind.ghost;
+                clicked => { LoupeState.zoom-step(-1); }
+            }
+            Text {
+                min-width: 48px;
+                text: LoupeState.zoom-percent;
+                color: #ffffff;
+                font-size: Theme.font-xs;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            Button {
+                text: "+";
+                kind: ButtonKind.ghost;
+                clicked => { LoupeState.zoom-step(1); }
+            }
+        }
+    }
+
+    // The caption: the file, and where it sits in the burst.
+    Rectangle {
+        x: Theme.space-3;
+        y: stage.height - self.height - Theme.space-3;
+        width: min(caption-text.preferred-width + 16px, parent.width / 2);
+        height: 22px;
+        border-radius: Theme.radius-sm;
+        background: #000000b3;
+        caption-text := Text {
+            x: 8px;
+            y: 0;
+            width: parent.width - 16px;
+            height: parent.height;
+            text: LoupeState.position == "" ? LoupeState.caption
+                : LoupeState.caption + " · " + LoupeState.position;
+            color: #ffffffd0;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    // The filmstrip's section, or the way back to it.
+    if !LoupeState.strip-hidden: Filmstrip {
+        y: root.stage-height;
+        width: parent.width;
+        height: LoupeState.strip-height;
+        frames: LoupeState.frames;
+        selected: LoupeState.selected;
+        photo: LoupeState.strip-photo;
+        shape: LoupeState.strip-shape;
+        content-x: LoupeState.strip-content-x;
+        head: LoupeState.strip-head;
+        next: LoupeState.strip-next;
+        frame-clicked(i) => { LoupeState.select-frame(i); }
+        resized(delta) => { LoupeState.strip-resized(delta); }
+        reset => { LoupeState.strip-reset(); }
+        collapse => { LoupeState.strip-collapse(); }
+        scrolled(x) => { LoupeState.strip-scrolled(x); }
+        view-changed(w) => { LoupeState.strip-view-changed(w); }
+        strip-place(row, shape) => { return LoupeState.strip-place(row, shape); }
+        strip-length(shape) => { return LoupeState.strip-length(shape); }
+    }
+    if LoupeState.strip-hidden: reopen := TouchArea {
+        x: parent.width - 40px;
+        y: parent.height - 32px;
+        width: 32px;
+        height: 24px;
+        accessible-role: button;
+        accessible-label: @tr("Show the filmstrip");
+        Rectangle {
+            width: parent.width;
+            height: parent.height;
+            border-radius: Theme.radius-sm;
+            background: reopen.has-hover ? Theme.hover : #000000b3;
+            Icon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                width: 12px;
+                height: 12px;
+                source: @image-url("../icons/arrow-up.svg");
+                tint: Theme.text-secondary;
+            }
+        }
+        clicked => { LoupeState.strip-collapse(); }
+    }
+}

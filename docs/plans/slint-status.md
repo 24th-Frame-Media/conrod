@@ -20,16 +20,20 @@ Branch: `feat/slint-ui` · Plan: `docs/plans/slint-port.md` · Orchestrator: Sub
 | L30-images | merged | ses_dac9f6005ffesrUwvZF2rdg86D | slint/L30-images | fb226d9 / 4cfdec2 | conrod-ui 62 tests; no DCT-scaled decode (zune); HDR skip missing -> L30b |
 | L30b-hdr | merged | ses_dac12edeeffeB7Huu3EYS6hOtx | slint/L30b-hdr | b040108 / 7502c4b | conrod-ui 67; HDR path untested on real hardware (R-GATE-1 item) DeepSeek; was todo | | | | Detect Windows Advanced Color/HDR (DisplayConfig advanced color info) and skip the lcms transform; plan risk table line 721 |
 | L31-grid | merged | ses_dac12c23effePjJssgMFTtrJQu | slint/L31-grid | 94982f7 / f893676+8ce3861 | SubQ |
-| L32-stacks | todo | | | | |
-| L33-strip-loupe | running | ses_dac129d27ffe3hfx4ozk9COOYz | slint/L33-strip-loupe | | SubQ |
+| L31c-grid-fix | running | ses_dab1f2d8cffenstex7BjQ1kuVT | slint/L31c-grid-fix | | Sonnet must-fix: caption/chips, Light pill contrast, undo icon, #N rank, 900 px gutters |
+| L47d-scan-fix | merged | ses_dab1f11e8ffeZUclchj7gIQ0mT | slint/L47d-scan-fix | 1b2974b / c3c89eb | | Sonnet must-fix: top-align, found row, overall bar, banner layout, bordered secondaries |
+| L12c-kit-fix | merged | ses_dab1ef446ffe8We5sAfwn7HhgY | slint/L12c-kit-fix | 2b19ab6 / 6e6a949 | Grey text ladder compressed (muted vs secondary 1.08:1) - re-review | Sonnet should-fix: range fill, muted contrast, missing sheet/confirm/toast shots |
+| L32-stacks | running | ses_daa030e73ffe8vB9maAYvX2gmS | slint/L32-stacks | | SubQ |
+| L33-strip-loupe | merged | ses_dac129d27ffe3hfx4ozk9COOYz | slint/L33-strip-loupe | 2f14e05 / 46e1afc | filmstrip, loupe, BurstFilmstrip, idle.rs | SubQ |
 | L34-shell | split (no delivery) | ses_dac9af2c6ffeme5wvrxGslrVXO | slint/L34-shell | none | stopped after reading; split into L34a + L34b per R5 |
 | L34a-chrome | merged | ses_dac894ef8ffe0mP6z57iTGHFtN | slint/L34a-chrome | a387e1d / d5b51d2 | React titlebar (40 px, crumbs); Sonnet review ses_dab8da399ffeoUWacpyOX6if35 Wave 3 |
-| L34b-structure | running | ses_dac894ee9ffeQ6PYztS4VqEuly | slint/L34b-structure | | Wave 3 |
+| L34b-structure | merged | ses_dac894ee9ffeQ6PYztS4VqEuly | slint/L34b-structure | b4315f4 / 5659366 | shell, panes, splash, navigation, prefs, layout+activity_error ports; no-op `shell` feature removed d6929f7 | Wave 3 |
 | L34c-titlebar-fix | merged | ses_dab8b1af4ffeStAli7nFC8zL6h | slint/L34c-titlebar-fix | 0e772e7 / 3ccd991 | all elements within 1 px of React | DeepSeek; Sonnet review items 1-3 + should-fix; splash (item 4) sent to L34b |
 | G1a-view-ports | merged | ses_dac060ed5fferLdGZrL5UDDfsK | slint/G1a-view | 9527ce3 / c9e63fb | DeepSeek; inspector, comparePanes, importSheet, bulk, cullQueue, gridGuard |
 | G1b-view-ports | merged | ses_dac05f03bffeW4DNZCCFKdQ4Pv | slint/G1b-view | a657cab / d7bebf8 | conrod-view 650 tests. CUTOVER: drop model_size test 13 (reads frontend/src/components/SetupWizard.tsx) | DeepSeek; sideFilters, modelSize, modelUpdates, updates, filmstrip extras, getCategory |
 | G2-bridge | merged | ses_dac05c6e6ffeewDTIs7j8JcD2p | slint/G2-bridge | 66f8794 / 53395ff | 91 commands bridged + inventory test; docs/plans/bridge-inventory.md; added Desktop::thumb_path/crop_path (read-only) in conrod-engine | SubQ; all call()/invoke() commands + asset paths |
 | G3-baselines | merged | ses_dac05a771ffe0761emQKXLrhh6 | slint/G3-baselines | a48e613 / 9637ae5 | DeepSeek; import sheet, scan notices |
+| L35-hotkeys | running | ses_daa02e97bffeq2Qy20PO4XUuJM | slint/L35-hotkeys | | DeepSeek; gap: hotkeys were out of L34b's scope |
 | L40-review-top | todo | | | | |
 | L41-review-body | todo | | | | |
 | L42-inspector | todo | | | | |
@@ -120,3 +124,9 @@ Measured on the laptop over SSH (scheduled task in the user session), 9,349-fram
   CARGO_TARGET_DIR=target/out/<worktree> (~1.4 GB each). Merged snapshots: target/slint/shots/merged/.
   Stale shared artifacts can hide new code (seen with Desktop::thumb_path): touch the source once.
   Sonnet review of kit/grid/scan: ses_dab21b3a8ffeDiI7ZEgpZRAANR.
+- 2026-12-09: shared-artifact collisions (cargo hashes workspace crates without the worktree path)
+  made lanes and merges compile against another lane's conrod-view/engine. Fixed in
+  scripts/slint-run.sh (e83bd12): per-worktree `profile.dev.package.<crate>.codegen-units` for every
+  workspace crate; deps still shared. Cost: ~5 GB of crate copies per active worktree -> disk is now
+  the lane cap (~8 build lanes). scripts/slint-prune.sh (automation aut_255fca7750018q22WDL7mLidsV,
+  every 30 min) drops copies untouched >90 min and target/out dirs of removed worktrees.

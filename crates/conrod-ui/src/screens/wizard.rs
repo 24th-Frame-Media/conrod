@@ -30,9 +30,9 @@ use conrod_view::types::{
 };
 use conrod_view::wizard::{
     answers_from_profile, build_profile, choice_title, list_words, order_selected,
-    prefilled_reads, profile_of, read_label, reader_applies, summary_lines, wizard_language_options,
-    wizard_presets, WizardAnswers, wizard_screen_title, Group, PEOPLE_ANSWERS, PEOPLE_PRESETS,
-    WIZARD_GROUPS, WIZARD_STEPS,
+    prefilled_reads, profile_of, read_label, reader_applies, shoot_type_options, summary_lines,
+    wizard_language_options, wizard_presets, wizard_screen_title, Group, WizardAnswers,
+    PEOPLE_ANSWERS, PEOPLE_PRESETS, WIZARD_GROUPS, WIZARD_STEPS,
 };
 use serde_json::{json, Map, Value};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
@@ -66,19 +66,24 @@ thread_local! {
 }
 
 /// The shoot types the wizard offers to pick: the bridge's own list, with the
-/// ones a later engine build turns off left out.
+/// ones the backend turns off left out.
 ///
-/// Today the engine has no capability registry, so nothing is off: the same 40
-/// presets the Import sheet and the mock list. The engine's planned
-/// `capabilities::enabled_presets` and `Settings.preset_overrides` will filter
-/// here, and no picker will need to change (see INDEX.md, Engine handoff).
+/// The engine's capability table is not in the engine yet; `conrod-view` reads
+/// the planned `Settings.preset_overrides` (preset id → enabled, absent = on)
+/// in `shoot_type_options`, and every picker shares that one source. The
+/// wizard still needs the ids alone, in its group order.
 pub fn enabled_presets(settings: Option<&Settings>) -> Vec<&'static str> {
-    let overrides = settings
-        .and_then(|settings| settings.get("preset_overrides"))
-        .and_then(Value::as_object);
+    let as_value = settings.map(|settings| {
+        Value::Object(settings.iter().map(|(key, value)| (key.clone(), value.clone())).collect())
+    });
+    let offered = shoot_type_options(as_value.as_ref());
     wizard_presets()
         .into_iter()
-        .filter(|id| overrides.is_none_or(|off| off.get(*id) != Some(&Value::Bool(false))))
+        .filter(|id| {
+            offered
+                .iter()
+                .any(|option| option.enabled && option.id == *id)
+        })
         .collect()
 }
 
@@ -1056,6 +1061,11 @@ fn back(app: &App) {
 
 fn close(app: &App, to_settings: bool) {
     update(app, |wizard| wizard.saving = false);
+    // The shell's sheet slot goes down, and the page behind it is where React
+    // left: Library, or Settings for the vision services.
+    let shell = app.global::<crate::Shell>();
+    shell.set_sheet_wizard(false);
+    shell.set_sheet("".into());
     let page = if to_settings { "settings" } else { "library" };
     app.global::<AppState>().set_page(page.into());
 }
@@ -1395,7 +1405,8 @@ mod tests {
     /// The wizard, shown, at `step`, with no engine behind it.
     fn wizard_at(step: usize) -> App {
         let app = window();
-        app.global::<AppState>().set_page("wizard".into());
+        // The shell's wizard slot is what opens the sheet (React's modal).
+        app.global::<crate::Shell>().set_sheet_wizard(true);
         install(&app, None, step);
         settle(&app);
         app
@@ -1547,10 +1558,14 @@ mod tests {
 
         press(&app, Key::Escape);
         settle(&app);
+        assert!(
+            !app.global::<crate::Shell>().get_sheet_wizard(),
+            "Escape skips the setup and puts the sheet down"
+        );
         assert_eq!(
             app.global::<AppState>().get_page(),
             "library",
-            "Escape skips the setup and leaves for the library"
+            "and leaves for the library"
         );
     }
 
@@ -1562,6 +1577,7 @@ mod tests {
         assert!(at(&app, "Finish").is_some(), "no picks: Finish");
         click(&app, "Finish");
         settle(&app);
+        assert!(app.global::<crate::Shell>().get_sheet_wizard() == false);
         assert_eq!(app.global::<AppState>().get_page(), "library");
     }
 
@@ -1636,7 +1652,7 @@ mod tests {
         let row = |id: &str| rows.iter().find(|row| row.id.as_deref() == Some(id)).cloned();
 
         let app = window();
-        app.global::<AppState>().set_page("wizard".into());
+        app.global::<crate::Shell>().set_sheet_wizard(true);
         WIZARD.with(|slot| {
             let mut wizard = Wizard::new(3);
             wizard.seed(settings);

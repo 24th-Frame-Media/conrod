@@ -6,15 +6,16 @@
 // AF miss, set kind, stack count, cover edge, selection and focus rings).
 //
 // The layout is greycard's: the picture's room is the row's tallest picture
-// at the cell's width (conrod_view::grid::picture_room), the name takes the
-// 22 px label under it, and every badge sits inside the picture's box, held
-// off its edges. The marks and their meaning are React's
+// at the cell's width (conrod_view::grid::picture_room), the caption takes
+// the `label-height` under it (conrod_view::grid::LABEL: React's two lines,
+// the file's name and then the car's chips), and every badge sits inside the
+// picture's box, held off its edges. The marks and their meaning are React's
 // (frontend/src/components/PhotoGrid.tsx, Stars.tsx, DecisionPill.tsx,
 // FrameChips.tsx): a keep is green and a cull red, a suggestion is a green
 // outline, "No keeper" is grey, and the chips name the car under the frame.
 
 import { Theme } from "../theme.slint";
-import { DecisionPill } from "../controls.slint";
+import { DecisionPill, Icon } from "../controls.slint";
 
 /// The car facts under a frame, as React's `FrameChips` shows them.
 export struct ThumbChips {
@@ -90,14 +91,17 @@ export struct GridPlace {
 }
 
 // A small badge over the picture: its words on a dark plate, as greycard's
-// marks and React's `.focus` pills are drawn.
+// marks and React's `.focus` pills are drawn. The plate and its inks are the
+// theme's `overlay-*`, which sit on the photograph rather than the page: a
+// picture is as bright in Light as in Charcoal, and the page's dark-on-Light
+// words would vanish on it.
 component MarkPill inherits Rectangle {
     in property <string> text;
-    in property <color> ink: Theme.text-secondary;
+    in property <color> ink: Theme.overlay-dim;
     height: 16px;
     width: words.preferred-width + 2 * Theme.space-1;
     border-radius: Theme.radius-sm;
-    background: #0000008c;
+    background: Theme.overlay-plate;
     words := Text {
         width: 100%;
         height: 100%;
@@ -118,7 +122,9 @@ export component ThumbCell inherits Rectangle {
     in property <bool> focused;
     in property <length> cell-width: 176px;
     in property <length> picture-height: 117px;
-    in property <length> label-height: 22px;
+    /// The caption's room: two lines, as React's `.body` (44 px, the
+    /// same as `conrod_view::grid::LABEL`).
+    in property <length> label-height: 44px;
     /// The badges' glyph size, from the cell's width.
     in property <length> glyph: 11px;
 
@@ -135,6 +141,27 @@ export component ThumbCell inherits Rectangle {
     // The hover's ground goes over the sheet's, as React's card does.
     background: ct.has-hover ? Theme.hover : Theme.surface;
     animate background { duration: Theme.quick; }
+
+    // The cover edge: React's card border, a keeper green and a rejection
+    // or an engine cull red. It runs the plate's whole height and is
+    // clipped to the plate's rounded corner, as a border is, rather than
+    // standing beside the inset picture as a bar: the plate keeps it
+    // inside.
+    if thumb.rejected || thumb.cull != "" || (thumb.picked && !thumb.rejected): Rectangle {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        border-radius: parent.border-radius;
+        clip: true;
+        Rectangle {
+            x: 0;
+            y: 0;
+            width: 3px;
+            height: parent.height;
+            background: thumb.rejected || thumb.cull != "" ? Theme.cull : Theme.keep;
+        }
+    }
 
     // The press: modifiers are read on the way down, as Slint's `clicked`
     // carries none (greycard's cells do the same). It sits under the
@@ -159,7 +186,9 @@ export component ThumbCell inherits Rectangle {
         height: 100%;
         border-radius: parent.border-radius;
         border-width: 2px;
-        border-color: thumb.rejected || thumb.cull != "" ? Theme.cull : (thumb.picked ? Theme.keep : Theme.accent-text);
+        // The selection's ring is the accent, never the rejection's red:
+        // a chosen frame and a set-aside one must not read alike.
+        border-color: Theme.accent-text;
         background: transparent;
     }
     if thumb.chosen && !selected: Rectangle {
@@ -181,24 +210,6 @@ export component ThumbCell inherits Rectangle {
         background: transparent;
     }
 
-    // The cover edge: a keeper green, a reject red, as React's card border.
-    if thumb.picked && !thumb.rejected: Rectangle {
-        x: 0;
-        y: 0;
-        width: 3px;
-        height: picture-height;
-        border-top-left-radius: parent.border-radius;
-        background: Theme.keep;
-    }
-    if thumb.rejected: Rectangle {
-        x: 0;
-        y: 0;
-        width: 3px;
-        height: picture-height;
-        border-top-left-radius: parent.border-radius;
-        background: Theme.cull;
-    }
-
     // The picture: contained in its room, a margin inside the plate as
     // greycard's cells have it. A rejected frame is dimmed, as React's
     // `.card.rejected .thumb` is.
@@ -210,6 +221,32 @@ export component ThumbCell inherits Rectangle {
         source: thumb.image;
         image-fit: contain;
         opacity: thumb.offline ? 0.4 : thumb.rejected || thumb.cull != "" ? 0.45 : 1;
+    }
+
+    // React's top-left affordance on a frame set aside (`Icon undo`):
+    // always shown, since the frame's own way back must not wait for a
+    // hover. It clears the rejection, as the pill's cull segment does.
+    if thumb.rejected || thumb.cull != "": Rectangle {
+        x: Theme.space-2;
+        y: Theme.space-2;
+        width: 20px;
+        height: 20px;
+        border-radius: Theme.radius-sm;
+        background: Theme.overlay-plate;
+        border-width: 1px;
+        border-color: Theme.overlay-line;
+        Icon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            icon-size: 12px;
+            source: @image-url("../icons/undo-2.svg");
+            tint: Theme.overlay-bad;
+            label: @tr("Undo reject");
+        }
+        TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { root.cull(); }
+        }
     }
 
     if thumb.failed: Rectangle {
@@ -232,22 +269,22 @@ export component ThumbCell inherits Rectangle {
         }
     }
 
-    // The star pill: the frame's stars, tinted by the verdict, a step
-    // left of the keep/cull pill. A star given by hand is the bright one.
+    // The star pill: the frame's stars, a step left of the keep/cull
+    // pill, whose 45 px and the 6 px between them make `decision-room`.
+    // One colour for every rating, as React's is: the stars say how good
+    // the frame is and the verdict is its own word. A star given by hand
+    // is the bright one.
+    property <length> decision-room: 51px;
     Rectangle {
-        x: parent.width - Theme.space-2 - self.width - (decision-shown ? 49px : 0px);
+        x: parent.width - Theme.space-2 - self.width - (decision-shown ? decision-room : 0px);
         y: Theme.space-2;
         height: 18px;
         width: stars.preferred-width + 2 * Theme.space-2;
         border-radius: Theme.radius-sm;
-        background: #0000008c;
+        background: Theme.overlay-plate;
         stars := Text {
             text: thumb.stars-text;
-            color: thumb.by-hand ? #ececec
-                : thumb.verdict == "good" ? Theme.keep
-                : thumb.verdict == "fair" ? Theme.warn-yellow
-                : thumb.verdict == "poor" ? Theme.cull
-                : Theme.text-secondary;
+            color: thumb.by-hand ? Theme.overlay-text : Theme.overlay-dim;
             font-size: Theme.font-xs;
         }
     }
@@ -280,19 +317,19 @@ export component ThumbCell inherits Rectangle {
         }
         if thumb.soft: MarkPill {
             text: @tr("soft");
-            ink: Theme.warn-yellow;
+            ink: Theme.overlay-warn;
         }
         if thumb.af-miss: MarkPill {
             text: @tr("AF miss");
-            ink: Theme.accent;
+            ink: Theme.overlay-bad;
         }
         if thumb.set-kind != "": MarkPill {
             text: thumb.set-kind;
-            ink: Theme.text-secondary;
+            ink: Theme.overlay-dim;
         }
         if thumb.rank > 0: MarkPill {
             text: "#" + thumb.rank;
-            ink: Theme.text-secondary;
+            ink: Theme.overlay-dim;
         }
     }
 
@@ -305,12 +342,12 @@ export component ThumbCell inherits Rectangle {
         height: 18px;
         width: state-words.preferred-width + 2 * Theme.space-2;
         border-radius: Theme.radius-sm;
-        background: #000000a8;
+        background: Theme.overlay-plate;
         border-width: 1px;
-        border-color: thumb.rejected ? Theme.cull.mix(transparent, 0.55) : #ffffff2e;
+        border-color: thumb.rejected ? Theme.overlay-bad.mix(transparent, 0.55) : Theme.overlay-line;
         state-words := Text {
             text: thumb.rejected ? @tr("Rejected") : @tr("Culled");
-            color: thumb.rejected ? Theme.cull : Theme.text-secondary;
+            color: thumb.rejected ? Theme.overlay-bad : Theme.overlay-dim;
             font-size: Theme.font-xs;
         }
     }
@@ -318,11 +355,12 @@ export component ThumbCell inherits Rectangle {
         x: Theme.space-2;
         y: picture-height - Theme.space-2 - self.height;
         height: 18px;
-        width: suggest-words.preferred-width + 2 * Theme.space-2 + 14px;
+        // The tick, 4 px beside it, then the words, 8 px in from the edge.
+        width: suggest-words.preferred-width + 30px;
         border-radius: Theme.radius-sm;
-        background: #0000008c;
+        background: Theme.overlay-plate;
         border-width: 1px;
-        border-color: Theme.suggested.mix(transparent, 0.55);
+        border-color: Theme.overlay-good.mix(transparent, 0.55);
         Path {
             x: Theme.space-1;
             y: (parent.height - self.height) / 2;
@@ -330,16 +368,16 @@ export component ThumbCell inherits Rectangle {
             height: 14px;
             viewbox-width: 14;
             viewbox-height: 14;
-            stroke: Theme.suggested;
+            stroke: Theme.overlay-good;
             stroke-width: 1.8px;
             commands: "M2.2 7.7C3.4 8.3 4.4 9.5 5.2 11C6.8 7.4 9 4.7 12 2.7";
         }
         suggest-words := Text {
-            x: 14px;
-            width: parent.width - 14px;
+            x: 22px;
+            width: parent.width - 22px - Theme.space-2;
             height: 100%;
             text: @tr("Suggested");
-            color: Theme.suggested;
+            color: Theme.overlay-good;
             font-size: Theme.font-xs;
             vertical-alignment: center;
         }
@@ -354,7 +392,7 @@ export component ThumbCell inherits Rectangle {
         width: self.height;
         height: 18px;
         border-radius: Theme.radius-sm;
-        background: #0000008c;
+        background: Theme.overlay-plate;
         Path {
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
@@ -362,7 +400,7 @@ export component ThumbCell inherits Rectangle {
             height: 12px;
             viewbox-width: 14;
             viewbox-height: 14;
-            stroke: Theme.keep;
+            stroke: Theme.overlay-good;
             stroke-width: 1.8px;
             commands: "M2.2 7.7C3.4 8.3 4.4 9.5 5.2 11C6.8 7.4 9 4.7 12 2.7";
         }
@@ -373,100 +411,151 @@ export component ThumbCell inherits Rectangle {
         height: 18px;
         width: no-keeper-words.preferred-width + 2 * Theme.space-1;
         border-radius: Theme.radius-sm;
-        background: #0000008c;
+        background: Theme.overlay-plate;
         no-keeper-words := Text {
             text: @tr("No keeper");
-            color: Theme.no-keeper;
+            color: Theme.overlay-dim;
             font-size: Theme.font-xs;
         }
     }
 
-    // Bottom right: the burst's count, as React's `.stack-count`.
-    if thumb.stack > 1: Rectangle {
+    // Bottom right: the scan's word for a frame that is not done, as
+    // React's `.stack-count` has it. The burst's size is not drawn: React
+    // keeps it for the stack page, and the rank a runner-up carries is the
+    // `#N` pill under the stars.
+    if thumb.status != "" && thumb.status != "done": Rectangle {
         x: parent.width - Theme.space-2 - self.width;
         y: picture-height - Theme.space-2 - self.height;
         height: 18px;
         width: stack-words.preferred-width + 2 * Theme.space-2;
         border-radius: Theme.radius-sm;
-        background: #0000008c;
+        background: Theme.overlay-plate;
         stack-words := Text {
-            text: thumb.stack;
-            color: Theme.text-secondary;
+            text: thumb.status;
+            color: Theme.overlay-dim;
             font-size: Theme.font-xs;
         }
     }
 
-    // The name under the picture, then the chips the facts name: a plate,
-    // a number, the car, its colour, the team. The layout's footer is the
-    // 22 px label (plan §2.4), so the chips share that one line and elide.
-    HorizontalLayout {
+    // React's caption (`.card .body`): the file's name on its own line,
+    // always drawn, and the car's chips on the next. Two lines under the
+    // picture, which is the room `label-height` gives them, so nothing
+    // spills below the cell. A chip is drawn whole or not at all, as
+    // React's `flex: none` chips are: only the car's name elides when the
+    // row runs out of room.
+    property <length> cap-pad: Theme.space-2;
+    property <length> cap-gap: 6px;
+    property <length> cap-room: self.width - 2 * cap-pad;
+    property <length> cap-name-y: 4px;
+    property <length> cap-chips-y: 20px;
+
+    // Where a chip starts: after the ones shown before it, in React's
+    // `FrameChips` order (plate, number, car, colour, team).
+    property <length> x-plate: cap-pad;
+    property <length> x-number: x-plate + (plate-text.visible ? plate-text.preferred-width + cap-gap : 0px);
+    property <length> x-vehicle: x-number + (number-text.visible ? number-text.preferred-width + cap-gap : 0px);
+    property <length> x-colour: x-vehicle + (vehicle-text.visible ? vehicle-text.width + cap-gap : 0px);
+    property <length> x-team: x-colour + (colour-chip.visible ? colour-width + cap-gap : 0px);
+    /// The car's name takes what the row has left, and is dropped when
+    /// that is less than a word.
+    property <length> vehicle-width: min(vehicle-text.preferred-width, max(0px, cap-room - (x-vehicle - cap-pad)));
+    /// The colour's swatch and words are one chip.
+    property <length> colour-width: colour-text.preferred-width + (thumb.chips.has-swatch ? 12px : 0px);
+
+    Rectangle {
         x: 0;
         y: picture-height;
         width: parent.width;
         height: label-height;
-        padding-left: Theme.space-1;
-        padding-right: Theme.space-1;
-        spacing: 3px;
-        alignment: start;
-        Text {
-            max-width: parent.width * 0.5;
-            horizontal-stretch: 1;
+        clip: true;
+
+        name-text := Text {
+            x: root.cap-pad;
+            y: root.cap-name-y;
+            width: parent.width - 2 * root.cap-pad;
+            height: 15px;
             text: thumb.name;
             color: selected ? Theme.text : Theme.text-secondary;
             font-size: Theme.font-xs;
             vertical-alignment: center;
             overflow: elide;
         }
-        if thumb.chips.plate != "": Text {
+
+        plate-text := Text {
+            x: root.x-plate;
+            y: root.cap-chips-y;
+            height: 16px;
             text: thumb.chips.plate;
             color: Theme.accent-text;
             font-size: Theme.font-xs;
+            font-weight: Theme.weight-semibold;
             vertical-alignment: center;
-            overflow: elide;
-            max-width: 52px;
+            visible: thumb.chips.plate != "" && self.preferred-width <= root.cap-room;
         }
-        if thumb.chips.number != "": Text {
+
+        number-text := Text {
+            x: root.x-number;
+            y: root.cap-chips-y;
+            height: 16px;
             text: "#" + thumb.chips.number;
+            color: Theme.text;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+            visible: thumb.chips.number != ""
+                && root.x-number - root.cap-pad + self.preferred-width <= root.cap-room;
+        }
+
+        vehicle-text := Text {
+            x: root.x-vehicle;
+            y: root.cap-chips-y;
+            width: root.vehicle-width;
+            height: 16px;
+            text: thumb.chips.vehicle;
             color: Theme.text-secondary;
             font-size: Theme.font-xs;
             vertical-alignment: center;
             overflow: elide;
-            max-width: 40px;
+            visible: thumb.chips.vehicle != "" && root.vehicle-width >= 24px;
         }
-        if thumb.chips.vehicle != "": Text {
-            text: thumb.chips.vehicle;
-            color: Theme.text-muted;
-            font-size: Theme.font-xs;
-            vertical-alignment: center;
-            overflow: elide;
-            max-width: 64px;
-        }
-        if thumb.chips.colour != "": HorizontalLayout {
-            alignment: start;
-            spacing: 2px;
+
+        colour-chip := Rectangle {
+            x: root.x-colour;
+            y: root.cap-chips-y;
+            width: root.colour-width;
+            height: 16px;
+            background: transparent;
+            visible: thumb.chips.colour != ""
+                && root.x-colour - root.cap-pad + root.colour-width <= root.cap-room;
             if thumb.chips.has-swatch: Rectangle {
+                x: 0;
+                y: (parent.height - self.height) / 2;
                 width: 8px;
                 height: 8px;
                 border-radius: 2px;
                 background: thumb.chips.colour-swatch;
-                y: (parent.height - self.height) / 2;
             }
-            Text {
+            colour-text := Text {
+                x: thumb.chips.has-swatch ? 12px : 0px;
+                width: parent.width - self.x;
+                height: 100%;
                 text: thumb.chips.colour;
-                color: Theme.text-muted;
+                color: Theme.text-secondary;
                 font-size: Theme.font-xs;
                 vertical-alignment: center;
                 overflow: elide;
-                max-width: 48px;
             }
         }
-        if thumb.chips.team != "": Text {
+
+        team-text := Text {
+            x: root.x-team;
+            y: root.cap-chips-y;
+            height: 16px;
             text: thumb.chips.team;
-            color: Theme.text-muted;
+            color: Theme.text-secondary;
             font-size: Theme.font-xs;
             vertical-alignment: center;
-            overflow: elide;
-            max-width: 48px;
+            visible: thumb.chips.team != ""
+                && root.x-team - root.cap-pad + self.preferred-width <= root.cap-room;
         }
     }
 

@@ -3,8 +3,13 @@
 //! Start-up order, copied from `crates/conrod-app/src/main.rs` where it still
 //! matters: one instance per data folder, the command line, a window with the
 //! canvas colour before anything can flash, then the engine on a thread feeding
-//! the splash, the 250 ms pump, and the event loop. The splash stays until a
-//! real page exists (L11 onwards).
+//! the splash, the 250 ms pump, and the event loop.
+//!
+//! Around that, this file is the shell's host: which page is open
+//! (`navigation::Page`), what the title bar's crumbs say, which panes show and
+//! how wide they are (`conrod_view::layout`, remembered in `prefs`), which
+//! sheet is up, the toasts, start-up's hand-over to the first page, and the
+//! `review_after_scan` promise the Import screen makes.
 
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
@@ -13,8 +18,11 @@ slint::include_modules!();
 mod bridge;
 mod capture;
 mod color;
+mod idle;
 mod images;
 mod models;
+mod navigation;
+mod prefs;
 mod screens;
 #[path = "shell/chrome.rs"]
 mod chrome;
@@ -22,17 +30,29 @@ mod chrome;
 mod testing;
 mod update;
 
-use std::path::PathBuf;
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use conrod_engine::commands::Command;
 use conrod_engine::desktop::Desktop;
-use slint::ComponentHandle;
+use conrod_view::layout::{
+    clamp_insp, clamp_side, clamp_strip, layout_mode, panels_of, resolve_layout, toggle_all,
+    toggle_panel, LayoutMode, Panel, Stored,
+};
+use serde::Deserialize;
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use bridge::pump::{apply_startup, Pump};
 use bridge::real::Real;
 use bridge::EngineApi;
+use navigation::{AfterScan, Landing, Page};
+use prefs::Prefs;
+
+/// The pref the version whose release notes were last opened lives in.
+const WHATS_NEW_SEEN: &str = conrod_view::whats_new::SEEN_KEY;
 
 fn main() -> std::process::ExitCode {
     match run() {
@@ -50,8 +70,7 @@ fn run() -> Result<(), String> {
     // The isolated development instance, exactly as `conrod-app` resolved it:
     // `--dev` / `CONROD_DEV=1` moves every data path under `~/.conrod-dev`.
     let dev = conrod_core::settings::dev_mode();
-    // `--mock` runs the real engine on a scratch library until the mock engine
-    // (L26) lands, so the window opens on empty data instead of the user's.
+    // `--mock` runs on a scratch library.
     if cli.mock && std::env::var_os("CONROD_HOME").is_none() {
         let root = std::env::temp_dir().join("conrod-mock");
         // SAFETY: no other thread is running yet to read the environment.
@@ -60,17 +79,43 @@ fn run() -> Result<(), String> {
     let root = conrod_core::settings::data_root();
     let _claim = claim(&root)?;
 
+    // The shell's own choices, and the page the command line asked for. A
+    // named `--page` is obeyed and stays put; with none, start-up lands the
+    // window on Library (or the wizard) by itself.
+    // The wizard is a sheet (React), not a page: `--page wizard` opens it over
+    // Library, where it is a modal.
+    let asked = if cli.page.eq_ignore_ascii_case("wizard") {
+        "library"
+    } else {
+        cli.page.as_str()
+    };
+    let route = navigation::route(asked)
+        .ok_or_else(|| format!("--page {}: no such page", cli.page))?;
+    let shell = Rc::new(RefCell::new(ShellState::new(
+        route.page,
+        route.view,
+        !cli.page_given,
+        cli.page.eq_ignore_ascii_case("splash"),
+        Prefs::in_root(&root),
+    )));
+
     let app = App::new().map_err(|error| format!("building the window: {error}"))?;
+    // A sheet is a page here, so `--sheet import` and `--page import` both open
+    // the Import sheet over the window; the shell will raise it over any page.
+    let page = if cli.sheet.as_deref() == Some("import") {
+        "import".to_string()
+    } else {
+        cli.page.clone()
+    };
     {
         let state = app.global::<AppState>();
-        // `--sheet wizard` opens the modal over the page it is asked for; the
-        // page itself is the wizard until the shell owns the overlay slot.
-        let page = if cli.sheet.as_deref() == Some("wizard") {
-            "wizard"
+        // `--sheet import` / `--page import` show the Import sheet's demo page;
+        // every other page id comes from the shell's routing.
+        if page == "import" {
+            state.set_page(page.clone().into());
         } else {
-            cli.page.as_str()
-        };
-        state.set_page(page.into());
+            state.set_page(shell.borrow().page.id().into());
+        }
         state.set_dev(dev);
         state.set_title(if dev { "Conrod [DEV]" } else { "Conrod" }.into());
     }
@@ -78,16 +123,42 @@ fn run() -> Result<(), String> {
         app.window()
             .set_size(slint::LogicalSize::new(width, height));
     }
-    // The theme and the kit gallery's sample data. `--theme` names one of the
-    // three palettes; anything else stays Charcoal. `--state` opens an overlay
-    // over the gallery for a snapshot (`sheet`, `confirm`, `toast`).
+    // The palette. `--theme` names one for a snapshot and wins; with none the
+    // stored pref is read, and Charcoal is the default.
     let theme = match cli.theme.as_deref() {
-        Some("grey") => "grey",
-        Some("light") => "light",
-        _ => "charcoal",
+        Some(name) => prefs::theme_name(Some(name)),
+        None => shell.borrow().prefs.theme(),
     };
     app.global::<Theme>().set_name(theme.into());
+    shell.borrow_mut().theme = theme.to_string();
+    {
+        let globals = app.global::<Shell>();
+        globals.set_version(env!("CARGO_PKG_VERSION").into());
+        let state = shell.borrow();
+        globals.set_review_view(state.view.into());
+        globals.set_splash(state.splash);
+        globals.set_job(-1);
+    }
+
+    install_dev_status(&app, &root, dev);
+    install_whats_new(&app, &shell);
+    install_shell(&app, shell.clone());
     screens::kit::install(&app, cli.state.as_deref());
+    // The wizard is a sheet: `--sheet wizard` (or `--page wizard`) opens it over
+    // the page the shell routes to, on the mock's settings and card.
+    if cli.sheet.as_deref() == Some("wizard") || cli.page.eq_ignore_ascii_case("wizard") {
+        open_sheet(&app, "wizard");
+    }
+    // The filmstrip and the loupe demo (L33): its own mock frames and image
+    // services. The services live until the window closes.
+    let mut loupe: Option<screens::loupe_ctl::Services> = None;
+    if cli.page == "loupe-demo" {
+        loupe = Some(screens::loupe_ctl::install(
+            &app,
+            cli.frames,
+            cli.zoom.as_deref(),
+        ));
+    }
     screens::scan::install(&app, cli.state.as_deref());
 
     // Frames drawn, for the snapshot's idle test.
@@ -165,9 +236,7 @@ fn run() -> Result<(), String> {
 
     // The updater's entry points. The settings sheet that draws `UpdateState`
     // is L51's; this lane wires the launch check and the three calls it makes:
-    // "Check now", "Install and restart", and the confirm sheet's yes. The
-    // confirm one stops the scan or identify run on the engine's command pool
-    // first, because the installer restarts the app.
+    // "Check now", "Install and restart", and the confirm sheet's yes.
     {
         let state = app.global::<UpdateState>();
 
@@ -232,6 +301,9 @@ fn run() -> Result<(), String> {
     let adopt = slint::Timer::default();
     let adopted = std::rc::Rc::new(std::cell::Cell::new(false));
     let grid_demo = cli.page == "grid-demo";
+    let ai_settings = cli.page == "ai-settings";
+    let ai_state = cli.state.clone();
+    let import_demo = page == "import";
     {
         let adopted = adopted.clone();
         let weak = app.as_weak();
@@ -240,6 +312,7 @@ fn run() -> Result<(), String> {
         let engine_slot = engine_slot.clone();
         let pump = pump.clone();
         let exec = exec.clone();
+        let ai_state = ai_state.clone();
         adopt.start(
             slint::TimerMode::Repeated,
             Duration::from_millis(50),
@@ -279,11 +352,96 @@ fn run() -> Result<(), String> {
                         // The review grid's demo page: the mock album's
                         // frames over the sheet (`--page grid-demo`).
                         if grid_demo {
-                            screens::grid_ctl::install(&app, Some(engine));
+                            screens::grid_ctl::install(&app, Some(engine.clone()));
+                        }
+                        if ai_settings {
+                            screens::ai_settings::install(&app, Some(engine.clone()), ai_state.as_deref());
+                        }
+                        // The Import sheet's demo page (`--page import`,
+                        // `--sheet import`): the mock's settings and a folder
+                        // typed, so the sheet matches the React baseline.
+                        if import_demo {
+                            screens::import::install(&app, Some(engine), true);
                         }
                         adopted.set(true);
+                        // The album count decides the first-run wizard, as
+                        // `useWizard`'s `albums` does: no albums, no profile,
+                        // release notes never seen. The profile is not in a
+                        // Slint global yet, so `None` means "not finished".
+                        if let Some(exec) = exec.borrow().as_ref() {
+                            exec.call(&app, "jobs", serde_json::json!({}), move |app, reply| {
+                                let albums = album_rows(reply.ok().as_ref());
+                                let globals = app.global::<Shell>();
+                                globals.set_album_count(albums.len() as i32);
+                                globals.set_albums(model(albums));
+                            });
+                        }
                     }
                 }
+            },
+        );
+    }
+
+    // The shell's heartbeat: the window's size for the panes' drag ceilings,
+    // start-up's hand-over, the finished-scan promise, the updater's confirm
+    // sheet, and the prefs' debounce.
+    let tick = slint::Timer::default();
+    {
+        let weak = app.as_weak();
+        let shell = shell.clone();
+        let adopted = adopted.clone();
+        tick.start(
+            slint::TimerMode::Repeated,
+            Duration::from_millis(250),
+            move || {
+                let Some(app) = weak.upgrade() else {
+                    return;
+                };
+                let mut state = shell.borrow_mut();
+                let (vw, vh) = window_box(&app);
+                if (vw - state.width).abs() > 0.5 || (vh - state.height).abs() > 0.5 {
+                    state.width = vw;
+                    state.height = vh;
+                    apply_layout(&app, &mut state);
+                }
+                if state.wizard_needed.is_none() {
+                    let albums = app.global::<Shell>().get_album_count();
+                    if albums >= 0 {
+                        let seen = state.prefs.get(WHATS_NEW_SEEN).map(str::to_string);
+                        state.wizard_needed = Some(
+                            conrod_view::wizard::should_auto_open_wizard(
+                                None,
+                                albums as i64,
+                                seen.as_deref(),
+                            ),
+                        );
+                    }
+                }
+                land(&app, &mut state, adopted.get());
+                watch_scans(&app, &mut state);
+                if app.global::<UpdateState>().get_confirm_needed()
+                    && !app.global::<Shell>().get_sheet_confirm()
+                {
+                    open_sheet(&app, "confirm");
+                }
+                // The title bar's toggle is chrome.rs's; the choice is this
+                // lane's to remember (`conrod-theme`).
+                let theme = app.global::<Theme>().get_name().to_string();
+                if theme != state.theme {
+                    state.theme = theme.clone();
+                    state.prefs.set_theme(&theme);
+                }
+                // React's topbar hairline: the running task's share done.
+                let status = app.global::<Status>();
+                let mut progress = -1.0;
+                for task in status.get_tasks().iter() {
+                    if (task.state == "running" || task.state == "paused") && task.total > 0 {
+                        progress = task.done as f32 * 100.0 / task.total as f32;
+                        break;
+                    }
+                }
+                app.set_task_progress(progress);
+                state.prefs.flush_if_due(Instant::now());
             },
         );
     }
@@ -299,17 +457,21 @@ fn run() -> Result<(), String> {
     }
     let capture_timer = snapshot.map(|path| capture::schedule(&app, path, keys));
 
-    // From L11 the screens read these; L10 accepts them now so capture scripts
-    // keep the same shape between lanes.
-    let _ = &cli.sheet;
-
     slint::run_event_loop().map_err(|error| format!("the event loop: {error}"))?;
 
     // Drop the pump before the engine, so no thread reads it mid-stop.
     drop(pump.borrow_mut().take());
     drop(exec.borrow_mut().take());
     drop(adopt);
+    drop(tick);
     drop(capture_timer);
+    // The loupe's image threads stop with the window's services.
+    drop(loupe);
+
+    // The last choices a drag made, written whole.
+    if let Err(error) = shell.borrow_mut().prefs.flush() {
+        eprintln!("Conrod: {error}");
+    }
 
     let engine = engine_slot
         .lock()
@@ -330,11 +492,821 @@ fn run() -> Result<(), String> {
     Ok(())
 }
 
+// ── The shell's state and its helpers ──────────────────────────────
+
+/// What the shell remembers between events: which page and mode, what Tab put
+/// away, the last live scan state, and the prefs.
+struct ShellState {
+    page: Page,
+    /// React's Review view: "grid", "loupe" or "compare".
+    view: &'static str,
+    mode: LayoutMode,
+    /// What the backslash key put away, to bring back.
+    away: Option<Vec<Panel>>,
+    /// The crumb trail, and where each clickable word goes.
+    crumbs: Vec<navigation::Crumb>,
+    crumb_targets: Vec<Option<Page>>,
+    /// The album on screen, when a screen has opened one.
+    job: Option<i64>,
+    /// The palette last written, so a change from the title bar is stored.
+    theme: String,
+    /// The window's logical size, as last read.
+    width: f64,
+    height: f64,
+    prefs: Prefs,
+    /// `--page` was not given: start-up chooses the first page itself.
+    auto_page: bool,
+    /// The splash overlay shows (a QA snapshot of it holds it up).
+    splash: bool,
+    /// Start-up has chosen the page; never again.
+    landed: bool,
+    /// The first-run wizard's decision, once the album count is in.
+    wizard_needed: Option<bool>,
+    /// The last live scan the tick saw: its album and state.
+    last_scan: Option<(i64, String)>,
+}
+
+impl ShellState {
+    fn new(
+        page: Page,
+        view: &'static str,
+        auto_page: bool,
+        splash_hold: bool,
+        prefs: Prefs,
+    ) -> ShellState {
+        ShellState {
+            page,
+            view,
+            mode: layout_mode(page.id(), view),
+            away: None,
+            crumbs: Vec::new(),
+            crumb_targets: Vec::new(),
+            job: None,
+            theme: "charcoal".to_string(),
+            width: 1440.0,
+            height: 920.0,
+            prefs,
+            auto_page,
+            splash: splash_hold || auto_page,
+            landed: !auto_page,
+            wizard_needed: None,
+            last_scan: None,
+        }
+    }
+}
+
+fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
+    ModelRc::new(VecModel::from(items))
+}
+
+/// The window's logical size.
+fn window_box(app: &App) -> (f64, f64) {
+    let window = app.window();
+    let scale = window.scale_factor() as f64;
+    let size = window.size();
+    (
+        (size.width as f64 / scale).max(1.0),
+        (size.height as f64 / scale).max(1.0),
+    )
+}
+
+/// Show a page: the slot's id in `AppState`, the title bar's crumbs, and the
+/// panes that mode can have.
+fn set_page(app: &App, state: &mut ShellState, page: Page) {
+    state.page = page;
+    state.mode = layout_mode(page.id(), state.view);
+    // A page that is not a Review view leaves the view at the grid, as
+    // `useEffect` in App.tsx resets it.
+    if page != Page::Review {
+        state.view = "grid";
+    }
+    app.global::<AppState>().set_page(page.id().into());
+    app.global::<Shell>().set_review_view(state.view.into());
+    state.crumbs = navigation::crumbs(page, None, None);
+    state.crumb_targets = crumb_targets(page);
+    let rows: Vec<Breadcrumb> = state
+        .crumbs
+        .iter()
+        .map(|crumb| Breadcrumb {
+            label: crumb.label.as_str().into(),
+            clickable: crumb.clickable,
+            mono: crumb.mono,
+        })
+        .collect();
+    app.set_crumbs(model(rows));
+    // The Albums section: React folds it by default on an album page in a
+    // window under 1600 px, and remembers the fold per layout mode.
+    let (vw, _) = window_box(app);
+    let album_page = matches!(page, Page::Review | Page::Scan | Page::Identify);
+    let open = state.prefs.section_open(
+        state.mode,
+        "albums",
+        !(album_page && vw < conrod_view::layout::COMPACT_WIDTH),
+    );
+    app.global::<Shell>().set_albums_folded(!open);
+    apply_layout(app, state);
+}
+
+/// The panes for the page's mode, from the stored choices over the defaults.
+fn apply_layout(app: &App, state: &mut ShellState) {
+    let (vw, vh) = window_box(app);
+    state.width = vw;
+    state.height = vh;
+    let shell = app.global::<Shell>();
+    shell.set_window_width(vw as f32);
+    shell.set_window_height(vh as f32);
+
+    // The control gallery is full-window, as it was before the shell.
+    if state.page == Page::Kit {
+        shell.set_side_live(false);
+        shell.set_insp_live(false);
+        shell.set_strip_live(false);
+        return;
+    }
+
+    // The bare shell (`--page shell`) shows every pane and the strip, so a
+    // structure snapshot has all four regions in it.
+    if state.page == Page::Shell {
+        let grid = resolve_layout(
+            LayoutMode::Grid,
+            vw,
+            vh,
+            &state.prefs.layout(LayoutMode::Grid),
+        );
+        let strip = resolve_layout(
+            LayoutMode::Loupe,
+            vw,
+            vh,
+            &state.prefs.layout(LayoutMode::Loupe),
+        );
+        shell.set_side_live(true);
+        shell.set_insp_live(true);
+        shell.set_strip_live(true);
+        shell.set_side_hidden(false);
+        shell.set_insp_hidden(false);
+        shell.set_strip_hidden(false);
+        shell.set_side_width(grid.side_w as f32);
+        shell.set_insp_width(grid.insp_w as f32);
+        shell.set_strip_height(strip.strip_h as f32);
+        return;
+    }
+
+    let panels = panels_of(state.mode);
+    let mut stored = state.prefs.layout(state.mode);
+    // The sidebar's width is one choice for the whole app, not per mode.
+    stored.side_w = state.prefs.side_width().or(stored.side_w);
+    let resolved = resolve_layout(state.mode, vw, vh, &stored);
+    shell.set_side_live(panels.contains(&Panel::Side));
+    shell.set_insp_live(panels.contains(&Panel::Insp));
+    shell.set_strip_live(panels.contains(&Panel::Strip));
+    shell.set_side_hidden(resolved.side_hidden || !panels.contains(&Panel::Side));
+    shell.set_insp_hidden(resolved.insp_hidden || !panels.contains(&Panel::Insp));
+    shell.set_strip_hidden(resolved.strip_hidden || !panels.contains(&Panel::Strip));
+    shell.set_side_width(resolved.side_w as f32);
+    shell.set_insp_width(resolved.insp_w as f32);
+    shell.set_strip_height(resolved.strip_h as f32);
+}
+
+/// Put a sheet up: its id, its own switch, and the ones that were up away.
+fn open_sheet(app: &App, id: &str) {
+    if !navigation::sheet_exists(id) {
+        return;
+    }
+    close_sheets(app);
+    let shell = app.global::<Shell>();
+    shell.set_sheet(id.into());
+    match id {
+        "import" => shell.set_sheet_import(true),
+        "export" => shell.set_sheet_export(true),
+        "shoot-settings" => shell.set_sheet_shoot_settings(true),
+        "shoot-stats" => shell.set_sheet_shoot_stats(true),
+        "global-stats" => shell.set_sheet_global_stats(true),
+        "identifications" => shell.set_sheet_identifications(true),
+        "lightroom-import" => shell.set_sheet_lightroom_import(true),
+        "wizard" => shell.set_sheet_wizard(true),
+        "whats-new" => app.global::<WhatsNewState>().set_open(true),
+        "confirm" => shell.set_sheet_confirm(true),
+        _ => {}
+    }
+}
+
+fn close_sheets(app: &App) {
+    let shell = app.global::<Shell>();
+    shell.set_sheet("".into());
+    shell.set_sheet_import(false);
+    shell.set_sheet_export(false);
+    shell.set_sheet_shoot_settings(false);
+    shell.set_sheet_shoot_stats(false);
+    shell.set_sheet_global_stats(false);
+    shell.set_sheet_identifications(false);
+    shell.set_sheet_lightroom_import(false);
+    shell.set_sheet_wizard(false);
+    shell.set_sheet_confirm(false);
+    app.global::<WhatsNewState>().set_open(false);
+}
+
+/// One note at the window's foot: a repeated message replaces itself, and at
+/// most three wait there.
+fn toast(app: &App, text: &str, bad: bool) {
+    let shell = app.global::<Shell>();
+    let mut notes: Vec<ToastNote> = shell
+        .get_toasts()
+        .iter()
+        .filter(|note| note.text.as_str() != text)
+        .collect();
+    while notes.len() >= 3 {
+        notes.remove(0);
+    }
+    notes.push(ToastNote {
+        text: text.into(),
+        bad,
+    });
+    shell.set_toasts(model(notes));
+}
+
+/// Start-up's hand-over: splash until the engine is ready, then the wizard on
+/// a first run, then Library.
+fn land(app: &App, state: &mut ShellState, settled: bool) {
+    if !state.auto_page || state.landed {
+        return;
+    }
+    let Some(needed) = state.wizard_needed else {
+        return;
+    };
+    if !settled || !app.global::<Startup>().get_ready() {
+        return;
+    }
+    let seen = state.prefs.get(WHATS_NEW_SEEN).is_some();
+    match navigation::landing(true, true, needed, seen) {
+        Landing::Splash => {}
+        Landing::Library => {
+            state.landed = true;
+            app.global::<Shell>().set_splash(false);
+        }
+        Landing::Wizard => {
+            state.landed = true;
+            app.global::<Shell>().set_splash(false);
+            open_sheet(app, "wizard");
+            // The wizard takes this build's release notes' place, as
+            // `useWizard`'s `markSeen` does: the sheet stays quiet after.
+            mark_seen(app, state);
+        }
+    }
+}
+
+/// A scan's live state turned terminal: open its Review from its own Scan
+/// screen, or offer the note elsewhere. This is the promise the Import sheet
+/// makes ("Review opens when the scan finishes").
+fn watch_scans(app: &App, state: &mut ShellState) {
+    let live = app.global::<ScanLive>();
+    let live_job = live.get_job_id() as i64;
+    let scan_state = live.get_state().to_string();
+    if live_job < 0 || scan_state.is_empty() {
+        return;
+    }
+    let previous = state.last_scan.replace((live_job, scan_state.clone()));
+    let Some((previous_job, previous_state)) = previous else {
+        return;
+    };
+    if previous_job != live_job || previous_state != "running" {
+        return;
+    }
+    // Being on Scan means watching this album's run in this shell, since the
+    // live payload carries one album at a time.
+    let job = if state.page == Page::Scan {
+        Some(live_job)
+    } else {
+        None
+    };
+    match navigation::after_scan(state.page, job, Some(live_job), &scan_state) {
+        AfterScan::Open => {
+            state.job = Some(live_job);
+            set_page(app, state, Page::Review);
+        }
+        AfterScan::Toast => {
+            let album = conrod_view::i18n::t("This album", None, None);
+            let words = conrod_view::i18n::t(
+                "{album} is ready to review.",
+                Some(&[("album", album)]),
+                None,
+            );
+            toast(app, &words, false);
+        }
+        AfterScan::None => {}
+    }
+}
+
+/// Remember this build's release notes as opened.
+fn mark_seen(app: &App, state: &mut ShellState) {
+    let version = env!("CARGO_PKG_VERSION");
+    state.prefs.set(WHATS_NEW_SEEN, version);
+    app.global::<WhatsNewState>().set_seen(version.into());
+}
+
+/// The dev chrome's data, or none of it in a normal run. L34a's title strip
+/// has the dev slot (`dev-text`); the splash shows the data home in its strip.
+fn install_dev_status(app: &App, root: &Path, dev: bool) {
+    if !dev {
+        return;
+    }
+    let path = root.to_string_lossy().to_string();
+    let info = conrod_view::dev_info::make_dev_info(conrod_view::dev_info::DevInfoOptions {
+        home: None,
+        path: Some(&path),
+        url: None,
+        version: Some(env!("CARGO_PKG_VERSION")),
+        commit: Some(""),
+    });
+    app.global::<Shell>().set_dev_home(info.home.clone().into());
+    app.set_dev_text(
+        conrod_view::dev_info::build_label(&info.version, &info.commit).into(),
+    );
+}
+
+/// Where each of a page's clickable crumbs goes: the same places React's
+/// `onClick`s do. A page with a photo has Library, album, photo; the worker
+/// pages link their album back to Review.
+fn crumb_targets(page: Page) -> Vec<Option<Page>> {
+    match page {
+        Page::Review => vec![Some(Page::Library), Some(Page::Review), None],
+        Page::Scan | Page::Identify => {
+            vec![Some(Page::Library), Some(Page::Review), None]
+        }
+        Page::Settings | Page::Known | Page::Benchmark => {
+            vec![Some(Page::Library), None]
+        }
+        Page::Splash | Page::Shell | Page::Library | Page::Kit => vec![None],
+    }
+}
+
+/// The sidebar's Albums list from the engine's `jobs` reply: every album,
+/// newest first, with the status word its dot uses (`Sidebar.tsx:29-52`).
+fn album_rows(reply: Option<&serde_json::Value>) -> Vec<AlbumRow> {
+    let Some(list) = reply.and_then(|value| value.as_array()) else {
+        return Vec::new();
+    };
+    let mut rows: Vec<(f64, AlbumRow)> = list
+        .iter()
+        .filter_map(|entry| {
+            let id = entry.get("id")?.as_i64()?;
+            let label = entry
+                .get("label")
+                .and_then(|value| value.as_str())
+                .unwrap_or("");
+            let total = entry
+                .get("total")
+                .and_then(|value| value.as_i64())
+                .unwrap_or(0);
+            let status = entry
+                .get("status")
+                .and_then(|value| value.as_str())
+                .unwrap_or("");
+            let created = entry
+                .get("created_at")
+                .and_then(|value| value.as_f64())
+                .unwrap_or(0.0);
+            Some((
+                created,
+                AlbumRow {
+                    id: id as i32,
+                    label: label.into(),
+                    total: total as i32,
+                    status: status.into(),
+                },
+            ))
+        })
+        .collect();
+    rows.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    rows.into_iter().map(|(_, row)| row).collect()
+}
+
+/// The What's new sheet's models, and whether it opens by itself: once per
+/// version bump, or when Settings asks. The entries are the release notes the
+/// React app shipped, from the JSON the release script writes.
+fn install_whats_new(app: &App, shell: &Rc<RefCell<ShellState>>) {
+    let version = env!("CARGO_PKG_VERSION");
+    let seen = shell.borrow().prefs.get(WHATS_NEW_SEEN).map(str::to_string);
+    let raw = whats_new_entries();
+    let mut ordered = raw.clone();
+    ordered.sort_by(|a, b| {
+        conrod_view::whats_new::compare_versions(&b.version, &a.version).cmp(&0)
+    });
+    let mut fresh = Vec::new();
+    let mut earlier = Vec::new();
+    for (index, entry) in ordered.iter().enumerate() {
+        let newer = seen
+            .as_deref()
+            .map(|seen| conrod_view::whats_new::compare_versions(&entry.version, seen) > 0)
+            .unwrap_or(false);
+        if index == 0 || newer {
+            fresh.push(entry.clone());
+        } else {
+            earlier.push(entry.clone());
+        }
+    }
+    // "This build's notes are newer than the version last opened": the same
+    // rule as `shouldShowWhatsNew` in the React hook.
+    let versions: Vec<conrod_view::whats_new::Entry> = raw
+        .iter()
+        .map(|entry| conrod_view::whats_new::Entry::new(&entry.version))
+        .collect();
+    let open = conrod_view::whats_new::should_show_whats_new(
+        Some(version),
+        seen.as_deref(),
+        Some(&versions),
+    );
+    let sheet = app.global::<WhatsNewState>();
+    sheet.set_fresh(model(fresh.into_iter().map(entry_row).collect()));
+    sheet.set_earlier(model(earlier.into_iter().map(entry_row).collect()));
+    sheet.set_seen(seen.unwrap_or_default().into());
+    // A structure snapshot (`--page shell`) or the gallery wants the bare
+    // window, not the first-run sheet over it.
+    let quiet = matches!(shell.borrow().page, Page::Shell | Page::Kit);
+    if open && !quiet {
+        open_sheet(app, "whats-new");
+    }
+    // Closing the sheet marks this build's notes as read, as React's `close`
+    // writes the seen version.
+    let weak = app.as_weak();
+    let state = shell.clone();
+    sheet.on_close(move || {
+        let Some(app) = weak.upgrade() else {
+            return;
+        };
+        let mut state = state.borrow_mut();
+        mark_seen(&app, &mut state);
+        if let Err(error) = state.prefs.flush() {
+            eprintln!("Conrod: {error}");
+        }
+        app.global::<WhatsNewState>().set_open(false);
+    });
+}
+
+/// Wire the shell's callbacks: the panes' edges and arrow, the title bar's
+/// theme and window controls, the crumbs and the toasts.
+fn install_shell(app: &App, shell: Rc<RefCell<ShellState>>) {
+    {
+        let mut state = shell.borrow_mut();
+        let page = state.page;
+        set_page(app, &mut state, page);
+        let _ = state.prefs.flush();
+    }
+
+    {
+        let weak = app.as_weak();
+        let state = shell.clone();
+        app.on_crumb_clicked(move |index| {
+            let Some(app) = weak.upgrade() else {
+                return;
+            };
+            let mut state = state.borrow_mut();
+            let Some(Some(page)) = state.crumb_targets.get(index.max(0) as usize).copied()
+            else {
+                return;
+            };
+            set_page(&app, &mut state, page);
+        });
+    }
+
+    {
+        // React's `openJob`: the page comes from `openJobPage`, which sends a
+        // live, queued, stopped or errored album to Scan and the rest to
+        // Review.
+        let weak = app.as_weak();
+        let state = shell.clone();
+        app.global::<Shell>().on_open_job(move |id| {
+            let Some(app) = weak.upgrade() else {
+                return;
+            };
+            let status = app
+                .global::<Shell>()
+                .get_albums()
+                .iter()
+                .find(|album| album.id == id)
+                .map(|album| album.status.to_string())
+                .unwrap_or_else(|| "done".to_string());
+            let job = conrod_view::types::Job {
+                id: id as i64,
+                status,
+                ..conrod_view::types::Job::default()
+            };
+            let active = app.global::<Status>().get_active_job();
+            let target = conrod_view::navigation::open_job_page(
+                Some(&job),
+                (active >= 0).then_some(active as i64),
+            );
+            let mut state = state.borrow_mut();
+            state.job = Some(id as i64);
+            state.view = "grid";
+            state.auto_page = false;
+            state.landed = true;
+            app.global::<Shell>().set_job(id);
+            set_page(
+                &app,
+                &mut state,
+                if target == "Scan" {
+                    Page::Scan
+                } else {
+                    Page::Review
+                },
+            );
+        });
+    }
+
+    {
+        let weak = app.as_weak();
+        app.global::<Shell>().on_open_import(move || {
+            if let Some(app) = weak.upgrade() {
+                open_sheet(&app, "import");
+            }
+        });
+    }
+
+    {
+        let weak = app.as_weak();
+        let state = shell.clone();
+        app.global::<Shell>().on_open_settings(move || {
+            let Some(app) = weak.upgrade() else {
+                return;
+            };
+            let mut state = state.borrow_mut();
+            state.auto_page = false;
+            state.landed = true;
+            if state.page != Page::Settings {
+                state.job = None;
+                app.global::<Shell>().set_job(-1);
+            }
+            set_page(&app, &mut state, Page::Settings);
+        });
+    }
+
+    {
+        let weak = app.as_weak();
+        let state = shell.clone();
+        app.global::<Shell>().on_toggle_albums(move || {
+            let Some(app) = weak.upgrade() else {
+                return;
+            };
+            let mut state = state.borrow_mut();
+            let folded = !app.global::<Shell>().get_albums_folded();
+            app.global::<Shell>().set_albums_folded(folded);
+            let mode = state.mode;
+            state.prefs.set_section_open(mode, "albums", !folded);
+        });
+    }
+
+    {
+        let weak = app.as_weak();
+        let state = shell.clone();
+        app.global::<Shell>().on_set_page(move |id| {
+            let Some(app) = weak.upgrade() else {
+                return;
+            };
+            let Some(page) = Page::parse(&id) else {
+                return;
+            };
+            let mut state = state.borrow_mut();
+            state.auto_page = false;
+            state.landed = true;
+            set_page(&app, &mut state, page);
+        });
+    }
+
+    {
+        let weak = app.as_weak();
+        let state = shell.clone();
+        app.global::<Shell>().on_toggle_panel(move |id| {
+            let Some(app) = weak.upgrade() else {
+                return;
+            };
+            let Some(panel) = Panel::parse(&id) else {
+                return;
+            };
+            let mut state = state.borrow_mut();
+            let patch = pane_patch(&app, &state, panel);
+            commit_patch(&mut state, patch);
+            apply_layout(&app, &mut state);
+        });
+    }
+
+    {
+        let weak = app.as_weak();
+        let state = shell.clone();
+        app.global::<Shell>().on_toggle_all(move || {
+            let Some(app) = weak.upgrade() else {
+                return;
+            };
+            let mut state = state.borrow_mut();
+            if state.page == Page::Shell {
+                // The QA shell shows all three whatever the mode says.
+                let shell = app.global::<Shell>();
+                let hidden = !(shell.get_side_hidden()
+                    && shell.get_insp_hidden()
+                    && shell.get_strip_hidden());
+                shell.set_side_hidden(hidden);
+                shell.set_insp_hidden(hidden);
+                shell.set_strip_hidden(hidden);
+                return;
+            }
+            let (vw, vh) = window_box(&app);
+            let mut stored = state.prefs.layout(state.mode);
+            stored.side_w = state.prefs.side_width().or(stored.side_w);
+            let resolved = resolve_layout(state.mode, vw, vh, &stored);
+            let out = toggle_all(state.mode, &resolved, state.away.as_deref());
+            state.away = out.away;
+            commit_patch(&mut state, out.patch);
+            apply_layout(&app, &mut state);
+        });
+    }
+
+    {
+        let weak = app.as_weak();
+        let state = shell.clone();
+        app.global::<Shell>().on_pane_size(move |id, pixels| {
+            let Some(app) = weak.upgrade() else {
+                return;
+            };
+            let mut state = state.borrow_mut();
+            let (vw, vh) = window_box(&app);
+            let shell = app.global::<Shell>();
+            match id.as_str() {
+                "side" => {
+                    let width = clamp_side(pixels as f64, vw);
+                    shell.set_side_width(width as f32);
+                    state.prefs.set_side_width(Some(width));
+                }
+                "insp" => {
+                    let width = clamp_insp(pixels as f64, vw);
+                    shell.set_insp_width(width as f32);
+                    let mut stored = state.prefs.layout(state.mode);
+                    stored.insp_w = Some(width);
+                    let mode = state.mode;
+                    state.prefs.store_layout(mode, &stored);
+                }
+                "strip" => {
+                    let height = clamp_strip(pixels as f64, vh);
+                    shell.set_strip_height(height as f32);
+                    let mut stored = state.prefs.layout(state.mode);
+                    stored.strip_h = Some(height);
+                    let mode = state.mode;
+                    state.prefs.store_layout(mode, &stored);
+                }
+                _ => {}
+            }
+        });
+    }
+
+    {
+        let weak = app.as_weak();
+        let state = shell.clone();
+        app.global::<Shell>().on_pane_reset(move |id| {
+            let Some(app) = weak.upgrade() else {
+                return;
+            };
+            let mut state = state.borrow_mut();
+            match id.as_str() {
+                "side" => state.prefs.set_side_width(None),
+                "insp" => {
+                    let mut stored = state.prefs.layout(state.mode);
+                    stored.insp_w = None;
+                    let mode = state.mode;
+                    state.prefs.store_layout(mode, &stored);
+                }
+                "strip" => {
+                    let mut stored = state.prefs.layout(state.mode);
+                    stored.strip_h = None;
+                    let mode = state.mode;
+                    state.prefs.store_layout(mode, &stored);
+                }
+                _ => {}
+            }
+            apply_layout(&app, &mut state);
+        });
+    }
+
+
+    {
+        let weak = app.as_weak();
+        app.global::<Shell>().on_dismiss_toast(move |index| {
+            let Some(app) = weak.upgrade() else {
+                return;
+            };
+            let shell = app.global::<Shell>();
+            let mut notes: Vec<ToastNote> = shell.get_toasts().iter().collect();
+            let index = index.max(0) as usize;
+            if index < notes.len() {
+                notes.remove(index);
+                shell.set_toasts(model(notes));
+            }
+        });
+    }
+}
+
+/// The one-panel toggle as a patch: the QA shell page has all three panels
+/// whatever its mode's list says.
+fn pane_patch(app: &App, state: &ShellState, panel: Panel) -> Stored {
+    let shell = app.global::<Shell>();
+    if state.page == Page::Shell {
+        return match panel {
+            Panel::Side => Stored {
+                side_hidden: Some(!shell.get_side_hidden()),
+                ..Stored::default()
+            },
+            Panel::Insp => Stored {
+                insp_hidden: Some(!shell.get_insp_hidden()),
+                ..Stored::default()
+            },
+            Panel::Strip => Stored {
+                strip_hidden: Some(!shell.get_strip_hidden()),
+                ..Stored::default()
+            },
+        };
+    }
+    let (vw, vh) = window_box(app);
+    let mut stored = state.prefs.layout(state.mode);
+    stored.side_w = state.prefs.side_width().or(stored.side_w);
+    let resolved = resolve_layout(state.mode, vw, vh, &stored);
+    toggle_panel(state.mode, &resolved, panel)
+}
+
+/// Lay a patch over what is stored and write it.
+fn commit_patch(state: &mut ShellState, patch: Stored) {
+    let mut stored = state.prefs.layout(state.mode);
+    if let Some(value) = patch.side_hidden {
+        stored.side_hidden = Some(value);
+    }
+    if let Some(value) = patch.insp_hidden {
+        stored.insp_hidden = Some(value);
+    }
+    if let Some(value) = patch.strip_hidden {
+        stored.strip_hidden = Some(value);
+    }
+    if let Some(value) = patch.side_w {
+        stored.side_w = Some(value);
+    }
+    if let Some(value) = patch.insp_w {
+        stored.insp_w = Some(value);
+    }
+    if let Some(value) = patch.strip_h {
+        stored.strip_h = Some(value);
+    }
+    let mode = state.mode;
+                    state.prefs.store_layout(mode, &stored);
+}
+
+/// One release note as the sheet draws it.
+fn entry_row(entry: RawEntry) -> WhatsNewEntry {
+    WhatsNewEntry {
+        version: entry.version.into(),
+        date: conrod_view::whats_new::format_date(Some(&entry.date))
+            .unwrap_or_default()
+            .into(),
+        highlights: entry.highlights.into(),
+        points: model(entry.points.into_iter().map(SharedString::from).collect()),
+        sections: model(
+            entry
+                .sections
+                .into_iter()
+                .map(|section| WhatsNewSection {
+                    title: section.title.into(),
+                    items: model(section.items.into_iter().map(SharedString::from).collect()),
+                })
+                .collect(),
+        ),
+    }
+}
+
+/// One release in the `whatsNew.json` the release script writes. The file is
+/// embedded until the cutover moves it out of `frontend/` (L71).
+fn whats_new_entries() -> Vec<RawEntry> {
+    serde_json::from_str::<Vec<RawEntry>>(include_str!(
+        "../../../frontend/src/lib/whatsNew.json"
+    ))
+    .unwrap_or_default()
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct RawSection {
+    title: String,
+    #[serde(default)]
+    items: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct RawEntry {
+    version: String,
+    #[serde(default)]
+    date: String,
+    #[serde(default)]
+    highlights: String,
+    #[serde(default)]
+    points: Vec<String>,
+    #[serde(default)]
+    sections: Vec<RawSection>,
+}
+
 /// One window per data directory, the rule `conrod-app` enforced through
-/// Tauri's single-instance plugin: a run with its own `CONROD_HOME` (an
-/// isolated library, a test, `--mock`) is a separate instance, and the dev
-/// instance never hands its window to the release app. The lock lives in the
-/// data root and is released when this process ends.
+/// Tauri's single-instance plugin.
 fn claim(root: &std::path::Path) -> Result<std::fs::File, String> {
     std::fs::create_dir_all(root)
         .map_err(|error| format!("creating {}: {error}", root.display()))?;
@@ -365,10 +1337,14 @@ struct Cli {
     /// `--mock` album size; L26's mock engine reads it.
     frames: Option<usize>,
     page: String,
+    /// Whether `--page` was given: with none, start-up lands the window.
+    page_given: bool,
     state: Option<String>,
     theme: Option<String>,
     snapshot: Option<PathBuf>,
     window_size: Option<(f32, f32)>,
+    /// The loupe demo's zoom: `fit`, `1:1`, `2:1`, or a scale number.
+    zoom: Option<String>,
     press: Option<String>,
     keys: Option<String>,
     sheet: Option<String>,
@@ -400,12 +1376,15 @@ impl Cli {
                             .map_err(|error| format!("--frames {text}: {error}"))?,
                     );
                 }
-                "--page" => cli.page = value("--page")?,
+                "--page" => {
+                    cli.page = value("--page")?;
+                    cli.page_given = true;
+                }
                 "--state" => cli.state = Some(value("--state")?),
                 "--theme" => cli.theme = Some(value("--theme")?),
                 "--snapshot" => cli.snapshot = Some(PathBuf::from(value("--snapshot")?)),
                 "--window-size" | "--size" => {
-                    let text = value(&arg)?;
+                    let text = value("--window-size")?;
                     cli.window_size = Some(parse_size(&text)?);
                 }
                 "--press" => cli.press = Some(value("--press")?),
@@ -418,6 +1397,7 @@ impl Cli {
                             .map_err(|error| format!("--step {text}: {error}"))?,
                     );
                 }
+                "--zoom" => cli.zoom = Some(value("--zoom")?),
                 "--help" | "-h" => cli.help = true,
                 other => return Err(format!("unknown argument {other}\n{}", usage())),
             }
@@ -436,13 +1416,16 @@ fn usage() -> &'static str {
   --mock                 open on a scratch library, empty until L26's mock engine
   --frames N             the mock album's frame count (L26)
   --dev                  the isolated development instance (~/.conrod-dev, [DEV] title)
-  --page NAME            the page to open (default: splash)
+  --page NAME            the page to open: splash, shell, library, review, loupe,
+                         compare, scan, identify, known, benchmark, settings, kit
+                         (default: start-up lands on library, or the wizard)
   --state NAME           open a page in this state (screens from L11)
-  --theme NAME           charcoal, grey or light (theme from L11)
-  --window-size WxH      open at this logical size, e.g. 1440x920 (also --size)
+  --theme NAME           charcoal, grey or light
+  --window-size WxH      open at this logical size, e.g. 1440x920 (--size works too)
   --snapshot FILE        write a PNG once the window is idle, then quit
   --sheet NAME           open a sheet before the snapshot (sheets from L13)
   --step N               the wizard screen to open on, 0 to 4 (L53a)
+  --zoom NAME            the loupe demo's zoom: fit, 1:1, 2:1, or a number
   --press KEY            press a key before the snapshot
   --keys \"...\"           send these keys before the snapshot"
 }

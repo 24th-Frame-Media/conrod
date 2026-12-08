@@ -1,13 +1,37 @@
-// Conrod's window. At L10 it is the splash and the empty shell the first
-// screens (L11 onwards) fill in; the frameless shell, panes and sheets arrive
-// with the theme and control kits.
+// Conrod's window: React's shell (`frontend/src/App.tsx`) under the chrome.
+// The 40 px title strip comes from `panel/titlebar.slint` (lane L34a); this
+// file draws what is under it: the sidebar, the centre stage, the Review
+// inspector, the filmstrip under a Review view, the sheet layer, the toasts
+// and the start-up splash over all of it.
+//
+// Every page is a property-switched slot, never an `if` under a rounded clip
+// (docs/plans/slint-port.md §Gotchas 6). A screen lane replaces its own
+// `// PAGE:<id>` or `// SHEET:<id>` marker line and nothing else; the ids are
+// the ones `src/navigation.rs` routes. React keeps Loupe and Compare as Review
+// views, so they are `// SUBVIEW:<id>` slots inside Review
+// (docs/plans/slint-nav-parity.md §1.1, §8 item 24).
+//
+// This lane owns the structure: the pages and views, the panes and their 4 px
+// edges, the splash overlay, the sheet layer's focus rules (greycard
+// `docs/notes/664`), the toasts and the layout prefs. The title bar's crumbs
+// are fed from `src/navigation.rs`; hotkeys are the hotkey lane's.
 
-import { AppState, Startup } from "globals.slint";
+import { AppState, Startup, Status, UpdateState } from "globals.slint";
+import { Theme, MenuFit } from "theme.slint";
+import {
+    Icon, ToastNote, ToastHost, Sheet, ConfirmSheet, EmptyState, TipLayer,
+} from "controls.slint";
+import { Splash } from "panel/splash.slint";
+import { SidePane, PaneEdge, FilmstripRegion } from "panel/panes.slint";
 import { KitPage, KitState } from "panel/kit.slint";
+import { WhatsNewSheet, WhatsNewState } from "panel/whats-new.slint";
+import { LoupePage, LoupeState, LoupeBox } from "panel/loupe.slint";
+import { FilmFrame, StripPlace } from "panel/filmstrip.slint";
 import { Breadcrumb, TitleBar, WindowEdges } from "panel/titlebar.slint";
-import { Theme } from "theme.slint";
 import { GridState, PhotoGrid } from "panel/photo-grid.slint";
+import { ImportSheet, ImportState } from "panel/import.slint";
 import { ScanPage } from "panel/scan.slint";
+import { AiSettingsView, AiState } from "panel/settings/ai.slint";
 import { WizardSheet } from "panel/wizard.slint";
 
 // Every global and struct the Rust side names must be exported from the
@@ -19,16 +43,241 @@ export {
     DeciderCurrent, DeciderBar, DeciderSaid, DeciderRecent, UpdateState,
 } from "globals.slint";
 export { KitState } from "panel/kit.slint";
+export { WhatsNewState, WhatsNewEntry, WhatsNewSection } from "panel/whats-new.slint";
+export { LoupeState, LoupeBox } from "panel/loupe.slint";
+export { FilmFrame, StripPlace } from "panel/filmstrip.slint";
 export { Chrome, Breadcrumb } from "panel/titlebar.slint";
 export { GridState } from "panel/photo-grid.slint";
+export { ImportState } from "panel/import.slint";
 export { Thumb, ThumbChips, CellRow, GridPlace } from "panel/thumb-cell.slint";
 export { ScanState, ScanFoundRow, ScanStepRow, ScanHoldRow, ScanQueueRow, ScanFailedRow } from "panel/scan.slint";
+export { AiState, AiSizeRow, AiModelRow, AiPackRow, AiUpdateRow, AiServiceRow, AiHelperRow } from "panel/settings/ai.slint";
 export {
     WizardState, WizardChip, WizardGroup, WizardOption, WizardAsk, WizardRead,
     WizardSize, WizardSummary,
 } from "panel/wizard.slint";
 export { Theme } from "theme.slint";
 export { ChipData, RangeFacet, BarPart, ToastNote } from "controls.slint";
+
+/// One row of the sidebar's Albums list, from the engine's `jobs` reply.
+export struct AlbumRow {
+    id: int,
+    label: string,
+    total: int,
+    /// The engine's status word (`scanning`, `queued`, `done`, …), for the
+    /// row's dot, bucketed the way `Sidebar.tsx` buckets it.
+    status: string,
+}
+
+/// The shell's own state: which sheet is up, which panes show and how wide,
+/// the sidebar's albums, the splash, and the toasts. `src/main.rs` is the only
+/// writer, so a pane or a page never guesses. The title bar's crumbs and
+/// progress are the window's own (`crumbs`, `task-progress`), from L34a.
+export global Shell {
+    /// Which sheet id is up ("" for none), for the host.
+    in-out property <string> sheet: "";
+    /// The sheet slots' own switches. A Sheet closes itself by writing its
+    /// `open`, which a two-way binding carries back here.
+    in-out property <bool> sheet-import: false;
+    in-out property <bool> sheet-export: false;
+    in-out property <bool> sheet-shoot-settings: false;
+    in-out property <bool> sheet-shoot-stats: false;
+    in-out property <bool> sheet-global-stats: false;
+    in-out property <bool> sheet-identifications: false;
+    in-out property <bool> sheet-lightroom-import: false;
+    in-out property <bool> sheet-wizard: false;
+    in-out property <bool> sheet-confirm: false;
+
+    // The panes: what the page can have, and whether each shows. Nothing is
+    // live until the host has said what the page has (`src/main.rs`).
+    in-out property <bool> side-live: false;
+    in-out property <bool> insp-live: false;
+    in-out property <bool> strip-live: false;
+    in-out property <bool> side-hidden: false;
+    in-out property <bool> insp-hidden: true;
+    in-out property <bool> strip-hidden: true;
+    in-out property <length> side-width: 248px;
+    in-out property <length> insp-width: 320px;
+    in-out property <length> strip-height: 120px;
+    /// The window's own size, for a drag's ceiling.
+    in-out property <length> window-width: 1440px;
+    in-out property <length> window-height: 920px;
+
+    // The shell around the stage.
+    /// The splash overlay is up (React mounts it over the shell; the host
+    /// sets it until start-up settles).
+    in-out property <bool> splash: false;
+    /// The build's version, for the splash's "v1.0.5" line.
+    in-out property <string> version: "";
+    /// The dev copy's data home, for the splash's dev strip.
+    in-out property <string> dev-home: "";
+    /// React's Review views: "grid", "loupe" or "compare".
+    in-out property <string> review-view: "grid";
+    /// The album on screen, or -1.
+    in-out property <int> job: -1;
+    /// The sidebar's Albums list, newest first.
+    in-out property <[AlbumRow]> albums;
+    /// How many albums the engine reported, or -1 before the first count.
+    /// Start-up's first-run gate reads it.
+    in-out property <int> album-count: -1;
+    /// Whether the Albums section is folded away.
+    in-out property <bool> albums-folded: false;
+
+    /// The notes at the window's foot.
+    in-out property <[ToastNote]> toasts;
+
+    callback toggle-panel(string);
+    callback toggle-all();
+    /// A drag on a pane's edge asks for this width, in window pixels.
+    callback pane-size(string, length);
+    /// A double-click on an edge: the mode's default width.
+    callback pane-reset(string);
+    callback dismiss-toast(int);
+    /// A page named by a crumb's click.
+    callback set-page(string);
+    /// Sidebar: an album row was clicked (`openJob`).
+    callback open-job(int);
+    /// Sidebar: Import photos.
+    callback open-import();
+    /// Sidebar: Settings.
+    callback open-settings();
+    /// Sidebar: the Albums section's caret.
+    callback toggle-albums();
+}
+
+/// One sidebar row: a dot or an icon, a label, and a count or keycap at the
+/// right. React's `.side-row` (32 px, radius 6, 8 px gap).
+component SideRow inherits Rectangle {
+    in property <bool> has-icon: false;
+    in property <image> icon;
+    in property <string> label;
+    /// The reading at the right: a count, or the key.
+    in property <string> note: "";
+    /// A status word for the row's dot; empty for no dot.
+    in property <string> dot: "";
+    in property <bool> active: false;
+    callback clicked();
+    height: 32px;
+    border-radius: Theme.radius-md;
+    background: root.active ? Theme.raised : (area.has-hover ? Theme.hover : transparent);
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-description: root.note;
+    accessible-action-default => { root.clicked(); }
+    HorizontalLayout {
+        padding-left: Theme.space-2;
+        padding-right: Theme.space-2;
+        spacing: Theme.space-2;
+        alignment: start;
+        if root.dot != "": Rectangle {
+            width: 6px;
+            height: 6px;
+            border-radius: 3px;
+            y: (parent.height - self.height) / 2;
+            background: root.dot == "update"
+                ? Theme.accent
+                : root.dot == "scanning" || root.dot == "done" || root.dot == "indexed"
+                    ? Theme.ok-green
+                    : root.dot == "queued" || root.dot == "stopped"
+                        ? Theme.warn-yellow
+                        : root.dot == "error" || root.dot == "retry"
+                            ? Theme.warn-red
+                            : Theme.text-muted;
+        }
+        if root.has-icon: Icon {
+            source: root.icon;
+            icon-size: 15px;
+            tint: root.active ? Theme.text : Theme.text-secondary;
+            y: (parent.height - self.height) / 2;
+        }
+        Text {
+            text: root.label;
+            color: root.active ? Theme.text : Theme.text-secondary;
+            font-size: Theme.font-md;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        if root.note != "": Text {
+            text: root.note;
+            color: Theme.text-muted;
+            font-size: Theme.font-sm;
+            vertical-alignment: center;
+        }
+    }
+    area := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+/// A sidebar section header: a caret, a sentence-case title (React's
+/// `SideSection`, 12 px weight 500, 28 px row) and a count. Folding is the
+/// host's, remembered per mode.
+component SideFold inherits Rectangle {
+    in property <string> title;
+    in property <int> count: -1;
+    in property <bool> open: true;
+    callback toggled();
+    height: 28px;
+    border-radius: Theme.radius-sm;
+    background: area.has-hover ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: root.title;
+    accessible-expandable: true;
+    accessible-expanded: root.open;
+    accessible-action-default => { root.toggled(); }
+    HorizontalLayout {
+        padding-left: Theme.space-2;
+        padding-right: Theme.space-2;
+        spacing: 6px;
+        alignment: start;
+        Icon {
+            source: @image-url("icons/chevron-down.svg");
+            icon-size: 12px;
+            tint: Theme.text-secondary;
+            y: (parent.height - self.height) / 2;
+            transform-rotation: root.open ? 0deg : -90deg;
+            animate transform-rotation { duration: Theme.quick; }
+        }
+        Text {
+            text: root.title;
+            color: Theme.text;
+            font-size: Theme.font-sm;
+            font-weight: Theme.weight-medium;
+            vertical-alignment: center;
+        }
+        if root.count >= 0: Text {
+            text: "" + root.count;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+        }
+    }
+    area := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.toggled(); }
+    }
+}
+
+/// The stage's empty plate: shown in the bare shell (`--page shell`) and for a
+/// page id the window has no slot for.
+component EmptyStage inherits Rectangle {
+    in property <bool> open: true;
+    visible: root.open;
+    width: 100%;
+    height: 100%;
+    background: Theme.canvas;
+    EmptyState {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        icon: @image-url("icons/layout-grid.svg");
+        title: @tr("Nothing open");
+        text: @tr("Choose a page from the sidebar.");
+    }
+}
 
 export component App inherits Window {
     title: AppState.title;
@@ -41,23 +290,26 @@ export component App inherits Window {
     min-width: 900px;
     min-height: 620px;
     background: Theme.canvas;
-    default-font-size: 13px;
+    default-font-size: Theme.font-md;
 
-    // The title strip's path. Later screens replace this with their own
-    // library › album › frame trail; the defaults name the pages that exist.
+    // The title strip's path, from `src/navigation.rs`: Library ▸ Album ▸
+    // Photo, each word a link but the last.
     in-out property <[Breadcrumb]> crumbs: [{
         label: AppState.page == "kit" ? @tr("Control kit")
             : AppState.page == "splash" ? @tr("Starting")
+            : AppState.page == "loupe-demo" ? @tr("Loupe")
             : @tr("Library"),
         clickable: false,
         mono: false,
     }];
-    // The dev slot's words (L34b's dev status) and the running task's percent.
+    // The dev slot's words and the running task's percent, filled by
+    // `src/main.rs`.
     in-out property <string> dev-text: "";
     in-out property <float> task-progress: -1;
 
-    // The actions the title strip and its resize border raise. `src/shell/chrome.rs`
-    // answers them: drag, resize, maximize, minimize, close, theme and crumbs.
+    // The actions the title strip and its resize border raise. The chrome
+    // functions in `src/shell/chrome.rs` answer the window ones; the window
+    // answers `crumb-clicked` and `close-window`'s quit itself.
     callback crumb-clicked(int);
     callback theme-toggled();
     callback window-drag();
@@ -65,6 +317,25 @@ export component App inherits Window {
     callback minimise();
     callback close-window();
     callback resize-window(int);
+
+    property <bool> no-slot: AppState.page != "library" && AppState.page != "review"
+        && AppState.page != "scan" && AppState.page != "identify"
+        && AppState.page != "known" && AppState.page != "benchmark"
+        && AppState.page != "settings" && AppState.page != "kit";
+    property <bool> in-album: AppState.page == "review" || AppState.page == "scan"
+        || AppState.page == "identify";
+    init => {
+        Shell.window-width = self.width;
+        Shell.window-height = self.height;
+        MenuFit.window-height = self.height;
+    }
+    changed width => {
+        Shell.window-width = self.width;
+    }
+    changed height => {
+        Shell.window-height = self.height;
+        MenuFit.window-height = self.height;
+    }
 
     // The chrome, over every page.
     TitleBar {
@@ -82,142 +353,399 @@ export component App inherits Window {
         close-window => { root.close-window(); }
     }
 
-    // The splash: the mark, where start-up is, and the steps it has finished.
-    // It is the page until a real one can be shown.
-    splash := Rectangle {
-        visible: AppState.page == "splash";
+    // The shell: the sidebar, the stage and the Review inspector, with the
+    // filmstrip under them, all below the 40 px strip.
+    shell := VerticalLayout {
         y: 40px;
         width: parent.width;
         height: parent.height - 40px;
-        background: Theme.canvas;
-        accessible-role: text;
-        accessible-label: @tr("Starting Conrod");
 
-        Rectangle {
-            x: parent.width / 2 - 24px;
-            y: parent.height / 2 - 132px;
-            width: 48px;
-            height: 48px;
-            border-radius: 10px;
-            background: #e3a83a;
+        HorizontalLayout {
+            spacing: 0px;
 
-            Text {
-                width: parent.width;
-                height: parent.height;
-                text: "C";
-                color: #1a1407;
-                font-size: 28px;
-                font-weight: 600;
-                horizontal-alignment: center;
-                vertical-alignment: center;
+            if Shell.side-live && !Shell.side-hidden: SidePane {
+                width: Shell.side-width;
+                title: @tr("Albums and filters");
+
+                // The screen's top slot is the screen's; the shell draws the
+                // album navigation around it.
+                SideRow {
+                    has-icon: true;
+                    icon: @image-url("icons/images.svg");
+                    label: @tr("All albums");
+                    note: "" + Shell.albums.length;
+                    active: AppState.page == "library";
+                    clicked => { Shell.set-page("library"); }
+                }
+
+                SideFold {
+                    title: @tr("Albums");
+                    count: Shell.albums.length;
+                    open: !Shell.albums-folded;
+                    toggled => { Shell.toggle-albums(); }
+                }
+                if !Shell.albums-folded: VerticalLayout {
+                    spacing: 0px;
+                    if Shell.albums.length == 0: Text {
+                        height: 28px;
+                        width: 100%;
+                        text: @tr("No albums yet");
+                        color: Theme.text-muted;
+                        font-size: Theme.font-sm;
+                        vertical-alignment: center;
+                        horizontal-alignment: left;
+                    }
+                    for album in Shell.albums: SideRow {
+                        dot: album.status;
+                        label: album.label;
+                        note: "" + album.total;
+                        active: root.in-album && Shell.job == album.id;
+                        clicked => { Shell.open-job(album.id); }
+                    }
+                }
+
+                // The screen's filter slot, then the footer pinned low.
+                Rectangle {
+                    vertical-stretch: 1;
+                    background: transparent;
+                }
+                SideRow {
+                    has-icon: true;
+                    icon: @image-url("icons/plus.svg");
+                    label: @tr("Import photos");
+                    note: @tr("Ctrl I");
+                    clicked => { Shell.open-import(); }
+                }
+                SideRow {
+                    has-icon: true;
+                    icon: @image-url("icons/settings.svg");
+                    label: @tr("Settings");
+                    dot: Status.model-updates > 0 ? "update" : "";
+                    active: AppState.page == "settings";
+                    clicked => { Shell.open-settings(); }
+                }
+            }
+            if Shell.side-live: PaneEdge {
+                hidden: Shell.side-hidden;
+                left-pane: true;
+                size: Shell.side-width;
+                least: 200px;
+                most: max(248px, round(Shell.window-width / 1px / 4) * 1px);
+                label: @tr("Resize the sidebar");
+                shortcut: "F7";
+                resized(w) => { Shell.pane-size("side", w); }
+                reset => { Shell.pane-reset("side"); }
+                toggled => { Shell.toggle-panel("side"); }
+            }
+
+            stage := Rectangle {
+                horizontal-stretch: 1;
+                background: Theme.canvas;
+                clip: true;
+
+                // PAGE:library
+                Rectangle {
+                    visible: AppState.page == "library";
+                    width: 100%;
+                    height: 100%;
+                    background: Theme.canvas;
+                    EmptyState {
+                        x: 0;
+                        y: 0;
+                        width: 100%;
+                        height: 100%;
+                        icon: @image-url("icons/images.svg");
+                        title: @tr("Albums");
+                        text: @tr("Your albums, newest first, with their covers, frame counts and keepers.");
+                    }
+                }
+
+                // PAGE:review — React's grid view; Loupe and Compare are its
+                // other two views, below.
+                Rectangle {
+                    visible: AppState.page == "review" && Shell.review-view == "grid";
+                    width: 100%;
+                    height: 100%;
+                    background: Theme.canvas;
+                    EmptyState {
+                        x: 0;
+                        y: 0;
+                        width: 100%;
+                        height: 100%;
+                        icon: @image-url("icons/layout-grid.svg");
+                        title: @tr("Review");
+                        text: @tr("The grid or the stacks, with the filter bar above them.");
+                    }
+                }
+
+                // SUBVIEW:loupe
+                Rectangle {
+                    visible: AppState.page == "review" && Shell.review-view == "loupe";
+                    width: 100%;
+                    height: 100%;
+                    background: Theme.canvas;
+                    EmptyState {
+                        x: 0;
+                        y: 0;
+                        width: 100%;
+                        height: 100%;
+                        icon: @image-url("icons/eye.svg");
+                        title: @tr("Loupe");
+                        text: @tr("One frame at Fit or 1:1 over the grid, with the filmstrip under it.");
+                    }
+                }
+
+                // SUBVIEW:compare
+                Rectangle {
+                    visible: AppState.page == "review" && Shell.review-view == "compare";
+                    width: 100%;
+                    height: 100%;
+                    background: Theme.canvas;
+                    EmptyState {
+                        x: 0;
+                        y: 0;
+                        width: 100%;
+                        height: 100%;
+                        icon: @image-url("icons/rectangle-horizontal.svg");
+                        title: @tr("Compare");
+                        text: @tr("Two to four frames side by side, zoomed and panned together.");
+                    }
+                }
+
+                // PAGE:scan — L47a's page, in the stage beside the sidebar.
+                Rectangle {
+                    visible: AppState.page == "scan";
+                    width: 100%;
+                    height: 100%;
+                    background: Theme.canvas;
+                    ScanPage {
+                        width: 100%;
+                        height: 100%;
+                    }
+                }
+
+                // PAGE:identify
+                Rectangle {
+                    visible: AppState.page == "identify";
+                    width: 100%;
+                    height: 100%;
+                    background: Theme.canvas;
+                    EmptyState {
+                        x: 0;
+                        y: 0;
+                        width: 100%;
+                        height: 100%;
+                        icon: @image-url("icons/car.svg");
+                        title: @tr("Identify");
+                        text: @tr("One panel per reading worker, and the cars they have read.");
+                    }
+                }
+
+                // PAGE:known
+                Rectangle {
+                    visible: AppState.page == "known";
+                    width: 100%;
+                    height: 100%;
+                    background: Theme.canvas;
+                    EmptyState {
+                        x: 0;
+                        y: 0;
+                        width: 100%;
+                        height: 100%;
+                        icon: @image-url("icons/user.svg");
+                        title: @tr("Known vehicles");
+                        text: @tr("The cars Conrod already knows, in a sortable table.");
+                    }
+                }
+
+                // PAGE:benchmark
+                Rectangle {
+                    visible: AppState.page == "benchmark";
+                    width: 100%;
+                    height: 100%;
+                    background: Theme.canvas;
+                    EmptyState {
+                        x: 0;
+                        y: 0;
+                        width: 100%;
+                        height: 100%;
+                        icon: @image-url("icons/sliders-horizontal.svg");
+                        title: @tr("Benchmark");
+                        text: @tr("Time a stage on this machine, with the picks you choose.");
+                    }
+                }
+
+                // PAGE:settings — a full page with its own 240 px nav and save
+                // bar, never a sheet (React `Settings.tsx`).
+                Rectangle {
+                    visible: AppState.page == "settings";
+                    width: 100%;
+                    height: 100%;
+                    background: Theme.canvas;
+                    EmptyState {
+                        x: 0;
+                        y: 0;
+                        width: 100%;
+                        height: 100%;
+                        icon: @image-url("icons/settings.svg");
+                        title: @tr("Settings");
+                        text: @tr("Culling, imports, the models, files and metadata, Lightroom, maintenance and about.");
+                    }
+                }
+
+                EmptyStage { open: root.no-slot; }
+            }
+
+            if Shell.insp-live: PaneEdge {
+                hidden: Shell.insp-hidden;
+                left-pane: false;
+                size: Shell.insp-width;
+                least: 280px;
+                most: max(320px, round(Shell.window-width / 1px * 0.3) * 1px);
+                label: @tr("Resize the inspector");
+                shortcut: "F8";
+                resized(w) => { Shell.pane-size("insp", w); }
+                reset => { Shell.pane-reset("insp"); }
+                toggled => { Shell.toggle-panel("insp"); }
+            }
+            if Shell.insp-live && !Shell.insp-hidden: SidePane {
+                width: Shell.insp-width;
+                title: @tr("Photo details");
             }
         }
 
-        Text {
-            x: 0;
-            y: parent.height / 2 - 68px;
-            width: parent.width;
-            height: 32px;
-            text: @tr("Conrod");
-            color: #ececec;
-            font-size: 24px;
-            font-weight: 600;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-        }
-
-        Text {
-            x: 0;
-            y: parent.height / 2 - 30px;
-            width: parent.width;
-            height: 20px;
-            text: Startup.label;
-            color: #ececec;
-            font-size: 13px;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-            overflow: elide;
-        }
-
-        Text {
-            x: 0;
-            y: parent.height / 2 - 10px;
-            width: parent.width;
-            height: 18px;
-            text: Startup.detail;
-            color: #a9a9a9;
-            font-size: 12px;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-            overflow: elide;
-        }
-
-        // The bar: done / total, no animation while start-up runs.
-        Rectangle {
-            x: parent.width / 2 - 160px;
-            y: parent.height / 2 + 18px;
-            width: 320px;
-            height: 3px;
-            border-radius: 2px;
-            background: #2e2e2e;
-
-            Rectangle {
-                width: parent.width * (Startup.done * 1.0 / max(Startup.total, 1));
-                height: parent.height;
-                border-radius: 2px;
-                background: #e3a83a;
-            }
-        }
-
-        Text {
-            x: 0;
-            y: parent.height / 2 + 28px;
-            width: parent.width;
-            height: 18px;
-            text: Startup.ready ? @tr("Ready") : "";
-            color: #55b46e;
-            font-size: 12px;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-        }
-
-        // The steps that have finished, oldest first. The running one is the
-        // label above; this list is the receipt.
-        VerticalLayout {
-            x: parent.width / 2 - 220px;
-            y: parent.height / 2 + 60px;
-            width: 440px;
-            spacing: 4px;
-
-            for step in Startup.completed : Text {
-                height: 16px;
-                text: step.detail == "" ? step.label : step.label + " · " + step.detail;
-                color: step.error == "" ? #737373 : #e0645c;
-                font-size: 11px;
-                horizontal-alignment: center;
-                overflow: elide;
-            }
-        }
-
-        // A start-up failure is the one thing the splash must never hide.
-        Text {
-            visible: Startup.error != "";
-            x: parent.width / 2 - 260px;
-            y: parent.height / 2 + 150px;
-            width: 520px;
-            height: 40px;
-            text: Startup.error;
-            color: #e0645c;
-            font-size: 12px;
-            wrap: word-wrap;
-            horizontal-alignment: center;
-            vertical-alignment: center;
+        // The filmstrip's room, under the row and only when the Review view
+        // has one.
+        if Shell.strip-live: FilmstripRegion {
+            hidden: Shell.strip-hidden;
+            room: Shell.strip-height;
+            most: max(88px, round(Shell.window-height / 1px / 4) * 1px);
+            label: @tr("Resize the filmstrip");
+            shortcut: "F6";
+            resized(h) => { Shell.pane-size("strip", h); }
+            reset => { Shell.pane-reset("strip"); }
+            toggled => { Shell.toggle-panel("strip"); }
         }
     }
 
-    // The control kit's gallery (L12): every shared control over sample data.
+    // The control kit's gallery (L12) is a QA page: it covers the window as it
+    // did before the shell, below the strip.
     KitPage {
         visible: AppState.page == "kit";
+        y: 40px;
+        height: parent.height - 40px;
+    }
+
+    // ── Sheets ───────────────────────────────────────────────────────
+    // Every sheet is a slot with its own two-way `open`, so a click on its
+    // backdrop, its close plate or Escape comes back here. Settings is a page
+    // (React), never a sheet. The bodies are the owning lanes' work (L44, L46,
+    // L51, L53); this layer is the frame, the dim backdrop and the focus ring
+    // (greycard docs/notes/664).
+
+    // SHEET:import
+    Sheet {
+        open <=> Shell.sheet-import;
+        title: @tr("Import photos");
+        sheet-width: 560px;
+        closed => { Shell.sheet = ""; }
+    }
+
+    // SHEET:export
+    Sheet {
+        open <=> Shell.sheet-export;
+        title: @tr("Export");
+        sheet-width: 560px;
+        closed => { Shell.sheet = ""; }
+    }
+
+    // SHEET:shoot-settings
+    Sheet {
+        open <=> Shell.sheet-shoot-settings;
+        title: @tr("Manage shoot");
+        sheet-width: 560px;
+        closed => { Shell.sheet = ""; }
+    }
+
+    // SHEET:shoot-stats
+    Sheet {
+        open <=> Shell.sheet-shoot-stats;
+        title: @tr("Shoot statistics");
+        sheet-width: 640px;
+        closed => { Shell.sheet = ""; }
+    }
+
+    // SHEET:global-stats
+    Sheet {
+        open <=> Shell.sheet-global-stats;
+        title: @tr("Library statistics");
+        sheet-width: 640px;
+        closed => { Shell.sheet = ""; }
+    }
+
+    // SHEET:identifications
+    Sheet {
+        open <=> Shell.sheet-identifications;
+        title: @tr("Identifications");
+        sheet-width: 720px;
+        closed => { Shell.sheet = ""; }
+    }
+
+    // SHEET:lightroom-import
+    Sheet {
+        open <=> Shell.sheet-lightroom-import;
+        title: @tr("Lightroom import");
+        sheet-width: 560px;
+        closed => { Shell.sheet = ""; }
+    }
+
+    // SHEET:wizard
+    // The first-run setup (L53a) draws its own plate: its head is the step
+    // word and the language, and its foot Back and Next, which the kit Sheet's
+    // title and Cancel/Confirm row cannot hold.
+    WizardSheet {
+        open <=> Shell.sheet-wizard;
+    }
+
+    // SHEET:whats-new
+    WhatsNewSheet { }
+
+    // SHEET:confirm
+    ConfirmSheet {
+        open <=> Shell.sheet-confirm;
+        title: @tr("Update Conrod");
+        text: @tr("A scan or a reading is running. Stop it and install the update? Everything read so far is kept.");
+        confirm-text: @tr("Stop and update");
+        answered(go) => {
+            Shell.sheet-confirm = false;
+            Shell.sheet = "";
+            if (go) { UpdateState.confirm-install(); }
+        }
+        closed => { Shell.sheet = ""; }
+    }
+
+    // The notes at the window's foot, newest lowest, at most three.
+    ToastHost {
+        notes: Shell.toasts;
+        dismissed(index) => { Shell.dismiss-toast(index); }
+    }
+
+    // The tooltips, over the sheets (a rest of 600 ms; controls.slint).
+    TipLayer { }
+
+    // The splash is React's overlay, mounted last over the shell: the shell is
+    // already Library under it, and it goes when start-up and the engine are
+    // done.
+    Splash {
+        up: Shell.splash;
+        version: Shell.version;
+        dev: AppState.dev;
+        data-home: Shell.dev-home;
+    }
+
+    // The filmstrip and the loupe (L33), over mock frames.
+    LoupePage {
+        visible: AppState.page == "loupe-demo";
         y: 40px;
         height: parent.height - 40px;
     }
@@ -229,20 +757,18 @@ export component App inherits Window {
         height: parent.height - 40px;
     }
 
-    // The Scan page (L47a): notices, hero and progress.
-    ScanPage {
-        visible: AppState.page == "scan";
+    // The AI settings card (L52a): the plain view and the built-in model card.
+    AiSettingsView {
+        visible: AppState.page == "ai-settings";
         y: 40px;
+        width: parent.width;
         height: parent.height - 40px;
     }
 
-    // The first-run setup wizard (L53a): five short screens as a modal over
-    // the page, below the title strip. `--page wizard` (or `--sheet wizard`)
-    // opens it for a snapshot.
-    WizardSheet {
-        visible: AppState.page == "wizard";
-        y: 40px;
-        height: parent.height - 40px;
+    // The Import sheet (L46a): over the page while it is open. `--sheet import`
+    // opens it; the shell's Import photos (L34) and Ctrl+I will raise it.
+    ImportSheet {
+        visible: AppState.page == "import" || ImportState.open;
     }
 
     // The resize border last, so its 4 px cells take the edges over every page

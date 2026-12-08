@@ -2226,7 +2226,7 @@ impl Mock {
                         "size": size, "installed": is_set(size),
                         "downloadBytes": download,
                         "missingBytes": if is_set(size) { 0 } else { download - shared },
-                        "vramBytes": vram,
+                        "vramBytes": vram as u64,
                         "fits": vram <= free,
                         "progressId": format!("size:{model}:{size}"),
                     })
@@ -2239,7 +2239,7 @@ impl Mock {
             })
         };
         json!({
-            "choice": choice, "freeBytes": free,
+            "choice": choice, "freeBytes": free as u64,
             "spotter": one("spotter"), "decider": one("decider"),
         })
     }
@@ -2298,6 +2298,12 @@ impl EngineApi for Mock {
         Ok(match action {
             "watch_status" => json!({ "active": false, "jobId": null }),
             "set_watch" => a,
+            // The folder picker: the mock answers with a folder of its own
+            // instead of opening a dialog a test or a snapshot cannot close.
+            "choose_folder" => json!(mock_join(
+                os,
+                &[&mock_pictures(os), "2026", "12", "Bathurst 108"]
+            )),
             "cover" => {
                 let job = get_i64(&a, "jobId").max(1);
                 json!({ "path": self.images.thumb(FIRST_ID + job - 1) })

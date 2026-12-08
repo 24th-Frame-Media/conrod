@@ -3,7 +3,10 @@
 //! grid-demo`) are the pages here, and the screens that follow add their own
 //! modules.
 
+pub mod ai_settings;
 pub mod grid_ctl;
+pub mod import;
 pub mod kit;
+pub mod loupe_ctl;
 pub mod scan;
 pub mod wizard;
