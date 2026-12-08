@@ -28,7 +28,7 @@ Branch: `feat/slint-ui` · Plan: `docs/plans/slint-port.md` · Orchestrator: Sub
 | G1a-view-ports | running | ses_dac060ed5fferLdGZrL5UDDfsK | slint/G1a-view | | DeepSeek; inspector, comparePanes, importSheet, bulk, cullQueue, gridGuard |
 | G1b-view-ports | running | ses_dac05f03bffeW4DNZCCFKdQ4Pv | slint/G1b-view | | DeepSeek; sideFilters, modelSize, modelUpdates, updates, filmstrip extras, getCategory |
 | G2-bridge | running | ses_dac05c6e6ffeewDTIs7j8JcD2p | slint/G2-bridge | | SubQ; all call()/invoke() commands + asset paths |
-| G3-baselines | running | ses_dac05a771ffe0761emQKXLrhh6 | slint/G3-baselines | | DeepSeek; import sheet, scan notices |
+| G3-baselines | merged | ses_dac05a771ffe0761emQKXLrhh6 | slint/G3-baselines | a48e613 / 9637ae5 | DeepSeek; import sheet, scan notices |
 | L40-review-top | todo | | | | |
 | L41-review-body | todo | | | | |
 | L42-inspector | todo | | | | |
@@ -107,3 +107,5 @@ Measured on the laptop over SSH (scheduled task in the user session), 9,349-fram
   build lanes share target/wt-ui (disk: 33 GB free, wt-ui is 38 GB, no room for a second); cargo's
   lock serialises builds, agents edit in parallel. Screen specs: docs/plans/screens/ (SubQ,
   ses_dac172a71ffe1Vx9FyDsLVHiHb).
+- 2026-12-08: merged engine branch feat/scan-focus-106 (665558e). UI asks from the backend agent's memory
+  handoff are in docs/plans/screens/INDEX.md "Engine handoff". Re-merge it when it moves.
