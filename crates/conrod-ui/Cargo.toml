@@ -10,6 +10,39 @@ repository.workspace = true
 name = "Conrod"
 path = "src/main.rs"
 
+# cargo-packager: the Windows NSIS installer, matching Tauri's identity exactly
+# so the current Tauri install is replaced in place (docs/dev/installer-compat.md
+# records the template diff). Paths are relative to this crate: the packager
+# changes into it before packaging.
+# Run from the repository root: cargo packager --release -f nsis
+[package.metadata.packager]
+productName = "Conrod"
+identifier = "com.kapsikkum.conrod"
+publisher = "kapsikkum"
+description = "Cull, review and keyword your photographs"
+category = "Photography"
+copyright = "Copyright (C) kapsikkum. AGPL-3.0-only."
+icons = ["../conrod-app/icons/conrod.ico"]
+licenseFile = "../../LICENSE"
+# The one binary. `path` is a name in cargo's release directory, as
+# `[[bin]]` above spells it.
+binaries = [{ path = "Conrod", main = true }]
+formats = ["nsis"]
+# Next to Conrod.exe, as Tauri's `bundle.resources` put them. The DLLs (the
+# Visual C++ runtime) are staged into the release directory by the release
+# workflow; the glob ships whatever is staged.
+resources = [
+    { src = "../conrod-app/resources", target = "resources" },
+    { src = "../../lightroom-plugin/ConrodBridge.lrplugin", target = "lightroom-plugin/ConrodBridge.lrplugin" },
+    "../../target/release/*.dll",
+]
+
+[package.metadata.packager.nsis]
+installMode = "currentUser"
+displayLanguageSelector = false
+installerIcon = "../conrod-app/icons/conrod.ico"
+template = "../../packaging/windows/installer.nsi"
+
 [dependencies]
 conrod-core = { path = "../conrod-core" }
 conrod-engine = { path = "../conrod-engine" }
@@ -21,6 +54,12 @@ slint.workspace = true
 crossbeam-channel.workspace = true
 rfd.workspace = true
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+# The signed in-app updater (Phase 8). Same manifest, signature and NSIS install
+# modes as Tauri's, so one latest.json serves both clients. 0.2 is the current
+# release; the workspace table's older 0.1 has no `Deserialize` on
+# `RemoteRelease`, which the manifest test needs.
+cargo-packager-updater = "0.2"
+semver.workspace = true
 
 [build-dependencies]
 slint-build.workspace = true

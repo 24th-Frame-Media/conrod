@@ -329,3 +329,46 @@ export global DeciderLive {
     in-out property <int> install-done: 0;
     in-out property <int> install-total: 0;
 }
+
+/// The app updater (Phase 8): what the last check found, the download's
+/// progress, and whether the person has to confirm before an install. The
+/// settings sheet in L51 draws it; `src/update/` is the only writer, so every
+/// field here is filled from there and nothing in the UI has to guess.
+export global UpdateState {
+    /// Automatic checks are on (`update_check` in `updates.json`).
+    in-out property <bool> enabled: true;
+    /// "stable" or "beta": which manifest the next check reads.
+    in-out property <string> channel: "stable";
+    in-out property <bool> checking: false;
+    /// A newer release exists; `version` and `notes` describe it.
+    in-out property <bool> available: false;
+    in-out property <string> version: "";
+    in-out property <string> notes: "";
+    /// The last check answered and this build is the newest.
+    in-out property <bool> up-to-date: false;
+    /// Offline, a bad manifest or a bad signature: shown, never swallowed.
+    in-out property <string> error: "";
+    in-out property <bool> downloading: false;
+    /// Bytes downloaded and the installer's size, both 0 until the first chunk.
+    in-out property <int> downloaded: 0;
+    in-out property <int> total: 0;
+    in-out property <bool> installing: false;
+    /// This copy is the portable zip: no install, offer `download-url`.
+    in-out property <bool> portable: false;
+    in-out property <string> download-url: "";
+    /// A scan or identify runs: the sheet asks "Stop the scan and update?"
+    /// and its yes calls `confirm-install`.
+    in-out property <bool> confirm-needed: false;
+
+    /// The settings sheet's "Check now".
+    callback check-now();
+    /// "Install and restart": installs, or sets `confirm-needed` first.
+    callback install();
+    /// The confirm sheet's "Stop and update".
+    callback confirm-install();
+    /// The settings sheet's channel picker: "stable" or "beta". Stored in
+    /// `updates.json` for the next launch's check.
+    callback set-channel(string);
+    /// The settings sheet's automatic-check switch: stored in `updates.json`.
+    callback set-check-enabled(bool);
+}
