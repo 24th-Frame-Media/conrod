@@ -4,6 +4,7 @@
 
 import { AppState, Startup } from "globals.slint";
 import { KitPage, KitState } from "panel/kit.slint";
+import { GridState, PhotoGrid } from "panel/photo-grid.slint";
 
 // Every global and struct the Rust side names must be exported from the
 // window, not just the file that defines it.
@@ -14,6 +15,8 @@ export {
     DeciderCurrent, DeciderBar, DeciderSaid, DeciderRecent, UpdateState,
 } from "globals.slint";
 export { KitState } from "panel/kit.slint";
+export { GridState } from "panel/photo-grid.slint";
+export { Thumb, ThumbChips, CellRow, GridPlace } from "panel/thumb-cell.slint";
 export { Theme } from "theme.slint";
 export { ChipData, RangeFacet, BarPart, ToastNote } from "controls.slint";
 
@@ -164,5 +167,10 @@ export component App inherits Window {
     // The control kit's gallery (L12): every shared control over sample data.
     KitPage {
         visible: AppState.page == "kit";
+    }
+
+    // The review grid's demo page (L31): the mock album as a contact sheet.
+    PhotoGrid {
+        visible: AppState.page == "grid-demo";
     }
 }

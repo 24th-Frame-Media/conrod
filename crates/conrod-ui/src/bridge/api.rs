@@ -87,7 +87,14 @@ impl Api {
     }
 
     pub fn mark(&self, image_id: i64, values: Value) -> anyhow::Result<Value> {
-        self.call("mark", Self::with(json!({ "imageId": image_id }), values))
+        let (action, args) = Self::mark_call(image_id, values);
+        self.call(action, args)
+    }
+
+    /// `mark`'s action and arguments, for a caller that runs it off the UI
+    /// thread (the grid's keep/cull does).
+    pub fn mark_call(image_id: i64, values: Value) -> (&'static str, Value) {
+        ("mark", Self::with(json!({ "imageId": image_id }), values))
     }
 
     pub fn edit_detection(&self, detection_id: i64, updates: Value) -> anyhow::Result<Value> {
