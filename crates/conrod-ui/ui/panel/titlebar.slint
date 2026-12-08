@@ -95,6 +95,9 @@ export component TitleBar inherits Rectangle {
         y: (root.height - self.height) / 2;
         icon-size: 22px;
         source: @image-url("../icons/brand-mark.svg");
+        // React's `.brand-mark` is `--brand`, the amber; `Icon` tints to the
+        // text colour unless told otherwise.
+        tint: Theme.accent;
         label: @tr("Conrod");
     }
     Text {
@@ -106,6 +109,11 @@ export component TitleBar inherits Rectangle {
         color: Theme.text;
         font-size: 16px;
         font-weight: Theme.weight-medium;
+        // React's `--ui` stack: Segoe UI Variable Text, Segoe UI, system-ui,
+        // sans-serif. Slint takes one named family and falls back to system-ui;
+        // on this host the React capture resolved system-ui to Noto Sans, so
+        // name it to match the wordmark's metrics.
+        font-family: "Noto Sans";
         vertical-alignment: center;
         overflow: elide;
     }
@@ -130,6 +138,7 @@ export component TitleBar inherits Rectangle {
             text: root.dev-text;
             color: Theme.on-accent;
             font-size: 12px;
+            font-family: "Noto Sans";
             font-weight: Theme.weight-semibold;
             vertical-alignment: center;
             overflow: elide;
@@ -139,9 +148,9 @@ export component TitleBar inherits Rectangle {
     // The breadcrumbs: `Library › Bathurst 108 › _DSC1234.NEF`, the last one
     // the current page. A crumb that is not last and is clickable is a link.
     crumbs-area := Rectangle {
-        x: root.dev && root.dev-text != "" ? 122px + dev-cluster.width + 16px : 124px;
+        x: root.dev && root.dev-text != "" ? 122px + dev-cluster.width + 16px : 126px;
         y: 0;
-        width: max(0px, parent.width - 172px - 16px - self.x);
+        width: max(0px, parent.width - 188px - 16px - self.x);
         height: 100%;
         clip: true;
         HorizontalLayout {
@@ -153,11 +162,16 @@ export component TitleBar inherits Rectangle {
                 height: 100%;
                 spacing: 0px;
                 if i > 0: Text {
-                    width: 16px;
+                    // React's `.crumb-sep` is `margin: 0 8px` around the `›`:
+                    // its layout cell is 21 px (R: text ends x171, next starts
+                    // x196), and the crumbs' own 2 px inset each side makes up
+                    // the rest of the 25 px gap.
+                    width: 21px;
                     height: 100%;
                     text: "›";
                     color: Theme.text-muted;
                     font-size: 13px;
+                    font-family: "Noto Sans";
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
@@ -184,6 +198,11 @@ export component TitleBar inherits Rectangle {
                         text: crumb.label;
                         color: i == root.crumbs.length - 1 ? Theme.text : Theme.text-secondary;
                         font-size: crumb.mono ? 12px : 13px;
+                        // React's `--mono`: "Cascadia Mono" first, then JetBrains
+                        // Mono, Consolas, Courier New, monospace. Slint takes one
+                        // named family, so take the stack's head; a host without
+                        // it falls back to the UI family, not a generic mono.
+                        font-family: crumb.mono ? "Cascadia Mono" : "Noto Sans";
                         vertical-alignment: center;
                         overflow: elide;
                     }
@@ -201,7 +220,9 @@ export component TitleBar inherits Rectangle {
     // The theme toggle: Charcoal shows the sun (switch to Light); Light shows
     // the moon (switch to Charcoal). Grey switches to Light as Charcoal does.
     theme-button := Rectangle {
-        x: parent.width - 172px;
+        // React: 16 px flex gap, then the winctl's 4 px margin-left, so the
+        // button's right edge is 20 px before the window controls.
+        x: parent.width - 188px;
         y: (root.height - self.height) / 2;
         width: 30px;
         height: 30px;
@@ -254,7 +275,7 @@ export component TitleBar inherits Rectangle {
                 x: (parent.width - self.width) / 2;
                 y: (parent.height - self.height) / 2;
                 icon-size: 16px;
-                source: @image-url("../icons/minus.svg");
+                source: @image-url("../icons/win-min.svg");
                 tint: minimise-area.has-hover ? Theme.text : Theme.text-secondary;
                 label: @tr("Minimise");
             }
@@ -278,8 +299,8 @@ export component TitleBar inherits Rectangle {
                 y: (parent.height - self.height) / 2;
                 icon-size: 16px;
                 source: root.maximized
-                    ? @image-url("../icons/rectangle-horizontal.svg")
-                    : @image-url("../icons/square.svg");
+                    ? @image-url("../icons/win-restore.svg")
+                    : @image-url("../icons/win-max.svg");
                 tint: maximise-area.has-hover ? Theme.text : Theme.text-secondary;
                 label: root.maximized ? @tr("Restore") : @tr("Maximise");
             }
@@ -302,7 +323,7 @@ export component TitleBar inherits Rectangle {
                 x: (parent.width - self.width) / 2;
                 y: (parent.height - self.height) / 2;
                 icon-size: 16px;
-                source: @image-url("../icons/x.svg");
+                source: @image-url("../icons/win-close.svg");
                 tint: close-area.has-hover ? #ffffff : Theme.text-secondary;
                 label: @tr("Close");
             }
@@ -325,9 +346,12 @@ export component TitleBar inherits Rectangle {
     Rectangle {
         visible: root.progress >= 0;
         x: 0;
-        y: parent.height - 2px;
+        // React draws it at `bottom: -1px`: a 2 px line over the border row and
+        // the page's first row. Here the page is drawn after the strip, so the
+        // line takes the border row alone (y39-40) and stays visible.
+        y: parent.height - 1px;
         width: parent.width * (clamp(root.progress, 0.0, 100.0) / 100.0);
-        height: 2px;
+        height: 1px;
         background: Theme.accent;
     }
 }
