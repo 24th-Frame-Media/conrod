@@ -108,13 +108,19 @@ type Transforms = HashMap<(u64, u64), Transform<u8, u8, ThreadContext>>;
 /// Transform `rgb` (three bytes a pixel, in place) from `source` (sRGB when
 /// there is none) to `target` (sRGB when it has no profile). The identity
 /// is recognised and skipped, so no work is done for an sRGB picture on an
-/// sRGB display.
+/// sRGB display, nor for any picture on a display Windows drives in advanced
+/// colour (HDR), where the desktop's own conversion is the only one.
 pub fn transform(
     rgb: &mut [u8],
     source: Option<&[u8]>,
     target: &MonitorProfile,
 ) -> Result<Applied, String> {
     debug_assert_eq!(rgb.len() % 3, 0);
+    // An advanced-colour display: Windows converts the desktop itself, so
+    // transforming on top of it would apply the conversion twice.
+    if target.hdr {
+        return Ok(Applied::Identity);
+    }
     let target_icc = target.icc.as_deref();
     if source.is_none() && target_icc.is_none() {
         return Ok(Applied::Identity);
@@ -250,8 +256,29 @@ mod tests {
             device: "test".into(),
             icc: Some(icc.clone()),
             note: None,
+            hdr: false,
         };
         let applied = transform(&mut pixels, Some(&icc), &target).expect("identity");
+        assert_eq!(applied, Applied::Identity);
+        assert_eq!(pixels, before);
+    }
+
+    /// A display Windows drives in advanced colour (HDR) is passthrough even
+    /// when it also reports a profile: the desktop is already wide gamut, so
+    /// the picture goes through untouched and no lcms2 transform is made.
+    #[test]
+    fn an_advanced_colour_display_is_not_transformed() {
+        let target = MonitorProfile {
+            device: r"\\.\DISPLAY1".into(),
+            icc: Some(vec![1u8; 64]),
+            note: None,
+            hdr: true,
+        };
+        let mut pixels: Vec<u8> = (0..255u8).collect();
+        let before = pixels.clone();
+        // The source is not even a profile: the skip comes before lcms2.
+        let applied =
+            transform(&mut pixels, Some(b"not an icc profile"), &target).expect("skipped");
         assert_eq!(applied, Applied::Identity);
         assert_eq!(pixels, before);
     }
