@@ -12,6 +12,7 @@ slint::include_modules!();
 
 mod bridge;
 mod capture;
+mod color;
 mod images;
 mod screens;
 #[cfg(test)]

@@ -1344,11 +1344,13 @@ dependencies = [
  "crossbeam-channel",
  "i-slint-backend-testing",
  "image",
+ "lcms2",
  "rfd",
  "serde",
  "serde_json",
  "slint",
  "slint-build",
+ "windows",
  "winresource",
 ]
 
