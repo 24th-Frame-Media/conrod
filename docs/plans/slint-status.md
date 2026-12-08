@@ -38,7 +38,7 @@ Branch: `feat/slint-ui` · Plan: `docs/plans/slint-port.md` · Orchestrator: Sub
 | L41-review-body | todo | | | | |
 | L42-inspector | todo | | | | |
 | L43-detections | todo | | | | |
-| L44a-shoot | running | ses_da91c5ea3ffedu6G4zTRonKNm0 | slint/L44a-shoot | | DeepSeek; owns WorkflowSettings; L44b todo |
+| L44a-shoot | merged | ses_da91c5ea3ffedu6G4zTRonKNm0 | slint/L44a-shoot | f890958 | GroupingFields shared; WorkflowSettings (identify order block, Settings-only) still unbuilt -> L52b | DeepSeek; owns WorkflowSettings; L44b todo |
 | L45-loupe-compare | todo | | | | |
 | L46a-import | merged | ses_dab21a1d6ffe6cgssrXYPpEIpE | slint/L46a-import | 1919363 | | DeepSeek; L46b advanced todo |
 | L47b-flow | merged | ses_da91ca77dffe3Ha0vPnpQq4Cbk | slint/L47b-flow | 25fb3fc / fc08c59 | open: live ScanLive refresh | DeepSeek; L47c workers todo |
