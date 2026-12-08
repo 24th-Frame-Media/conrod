@@ -11,3 +11,4 @@ pub mod loupe_ctl;
 pub mod scan;
 pub mod settings;
 pub mod wizard;
+pub mod stacks_ctl;

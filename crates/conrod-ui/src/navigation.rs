@@ -31,6 +31,8 @@ pub enum Page {
     Benchmark,
     Settings,
     Kit,
+    /// The stack grid's QA page (`--page stacks-demo`), as Grid's demo is.
+    StacksDemo,
 }
 
 /// A page and, for a Review route, which of its views shows.
@@ -54,7 +56,7 @@ impl Page {
         Page::Settings,
     ];
 
-    pub const ALL: [Page; 10] = [
+    pub const ALL: [Page; 11] = [
         Page::Splash,
         Page::Shell,
         Page::Library,
@@ -65,6 +67,7 @@ impl Page {
         Page::Benchmark,
         Page::Settings,
         Page::Kit,
+        Page::StacksDemo,
     ];
 
     pub fn id(self) -> &'static str {
@@ -79,6 +82,7 @@ impl Page {
             Page::Benchmark => "benchmark",
             Page::Settings => "settings",
             Page::Kit => "kit",
+            Page::StacksDemo => "stacks-demo",
         }
     }
 
@@ -105,6 +109,7 @@ impl Page {
             Page::Benchmark => tx("Benchmark").to_string(),
             Page::Settings => tx("Settings").to_string(),
             Page::Kit => tx("Kit").to_string(),
+            Page::StacksDemo => tx("Stacks").to_string(),
         }
     }
 
@@ -236,7 +241,7 @@ pub fn crumbs(page: Page, album: Option<&str>, photo: Option<&str>) -> Vec<Crumb
         Page::Settings => vec![library(), Crumb::here(&Page::Settings.title())],
         Page::Known => vec![library(), Crumb::here(&Page::Known.title())],
         Page::Benchmark => vec![library(), Crumb::here(&Page::Benchmark.title())],
-        Page::Splash | Page::Shell | Page::Library | Page::Kit => {
+        Page::Splash | Page::Shell | Page::Library | Page::Kit | Page::StacksDemo => {
             vec![Crumb::here(&Page::Library.title())]
         }
     }

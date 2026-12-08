@@ -326,6 +326,8 @@ fn run() -> Result<(), String> {
     let ai_settings = cli.page == "ai-settings";
     let ai_state = cli.state.clone();
     let import_demo = page == "import";
+    let stacks_demo = cli.page == "stacks-demo";
+    let stacks_state = cli.state.clone();
     {
         let adopted = adopted.clone();
         let weak = app.as_weak();
@@ -379,6 +381,15 @@ fn run() -> Result<(), String> {
                         // frames over the sheet (`--page grid-demo`).
                         if grid_demo {
                             screens::grid_ctl::install(&app, Some(engine.clone()));
+                        }
+                        // The stack grid's demo page: the mock album as
+                        // bursts, with the drawer (`--page stacks-demo`).
+                        if stacks_demo {
+                            screens::stacks_ctl::install(
+                                &app,
+                                Some(engine.clone()),
+                                stacks_state.as_deref(),
+                            );
                         }
                         if ai_settings {
                             screens::ai_settings::install(&app, Some(engine.clone()), ai_state.as_deref());
@@ -868,7 +879,7 @@ fn crumb_targets(page: Page) -> Vec<Option<Page>> {
         Page::Settings | Page::Known | Page::Benchmark => {
             vec![Some(Page::Library), None]
         }
-        Page::Splash | Page::Shell | Page::Library | Page::Kit => vec![None],
+        Page::Splash | Page::Shell | Page::Library | Page::Kit | Page::StacksDemo => vec![None],
     }
 }
 

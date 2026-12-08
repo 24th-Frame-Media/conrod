@@ -21,6 +21,7 @@ use crate::{Thumb, ThumbChips};
 const KEEPER_STARS: i64 = 3;
 
 /// One frame as the grid draws it.
+#[derive(Clone)]
 pub struct Row {
     pub id: i64,
     /// The 320 px thumbnail, when the engine has written one.
