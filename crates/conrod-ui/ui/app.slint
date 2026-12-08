@@ -29,6 +29,7 @@ import { LoupePage, LoupeState, LoupeBox } from "panel/loupe.slint";
 import { FilmFrame, StripPlace } from "panel/filmstrip.slint";
 import { Breadcrumb, TitleBar, WindowEdges } from "panel/titlebar.slint";
 import { GridState, PhotoGrid } from "panel/photo-grid.slint";
+import { StackGrid } from "panel/stack-grid.slint";
 import { ScanPage } from "panel/scan.slint";
 
 // Every global and struct the Rust side names must be exported from the
@@ -45,6 +46,7 @@ export { LoupeState, LoupeBox } from "panel/loupe.slint";
 export { FilmFrame, StripPlace } from "panel/filmstrip.slint";
 export { Chrome, Breadcrumb } from "panel/titlebar.slint";
 export { GridState } from "panel/photo-grid.slint";
+export { StacksState, StackCardData } from "panel/stack-grid.slint";
 export { Thumb, ThumbChips, CellRow, GridPlace } from "panel/thumb-cell.slint";
 export { ScanState, ScanFoundRow, ScanStepRow, ScanHoldRow, ScanQueueRow, ScanFailedRow } from "panel/scan.slint";
 export { Theme } from "theme.slint";
@@ -744,6 +746,15 @@ export component App inherits Window {
     // The review grid's demo page (L31): the mock album as a contact sheet.
     PhotoGrid {
         visible: AppState.page == "grid-demo";
+        y: 40px;
+        height: parent.height - 40px;
+    }
+
+    // PAGE:stacks-demo — the stack grid's demo page (L32): the mock album as
+    // bursts, with the expanded drawer under the open stack.
+    StackGrid {
+        visible: AppState.page == "stacks-demo";
+        active: AppState.page == "stacks-demo";
         y: 40px;
         height: parent.height - 40px;
     }

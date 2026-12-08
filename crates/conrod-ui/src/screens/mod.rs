@@ -7,3 +7,4 @@ pub mod grid_ctl;
 pub mod kit;
 pub mod loupe_ctl;
 pub mod scan;
+pub mod stacks_ctl;

@@ -15,7 +15,7 @@
 // it, the keeper/cull mark over it. `StripCell` draws both.
 
 import { Theme } from "../theme.slint";
-import { DragEdge, Icon } from "../controls.slint";
+import { DragEdge, Icon, DecisionPill } from "../controls.slint";
 
 /// One frame of a strip: its row's identity, the picture in hand (empty until
 /// its thumbnail lands), and the marks a cull shows.
@@ -187,8 +187,17 @@ export component BurstFilmstrip inherits Rectangle {
     in property <length> pad: Theme.space-3;
     /// The name under each picture.
     in property <bool> names: true;
+    /// One line of context under each name (the expanded stack's composition
+    /// chips); the row grows by a line when it is on.
+    in property <[string]> notes;
+    in property <bool> composition: false;
+    /// Each item's own keep/cull pill, for a strip that is a working surface
+    /// (the expanded stack), not just a navigator.
+    in property <bool> decisions: false;
     callback frame-selected(int);
     callback frame-opened(int);
+    /// A decision pill: the frame's index and keep (true) or cull (false).
+    callback frame-decided(int, bool);
     /// For a screen reader and the tests: what the row is.
     in property <string> label: @tr("Burst frames");
 
@@ -196,7 +205,7 @@ export component BurstFilmstrip inherits Rectangle {
     accessible-role: list;
     accessible-label: root.label;
     out property <length> photo-height: root.item-width / 1.5;
-    out property <length> item-height: self.photo-height + (root.names ? 15px : 0px);
+    out property <length> item-height: self.photo-height + (root.names ? 15px : 0px) + (root.composition ? 16px : 0px);
     out property <length> content-width: root.frames.length == 0 ? 0px
         : root.pad + root.frames.length * (root.item-width + root.gap) - root.gap + root.pad;
 
@@ -236,6 +245,32 @@ export component BurstFilmstrip inherits Rectangle {
                 TouchArea {
                     clicked => { root.frame-selected(i); }
                     double-clicked => { root.frame-opened(i); }
+                }
+                // The pill sits over the picture's foot, where it covers no
+                // mark: the keeper and rank stay at the top, the stars at the
+                // bottom left.
+                if root.decisions: DecisionPill {
+                    x: parent.width - self.width - 2px;
+                    y: root.photo-height - self.height - 2px;
+                    picks: false;
+                    kept: f.kept && !f.culled;
+                    culled: f.culled;
+                    keep => { root.frame-decided(i, true); }
+                    cull => { root.frame-decided(i, false); }
+                }
+                // The composition line: the stack's own median decides the
+                // words, so they compare frames with their burst, never with
+                // an absolute "busy".
+                if root.composition && i < root.notes.length && root.notes[i] != "": Text {
+                    x: 2px;
+                    y: root.photo-height + (root.names ? 15px : 0px);
+                    width: parent.width - 4px;
+                    height: 15px;
+                    text: root.notes[i];
+                    color: Theme.text-muted;
+                    font-size: 10px;
+                    vertical-alignment: top;
+                    overflow: elide;
                 }
             }
         }

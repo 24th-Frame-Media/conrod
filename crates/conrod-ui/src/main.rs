@@ -275,6 +275,8 @@ fn run() -> Result<(), String> {
     let adopt = slint::Timer::default();
     let adopted = std::rc::Rc::new(std::cell::Cell::new(false));
     let grid_demo = cli.page == "grid-demo";
+    let stacks_demo = cli.page == "stacks-demo";
+    let stacks_state = cli.state.clone();
     {
         let adopted = adopted.clone();
         let weak = app.as_weak();
@@ -319,7 +321,16 @@ fn run() -> Result<(), String> {
                         // The review grid's demo page: the mock album's
                         // frames over the sheet (`--page grid-demo`).
                         if grid_demo {
-                            screens::grid_ctl::install(&app, Some(engine));
+                            screens::grid_ctl::install(&app, Some(engine.clone()));
+                        }
+                        // The stack grid's demo page: the mock album as
+                        // bursts, with the drawer (`--page stacks-demo`).
+                        if stacks_demo {
+                            screens::stacks_ctl::install(
+                                &app,
+                                Some(engine.clone()),
+                                stacks_state.as_deref(),
+                            );
                         }
                         adopted.set(true);
                         // The album count decides the first-run wizard, as
@@ -793,7 +804,7 @@ fn crumb_targets(page: Page) -> Vec<Option<Page>> {
         Page::Settings | Page::Known | Page::Benchmark => {
             vec![Some(Page::Library), None]
         }
-        Page::Splash | Page::Shell | Page::Library | Page::Kit => vec![None],
+        Page::Splash | Page::Shell | Page::Library | Page::Kit | Page::StacksDemo => vec![None],
     }
 }
 
@@ -1339,7 +1350,7 @@ impl Cli {
                 "--state" => cli.state = Some(value("--state")?),
                 "--theme" => cli.theme = Some(value("--theme")?),
                 "--snapshot" => cli.snapshot = Some(PathBuf::from(value("--snapshot")?)),
-                "--window-size" => {
+                "--window-size" | "--size" => {
                     let text = value("--window-size")?;
                     cli.window_size = Some(parse_size(&text)?);
                 }

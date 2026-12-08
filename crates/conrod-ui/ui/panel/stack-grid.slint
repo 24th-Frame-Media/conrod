@@ -1,0 +1,618 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Adapted from greycard crates/greycard-slint/ui/panel/grid.slint @0f3e037
+
+// The burst stack grid and its expanded drawer (L32).
+//
+// React is the reference (frontend/src/components/StackGrid.tsx and
+// BurstFilmstrip.tsx): a stack is a layered cover with its count, its keeper
+// and the engine's suggestion; a burst of one is that frame itself, drawn with
+// the grid's ThumbCell. The open stack's drawer sits under its row, in shooting
+// order, and its height feeds back into the layout so the rows below move.
+//
+// The arithmetic is conrod_view::stacks (layout, rows in view, scroll-to),
+// answered by src/screens/stacks_ctl.rs: this file draws what it is given.
+
+import { Theme } from "../theme.slint";
+import { Button, ButtonKind, ScrollBand, TipArea } from "../controls.slint";
+import { Thumb, ThumbCell } from "thumb-cell.slint";
+import { BurstFilmstrip, FilmFrame } from "filmstrip.slint";
+
+/// One card of the stack grid, as the controller lays it out.
+export struct StackCardData {
+    key: string,
+    /// The stack's place in the whole list.
+    index: int,
+    x: length,
+    y: length,
+    width: length,
+    height: length,
+    /// The lead frame's id and cell data: picture, stars, decisions, chips.
+    lead-id: int,
+    thumb: Thumb,
+    /// The card's words: the vehicle (or the file's name) and the photos line.
+    title: string,
+    subtitle: string,
+    /// A burst of one over the whole album: the frame itself.
+    singleton: bool,
+    /// Frames the filter shows, and the album-wide count.
+    count: int,
+    total: int,
+    /// Frames the engine or a hand has culled.
+    culled: int,
+    /// Best stars among the live frames (the drawer's badge too).
+    best: int,
+    /// "No 4-star pick" while the best is under four.
+    low-stars: string,
+    /// "Culled 2/5", empty when none or all are.
+    culled-text: string,
+    /// "5" or "3/5": the count badge's words.
+    count-text: string,
+    /// The engine's unaccepted pick: the green pill.
+    suggested: bool,
+    /// How many frames the suggestion beat.
+    suggestion: int,
+    /// Every frame too soft to propose a keeper.
+    soft: bool,
+    soft-best: int,
+    /// A keeper exists, and whether a hand picked it.
+    keeper: bool,
+    keeper-picked: bool,
+    /// "", "kept", "culled" or "mixed": the cover's edge.
+    tone: string,
+    /// The singleton's own state: "", "rejected" or "culled".
+    state: string,
+    selected: bool,
+    open: bool,
+    flash: bool,
+}
+
+/// What the stack grid draws and what its keys, pointer and band come to.
+/// Rust fills it (src/screens/stacks_ctl.rs); the defaults keep the page whole
+/// for a test that builds the window without it.
+export global StacksState {
+    /// The cards of the window: the rows on screen and a margin.
+    in-out property <[StackCardData]> cards;
+    /// Every stack.
+    in-out property <int> count: 0;
+    in-out property <int> columns: 4;
+    in-out property <length> card-width: 200px;
+    in-out property <length> card-height: 160px;
+    in-out property <length> scroll: 0px;
+    in-out property <length> max-scroll: 0px;
+    /// The whole grid's height.
+    in-out property <length> content-height: 0px;
+    in-out property <length> viewport-width: 1000px;
+    in-out property <length> viewport-height: 800px;
+    in-out property <bool> bar-awake: false;
+
+    // The open stack's drawer.
+    in-out property <bool> expanded-shown: false;
+    in-out property <length> expanded-top: 0px;
+    /// Measured from the drawer's preferred height, never a fixed guess.
+    in-out property <length> expanded-height: 320px;
+    in-out property <string> expanded-head: "";
+    in-out property <string> expanded-note: "";
+    in-out property <string> expanded-hint: "";
+    in-out property <string> kept-text: "";
+    in-out property <bool> kept-any: false;
+    in-out property <string> expanded-low: "";
+    in-out property <[FilmFrame]> strip;
+    in-out property <[string]> strip-notes;
+    in-out property <int> strip-selected: 0;
+    in-out property <length> strip-item-width: 190px;
+
+    /// A card was clicked: its stack index.
+    callback card-toggled(int);
+    /// The singleton's keep/cull pill: frame id and keep.
+    callback decided(int, bool);
+    /// The suggested keeper: frame id.
+    callback picked(int);
+    /// A strip frame was clicked / double-clicked.
+    callback frame-selected(int);
+    callback frame-opened(int);
+    /// The strip's decision pill: frame id and keep.
+    callback strip-decided(int, bool);
+    /// Keep this and cull the rest (true), or cull the stack (false).
+    callback stack-action(bool);
+    /// An arrow along the burst (+1/-1) and whether the key repeats.
+    callback step(int, bool);
+    /// Up/down and Tab: the previous/next burst.
+    callback burst-step(int);
+    /// Enter: expand the closed stack, or open the frame.
+    callback enter();
+    /// Escape: close the drawer.
+    callback escape();
+    /// P / X on the selected frame.
+    callback mark(bool);
+    /// The drawer's preferred height changed: the layout asks again.
+    callback expanded-measured(length);
+
+    callback scrolled(length);
+    callback resized(length, length);
+
+    /// The scroll band's arithmetic, from conrod_view::grid.
+    pure callback bar-length(length, length) -> length;
+    pure callback bar-offset(length, length, length) -> length;
+    pure callback bar-drag(length, length, length, length) -> length;
+}
+
+// A small badge over the cover: words on a dark plate.
+component MarkPill inherits Rectangle {
+    in property <string> text;
+    in property <color> ink: Theme.text-secondary;
+    in property <color> plate: #0000008c;
+    height: 16px;
+    width: words.preferred-width + 2 * Theme.space-2;
+    border-radius: Theme.radius-sm;
+    background: root.plate;
+    words := Text {
+        width: 100%;
+        height: 100%;
+        text: root.text;
+        color: root.ink;
+        font-size: Theme.font-xs;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+// The china-pencil tick: the burst's keeper.
+component KeeperTick inherits Path {
+    in property <color> ink: Theme.keep;
+    width: 12px;
+    height: 12px;
+    viewbox-width: 14;
+    viewbox-height: 14;
+    stroke: root.ink;
+    stroke-width: 1.8px;
+    commands: "M2.2 7.7C3.4 8.3 4.4 9.5 5.2 11C6.8 7.4 9 4.7 12 2.7";
+}
+
+// The stars over a cover: the frame's stars, tinted by the verdict.
+component StarPill inherits Rectangle {
+    in property <Thumb> thumb;
+    height: 16px;
+    width: stars.preferred-width + 2 * Theme.space-2;
+    border-radius: Theme.radius-sm;
+    background: #0000008c;
+    stars := Text {
+        text: root.thumb.stars-text;
+        color: root.thumb.by-hand ? #ececec
+            : root.thumb.verdict == "good" ? Theme.keep
+            : root.thumb.verdict == "fair" ? Theme.warn-yellow
+            : root.thumb.verdict == "poor" ? Theme.cull
+            : Theme.text-secondary;
+        font-size: Theme.font-xs;
+        vertical-alignment: center;
+    }
+}
+
+// One card: a layered burst cover with its caption, or a lone frame drawn by
+// the grid's ThumbCell.
+component StackCard inherits Rectangle {
+    in property <StackCardData> card;
+    callback toggled();
+    callback decided(bool);
+    callback picked();
+
+    x: root.card.x;
+    y: root.card.y;
+    width: root.card.width;
+    height: root.card.height;
+    background: transparent;
+
+    property <length> cover-width: root.card.singleton ? root.width : root.width - 8px;
+    property <length> cover-height: root.cover-width * 2 / 3;
+    property <length> caption-y: root.cover-height + 9px;
+
+    // The singleton is the grid's own cell: its picture, stars, pan marks,
+    // keep/cull pill, chips and state marks are ThumbCell's.
+    if root.card.singleton: ThumbCell {
+        width: root.width;
+        height: root.height;
+        cell-width: root.width;
+        picture-height: root.cover-height;
+        label-height: root.height - root.cover-height;
+        glyph: 11px;
+        thumb: root.card.thumb;
+        selected: root.card.selected;
+        focused: false;
+        clicked(_, _) => { root.toggled(); }
+        keep => { root.decided(true); }
+        cull => { root.decided(false); }
+        pick => { root.picked(); }
+    }
+
+    if !root.card.singleton: Rectangle {
+        // The layered cover: three plates behind it, as React's box shadows.
+        Rectangle {
+            x: 9px;
+            y: 9px;
+            width: root.cover-width;
+            height: root.cover-height;
+            border-radius: Theme.radius-md;
+            background: Theme.surface;
+        }
+        Rectangle {
+            x: 6px;
+            y: 6px;
+            width: root.cover-width;
+            height: root.cover-height;
+            border-radius: Theme.radius-md;
+            background: Theme.raised;
+        }
+        Rectangle {
+            x: 3px;
+            y: 3px;
+            width: root.cover-width;
+            height: root.cover-height;
+            border-radius: Theme.radius-md;
+            background: Theme.hover;
+        }
+        cover := Rectangle {
+            x: 0;
+            y: 0;
+            width: root.cover-width;
+            height: root.cover-height;
+            border-radius: Theme.radius-md;
+            background: Theme.surface;
+            border-width: 1px;
+            border-color: root.card.open ? Theme.border-strong
+                : root.card.suggested ? Theme.suggested.mix(transparent, 0.55)
+                : hover.has-hover ? Theme.border-strong
+                : Theme.border;
+            clip: true;
+
+            Image {
+                width: 100%;
+                height: 100%;
+                source: root.card.thumb.image;
+                image-fit: ImageFit.cover;
+            }
+
+            // The whole card is one press; the badges above take their own.
+            hover := TipArea {
+                words: root.card.subtitle == "" ? root.card.title : root.card.title + " · " + root.card.subtitle;
+                clicked => { root.toggled(); }
+            }
+
+            // The tone edge: where the whole stack stands.
+            if root.card.tone == "kept": Rectangle {
+                x: 0;
+                y: 0;
+                width: 3px;
+                height: 100%;
+                background: Theme.keep;
+            }
+            if root.card.tone == "culled": Rectangle {
+                x: 0;
+                y: 0;
+                width: 3px;
+                height: 100%;
+                background: Theme.cull;
+            }
+
+            // Selected: the accent ring, a step outside the cover.
+            if root.card.selected && !root.card.open: Rectangle {
+                x: -2px;
+                y: -2px;
+                width: parent.width + 4px;
+                height: parent.height + 4px;
+                border-radius: Theme.radius-lg;
+                border-width: 2px;
+                border-color: Theme.accent;
+                background: transparent;
+            }
+
+            // Selected: the accent ring, a step outside the cover.
+            if root.card.selected && !root.card.open: Rectangle {
+                x: -2px;
+                y: -2px;
+                width: root.cover-width + 4px;
+                height: root.cover-height + 4px;
+                border-radius: Theme.radius-lg;
+                border-width: 2px;
+                border-color: Theme.accent;
+                background: transparent;
+            }
+
+            StarPill {
+                x: parent.width - Theme.space-2 - self.width;
+                y: Theme.space-2;
+                thumb: root.card.thumb;
+            }
+            if root.card.low-stars != "": MarkPill {
+                x: parent.width - Theme.space-2 - self.width;
+                y: 32px;
+                text: root.card.low-stars;
+            }
+            if root.card.culled-text != "": MarkPill {
+                x: Theme.space-2;
+                y: Theme.space-2;
+                text: root.card.culled-text;
+                ink: Theme.cull;
+            }
+
+            // Bottom left: one at a time, as React has one.
+            if root.card.suggested: Rectangle {
+                x: Theme.space-2;
+                y: parent.height - Theme.space-2 - self.height;
+                height: 18px;
+                width: suggest-words.preferred-width + Theme.space-2 + 18px;
+                border-radius: Theme.radius-sm;
+                border-width: 1px;
+                border-color: Theme.suggested.mix(transparent, 0.55);
+                background: #0000008c;
+                KeeperTick {
+                    x: Theme.space-1;
+                    y: (parent.height - self.height) / 2;
+                }
+                suggest-words := Text {
+                    x: 16px;
+                    width: parent.width - 16px;
+                    height: 100%;
+                    text: @tr("Suggested");
+                    color: Theme.suggested;
+                    font-size: Theme.font-xs;
+                    vertical-alignment: center;
+                }
+                TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => { root.picked(); }
+                }
+            }
+            if !root.card.suggested && root.card.soft: Rectangle {
+                x: Theme.space-2;
+                y: parent.height - Theme.space-2 - self.height;
+                height: 18px;
+                width: soft-words.preferred-width + 2 * Theme.space-2;
+                border-radius: Theme.radius-sm;
+                border-width: 1px;
+                border-color: #ffffff2e;
+                background: #0000008c;
+                soft-words := Text {
+                    text: @tr("No keeper");
+                    color: Theme.no-keeper;
+                    font-size: Theme.font-xs;
+                    vertical-alignment: center;
+                }
+            }
+            if !root.card.suggested && !root.card.soft && root.card.keeper: Rectangle {
+                x: Theme.space-2;
+                y: parent.height - Theme.space-2 - self.height;
+                width: self.height;
+                height: 18px;
+                border-radius: Theme.radius-sm;
+                background: #0000008c;
+                KeeperTick {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                }
+            }
+
+            // Bottom right: the count, or the filtered count of the album-wide.
+            if root.card.count > 1 || root.card.total > root.card.count: MarkPill {
+                x: parent.width - Theme.space-2 - self.width;
+                y: parent.height - Theme.space-2 - self.height;
+                text: root.card.count-text;
+            }
+        }
+    }
+
+    // The caption under the cover: the stack's vehicle and its photos line,
+    // or (for a burst of one) the file's name and the car chips ThumbCell
+    // already drew.
+    if !root.card.singleton: VerticalLayout {
+        x: Theme.space-1;
+        y: root.caption-y;
+        width: root.width - 2 * Theme.space-1;
+        height: root.height - root.caption-y;
+        spacing: 2px;
+        alignment: start;
+        Text {
+            height: 16px;
+            text: root.card.title;
+            color: root.card.selected ? Theme.accent-text
+                : root.card.tone == "kept" ? Theme.text
+                : Theme.text;
+            font-size: Theme.font-sm;
+            font-weight: Theme.weight-semibold;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            height: 15px;
+            text: root.card.subtitle;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            vertical-alignment: top;
+            overflow: elide;
+        }
+    }
+}
+
+// The open stack's drawer: its head line, the kept line with the two bulk
+// buttons, and the burst in shooting order.
+component StackExpanded inherits Rectangle {
+    callback measured(length);
+
+    x: 16px;
+    y: StacksState.expanded-top;
+    visible: StacksState.expanded-shown;
+    width: min(StacksState.viewport-width - 32px, max(360px, strip.content-width + 2 * Theme.space-3));
+    height: body.preferred-height;
+    /// The drawer's content height, fed back to the layout.
+    out property <length> wanted-height: body.preferred-height;
+    border-radius: Theme.radius-md;
+    background: Theme.sheet;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    body := VerticalLayout {
+        padding: Theme.space-3;
+        spacing: Theme.space-2;
+
+        HorizontalLayout {
+            spacing: Theme.space-2;
+            Text {
+                text: StacksState.expanded-head;
+                color: Theme.text;
+                font-size: Theme.font-sm;
+                font-weight: Theme.weight-semibold;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if StacksState.expanded-note != "": Text {
+                text: StacksState.expanded-note;
+                color: Theme.warn-yellow;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Rectangle { horizontal-stretch: 1; background: transparent; }
+            Text {
+                text: StacksState.expanded-hint;
+                color: Theme.text-dim;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+
+        HorizontalLayout {
+            spacing: Theme.space-2;
+            Text {
+                text: StacksState.kept-text;
+                color: StacksState.kept-any ? Theme.keep : Theme.text-muted;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+            }
+            if StacksState.expanded-low != "": MarkPill {
+                text: StacksState.expanded-low;
+                plate: transparent;
+                ink: Theme.text-muted;
+            }
+            Rectangle { horizontal-stretch: 1; background: transparent; }
+            Button {
+                kind: ButtonKind.ghost;
+                text: @tr("Keep this, cull rest");
+                tip: @tr("Keep the focused frame and cull every other frame of this stack (B)");
+                clicked => { StacksState.stack-action(true); }
+            }
+            Button {
+                kind: ButtonKind.ghost;
+                text: @tr("Cull stack");
+                tip: @tr("Cull every frame of this stack (Shift+B)");
+                clicked => { StacksState.stack-action(false); }
+            }
+        }
+
+        strip := BurstFilmstrip {
+            height: self.item-height;
+            frames: StacksState.strip;
+            notes: StacksState.strip-notes;
+            composition: true;
+            decisions: true;
+            selected: StacksState.strip-selected;
+            item-width: StacksState.strip-item-width;
+            label: @tr("Burst frames, in shooting order");
+            frame-selected(i) => { StacksState.frame-selected(i); }
+            frame-opened(i) => { StacksState.frame-opened(i); }
+            frame-decided(i, keep) => { StacksState.strip-decided(i, keep); }
+        }
+    }
+    changed wanted-height => {
+        StacksState.expanded-height = max(320px, root.wanted-height);
+        root.measured(root.wanted-height);
+    }
+}
+
+/// The stack grid: the window of cards, the open stack's drawer under its row,
+/// the scroll band, and the keys.
+export component StackGrid inherits Rectangle {
+    background: Theme.sheet;
+    /// This is the page on screen: only then are the keys the grid's, so a
+    /// hidden stacks page never takes the focus from another page's grid.
+    in property <bool> active: false;
+
+    init => {
+        if (root.active) { keys.focus(); }
+        StacksState.resized(self.width, self.height);
+    }
+    changed active => { if (root.active) { keys.focus(); } }
+    changed width => { StacksState.resized(self.width, self.height); }
+    changed height => { StacksState.resized(self.width, self.height); }
+
+    // The grid's keys, as React's useHotkeys has them for the stacks view.
+    keys := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.RightArrow) { StacksState.step(1, e.repeat); return accept; }
+            if (e.text == Key.LeftArrow) { StacksState.step(-1, e.repeat); return accept; }
+            if (e.text == Key.DownArrow || (e.text == Key.Tab && !e.modifiers.shift)) { StacksState.burst-step(1); return accept; }
+            if (e.text == Key.UpArrow || (e.text == Key.Tab && e.modifiers.shift)) { StacksState.burst-step(-1); return accept; }
+            if (e.text == Key.Return) { StacksState.enter(); return accept; }
+            if (e.text == Key.Escape) { StacksState.escape(); return accept; }
+            if (e.text == "b" || e.text == "B") {
+                if (e.modifiers.shift) { StacksState.stack-action(false); } else { StacksState.stack-action(true); }
+                return accept;
+            }
+            if (e.text == "p" || e.text == "P") { StacksState.mark(true); return accept; }
+            if (e.text == "x" || e.text == "X") { StacksState.mark(false); return accept; }
+            return reject;
+        }
+    }
+
+    sheet := Rectangle {
+        x: 0;
+        y: 0;
+        width: parent.width - Theme.scrollbar-band;
+        height: parent.height;
+        clip: true;
+
+        TouchArea {
+            scroll-event(e) => {
+                if (e.delta-y == 0px) { return reject; }
+                StacksState.scrolled(e.delta-y);
+                return accept;
+            }
+        }
+
+        for card in StacksState.cards: StackCard {
+            card: card;
+            toggled => { keys.focus(); StacksState.card-toggled(card.index); }
+            decided(keep) => { keys.focus(); StacksState.decided(card.lead-id, keep); }
+            picked => { keys.focus(); StacksState.picked(card.lead-id); }
+        }
+
+        StackExpanded {
+            measured(h) => { StacksState.expanded-measured(h); }
+        }
+
+        if StacksState.count == 0: Text {
+            width: parent.width;
+            height: parent.height;
+            text: @tr("No photographs");
+            color: Theme.text-muted;
+            font-size: Theme.font-sm;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    ScrollBand {
+        x: parent.width - self.width;
+        width: Theme.scrollbar-band;
+        height: parent.height;
+        label: @tr("Stack grid scroll");
+        scroll: StacksState.scroll;
+        max: StacksState.max-scroll;
+        awake <=> StacksState.bar-awake;
+        scroll-to(to) => { StacksState.scrolled(to - StacksState.scroll); }
+        wheel(dx, dy, ctrl) => { if (dy != 0px) { StacksState.scrolled(dy); } }
+        bar-length(a, b) => { return StacksState.bar-length(a, b); }
+        bar-offset(a, b, c) => { return StacksState.bar-offset(a, b, c); }
+        bar-drag(a, b, c, d) => { return StacksState.bar-drag(a, b, c, d); }
+    }
+}
