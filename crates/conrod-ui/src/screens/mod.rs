@@ -10,3 +10,4 @@ pub mod kit;
 pub mod loupe_ctl;
 pub mod scan;
 pub mod settings;
+pub mod shoot_settings;

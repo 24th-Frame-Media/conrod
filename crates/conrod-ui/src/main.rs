@@ -83,7 +83,16 @@ fn run() -> Result<(), String> {
     // The shell's own choices, and the page the command line asked for. A
     // named `--page` is obeyed and stays put; with none, start-up lands the
     // window on Library (or the wizard) by itself.
-    let route = navigation::route(&cli.page)
+    //
+    // A sheet id is not a page id: `--page shoot-settings` names the same sheet
+    // `--sheet shoot-settings` raises, so it routes to Review, the page React
+    // keeps these sheets over.
+    let route_word = if navigation::sheet_exists(&cli.page) {
+        "review"
+    } else {
+        cli.page.as_str()
+    };
+    let route = navigation::route(route_word)
         .ok_or_else(|| format!("--page {}: no such page", cli.page))?;
     let shell = Rc::new(RefCell::new(ShellState::new(
         route.page,
@@ -178,8 +187,13 @@ fn run() -> Result<(), String> {
     // a page that owns keys focuses its own scope over it (the demos do).
     install_hotkeys(&app, shell.clone());
     // `--sheet ID` puts a sheet up before the first frame: a snapshot of a
-    // sheet needs it up without a click.
-    if let Some(sheet) = cli.sheet.as_deref() {
+    // sheet needs it up without a click. `--page ID` names a sheet the same
+    // way, so both the sheet and its page route to the same place.
+    let demo_sheet = cli
+        .sheet
+        .clone()
+        .or_else(|| navigation::sheet_exists(&cli.page).then(|| cli.page.clone()));
+    if let Some(sheet) = demo_sheet.as_deref() {
         open_sheet(&app, sheet);
     }
 
@@ -313,6 +327,8 @@ fn run() -> Result<(), String> {
     let ai_settings = cli.page == "ai-settings";
     let ai_state = cli.state.clone();
     let import_demo = page == "import";
+    let shoot_settings_demo = cli.sheet.as_deref() == Some("shoot-settings")
+        || cli.page.eq_ignore_ascii_case("shoot-settings");
     {
         let adopted = adopted.clone();
         let weak = app.as_weak();
@@ -371,7 +387,14 @@ fn run() -> Result<(), String> {
                         // `--sheet import`): the mock's settings and a folder
                         // typed, so the sheet matches the React baseline.
                         if import_demo {
-                            screens::import::install(&app, Some(engine), true);
+                            screens::import::install(&app, Some(engine.clone()), true);
+                        }
+                        // The Shoot settings sheet's demo page (`--page
+                        // shoot-settings`, `--sheet shoot-settings`): the mock's
+                        // first album and its own shoot type, so the sheet
+                        // matches the React baseline.
+                        if shoot_settings_demo {
+                            screens::shoot_settings::install(&app, Some(engine), true);
                         }
                         adopted.set(true);
                         // The album count decides the first-run wizard, as
