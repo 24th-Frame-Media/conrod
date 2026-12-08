@@ -17,7 +17,8 @@ Branch: `feat/slint-ui` · Plan: `docs/plans/slint-port.md` · Orchestrator: Sub
 | L23-P4 | merged | ses_dad6f881cffeWOZ1sUvEep1xyC | slint/L23-P4 | 9accd79 / merge 5663e24 | 149 tests (152 JS - 3 source scans) |
 | L24-P5 | merged | ses_dad2b0b75ffenEG4XkIjqLQSwG | slint/L24-P5 | 897a6ab / merge 490f395 | 53 tests (47 greycard + 6 JS) |
 | L26-mock | merged | ses_dad495826ffeQOYbB0mEWZaiy3 | slint/L26-mock | 0282fce / merge f12ba5e | 13 UI tests, mock snapshot byte-identical |
-| L30-images | running | ses_dac9f6005ffesrUwvZF2rdg86D | slint/L30-images | | Wave 3 |
+| L30-images | merged | ses_dac9f6005ffesrUwvZF2rdg86D | slint/L30-images | fb226d9 / 4cfdec2 | conrod-ui 62 tests; no DCT-scaled decode (zune); HDR skip missing -> L30b |
+| L30b-hdr | todo | | | | Detect Windows Advanced Color/HDR (DisplayConfig advanced color info) and skip the lcms transform; plan risk table line 721 |
 | L31-grid | todo | | | | |
 | L32-stacks | todo | | | | |
 | L33-strip-loupe | todo | | | | |
