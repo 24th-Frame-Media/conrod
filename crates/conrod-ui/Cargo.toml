@@ -53,6 +53,7 @@ serde_json = "1"
 slint.workspace = true
 crossbeam-channel.workspace = true
 rfd.workspace = true
+opener.workspace = true
 lcms2.workspace = true
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 # The signed in-app updater (Phase 8). Same manifest, signature and NSIS install

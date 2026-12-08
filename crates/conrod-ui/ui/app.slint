@@ -24,6 +24,9 @@ import {
 import { Splash } from "panel/splash.slint";
 import { SidePane, PaneEdge, FilmstripRegion } from "panel/panes.slint";
 import { KitPage, KitState } from "panel/kit.slint";
+import {
+    SettingsPage, SettingsState, SettingsNavRow, SettingsRowData, SettingsCardData,
+} from "panel/settings/settings-page.slint";
 import { WhatsNewSheet, WhatsNewState } from "panel/whats-new.slint";
 import { LoupePage, LoupeState, LoupeBox } from "panel/loupe.slint";
 import { FilmFrame, StripPlace } from "panel/filmstrip.slint";
@@ -42,6 +45,9 @@ export {
     DeciderCurrent, DeciderBar, DeciderSaid, DeciderRecent, UpdateState,
 } from "globals.slint";
 export { KitState } from "panel/kit.slint";
+export {
+    SettingsState, SettingsNavRow, SettingsRowData, SettingsCardData,
+} from "panel/settings/settings-page.slint";
 export { WhatsNewState, WhatsNewEntry, WhatsNewSection } from "panel/whats-new.slint";
 export { LoupeState, LoupeBox } from "panel/loupe.slint";
 export { FilmFrame, StripPlace } from "panel/filmstrip.slint";
@@ -629,6 +635,14 @@ export component App inherits Window {
         visible: AppState.page == "kit";
         y: 40px;
         height: parent.height - 40px;
+    }
+
+    // Settings (L51): a full page with its own 240 px section list.
+    SettingsPage {
+        visible: AppState.page == "settings";
+        y: 40px;
+        height: parent.height - 40px;
+        vertical-stretch: 1;
     }
 
     // ── Sheets ───────────────────────────────────────────────────────

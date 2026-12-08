@@ -1,0 +1,712 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// The Settings page: a 240 px section list with a search box on the left, one
+// column of setting cards on the right, and a save bar along the bottom. React
+// has it as a full page (Settings.tsx), not a sheet, so it keeps its own nav.
+// `src/screens/settings.rs` fills the models from the engine's settings map and
+// answers every action; the defaults here keep the page whole before it runs.
+
+import { Theme } from "../../theme.slint";
+import { AppState } from "../../globals.slint";
+import { AiSettingsView } from "ai.slint";
+import {
+    Button, ButtonKind, Icon, IconButton, Segmented, Select, Switch, TextField,
+    NumberField, ScrollPane, TipArea,
+} from "../../controls.slint";
+
+/// One entry of the section list.
+export struct SettingsNavRow {
+    id: string,
+    label: string,
+    hint: string,
+    /// Unsaved changes in this section's settings.
+    dirty: int,
+    selected: bool,
+}
+
+/// One field of a card: a label, its help, and the control the kind picks.
+export struct SettingsRowData {
+    key: string,
+    label: string,
+    hint: string,
+    /// The first row of a card has no rule above it.
+    first: bool,
+    has-changes: bool,
+    album: bool,
+    /// "toggle", "number", "text", "segmented" or "profile".
+    kind: string,
+    text: string,
+    number: float,
+    /// Digits after the point for a number.
+    decimals: int,
+    checked: bool,
+    unit: string,
+    options: [string],
+    labels: [string],
+    /// A profile's current option.
+    index: int,
+}
+
+/// One card of related settings, or one folded advanced group.
+export struct SettingsCardData {
+    id: string,
+    title: string,
+    hint: string,
+    advanced: bool,
+    opened: bool,
+    has-changes: bool,
+    dirty: int,
+    rows: [SettingsRowData],
+}
+
+/// The page's data and actions.
+export global SettingsState {
+    in-out property <[SettingsNavRow]> nav: [
+        { id: "culling", label: @tr("Culling"), hint: @tr("What counts as a keeper"), dirty: 0, selected: true },
+        { id: "new-imports", label: @tr("New imports"), hint: @tr("What a new album starts with"), dirty: 0, selected: false },
+        { id: "photo-reading", label: @tr("AI models"), hint: @tr("What reads your photos, and what it reads"), dirty: 0, selected: false },
+        { id: "files", label: @tr("Files and metadata"), hint: @tr("What is written next to your files"), dirty: 0, selected: false },
+        { id: "lightroom", label: @tr("Lightroom"), hint: @tr("Stars, picks and labels in your files"), dirty: 0, selected: false },
+    ];
+    in-out property <[SettingsCardData]> cards;
+    in-out property <string> active: "culling";
+    in-out property <string> query: "";
+    in-out property <bool> searching: false;
+    /// The content head: the section's name, or "Settings" while searching.
+    in-out property <string> heading: @tr("Culling");
+    in-out property <bool> show-lede: true;
+    /// The search results' own header, and the hint when nothing matches.
+    in-out property <string> search-title: "";
+    in-out property <bool> search-empty: false;
+    /// The save bar: "1 unsaved change" or "All changes saved", and where.
+    in-out property <string> save-words: @tr("All changes saved");
+    in-out property <string> save-where: "";
+    in-out property <bool> dirty: false;
+    in-out property <int> changed-count: 0;
+    /// The dev banner (only drawn when this is the --dev instance).
+    in-out property <string> dev-home: "";
+    in-out property <string> dev-path: "";
+
+    /// A section was clicked.
+    callback pick(string);
+    /// A key on the section list: "down", "up", "home" or "end".
+    callback nav-key(string);
+    /// The search box: these words.
+    callback search-asked(string);
+    callback clear-search();
+    /// A text or number field was typed in: the draft changes, the page stays.
+    callback edited(string, string);
+    callback numbered(string, float);
+    /// A toggle, segmented or profile pick: the page redraws.
+    callback toggled(string, bool);
+    callback selected(string, string);
+    /// An advanced group's summary was clicked.
+    callback folded(string);
+    callback save();
+    callback discard();
+    /// The dev banner's "Open data folder".
+    callback open-data-folder();
+
+    /// The page's own functions, for a test with no hands: set the search
+    /// words, or open a section, exactly as typing and a click would.
+    public function find-a-setting(words: string) {
+        root.query = words;
+        root.search-asked(words);
+    }
+    public function pick-section(id: string) {
+        root.pick(id);
+    }
+    public function fold-section(id: string) {
+        root.folded(id);
+    }
+}
+
+// ── the section list ────────────────────────────────────────────────
+
+component NavTab inherits Rectangle {
+    in property <SettingsNavRow> data;
+    callback picked(string);
+    callback focused();
+    height: 34px;
+    border-radius: Theme.radius-sm;
+    background: root.data.selected ? Theme.raised
+        : ta.has-hover ? Theme.hover : transparent;
+    accessible-role: tab;
+    accessible-label: root.data.label;
+    accessible-checkable: true;
+    accessible-checked: root.data.selected;
+    accessible-action-default => { root.picked(root.data.id); }
+    Text {
+        accessible-role: none;
+        x: Theme.space-3;
+        width: max(0px, parent.width - 2 * Theme.space-3 - (root.data.dirty > 0 ? 14px : 0px));
+        height: 100%;
+        text: root.data.label;
+        color: root.data.selected ? Theme.text : Theme.text-secondary;
+        font-size: Theme.font-sm;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.data.dirty > 0: Rectangle {
+        accessible-role: none;
+        x: parent.width - Theme.space-3 - 6px;
+        y: (parent.height - self.height) / 2;
+        width: 6px;
+        height: 6px;
+        border-radius: 3px;
+        background: Theme.accent;
+    }
+    ta := TipArea {
+        words: root.data.hint;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.focused();
+            root.picked(root.data.id);
+        }
+    }
+}
+
+component SettingsNav inherits Rectangle {
+    width: 240px;
+    background: Theme.canvas;
+    Rectangle {
+        x: parent.width - 1px;
+        width: 1px;
+        height: parent.height;
+        background: Theme.border;
+    }
+    VerticalLayout {
+        padding: Theme.space-3;
+        spacing: Theme.space-3;
+        // The find box, with its clear button over the field's right edge.
+        search-box := Rectangle {
+            height: Theme.control-height;
+            field := TextField {
+                width: 100%;
+                text <=> SettingsState.query;
+                placeholder-text: @tr("Find a setting…");
+                label: @tr("Find a setting");
+                edited(words) => { SettingsState.search-asked(words); }
+            }
+            if SettingsState.query != "": IconButton {
+                x: parent.width - self.width - 1px;
+                y: (parent.height - self.height) / 2;
+                width: Theme.control-height - 4px;
+                height: Theme.control-height - 4px;
+                icon: @image-url("../../icons/x.svg");
+                label: @tr("Clear the search");
+                clicked => { SettingsState.clear-search(); }
+            }
+        }
+        // The tablist: Up/Down wrap, Home/End jump, as React's onTabKey does.
+        list-fs := FocusScope {
+            focus-on-click: false;
+            key-pressed(e) => {
+                let plain = !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta;
+                if (!plain) { return reject; }
+                if (e.text == Key.DownArrow) { SettingsState.nav-key("down"); return accept; }
+                if (e.text == Key.UpArrow) { SettingsState.nav-key("up"); return accept; }
+                if (e.text == Key.Home) { SettingsState.nav-key("home"); return accept; }
+                if (e.text == Key.End) { SettingsState.nav-key("end"); return accept; }
+                return reject;
+            }
+            tabs := VerticalLayout {
+                spacing: 2px;
+                for entry in SettingsState.nav: NavTab {
+                    data: entry;
+                    picked(id) => { SettingsState.pick(id); }
+                    focused => { list-fs.focus(); }
+                }
+            }
+        }
+    }
+}
+
+// ── setting rows ────────────────────────────────────────────────────
+
+/// The control a row's kind picks, at the row's right (or the row's left
+/// when the page stacks at the minimum window).
+/// A row's label, its badges and its help.
+component RowLabel inherits VerticalLayout {
+    in property <SettingsRowData> data;
+    spacing: 4px;
+    HorizontalLayout {
+        spacing: Theme.space-2;
+        Text {
+            text: root.data.label;
+            color: Theme.text;
+            font-size: Theme.font-sm;
+            overflow: elide;
+        }
+        if root.data.album: Rectangle {
+            height: 18px;
+            width: album-text.preferred-width + 2 * Theme.space-2;
+            border-radius: Theme.radius-sm;
+            background: Theme.raised;
+            album-text := Text {
+                accessible-role: none;
+                x: Theme.space-2;
+                width: parent.width - 2 * Theme.space-2;
+                height: 100%;
+                text: @tr("per album");
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+            }
+            TipArea {
+                words: @tr("Each album can override this");
+            }
+        }
+    }
+    if root.data.hint != "": Text {
+        text: root.data.hint;
+        color: Theme.text-muted;
+        font-size: Theme.font-xs;
+        wrap: word-wrap;
+        max-width: 440px;
+    }
+}
+component RowControl inherits Rectangle {
+    in property <SettingsRowData> data;
+    in property <bool> wide;
+    in property <length> room: 280px;
+    callback edited(string);
+    callback numbered(float);
+    callback toggled();
+    callback selected(string);
+    height: Theme.control-height;
+    HorizontalLayout {
+        alignment: root.wide ? start : end;
+        spacing: Theme.space-2;
+
+        if root.data.kind == "toggle": Switch {
+            label: root.data.label;
+            checked: root.data.checked;
+            toggled => { root.toggled(); }
+        }
+
+        if root.data.kind == "number": NumberField {
+            width: 96px;
+            value: root.data.number;
+            decimals: root.data.decimals;
+            suffix: root.data.unit;
+            label: root.data.label;
+            changed(value) => { root.numbered(value); }
+        }
+
+        if root.data.kind == "text": TextField {
+            width: root.room;
+            text: root.data.text;
+            label: root.data.label;
+            edited(words) => { root.edited(words); }
+        }
+
+        if root.data.kind == "segmented": Segmented {
+            options: root.data.options;
+            labels: root.data.labels;
+            current: root.data.text;
+            label: root.data.label;
+            selected(option) => { root.selected(option); }
+        }
+
+        if root.data.kind == "profile": Select {
+            width: root.room;
+            options: root.data.options;
+            labels: root.data.labels;
+            current: root.data.index;
+            label: root.data.label;
+            picked(index) => { root.selected(root.data.options[index]); }
+        }
+    }
+}
+
+/// One labelled setting: the words and help on the left, one control on the
+/// right. Below 1200 px the row stacks, as React's own media query does.
+component SettingRow inherits Rectangle {
+    in property <SettingsRowData> data;
+    in property <length> page-width;
+    callback edited(string, string);
+    callback numbered(string, float);
+    callback toggled(string, bool);
+    callback selected(string, string);
+    property <bool> stacked: root.page-width < 1200px;
+    preferred-height: body.preferred-height;
+    min-height: body.preferred-height;
+    max-height: body.preferred-height;
+    background: root.data.has-changes ? Theme.accent.mix(transparent, 0.04) : transparent;
+    if !root.data.first: Rectangle {
+        accessible-role: none;
+        width: parent.width;
+        height: 1px;
+        background: Theme.border;
+    }
+    if root.data.has-changes: Rectangle {
+        accessible-role: none;
+        width: 2px;
+        height: parent.height;
+        background: Theme.accent;
+    }
+    body := VerticalLayout {
+        height: self.preferred-height;
+        padding-top: 12px;
+        padding-bottom: 12px;
+        padding-left: 12px;
+        spacing: 8px;
+        if !root.stacked: HorizontalLayout {
+            spacing: Theme.space-5;
+            copy := VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 4px;
+                RowLabel { data: root.data; }
+            }
+            RowControl {
+                data: root.data;
+                wide: false;
+                room: 280px;
+                edited(words) => { root.edited(root.data.key, words); }
+                numbered(value) => { root.numbered(root.data.key, value); }
+                toggled => { root.toggled(root.data.key, !root.data.checked); }
+                selected(option) => { root.selected(root.data.key, option); }
+            }
+        }
+        if root.stacked: VerticalLayout {
+            spacing: 8px;
+            RowLabel { data: root.data; }
+            RowControl {
+                data: root.data;
+                wide: true;
+                room: parent.width;
+                edited(words) => { root.edited(root.data.key, words); }
+                numbered(value) => { root.numbered(root.data.key, value); }
+                toggled => { root.toggled(root.data.key, !root.data.checked); }
+                selected(option) => { root.selected(root.data.key, option); }
+            }
+        }
+    }
+}
+
+
+// ── cards ──────────────────────────────────────────────────────────
+
+component SettingsCard inherits Rectangle {
+    in property <SettingsCardData> data;
+    in property <length> page-width;
+    callback folded(string);
+    callback edited(string, string);
+    callback numbered(string, float);
+    callback toggled(string, bool);
+    callback selected(string, string);
+
+    width: 100%;
+    background: root.data.advanced
+        ? Theme.surface.mix(transparent, 0.55) : Theme.surface;
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: Theme.border;
+    preferred-height: body.preferred-height;
+    min-height: body.preferred-height;
+    max-height: body.preferred-height;
+
+    body := VerticalLayout {
+        height: self.preferred-height;
+        spacing: 0px;
+        padding-left: Theme.space-5;
+        padding-right: Theme.space-5;
+        padding-top: root.data.advanced ? Theme.space-1 : Theme.space-3;
+        padding-bottom: Theme.space-2;
+
+        // The head: a plain section title and hint, or a fold's summary.
+        if !root.data.advanced: VerticalLayout {
+            padding-top: 2px;
+            padding-bottom: 2px;
+            spacing: 4px;
+            Text {
+                text: root.data.title;
+                color: Theme.text;
+                font-size: Theme.font-sm;
+                font-weight: Theme.weight-medium;
+            }
+            if root.data.hint != "": Text {
+                text: root.data.hint;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+                max-width: 480px;
+            }
+        }
+
+        if root.data.advanced: Rectangle {
+            height: summary.preferred-height + 2 * Theme.space-3;
+            accessible-role: button;
+            accessible-label: root.data.title;
+            accessible-expandable: true;
+            accessible-expanded: root.data.opened;
+            accessible-action-default => { root.folded(root.data.id); }
+            summary := HorizontalLayout {
+                padding: Theme.space-3;
+                spacing: Theme.space-2;
+                chevron := Icon {
+                    source: @image-url("../../icons/chevron-down.svg");
+                    tint: Theme.text-muted;
+                    transform-rotation: root.data.opened ? 0deg : -90deg;
+                    y: (parent.height - self.height) / 2;
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 2px;
+                    Text {
+                        text: root.data.title;
+                        color: root.data.opened ? Theme.text : Theme.text-secondary;
+                        font-size: Theme.font-sm;
+                        font-weight: Theme.weight-medium;
+                    }
+                    if root.data.hint != "": Text {
+                        text: root.data.hint;
+                        color: Theme.text-muted;
+                        font-size: Theme.font-xs;
+                        wrap: word-wrap;
+                    }
+                }
+                if root.data.dirty > 0: Rectangle {
+                    accessible-role: none;
+                    width: 6px;
+                    height: 6px;
+                    border-radius: 3px;
+                    background: Theme.accent;
+                    y: (parent.height - self.height) / 2;
+                }
+            }
+            fold-ta := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { root.folded(root.data.id); }
+            }
+        }
+
+        for row in root.data.rows: SettingRow {
+            visible: !root.data.advanced || root.data.opened;
+            data: row;
+            page-width: root.page-width;
+            edited(key, words) => { root.edited(key, words); }
+            numbered(key, value) => { root.numbered(key, value); }
+            toggled(key, on) => { root.toggled(key, on); }
+            selected(key, option) => { root.selected(key, option); }
+        }
+    }
+}
+
+// ── save bar and dev banner ─────────────────────────────────────────
+
+component SaveBar inherits Rectangle {
+    height: 52px;
+    background: Theme.canvas;
+    Rectangle {
+        y: 0;
+        width: parent.width;
+        height: 1px;
+        background: Theme.border;
+    }
+    HorizontalLayout {
+        padding-left: Theme.space-6;
+        padding-right: Theme.space-6;
+        spacing: Theme.space-3;
+        alignment: center;
+        Rectangle {
+            width: 7px;
+            height: 7px;
+            border-radius: 4px;
+            background: SettingsState.dirty ? Theme.accent : Theme.border-strong;
+        }
+        Text {
+            text: SettingsState.save-words;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            font-weight: SettingsState.dirty ? Theme.weight-medium : Theme.weight-regular;
+            vertical-alignment: center;
+        }
+        if SettingsState.save-where != "": Text {
+            text: SettingsState.save-where;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        if SettingsState.save-where == "": Rectangle { horizontal-stretch: 1; }
+        Button {
+            text: @tr("Discard");
+            kind: ButtonKind.ghost;
+            enabled: SettingsState.dirty;
+            clicked => { SettingsState.discard(); }
+        }
+        Button {
+            text: @tr("Save changes");
+            kind: ButtonKind.primary;
+            enabled: SettingsState.dirty;
+            min-width: 132px;
+            clicked => { SettingsState.save(); }
+        }
+    }
+}
+
+component DevBanner inherits Rectangle {
+    height: banner.preferred-height + 2 * Theme.space-3;
+    border-radius: Theme.radius-md;
+    background: Theme.accent.mix(Theme.surface, 0.1);
+    border-width: 1px;
+    border-color: Theme.accent.mix(transparent, 0.35);
+    banner := HorizontalLayout {
+        x: Theme.space-3;
+        y: Theme.space-3;
+        width: parent.width - 2 * Theme.space-3;
+        spacing: Theme.space-3;
+        alignment: center;
+        Text {
+            text: "DEV";
+            color: Theme.accent;
+            font-size: Theme.font-xs;
+            font-weight: Theme.weight-medium;
+            vertical-alignment: center;
+        }
+        Text {
+            text: @tr("Development instance: albums, settings and cache live in");
+            color: Theme.text-secondary;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            text: SettingsState.dev-home;
+            color: Theme.accent-text;
+            font-size: Theme.font-xs;
+            font-family: "monospace";
+            vertical-alignment: center;
+        }
+        Text {
+            text: @tr(". Your production library (");
+            color: Theme.text-secondary;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+        }
+        Text {
+            text: "~/.conrod";
+            color: Theme.accent-text;
+            font-size: Theme.font-xs;
+            font-family: "monospace";
+            vertical-alignment: center;
+        }
+        Text {
+            text: @tr(") is untouched.");
+            color: Theme.text-secondary;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+        }
+        Rectangle { horizontal-stretch: 1; }
+        Button {
+            text: @tr("Open data folder");
+            kind: ButtonKind.ghost;
+            clicked => { SettingsState.open-data-folder(); }
+        }
+    }
+}
+
+// ── the page ───────────────────────────────────────────────────────
+
+export component SettingsPage inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: Theme.canvas;
+
+    // A layout nested in a Rectangle takes only its preferred size, so the
+    // page's own layout is given the whole plate.
+    root-layout := VerticalLayout {
+        width: parent.width;
+        height: parent.height;
+        spacing: 0px;
+        if AppState.dev: DevBanner { }
+
+        HorizontalLayout {
+            vertical-stretch: 1;
+            SettingsNav { }
+
+            // The one 980 px column of cards, scrolling under its own bar.
+            ScrollPane {
+                horizontal-stretch: 1;
+                column := Rectangle {
+                    x: Theme.space-6;
+                    width: min(980px, parent.width - 2 * Theme.space-6);
+                    height: stack.preferred-height + 2 * Theme.space-6;
+                    background: transparent;
+                    stack := VerticalLayout {
+                        y: Theme.space-6;
+                        width: 100%;
+                        spacing: Theme.space-4;
+
+                        // The head: the section's name, or Settings while searching.
+                        VerticalLayout {
+                            spacing: 4px;
+                            Text {
+                                text: SettingsState.heading;
+                                color: Theme.text;
+                                // React's h2: --fs-xl (20 px), weight 500.
+                                font-size: 20px;
+                                font-weight: Theme.weight-medium;
+                            }
+                            if SettingsState.show-lede: Text {
+                                text: @tr("Defaults for new imports. Albums keep their own choices.");
+                                color: Theme.text-secondary;
+                                font-size: Theme.font-sm;
+                            }
+                        }
+
+                        // The AI card (L52a) is another lane's view, hosted where
+                        // the catalogue puts the ai-models section: first in Photo reading.
+                        if SettingsState.active == "photo-reading" && !SettingsState.searching: AiSettingsView {
+                            height: max(240px, root.height - 260px);
+                        }
+
+                        if SettingsState.searching: VerticalLayout {
+                            spacing: Theme.space-4;
+                            HorizontalLayout {
+                                spacing: Theme.space-3;
+                                Text {
+                                    text: SettingsState.search-title;
+                                    color: Theme.text-secondary;
+                                    font-size: Theme.font-sm;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                }
+                                Button {
+                                    text: @tr("Clear search");
+                                    kind: ButtonKind.ghost;
+                                    clicked => { SettingsState.clear-search(); }
+                                }
+                            }
+                            if SettingsState.search-empty: Rectangle {
+                                height: empty-words.preferred-height + 24px + 36px;
+                                empty-words := Text {
+                                    y: 24px;
+                                    width: 100%;
+                                    text: @tr("Try “burst”, “plate”, “strictness” or “tray”.");
+                                    color: Theme.text-muted;
+                                    font-size: Theme.font-sm;
+                                }
+                            }
+                        }
+
+                        for card in SettingsState.cards: SettingsCard {
+                            data: card;
+                            page-width: root.width;
+                            folded(id) => { SettingsState.folded(id); }
+                            edited(key, words) => { SettingsState.edited(key, words); }
+                            numbered(key, value) => { SettingsState.numbered(key, value); }
+                            toggled(key, on) => { SettingsState.toggled(key, on); }
+                            selected(key, option) => { SettingsState.selected(key, option); }
+                        }
+                    }
+                }
+            }
+        }
+
+        SaveBar { }
+    }
+}

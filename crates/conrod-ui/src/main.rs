@@ -116,6 +116,11 @@ fn run() -> Result<(), String> {
         app.window()
             .set_size(slint::LogicalSize::new(width, height));
     }
+    // The engine's command pool is shared with the screens: Settings sends its
+    // saves through it once the engine is open.
+    let exec: std::rc::Rc<std::cell::RefCell<Option<bridge::exec::Exec>>> =
+        std::rc::Rc::new(std::cell::RefCell::new(None));
+
     // The palette. `--theme` names one for a snapshot and wins; with none the
     // stored pref is read, and Charcoal is the default.
     let theme = match cli.theme.as_deref() {
@@ -137,6 +142,15 @@ fn run() -> Result<(), String> {
     install_whats_new(&app, &shell);
     install_shell(&app, shell.clone());
     screens::kit::install(&app, cli.state.as_deref());
+    // Settings starts from the mock engine's own map on a `--mock` run, so a
+    // snapshot is whole before the engine thread answers; a real run adopts
+    // the engine's settings once it is open.
+    let seed = if cli.mock {
+        Some(bridge::mock::mock_settings())
+    } else {
+        None
+    };
+    let settings = screens::settings::install(&app, cli.tab.as_deref(), seed, exec.clone());
     // The filmstrip and the loupe demo (L33): its own mock frames and image
     // services. The services live until the window closes.
     let mut loupe: Option<screens::loupe_ctl::Services> = None;
@@ -219,8 +233,6 @@ fn run() -> Result<(), String> {
     // The engine is open: start the pump once and keep it for the run's life.
     let pump: std::rc::Rc<std::cell::RefCell<Option<Pump>>> =
         std::rc::Rc::new(std::cell::RefCell::new(None));
-    let exec: std::rc::Rc<std::cell::RefCell<Option<bridge::exec::Exec>>> =
-        std::rc::Rc::new(std::cell::RefCell::new(None));
 
     // The updater's entry points. The settings sheet that draws `UpdateState`
     // is L51's; this lane wires the launch check and the three calls it makes:
@@ -299,6 +311,7 @@ fn run() -> Result<(), String> {
         let engine_slot = engine_slot.clone();
         let pump = pump.clone();
         let exec = exec.clone();
+        let settings = settings.clone();
         let ai_state = ai_state.clone();
         adopt.start(
             slint::TimerMode::Repeated,
@@ -333,6 +346,9 @@ fn run() -> Result<(), String> {
                     {
                         *exec.borrow_mut() = Some(bridge::exec::Exec::new(engine.clone()));
                         *pump.borrow_mut() = Some(Pump::start(engine.clone(), &app));
+                        if let Some(exec) = exec.borrow().as_ref() {
+                            settings.load(&app, exec);
+                        }
                         // The review grid's demo page: the mock album's
                         // frames over the sheet (`--page grid-demo`).
                         if grid_demo {
@@ -1321,6 +1337,8 @@ struct Cli {
     /// `--mock` album size; L26's mock engine reads it.
     frames: Option<usize>,
     page: String,
+    /// `--tab`: which section of the page opens (Settings).
+    tab: Option<String>,
     /// Whether `--page` was given: with none, start-up lands the window.
     page_given: bool,
     state: Option<String>,
@@ -1362,6 +1380,7 @@ impl Cli {
                     cli.page = value("--page")?;
                     cli.page_given = true;
                 }
+                "--tab" => cli.tab = Some(value("--tab")?),
                 "--state" => cli.state = Some(value("--state")?),
                 "--theme" => cli.theme = Some(value("--theme")?),
                 "--snapshot" => cli.snapshot = Some(PathBuf::from(value("--snapshot")?)),
@@ -1394,6 +1413,7 @@ fn usage() -> &'static str {
   --page NAME            the page to open: splash, shell, library, review, loupe,
                          compare, scan, identify, known, benchmark, settings, kit
                          (default: start-up lands on library, or the wizard)
+  --tab NAME             the section a page opens on (Settings)
   --state NAME           open a page in this state (screens from L11)
   --theme NAME           charcoal, grey or light
   --window-size WxH      open at this logical size, e.g. 1440x920 (--size works too)

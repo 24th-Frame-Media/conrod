@@ -1,0 +1,954 @@
+//! The Settings page (`--page settings`).
+//!
+//! React's `Settings.tsx` with `SettingsFields.tsx`: the draft settings map,
+//! the dirty counts, the tab keys, search, and save/discard. The catalogue of
+//! tabs, sections and fields is `conrod_view::settings`; this module only
+//! arranges it for the Slint page and holds the draft the person edits.
+//!
+//! L51a fills the page frame and the ordinary field rows. The AI card (L52),
+//! the Lightroom bridge card and the wizard (L53), the Maintenance, About and
+//! Advanced tab bodies (L51b) are other lanes' and are not built here.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+
+use conrod_view::settings as catalog;
+use conrod_view::wizard::WIZARD_GROUPS;
+use serde_json::{Map, Value};
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+
+use crate::bridge::exec::Exec;
+use crate::{App, AppState, SettingsCardData, SettingsNavRow, SettingsRowData, SettingsState};
+
+/// The section-list entries this lane can show. Maintenance, About and
+/// Advanced are L51b's tab bodies; until they land their entries are hidden
+/// (see the lane report's Deviations).
+const VISIBLE_NAV: [&str; 5] = [
+    "culling",
+    "new-imports",
+    "photo-reading",
+    "files",
+    "lightroom",
+];
+
+/// One option of the shoot-type picker: the engine id and the words shown.
+struct Preset {
+    id: &'static str,
+    label: String,
+}
+
+struct Controller {
+    saved: Map<String, Value>,
+    draft: Map<String, Value>,
+    active: String,
+    query: String,
+    /// Advanced groups the person has opened.
+    open: std::collections::BTreeSet<String>,
+    presets: Vec<Preset>,
+    dev_home: String,
+    dev_path: String,
+}
+
+/// The page's handle: what stays alive between its callbacks, and the one
+/// call that needs the engine after it opens.
+#[derive(Clone)]
+pub struct SettingsScreen {
+    ctl: Arc<Mutex<Controller>>,
+}
+
+/// Fill the page's models and wire its actions. `tab` is `--tab`: a nav id or
+/// an old tab id (`identification`, `system`); `seed` is the settings map the
+/// page starts from (the mock's, on a `--mock` run).
+pub fn install(
+    app: &App,
+    tab: Option<&str>,
+    seed: Option<Value>,
+    exec: Rc<RefCell<Option<Exec>>>,
+) -> SettingsScreen {
+    let seed = seed.unwrap_or_else(|| {
+        serde_json::to_value(conrod_core::settings::Settings::default())
+            .unwrap_or_else(|_| Value::Object(Map::new()))
+    });
+    let map = seed.as_object().cloned().unwrap_or_default();
+    let active = tab
+        .map(catalog::resolve_nav)
+        .map(|nav| nav.id)
+        .filter(|id| VISIBLE_NAV.contains(id))
+        .unwrap_or("culling")
+        .to_string();
+    let dev = app.global::<AppState>().get_dev();
+    let root = conrod_core::settings::data_root();
+    let ctl = Arc::new(Mutex::new(Controller {
+        saved: map.clone(),
+        draft: map,
+        active,
+        query: String::new(),
+        open: std::collections::BTreeSet::new(),
+        presets: presets(),
+        dev_home: if dev {
+            conrod_view::dev_info::display_home(Some(&root.to_string_lossy()))
+        } else {
+            String::new()
+        },
+        dev_path: if dev {
+            root.to_string_lossy().into_owned()
+        } else {
+            String::new()
+        },
+    }));
+    ctl.lock().unwrap_or_else(|e| e.into_inner()).push(app);
+
+    let state = app.global::<SettingsState>();
+
+    {
+        let ctl = ctl.clone();
+        let weak = app.as_weak();
+        state.on_pick(move |id| {
+            if let Some(app) = weak.upgrade() {
+                let mut ctl = ctl.lock().unwrap_or_else(|e| e.into_inner());
+                ctl.pick(&id);
+                ctl.push(&app);
+            }
+        });
+    }
+    {
+        let ctl = ctl.clone();
+        let weak = app.as_weak();
+        state.on_nav_key(move |key| {
+            if let Some(app) = weak.upgrade() {
+                let mut ctl = ctl.lock().unwrap_or_else(|e| e.into_inner());
+                ctl.nav_key(&key);
+                ctl.push(&app);
+            }
+        });
+    }
+    {
+        let ctl = ctl.clone();
+        let weak = app.as_weak();
+        state.on_search_asked(move |words| {
+            if let Some(app) = weak.upgrade() {
+                let mut ctl = ctl.lock().unwrap_or_else(|e| e.into_inner());
+                ctl.query = words.to_string();
+                ctl.push(&app);
+            }
+        });
+    }
+    {
+        let ctl = ctl.clone();
+        let weak = app.as_weak();
+        state.on_clear_search(move || {
+            if let Some(app) = weak.upgrade() {
+                let mut ctl = ctl.lock().unwrap_or_else(|e| e.into_inner());
+                ctl.query.clear();
+                ctl.push(&app);
+            }
+        });
+    }
+    {
+        // A text or number field keeps its own focus and cursor: the draft
+        // changes, the cards are not rebuilt under the typing.
+        let ctl = ctl.clone();
+        let weak = app.as_weak();
+        state.on_edited(move |key, words| {
+            if let Some(app) = weak.upgrade() {
+                let mut ctl = ctl.lock().unwrap_or_else(|e| e.into_inner());
+                ctl.set_text(&key, &words);
+                ctl.refresh(&app);
+            }
+        });
+    }
+    {
+        let ctl = ctl.clone();
+        let weak = app.as_weak();
+        state.on_numbered(move |key, value| {
+            if let Some(app) = weak.upgrade() {
+                let mut ctl = ctl.lock().unwrap_or_else(|e| e.into_inner());
+                ctl.set_value(&key, serde_json::json!(value));
+                ctl.refresh(&app);
+            }
+        });
+    }
+    {
+        let ctl = ctl.clone();
+        let weak = app.as_weak();
+        state.on_toggled(move |key, on| {
+            if let Some(app) = weak.upgrade() {
+                let mut ctl = ctl.lock().unwrap_or_else(|e| e.into_inner());
+                ctl.set_value(&key, Value::Bool(on));
+                ctl.push(&app);
+            }
+        });
+    }
+    {
+        let ctl = ctl.clone();
+        let weak = app.as_weak();
+        state.on_selected(move |key, option| {
+            if let Some(app) = weak.upgrade() {
+                let mut ctl = ctl.lock().unwrap_or_else(|e| e.into_inner());
+                ctl.set_value(&key, Value::String(option.to_string()));
+                ctl.push(&app);
+            }
+        });
+    }
+    {
+        let ctl = ctl.clone();
+        let weak = app.as_weak();
+        state.on_folded(move |id| {
+            if let Some(app) = weak.upgrade() {
+                let mut ctl = ctl.lock().unwrap_or_else(|e| e.into_inner());
+                if !ctl.open.remove(id.as_str()) {
+                    ctl.open.insert(id.to_string());
+                }
+                ctl.push(&app);
+            }
+        });
+    }
+    {
+        let ctl = ctl.clone();
+        let exec = exec.clone();
+        let weak = app.as_weak();
+        state.on_save(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let draft = {
+                let ctl = ctl.lock().unwrap_or_else(|e| e.into_inner());
+                Value::Object(ctl.draft.clone())
+            };
+            if exec.borrow().is_none() {
+                // No engine in this run (the headless page): the draft is the
+                // saved map, so the bar still settles.
+                let mut ctl = ctl.lock().unwrap_or_else(|e| e.into_inner());
+                let saved = Value::Object(ctl.draft.clone());
+                ctl.accept_saved(&saved);
+                ctl.push(&app);
+                return;
+            }
+            // With an engine, its reply is the saved settings: adopt it when
+            // it comes back.
+            let ctl = ctl.clone();
+            let exec_ref = exec.borrow();
+            let exec = exec_ref.as_ref().expect("the engine was just checked");
+            exec.call(&app, "save_settings", draft, move |app, result| {
+                if let Ok(value) = result {
+                    let mut ctl = ctl.lock().unwrap_or_else(|e| e.into_inner());
+                    ctl.accept_saved(&value);
+                    ctl.push(app);
+                }
+            });
+        });
+    }
+    {
+        let ctl = ctl.clone();
+        let weak = app.as_weak();
+        state.on_discard(move || {
+            if let Some(app) = weak.upgrade() {
+                let mut ctl = ctl.lock().unwrap_or_else(|e| e.into_inner());
+                ctl.draft = ctl.saved.clone();
+                ctl.push(&app);
+            }
+        });
+    }
+    {
+        let ctl = ctl.clone();
+        state.on_open_data_folder(move || {
+            let path = ctl
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .dev_path
+                .clone();
+            if !path.is_empty() {
+                let _ = opener::open(path);
+            }
+        });
+    }
+
+    SettingsScreen { ctl }
+}
+
+impl SettingsScreen {
+    /// Read the engine's settings once it is open and put them on the page.
+    /// The mock's seed already matches, so a snapshot is stable either way.
+    pub fn load(&self, app: &App, exec: &Exec) {
+        let ctl = self.ctl.clone();
+        exec.call(app, "bootstrap", Value::Object(Map::new()), move |app, result| {
+            let Ok(value) = result else { return };
+            let Some(settings) = value.get("settings") else { return };
+            let mut ctl = ctl.lock().unwrap_or_else(|e| e.into_inner());
+            ctl.adopt(settings);
+            ctl.push(app);
+        });
+    }
+}
+
+impl Controller {
+    fn pick(&mut self, id: &str) {
+        self.active = catalog::resolve_nav(id).id.to_string();
+        self.query.clear();
+    }
+
+    fn nav_key(&mut self, key: &str) {
+        let ids = self.visible_ids();
+        if ids.is_empty() {
+            return;
+        }
+        let at = ids.iter().position(|id| *id == self.active).unwrap_or(0) as i64;
+        let n = ids.len() as i64;
+        let next = match key {
+            "down" => (at + 1) % n,
+            "up" => (at - 1 + n) % n,
+            "home" => 0,
+            "end" => n - 1,
+            _ => return,
+        };
+        self.active = ids[next as usize].to_string();
+        self.query.clear();
+    }
+
+    fn visible_ids(&self) -> Vec<&'static str> {
+        catalog::NAV
+            .iter()
+            .filter(|nav| VISIBLE_NAV.contains(&nav.id))
+            .map(|nav| nav.id)
+            .collect()
+    }
+
+    fn set_value(&mut self, key: &str, value: Value) {
+        if self.draft.contains_key(key) {
+            self.draft.insert(key.to_string(), value);
+        }
+    }
+
+    /// A typed string: numbers stay numbers, as React's `setValue` keeps them.
+    fn set_text(&mut self, key: &str, words: &str) {
+        let number = catalog::field_of(key).map(|field| field.kind) == Some(catalog::FieldKind::Number);
+        let value = if number {
+            words
+                .trim()
+                .parse::<f64>()
+                .map(|value| serde_json::json!(value))
+                .unwrap_or(Value::Null)
+        } else {
+            Value::String(words.to_string())
+        };
+        self.set_value(key, value);
+    }
+
+    fn adopt(&mut self, value: &Value) {
+        if let Some(map) = value.as_object() {
+            self.saved = map.clone();
+            self.draft = map.clone();
+        }
+    }
+
+    fn accept_saved(&mut self, value: &Value) {
+        let map = value
+            .get("settings")
+            .and_then(Value::as_object)
+            .cloned()
+            .or_else(|| value.as_object().cloned());
+        if let Some(map) = map {
+            if !map.is_empty() {
+                self.saved = map;
+            }
+        }
+        self.draft = self.saved.clone();
+    }
+
+    // ---- what the page shows -------------------------------------------
+
+    fn searching(&self) -> bool {
+        !self.query.trim().is_empty()
+    }
+
+    fn nav_rows(&self) -> Vec<SettingsNavRow> {
+        let dirty = catalog::dirty_nav(&self.draft, &self.saved);
+        catalog::NAV
+            .iter()
+            .filter(|nav| VISIBLE_NAV.contains(&nav.id))
+            .map(|nav| SettingsNavRow {
+                id: nav.id.into(),
+                label: nav.label.into(),
+                hint: nav.hint.into(),
+                dirty: *dirty.get(nav.id).unwrap_or(&0) as i32,
+                selected: !self.searching() && self.active == nav.id,
+            })
+            .collect()
+    }
+
+    fn cards(&self) -> Vec<SettingsCardData> {
+        if self.searching() {
+            return self.search_cards();
+        }
+        catalog::SECTIONS
+            .iter()
+            .filter(|section| catalog::nav_of_section(section.id, section.tab) == self.active)
+            .filter(|section| self.shown(section.id))
+            .map(|section| self.card(section, None))
+            .collect()
+    }
+
+    /// Sections this lane draws. The AI models card is L52's, the Lightroom
+    /// bridge card is L53's; both are left to their owners.
+    fn shown(&self, section: &str) -> bool {
+        !matches!(section, "ai-models" | "lightroom")
+    }
+
+    fn search_hits(&self) -> Vec<catalog::SearchHit> {
+        // The hit type is borrowed from the catalogue; keep the keys only.
+        catalog::search_fields(&self.query)
+            .into_iter()
+            .filter(|hit| self.draft.contains_key(hit.key))
+            .collect()
+    }
+
+    fn search_cards(&self) -> Vec<SettingsCardData> {
+        let hits = self.search_hits();
+        catalog::SECTIONS
+            .iter()
+            .filter_map(|section| {
+                let matches: Vec<&catalog::SearchHit> = hits
+                    .iter()
+                    .filter(|hit| hit.section == section.id)
+                    .collect();
+                if matches.is_empty() {
+                    return None;
+                }
+                let home = catalog::resolve_nav(catalog::nav_of_section(section.id, section.tab));
+                let mut card = self.card(section, Some(home.label));
+                card.rows = ModelRc::new(VecModel::from(
+                    matches
+                        .iter()
+                        .enumerate()
+                        .map(|(index, hit)| self.row(hit.key, index == 0))
+                        .collect::<Vec<_>>(),
+                ));
+                Some(card)
+            })
+            .collect()
+    }
+
+    fn card(&self, section: &catalog::Section, hint: Option<&str>) -> SettingsCardData {
+        let fields = catalog::fields_of(section.id)
+            .into_iter()
+            .filter(|field| self.draft.contains_key(field.key))
+            .collect::<Vec<_>>();
+        let changed = fields
+            .iter()
+            .filter(|field| {
+                !catalog::same_value(self.draft.get(field.key), self.saved.get(field.key))
+            })
+            .count() as i32;
+        let opened = !section.advanced || self.open.contains(section.id);
+        SettingsCardData {
+            id: section.id.into(),
+            title: section.title.into(),
+            hint: hint.unwrap_or(section.hint.unwrap_or("")).into(),
+            advanced: section.advanced,
+            opened,
+            has_changes: changed > 0,
+            dirty: changed,
+            rows: ModelRc::new(VecModel::from(
+                fields
+                    .iter()
+                    .enumerate()
+                    .map(|(index, field)| self.row(field.key, index == 0))
+                    .collect::<Vec<_>>(),
+            )),
+        }
+    }
+
+    fn row(&self, key: &str, first: bool) -> SettingsRowData {
+        let Some(field) = catalog::field_of(key) else {
+            return SettingsRowData::default();
+        };
+        let value = self.draft.get(key).cloned().unwrap_or(Value::Null);
+        let changed = !catalog::same_value(self.draft.get(key), self.saved.get(key));
+        let kind = match field.kind {
+            catalog::FieldKind::Toggle => "toggle",
+            catalog::FieldKind::Number => "number",
+            catalog::FieldKind::Segmented => "segmented",
+            catalog::FieldKind::Profile => "profile",
+            catalog::FieldKind::Workflow => "text",
+            catalog::FieldKind::Text => "text",
+        };
+        let text = word(&value);
+        let (options, labels, index): (Vec<SharedString>, Vec<SharedString>, i32) =
+            if field.kind == catalog::FieldKind::Profile {
+                let options: Vec<SharedString> =
+                    self.presets.iter().map(|p| p.id.into()).collect();
+                let labels: Vec<SharedString> =
+                    self.presets.iter().map(|p| p.label.clone().into()).collect();
+                let at = self.presets.iter().position(|p| p.id == text);
+                (options, labels, at.map_or(0, |at| at as i32))
+            } else {
+                (
+                    field.options.iter().map(|o| o.id.into()).collect(),
+                    field.options.iter().map(|o| o.name.into()).collect(),
+                    0,
+                )
+            };
+        let number = match &value {
+            Value::Number(n) => n.as_f64().unwrap_or(0.0),
+            Value::String(s) => s.parse().unwrap_or(0.0),
+            _ => 0.0,
+        };
+        SettingsRowData {
+            key: field.key.into(),
+            label: field.label.into(),
+            hint: field.hint.unwrap_or("").into(),
+            first,
+            has_changes: changed,
+            album: field.album,
+            kind: kind.into(),
+            text: text.into(),
+            number: number as f32,
+            decimals: if number.fract() == 0.0 { 0 } else { 2 },
+            checked: value.as_bool().unwrap_or(false),
+            unit: field.unit.unwrap_or("").into(),
+            options: ModelRc::new(VecModel::from(options)),
+            labels: ModelRc::new(VecModel::from(labels)),
+            index,
+        }
+    }
+
+    fn push(&self, app: &App) {
+        let state = app.global::<SettingsState>();
+        state.set_nav(ModelRc::new(VecModel::from(self.nav_rows())));
+        state.set_active(self.active.clone().into());
+        state.set_query(self.query.clone().into());
+        let searching = self.searching();
+        state.set_searching(searching);
+        if searching {
+            let hits = self.search_hits();
+            let query = self.query.trim();
+            state.set_heading("Settings".into());
+            state.set_show_lede(false);
+            state.set_search_empty(hits.is_empty());
+            state.set_search_title(
+                if hits.is_empty() {
+                    format!("No settings match “{query}”")
+                } else {
+                    format!(
+                        "{} matching “{query}”",
+                        conrod_view::format::plural(hits.len() as i64, "setting", "settings")
+                    )
+                }
+                .into(),
+            );
+        } else {
+            let nav = catalog::resolve_nav(&self.active);
+            state.set_heading(nav.label.into());
+            state.set_show_lede(nav.id != "about" && nav.id != "maintenance");
+            state.set_search_empty(false);
+            state.set_search_title("".into());
+        }
+        state.set_cards(ModelRc::new(VecModel::from(self.cards())));
+        state.set_dev_home(self.dev_home.clone().into());
+        state.set_dev_path(self.dev_path.clone().into());
+        self.refresh(app);
+    }
+
+    /// The parts that change on every keystroke: the nav's dots and the bar.
+    fn refresh(&self, app: &App) {
+        let state = app.global::<SettingsState>();
+        state.set_nav(ModelRc::new(VecModel::from(self.nav_rows())));
+        let changed = catalog::dirty_keys(&self.draft, &self.saved);
+        let count = changed.len() as i32;
+        let dirty = catalog::dirty_nav(&self.draft, &self.saved);
+        let tabs = catalog::NAV
+            .iter()
+            .filter(|nav| *dirty.get(nav.id).unwrap_or(&0) > 0)
+            .map(|nav| nav.label)
+            .collect::<Vec<_>>();
+        state.set_changed_count(count);
+        state.set_dirty(count > 0);
+        state.set_save_words(
+            if count > 0 {
+                conrod_view::format::plural(count as i64, "unsaved change", "unsaved changes")
+            } else {
+                "All changes saved".to_string()
+            }
+            .into(),
+        );
+        state.set_save_where(
+            if tabs.is_empty() {
+                String::new()
+            } else {
+                format!("in {}", tabs.join(", "))
+            }
+            .into(),
+        );
+    }
+}
+
+/// A JSON setting as the text a field shows.
+fn word(value: &Value) -> String {
+    match value {
+        Value::Null => String::new(),
+        Value::String(s) => s.clone(),
+        Value::Bool(on) => on.to_string(),
+        Value::Number(n) => n.to_string(),
+        other => other.to_string(),
+    }
+}
+
+/// The shoot types the profile row offers. The engine's enabled list is not
+/// on this branch yet (`capabilities::enabled_presets`); the wizard's groups
+/// are the import sheet's own list until it is.
+fn presets() -> Vec<Preset> {
+    WIZARD_GROUPS
+        .iter()
+        .flat_map(|group| {
+            group.choices.iter().map(move |choice| Preset {
+                id: choice.id,
+                label: format!("{} · {}", group.title, choice.title),
+            })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::window;
+    use serde_json::json;
+    use slint::platform::{Key, PointerEventButton, WindowEvent};
+    use slint::{LogicalPosition, LogicalSize, Model};
+
+    fn sample() -> Value {
+        let parts = [
+            json!({
+                "blur_strictness": "moderate", "burst_gap": 1.5,
+                "cull_blurred": true, "cull_exposure": true,
+                "scan_profile": "motorsport", "sharp_at": 0.8, "blurred_below": 0.5,
+                "auto_reject_below_stars": 0, "detect_conf": 0.35,
+                "min_box_fraction": 0.04, "max_vehicles_per_frame": 8,
+            }),
+            json!({
+                "read_plates": true, "read_numbers": true, "read_text": true,
+                "include_people": true, "use_quality_score": true, "use_vlm": true,
+                "vlm_reasoning": false, "read_action": true, "vlm_strategy": "round_robin",
+                "use_decider": false, "moments_transport": "auto",
+                "moments_strategy": "round_robin", "moments_vlm_fallback": true,
+                "moments_openrouter_model": "", "moments_openrouter_key": "",
+                "moments_opencode_model": "jev-1.13", "moments_opencode_key": "",
+            }),
+            json!({
+                "check_model_updates": true, "moments_threshold": 0.85,
+                "use_known_vehicles": true, "normalise_names": true, "entry_list": "",
+                "vlm_timeout": 120, "vlm_max_retries": 2, "vlm_input_edge": 1024,
+                "use_vehicle_classifier": true,
+            }),
+            json!({
+                "write_rating": true, "write_label": true, "write_caption": true,
+                "write_plate_keyword": true, "write_sidecar_for_raw": true,
+                "keyword_prefix": "conrod", "overwrite_rating": false,
+                "overwrite_label": false, "overwrite_caption": false,
+                "close_to_tray": false, "auto_apply": false, "pick_label": "Blue",
+                "lightroom_bridge": false,
+            }),
+        ];
+        let mut map = Map::new();
+        for part in parts {
+            if let Value::Object(source) = part {
+                for (key, value) in source {
+                    map.insert(key, value);
+                }
+            }
+        }
+        Value::Object(map)
+    }
+
+    fn page() -> crate::App {
+        let app = window();
+        // The testing backend's own font metrics are not the real ones: give
+        // the page room so no row is ever cut and the labels stay findable.
+        app.window()
+            .set_size(LogicalSize::new(1440.0, 2400.0));
+        app.global::<crate::AppState>().set_page("settings".into());
+        let exec = Rc::new(RefCell::new(None));
+        install(&app, Some("culling"), Some(sample()), exec);
+        settle(&app);
+        app
+    }
+
+    fn settle(app: &crate::App) {
+        app.window().dispatch_event(WindowEvent::PointerMoved {
+            position: LogicalPosition::new(0.0, 0.0),
+        });
+    }
+
+    fn at(app: &crate::App, label: &str) -> Option<(LogicalPosition, LogicalSize)> {
+        settle(app);
+        let found =
+            i_slint_backend_testing::ElementHandle::find_by_accessible_label(app, label).next()?;
+        Some((found.absolute_position(), found.size()))
+    }
+
+    /// The clickable element carrying `label`: a switch or a button, not the
+    /// words beside it.
+    fn at_control(app: &crate::App, label: &str) -> Option<(LogicalPosition, LogicalSize)> {
+        use i_slint_backend_testing::{AccessibleRole, ElementHandle};
+        settle(app);
+        let interactive = [
+            AccessibleRole::Button,
+            AccessibleRole::Switch,
+            AccessibleRole::RadioButton,
+            AccessibleRole::Spinbox,
+            AccessibleRole::TextInput,
+            AccessibleRole::Combobox,
+            AccessibleRole::Tab,
+        ];
+        ElementHandle::find_by_accessible_label(app, label)
+            .find(|element| element.accessible_role().is_some_and(|role| interactive.contains(&role)))
+            .map(|element| (element.absolute_position(), element.size()))
+    }
+
+    fn click(app: &crate::App, x: f32, y: f32) {
+        let position = LogicalPosition::new(x, y);
+        for event in [
+            WindowEvent::PointerMoved { position },
+            WindowEvent::PointerPressed {
+                position,
+                button: PointerEventButton::Left,
+            },
+            WindowEvent::PointerReleased {
+                position,
+                button: PointerEventButton::Left,
+            },
+        ] {
+            app.window().dispatch_event(event);
+        }
+    }
+
+    fn click_on(app: &crate::App, label: &str) {
+        let (at, size) = at_control(app, label).unwrap_or_else(|| panic!("{label} is on the page"));
+        click(app, at.x + size.width / 2.0, at.y + size.height / 2.0);
+    }
+
+    fn press(app: &crate::App, key: Key) {
+        let text: SharedString = key.into();
+        app.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        app.window()
+            .dispatch_event(WindowEvent::KeyReleased { text });
+    }
+
+    /// Every control a hand or a key can work says what it is.
+    #[test]
+    fn the_page_names_every_control() {
+        use i_slint_backend_testing::{AccessibleRole, ElementRoot};
+        use std::ops::ControlFlow;
+
+        let app = page();
+        let interactive = [
+            AccessibleRole::Button,
+            AccessibleRole::Checkbox,
+            AccessibleRole::Combobox,
+            AccessibleRole::RadioButton,
+            AccessibleRole::Slider,
+            AccessibleRole::Spinbox,
+            AccessibleRole::Switch,
+            AccessibleRole::Tab,
+            AccessibleRole::TextInput,
+        ];
+        let mut counted = 0;
+        let mut unnamed = Vec::new();
+        let mut roles = std::collections::BTreeSet::new();
+        app.root_element().visit_descendants(|element| {
+            let Some(role) = element.accessible_role() else {
+                return ControlFlow::<()>::Continue(());
+            };
+            if !interactive.contains(&role) {
+                return ControlFlow::Continue(());
+            }
+            counted += 1;
+            roles.insert(format!("{role:?}"));
+            let named = element
+                .accessible_label()
+                .is_some_and(|words| !words.trim().is_empty());
+            if !named {
+                unnamed.push(format!(
+                    "{role:?} {:?} at {:.0},{:.0}",
+                    element.id().unwrap_or_default(),
+                    element.absolute_position().x,
+                    element.absolute_position().y
+                ));
+            }
+            ControlFlow::Continue(())
+        });
+        assert!(counted >= 15, "only {counted} interactive controls on the page");
+        assert!(unnamed.is_empty(), "controls with no name: {unnamed:#?}");
+        // Every family of control the page uses is built, not just named.
+        for role in ["Button", "Switch", "Tab", "TextInput"] {
+            assert!(roles.contains(role), "the page has a {role}");
+        }
+        for label in [
+            "Find a setting",
+            "Culling",
+            "New imports",
+            "AI models",
+            "Files and metadata",
+            "Lightroom",
+            "Discard",
+            "Save changes",
+        ] {
+            assert!(
+                at(&app, label).is_some(),
+                "the page shows a control named {label}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_hidden_tabs_are_not_in_the_nav() {
+        let app = page();
+        let nav = app.global::<SettingsState>().get_nav();
+        let labels: Vec<String> = nav.iter().map(|row| row.label.to_string()).collect();
+        assert_eq!(
+            labels,
+            ["Culling", "New imports", "AI models", "Files and metadata", "Lightroom"]
+        );
+        for hidden in ["Maintenance", "About Conrod", "Advanced"] {
+            assert!(at(&app, hidden).is_none(), "{hidden} waits for L51b");
+        }
+    }
+
+    #[test]
+    fn the_section_list_moves_with_the_keys_and_wraps() {
+        let app = page();
+        let state = app.global::<SettingsState>();
+        click_on(&app, "Culling");
+        press(&app, Key::DownArrow);
+        assert_eq!(state.get_active(), "new-imports");
+        assert_eq!(state.get_heading(), "New imports");
+        press(&app, Key::UpArrow);
+        assert_eq!(state.get_active(), "culling");
+        press(&app, Key::End);
+        assert_eq!(state.get_active(), "lightroom");
+        press(&app, Key::DownArrow);
+        assert_eq!(state.get_active(), "culling", "the list wraps");
+        press(&app, Key::Home);
+        assert_eq!(state.get_active(), "culling");
+    }
+
+    #[test]
+    fn a_toggle_dirties_the_draft_and_discard_puts_it_back() {
+        let app = page();
+        let state = app.global::<SettingsState>();
+        assert!(!state.get_dirty());
+        click_on(&app, "Cull blurred frames");
+        assert!(state.get_dirty());
+        assert_eq!(state.get_changed_count(), 1);
+        assert!(state.get_save_words().contains("1 unsaved change"));
+        assert!(state.get_save_where().contains("Culling"));
+        click_on(&app, "Discard");
+        assert!(!state.get_dirty());
+        assert_eq!(state.get_changed_count(), 0);
+        assert_eq!(state.get_save_words(), "All changes saved");
+    }
+
+    #[test]
+    fn save_settles_the_bar_with_no_engine() {
+        let app = page();
+        let state = app.global::<SettingsState>();
+        click_on(&app, "Cull blurred frames");
+        assert!(state.get_dirty());
+        click_on(&app, "Save changes");
+        assert!(!state.get_dirty());
+        assert_eq!(state.get_save_words(), "All changes saved");
+    }
+
+    #[test]
+    fn the_search_lists_matching_fields_and_clears() {
+        let app = page();
+        let state = app.global::<SettingsState>();
+        state.invoke_find_a_setting("burst".into());
+        settle(&app);
+        assert!(state.get_searching());
+        assert_eq!(state.get_heading(), "Settings");
+        assert!(state.get_search_title().contains("matching “burst”"));
+        let cards = state.get_cards();
+        assert_eq!(cards.row_count(), 1);
+        assert_eq!(cards.row_data(0).unwrap().title, "Culling");
+        assert!(at(&app, "Burst gap").is_some());
+
+        state.invoke_find_a_setting("zzzz".into());
+        settle(&app);
+        assert!(state.get_search_empty());
+        assert_eq!(state.get_cards().row_count(), 0);
+
+        click_on(&app, "Clear search");
+        assert!(!state.get_searching());
+        assert_eq!(state.get_query(), "");
+        assert!(state.get_cards().row_count() > 0);
+    }
+
+    #[test]
+    fn each_filled_tab_shows_its_own_sections() {
+        let app = page();
+        let state = app.global::<SettingsState>();
+        let titles = |app: &crate::App| -> Vec<String> {
+            app.global::<SettingsState>()
+                .get_cards()
+                .iter()
+                .map(|card| card.title.to_string())
+                .collect()
+        };
+        state.invoke_pick_section("culling".into());
+        assert_eq!(titles(&app), ["Culling", "Detection tuning"]);
+        state.invoke_pick_section("new-imports".into());
+        assert_eq!(titles(&app), ["New albums"]);
+        state.invoke_pick_section("files".into());
+        assert_eq!(
+            titles(&app),
+            ["What Conrod writes", "Overwrite existing metadata", "Desktop"]
+        );
+        state.invoke_pick_section("lightroom".into());
+        assert_eq!(
+            titles(&app),
+            ["Write stars, picks and colour labels to your photos"]
+        );
+        state.invoke_pick_section("photo-reading".into());
+        let photo = titles(&app);
+        assert!(photo.contains(&"Known vehicles and names".to_string()));
+        assert!(photo.contains(&"Vision limits".to_string()));
+        assert!(!photo.contains(&"Photo helpers".to_string()), "the AI card is L52's");
+    }
+
+    #[test]
+    fn an_advanced_group_folds_and_unfolds() {
+        let app = page();
+        let state = app.global::<SettingsState>();
+        let card = |app: &crate::App, id: &str| {
+            app.global::<SettingsState>()
+                .get_cards()
+                .iter()
+                .find(|card| card.id == id)
+                .unwrap()
+        };
+        assert!(!card(&app, "detection-tuning").opened);
+        state.invoke_fold_section("detection-tuning".into());
+        assert!(card(&app, "detection-tuning").opened);
+        state.invoke_fold_section("detection-tuning".into());
+        assert!(!card(&app, "detection-tuning").opened);
+    }
+
+    #[test]
+    fn the_controller_keeps_numbers_as_numbers() {
+        let mut ctl = Controller {
+            saved: Map::new(),
+            draft: sample().as_object().unwrap().clone(),
+            active: "culling".into(),
+            query: String::new(),
+            open: Default::default(),
+            presets: presets(),
+            dev_home: String::new(),
+            dev_path: String::new(),
+        };
+        ctl.set_text("burst_gap", "2.25");
+        assert_eq!(ctl.draft["burst_gap"], json!(2.25));
+        ctl.set_text("keyword_prefix", "gold");
+        assert_eq!(ctl.draft["keyword_prefix"], json!("gold"));
+    }
+}
