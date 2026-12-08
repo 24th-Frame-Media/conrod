@@ -59,3 +59,28 @@ Foundation lanes added before Wave 4:
 - Tauri-only APIs (open path/url, version, prompt/confirm -> ConfirmSheet/Prompt sheet, file
   dialogs via rfd, CSV save, updater) go to **L60-os** (updater core already in L61).
 Every Wave 4 lane uses its split advice (a/b/c sub-lanes) by default.
+
+## Engine handoff (2026-12-08, from the backend/classifier agent's memory note)
+
+`feat/scan-focus-106` is merged into feat/slint-ui at 665558e (vehicle classifier, 1.0.6/1.0.7, the
+React min-window fixes). Re-merge it whenever it moves (the capability registry is still in
+progress there). The backend agent does no UI work; these are UI requirements for the lanes:
+
+- **Min window**: 900x620 (tauri.conf.json). Every screen must stay usable and readable at the
+  minimum; the engine agent tested 1411x793 and 862x594. React min-window fixes on that branch
+  (3c7a98e, 697d342, 9cc2062, 039594f, 31e7e4f, a2596b7, faf3a13, c39e43b) are spec: wrapped hint
+  bar keeps its bottom row in the window; loupe zoom tools and stage toggles do not collide. Each
+  screen lane adds a `--size 900x620` snapshot to its done-criteria.
+- **L42-inspector**: the `Classifier: <label> · <pct>%` line (Inspector.tsx:176-180, with its
+  tooltip) above the Details block, only when `facts.classifier` is present (engine sends it only
+  when the classifier's make agrees). Readable at the min window.
+- **Presets (L44, L51, L53 wizard, any preset picker)**: list ONLY enabled presets from the backend
+  (planned `capabilities::enabled_presets(&Settings)`, `Settings.preset_overrides`), never
+  `ShootPreset::ALL` or a hardcoded list; keep an `enabled` flag per entry. 13 vehicle presets
+  enabled by default; albums with a now-disabled preset still open and show their preset.
+- **Number fields** (race numbers anywhere: inspector edit, detections edit, filters): accept letters
+  too (C151, 103F), not digits-only.
+- **Model status/sizes (L52, L51 maintenance)**: read model names/sizes from the head JSON / the
+  models_status rows; never hardcode ONNX file names.
+- **Per-read availability**: show which reads (make/model, number, colour, plate, sponsor) are
+  available from the capability table when it lands, not assumed.
