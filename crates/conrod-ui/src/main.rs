@@ -175,6 +175,7 @@ fn run() -> Result<(), String> {
         ));
     }
     screens::scan::install(&app, cli.state.as_deref());
+    screens::scan_flow::install(&app, cli.state.as_deref(), exec.clone());
 
     // Frames drawn, for the snapshot's idle test.
     capture::install(&app);
@@ -708,7 +709,7 @@ fn apply_layout(app: &App, state: &mut ShellState) {
 }
 
 /// Put a sheet up: its id, its own switch, and the ones that were up away.
-fn open_sheet(app: &App, id: &str) {
+pub(crate) fn open_sheet(app: &App, id: &str) {
     if !navigation::sheet_exists(id) {
         return;
     }

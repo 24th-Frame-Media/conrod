@@ -353,7 +353,7 @@ fn stage(
 
 /// A running snapshot shaped like the mock engine's: the six cull stages in
 /// flight, the identify stages queued behind them, then group and pick.
-fn running_progress(with_more: bool) -> ScanProgress {
+pub(crate) fn running_progress(with_more: bool) -> ScanProgress {
     let failed = with_more.then_some("The sharpness model could not be loaded.");
     let stages = vec![
         stage("read", "Read", 120, 120, 6, 0, "done", false, None),

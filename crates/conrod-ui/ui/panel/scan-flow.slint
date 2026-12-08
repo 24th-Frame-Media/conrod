@@ -1,0 +1,476 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// The Scan page's flowchart, lane L47b: the numbered stage nodes with their six
+// status words, the links between them, the identify sub-nodes' Pause / Skip /
+// Run again controls with the skip confirmation, the greyed reason of a step
+// that is off, the shoot-type suggestion and the worker filter.
+//
+// Content and behaviour are the port of `frontend/src/components/FlowNode.tsx`
+// drawn from `conrod_view::surface` (`build_surface`); this file only lays the
+// node rows out. The look follows the shared tokens in `theme.slint` and the
+// kit controls in `controls.slint`.
+
+import { Theme } from "../theme.slint";
+import { Button, ButtonKind, Icon, TipArea } from "../controls.slint";
+
+/// One node of the flowchart, already worded by the surface model.
+export struct ScanFlowNode {
+    stage: string,
+    number: string,
+    label: string,
+    sub: string,
+    meta: string,
+    /// The words a tip shows under the sub line: `title || sub`.
+    title: string,
+    /// "pending" | "running" | "paused" | "skipped" | "done" | "failed".
+    word: string,
+    word-label: string,
+    tone: string,
+    /// The node box's state: active, pending, paused, skipped, done, failed, off.
+    state: string,
+    off: bool,
+    off-reason: string,
+    /// Where a greyed step can be switched on again.
+    shortcut: string,
+    /// The link before this node: "" | "flow" | "done".
+    link: string,
+    first: bool,
+    /// The stage id the worker filter narrows to, or "".
+    filter: string,
+    filter-title-show: string,
+    filter-title-clear: string,
+    /// The identify sub-node's controls, when it has any.
+    controls-label: string,
+    show-controls: bool,
+    pause-label: string,
+    pause-action: string,
+    pause-available: bool,
+    pause-paused: bool,
+    pause-has-paused: bool,
+    pause-title: string,
+    skip-label: string,
+    skip-action: string,
+    skip-available: bool,
+    skip-title: string,
+    skip-consequence: string,
+    skip-confirm-label: string,
+    rerun-label: string,
+    rerun-action: string,
+    rerun-available: bool,
+    rerun-title: string,
+    /// The shoot-type suggestion on the Decision node, when it is shown.
+    has-suggestion: bool,
+    suggestion-title: string,
+    suggestion-confidence: string,
+    suggestion-accept: string,
+    suggestion-accept-available: bool,
+    suggestion-note: string,
+    suggestion-tip: string,
+    suggestion-kind: string,
+}
+
+/// Everything the flowchart draws, filled by `src/screens/scan_flow.rs` from
+/// the ported surface model; the Slint tree only lays it out.
+export global ScanFlowState {
+    in-out property <[ScanFlowNode]> nodes;
+    in-out property <int> job-id: -1;
+    /// The worker filter, a stage id, or "". L47c narrows its lanes with it.
+    in-out property <string> filter;
+    /// `Showing {stage}`, and the filter chip's Clear button.
+    in-out property <string> filter-label;
+    /// The step whose Skip is being confirmed, and the surface's own words for
+    /// it. Empty `confirm-stage` means no confirmation is up.
+    in-out property <string> confirm-stage: "";
+    in-out property <string> confirm-action: "";
+    in-out property <string> confirm-title;
+    in-out property <string> confirm-consequence;
+    in-out property <bool> parallel: false;
+    in-out property <string> parallel-note;
+
+    /// One of the wires React sent: `stage_pause`, `stage_skip`, `stage_rerun`.
+    callback stage-control(string, string, bool, bool);
+    callback accept-type(string);
+    callback open-shoot();
+    callback set-filter(string);
+}
+
+// The line and its arrowhead between two nodes. A running link is the accent,
+// a finished one is green, and the rest stay the hairline.
+component FlowLink inherits Rectangle {
+    in property <string> tone: "";
+    property <color> ink: root.tone == "done" ? Theme.ok-green.mix(transparent, 0.55)
+        : root.tone == "flow" ? Theme.accent
+        : Theme.border-strong;
+    width: 18px;
+    height: 1px;
+    background: root.ink;
+    Path {
+        x: parent.width - 3px;
+        y: -3px;
+        width: 4px;
+        height: 7px;
+        commands: "M0 0 L3.5 3.5 L0 7";
+        stroke: root.ink;
+        stroke-width: 1px;
+        fill: transparent;
+    }
+}
+
+// One status mark: a tick for a finished stage, a cross for a failed one, a
+// live dot while it runs, and nothing for the rest.
+component WordMark inherits Rectangle {
+    in property <string> word: "";
+    width: 12px;
+    height: 12px;
+    background: transparent;
+    if root.word == "done": Icon {
+        source: @image-url("../icons/check.svg");
+        tint: Theme.ok-green;
+        icon-size: 12px;
+    }
+    if root.word == "failed": Icon {
+        source: @image-url("../icons/x.svg");
+        tint: Theme.warn-red;
+        icon-size: 12px;
+    }
+    if root.word == "running": Rectangle {
+        x: 2px;
+        y: 2px;
+        width: 8px;
+        height: 8px;
+        border-radius: 4px;
+        background: Theme.accent;
+    }
+}
+
+// The card of one node. A plain stage is itself the worker-filter button; an
+// identify sub-node is a group holding its real buttons in a row.
+component FlowCard inherits Rectangle {
+    in property <ScanFlowNode> node;
+    in property <bool> selected: false;
+    in property <bool> narrow: false;
+    property <bool> filterable: root.node.filter != "" && !root.node.off;
+
+    width: root.narrow ? 132px : 150px;
+    height: body.preferred-height + 2 * Theme.space-3;
+    border-radius: Theme.radius-md;
+    border-width: 1px;
+    border-color: root.selected ? Theme.text-dim
+        : root.node.state == "failed" ? Theme.warn-red.mix(transparent, 0.55)
+        : root.node.state == "paused" ? Theme.warn-yellow.mix(transparent, 0.45)
+        : root.node.state == "active" ? Theme.border-strong
+        : Theme.border;
+    background: root.node.state == "failed" ? Theme.warn-red.mix(Theme.surface, 0.92)
+        : root.selected ? Theme.raised
+        : root.node.state == "active" ? Theme.raised
+        : Theme.surface;
+    opacity: root.node.state == "pending" ? 0.55
+        : root.node.state == "skipped" ? 0.7
+        : root.node.off ? 0.62
+        : 1;
+    // A plain stage filters the worker lanes; a sub-node says what the group
+    // of controls is for. Both are named through the overlays at the end.
+    if root.filterable: Rectangle {
+        width: 100%;
+        height: 100%;
+        background: transparent;
+        accessible-role: AccessibleRole.button;
+        accessible-label: root.selected ? root.node.filter-title-clear : root.node.filter-title-show;
+        accessible-action-default => {
+            ScanFlowState.set-filter(root.selected ? "" : root.node.filter);
+        };
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                ScanFlowState.set-filter(root.selected ? "" : root.node.filter);
+            }
+        }
+    }
+    if !root.filterable && root.node.show-controls: Rectangle {
+        width: 100%;
+        height: 100%;
+        background: transparent;
+        accessible-role: AccessibleRole.groupbox;
+        accessible-label: root.node.controls-label;
+    }
+
+    body := VerticalLayout {
+        x: Theme.space-3;
+        y: Theme.space-3;
+        width: parent.width - 2 * Theme.space-3;
+        spacing: 3px;
+        // The number on the left, the six-word status on the right, exactly
+        // the row React's `.id-node-top` draws.
+        HorizontalLayout {
+            spacing: Theme.space-1;
+            Text {
+                text: root.node.number;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: root.node.word-label;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            WordMark { word: root.node.word; }
+        }
+        Text {
+            text: root.node.label;
+            color: root.node.state == "failed" ? Theme.warn-red : Theme.text;
+            font-size: Theme.font-xs;
+            font-weight: Theme.weight-medium;
+            overflow: elide;
+        }
+        // The plain reason, with the whole sentence under the pointer.
+        Rectangle {
+            height: sub-text.preferred-height;
+            width: 100%;
+            background: transparent;
+            sub-text := Text {
+                text: root.node.sub;
+                color: root.node.state == "failed" ? Theme.warn-red : Theme.text-muted;
+                font-size: Theme.font-xs;
+                overflow: elide;
+            }
+            TipArea {
+                words: root.node.title != "" ? root.node.title : root.node.sub;
+            }
+        }
+        if root.node.meta != "": Rectangle {
+            height: meta-text.preferred-height;
+            width: 100%;
+            background: transparent;
+            meta-text := Text {
+                text: root.node.meta;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                overflow: elide;
+            }
+            TipArea {
+                words: root.node.meta;
+            }
+        }
+
+        // A greyed step: a plain reason and the way to switch it back on.
+        if root.node.off: VerticalLayout {
+            spacing: Theme.space-1;
+            Text {
+                text: root.node.off-reason;
+                color: Theme.text-dim;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+            }
+            Button {
+                text: root.node.shortcut;
+                kind: ButtonKind.ghost;
+                clicked => { ScanFlowState.open-shoot(); }
+            }
+        }
+
+        // Pause / Resume, Skip and Run again: only the identify sub-nodes
+        // carry them, as React's `showControls` does.
+        if root.node.show-controls: FlexboxLayout {
+            spacing: Theme.space-1;
+            Button {
+                text: root.node.pause-label;
+                kind: ButtonKind.ghost;
+                enabled: root.node.pause-available;
+                tip: root.node.pause-title;
+                clicked => {
+                    ScanFlowState.stage-control(root.node.pause-action, root.node.stage,
+                        root.node.pause-paused, root.node.pause-has-paused);
+                }
+            }
+            Button {
+                text: root.node.skip-label;
+                kind: ButtonKind.ghost;
+                enabled: root.node.skip-available;
+                tip: root.node.skip-title;
+                clicked => {
+                    ScanFlowState.confirm-stage = root.node.stage;
+                    ScanFlowState.confirm-action = root.node.skip-action;
+                    ScanFlowState.confirm-title = root.node.skip-confirm-label;
+                    ScanFlowState.confirm-consequence = root.node.skip-consequence;
+                }
+            }
+            Button {
+                text: root.node.rerun-label;
+                kind: ButtonKind.ghost;
+                enabled: root.node.rerun-available;
+                tip: root.node.rerun-title;
+                clicked => {
+                    ScanFlowState.stage-control(root.node.rerun-action, root.node.stage, false, false);
+                }
+            }
+        }
+
+        // The shoot-type suggestion, on the Decision node only.
+        if root.node.has-suggestion: Rectangle {
+            border-radius: Theme.radius-sm;
+            border-width: 1px;
+            border-color: Theme.accent.mix(transparent, 0.4);
+            background: Theme.accent.mix(Theme.surface, 0.92);
+            height: suggest-body.preferred-height + 2 * Theme.space-2;
+            suggest-body := VerticalLayout {
+                x: Theme.space-2;
+                y: Theme.space-2;
+                width: parent.width - 2 * Theme.space-2;
+                spacing: Theme.space-1;
+                Rectangle {
+                    height: suggest-title.preferred-height;
+                    width: 100%;
+                    background: transparent;
+                    suggest-title := Text {
+                        text: root.node.suggestion-title;
+                        color: Theme.text;
+                        font-size: Theme.font-xs;
+                        font-weight: Theme.weight-medium;
+                        wrap: word-wrap;
+                    }
+                    TipArea {
+                        words: root.node.suggestion-tip;
+                    }
+                }
+                Text {
+                    text: root.node.suggestion-confidence;
+                    color: Theme.warn-yellow;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                }
+                if root.node.suggestion-accept-available: Button {
+                    text: root.node.suggestion-accept;
+                    kind: ButtonKind.primary;
+                    clicked => { ScanFlowState.accept-type(root.node.suggestion-kind); }
+                }
+                Text {
+                    text: root.node.suggestion-note;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+}
+
+// One row of a flow: the link, when there is one, then the card.
+component FlowCell inherits HorizontalLayout {
+    in property <ScanFlowNode> node;
+    in property <bool> selected: false;
+    spacing: 0px;
+    width: 150px;
+    if !root.node.first: FlowLink { tone: root.node.link; }
+    FlowCard {
+        node: root.node;
+        selected: root.selected;
+        narrow: !root.node.first;
+        vertical-stretch: 1;
+    }
+}
+
+export component ScanFlow inherits VerticalLayout {
+    spacing: Theme.space-2;
+    horizontal-stretch: 3;
+
+    // The worker filter set by a plain node, with its one way out.
+    if ScanFlowState.filter != "": HorizontalLayout {
+        spacing: Theme.space-2;
+        cross-axis-alignment: center;
+        Rectangle {
+            height: 28px;
+            border-radius: Theme.radius-sm;
+            border-width: 1px;
+            border-color: Theme.border-strong;
+            background: Theme.raised;
+            HorizontalLayout {
+                padding-left: Theme.space-3;
+                padding-right: Theme.space-1;
+                spacing: Theme.space-2;
+                alignment: center;
+                Text {
+                    text: ScanFlowState.filter-label;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-xs;
+                    vertical-alignment: center;
+                }
+                Button {
+                    text: @tr("Clear");
+                    kind: ButtonKind.ghost;
+                    tip: @tr("Show all workers");
+                    clicked => { ScanFlowState.set-filter(""); }
+                }
+            }
+        }
+    }
+
+    // The nodes scroll sideways when the column is narrower than the flow, as
+    // React's `overflow-x: auto` row does.
+    flick := Flickable {
+        width: 100%;
+        height: row.preferred-height;
+        interactive: true;
+        row := HorizontalLayout {
+            spacing: 0px;
+            for node in ScanFlowState.nodes: FlowCell {
+                node: node;
+                selected: ScanFlowState.filter == node.filter && node.filter != "";
+            }
+        }
+    }
+
+    // Skip asks first, with the plain consequence the snapshot carried. It sits
+    // under the flow so the confirmation is never clipped by the sideways
+    // scroller, and names the step it belongs to.
+    if ScanFlowState.confirm-stage != "": Rectangle {
+        border-radius: Theme.radius-md;
+        border-width: 1px;
+        border-color: Theme.warn-yellow.mix(transparent, 0.45);
+        background: Theme.warn-yellow.mix(Theme.surface, 0.91);
+        accessible-role: AccessibleRole.groupbox;
+        accessible-label: ScanFlowState.confirm-title;
+        height: confirm-body.preferred-height + 2 * Theme.space-3;
+        confirm-body := VerticalLayout {
+            x: Theme.space-3;
+            y: Theme.space-3;
+            width: parent.width - 2 * Theme.space-3;
+            spacing: Theme.space-2;
+            Text {
+                text: ScanFlowState.confirm-consequence;
+                color: Theme.text;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                spacing: Theme.space-2;
+                alignment: end;
+                Button {
+                    text: @tr("Cancel");
+                    kind: ButtonKind.ghost;
+                    clicked => { ScanFlowState.confirm-stage = ""; }
+                }
+                Button {
+                    text: @tr("Skip this step");
+                    kind: ButtonKind.primary;
+                    clicked => {
+                        ScanFlowState.stage-control(ScanFlowState.confirm-action,
+                            ScanFlowState.confirm-stage, false, false);
+                        ScanFlowState.confirm-stage = "";
+                    }
+                }
+            }
+        }
+    }
+
+    if ScanFlowState.parallel: Text {
+        text: ScanFlowState.parallel-note;
+        color: Theme.text-muted;
+        font-size: Theme.font-xs;
+        wrap: word-wrap;
+    }
+}
