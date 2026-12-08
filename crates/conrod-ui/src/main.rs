@@ -68,6 +68,11 @@ fn run() -> Result<(), String> {
         app.window()
             .set_size(slint::LogicalSize::new(width, height));
     }
+    // The engine's command pool is shared with the screens: Settings sends its
+    // saves through it once the engine is open.
+    let exec: std::rc::Rc<std::cell::RefCell<Option<bridge::exec::Exec>>> =
+        std::rc::Rc::new(std::cell::RefCell::new(None));
+
     // The theme and the kit gallery's sample data. `--theme` names one of the
     // three palettes; anything else stays Charcoal. `--state` opens an overlay
     // over the gallery for a snapshot (`sheet`, `confirm`, `toast`).
@@ -78,6 +83,15 @@ fn run() -> Result<(), String> {
     };
     app.global::<Theme>().set_name(theme.into());
     screens::kit::install(&app, cli.state.as_deref());
+    // Settings starts from the mock engine's own map on a `--mock` run, so a
+    // snapshot is whole before the engine thread answers; a real run adopts
+    // the engine's settings once it is open.
+    let seed = if cli.mock {
+        Some(bridge::mock::mock_settings())
+    } else {
+        None
+    };
+    let settings = screens::settings::install(&app, cli.tab.as_deref(), seed, exec.clone());
 
     // Frames drawn, for the snapshot's idle test.
     capture::install(&app);
@@ -144,8 +158,6 @@ fn run() -> Result<(), String> {
 
     // The engine is open: start the pump once and keep it for the run's life.
     let pump: std::rc::Rc<std::cell::RefCell<Option<Pump>>> =
-        std::rc::Rc::new(std::cell::RefCell::new(None));
-    let exec: std::rc::Rc<std::cell::RefCell<Option<bridge::exec::Exec>>> =
         std::rc::Rc::new(std::cell::RefCell::new(None));
 
     // The updater's entry points. The settings sheet that draws `UpdateState`
@@ -223,6 +235,7 @@ fn run() -> Result<(), String> {
         let engine_slot = engine_slot.clone();
         let pump = pump.clone();
         let exec = exec.clone();
+        let settings = settings.clone();
         adopt.start(
             slint::TimerMode::Repeated,
             Duration::from_millis(50),
@@ -256,6 +269,9 @@ fn run() -> Result<(), String> {
                     {
                         *exec.borrow_mut() = Some(bridge::exec::Exec::new(engine.clone()));
                         *pump.borrow_mut() = Some(Pump::start(engine, &app));
+                        if let Some(exec) = exec.borrow().as_ref() {
+                            settings.load(&app, exec);
+                        }
                         adopted.set(true);
                     }
                 }
@@ -340,6 +356,8 @@ struct Cli {
     /// `--mock` album size; L26's mock engine reads it.
     frames: Option<usize>,
     page: String,
+    /// `--tab`: which section of the page opens (Settings).
+    tab: Option<String>,
     state: Option<String>,
     theme: Option<String>,
     snapshot: Option<PathBuf>,
@@ -374,10 +392,11 @@ impl Cli {
                     );
                 }
                 "--page" => cli.page = value("--page")?,
+                "--tab" => cli.tab = Some(value("--tab")?),
                 "--state" => cli.state = Some(value("--state")?),
                 "--theme" => cli.theme = Some(value("--theme")?),
                 "--snapshot" => cli.snapshot = Some(PathBuf::from(value("--snapshot")?)),
-                "--window-size" => {
+                "--window-size" | "--size" => {
                     let text = value("--window-size")?;
                     cli.window_size = Some(parse_size(&text)?);
                 }
@@ -403,9 +422,11 @@ fn usage() -> &'static str {
   --frames N             the mock album's frame count (L26)
   --dev                  the isolated development instance (~/.conrod-dev, [DEV] title)
   --page NAME            the page to open (default: splash)
+  --tab NAME             the section a page opens on (Settings)
   --state NAME           open a page in this state (screens from L11)
   --theme NAME           charcoal, grey or light (theme from L11)
   --window-size WxH      open at this logical size, e.g. 1440x920
+  --size WxH             the same as --window-size
   --snapshot FILE        write a PNG once the window is idle, then quit
   --sheet NAME           open a sheet before the snapshot (sheets from L13)
   --press KEY            press a key before the snapshot

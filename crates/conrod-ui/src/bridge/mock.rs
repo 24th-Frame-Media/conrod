@@ -168,7 +168,7 @@ fn size_facts(model: &str, size: &str) -> (u64, f64) {
 
 /// The browser mock's default settings object, merged over the engine's own
 /// defaults so every field a settings screen reads is present.
-fn mock_settings() -> Value {
+pub(crate) fn mock_settings() -> Value {
     let mut settings = serde_json::to_value(Settings::default()).unwrap_or_else(|_| json!({}));
     let service = |id: &str, provider: &str, model: &str| {
         json!({
