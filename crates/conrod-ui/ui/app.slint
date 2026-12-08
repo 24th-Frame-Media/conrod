@@ -7,6 +7,7 @@ import { KitPage, KitState } from "panel/kit.slint";
 import { Breadcrumb, TitleBar, WindowEdges } from "panel/titlebar.slint";
 import { Theme } from "theme.slint";
 import { GridState, PhotoGrid } from "panel/photo-grid.slint";
+import { ScanPage } from "panel/scan.slint";
 
 // Every global and struct the Rust side names must be exported from the
 // window, not just the file that defines it.
@@ -20,6 +21,7 @@ export { KitState } from "panel/kit.slint";
 export { Chrome, Breadcrumb } from "panel/titlebar.slint";
 export { GridState } from "panel/photo-grid.slint";
 export { Thumb, ThumbChips, CellRow, GridPlace } from "panel/thumb-cell.slint";
+export { ScanState, ScanFoundRow, ScanStepRow, ScanHoldRow, ScanQueueRow, ScanFailedRow } from "panel/scan.slint";
 export { Theme } from "theme.slint";
 export { ChipData, RangeFacet, BarPart, ToastNote } from "controls.slint";
 
@@ -222,9 +224,17 @@ export component App inherits Window {
         height: parent.height - 40px;
     }
 
+    // The Scan page (L47a): notices, hero and progress.
+    ScanPage {
+        visible: AppState.page == "scan";
+        y: 40px;
+        height: parent.height - 40px;
+    }
+
     // The resize border last, so its 4 px cells take the edges over every page
     // and the strip. Only the cells take presses.
     WindowEdges {
         resize-window(direction) => { root.resize-window(direction); }
     }
+
 }

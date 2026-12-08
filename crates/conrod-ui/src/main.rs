@@ -81,6 +81,7 @@ fn run() -> Result<(), String> {
     };
     app.global::<Theme>().set_name(theme.into());
     screens::kit::install(&app, cli.state.as_deref());
+    screens::scan::install(&app, cli.state.as_deref());
 
     // Frames drawn, for the snapshot's idle test.
     capture::install(&app);

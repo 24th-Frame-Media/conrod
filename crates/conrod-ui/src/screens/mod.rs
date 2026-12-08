@@ -5,3 +5,4 @@
 
 pub mod grid_ctl;
 pub mod kit;
+pub mod scan;
