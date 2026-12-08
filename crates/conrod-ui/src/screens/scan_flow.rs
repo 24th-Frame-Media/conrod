@@ -1,0 +1,841 @@
+//! The Scan page's flowchart (`--page scan --state running-details`), lane
+//! L47b.
+//!
+//! It draws the numbered stage nodes the engine's run will take, their six
+//! status words, the links between them, the identify sub-nodes' Pause / Skip /
+//! Run again controls (with the skip confirmation), the greyed reason of a step
+//! that is off and the shoot-type suggestion, plus the worker filter a plain
+//! node sets.
+//!
+//! Every node, word, control and consequence comes from the ported
+//! `conrod_view::surface::build_surface`; this module only turns that model into
+//! the Slint rows and sends the controls' exact wire calls through the shared
+//! engine pool. Nothing is invented here and nothing is local-only: Pause, Skip,
+//! Run again and Accept type all reach the engine.
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use serde_json::{json, Value};
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
+
+use conrod_view::i18n::t;
+use conrod_view::surface::{
+    build_surface, Control, RunSnapshot, Surface, SurfaceContext, SurfaceNode, TypeSuggestion,
+};
+use conrod_view::types::Settings;
+
+use crate::bridge::exec::Exec;
+use crate::screens::scan;
+use crate::{App, ScanFlowNode, ScanFlowState, ScanState};
+
+/// Fill the flow and wire its controls. `state` is `--state`: the running
+/// fixture (`running`), the same page with the Details fold already open
+/// (`running-details`), or the fixture with the holds and failures (`holds`).
+/// `exec` is the shared command pool; it stays empty until the engine opens, and
+/// every control waits for it.
+pub fn install(app: &App, state: Option<&str>, exec: Rc<RefCell<Option<Exec>>>) {
+    let with_more = state == Some("holds");
+    let progress = scan::running_progress(with_more);
+    let settings = fixture_settings();
+    let album = fixture_album();
+    let surface = build_surface(
+        &RunSnapshot {
+            stages: progress.pipeline.stages.clone(),
+            paused: false,
+            view_state: None,
+        },
+        &SurfaceContext {
+            settings: Some(&settings),
+            album: Some(&album),
+            identify_vram: None,
+            decision_service: None,
+            subject: None,
+            job_id: Some(progress.job_id),
+        },
+    );
+    show(app, &surface);
+
+    let accepted = Rc::new(Cell::new(false));
+    let filter = Rc::new(RefCell::new(String::new()));
+    wire(app, exec, surface, accepted, filter);
+
+    if state == Some("running-details") {
+        app.global::<ScanState>().set_details_open(true);
+    }
+}
+
+/// The resolved settings the fixture's nodes are drawn against: every identify
+/// step on, so the chart shows the steps a default vehicle shoot runs, and the
+/// shoot type left to the engine's suggestion.
+fn fixture_settings() -> Settings {
+    let mut settings = Settings::new();
+    for key in [
+        "identify_ocr",
+        "read_plates",
+        "read_numbers",
+        "read_text",
+        "identify_decision",
+        "moments_detect",
+        "use_decider",
+        "use_vlm",
+    ] {
+        settings.insert(key.to_string(), json!(true));
+    }
+    settings.insert("moments_backend".to_string(), json!("decider"));
+    settings.insert("scan_profile".to_string(), json!("motorsport"));
+    settings.insert("identify_vision_workers".to_string(), json!(2));
+    settings.insert("identify_decision_workers".to_string(), json!(1));
+    settings
+}
+
+/// An `auto` album with the engine's suggestion, so the Decision node carries
+/// the offer the screen draws.
+fn fixture_album() -> Value {
+    json!({
+        "scan_profile": "auto",
+        "shoot_type_suggested": "motorsport",
+        "shoot_type_confidence": 0.87,
+    })
+}
+
+/// Put one built surface into the global. A sheet or a test can call this with
+/// another snapshot without rewiring the controls.
+pub(crate) fn show(app: &App, surface: &Surface) {
+    let flow = app.global::<ScanFlowState>();
+    flow.set_nodes(model(rows(surface, false)));
+    flow.set_job_id(surface.job_id.unwrap_or(-1) as i32);
+    flow.set_parallel(surface.parallel);
+    flow.set_parallel_note(
+        if surface.parallel {
+            translate(
+                "Parallel identify is on: OCR, Decision and Vision run at the same time, so the order drawn here is layout only.",
+            )
+        } else {
+            String::new()
+        }
+        .into(),
+    );
+    flow.set_filter("".into());
+    flow.set_filter_label("".into());
+    flow.set_confirm_stage("".into());
+    flow.set_confirm_action("".into());
+    flow.set_confirm_title("".into());
+    flow.set_confirm_consequence("".into());
+}
+
+fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
+    ModelRc::new(VecModel::from(items))
+}
+
+fn translate(text: &str) -> String {
+    t(text, None, None)
+}
+
+/// `{action} {stage}`, React's title for a control that is not Skip.
+fn action_title(action: &str, stage: &str) -> String {
+    t(
+        "{action} {stage}",
+        Some(&[("action", action.to_string()), ("stage", stage.to_string())]),
+        None,
+    )
+}
+
+fn link_tone(node: &SurfaceNode) -> &'static str {
+    match node.state {
+        "active" => "flow",
+        "done" => "done",
+        _ => "",
+    }
+}
+
+fn control_action(control: &Control, fallback: &'static str) -> String {
+    control.action.unwrap_or(fallback).to_string()
+}
+
+fn suggestion_row(
+    suggestion: Option<&TypeSuggestion>,
+    accepted: bool,
+) -> (bool, String, String, String, bool, String, String, String) {
+    let Some(suggestion) = suggestion.filter(|suggestion| suggestion.shown && !accepted) else {
+        return (
+            false,
+            String::new(),
+            String::new(),
+            String::new(),
+            false,
+            String::new(),
+            String::new(),
+            String::new(),
+        );
+    };
+    (
+        true,
+        t(
+            "Suggested: {type}",
+            Some(&[("type", suggestion.type_label.clone())]),
+            None,
+        ),
+        t(
+            "{percent}% confident · suggestion only",
+            Some(&[("percent", suggestion.confidence_pct.to_string())]),
+            None,
+        ),
+        translate("Accept type"),
+        suggestion.can_accept,
+        translate("Only vision reads still to come change."),
+        suggestion.note.clone(),
+        suggestion.type_.clone().unwrap_or_default(),
+    )
+}
+
+/// One node's row: the surface's words laid out for the Slint card.
+fn flow_row(node: &SurfaceNode, accepted: bool) -> ScanFlowNode {
+    let label = node.label.clone();
+    let show_controls = node.key.is_some() && !node.off;
+    let controls_label = t("{stage} controls", Some(&[("stage", label.clone())]), None);
+    let pause = &node.controls.pause;
+    let skip = &node.controls.skip;
+    let rerun = &node.controls.rerun;
+    let (
+        has_suggestion,
+        suggestion_title,
+        suggestion_confidence,
+        suggestion_accept,
+        suggestion_accept_available,
+        suggestion_note,
+        suggestion_tip,
+        suggestion_kind,
+    ) = suggestion_row(node.suggestion.as_ref(), accepted);
+
+    ScanFlowNode {
+        stage: node.id.clone().into(),
+        number: node.number.clone().into(),
+        label: label.clone().into(),
+        sub: node.sub.clone().into(),
+        meta: node.meta.clone().into(),
+        title: (if node.title.is_empty() {
+            node.sub.clone()
+        } else {
+            node.title.clone()
+        })
+        .into(),
+        word: node.word.clone().into(),
+        word_label: node.word_label.clone().into(),
+        tone: node.tone.into(),
+        state: node.state.into(),
+        off: node.off,
+        off_reason: node.off_reason.clone().into(),
+        shortcut: node
+            .off_shortcut
+            .as_ref()
+            .map(|shortcut| shortcut.label.clone())
+            .unwrap_or_else(|| translate("Open Manage shoot"))
+            .into(),
+        link: link_tone(node).into(),
+        first: node.number == "01",
+        filter: node.filter.clone().unwrap_or_default().into(),
+        filter_title_show: t(
+            "Show only the {stage} workers",
+            Some(&[("stage", label.clone())]),
+            None,
+        )
+        .into(),
+        filter_title_clear: t(
+            "Showing {stage} workers. Click to show all.",
+            Some(&[("stage", label.clone())]),
+            None,
+        )
+        .into(),
+        controls_label: controls_label.into(),
+        show_controls,
+        pause_label: pause.label.clone().into(),
+        pause_action: control_action(pause, "stage_pause").into(),
+        pause_available: pause.available,
+        pause_paused: pause.args.paused.unwrap_or(false),
+        pause_has_paused: pause.args.paused.is_some(),
+        pause_title: action_title(&pause.label, &label).into(),
+        skip_label: skip.label.clone().into(),
+        skip_action: control_action(skip, "stage_skip").into(),
+        skip_available: skip.available,
+        skip_title: skip.consequence.clone().unwrap_or_default().into(),
+        skip_consequence: skip.consequence.clone().unwrap_or_default().into(),
+        skip_confirm_label: t("Skip {stage}?", Some(&[("stage", label.clone())]), None).into(),
+        rerun_label: rerun.label.clone().into(),
+        rerun_action: control_action(rerun, "stage_rerun").into(),
+        rerun_available: rerun.available,
+        rerun_title: action_title(&rerun.label, &label).into(),
+        has_suggestion,
+        suggestion_title: suggestion_title.into(),
+        suggestion_confidence: suggestion_confidence.into(),
+        suggestion_accept: suggestion_accept.into(),
+        suggestion_accept_available,
+        suggestion_note: suggestion_note.into(),
+        suggestion_tip: suggestion_tip.into(),
+        suggestion_kind: suggestion_kind.into(),
+    }
+}
+
+fn rows(surface: &Surface, accepted: bool) -> Vec<ScanFlowNode> {
+    surface
+        .nodes
+        .iter()
+        .map(|node| flow_row(node, accepted))
+        .collect()
+}
+
+/// Send one command through the pool and leave a trace on the page for QA.
+fn call(app: &App, exec: &Rc<RefCell<Option<Exec>>>, action: &str, args: Value) {
+    let trace = format!(
+        "{}:{}",
+        action,
+        args.get("stage")
+            .and_then(Value::as_str)
+            .or_else(|| args.get("type").and_then(Value::as_str))
+            .unwrap_or("")
+    );
+    app.global::<ScanState>().set_last_action(trace.into());
+    if let Some(exec) = exec.borrow().as_ref() {
+        exec.call(app, action.to_string(), args, |_, _| {});
+    }
+}
+
+fn wire(
+    app: &App,
+    exec: Rc<RefCell<Option<Exec>>>,
+    surface: Surface,
+    accepted: Rc<Cell<bool>>,
+    filter: Rc<RefCell<String>>,
+) {
+    let weak = app.as_weak();
+    {
+        let exec = exec.clone();
+        app.global::<ScanFlowState>()
+            .on_stage_control(move |action, stage, paused, has_paused| {
+                let Some(app) = weak.upgrade() else {
+                    return;
+                };
+                let job = app.global::<ScanFlowState>().get_job_id() as i64;
+                let mut args = json!({ "jobId": job, "stage": stage.as_str() });
+                if has_paused {
+                    args["paused"] = json!(paused);
+                }
+                call(&app, &exec, action.as_str(), args);
+            });
+    }
+    let weak = app.as_weak();
+    {
+        let exec = exec.clone();
+        let accepted = accepted.clone();
+        let surface = surface.clone();
+        let filter = filter.clone();
+        app.global::<ScanFlowState>().on_accept_type(move |kind| {
+            let Some(app) = weak.upgrade() else {
+                return;
+            };
+            let job = app.global::<ScanFlowState>().get_job_id() as i64;
+            let kind = kind.to_string();
+            call(
+                &app,
+                &exec,
+                "accept_type_suggestion",
+                json!({ "jobId": job, "type": kind }),
+            );
+            // The engine owns acceptance; the offer is withdrawn for this
+            // page as React's refetch withdraws it.
+            accepted.set(true);
+            let filter_now = filter.borrow().clone();
+            let flow = app.global::<ScanFlowState>();
+            flow.set_nodes(model(rows(&surface, true)));
+            flow.set_filter(filter_now.into());
+        });
+    }
+    let weak = app.as_weak();
+    {
+        let filter = filter.clone();
+        app.global::<ScanFlowState>().on_set_filter(move |stage| {
+            let Some(app) = weak.upgrade() else {
+                return;
+            };
+            let stage = stage.to_string();
+            *filter.borrow_mut() = stage.clone();
+            let label = if stage.is_empty() {
+                String::new()
+            } else {
+                let rows = app.global::<ScanFlowState>().get_nodes();
+                let word = rows
+                    .iter()
+                    .find(|row| row.filter == stage)
+                    .map(|row| row.label.to_string())
+                    .unwrap_or_else(|| stage.clone());
+                t("Showing {stage}", Some(&[("stage", word)]), None)
+            };
+            let flow = app.global::<ScanFlowState>();
+            flow.set_filter(stage.clone().into());
+            flow.set_filter_label(label.into());
+            app.global::<ScanState>().set_last_action(
+                if stage.is_empty() {
+                    "filter:".to_string()
+                } else {
+                    format!("filter:{stage}")
+                }
+                .into(),
+            );
+        });
+    }
+    let weak = app.as_weak();
+    app.global::<ScanFlowState>().on_open_shoot(move || {
+        if let Some(app) = weak.upgrade() {
+            app.global::<ScanState>()
+                .set_last_action("open-shoot".into());
+            crate::open_sheet(&app, "shoot-settings");
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use slint::platform::{PointerEventButton, WindowEvent};
+    use slint::{LogicalPosition, LogicalSize};
+
+    use crate::bridge::{EngineApi, Snapshots};
+    use crate::testing::window;
+    use crate::AppState;
+    use conrod_view::review_types::ReviewPayload;
+    use conrod_view::types::PipelineStage;
+
+    #[derive(Default)]
+    struct Recorder {
+        calls: Mutex<Vec<(String, Value)>>,
+    }
+
+    impl EngineApi for Recorder {
+        fn call(&self, action: &str, args: Value) -> anyhow::Result<Value> {
+            self.calls.lock().unwrap().push((action.to_string(), args));
+            Ok(Value::Null)
+        }
+
+        fn thumb_path(&self, _image: i64) -> Option<std::path::PathBuf> {
+            None
+        }
+
+        fn preview_path(&self, _image: i64) -> Option<std::path::PathBuf> {
+            None
+        }
+
+        fn crop_path(&self, _detection: i64) -> Option<std::path::PathBuf> {
+            None
+        }
+
+        fn cover_path(&self, _job: i64, _full: bool) -> Option<std::path::PathBuf> {
+            None
+        }
+
+        fn review(&self, _job: i64) -> anyhow::Result<ReviewPayload> {
+            Ok(ReviewPayload::default())
+        }
+
+        fn snapshots(&self) -> Snapshots {
+            Snapshots::default()
+        }
+    }
+
+    fn page(state: &str) -> (App, Arc<Recorder>) {
+        let app = window();
+        app.window().set_size(LogicalSize::new(2200.0, 1400.0));
+        app.global::<AppState>().set_page("scan".into());
+        let recorder = Arc::new(Recorder::default());
+        let exec: Rc<RefCell<Option<Exec>>> =
+            Rc::new(RefCell::new(Some(Exec::new(recorder.clone()))));
+        crate::screens::scan::install(&app, Some(state));
+        install(&app, Some(state), exec);
+        settle(&app);
+        (app, recorder)
+    }
+
+    fn settle(app: &App) {
+        app.window().dispatch_event(WindowEvent::PointerMoved {
+            position: LogicalPosition::new(0.0, 0.0),
+        });
+    }
+
+    fn at(app: &App, label: &str) -> Option<(LogicalPosition, LogicalSize)> {
+        settle(app);
+        let found =
+            i_slint_backend_testing::ElementHandle::find_by_accessible_label(app, label).next()?;
+        Some((found.absolute_position(), found.size()))
+    }
+
+    fn at_all(app: &App, label: &str) -> Vec<(LogicalPosition, LogicalSize)> {
+        settle(app);
+        i_slint_backend_testing::ElementHandle::find_by_accessible_label(app, label)
+            .map(|found| (found.absolute_position(), found.size()))
+            .collect()
+    }
+
+    fn click(app: &App, x: f32, y: f32) {
+        let position = LogicalPosition::new(x, y);
+        for event in [
+            WindowEvent::PointerMoved { position },
+            WindowEvent::PointerPressed {
+                position,
+                button: PointerEventButton::Left,
+            },
+            WindowEvent::PointerReleased {
+                position,
+                button: PointerEventButton::Left,
+            },
+        ] {
+            app.window().dispatch_event(event);
+        }
+    }
+
+    fn click_label(app: &App, label: &str) {
+        let (at, size) = at(app, label).unwrap_or_else(|| panic!("no control named {label}"));
+        click(app, at.x + size.width / 2.0, at.y + size.height / 2.0);
+        settle(app);
+    }
+
+    /// The first matching control left-to-right (the flow starts at the page's
+    /// left edge, before the hero's right-aligned actions).
+    fn click_first_x(app: &App, label: &str) {
+        let mut all = at_all(app, label);
+        assert!(!all.is_empty(), "no control named {label}");
+        all.sort_by(|a, b| {
+            a.0.x
+                .partial_cmp(&b.0.x)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        let (at, size) = all[0];
+        click(app, at.x + size.width / 2.0, at.y + size.height / 2.0);
+        settle(app);
+    }
+
+    fn wait_for(recorder: &Arc<Recorder>, action: &str) -> Vec<(String, Value)> {
+        for _ in 0..40 {
+            let calls = recorder.calls.lock().unwrap().clone();
+            if calls.iter().any(|(sent, _)| sent == action) {
+                return calls;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        recorder.calls.lock().unwrap().clone()
+    }
+
+    fn stage(
+        id: &str,
+        status: &str,
+        done: i64,
+        total: i64,
+        workers: i64,
+        busy: i64,
+        parked: bool,
+        reason: Option<&str>,
+    ) -> PipelineStage {
+        PipelineStage {
+            id: id.into(),
+            label: String::new(),
+            workers_total: workers,
+            workers_busy: busy,
+            done,
+            total,
+            status: Some(status.into()),
+            parked: parked.then_some(true),
+            failed: reason.map(|_| true),
+            reason: reason.map(str::to_string),
+            ..Default::default()
+        }
+    }
+
+    fn surface_with(stages: Vec<PipelineStage>, settings: &Settings) -> Surface {
+        let album = fixture_album();
+        build_surface(
+            &RunSnapshot {
+                stages,
+                paused: false,
+                view_state: None,
+            },
+            &SurfaceContext {
+                settings: Some(settings),
+                album: Some(&album),
+                job_id: Some(3),
+                ..SurfaceContext::default()
+            },
+        )
+    }
+
+    fn all_statuses() -> Surface {
+        let stages = vec![
+            stage("read", "done", 100, 100, 0, 0, false, None),
+            stage("detect", "running", 40, 100, 2, 1, false, None),
+            stage(
+                "sharpness",
+                "failed",
+                10,
+                100,
+                2,
+                0,
+                false,
+                Some("The sharpness model could not be loaded."),
+            ),
+            stage("faces", "running", 5, 100, 2, 0, true, None),
+            stage("identify:ocr", "skipped", 0, 100, 0, 0, false, None),
+            stage("identify:decision", "running", 10, 100, 1, 1, false, None),
+            stage("identify:vision", "pending", 0, 100, 0, 0, false, None),
+            stage("group", "pending", 0, 0, 0, 0, false, None),
+            stage("pick", "pending", 0, 0, 0, 0, false, None),
+        ];
+        surface_with(stages, &fixture_settings())
+    }
+
+    #[test]
+    fn the_flow_draws_the_stages_in_the_engine_order_inside_the_details_fold() {
+        let (app, _) = page("running-details");
+        assert!(app.global::<ScanState>().get_details_open());
+        let flow = app.global::<ScanFlowState>();
+        let ids: Vec<String> = flow
+            .get_nodes()
+            .iter()
+            .map(|row| row.stage.to_string())
+            .collect();
+        let mut expected = conrod_view::surface::flow_order_default();
+        expected.retain(|id| id != "done");
+        expected.push("done".into());
+        assert_eq!(ids, expected, "every stage in wire order, then the finish");
+        assert_eq!(flow.get_job_id(), 3);
+        assert!(flow
+            .get_nodes()
+            .iter()
+            .all(|row| !row.word_label.is_empty()));
+        assert!(at(&app, "Reading photos").is_some() || at(&app, "Read").is_some());
+    }
+
+    #[test]
+    fn the_six_status_words_all_reach_the_nodes() {
+        let (app, _) = page("running-details");
+        show(&app, &all_statuses());
+        settle(&app);
+        for word in ["Done", "Running", "Failed", "Paused", "Skipped", "Pending"] {
+            assert!(at(&app, word).is_some(), "the status word {word} is drawn");
+        }
+    }
+
+    #[test]
+    fn pausing_the_running_identify_step_calls_stage_pause_for_that_stage() {
+        let (app, recorder) = page("running-details");
+        click_first_x(&app, "Pause");
+        let calls = wait_for(&recorder, "stage_pause");
+        let (_, args) = calls
+            .iter()
+            .find(|(action, _)| action == "stage_pause")
+            .expect("the flow's Pause reached the engine");
+        assert_eq!(args["stage"], "identify:ocr");
+        assert_eq!(args["paused"], true);
+        assert_eq!(args["jobId"], 3);
+    }
+
+    #[test]
+    fn skip_asks_with_its_consequence_and_only_the_confirmation_sends_stage_skip() {
+        let (app, recorder) = page("running-details");
+        let flow = app.global::<ScanFlowState>();
+        let nodes = flow.get_nodes();
+        let ocr = nodes
+            .iter()
+            .find(|row| row.stage == "identify:ocr")
+            .expect("the OCR node");
+        let consequence = ocr.skip_consequence.to_string();
+        let confirm = ocr.skip_confirm_label.to_string();
+        assert!(!consequence.is_empty());
+        click_first_x(&app, "Skip");
+        // The dialog names the step and shows the surface's own consequence.
+        assert!(
+            at(&app, &confirm).is_some(),
+            "the dialog is named {confirm}"
+        );
+        assert!(at(&app, &consequence).is_some(), "the consequence is drawn");
+        click_label(&app, "Cancel");
+        assert!(at(&app, "Skip this step").is_none());
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(
+            !recorder
+                .calls
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(action, _)| action == "stage_skip"),
+            "Cancel sends nothing"
+        );
+        click_first_x(&app, "Skip");
+        click_label(&app, "Skip this step");
+        let calls = wait_for(&recorder, "stage_skip");
+        let (_, args) = calls
+            .iter()
+            .find(|(action, _)| action == "stage_skip")
+            .unwrap_or_else(|| panic!("the confirmation reached the engine; calls {calls:?}"));
+        assert_eq!(args["stage"], "identify:ocr");
+    }
+
+    #[test]
+    fn run_again_is_offered_on_a_finished_step_and_calls_stage_rerun() {
+        let (app, recorder) = page("running-details");
+        let surface = surface_with(
+            vec![
+                stage("read", "done", 100, 100, 0, 0, false, None),
+                stage("detect", "done", 100, 100, 0, 0, false, None),
+                stage("sharpness", "done", 100, 100, 0, 0, false, None),
+                stage("faces", "done", 100, 100, 0, 0, false, None),
+                stage("identify:ocr", "done", 100, 100, 0, 0, false, None),
+                stage("identify:decision", "done", 100, 100, 0, 0, false, None),
+                stage("identify:vision", "done", 100, 100, 0, 0, false, None),
+                stage("group", "done", 100, 100, 0, 0, false, None),
+                stage("pick", "done", 100, 100, 0, 0, false, None),
+            ],
+            &fixture_settings(),
+        );
+        show(&app, &surface);
+        settle(&app);
+        click_first_x(&app, "Run again");
+        let calls = wait_for(&recorder, "stage_rerun");
+        let (_, args) = calls
+            .iter()
+            .find(|(action, _)| action == "stage_rerun")
+            .expect("Run again reached the engine");
+        assert_eq!(args["stage"], "identify:ocr");
+    }
+
+    #[test]
+    fn accepting_the_suggestion_calls_the_bridge_and_withdraws_the_offer() {
+        let (app, recorder) = page("running-details");
+        assert!(at(&app, "Accept type").is_some());
+        click_label(&app, "Accept type");
+        let calls = wait_for(&recorder, "accept_type_suggestion");
+        let (_, args) = calls
+            .iter()
+            .find(|(action, _)| action == "accept_type_suggestion")
+            .expect("Accept type reached the engine");
+        assert_eq!(args["type"], "motorsport");
+        assert_eq!(args["jobId"], 3);
+        settle(&app);
+        assert!(at(&app, "Accept type").is_none(), "the offer is withdrawn");
+    }
+
+    #[test]
+    fn a_plain_node_filters_the_flow_and_the_chip_clears_it() {
+        let (app, _) = page("running-details");
+        click_label(&app, "Show only the Detect workers");
+        let flow = app.global::<ScanFlowState>();
+        assert_eq!(flow.get_filter(), "detect");
+        assert_eq!(flow.get_filter_label(), "Showing Detect");
+        assert!(at(&app, "Clear").is_some());
+        click_label(&app, "Clear");
+        assert_eq!(flow.get_filter(), "");
+        assert_eq!(flow.get_filter_label(), "");
+    }
+
+    #[test]
+    fn a_greyed_step_names_its_reason_and_opens_manage_shoot() {
+        let (app, _) = page("running-details");
+        let mut settings = fixture_settings();
+        settings.insert("use_vlm".to_string(), json!(false));
+        show(
+            &app,
+            &surface_with(
+                vec![
+                    stage("read", "done", 100, 100, 0, 0, false, None),
+                    stage("detect", "running", 40, 100, 2, 1, false, None),
+                    stage("identify:ocr", "running", 10, 100, 2, 1, false, None),
+                    stage("identify:decision", "running", 5, 100, 1, 1, false, None),
+                    stage("identify:vision", "pending", 0, 0, 0, 0, false, None),
+                    stage("group", "pending", 0, 0, 0, 0, false, None),
+                    stage("pick", "pending", 0, 0, 0, 0, false, None),
+                ],
+                &settings,
+            ),
+        );
+        settle(&app);
+        assert!(
+            at(&app, "Vision is off for this album").is_some(),
+            "the greyed step says why"
+        );
+        click_label(&app, "Enable in Manage shoot");
+        assert_eq!(app.global::<crate::Shell>().get_sheet(), "shoot-settings");
+    }
+
+    #[test]
+    fn every_flow_control_carries_a_name() {
+        use i_slint_backend_testing::{AccessibleRole, ElementRoot};
+        use std::ops::ControlFlow;
+
+        let interactive = [
+            AccessibleRole::Button,
+            AccessibleRole::Checkbox,
+            AccessibleRole::Combobox,
+            AccessibleRole::RadioButton,
+            AccessibleRole::Slider,
+            AccessibleRole::Spinbox,
+            AccessibleRole::Switch,
+            AccessibleRole::Tab,
+            AccessibleRole::TextInput,
+        ];
+        let (app, _) = page("running-details");
+        let mut unnamed = Vec::new();
+        app.root_element().visit_descendants(|element| {
+            let Some(role) = element.accessible_role() else {
+                return ControlFlow::<()>::Continue(());
+            };
+            if !interactive.contains(&role) {
+                return ControlFlow::Continue(());
+            }
+            let named = element
+                .accessible_label()
+                .is_some_and(|words| !words.trim().is_empty());
+            if !named {
+                unnamed.push(format!(
+                    "{role:?} at {:.0},{:.0}",
+                    element.absolute_position().x,
+                    element.absolute_position().y
+                ));
+            }
+            ControlFlow::Continue(())
+        });
+        assert!(unnamed.is_empty(), "controls with no name: {unnamed:#?}");
+    }
+
+    /// The React suite's `bannedLiterals.test.mjs`, mirrored onto the Slint
+    /// source: a node never hardcodes a shoot subject in its `@tr` strings.
+    #[test]
+    fn no_slint_string_hardcodes_a_shoot_subject() {
+        let source = include_str!("../../ui/panel/scan-flow.slint");
+        let mut bad = Vec::new();
+        for (number, line) in source.lines().enumerate() {
+            let code = line.split("//").next().unwrap_or("");
+            let mut rest = code;
+            while let Some(start) = rest.find('"') {
+                let after = &rest[start + 1..];
+                let Some(end) = after.find('"') else {
+                    break;
+                };
+                let words = &after[..end];
+                for word in words.split(|ch: char| !ch.is_alphanumeric()) {
+                    if matches!(
+                        word.to_ascii_lowercase().as_str(),
+                        "car" | "cars" | "motorsport" | "vehicle" | "vehicles"
+                    ) {
+                        bad.push(format!("line {}: {words}", number + 1));
+                    }
+                }
+                rest = &after[end + 1..];
+            }
+        }
+        assert!(
+            bad.is_empty(),
+            "shoot-subject wording must come from conrod_view subjects:\n{}",
+            bad.join("\n")
+        );
+    }
+}
