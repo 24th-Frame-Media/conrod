@@ -16,7 +16,7 @@ Branch: `feat/slint-ui` · Plan: `docs/plans/slint-port.md` · Orchestrator: Sub
 | L23-P4 | merged | ses_dad6f881cffeWOZ1sUvEep1xyC | slint/L23-P4 | 9accd79 / merge 5663e24 | 149 tests (152 JS - 3 source scans) |
 | L24-P5 | merged | ses_dad2b0b75ffenEG4XkIjqLQSwG | slint/L24-P5 | 897a6ab / merge 490f395 | 53 tests (47 greycard + 6 JS) |
 | L26-mock | merged | ses_dad495826ffeQOYbB0mEWZaiy3 | slint/L26-mock | 0282fce / merge f12ba5e | 13 UI tests, mock snapshot byte-identical |
-| L30-images | todo | | | | |
+| L30-images | running | ses_dac9f6005ffesrUwvZF2rdg86D | slint/L30-images | | Wave 3 |
 | L31-grid | todo | | | | |
 | L32-stacks | todo | | | | |
 | L33-strip-loupe | todo | | | | |
@@ -68,3 +68,5 @@ Measured on the laptop over SSH (scheduled task in the user session), 9,349-fram
   session is away (virtual screen 1024x768, black), so the window never redraws and the fling timer stalls.
   They need the user at an unlocked laptop running scripts/windows-gate.md.
 - The release exe is already built on the laptop and the gate doc there is current (job 116, Tauri 1.0.7 baseline).
+- Vision routing note (user, 2026-12-08): Sonnet 5.5 (`teamclaude/claude-sonnet-5-5`) reads screenshot text
+  better than the first SubQ pass; use it for image reviews where text legibility matters, SubQ for geometry.
