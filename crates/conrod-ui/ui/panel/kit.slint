@@ -119,6 +119,24 @@ export component KitPage inherits Rectangle {
                 overflow: elide;
                 max-width: 320px;
             }
+            // The overlay triggers sit in the head, always in reach: the
+            // gallery's three columns fill a 1440 x 808 window, and a
+            // section below them would be squeezed to nothing.
+            Button {
+                text: @tr("Open sheet");
+                kind: ButtonKind.primary;
+                clicked => { KitState.act("open sheet"); }
+            }
+            Button {
+                text: @tr("Delete...");
+                kind: ButtonKind.danger;
+                clicked => { KitState.act("open confirm"); }
+            }
+            Button {
+                text: @tr("Toast");
+                kind: ButtonKind.ghost;
+                clicked => { KitState.act("toast"); }
+            }
             Segmented {
                 label: @tr("Theme");
                 options: ["charcoal", "grey", "light"];
@@ -161,6 +179,7 @@ export component KitPage inherits Rectangle {
                         HorizontalLayout {
                             spacing: Theme.space-2;
                             alignment: start;
+                            cross-axis-alignment: center;
                             Button {
                                 text: @tr("Primary");
                                 kind: ButtonKind.primary;
@@ -184,6 +203,7 @@ export component KitPage inherits Rectangle {
                         HorizontalLayout {
                             spacing: Theme.space-2;
                             alignment: start;
+                            cross-axis-alignment: center;
                             Button {
                                 text: @tr("Icon");
                                 icon: @image-url("../icons/folder.svg");
@@ -216,9 +236,11 @@ export component KitPage inherits Rectangle {
                                 picked(index) => { KitState.act("sort " + index); }
                             }
                         }
-                        HorizontalLayout {
+                        FlexboxLayout {
+                            flex-wrap: wrap;
                             spacing: Theme.space-3;
                             alignment: start;
+                            cross-axis-alignment: center;
                             Toggle {
                                 label: @tr("Verify copies");
                                 checked <=> KitState.verify;
@@ -284,6 +306,7 @@ export component KitPage inherits Rectangle {
                             ValueField {
                                 width: 120px;
                                 boxed: true;
+                                alignment: left;
                                 label: @tr("Camera");
                                 shown: "Canon R6";
                             }
@@ -319,36 +342,10 @@ export component KitPage inherits Rectangle {
                     body-spacing: 4px;
                     title: @tr("EMPTY STATE");
                     EmptyState {
-                        height: 96px;
                         title: @tr("No album open");
                         text: @tr("Pick an album in the library to start reviewing.");
                         action-text: @tr("Open library");
                         action => { KitState.act("open library"); }
-                    }
-                }
-                Section {
-                    body-spacing: 4px;
-                    title: @tr("OVERLAYS");
-                    VerticalLayout {
-                        spacing: Theme.space-2;
-                        HorizontalLayout {
-                            spacing: Theme.space-2;
-                            Button {
-                                text: @tr("Open sheet");
-                                kind: ButtonKind.primary;
-                                clicked => { KitState.act("open sheet"); }
-                            }
-                            Button {
-                                text: @tr("Delete...");
-                                kind: ButtonKind.danger;
-                                clicked => { KitState.act("open confirm"); }
-                            }
-                            Button {
-                                text: @tr("Toast");
-                                kind: ButtonKind.ghost;
-                                clicked => { KitState.act("toast"); }
-                            }
-                        }
                     }
                 }
             }
@@ -378,6 +375,7 @@ export component KitPage inherits Rectangle {
                             maximum: 5;
                             step: 0.1;
                             big-step: 0.33;
+                            bipolar: true;
                             value <=> KitState.exposure;
                         }
                         StrictnessSlider {
@@ -404,6 +402,7 @@ export component KitPage inherits Rectangle {
                         HorizontalLayout {
                             spacing: Theme.space-1;
                             alignment: start;
+                            cross-axis-alignment: center;
                             Chip {
                                 text: @tr("Keep");
                                 count: 2104;
@@ -428,12 +427,10 @@ export component KitPage inherits Rectangle {
                                 outlined: true;
                             }
                             Chip {
-                                text: "";
-                                count: 0;
-                                shows-count: false;
+                                text: @tr("Pan");
+                                count: 57;
                                 has-dot: true;
                                 dot: Theme.pan;
-                                name: @tr("Pan");
                             }
                         }
                     }
@@ -466,6 +463,7 @@ export component KitPage inherits Rectangle {
                         HorizontalLayout {
                             spacing: Theme.space-3;
                             alignment: start;
+                            cross-axis-alignment: center;
                             Spinner { label: @tr("Scanning"); }
                             Text {
                                 text: @tr("A spinner turns only while it is running");
@@ -586,7 +584,6 @@ export component KitPage inherits Rectangle {
                                 }
                             }
                             SheetRow {
-                                row-height: 44px;
                                 label: @tr("Strictness");
                                 StrictnessSlider {
                                     horizontal-stretch: 1;
@@ -643,7 +640,6 @@ export component KitPage inherits Rectangle {
             }
         }
         SheetRow {
-            row-height: 44px;
             label: @tr("Strictness");
             StrictnessSlider {
                 horizontal-stretch: 1;
@@ -653,6 +649,7 @@ export component KitPage inherits Rectangle {
         SheetRow {
             label: @tr("Verify");
             Toggle {
+                horizontal-stretch: 1;
                 label: @tr("Verify copies");
                 checked <=> KitState.verify;
             }
