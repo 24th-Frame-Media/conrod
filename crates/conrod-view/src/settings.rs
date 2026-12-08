@@ -8,6 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value};
 
+use crate::i18n::t;
+
 /// One header tab of the Settings page.
 pub struct Tab {
     pub id: &'static str,
@@ -1133,6 +1135,77 @@ pub fn album_override_counts(
         .collect()
 }
 
+/// The strictness the import sheet starts at when nothing was ever chosen.
+pub const DEFAULT_STRICTNESS: &str = "moderate";
+
+/// The one-line reason under each stop of the strictness slider: React's
+/// `StrictnessSlider`, which keeps its hints beside the ids rather than in the
+/// field table (the Settings page prints the field's own hint instead).
+pub const STRICTNESS_HINTS: [(&str, &str); 4] = [
+    (
+        "critical",
+        "Stars need visibly crisp edges. For track and race work.",
+    ),
+    (
+        "strict",
+        "Flags any softness. Best for sharp, short-lens work.",
+    ),
+    (
+        "moderate",
+        "Suits long lenses and heat haze. The usual choice.",
+    ),
+    (
+        "lenient",
+        "Only clearly blurred frames count as soft.",
+    ),
+];
+
+/// The four stops a slider offers, in order: the strictest first.
+pub fn strictness_stops() -> &'static [FieldOption] {
+    field_of("blur_strictness")
+        .map(|field| field.options)
+        .unwrap_or(&BLUR_OPTIONS)
+}
+
+/// Whatever was stored (or nothing) becomes a stop the sheet can show.
+pub fn strictness_of(value: Option<&str>) -> &'static str {
+    let stops = strictness_stops();
+    value
+        .and_then(|value| stops.iter().find(|stop| stop.id == value))
+        .map(|stop| stop.id)
+        .unwrap_or(DEFAULT_STRICTNESS)
+}
+
+/// A stop as the slider's index: 0 for the strictest.
+pub fn strictness_index(value: Option<&str>) -> i32 {
+    let stop = strictness_of(value);
+    strictness_stops()
+        .iter()
+        .position(|option| option.id == stop)
+        .unwrap_or(0) as i32
+}
+
+/// The stop at an index the slider was dragged to, clamped to the four.
+pub fn strictness_id(index: i64) -> &'static str {
+    let stops = strictness_stops();
+    if stops.is_empty() {
+        return DEFAULT_STRICTNESS;
+    }
+    let at = index.clamp(0, stops.len() as i64 - 1) as usize;
+    stops[at].id
+}
+
+/// The sentence under the track for the stop that is on.
+pub fn strictness_hint(value: Option<&str>) -> String {
+    let stop = strictness_of(value);
+    let hint = STRICTNESS_HINTS
+        .iter()
+        .find(|(id, _)| *id == stop)
+        .map(|(_, hint)| *hint)
+        .unwrap_or(STRICTNESS_HINTS[2].1);
+    t(hint, None, None)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1254,6 +1327,32 @@ mod tests {
                 .map(|o| o.id)
                 .collect::<Vec<_>>(),
             ["critical", "strict", "moderate", "lenient"]
+        );
+    }
+
+    #[test]
+    fn the_strictness_slider_maps_stops_to_indices_and_prints_the_stops_own_reason() {
+        assert_eq!(strictness_index(Some("critical")), 0);
+        assert_eq!(strictness_index(Some("moderate")), 2);
+        assert_eq!(strictness_index(Some("lenient")), 3);
+        // A sheet with nothing stored starts at the usual choice.
+        assert_eq!(strictness_index(None), 2);
+        assert_eq!(strictness_of(Some("nonsense")), "moderate");
+        assert_eq!(strictness_id(0), "critical");
+        assert_eq!(strictness_id(3), "lenient");
+        assert_eq!(strictness_id(99), "lenient");
+        assert_eq!(strictness_id(-4), "critical");
+        assert_eq!(
+            strictness_hint(Some("critical")),
+            "Stars need visibly crisp edges. For track and race work."
+        );
+        assert_eq!(
+            strictness_hint(Some("lenient")),
+            "Only clearly blurred frames count as soft."
+        );
+        assert_eq!(
+            strictness_hint(None),
+            "Suits long lenses and heat haze. The usual choice."
         );
     }
 

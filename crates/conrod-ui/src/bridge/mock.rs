@@ -2297,6 +2297,12 @@ impl EngineApi for Mock {
         Ok(match action {
             "watch_status" => json!({ "active": false, "jobId": null }),
             "set_watch" => a,
+            // The folder picker: the mock answers with a folder of its own
+            // instead of opening a dialog a test or a snapshot cannot close.
+            "choose_folder" => json!(mock_join(
+                os,
+                &[&mock_pictures(os), "2026", "12", "Bathurst 108"]
+            )),
             "cover" => {
                 let job = get_i64(&a, "jobId").max(1);
                 json!({ "path": self.images.thumb(FIRST_ID + job - 1) })
