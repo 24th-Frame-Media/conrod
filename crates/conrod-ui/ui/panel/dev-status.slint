@@ -1,0 +1,221 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// The development chrome in the title bar: a solid DEV chip naming the
+// isolated data home, and a live chip whose popover says what this build is,
+// where the UI came from, and which folder the library is in.
+//
+// None of it shows in a normal run. `src/main.rs` fills the global from
+// `conrod_view::dev_info`, the port of the React dev chrome.
+
+import { Theme } from "../theme.slint";
+import { Button, ButtonKind } from "../controls.slint";
+
+/// What the dev chrome says. Every field is empty in a normal run, and
+/// `dev` is what the title bar asks before drawing any of it.
+export global DevStatus {
+    in-out property <bool> dev: false;
+    /// The data home as a person reads it (`~/.conrod-dev`).
+    in-out property <string> home: "";
+    /// The UI's source: the dev server's URL, or the bundled UI.
+    in-out property <string> source: "";
+    /// Version and commit, in the build line's words.
+    in-out property <string> build: "";
+    /// "live", "reconnecting" or "bundled": the chip's state.
+    in-out property <string> reload: "bundled";
+    in-out property <string> reload-label: "";
+    /// The popover's state word and its wording.
+    in-out property <string> state-word: "";
+    in-out property <string> state-tone: "done";
+    in-out property <string> state-detail: "";
+    /// The popover is up.
+    in-out property <bool> open: false;
+}
+
+/// The DEV chip and the live chip. Clicking the live chip opens the popover,
+/// which is drawn beneath the chips (no clip on the bar, so it may hang over
+/// the stage).
+export component DevBadge inherits Rectangle {
+    visible: DevStatus.dev;
+    width: self.preferred-width;
+    height: Theme.control-height;
+    background: transparent;
+
+    HorizontalLayout {
+        spacing: Theme.space-2;
+        alignment: start;
+
+        Rectangle {
+            width: dev-text.preferred-width + 2 * Theme.space-2;
+            height: 18px;
+            border-radius: Theme.radius-sm;
+            background: Theme.accent;
+            y: (parent.height - self.height) / 2;
+            accessible-role: AccessibleRole.text;
+            accessible-label: @tr("Development instance");
+            accessible-description: DevStatus.home;
+            dev-text := Text {
+                accessible-role: none;
+                x: Theme.space-2;
+                height: 100%;
+                text: "DEV";
+                color: Theme.on-accent;
+                font-size: 10px;
+                font-weight: Theme.weight-semibold;
+                letter-spacing: 0.8px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        live := Rectangle {
+            width: live-words.width + 24px;
+            height: 18px;
+            y: (parent.height - self.height) / 2;
+            border-radius: Theme.radius-sm;
+            background: live-area.has-hover ? Theme.hover : Theme.raised;
+            border-width: 1px;
+            border-color: DevStatus.reload == "live" ? Theme.ok-green
+                : DevStatus.reload == "reconnecting" ? Theme.warn-yellow
+                : Theme.text-muted;
+            accessible-role: button;
+            accessible-description: DevStatus.state-detail;
+            accessible-action-default => { DevStatus.open = !DevStatus.open; }
+            Rectangle {
+                x: 5px;
+                y: (parent.height - self.height) / 2;
+                width: 6px;
+                height: 6px;
+                border-radius: 3px;
+                background: DevStatus.reload == "live" ? Theme.ok-green
+                    : DevStatus.reload == "reconnecting" ? Theme.warn-yellow
+                    : Theme.text-muted;
+            }
+            live-words := Text {
+                accessible-role: none;
+                x: 15px;
+                height: 100%;
+                text: DevStatus.reload-label;
+                color: Theme.text-secondary;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            live-area := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { DevStatus.open = !DevStatus.open; }
+            }
+        }
+    }
+
+    if DevStatus.open: popover := Rectangle {
+        x: 0;
+        y: root.height + Theme.space-1;
+        width: 360px;
+        height: content.preferred-height + 2 * Theme.space-3;
+        background: Theme.sheet;
+        border-radius: Theme.radius-lg;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        drop-shadow-blur: 24px;
+        drop-shadow-color: #00000099;
+        accessible-role: groupbox;
+        accessible-label: @tr("Development");
+
+        content := VerticalLayout {
+            width: 100%;
+            padding: Theme.space-3;
+            spacing: Theme.space-2;
+            HorizontalLayout {
+                alignment: start;
+                spacing: Theme.space-2;
+                Text {
+                    text: @tr("Development");
+                    color: Theme.text;
+                    font-size: Theme.font-md;
+                    font-weight: Theme.weight-medium;
+                    horizontal-stretch: 1;
+                }
+                Text {
+                    text: DevStatus.state-word;
+                    color: DevStatus.state-tone == "running" ? Theme.accent-text
+                        : DevStatus.state-tone == "paused" ? Theme.warn-yellow
+                        : Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    vertical-alignment: center;
+                }
+            }
+            row := HorizontalLayout {
+                height: 20px;
+                spacing: Theme.space-2;
+                Text {
+                    width: 76px;
+                    text: @tr("Build");
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: DevStatus.build;
+                    color: Theme.text;
+                    font-size: Theme.font-xs;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+            }
+            HorizontalLayout {
+                height: 20px;
+                spacing: Theme.space-2;
+                Text {
+                    width: 76px;
+                    text: @tr("UI source");
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: DevStatus.source;
+                    color: Theme.text;
+                    font-size: Theme.font-xs;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+            }
+            HorizontalLayout {
+                height: 20px;
+                spacing: Theme.space-2;
+                Text {
+                    width: 76px;
+                    text: @tr("Data home");
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: DevStatus.home;
+                    color: Theme.text;
+                    font-size: Theme.font-xs;
+                    font-weight: Theme.weight-semibold;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+            }
+            Text {
+                text: @tr("Started with --dev. Production Conrod keeps its library in ~/.conrod; this instance never reads or writes it.");
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                alignment: end;
+                Button {
+                    text: @tr("Close");
+                    kind: ButtonKind.ghost;
+                    clicked => { DevStatus.open = false; }
+                }
+            }
+        }
+    }
+}

@@ -12,6 +12,7 @@ pub mod contrast;
 
 pub use conrod_engine::review_types;
 
+pub mod activity_error;
 pub mod ai_card;
 pub mod album;
 pub mod apply;
@@ -34,6 +35,7 @@ pub mod identified;
 pub mod identify;
 pub mod identify_flow;
 pub mod ingest;
+pub mod layout;
 pub mod library;
 pub mod lightroom;
 pub mod lightroom_plugin;

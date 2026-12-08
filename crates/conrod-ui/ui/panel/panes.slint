@@ -1,0 +1,232 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Adapted from greycard crates/greycard-slint/ui/app.slint @0f3e037 (the
+// panes' edges and their arrows) and crates/greycard-ui/src/panes.rs (the
+// Tab rule the host applies).
+
+// The shell's edges: each pane's inner gap is a drag that moves room from the
+// pane to the stage, a double-click puts the default back, and the same gap
+// carries the arrow that puts the pane away and brings it back. The host holds
+// the numbers (`Shell` in `app.slint`); nothing here keeps a size of its own.
+
+import { Theme } from "../theme.slint";
+import { DragEdge, Icon } from "../controls.slint";
+
+/// The gap between a side pane and the stage. Shown, it is a 6 px hot zone
+/// with a small arrow plate on it; put away, it narrows to the arrow alone,
+/// which brings the pane back.
+export component PaneEdge inherits Rectangle {
+    in property <bool> hidden: false;
+    /// The pane is on the left of this edge: dragging right widens it.
+    in property <bool> left-pane: true;
+    /// The pane's size now, and the range a drag may ask for.
+    in property <length> size: 240px;
+    in property <length> least: 200px;
+    in property <length> most: 400px;
+    in property <string> label: @tr("Resize the pane");
+    /// The key that shows and hides this pane, in the tip and to a screen
+    /// reader (React: F7 the sidebar, F8 the inspector).
+    in property <string> shortcut: "";
+    /// The size a drag asks for, in window pixels.
+    callback resized(length);
+    /// A double-click: the default width.
+    callback reset();
+    /// The arrow: show or hide the pane.
+    callback toggled();
+    property <length> from;
+    width: root.hidden ? 16px : 4px;
+    height: 100%;
+    background: transparent;
+
+    // The arrow plate: a 14 × 40 tab centred on the gap, so a hand finds it
+    // with the pane either showing or away.
+    plate := Rectangle {
+        width: 16px;
+        height: 40px;
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        border-radius: Theme.radius-sm;
+        background: area.has-hover || area.pressed ? Theme.hover : Theme.base;
+        border-width: 1px;
+        border-color: Theme.border;
+        accessible-role: button;
+        accessible-label: root.hidden
+            ? (root.left-pane ? @tr("Show the sidebar") : @tr("Show the inspector"))
+            : (root.left-pane ? @tr("Hide the sidebar") : @tr("Hide the inspector"));
+        accessible-description: root.shortcut == ""
+            ? @tr("Its edge can be dragged; a double-click puts the width back.")
+            : @tr("Shortcut") + " " + root.shortcut;
+        accessible-action-default => { root.toggled(); }
+        Icon {
+            source: root.hidden
+                ? (root.left-pane ? @image-url("../icons/chevron-right.svg") : @image-url("../icons/chevron-left.svg"))
+                : (root.left-pane ? @image-url("../icons/chevron-left.svg") : @image-url("../icons/chevron-right.svg"));
+            icon-size: 12px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            tint: area.has-hover ? Theme.text : Theme.text-muted;
+        }
+        area := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { root.toggled(); }
+        }
+    }
+
+    if !root.hidden: DragEdge {
+        along-y: false;
+        live: true;
+        label: root.label;
+        started => { root.from = root.size; }
+        dragged(dx) => {
+            root.resized(clamp(
+                root.from + (root.left-pane ? dx : -dx),
+                root.least,
+                root.most));
+        }
+        evened => { root.reset(); }
+    }
+}
+
+/// A side pane's plate: the base tone, a 1 px rule on the stage side, and
+/// the screen's own rows inside. React's sidebar and inspector have no rail of
+/// their own (`Sidebar.tsx:31-81`, `App.tsx:577-585`); their first row is the
+/// screen's.
+export component SidePane inherits Rectangle {
+    /// The pane's name to a screen reader (React's `aria-label`).
+    in property <string> title;
+    in property <bool> on-left: true;
+    background: Theme.base;
+    border-width: 1px;
+    border-color: Theme.border;
+    accessible-role: groupbox;
+    accessible-label: root.title;
+    VerticalLayout {
+        padding: Theme.space-2;
+        padding-bottom: Theme.space-4;
+        spacing: 2px;
+        @children
+    }
+}
+
+/// The filmstrip's room at the window's foot: a drag on its top edge, the
+/// photo band itself, and the arrow that puts the strip away. The host keeps
+/// `height` and answers the callbacks.
+export component FilmstripRegion inherits Rectangle {
+    in property <bool> hidden: false;
+    /// The photo band's height when it shows; put away, the region is 20 px.
+    in property <length> room: 120px;
+    in property <length> least: 88px;
+    in property <length> most: 300px;
+    in property <string> label: @tr("Resize the filmstrip");
+    /// The key that shows and hides the strip (React: F6).
+    in property <string> shortcut: "F6";
+    callback resized(length);
+    callback reset();
+    callback toggled();
+    property <length> from;
+    width: 100%;
+    height: root.hidden ? 20px : root.room;
+    background: transparent;
+
+    // The drag: the strip's own top edge, as wide as the window.
+    if !root.hidden: DragEdge {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 4px;
+        along-y: true;
+        live: true;
+        label: root.label;
+        started => { root.from = root.room; }
+        dragged(dy) => {
+            root.resized(clamp(root.from - dy, root.least, root.most));
+        }
+        evened => { root.reset(); }
+    }
+
+    if !root.hidden: band := Rectangle {
+        x: 0;
+        y: 4px;
+        width: 100%;
+        height: root.room - 4px;
+        background: Theme.base;
+        border-width: 1px;
+        border-color: Theme.border;
+        accessible-role: groupbox;
+        accessible-label: @tr("Filmstrip");
+        // The arrow sits at the strip's left, under the thumbnails' first
+        // cell, as greycard's does.
+        plate := Rectangle {
+            x: Theme.space-1;
+            y: (parent.height - self.height) / 2;
+            width: 20px;
+            height: 20px;
+            border-radius: Theme.radius-sm;
+            background: area.has-hover ? Theme.hover : transparent;
+            accessible-role: button;
+            accessible-label: @tr("Hide the filmstrip");
+            accessible-description: @tr("Shortcut") + " " + root.shortcut;
+            accessible-action-default => { root.toggled(); }
+            Icon {
+                source: @image-url("../icons/chevron-down.svg");
+                icon-size: 12px;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                tint: Theme.text-muted;
+            }
+            area := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { root.toggled(); }
+            }
+        }
+        Text {
+            x: Theme.space-1 + 24px;
+            width: parent.width - Theme.space-2 - 24px;
+            height: parent.height;
+            text: @tr("No frames in this filmstrip yet");
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    if root.hidden: bar := Rectangle {
+        width: 100%;
+        height: 20px;
+        background: Theme.base;
+        border-width: 1px;
+        border-color: Theme.border;
+        restore-plate := Rectangle {
+            x: Theme.space-2;
+            y: 2px;
+            width: 20px;
+            height: 16px;
+            border-radius: Theme.radius-sm;
+            background: restore-area.has-hover ? Theme.hover : transparent;
+            accessible-role: button;
+            accessible-label: @tr("Show the filmstrip");
+            accessible-description: @tr("Shortcut") + " " + root.shortcut;
+            accessible-action-default => { root.toggled(); }
+            Icon {
+                source: @image-url("../icons/arrow-up.svg");
+                icon-size: 12px;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                tint: Theme.text-muted;
+            }
+            restore-area := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { root.toggled(); }
+            }
+        }
+        Text {
+            x: Theme.space-2 + 24px;
+            width: parent.width - Theme.space-4 - 24px;
+            height: 100%;
+            text: @tr("Filmstrip");
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+        }
+    }
+}
