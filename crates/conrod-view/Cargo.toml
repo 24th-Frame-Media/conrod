@@ -6,15 +6,6 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
-# The shell's layout and activity modules are always compiled; `shell`
-# changes only the build unit's identity. Every lane shares one target dir
-# (`target/wt-ui`), and cargo hashes path dependencies without their worktree,
-# so two checkouts of `conrod-view` collide there. A feature none of the other
-# lanes enables gives this build its own unit hash, so their artifacts no
-# longer overwrite it. It gates nothing.
-[features]
-shell = []
-
 [dependencies]
 conrod-core = { path = "../conrod-core" }
 conrod-engine = { path = "../conrod-engine" }
