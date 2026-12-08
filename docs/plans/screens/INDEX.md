@@ -15,10 +15,10 @@ Reference: `docs/plans/slint-port.md` (lane table 1142-1160), `docs/plans/slint-
 | L43-detections | `L43-detections.md` | review-inspector (Subjects tab) | L43a header/tabs/cards / L43b drawer + edit | Plan says Cells-virtualized but React renders all; crop via asset(); ATTRIBUTE_KEYS has no shared constant |
 | L44-review-sheets | `L44-review-sheets.md` | shoot-settings, shoot-stats, export-sheet, identifications, lightroom-import | L44a Shoot settings / L44b stats + export + identifications + Lightroom import | shoot_stats, lightroom_export/pending/import missing in api.rs; WorkflowSettings shared with L51; usePresetPolicy hook unported |
 | L45-loupe-compare | `L45-loupe-compare.md` | viewer-fit, viewer-1to1-boxes, compare | L45a Loupe page / L45b Compare | comparePanes.mjs unported; useIdle is L34's; preview hooks unported; pane count in localStorage |
-| L46-import | `L46-import.md` | **none (no import baseline)** | L46a frame + main fields / L46b advanced block | No React import-sheet baseline PNG; import_entries missing in api.rs; importSheet.mjs unported; FilePick needs rfd; drop is L34/L60 |
-| L47-scan | `L47-scan.md` | scan-running, menu-open, toast | L47a notices/hero/progress / L47b flowchart / L47c workers + worker panel | useScanProgress/useScanStatus unported; frame thumbs via asset(); surface was `any`; decider lane shared with L48 |
+| L46-import | `L46-import.md` | import-sheet, import-sheet-advanced | L46a frame + main fields / L46b advanced block | import_entries missing in api.rs; importSheet.mjs unported; FilePick needs rfd; drop is L34/L60 |
+| L47-scan | `L47-scan.md` | scan-running, scan-queued, scan-stopped, scan-done, menu-open, toast | L47a notices/hero/progress / L47b flowchart / L47c workers + worker panel | useScanProgress/useScanStatus unported; frame thumbs via asset(); surface was `any`; decider lane shared with L48 |
 | L48-identify | `L48-identify.md` | identify-workers, ai-settings, menu-open | L48a hero + lanes / L48b detail + decider + concurrency | useIdentifyProgress/useDeciderProgress unported; preview path no api fn; detail card shared with L47; vision action spans L34/L52 |
-| L49-library | `L49-library.md` | library, empty, global-stats | L49a Library page / L49b Global stats | cover missing in api.rs; cover images need an image service; window.prompt rename; Distribution shared with L44 |
+| L49-library | `L49-library.md` | library, empty, global-stats, confirm-dialog | L49a Library page / L49b Global stats | cover missing in api.rs; cover images need an image service; window.prompt rename; Distribution shared with L44 |
 | L50-known-bench | `L50-known-bench.md` | known, benchmark | L50a Known / L50b Benchmark | No conrod-view port for either page; import_known, export_known, bench_pick, bench_run, describe_image missing; truth in localStorage; CSV dialogs |
 | L51-settings | `L51-settings.md` | settings-culling/new-imports/photo-reading/files/lightroom/maintenance/about/advanced | L51a frame/nav/rows/save bar / L51b Maintenance + About/updates + Advanced hosts | updates.mjs unported; cache_info/cache_clear missing; Tauri updater/opener/version APIs; Display section is new; overlaps L52/L53/L50 |
 | L52-ai-settings | `L52-ai-settings.md` | ai-settings, settings-photo-reading, settings-advanced | L52a plain view + built-in card / L52b advanced services + concurrency | Controller (polling/install tracking) unported; modelSize/modelUpdates unported; describe_image missing; anchoredMenu not ported |
@@ -29,7 +29,9 @@ Reference: `docs/plans/slint-port.md` (lane table 1142-1160), `docs/plans/slint-
 - **Shared components with two owners**: BurstFilmstrip (L32/L33), IdentifyDetail + FrameDetail
   (L47/L48), WorkflowSettings (L44/L51), Distribution (L44/L49), About (L51/L53), `getCategory`
   (L43 consumed by L33/L42/L45), `ZoomImage` (L33/L45).
-- **No baseline PNG**: Import sheet (L46); queued/stopped/done Scan notices (L47).
+- **No baseline PNG**: none for L31–L53 after G3-baselines (2026-12-08) captured the Import sheet
+  (`import-sheet-*`, `import-sheet-advanced-*`), the queued/stopped/done Scan notices
+  (`scan-queued-*`, `scan-stopped-*`, `scan-done-*`) and `confirm-dialog-*`.
 - **Asset URLs**: React `asset()` (Tauri asset protocol) everywhere → L30 image services; no
   `api.rs` function exposes thumb/preview/crop paths.
 - **Tauri-only APIs**: updater/relaunch, openPath/openUrl, getVersion, window.prompt/confirm,
