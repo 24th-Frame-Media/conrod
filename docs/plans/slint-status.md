@@ -87,3 +87,10 @@ Measured on the laptop over SSH (scheduled task in the user session), 9,349-fram
   wave and before L70-parity/L71-cutover: merge `main` into feat/slint-ui, then diff
   crates/conrod-app/src (Tauri commands/events) and frontend/src/lib/api.ts since the last sync and
   mirror any IPC change into crates/conrod-ui/src/bridge. Last sync: main == merge-base (0 ahead).
+- 2026-12-08 user rule: the Slint UI keeps the React navigation and branding exactly (user likes it).
+  React source wins over plan text where they differ. Found: plan's 36 px title bar with page
+  segmented/shell menu/health badge is NOT React; React is 40 px brand+wordmark, dev cluster, crumbs
+  (Library > Album > Photo), theme toggle, window controls, progress hairline. L34a corrected.
+  Parity spec: docs/plans/slint-nav-parity.md (SubQ, ses_dac3e7dceffegzWj1a0kBV71Bs); its checklist
+  joins every screen lane's done-criteria and the L70 Sonnet visual review. Logos verified: in-app
+  mark == conrod-app/icons/conrod-mark.svg; exe + installer use conrod.ico.
