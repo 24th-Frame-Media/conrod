@@ -5,12 +5,16 @@
 // Everything in the panels reads from here and nowhere else.
 //
 // The surfaces and the text come in three palettes, stepped the same way:
-// Charcoal (the default), Grey, and Light, by `name`. The neutrals are
-// greycard's; the accents are Conrod amber. Contrast on Charcoal's panel
-// surface (#1e1e1e): text 12:1, text-secondary 6.8:1, text-muted 3.6:1
-// (labels of disabled controls only), accent 7:1. A primary button's ink
-// (`on-accent`) on its amber fill, and `accent-text` on a surface, stay at
-// or above 4.5:1 in every palette; `conrod_view::contrast` proves it.
+// Charcoal (the default), Grey (a mid grey, as Lightroom's workspace is),
+// and Light, by `name`. The neutrals are greycard's; the accents are
+// Conrod amber. On Charcoal's panel surface (#1e1e1e): text 14:1,
+// text-secondary 7:1, text-muted 3.5:1 (a disabled control's label, and a
+// zero chip's words), accent 7.9:1. Light is a light workspace: its
+// canvas (#e4e4e4) and panels are light, and nothing reads as a scrim over
+// a dark page. A primary button's ink (`on-accent`) on its amber fill,
+// `accent-text` on a surface, and `text-muted` on a chip's plate and on a
+// raised plate (the spinner's ring) stay at their promised ratios in every
+// palette; `conrod_view::contrast` proves it.
 
 struct Tones {
     canvas: color,
@@ -124,34 +128,34 @@ export global Theme {
         scrollbar-track: #2c2c2c, scrollbar-track-rest: #2c2c2c,
     };
     property <Tones> grey: {
-        canvas: #2a2a2a, base: #333333, surface: #3b3b3b, raised: #444444,
-        hover: #4c4c4c, hover-veil: #ffffff10, pressed: #555555,
-        border: #4e4e4e, border-strong: #5c5c5c, sheet: #404040,
-        text: #f2f2f2, text-secondary: #c2c2c2, text-muted: #909090, text-strong: #ffffff,
+        canvas: #383838, base: #414141, surface: #494949, raised: #4f4f4f,
+        hover: #5a5a5a, hover-veil: #ffffff10, pressed: #646464,
+        border: #5c5c5c, border-strong: #6e6e6e, sheet: #4c4c4c,
+        text: #f4f4f4, text-secondary: #d2d2d2, text-muted: #a3a3a3, text-strong: #ffffff,
         accent: #e3a83a, accent-hover: #efbb58, accent-pressed: #c98f24,
         accent-muted: #e3a83a40, accent-dark: #7a5200, accent-dark-muted: #7a520066,
         selection-ring: #e3a83a99, fill: #e3a83a, accent-text: #efbb58, on-accent: #1a1407,
         selection: #e3a83a2e, focus-ring: #e3a83a99,
-        warn-red: #e0645c, warn-yellow: #dcb63c, ok-green: #55b46e,
-        scrollbar-thumb: #b0b0b0, scrollbar-thumb-hover: #d4d4d4,
-        scrollbar-track: #474747, scrollbar-track-rest: #474747,
+        warn-red: #f07a72, warn-yellow: #e8c34a, ok-green: #63c47b,
+        scrollbar-thumb: #c0c0c0, scrollbar-thumb-hover: #dedede,
+        scrollbar-track: #585858, scrollbar-track-rest: #585858,
     };
     // The accent is darkened one 2 % lightness step from the brief's #a86c0c
     // so that `on-accent` on it reaches 4.5:1 (4.63:1; at #a86c0c it was
     // 4.19:1, and no ink lighter than white could fix it). `fill` moves
     // with it: a primary button fills with `fill`, not with `accent`.
     property <Tones> light-palette: {
-        canvas: #b0b0b0, base: #c4c4c4, surface: #d4d4d4, raised: #e2e2e2,
-        hover: #c8c8c8, hover-veil: #00000010, pressed: #bcbcbc,
-        border: #bababa, border-strong: #a4a4a4, sheet: #cbcbcb,
-        text: #161616, text-secondary: #444444, text-muted: #666666, text-strong: #000000,
+        canvas: #e4e4e4, base: #ededed, surface: #f4f4f4, raised: #fafafa,
+        hover: #e5e5e5, hover-veil: #00000010, pressed: #dddddd,
+        border: #c9c9c9, border-strong: #a6a6a6, sheet: #efefef,
+        text: #161616, text-secondary: #3f3f3f, text-muted: #5f5f5f, text-strong: #000000,
         accent: #9e660b, accent-hover: #8a5607, accent-pressed: #734804,
         accent-muted: #a86c0c40, accent-dark: #7a5200, accent-dark-muted: #7a520066,
         selection-ring: #a86c0c99, fill: #9e660b, accent-text: #7a5200, on-accent: #fffaf0,
         selection: #a86c0c30, focus-ring: #7a5200,
         warn-red: #a12a22, warn-yellow: #6e5600, ok-green: #1f6531,
-        scrollbar-thumb: #666666, scrollbar-thumb-hover: #484848,
-        scrollbar-track: #bdbdbd, scrollbar-track-rest: #bababa,
+        scrollbar-thumb: #6a6a6a, scrollbar-thumb-hover: #4a4a4a,
+        scrollbar-track: #c6c6c6, scrollbar-track-rest: #c9c9c9,
     };
     property <Tones> now: name == "light" ? light-palette
         : name == "grey" ? grey

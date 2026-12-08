@@ -14,7 +14,10 @@ mod bridge;
 mod capture;
 mod color;
 mod images;
+mod models;
 mod screens;
+#[path = "shell/chrome.rs"]
+mod chrome;
 #[cfg(test)]
 mod testing;
 mod update;
@@ -85,12 +88,17 @@ fn run() -> Result<(), String> {
     };
     app.global::<Theme>().set_name(theme.into());
     screens::kit::install(&app, cli.state.as_deref());
+    screens::scan::install(&app, cli.state.as_deref());
 
     // Frames drawn, for the snapshot's idle test.
     capture::install(&app);
 
     app.show()
         .map_err(|error| format!("showing the window: {error}"))?;
+    // The title strip's drag, the resize border, the window buttons, the
+    // breadcrumbs and the theme toggle. After `show` so the winit window exists
+    // and the first maximize state is the real one.
+    chrome::install(&app);
 
     // What the engine thread leaves for the window: the latest start-up step,
     // a failure, and the engine itself once it is open.
@@ -223,6 +231,7 @@ fn run() -> Result<(), String> {
     let wizard_step = cli.step.unwrap_or(0);
     let adopt = slint::Timer::default();
     let adopted = std::rc::Rc::new(std::cell::Cell::new(false));
+    let grid_demo = cli.page == "grid-demo";
     {
         let adopted = adopted.clone();
         let weak = app.as_weak();
@@ -263,10 +272,15 @@ fn run() -> Result<(), String> {
                         .clone()
                     {
                         *exec.borrow_mut() = Some(bridge::exec::Exec::new(engine.clone()));
-                        *pump.borrow_mut() = Some(Pump::start(engine, &app));
+                        *pump.borrow_mut() = Some(Pump::start(engine.clone(), &app));
                         // The wizard's controller: its answers, the card it
                         // asks about, and the one save.
                         screens::wizard::install(&app, Some(exec.clone()), wizard_step);
+                        // The review grid's demo page: the mock album's
+                        // frames over the sheet (`--page grid-demo`).
+                        if grid_demo {
+                            screens::grid_ctl::install(&app, Some(engine));
+                        }
                         adopted.set(true);
                     }
                 }

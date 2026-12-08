@@ -16,6 +16,8 @@ pub mod mock;
 pub mod pump;
 pub mod real;
 
+use std::path::PathBuf;
+
 use conrod_view::review_types::ReviewPayload;
 use serde_json::Value;
 
@@ -25,6 +27,20 @@ pub trait EngineApi: Send + Sync + 'static {
     /// camelCase arguments. Replies are `Value` until each screen's lane
     /// replaces its own with a typed struct.
     fn call(&self, action: &str, args: Value) -> anyhow::Result<Value>;
+
+    // The files the image services in `images/` decode, by id. React built
+    // these into URLs with `asset()`; the native window hands the path to
+    // `ThumbService`, `PreviewService`, `CropService` instead. `None` when the
+    // library has no such asset (yet).
+
+    /// A frame's cached thumbnail.
+    fn thumb_path(&self, image: i64) -> Option<PathBuf>;
+    /// A frame's loupe preview, made on demand when missing.
+    fn preview_path(&self, image: i64) -> Option<PathBuf>;
+    /// A detection's subject crop.
+    fn crop_path(&self, detection: i64) -> Option<PathBuf>;
+    /// An album card's picture; `full` prefers the cached loupe view.
+    fn cover_path(&self, job: i64, full: bool) -> Option<PathBuf>;
 
     /// The Review screen's hot path: typed, so six thousand frames do not go
     /// through a JSON round trip. Used by the Review screen from L-screens.

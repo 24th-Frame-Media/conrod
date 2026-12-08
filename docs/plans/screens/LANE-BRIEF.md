@@ -3,7 +3,13 @@
 Worktree <wt> is given in the lane prompt. FIRST, as its own shell call in <wt>:
 `git switch -c slint/<lane> feat/slint-ui`.
 
-Build: every cargo command is
+Build: run EVERY cargo command (check, test, run, snapshots, xwin) through
+`/mnt/nvme-1tb/code/src/photo/conrod/scripts/slint-run.sh <wt> cargo ...`. It enters the dev shell,
+shares intermediate artifacts (target/wt-ui) but gives your worktree its own final binary dir
+(target/out/<worktree>), so snapshots never run another lane's binary, and it sets LD_LIBRARY_PATH
+correctly. Never set CARGO_TARGET_DIR yourself and never create a private target dir. If a build says a
+method/item that exists in the source is missing, `touch` that source file once (stale shared artifact).
+The equivalent by hand is
 `nix develop <wt> -c env CARGO_TARGET_DIR=/mnt/nvme-1tb/code/src/photo/conrod/target/wt-ui CARGO_BUILD_JOBS=4 ...`
 (shared with ~10 lanes: if cargo waits on a lock, wait; use long timeouts). Tests and snapshots:
 APPEND `LD_LIBRARY_PATH=/mnt/nvme-1tb/code/src/photo/conrod/target/wt-ui/debug/build:$LD_LIBRARY_PATH`.

@@ -1,0 +1,170 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Adapted from greycard crates/greycard-slint/ui/panel/grid.slint @0f3e037
+
+// The contact sheet: the cells of the browser's window riding on one
+// scrolled offset, a scroll band at the sheet's right edge, and the keys.
+//
+// The window of rows the sheet holds cells for is the Rust side's
+// (`conrod-ui/src/models/cells.rs`, greycard's slot model): a row always
+// takes the slot its number falls on modulo the slots, so a scroll makes
+// cells afresh only in the slots of the rows that left. Where each cell
+// sits is `conrod_view::grid::Layout`, asked through `place`; the scroll,
+// the selection and the cell size are the Rust side's too, so the keys,
+// the wheel and the band all land in one place.
+
+import { Theme } from "../theme.slint";
+import { ScrollBand } from "../controls.slint";
+import { CellRow, GridPlace, ThumbCell } from "thumb-cell.slint";
+
+/// What the sheet draws and what its keys, pointer and band come to. Rust
+/// fills it (`src/screens/grid_ctl.rs`); the defaults keep the page whole
+/// for a test that builds the window without it.
+export global GridState {
+    /// The cells of the window: the rows on screen and a margin, each in
+    /// the slot its number falls on.
+    in-out property <[CellRow]> cells;
+    /// Every row of the browser's list.
+    in-out property <int> count: 0;
+    in-out property <int> columns: 4;
+    in-out property <length> cell-size: 176px;
+    in-out property <length> scroll: 0px;
+    in-out property <length> max-scroll: 0px;
+    /// The current frame's row, -1 for none.
+    in-out property <int> selected: -1;
+    /// The keyboard's row, -1 for none.
+    in-out property <int> focused: -1;
+    /// Moves whenever the layout's inputs do, so every `place` binding
+    /// asks again: the cell size, the columns, the count, the shapes.
+    in-out property <int> shape: 0;
+    in-out property <length> viewport-width: 1000px;
+    in-out property <length> viewport-height: 800px;
+    /// Multi-select mode (S): a plain click toggles instead of opening.
+    in-out property <bool> selecting: false;
+    in-out property <bool> bar-awake: false;
+
+    /// A click on a cell: its row, and Ctrl and Shift as they were held.
+    callback frame-clicked(int, bool, bool);
+    callback frame-kept(int);
+    callback frame-culled(int);
+    /// Take a suggested keeper.
+    callback pick(int);
+    callback scroll-to(length);
+    /// The wheel over the sheet: its vertical delta and whether Ctrl was
+    /// held (a cell-size step, as greycard's `wheel-resizes`).
+    callback wheel(length, bool);
+    /// The sheet's own size changed.
+    callback resized(length, length);
+    /// An arrow: along the folder and by rows, and whether to extend.
+    callback arrow(int, int, bool);
+    /// Home (false) or End (true), and whether to extend.
+    callback jump(bool, bool);
+    /// A page up (-1) or down (1), and whether to extend.
+    callback page(int, bool);
+    /// The + and - keys: a cell-size step.
+    callback size-step(int);
+    /// S: in or out of multi-select.
+    callback toggle-selecting();
+
+    /// Where row `i` sits at layout `shape`.
+    pure callback place(int, int) -> GridPlace;
+    /// The scroll band's arithmetic, from `conrod_view::grid`.
+    pure callback bar-length(length, length) -> length;
+    pure callback bar-offset(length, length, length) -> length;
+    pure callback bar-drag(length, length, length, length) -> length;
+}
+
+export component PhotoGrid inherits Rectangle {
+    background: Theme.sheet;
+
+    init => {
+        keys.focus();
+        GridState.resized(self.width, self.height);
+    }
+    changed width => { GridState.resized(self.width, self.height); }
+    changed height => { GridState.resized(self.width, self.height); }
+
+    // The sheet's keys, as React's useHotkeys has them for the grid:
+    // arrows move, Home and End jump, PageUp and PageDown page, Shift
+    // extends the selection, S toggles multi-select, + and - size the cells.
+    keys := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.RightArrow) { GridState.arrow(1, 0, e.modifiers.shift); return accept; }
+            if (e.text == Key.LeftArrow) { GridState.arrow(-1, 0, e.modifiers.shift); return accept; }
+            if (e.text == Key.DownArrow) { GridState.arrow(0, 1, e.modifiers.shift); return accept; }
+            if (e.text == Key.UpArrow) { GridState.arrow(0, -1, e.modifiers.shift); return accept; }
+            if (e.text == Key.Home) { GridState.jump(false, e.modifiers.shift); return accept; }
+            if (e.text == Key.End) { GridState.jump(true, e.modifiers.shift); return accept; }
+            if (e.text == Key.PageUp) { GridState.page(-1, e.modifiers.shift); return accept; }
+            if (e.text == Key.PageDown) { GridState.page(1, e.modifiers.shift); return accept; }
+            if (e.text == "s" || e.text == "S") { GridState.toggle-selecting(); return accept; }
+            if (e.text == "+" || e.text == "=") { GridState.size-step(1); return accept; }
+            if (e.text == "-" || e.text == "_") { GridState.size-step(-1); return accept; }
+            return reject;
+        }
+    }
+
+    sheet := Rectangle {
+        x: 0;
+        y: 0;
+        width: parent.width - Theme.scrollbar-band;
+        height: parent.height;
+        clip: true;
+
+        // The wheel: over the cells it scrolls the sheet, with Ctrl it
+        // sizes the cells (greycard's `grid-wheel`).
+        TouchArea {
+            scroll-event(e) => {
+                if (e.delta-y == 0px) { return reject; }
+                GridState.wheel(e.delta-y, e.modifiers.control);
+                return accept;
+            }
+        }
+
+        // The cells ride on the one scrolled offset, each placed by the
+        // layout the Rust side answers with.
+        for c in GridState.cells: ThumbCell {
+            property <GridPlace> p: GridState.place(c.row, GridState.shape);
+            x: p.x;
+            y: p.y - GridState.scroll;
+            cell-width: GridState.cell-size;
+            picture-height: p.pic;
+            label-height: 22px;
+            thumb: c.thumb;
+            selected: c.row == GridState.selected;
+            focused: c.row == GridState.focused;
+            clicked(ctrl, shift) => {
+                keys.focus();
+                GridState.frame-clicked(c.row, ctrl, shift);
+            }
+            keep => { keys.focus(); GridState.frame-kept(c.row); }
+            cull => { keys.focus(); GridState.frame-culled(c.row); }
+            pick => { keys.focus(); GridState.pick(c.row); }
+        }
+
+        if GridState.count == 0: Text {
+            width: parent.width;
+            height: parent.height;
+            text: @tr("No photographs");
+            color: Theme.text-muted;
+            font-size: Theme.font-sm;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    ScrollBand {
+        x: parent.width - self.width;
+        width: Theme.scrollbar-band;
+        height: parent.height;
+        label: @tr("Grid scroll");
+        scroll: GridState.scroll;
+        max: GridState.max-scroll;
+        awake <=> GridState.bar-awake;
+        scroll-to(to) => { GridState.scroll-to(to); }
+        wheel(dx, dy, ctrl) => { if (dy != 0px) { GridState.wheel(dy, ctrl); } }
+        bar-length(a, b) => { return GridState.bar-length(a, b); }
+        bar-offset(a, b, c) => { return GridState.bar-offset(a, b, c); }
+        bar-drag(a, b, c, d) => { return GridState.bar-drag(a, b, c, d); }
+    }
+}

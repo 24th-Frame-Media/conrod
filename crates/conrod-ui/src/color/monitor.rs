@@ -10,6 +10,13 @@
 //! another profile for this monitor". Every other platform is sRGB
 //! passthrough: the pictures are shown as they are stored, untransformed.
 //!
+//! Windows HDR is asked about too: the monitor's DisplayConfig source is
+//! found by the GDI device name `GetMonitorInfoW` gave, and its
+//! advanced-colour info says whether Windows drives the display in a wide
+//! gamut. When it does, the pictures stay as they are stored: transforming
+//! to the monitor's ICC on top of the desktop's own conversion would apply
+//! it twice.
+//!
 //! The colour of the transform is the profile's bytes here; turning them
 //! into a transform is [`crate::color::transform`]'s.
 
@@ -27,16 +34,21 @@ use super::ColorState;
 /// Windows.
 const POLL: Duration = Duration::from_secs(5);
 
-/// The monitor the window is on, and its ICC profile when the platform
-/// gave one.
+/// The monitor the window is on, its ICC profile when the platform gave
+/// one, and whether Windows drives it in advanced colour (HDR).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MonitorProfile {
     /// The device name the profile belongs to, for the trace line.
     pub device: String,
     /// The profile's bytes, when the platform gave them.
     pub icc: Option<Vec<u8>>,
-    /// Why there is no profile, when there is none.
+    /// Why there is no profile, when there is none, or why the one read is
+    /// not used.
     pub note: Option<String>,
+    /// Windows has advanced colour (HDR) on for this monitor: the desktop
+    /// is already wide gamut, so an ICC transform on top would apply the
+    /// conversion twice and the pictures are left as they are stored.
+    pub hdr: bool,
 }
 
 impl MonitorProfile {
@@ -46,6 +58,7 @@ impl MonitorProfile {
             device: "sRGB".into(),
             icc: None,
             note: None,
+            hdr: false,
         }
     }
 
@@ -55,6 +68,31 @@ impl MonitorProfile {
             device: "sRGB".into(),
             icc: None,
             note: Some(note.into()),
+            hdr: false,
+        }
+    }
+
+    /// The profile a monitor read gives: WCS's answer for the device and
+    /// DisplayConfig's advanced-colour flag, resolved by [`decide`].
+    fn from_read(device: String, icc: Result<Vec<u8>, String>, hdr: bool) -> Self {
+        match decide(icc.as_ref().ok().map(Vec::as_slice), hdr) {
+            Decision::Transform => Self {
+                device,
+                icc: icc.ok(),
+                note: None,
+                hdr: false,
+            },
+            Decision::Passthrough(reason) => Self {
+                device,
+                icc: None,
+                // The WCS error says what went wrong, when it did; on
+                // advanced colour the flag itself is the reason.
+                note: Some(match (reason, icc) {
+                    (Passthrough::NoProfile, Err(error)) => error,
+                    (reason, _) => reason.note().into(),
+                }),
+                hdr: reason == Passthrough::AdvancedColour,
+            },
         }
     }
 
@@ -66,11 +104,62 @@ impl MonitorProfile {
 
     /// What the trace line says.
     pub fn describe(&self) -> String {
+        if self.hdr {
+            return format!(
+                "{} passthrough ({})",
+                self.device,
+                Passthrough::AdvancedColour.note()
+            );
+        }
         match (&self.icc, &self.note) {
             (Some(icc), _) => format!("{} ({} bytes)", self.device, icc.len()),
             (None, Some(note)) => format!("sRGB passthrough ({note})"),
             (None, None) => "sRGB passthrough".into(),
         }
+    }
+}
+
+/// What the colour of a monitor asks a decode to do: transform the pixels to
+/// a profile, or show the picture as it is stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Decision {
+    /// Transform to the profile's bytes.
+    Transform,
+    /// sRGB passthrough, for the reason the trace line gives.
+    Passthrough(Passthrough),
+}
+
+/// Why a monitor shows the picture untransformed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Passthrough {
+    /// Windows has advanced colour (HDR) on for the monitor.
+    AdvancedColour,
+    /// WCS has no profile for the monitor.
+    NoProfile,
+}
+
+impl Passthrough {
+    /// The reason as the trace line spells it.
+    pub fn note(self) -> &'static str {
+        match self {
+            Self::AdvancedColour => "advanced colour/HDR on",
+            Self::NoProfile => "WCS has no default profile for the monitor",
+        }
+    }
+}
+
+/// What to do with a monitor's colour, from the profile WCS gave (when it
+/// gave one) and whether DisplayConfig says Windows drives it in advanced
+/// colour (HDR). Advanced colour wins: Windows composites that desktop in a
+/// wide gamut itself, so a transform to the monitor's ICC on top of it would
+/// apply the conversion twice.
+pub fn decide(icc: Option<&[u8]>, hdr: bool) -> Decision {
+    if hdr {
+        Decision::Passthrough(Passthrough::AdvancedColour)
+    } else if icc.is_some() {
+        Decision::Transform
+    } else {
+        Decision::Passthrough(Passthrough::NoProfile)
     }
 }
 
@@ -184,7 +273,15 @@ mod win {
     use std::sync::atomic::Ordering;
 
     use windows::core::{PCWSTR, PWSTR};
-    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Devices::Display::{
+        DisplayConfigGetDeviceInfo, GetDisplayConfigBufferSizes, QueryDisplayConfig,
+        DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO,
+        DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, DISPLAYCONFIG_DEVICE_INFO_HEADER,
+        DISPLAYCONFIG_DEVICE_INFO_TYPE, DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO,
+        DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_PATH_INFO, DISPLAYCONFIG_PATH_SOURCE_INFO,
+        DISPLAYCONFIG_SOURCE_DEVICE_NAME, QDC_ONLY_ACTIVE_PATHS,
+    };
+    use windows::Win32::Foundation::{ERROR_SUCCESS, HWND};
     use windows::Win32::Graphics::Gdi::{
         GetMonitorInfoW, MonitorFromWindow, MONITORINFOEXW, MONITOR_DEFAULTTONEAREST,
     };
@@ -200,6 +297,10 @@ mod win {
     const CPT_ICC: COLORPROFILETYPE = COLORPROFILETYPE(0);
     const CPST_NONE: COLORPROFILESUBTYPE = COLORPROFILESUBTYPE(0);
 
+    /// Bit 1 of `DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO`'s value union, as
+    /// the DisplayConfig documentation names it (`advancedColorEnabled`).
+    const ADVANCED_COLOR_ENABLED: u32 = 0b10;
+
     /// The profile of the monitor `hwnd` is on, the nearest monitor when it
     /// straddles two, the primary when there is no handle.
     pub(super) fn profile_of(hwnd: Option<isize>) -> MonitorProfile {
@@ -208,18 +309,9 @@ mod win {
             Ok(name) => name,
             Err(note) => return MonitorProfile::passthrough(note),
         };
-        match default_profile(&device) {
-            Ok(icc) => MonitorProfile {
-                device,
-                icc: Some(icc),
-                note: None,
-            },
-            Err(note) => MonitorProfile {
-                device,
-                icc: None,
-                note: Some(note),
-            },
-        }
+        let hdr = advanced_colour(&device);
+        let icc = default_profile(&device);
+        MonitorProfile::from_read(device, icc, hdr)
     }
 
     fn device_of(hwnd: Option<isize>) -> Result<String, String> {
@@ -293,6 +385,111 @@ mod win {
             .into_owned();
         std::fs::read(&path).map_err(|e| format!("reading {path}: {e}"))
     }
+
+    /// Whether Windows drives the display whose GDI device name is `device`
+    /// in advanced colour (HDR). A DisplayConfig that cannot be read is an
+    /// SDR display, so the WCS read decides.
+    fn advanced_colour(device: &str) -> bool {
+        advanced_colour_info(device).unwrap_or(false)
+    }
+
+    /// The `advancedColorEnabled` bit of the source's advanced-colour info,
+    /// `None` when DisplayConfig has no active path for the name.
+    fn advanced_colour_info(device: &str) -> Option<bool> {
+        let source = source_for(device)?;
+        let mut info = DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO::default();
+        info.header = header(
+            DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO,
+            std::mem::size_of::<DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO>(),
+            &source,
+        );
+        // SAFETY: `info` is a whole `DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO`,
+        // the size its header says, and the request type names that struct.
+        let status = unsafe { DisplayConfigGetDeviceInfo(&mut info.header) };
+        if status != ERROR_SUCCESS.0 as i32 {
+            return None;
+        }
+        // SAFETY: the union's two members are plain `u32` words, so either
+        // reading is the same bytes.
+        let value = unsafe { info.Anonymous.value };
+        Some(value & ADVANCED_COLOR_ENABLED != 0)
+    }
+
+    /// The active DisplayConfig source whose GDI device name is `device`.
+    fn source_for(device: &str) -> Option<DISPLAYCONFIG_PATH_SOURCE_INFO> {
+        let flags = QDC_ONLY_ACTIVE_PATHS;
+        let mut paths = 0u32;
+        let mut modes = 0u32;
+        // SAFETY: both counts are writable locals the call fills.
+        let status = unsafe { GetDisplayConfigBufferSizes(flags, &mut paths, &mut modes) };
+        if status != ERROR_SUCCESS || paths == 0 {
+            return None;
+        }
+        let mut path_array = vec![DISPLAYCONFIG_PATH_INFO::default(); paths as usize];
+        let mut mode_array = vec![DISPLAYCONFIG_MODE_INFO::default(); modes as usize];
+        // SAFETY: the arrays hold the elements the call above asked for and
+        // it writes at most that many; the topology id is optional.
+        let status = unsafe {
+            QueryDisplayConfig(
+                flags,
+                &mut paths,
+                path_array.as_mut_ptr(),
+                &mut modes,
+                mode_array.as_mut_ptr(),
+                None,
+            )
+        };
+        if status != ERROR_SUCCESS {
+            return None;
+        }
+        path_array.truncate(paths as usize);
+        path_array
+            .into_iter()
+            .map(|path| path.sourceInfo)
+            .find(|source| gdi_name(source).is_some_and(|name| name == device))
+    }
+
+    /// The GDI device name (`\\.\DISPLAY1`) a DisplayConfig source reports,
+    /// the name `GetMonitorInfoW` gives for the same monitor.
+    fn gdi_name(source: &DISPLAYCONFIG_PATH_SOURCE_INFO) -> Option<String> {
+        let mut name = DISPLAYCONFIG_SOURCE_DEVICE_NAME::default();
+        name.header = header(
+            DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
+            std::mem::size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>(),
+            source,
+        );
+        // SAFETY: `name` is a whole `DISPLAYCONFIG_SOURCE_DEVICE_NAME`, the
+        // size its header says, and the request type names that struct.
+        let status = unsafe { DisplayConfigGetDeviceInfo(&mut name.header) };
+        if status != ERROR_SUCCESS.0 as i32 {
+            return None;
+        }
+        let len = name
+            .viewGdiDeviceName
+            .iter()
+            .position(|&c| c == 0)
+            .unwrap_or(name.viewGdiDeviceName.len());
+        Some(
+            OsString::from_wide(&name.viewGdiDeviceName[..len])
+                .to_string_lossy()
+                .into_owned(),
+        )
+    }
+
+    /// The device-info header a request of `kind` about `source` carries:
+    /// its size is the whole request struct's.
+    fn header(
+        kind: DISPLAYCONFIG_DEVICE_INFO_TYPE,
+        size: usize,
+        source: &DISPLAYCONFIG_PATH_SOURCE_INFO,
+    ) -> DISPLAYCONFIG_DEVICE_INFO_HEADER {
+        DISPLAYCONFIG_DEVICE_INFO_HEADER {
+            r#type: kind,
+            size: size as u32,
+            adapterId: source.adapterId,
+            id: source.id,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -314,9 +511,69 @@ mod tests {
             device: r"\\.\DISPLAY1".into(),
             icc: Some(vec![0; 420]),
             note: None,
+            hdr: false,
         };
         assert!(!profiled.is_srgb());
+        assert!(!profiled.hdr);
         assert_eq!(profiled.describe(), r"\\.\DISPLAY1 (420 bytes)");
+    }
+
+    /// No profile and no advanced colour: the plan's sRGB passthrough
+    /// fallback for a monitor WCS has nothing for.
+    #[test]
+    fn a_monitor_without_a_profile_is_the_srgb_passthrough() {
+        assert_eq!(
+            decide(None, false),
+            Decision::Passthrough(Passthrough::NoProfile)
+        );
+    }
+
+    /// HDR on: the desktop is wide gamut already, so no transform even when
+    /// WCS has a profile for the monitor.
+    #[test]
+    fn advanced_colour_skips_the_transform() {
+        assert_eq!(
+            decide(None, true),
+            Decision::Passthrough(Passthrough::AdvancedColour)
+        );
+        let icc = vec![7u8; 420];
+        assert_eq!(
+            decide(Some(&icc), true),
+            Decision::Passthrough(Passthrough::AdvancedColour)
+        );
+    }
+
+    /// A profile on an SDR display is the one case that transforms.
+    #[test]
+    fn a_profile_on_an_sdr_display_transforms() {
+        assert_eq!(decide(Some(&[1, 2, 3]), false), Decision::Transform);
+    }
+
+    /// A read of an HDR monitor reports the flag, keeps the profile out of
+    /// the pipeline, and says why on one line.
+    #[test]
+    fn an_advanced_colour_read_is_passthrough_with_the_flag() {
+        let hdr = MonitorProfile::from_read(r"\\.\DISPLAY1".into(), Ok(vec![0; 420]), true);
+        assert!(hdr.hdr);
+        assert!(hdr.icc.is_none(), "the profile is not used");
+        assert_eq!(hdr.note.as_deref(), Some("advanced colour/HDR on"));
+        assert_eq!(
+            hdr.describe(),
+            r"\\.\DISPLAY1 passthrough (advanced colour/HDR on)"
+        );
+
+        let sdr = MonitorProfile::from_read(r"\\.\DISPLAY1".into(), Ok(vec![0; 420]), false);
+        assert!(!sdr.hdr);
+        assert_eq!(sdr.describe(), r"\\.\DISPLAY1 (420 bytes)");
+
+        let none =
+            MonitorProfile::from_read(r"\\.\DISPLAY1".into(), Err("no path to it".into()), false);
+        assert!(none.is_srgb());
+        assert_eq!(
+            none.note.as_deref(),
+            Some("no path to it"),
+            "the WCS error survives"
+        );
     }
 
     /// Every platform but Windows answers sRGB, so a Linux run never

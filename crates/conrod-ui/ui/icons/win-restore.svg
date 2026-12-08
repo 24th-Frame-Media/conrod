@@ -1,0 +1,14 @@
+<!-- @license ISC - Conrod re-export of the React `restore` icon path (frontend/src/components/basics.tsx) -->
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="1.5"
+  stroke-linecap="butt"
+  stroke-linejoin="miter"
+>
+  <path d="M9 9h9.5v9.5H9z M6 15V5.5h9.5" />
+</svg>

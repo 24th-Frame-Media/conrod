@@ -314,7 +314,8 @@ mod tests {
 
         kit.set_sheet_open(true);
         settle(&app);
-        click(&app, 10.0, 10.0);
+        // Below the 40 px title strip, which takes its own presses.
+        click(&app, 10.0, 60.0);
         assert!(
             !kit.get_sheet_open(),
             "a press on the backdrop closes the sheet"
@@ -334,10 +335,10 @@ mod tests {
             button: PointerEventButton::Left,
         });
         app.window().dispatch_event(WindowEvent::PointerMoved {
-            position: LogicalPosition::new(6.0, 6.0),
+            position: LogicalPosition::new(6.0, 60.0),
         });
         app.window().dispatch_event(WindowEvent::PointerReleased {
-            position: LogicalPosition::new(6.0, 6.0),
+            position: LogicalPosition::new(6.0, 60.0),
             button: PointerEventButton::Left,
         });
         assert!(
