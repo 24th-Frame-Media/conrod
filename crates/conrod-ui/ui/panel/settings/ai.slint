@@ -1,0 +1,1321 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The AI settings card (L52a): the plain view, the built-in model card and the
+// photo-helper rows. The advanced services body is L52b's.
+//
+// Every string here is decided in Rust (conrod-view's ai_card, model_size and
+// model_updates ports); this file only lays them out. Model names and sizes are
+// never written here: they come from the engine's models_status rows.
+
+import { Theme } from "../../theme.slint";
+import {
+    Button, ButtonKind, Icon, ProgressBar, Radio, ScrollPane, Select, Spinner, Switch,
+} from "../../controls.slint";
+
+/// One size row (Automatic / Best quality / Smaller and faster), plain or
+/// under a built-in model.
+export struct AiSizeRow {
+    size: string,
+    label: string,
+    detail: string,
+    ready: bool,
+    selected: bool,
+    /// in-use, installed, downloading, failed, missing, too-big, or empty.
+    state: string,
+    pct: int,
+    has-pct: bool,
+    error: string,
+    /// "", "download", "retry" or "use".
+    action: string,
+    action-label: string,
+    action-disabled: bool,
+}
+
+/// One built-in model row of the always-present card.
+export struct AiModelRow {
+    id: string,
+    name: string,
+    meta: string,
+    needs: string,
+    fail: string,
+    available: bool,
+    switch-on: bool,
+    show-switch: bool,
+    running: bool,
+    progress-known: bool,
+    pct: int,
+    /// "", "download", "retry", "none" or "na".
+    action: string,
+    action-label: string,
+    action-disabled: bool,
+}
+
+/// One reader pack.
+export struct AiPackRow {
+    id: string,
+    name: string,
+    state: string,
+    word: string,
+    reads: string,
+    meta: string,
+    failed: string,
+    pct: int,
+    has-pct: bool,
+    /// "", "download", "retry", "use" or "remove".
+    action: string,
+    action-label: string,
+    action-disabled: bool,
+    /// The Delete link asked "Remove?" and waits for the answer.
+    confirm: bool,
+}
+
+/// One model update row.
+export struct AiUpdateRow {
+    id: string,
+    headline: string,
+    what: string,
+    state: string,
+    pct: int,
+    has-pct: bool,
+    error: string,
+    action-label: string,
+    disabled: bool,
+    variant: bool,
+}
+
+/// One online helper row of the plain card.
+export struct AiServiceRow {
+    name: string,
+    local: bool,
+    cost: string,
+    needs-key: bool,
+}
+
+/// One Photo helper row.
+export struct AiHelperRow {
+    id: string,
+    title: string,
+    desc: string,
+    on: bool,
+    word: string,
+    tone: string,
+    reason: string,
+    note: bool,
+    /// "", "download", "retry", "use-pc" or "add-helper".
+    action-kind: string,
+    action-label: string,
+}
+
+/// Everything the AI card draws. The Rust controller fills it from the
+/// engine's models_status (and the settings draft); nothing here is guessed.
+export global AiState {
+    // ---- plain view ----
+    in-out property <string> state-line: "";
+    in-out property <bool> has-vram: false;
+    in-out property <string> vram-text: "";
+    in-out property <string> vram-detail: "";
+
+    in-out property <bool> pc-in-use: false;
+    in-out property <string> pc-status: "";
+    in-out property <string> pc-detail: "";
+    /// "download", "retry", "switch" or "none".
+    in-out property <string> pc-action: "none";
+    in-out property <bool> pc-switch-on: false;
+    in-out property <bool> pc-no-room: false;
+    in-out property <bool> pc-busy: false;
+    in-out property <bool> pc-running: false;
+    in-out property <bool> pc-progress-known: false;
+    in-out property <int> pc-pct: 0;
+    in-out property <[AiSizeRow]> pc-sizes: [];
+    in-out property <bool> has-pc-sizes: false;
+
+    in-out property <bool> online-in-use: false;
+    in-out property <[AiServiceRow]> online-services: [];
+    in-out property <bool> has-online-services: false;
+
+    // ---- photo helpers ----
+    in-out property <[AiHelperRow]> helpers: [];
+
+    // ---- advanced fold ----
+    in-out property <bool> advanced-open: false;
+    in-out property <string> summary-dot: "amber";
+    in-out property <string> summary-text: "";
+    in-out property <string> pool-text: "";
+
+    // ---- built-in model card ----
+    in-out property <string> builtin-name: "";
+    in-out property <string> builtin-tag: "";
+    in-out property <string> builtin-note: "";
+    in-out property <string> builtin-cost: "";
+    in-out property <AiModelRow> spotter-row;
+    in-out property <AiModelRow> decider-row;
+    in-out property <[AiSizeRow]> spotter-sizes: [];
+    in-out property <[AiSizeRow]> decider-sizes: [];
+    in-out property <bool> has-spotter-sizes: false;
+    in-out property <bool> has-decider-sizes: false;
+    in-out property <bool> has-moment-note: false;
+    in-out property <string> moment-note: "";
+
+    // ---- reader packs ----
+    in-out property <bool> has-packs: false;
+    in-out property <string> pack-title: "";
+    in-out property <string> pack-sub: "";
+    in-out property <[string]> reader-options: [];
+    in-out property <[string]> reader-labels: [];
+    in-out property <int> reader-current: 0;
+    in-out property <string> reader-hint: "";
+    in-out property <string> download-all-label: "";
+    in-out property <bool> download-all-enabled: false;
+    in-out property <string> pack-licence: "";
+    in-out property <[AiPackRow]> pack-rows: [];
+
+    // ---- model updates ----
+    in-out property <bool> has-updates: false;
+    in-out property <[AiUpdateRow]> update-rows: [];
+    in-out property <string> updates-checked: "";
+    in-out property <bool> updates-checking: false;
+    in-out property <bool> updates-auto: true;
+    in-out property <string> updates-auto-label: "";
+    in-out property <string> updates-hint: "";
+    in-out property <string> updates-error: "";
+    in-out property <string> updates-updated: "";
+
+    // ---- actions ----
+    /// A plain-card size radio: "auto", "best" or "small".
+    callback size-chosen(string);
+    /// The PC card's Download / Try again.
+    callback pc-download();
+    /// The PC card's "Use this PC" switch.
+    callback pc-switch(bool);
+    /// A built-in model's Download / Try again, by card id.
+    callback model-download(string);
+    /// A built-in model's own switch, by card id.
+    callback model-switch(string, bool);
+    /// A size row's Download / Try again / Use, by model id and size.
+    callback size-action(string, string);
+    /// The "Remove the other size" link, by model id and size.
+    callback size-remove(string, string);
+    /// The Advanced summary.
+    callback advanced-toggle();
+    /// "Add a helper service": open Advanced (never close it).
+    callback open-advanced();
+    /// The reader select picked option `index`.
+    callback reader-picked(int);
+    /// A pack row's button, by row id and action.
+    callback pack-action(string, string);
+    /// The Download all button.
+    callback download-all();
+    /// A pack's Delete link: ask, then remove or keep.
+    callback pack-confirm(string);
+    /// Check now.
+    callback check-updates();
+    /// One update row's Update / Try again / Use this build.
+    callback install-update(string);
+    /// The once-a-day switch.
+    callback auto-toggled(bool);
+    /// A Photo helper's switch, by helper id.
+    callback helper-switch(string, bool);
+    /// A Photo helper's one action, by helper id and kind.
+    callback helper-action(string, string);
+}
+
+// ── small shared pieces ─────────────────────────────────────────────
+
+component Dot inherits Rectangle {
+    in property <string> tone: "off";
+    width: 9px;
+    height: 9px;
+    border-radius: 5px;
+    background: root.tone == "ok" ? Theme.ok-green
+        : root.tone == "amber" ? Theme.warn-yellow
+        : Theme.text-muted;
+}
+
+component Flag inherits Rectangle {
+    in property <string> text;
+    height: 20px;
+    min-width: ink.preferred-width + 2 * 9px;
+    preferred-width: ink.preferred-width + 2 * 9px;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: transparent;
+    ink := Text {
+        accessible-role: none;
+        x: 9px;
+        width: parent.width - 18px;
+        height: 100%;
+        text: root.text;
+        color: Theme.text-secondary;
+        font-size: 11px;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+    }
+}
+
+component Tag inherits Rectangle {
+    in property <string> text;
+    in property <bool> own: false;
+    height: 18px;
+    min-width: ink.preferred-width + (root.own ? 20px : 12px);
+    preferred-width: ink.preferred-width + (root.own ? 20px : 12px);
+    border-radius: 9px;
+    background: Theme.raised;
+    if root.own: Rectangle {
+        x: 6px;
+        y: (parent.height - self.height) / 2;
+        width: 6px;
+        height: 6px;
+        border-radius: 3px;
+        background: Theme.ok-green;
+    }
+    ink := Text {
+        accessible-role: none;
+        x: root.own ? 16px : 6px;
+        width: parent.width - self.x - 6px;
+        height: 100%;
+        text: root.text;
+        color: Theme.text-secondary;
+        font-size: 10px;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+component Head inherits HorizontalLayout {
+    in property <string> name;
+    in property <string> tag;
+    in property <bool> own: false;
+    in property <string> tone: "ok";
+    spacing: Theme.space-2;
+    alignment: start;
+    cross-axis-alignment: center;
+    Dot { tone: root.tone; }
+    Text {
+        accessible-role: none;
+        text: root.name;
+        color: Theme.text;
+        font-size: Theme.font-md;
+        font-weight: Theme.weight-medium;
+        vertical-alignment: center;
+        horizontal-stretch: 1;
+        overflow: elide;
+    }
+    if root.tag != "": Tag { text: root.tag; own: root.own; }
+}
+
+component Bar inherits Rectangle {
+    in property <int> pct: 0;
+    in property <string> label;
+    height: 4px;
+    border-radius: 2px;
+    background: Theme.border;
+    clip: true;
+    accessible-role: progress-indicator;
+    accessible-label: root.label;
+    accessible-value: root.pct;
+    Rectangle {
+        width: parent.width * clamp(root.pct, 0, 100) / 100;
+        height: 100%;
+        border-radius: 2px;
+        background: Theme.ok-green;
+    }
+}
+
+/// One size row, plain (a radio) or under a built-in model (a radio and its
+/// own Download / Use button).
+component SizeRows inherits VerticalLayout {
+    in property <[AiSizeRow]> rows;
+    in property <bool> plain: false;
+    callback chosen(string);
+    callback action(string, string);
+    spacing: Theme.space-1;
+    for row in root.rows: Rectangle {
+        preferred-height: line.preferred-height + 2 * Theme.space-1;
+        border-radius: Theme.radius-sm;
+        border-width: 1px;
+        border-color: Theme.border;
+        background: row.selected ? Theme.raised : transparent;
+        line := VerticalLayout {
+            x: Theme.space-2;
+            y: Theme.space-1;
+            width: parent.width - 2 * Theme.space-2;
+            spacing: 0px;
+            HorizontalLayout {
+                spacing: Theme.space-2;
+                alignment: start;
+                cross-axis-alignment: center;
+                if row.state != "remove": Radio {
+                    horizontal-stretch: 1;
+                    label: row.label;
+                    checked: row.selected;
+                    enabled: row.ready;
+                    toggled => { root.chosen(row.size); }
+                }
+                if row.state == "remove": Text {
+                    horizontal-stretch: 1;
+                    accessible-role: none;
+                    text: row.label;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-sm;
+                    vertical-alignment: center;
+                }
+                if row.action != "": Button {
+                    text: row.action-label;
+                    kind: row.action == "use" ? ButtonKind.secondary : ButtonKind.primary;
+                    enabled: !row.action-disabled;
+                    clicked => { root.action(row.size, row.action); }
+                }
+            }
+            if row.detail != "": Text {
+                accessible-role: none;
+                x: 24px;
+                width: parent.width - 24px;
+                text: row.detail;
+                color: Theme.text-secondary;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+            }
+            if row.has-pct: Bar { pct: row.pct; label: @tr("Downloading {}", row.label); }
+            if row.error != "": Text {
+                accessible-role: none;
+                x: 24px;
+                width: parent.width - 24px;
+                text: row.error;
+                color: Theme.warn-red;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
+
+/// The model updates block, shared by the plain card and the built-in card.
+component UpdatesBlock inherits VerticalLayout {
+    visible: AiState.has-updates;
+    spacing: Theme.space-2;
+    for row in AiState.update-rows: Rectangle {
+        preferred-height: up.preferred-height + 2 * Theme.space-2;
+        border-radius: Theme.radius-sm;
+        border-width: 1px;
+        border-color: Theme.border;
+        background: row.variant ? transparent : Theme.raised;
+        up := HorizontalLayout {
+            x: Theme.space-2;
+            y: Theme.space-2;
+            width: parent.width - 2 * Theme.space-2;
+            spacing: Theme.space-2;
+            alignment: start;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 2px;
+                HorizontalLayout {
+                    spacing: Theme.space-2;
+                    alignment: start;
+                    if !row.variant: Dot { tone: "ok"; }
+                    Text {
+                        accessible-role: none;
+                        text: row.headline;
+                        color: Theme.text;
+                        font-size: Theme.font-sm;
+                        font-weight: Theme.weight-medium;
+                        wrap: word-wrap;
+                    }
+                }
+                if row.what != "": Text {
+                    accessible-role: none;
+                    text: row.what;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                }
+                if row.has-pct: Bar { pct: row.pct; label: @tr("Updating {}", row.headline); }
+                if row.error != "": Text {
+                    accessible-role: none;
+                    text: row.error;
+                    color: Theme.warn-red;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                }
+            }
+            Button {
+                text: row.action-label;
+                kind: row.variant ? ButtonKind.secondary : ButtonKind.primary;
+                enabled: !row.disabled;
+                clicked => { AiState.install-update(row.id); }
+            }
+        }
+    }
+    if AiState.updates-updated != "": Text {
+        accessible-role: none;
+        text: AiState.updates-updated;
+        color: Theme.ok-green;
+        font-size: Theme.font-xs;
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        spacing: Theme.space-2;
+        alignment: start;
+        cross-axis-alignment: center;
+        Text {
+            accessible-role: none;
+            text: AiState.updates-checking ? @tr("Checking for updates…") : AiState.updates-checked;
+            color: Theme.text-secondary;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+        }
+        Button {
+            text: @tr("Check now");
+            kind: ButtonKind.ghost;
+            enabled: !AiState.updates-checking;
+            clicked => { AiState.check-updates(); }
+        }
+    }
+    if AiState.updates-error != "": Text {
+        accessible-role: none;
+        text: AiState.updates-error;
+        color: Theme.warn-red;
+        font-size: Theme.font-xs;
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        spacing: Theme.space-2;
+        alignment: start;
+        cross-axis-alignment: center;
+        Switch {
+            label: @tr("Check for model updates once a day");
+            checked: AiState.updates-auto;
+            toggled => { AiState.auto-toggled(!AiState.updates-auto); }
+        }
+        Text {
+            accessible-role: none;
+            text: AiState.updates-auto-label;
+            color: Theme.text-secondary;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+        }
+    }
+    if AiState.updates-hint != "": Text {
+        accessible-role: none;
+        text: AiState.updates-hint;
+        color: Theme.text-muted;
+        font-size: Theme.font-xs;
+        wrap: word-wrap;
+    }
+}
+
+/// The reader packs list, shared by the plain card (compact) and the built-in
+/// card.
+component PacksBlock inherits VerticalLayout {
+    in property <bool> compact: false;
+    visible: AiState.has-packs;
+    spacing: Theme.space-1;
+    Text {
+        accessible-role: none;
+        text: AiState.pack-title;
+        color: Theme.text-secondary;
+        font-size: Theme.font-xs;
+        font-weight: Theme.weight-medium;
+    }
+    if !root.compact && AiState.pack-sub != "": Text {
+        accessible-role: none;
+        text: AiState.pack-sub;
+        color: Theme.text-muted;
+        font-size: Theme.font-xs;
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        spacing: Theme.space-2;
+        alignment: start;
+        cross-axis-alignment: center;
+        Text {
+            accessible-role: none;
+            width: 62px;
+            text: @tr("Reader");
+            color: Theme.text-secondary;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+        }
+        Select {
+            horizontal-stretch: 1;
+            label: @tr("Reader");
+            options: AiState.reader-options;
+            labels: AiState.reader-labels;
+            current: AiState.reader-current;
+            picked(i) => { AiState.reader-picked(i); }
+        }
+    }
+    Text {
+        accessible-role: none;
+        text: AiState.reader-hint;
+        color: Theme.text-muted;
+        font-size: Theme.font-xs;
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        spacing: Theme.space-2;
+        alignment: start;
+        cross-axis-alignment: center;
+        Button {
+            text: AiState.download-all-label;
+            kind: ButtonKind.primary;
+            enabled: AiState.download-all-enabled;
+            clicked => { AiState.download-all(); }
+        }
+        Text {
+            accessible-role: none;
+            text: AiState.pack-licence;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+        }
+    }
+    for row in AiState.pack-rows: Rectangle {
+        preferred-height: pack.preferred-height + 2 * Theme.space-2;
+        border-radius: Theme.radius-sm;
+                        border-width: 1px;
+        border-color: Theme.border;
+        background: row.state == "unavailable" ? transparent : Theme.raised;
+        pack := HorizontalLayout {
+            x: Theme.space-2;
+            y: Theme.space-2;
+            width: parent.width - 2 * Theme.space-2;
+            spacing: Theme.space-2;
+            alignment: start;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 1px;
+                HorizontalLayout {
+                    spacing: Theme.space-2;
+                    alignment: start;
+                    Text {
+                        accessible-role: none;
+                        text: row.name;
+                        color: Theme.text;
+                        font-size: Theme.font-sm;
+                        font-weight: Theme.weight-medium;
+                    }
+                    Text {
+                        accessible-role: none;
+                        text: row.word;
+                        color: row.state == "failed" ? Theme.warn-red
+                            : row.state == "in-use" ? Theme.text
+                            : row.state == "unavailable" ? Theme.text-muted
+                            : Theme.text-secondary;
+                        font-size: Theme.font-xs;
+                        vertical-alignment: center;
+                    }
+                }
+                if row.reads != "": Text {
+                    accessible-role: none;
+                    text: row.reads;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                }
+                if row.meta != "": Text {
+                    accessible-role: none;
+                    text: row.meta;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                }
+                if row.has-pct: Bar { pct: row.pct; label: @tr("Downloading {}", row.name); }
+                if row.failed != "": Text {
+                    accessible-role: none;
+                    text: row.failed;
+                    color: Theme.warn-red;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                }
+            }
+            HorizontalLayout {
+                spacing: Theme.space-2;
+                alignment: start;
+                cross-axis-alignment: center;
+                if row.confirm: Text {
+                    accessible-role: none;
+                    text: @tr("Remove?");
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-xs;
+                    vertical-alignment: center;
+                }
+                if row.confirm: Button {
+                    text: @tr("Remove");
+                    kind: ButtonKind.danger;
+                    clicked => { AiState.pack-action(row.id, "remove"); }
+                }
+                if row.confirm: Button {
+                    text: @tr("Keep");
+                    kind: ButtonKind.ghost;
+                    clicked => { AiState.pack-confirm(row.id); }
+                }
+                if !row.confirm && row.action != "": Button {
+                    text: row.action-label;
+                    kind: row.action == "download" || row.action == "retry" ? ButtonKind.primary
+                        : row.action == "remove" ? ButtonKind.danger
+                        : ButtonKind.secondary;
+                    enabled: !row.action-disabled;
+                    clicked => {
+                        if row.action == "remove" {
+                            AiState.pack-confirm(row.id);
+                        } else {
+                            AiState.pack-action(row.id, row.action);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The "On this PC" plain choice.
+component PcChoice inherits Rectangle {
+    preferred-height: pc.preferred-height + 2 * Theme.space-4;
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: AiState.pc-in-use ? Theme.border-strong : Theme.border;
+    background: Theme.raised;
+    pc := VerticalLayout {
+        x: Theme.space-4;
+        y: Theme.space-4;
+        width: parent.width - 2 * Theme.space-4;
+        spacing: Theme.space-2;
+        HorizontalLayout {
+            spacing: Theme.space-2;
+            alignment: start;
+            cross-axis-alignment: center;
+            Text {
+                accessible-role: text;
+                accessible-label: @tr("On this PC");
+                text: @tr("On this PC");
+                color: Theme.text;
+                font-size: Theme.font-lg;
+                font-weight: Theme.weight-medium;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+            }
+            if AiState.pc-in-use: Flag { text: @tr("In use"); }
+        }
+        Text {
+            accessible-role: none;
+            text: @tr("Free. Nothing leaves your computer.");
+            color: Theme.text-secondary;
+            font-size: Theme.font-sm;
+            wrap: word-wrap;
+        }
+        Text {
+            accessible-role: none;
+            text: AiState.pc-detail == "" ? AiState.pc-status : AiState.pc-status + " · " + AiState.pc-detail;
+            color: Theme.text-muted;
+            font-size: Theme.font-sm;
+            wrap: word-wrap;
+        }
+        if AiState.has-pc-sizes: VerticalLayout {
+            spacing: 2px;
+            Text {
+                accessible-role: none;
+                text: @tr("Model size");
+                color: Theme.text-secondary;
+                font-size: Theme.font-xs;
+            }
+            SizeRows {
+                rows: AiState.pc-sizes;
+                plain: true;
+                chosen(size) => { AiState.size-chosen(size); }
+                action(size) => { AiState.size-chosen(size); }
+            }
+        }
+        if AiState.pc-running && AiState.pc-progress-known: ProgressBar {
+            value: AiState.pc-pct / 100.0;
+            label: @tr("Download progress");
+        }
+        HorizontalLayout {
+            spacing: Theme.space-2;
+            alignment: start;
+            cross-axis-alignment: center;
+            if AiState.pc-running: Button {
+                text: @tr("Downloading…");
+                kind: ButtonKind.primary;
+                enabled: false;
+            }
+            if !AiState.pc-running && (AiState.pc-action == "download" || AiState.pc-action == "retry"): Button {
+                text: AiState.pc-no-room ? @tr("Not enough video memory")
+                    : AiState.pc-action == "retry" ? @tr("Try again") : @tr("Download");
+                kind: ButtonKind.primary;
+                enabled: !AiState.pc-no-room && !AiState.pc-busy;
+                clicked => { AiState.pc-download(); }
+            }
+            if !AiState.pc-running && AiState.pc-action == "switch": Text {
+                accessible-role: none;
+                text: @tr("Use this PC");
+                color: Theme.text-secondary;
+                font-size: Theme.font-sm;
+                vertical-alignment: center;
+            }
+            if !AiState.pc-running && AiState.pc-action == "switch": Switch {
+                label: @tr("Use this PC");
+                checked: AiState.pc-switch-on;
+                toggled => { AiState.pc-switch(!AiState.pc-switch-on); }
+            }
+        }
+        UpdatesBlock {}
+        PacksBlock {}
+    }
+}
+
+/// The "Other helper" plain choice.
+component OnlineChoice inherits Rectangle {
+    preferred-height: online.preferred-height + 2 * Theme.space-4;
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: AiState.online-in-use ? Theme.border-strong : Theme.border;
+    background: Theme.raised;
+    online := VerticalLayout {
+        x: Theme.space-4;
+        y: Theme.space-4;
+        width: parent.width - 2 * Theme.space-4;
+        spacing: Theme.space-2;
+        HorizontalLayout {
+            spacing: Theme.space-2;
+            alignment: start;
+            cross-axis-alignment: center;
+            Text {
+                accessible-role: text;
+                accessible-label: @tr("Other helper");
+                text: @tr("Other helper");
+                color: Theme.text;
+                font-size: Theme.font-lg;
+                font-weight: Theme.weight-medium;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+            }
+            if AiState.online-in-use: Flag { text: @tr("In use"); }
+        }
+        Text {
+            accessible-role: none;
+            text: @tr("Paid per photo for an online service. A service on this PC is free.");
+            color: Theme.text-secondary;
+            font-size: Theme.font-sm;
+            wrap: word-wrap;
+        }
+        if !AiState.has-online-services: VerticalLayout {
+            spacing: Theme.space-2;
+            Text {
+                accessible-role: none;
+                text: @tr("No other helper is set up.");
+                color: Theme.text-muted;
+                font-size: Theme.font-sm;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                alignment: start;
+                Button {
+                    text: @tr("Add a helper service");
+                    kind: ButtonKind.secondary;
+                    clicked => { AiState.open-advanced(); }
+                }
+            }
+        }
+        if AiState.has-online-services: VerticalLayout {
+            spacing: Theme.space-2;
+            for service in AiState.online-services: VerticalLayout {
+                spacing: 1px;
+                padding-top: Theme.space-2;
+                Text {
+                    accessible-role: none;
+                    text: service.name;
+                    color: Theme.text;
+                    font-size: Theme.font-md;
+                    font-weight: Theme.weight-medium;
+                }
+                HorizontalLayout {
+                    spacing: Theme.space-2;
+                    alignment: start;
+                    if service.cost != "": Text {
+                        accessible-role: none;
+                        text: service.cost;
+                        color: Theme.text-muted;
+                        font-size: Theme.font-xs;
+                    }
+                    if service.local: Text {
+                        accessible-role: none;
+                        text: @tr("Runs on this PC");
+                        color: Theme.text-muted;
+                        font-size: Theme.font-xs;
+                    }
+                    if service.needs-key: Text {
+                        accessible-role: none;
+                        text: @tr("Needs a key");
+                        color: Theme.text-muted;
+                        font-size: Theme.font-xs;
+                    }
+                }
+            }
+            Text {
+                accessible-role: none;
+                text: @tr("Prices are estimates. Each service bills you directly.");
+                color: Theme.text-muted;
+                font-size: Theme.font-sm;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
+
+/// One built-in model row: switch or Download, its meta line, progress, the
+/// needs line, a failure, and the size choice.
+component ModelRow inherits VerticalLayout {
+    in property <AiModelRow> model-row;
+    in property <[AiSizeRow]> sizes;
+    in property <bool> has-sizes;
+    in property <string> model;
+    spacing: 2px;
+    Rectangle {
+        preferred-height: line.preferred-height + 2 * Theme.space-1;
+        border-radius: Theme.radius-sm;
+        border-width: 1px;
+        border-color: Theme.border;
+        background: Theme.surface;
+        line := HorizontalLayout {
+            x: Theme.space-2;
+            y: Theme.space-1;
+            width: parent.width - 2 * Theme.space-2;
+            spacing: Theme.space-2;
+            alignment: start;
+            cross-axis-alignment: center;
+            if root.model-row.show-switch: Switch {
+                label: root.model-row.name;
+                checked: root.model-row.switch-on;
+                toggled => { AiState.model-switch(root.model, !root.model-row.switch-on); }
+            }
+            if !root.model-row.show-switch && (root.model-row.action == "download" || root.model-row.action == "retry"): Button {
+                text: root.model-row.action-label;
+                kind: ButtonKind.primary;
+                enabled: !root.model-row.action-disabled;
+                clicked => { AiState.model-download(root.model); }
+            }
+            if !root.model-row.show-switch && root.model-row.action == "na": Text {
+                accessible-role: none;
+                text: root.model-row.action-label;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 0px;
+                Text {
+                    accessible-role: none;
+                    text: root.model-row.name;
+                    color: root.model-row.switch-on ? Theme.text : Theme.text-secondary;
+                    font-size: Theme.font-sm;
+                    overflow: elide;
+                }
+                Text {
+                    accessible-role: none;
+                    text: root.model-row.meta;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-xs;
+                    overflow: elide;
+                }
+            }
+            if root.model-row.running: Spinner { running: true; label: @tr("Downloading"); }
+        }
+    }
+    if root.model-row.running && root.model-row.progress-known: HorizontalLayout {
+        Rectangle { width: Theme.space-4; }
+        Bar {
+            horizontal-stretch: 1;
+            pct: root.model-row.pct;
+            label: @tr("Downloading {}", root.model-row.name);
+        }
+    }
+    if root.model-row.available && root.model-row.needs != "": HorizontalLayout {
+        Rectangle { width: Theme.space-4; }
+        Text {
+            horizontal-stretch: 1;
+            accessible-role: none;
+            text: root.model-row.needs;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+        }
+    }
+    if root.model-row.fail != "": HorizontalLayout {
+        Rectangle { width: Theme.space-4; }
+        Text {
+            horizontal-stretch: 1;
+            accessible-role: text;
+            text: root.model-row.fail;
+            color: Theme.warn-red;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+        }
+    }
+    if root.has-sizes: SizeRows {
+        rows: root.sizes;
+        chosen(size) => { AiState.size-chosen(size); }
+        action(size) => { AiState.size-action(root.model, size); }
+    }
+}
+
+/// The always-present built-in card: Conrod's own models on this PC.
+component BuiltinCard inherits Rectangle {
+    preferred-height: card-body.preferred-height + 2 * Theme.space-4;
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: Theme.raised;
+    card-body := VerticalLayout {
+        x: Theme.space-4;
+        y: Theme.space-4;
+        width: parent.width - 2 * Theme.space-4;
+        spacing: Theme.space-2;
+        Head {
+            name: AiState.builtin-name;
+            tag: AiState.builtin-tag;
+            own: true;
+        }
+        Text {
+            accessible-role: none;
+            text: AiState.builtin-note;
+            color: Theme.text-secondary;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+        }
+        Text {
+            accessible-role: none;
+            text: AiState.builtin-cost;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+        }
+        Text {
+            accessible-role: none;
+            text: @tr("Reads photos");
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            font-weight: Theme.weight-medium;
+        }
+        ModelRow {
+            model-row: AiState.spotter-row;
+            sizes: AiState.spotter-sizes;
+            has-sizes: AiState.has-spotter-sizes;
+            model: "spotter";
+        }
+        PacksBlock { compact: true; }
+        Text {
+            accessible-role: none;
+            text: @tr("Makes decisions");
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            font-weight: Theme.weight-medium;
+        }
+        if AiState.has-moment-note: Text {
+            accessible-role: none;
+            text: AiState.moment-note;
+            color: Theme.text-secondary;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+        }
+        ModelRow {
+            model-row: AiState.decider-row;
+            sizes: AiState.decider-sizes;
+            has-sizes: AiState.has-decider-sizes;
+            model: "decider";
+        }
+        Rectangle {
+            height: 1px;
+            background: Theme.border;
+        }
+        Text {
+            accessible-role: none;
+            text: @tr("Always available");
+            color: Theme.text-secondary;
+            font-size: Theme.font-xs;
+        }
+    }
+}
+
+// ── the page ───────────────────────────────────────────────────────
+
+export component AiSettingsView inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: Theme.canvas;
+
+    ScrollPane {
+        width: 100%;
+        height: 100%;
+        column := Rectangle {
+            x: (parent.width - self.width) / 2;
+            width: min(parent.width - 56px, 960px);
+            height: stack.preferred-height;
+            background: transparent;
+            stack := VerticalLayout {
+                width: 100%;
+                padding-top: Theme.space-5;
+                padding-bottom: Theme.space-6;
+                spacing: Theme.space-4;
+
+                card := Rectangle {
+                    height: body.preferred-height + Theme.space-4 + Theme.space-6;
+                    border-radius: Theme.radius-lg;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    background: Theme.surface;
+
+                    body := VerticalLayout {
+                        x: Theme.space-5;
+                        y: Theme.space-4;
+                        width: parent.width - 2 * Theme.space-5;
+                        spacing: Theme.space-3;
+
+                        // ---- plain view ----
+                        Text {
+                            accessible-role: text;
+                            accessible-label: @tr("How Conrod reads photos");
+                            text: @tr("How Conrod reads photos");
+                            color: Theme.text;
+                            font-size: 16px;
+                            font-weight: Theme.weight-medium;
+                        }
+                        Text {
+                            accessible-role: none;
+                            text: AiState.state-line;
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-sm;
+                            wrap: word-wrap;
+                        }
+                        if AiState.has-vram: Rectangle {
+                            height: vram.preferred-height + 2 * Theme.space-2;
+                            border-radius: 0px;
+                            background: Theme.warn-yellow.mix(Theme.surface, 0.08);
+                            Rectangle {
+                                x: 0px;
+                                width: 3px;
+                                height: parent.height;
+                                background: Theme.warn-yellow;
+                            }
+                            vram := VerticalLayout {
+                                x: Theme.space-3;
+                                y: Theme.space-2;
+                                width: parent.width - 2 * Theme.space-3;
+                                spacing: 1px;
+                                Text {
+                                    accessible-role: text;
+                                    text: AiState.vram-text;
+                                    color: Theme.text-secondary;
+                                    font-size: Theme.font-sm;
+                                    wrap: word-wrap;
+                                }
+                                Text {
+                                    accessible-role: none;
+                                    text: AiState.vram-detail;
+                                    color: Theme.text-secondary;
+                                    font-size: Theme.font-sm;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+
+                        // Two choice cards side by side when the column is wide,
+                        // stacked at the minimum window.
+                        if column.width >= 880px: HorizontalLayout {
+                            spacing: Theme.space-4;
+                            PcChoice { horizontal-stretch: 1; }
+                            OnlineChoice { horizontal-stretch: 1; }
+                        }
+                        if column.width < 880px: VerticalLayout {
+                            spacing: Theme.space-4;
+                            PcChoice {}
+                            OnlineChoice {}
+                        }
+
+                        // ---- Advanced summary ----
+                        Rectangle {
+                            height: 40px;
+                            background: transparent;
+                            accessible-role: button;
+                            accessible-label: @tr("Advanced");
+                            accessible-action-default => { AiState.advanced-toggle(); }
+                            HorizontalLayout {
+                                spacing: Theme.space-2;
+                                alignment: start;
+                                cross-axis-alignment: center;
+                                Text {
+                                    accessible-role: none;
+                                    text: @tr("Advanced");
+                                    color: Theme.text;
+                                    font-size: Theme.font-sm;
+                                    font-weight: Theme.weight-medium;
+                                    vertical-alignment: center;
+                                }
+                                Text {
+                                    accessible-role: none;
+                                    text: @tr("Extra settings for helpers and services.");
+                                    color: Theme.text-muted;
+                                    font-size: Theme.font-xs;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                    overflow: elide;
+                                }
+                                Icon {
+                                    source: @image-url("../../icons/chevron-down.svg");
+                                    tint: Theme.text-muted;
+                                    transform-rotation: AiState.advanced-open ? 180deg : 0deg;
+                                }
+                            }
+                            Rectangle {
+                                y: 0px;
+                                width: parent.width;
+                                height: 1px;
+                                background: Theme.border;
+                            }
+                            TouchArea {
+                                clicked => { AiState.advanced-toggle(); }
+                            }
+                        }
+
+                        if AiState.advanced-open: VerticalLayout {
+                            spacing: Theme.space-3;
+                            Rectangle {
+                                height: strip.preferred-height + 2 * Theme.space-2;
+                                border-radius: Theme.radius-md;
+                                border-width: 1px;
+                                border-color: Theme.border;
+                                background: Theme.raised;
+                                strip := HorizontalLayout {
+                                    x: Theme.space-3;
+                                    y: Theme.space-2;
+                                    width: parent.width - 2 * Theme.space-3;
+                                    spacing: Theme.space-2;
+                                    alignment: start;
+                                    cross-axis-alignment: center;
+                                    Dot { tone: AiState.summary-dot; }
+                                    Text {
+                                        accessible-role: none;
+                                        text: AiState.summary-text;
+                                        color: Theme.text;
+                                        font-size: Theme.font-sm;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 1;
+                                    }
+                                    Text {
+                                        accessible-role: none;
+                                        text: AiState.pool-text;
+                                        color: Theme.text-secondary;
+                                        font-size: Theme.font-xs;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                            Text {
+                                accessible-role: text;
+                                text: @tr("AI services");
+                                color: Theme.text;
+                                font-size: Theme.font-lg;
+                                font-weight: Theme.weight-medium;
+                            }
+                            Text {
+                                accessible-role: none;
+                                text: @tr("The helpers on this PC are always here. Add a service for more help and pick its models. Online prices are estimates per photo.");
+                                color: Theme.text-muted;
+                                font-size: Theme.font-sm;
+                                wrap: word-wrap;
+                            }
+                            BuiltinCard {}
+                        }
+
+                        // ---- photo helpers ----
+                        Text {
+                            accessible-role: text;
+                            accessible-label: @tr("Photo helpers");
+                            text: @tr("Photo helpers");
+                            color: Theme.text;
+                            font-size: Theme.font-lg;
+                            font-weight: Theme.weight-medium;
+                        }
+                        Text {
+                            accessible-role: none;
+                            text: AiState.advanced-open
+                                ? @tr("Each helper shows the model it runs on. Switch one off to skip it.")
+                                : @tr("Switch one off to skip it.");
+                            color: Theme.text-muted;
+                            font-size: Theme.font-sm;
+                            wrap: word-wrap;
+                        }
+                        for helper in AiState.helpers: Rectangle {
+                            preferred-height: helper-row.preferred-height + 2 * Theme.space-2;
+                            background: transparent;
+                            Rectangle {
+                                y: 0px;
+                                width: parent.width;
+                                height: 1px;
+                                background: Theme.border;
+                            }
+                            helper-row := HorizontalLayout {
+                                x: 2px;
+                                y: Theme.space-2;
+                                width: parent.width - 4px;
+                                spacing: Theme.space-3;
+                                alignment: start;
+                                Switch {
+                                    label: helper.title;
+                                    checked: helper.on;
+                                    toggled => { AiState.helper-switch(helper.id, !helper.on); }
+                                }
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 1px;
+                                    Text {
+                                        accessible-role: none;
+                                        text: helper.title;
+                                        color: Theme.text;
+                                        font-size: Theme.font-sm;
+                                        font-weight: Theme.weight-medium;
+                                        overflow: elide;
+                                    }
+                                    if helper.note && helper.reason != "": Text {
+                                        accessible-role: none;
+                                        text: helper.reason;
+                                        color: Theme.text-muted;
+                                        font-size: Theme.font-xs;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                                HorizontalLayout {
+                                    spacing: Theme.space-2;
+                                    alignment: start;
+                                    cross-axis-alignment: center;
+                                    if helper.word != "": HorizontalLayout {
+                                        spacing: Theme.space-1;
+                                        alignment: start;
+                                        cross-axis-alignment: center;
+                                        Dot {
+                                            tone: helper.tone == "ok" ? "ok" : helper.tone == "warn" ? "amber" : "off";
+                                        }
+                                        Text {
+                                            accessible-role: none;
+                                            text: helper.word;
+                                            color: helper.tone == "warn" ? Theme.warn-yellow
+                                                : helper.tone == "ok" ? Theme.text
+                                                : Theme.text-muted;
+                                            font-size: Theme.font-xs;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                    if helper.action-kind != "": Button {
+                                        text: helper.action-label;
+                                        kind: ButtonKind.secondary;
+                                        clicked => { AiState.helper-action(helper.id, helper.action-kind); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

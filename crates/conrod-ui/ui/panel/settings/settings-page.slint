@@ -8,6 +8,7 @@
 
 import { Theme } from "../../theme.slint";
 import { AppState } from "../../globals.slint";
+import { AiSettingsView } from "ai.slint";
 import {
     Button, ButtonKind, Icon, IconButton, Segmented, Select, Switch, TextField,
     NumberField, ScrollPane, TipArea,
@@ -639,6 +640,12 @@ export component SettingsPage inherits Rectangle {
                         y: Theme.space-6;
                         width: 100%;
                         spacing: Theme.space-4;
+
+                        // The AI card (L52a) is another lane's view, hosted where
+                        // the catalogue puts the ai-models section: first in Photo reading.
+                        if SettingsState.active == "photo-reading" && !SettingsState.searching: AiSettingsView {
+                            height: max(240px, root.height - 260px);
+                        }
 
                         // The head: the section's name, or Settings while searching.
                         VerticalLayout {

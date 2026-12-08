@@ -1,0 +1,453 @@
+//! Where the window is, what it says above the stage, and when start-up hands
+//! over.
+//!
+//! The page ids are the `// PAGE:<id>` markers in `ui/app.slint`: each slot in
+//! the window is switched by `AppState.page`, so a page id named here and a
+//! marker there are the same contract. `SHEETS` is the matching list for the
+//! sheet layer. Crumbs follow `frontend/src/App.tsx`: Library › Album › Photo,
+//! with Settings and the worker pages hanging off the same root.
+
+use conrod_view::i18n::{t, tx};
+use conrod_view::navigation::{review_after_scan, ScanOutcome};
+
+/// One page in the window. `Splash` and `Shell` are the command line's QA
+/// states (the splash is an overlay over Library in React, and `shell` is the
+/// bare structure), `Kit` is the control gallery. The rest are the `// PAGE:`
+/// slots the screen lanes fill.
+///
+/// Loupe and Compare are not pages: React keeps them as Review views
+/// (`Review.tsx:56,436`), so `Page::parse("loupe")` is a Review route with the
+/// loupe view (`route`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Page {
+    Splash,
+    /// The bare shell: every page slot empty, for a structure snapshot.
+    Shell,
+    Library,
+    Review,
+    Scan,
+    Identify,
+    Known,
+    Benchmark,
+    Settings,
+    Kit,
+}
+
+/// A page and, for a Review route, which of its views shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Route {
+    pub page: Page,
+    /// "grid", "loupe" or "compare" for Review; "" for every other page.
+    pub view: &'static str,
+}
+
+impl Page {
+    /// The ids the `// PAGE:` markers and `--page` use.
+    #[cfg(test)]
+    pub const SLOTS: [Page; 7] = [
+        Page::Library,
+        Page::Review,
+        Page::Scan,
+        Page::Identify,
+        Page::Known,
+        Page::Benchmark,
+        Page::Settings,
+    ];
+
+    pub const ALL: [Page; 10] = [
+        Page::Splash,
+        Page::Shell,
+        Page::Library,
+        Page::Review,
+        Page::Scan,
+        Page::Identify,
+        Page::Known,
+        Page::Benchmark,
+        Page::Settings,
+        Page::Kit,
+    ];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Page::Splash => "splash",
+            Page::Shell => "shell",
+            Page::Library => "library",
+            Page::Review => "review",
+            Page::Scan => "scan",
+            Page::Identify => "identify",
+            Page::Known => "known",
+            Page::Benchmark => "benchmark",
+            Page::Settings => "settings",
+            Page::Kit => "kit",
+        }
+    }
+
+    /// A page named by the command line or the title bar. Unknown words are
+    /// `None`, never a silent Library.
+    pub fn parse(text: &str) -> Option<Page> {
+        let text = text.trim();
+        Page::ALL
+            .into_iter()
+            .find(|page| page.id().eq_ignore_ascii_case(text))
+    }
+
+    /// The words the crumbs and the stage's empty plate use. React's page for
+    /// the known table is "Known vehicles".
+    pub fn title(self) -> String {
+        match self {
+            Page::Splash => tx("Starting").to_string(),
+            Page::Shell => tx("Shell").to_string(),
+            Page::Library => tx("Library").to_string(),
+            Page::Review => tx("Review").to_string(),
+            Page::Scan => tx("Scan").to_string(),
+            Page::Identify => tx("Identify").to_string(),
+            Page::Known => tx("Known vehicles").to_string(),
+            Page::Benchmark => tx("Benchmark").to_string(),
+            Page::Settings => tx("Settings").to_string(),
+            Page::Kit => tx("Kit").to_string(),
+        }
+    }
+
+    /// The React page name `conrod_view::navigation` asks about.
+    pub fn react_id(self) -> &'static str {
+        match self {
+            Page::Library => "Library",
+            Page::Review => "Review",
+            Page::Scan => "Scan",
+            Page::Identify => "Identify",
+            Page::Settings => "Settings",
+            _ => "",
+        }
+    }
+}
+
+/// The route a `--page` word names: React's own pages, with Loupe and Compare
+/// as Review views (never as pages of their own), and the two QA states.
+pub fn route(text: &str) -> Option<Route> {
+    match text.trim().to_ascii_lowercase().as_str() {
+        "loupe" => Some(Route {
+            page: Page::Review,
+            view: "loupe",
+        }),
+        "compare" => Some(Route {
+            page: Page::Review,
+            view: "compare",
+        }),
+        "splash" => Some(Route {
+            page: Page::Library,
+            view: "grid",
+        }),
+        _ => Page::parse(text).map(|page| Route {
+            page,
+            view: if page == Page::Review { "grid" } else { "" },
+        }),
+    }
+}
+
+/// The sheet ids the `// SHEET:` markers in `ui/app.slint` carry. Settings is
+/// a page in React, never a sheet; the IDs here are the ones the window has a
+/// slot for.
+pub const SHEETS: [&str; 10] = [
+    "import",
+    "export",
+    "shoot-settings",
+    "shoot-stats",
+    "global-stats",
+    "identifications",
+    "lightroom-import",
+    "wizard",
+    "whats-new",
+    "confirm",
+];
+
+/// A sheet id the window has a slot for.
+pub fn sheet_exists(id: &str) -> bool {
+    SHEETS.contains(&id)
+}
+
+/// One word in the title bar's path: `Library`, the album, the photo. The
+/// title bar takes this shape from `frontend/src/components/TitleBar.tsx`:
+/// `{ label, clickable, mono }`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Crumb {
+    pub label: String,
+    /// Whether the word is a link. The last crumb is where you are and never
+    /// is, exactly as React renders the last one as a span.
+    pub clickable: bool,
+    /// A file name, set in the mono face.
+    pub mono: bool,
+}
+
+impl Crumb {
+    pub fn link(label: &str) -> Crumb {
+        Crumb {
+            label: label.to_string(),
+            clickable: true,
+            mono: false,
+        }
+    }
+
+    pub fn here(label: &str) -> Crumb {
+        Crumb {
+            label: label.to_string(),
+            clickable: false,
+            mono: false,
+        }
+    }
+
+    pub fn mono(label: &str) -> Crumb {
+        Crumb {
+            label: label.to_string(),
+            clickable: false,
+            mono: true,
+        }
+    }
+}
+
+/// The crumbs for a page, copied from `App.tsx`: Library ▸ Album ▸ Photo on
+/// Review, Library ▸ Album ▸ Import/Identify on the worker pages, and a
+/// one-step trail on Library, Settings and the two table pages.
+pub fn crumbs(page: Page, album: Option<&str>, photo: Option<&str>) -> Vec<Crumb> {
+    let library = || Crumb::link(&Page::Library.title());
+    let album = |clickable: bool| Crumb {
+        label: album
+            .filter(|name| !name.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| t("Album", None, None)),
+        clickable,
+        mono: false,
+    };
+    match page {
+        Page::Review => match photo.filter(|name| !name.is_empty()) {
+            Some(photo) => vec![library(), album(true), Crumb::mono(photo)],
+            None => vec![library(), album(false)],
+        },
+        Page::Scan => vec![
+            library(),
+            album(true),
+            Crumb::here(&t("Import", None, None)),
+        ],
+        Page::Identify => vec![
+            library(),
+            album(true),
+            Crumb::here(&t("Identify", None, None)),
+        ],
+        Page::Settings => vec![library(), Crumb::here(&Page::Settings.title())],
+        Page::Known => vec![library(), Crumb::here(&Page::Known.title())],
+        Page::Benchmark => vec![library(), Crumb::here(&Page::Benchmark.title())],
+        Page::Splash | Page::Shell | Page::Library | Page::Kit => {
+            vec![Crumb::here(&Page::Library.title())]
+        }
+    }
+}
+
+/// Where start-up is between the splash and the first page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Landing {
+    /// The splash holds: start-up or the engine is not ready.
+    Splash,
+    /// The first run's setup wizard: the shell is up and the wizard sheet is
+    /// over it.
+    Wizard,
+    /// Library, the normal landing.
+    Library,
+}
+
+/// The splash until start-up and the engine are both settled, then the wizard
+/// (once, on a first run), then Library.
+pub fn landing(ready: bool, settled: bool, wizard_needed: bool, wizard_seen: bool) -> Landing {
+    if !(ready && settled) {
+        return Landing::Splash;
+    }
+    if wizard_needed && !wizard_seen {
+        return Landing::Wizard;
+    }
+    Landing::Library
+}
+
+/// What a finished scan asks of the shell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AfterScan {
+    /// Open the finished album's Review page.
+    Open,
+    /// Somewhere else already: offer the toast.
+    Toast,
+    /// Nothing.
+    None,
+}
+
+/// The finished-scan decision, with the shell's own page names. `live_job` is
+/// the album the live scan event names, `job` the album on screen.
+pub fn after_scan(page: Page, job: Option<i64>, live_job: Option<i64>, state: &str) -> AfterScan {
+    let outcome = ScanOutcome {
+        state: Some(state),
+        page: Some(page.react_id()),
+        job_id: job,
+        finished_job_id: live_job,
+    };
+    match review_after_scan(&outcome) {
+        Some("open") => AfterScan::Open,
+        Some("toast") => AfterScan::Toast,
+        _ => AfterScan::None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_page_id_round_trips_and_the_slots_are_marked_in_the_window() {
+        for page in Page::ALL {
+            assert_eq!(Page::parse(page.id()), Some(page), "{}", page.id());
+        }
+        assert_eq!(Page::parse("nonsense"), None);
+        let window = include_str!("../ui/app.slint");
+        for page in Page::SLOTS {
+            let marker = format!("// PAGE:{}", page.id());
+            assert!(window.contains(&marker), "missing {marker}");
+        }
+        // Settings is a page in React, never a sheet.
+        assert!(!window.contains("// SHEET:settings"));
+        // No marker for the window's own pages: they are not slots a screen
+        // lane replaces.
+        for id in ["splash", "shell", "kit"] {
+            assert!(
+                !window.contains(&format!("// PAGE:{id}")),
+                "a slot for {id}"
+            );
+        }
+        // Loupe and Compare are Review's views, with their own markers inside
+        // the review page.
+        for id in ["loupe", "compare"] {
+            let marker = format!("// SUBVIEW:{id}");
+            assert!(window.contains(&marker), "missing {marker}");
+        }
+    }
+
+    #[test]
+    fn loupe_and_compare_route_to_review_with_their_view() {
+        assert_eq!(
+            route("loupe"),
+            Some(Route {
+                page: Page::Review,
+                view: "loupe"
+            })
+        );
+        assert_eq!(
+            route("compare"),
+            Some(Route {
+                page: Page::Review,
+                view: "compare"
+            })
+        );
+        assert_eq!(
+            route("review"),
+            Some(Route {
+                page: Page::Review,
+                view: "grid"
+            })
+        );
+        assert_eq!(
+            route("splash"),
+            Some(Route {
+                page: Page::Library,
+                view: "grid"
+            })
+        );
+        assert_eq!(
+            route("settings"),
+            Some(Route {
+                page: Page::Settings,
+                view: ""
+            })
+        );
+        assert_eq!(route("nonsense"), None);
+    }
+
+    #[test]
+    fn every_sheet_id_has_one_marker_in_the_window() {
+        let window = include_str!("../ui/app.slint");
+        for id in SHEETS {
+            let marker = format!("// SHEET:{id}");
+            assert!(window.contains(&marker), "missing {marker}");
+        }
+        assert!(sheet_exists("import"));
+        assert!(!sheet_exists("dev"));
+    }
+
+    #[test]
+    fn crumbs_read_library_album_photo_and_link_back() {
+        // React's Library trail is one word and no link.
+        assert_eq!(
+            crumbs(Page::Library, Some("Bathurst"), Some("IMG_1.CR3")),
+            vec![Crumb::here("Library")]
+        );
+        assert_eq!(
+            crumbs(Page::Review, Some("Bathurst"), Some("IMG_1.CR3")),
+            vec![
+                Crumb::link("Library"),
+                Crumb {
+                    label: "Bathurst".into(),
+                    clickable: true,
+                    mono: false,
+                },
+                Crumb::mono("IMG_1.CR3"),
+            ]
+        );
+        let no_photo = crumbs(Page::Review, Some("Bathurst"), None);
+        assert_eq!(no_photo.len(), 2);
+        assert!(!no_photo[1].clickable, "the last crumb is where you are");
+        assert_eq!(no_photo[1].label, "Bathurst");
+        // With no album named React falls back to the word "Album".
+        let unnamed = crumbs(Page::Review, None, None);
+        assert_eq!(unnamed[1].label, "Album");
+        let scan = crumbs(Page::Scan, Some("Bathurst"), None);
+        assert_eq!(scan.len(), 3);
+        assert!(scan[1].clickable);
+        assert_eq!(scan[2].label, "Import");
+        assert!(!scan[2].clickable);
+        assert_eq!(crumbs(Page::Identify, None, None)[2].label, "Identify");
+        let settings = crumbs(Page::Settings, None, None);
+        assert_eq!(settings.len(), 2);
+        assert_eq!(settings[1].label, "Settings");
+        assert!(!settings[1].clickable);
+        // React has no Separate page for a review view: the trail is Review's.
+        assert_eq!(
+            route("loupe").map(|route| route.page),
+            Some(Page::Review)
+        );
+    }
+
+    #[test]
+    fn start_up_goes_splash_wizard_library() {
+        assert_eq!(landing(false, false, false, false), Landing::Splash);
+        assert_eq!(landing(true, false, false, false), Landing::Splash);
+        assert_eq!(landing(false, true, false, false), Landing::Splash);
+        assert_eq!(landing(true, true, true, false), Landing::Wizard);
+        assert_eq!(landing(true, true, true, true), Landing::Library);
+        assert_eq!(landing(true, true, false, false), Landing::Library);
+    }
+
+    #[test]
+    fn a_finished_scan_opens_review_from_its_own_scan_screen_and_offers_a_toast_elsewhere() {
+        assert_eq!(after_scan(Page::Scan, Some(7), Some(7), "done"), AfterScan::Open);
+        assert_eq!(
+            after_scan(Page::Scan, Some(7), Some(7), "done_errors"),
+            AfterScan::Open
+        );
+        assert_eq!(
+            after_scan(Page::Library, Some(7), Some(7), "done"),
+            AfterScan::Toast
+        );
+        assert_eq!(
+            after_scan(Page::Review, Some(7), Some(7), "done"),
+            AfterScan::None
+        );
+        assert_eq!(
+            after_scan(Page::Scan, Some(7), Some(7), "stopped"),
+            AfterScan::None
+        );
+        assert_eq!(after_scan(Page::Scan, None, None, "done"), AfterScan::None);
+    }
+}

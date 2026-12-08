@@ -6,8 +6,16 @@
 #
 # Intermediate artifacts (deps, build scripts, test binaries) share one build dir across lanes,
 # but each worktree gets its OWN final artifact dir, so `cargo run` / snapshots never execute
-# another lane's `Conrod` binary. LD_LIBRARY_PATH is extended INSIDE the dev shell so the shell's
-# library list (xkbcommon, wayland, vulkan) survives and libwebgpu_dawn.so is found.
+# another lane's `Conrod` binary.
+#
+# Cargo identifies a workspace crate without its checkout path, so two worktrees building
+# `conrod-view` into one build dir overwrite each other's artifacts and a build can link against
+# another lane's code. For `cargo` commands this script gives every workspace crate a
+# per-worktree `codegen-units` value (a profile setting, so it is part of the unit's identity);
+# third-party dependencies keep their shared identity and stay cached.
+#
+# LD_LIBRARY_PATH is extended INSIDE the dev shell so the shell's library list (xkbcommon,
+# wayland, vulkan) survives and libwebgpu_dawn.so is found.
 set -euo pipefail
 wt=${1:?usage: slint-run.sh <worktree> <command...>}
 shift
@@ -15,6 +23,23 @@ wt=$(cd "$wt" && pwd)
 repo=/mnt/nvme-1tb/code/src/photo/conrod
 build=${SLINT_BUILD_DIR:-$repo/target/wt-ui}
 out=${SLINT_TARGET_DIR:-$repo/target/out/$(basename "$wt")}
+
+cmd=("$@")
+if [[ ${cmd[0]:-} == cargo ]]; then
+  units=$(( 16 + $(printf '%s' "$wt" | cksum | cut -d' ' -f1) % 200 ))
+  extra=()
+  for manifest in "$wt"/crates/*/Cargo.toml; do
+    name=$(sed -n 's/^name *= *"\(.*\)"/\1/p' "$manifest" | head -1)
+    [[ -n $name ]] && extra+=(--config "profile.dev.package.$name.codegen-units=$units")
+  done
+  # `cargo xwin <sub>` takes the flags after the subcommand; plain cargo takes them first.
+  if [[ ${cmd[1]:-} == xwin ]]; then
+    cmd=(cargo xwin "${cmd[2]}" "${extra[@]}" "${cmd[@]:3}")
+  else
+    cmd=(cargo "${extra[@]}" "${cmd[@]:1}")
+  fi
+fi
+
 exec nix develop "$wt" -c bash -c '
   export CARGO_BUILD_BUILD_DIR="$0"
   export CARGO_TARGET_DIR="$1"
@@ -22,4 +47,4 @@ exec nix develop "$wt" -c bash -c '
   export LD_LIBRARY_PATH="$0/debug/build${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
   cd "$2"; shift 2
   exec "$@"
-' "$build" "$out" "$wt" "$@"
+' "$build" "$out" "$wt" "${cmd[@]}"
