@@ -156,7 +156,7 @@ component NoticeCard inherits Rectangle {
         width: parent.width - 2 * Theme.space-5;
         height: parent.height - 2 * Theme.space-4;
         spacing: Theme.space-4;
-        alignment: center;
+        cross-axis-alignment: center;
         Mark {
             tone: ScanState.notice-tone;
         }
@@ -166,23 +166,24 @@ component NoticeCard inherits Rectangle {
             Text {
                 text: ScanState.notice-title;
                 color: Theme.text;
-                font-size: Theme.font-lg;
+                font-size: 16px;
                 font-weight: Theme.weight-medium;
                 overflow: elide;
             }
             if ScanState.notice-note != "": Text {
                 text: ScanState.notice-note;
                 color: Theme.text-secondary;
-                font-size: Theme.font-xs;
+                font-size: Theme.font-sm;
                 wrap: word-wrap;
             }
         }
+        // The actions stay on the right edge, as the notice's own row in React:
+        // the text column takes the room, the buttons keep their size.
         HorizontalLayout {
             spacing: Theme.space-2;
-            alignment: center;
+            alignment: end;
             if ScanState.notice-remove: Button {
                 text: @tr("Remove from queue");
-                kind: ButtonKind.ghost;
                 clicked => { ScanState.unqueue(ScanState.notice-job); }
             }
             if ScanState.notice-resume: Button {
@@ -192,17 +193,15 @@ component NoticeCard inherits Rectangle {
             }
             if ScanState.notice-retry: Button {
                 text: @tr("Retry failed photos");
-                kind: ButtonKind.ghost;
                 clicked => { ScanState.retry(); }
             }
             if ScanState.notice-review: Button {
                 text: ScanState.notice-review-label;
-                kind: ScanState.notice-tone == "done" ? ButtonKind.primary : ButtonKind.ghost;
+                kind: ScanState.notice-tone == "done" ? ButtonKind.primary : ButtonKind.secondary;
                 clicked => { ScanState.review(); }
             }
             if ScanState.notice-library: Button {
                 text: @tr("Library");
-                kind: ButtonKind.ghost;
                 clicked => { ScanState.library(); }
             }
         }
@@ -212,7 +211,7 @@ component NoticeCard inherits Rectangle {
 // The hero card: eyebrow, album, one sentence, the state and its actions, the
 // overall bar and the counts the run already has.
 component HeroCard inherits Rectangle {
-    height: body.preferred-height + 18px + 16px;
+    height: body.preferred-height + 34px;
     border-radius: Theme.radius-lg;
     border-width: 1px;
     border-color: Theme.border;
@@ -222,6 +221,10 @@ component HeroCard inherits Rectangle {
         x: 20px;
         y: 18px;
         width: parent.width - 40px;
+        // Exactly the room the card reserves: 18 px above, 16 below. A
+        // layout that filled the card instead would push its last row past
+        // the bottom edge.
+        height: parent.height - 34px;
         spacing: 14px;
 
         HorizontalLayout {
@@ -265,43 +268,49 @@ component HeroCard inherits Rectangle {
                     font-size: Theme.font-sm;
                     wrap: word-wrap;
                 }
-                if ScanState.review-note != "": Text {
-                    text: ScanState.review-note;
-                    color: Theme.text-secondary;
-                    font-size: Theme.font-sm;
-                    wrap: word-wrap;
+                // The eye the React note leads with: the review opens only when
+                // the run is done.
+                if ScanState.review-note != "": HorizontalLayout {
+                    spacing: 8px;
+                    cross-axis-alignment: start;
+                    Icon {
+                        source: @image-url("../icons/eye.svg");
+                        tint: Theme.text-muted;
+                        icon-size: 13px;
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: ScanState.review-note;
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-sm;
+                        wrap: word-wrap;
+                    }
                 }
             }
             VerticalLayout {
                 alignment: end;
                 spacing: 10px;
-                Rectangle {
-                    height: 22px;
-                    border-radius: Theme.radius-md;
-                    background: Theme.raised;
-                    border-width: 1px;
-                    border-color: Theme.border;
-                    HorizontalLayout {
-                        padding-left: 9px;
-                        padding-right: 9px;
-                        spacing: 7px;
-                        alignment: center;
-                        Rectangle {
-                            width: 7px;
-                            height: 7px;
-                            border-radius: 4px;
-                            background: ScanState.state-tone == "done" ? Theme.ok-green
-                                : ScanState.state-tone == "stopped" ? Theme.warn-yellow
-                                : ScanState.state-tone == "error" ? Theme.warn-red
-                                : ScanState.state-tone == "starting" ? Theme.text-muted
-                                : Theme.accent;
-                        }
-                        Text {
-                            text: ScanState.state-word;
-                            color: Theme.text-secondary;
-                            font-size: Theme.font-sm;
-                            vertical-alignment: center;
-                        }
+                // A plain dot and its word, right-aligned on the title row, as
+                // the React header's `state` line is; no pill around it.
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 7px;
+                    cross-axis-alignment: center;
+                    Rectangle {
+                        width: 7px;
+                        height: 7px;
+                        border-radius: 4px;
+                        background: ScanState.state-tone == "done" ? Theme.ok-green
+                            : ScanState.state-tone == "stopped" ? Theme.warn-yellow
+                            : ScanState.state-tone == "error" ? Theme.warn-red
+                            : ScanState.state-tone == "starting" ? Theme.text-muted
+                            : Theme.accent;
+                    }
+                    Text {
+                        text: ScanState.state-word;
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-sm;
+                        vertical-alignment: center;
                     }
                 }
                 HorizontalLayout {
@@ -309,7 +318,6 @@ component HeroCard inherits Rectangle {
                     alignment: end;
                     if ScanState.live: Button {
                         text: ScanState.paused ? @tr("Resume") : @tr("Pause");
-                        kind: ButtonKind.ghost;
                         clicked => {
                             if (ScanState.paused) { ScanState.resume(); }
                             else { ScanState.pause(); }
@@ -326,9 +334,11 @@ component HeroCard inherits Rectangle {
             }
         }
 
+        // `Overall` at the card's left edge, the bar taking the room between,
+        // the percent right-aligned at its right edge, as React's bar row is.
         HorizontalLayout {
             spacing: 14px;
-            alignment: center;
+            cross-axis-alignment: center;
             Text {
                 text: @tr("Overall");
                 color: Theme.text-muted;
@@ -352,84 +362,88 @@ component HeroCard inherits Rectangle {
             }
         }
 
+        // The counts the run already has, one quiet line under a
+        // hairline, label first, entirely inside the card.
         if ScanState.found.length > 0: Rectangle {
-            height: found-body.preferred-height + 13px;
-            background: transparent;
-            Rectangle {
-                width: 100%;
-                height: 1px;
-                background: Theme.border;
+            height: 1px;
+            background: Theme.border;
+        }
+        if ScanState.found.length > 0: HorizontalLayout {
+            width: 100%;
+            spacing: 24px;
+            alignment: start;
+            cross-axis-alignment: end;
+            Text {
+                height: 24px;
+                text: @tr("Found so far");
+                color: Theme.text-muted;
+                font-size: Theme.font-sm;
+                vertical-alignment: bottom;
             }
-            found-body := HorizontalLayout {
-                y: 13px;
-                width: 100%;
-                spacing: 18px;
+            for item in ScanState.found: HorizontalLayout {
+                spacing: 8px;
                 alignment: start;
+                cross-axis-alignment: end;
                 Text {
-                    text: @tr("Found so far");
+                    height: 24px;
+                    text: item.label;
                     color: Theme.text-muted;
                     font-size: Theme.font-sm;
                     vertical-alignment: bottom;
                 }
-                FlexboxLayout {
-                    horizontal-stretch: 1;
-                    spacing: 28px;
-                    alignment: start;
-                    for item in ScanState.found: HorizontalLayout {
-                        spacing: 8px;
-                        alignment: center;
-                        Text {
-                            text: item.label;
-                            color: Theme.text-muted;
-                            font-size: Theme.font-sm;
-                            vertical-alignment: bottom;
-                        }
-                        Text {
-                            text: item.value;
-                            color: item.zero ? Theme.text-muted : Theme.text;
-                            font-size: Theme.font-xl;
-                            font-weight: Theme.weight-medium;
-                            vertical-alignment: bottom;
-                        }
-                    }
+                Text {
+                    height: 24px;
+                    text: item.value;
+                    color: item.zero ? Theme.text-muted : Theme.text;
+                    font-size: Theme.font-xl;
+                    font-weight: Theme.weight-medium;
+                    vertical-alignment: bottom;
                 }
             }
         }
     }
 }
 
-// The run's numbered steps, one line, coloured by what the engine says.
+// The run's numbered steps, one line, coloured by what the engine says. Each
+// is a bar on top, then the number, then the title straight below it, as the
+// React strip draws it.
 component StepStrip inherits HorizontalLayout {
     spacing: 4px;
     for step in ScanState.steps: Rectangle {
         horizontal-stretch: 1;
-        min-width: 80px;
-        height: 50px;
+        min-width: 46px;
+        height: 58px;
         background: transparent;
-        opacity: step.off ? 0.35 : 1;
+        // A skipped step still has to be read: dim it, never hide it.
+        opacity: step.off ? 0.55 : 1;
         Rectangle {
             width: 100%;
-            height: 2px;
+            height: 3px;
             background: step.state == "done" ? Theme.ok-green.mix(transparent, 0.45)
                 : step.state == "active" ? Theme.accent
                 : step.state == "failed" ? Theme.warn-red
-                : Theme.border;
+                : Theme.border-strong;
         }
         VerticalLayout {
-            y: 8px;
+            y: 9px;
             width: 100%;
-            spacing: 4px;
+            spacing: 3px;
             Text {
+                height: 12px;
                 text: step.number;
                 color: Theme.text-muted;
                 font-size: Theme.font-xs;
             }
+            // Two lines of 11 px at the narrowest window: a long stage name
+            // wraps instead of turning into "Checking shar…".
             Text {
+                height: 30px;
                 text: step.name;
                 color: step.state == "active" ? Theme.text
                     : step.state == "failed" ? Theme.warn-red
                     : Theme.text-secondary;
-                font-size: Theme.font-sm;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
                 overflow: elide;
             }
         }
@@ -523,7 +537,7 @@ component BannerCard inherits Rectangle {
         width: parent.width - 2 * Theme.space-5;
         height: parent.height - 2 * Theme.space-4;
         spacing: Theme.space-4;
-        alignment: center;
+        cross-axis-alignment: center;
         Mark { tone: root.tone; }
         VerticalLayout {
             horizontal-stretch: 1;
@@ -531,20 +545,20 @@ component BannerCard inherits Rectangle {
             Text {
                 text: root.heading;
                 color: Theme.text;
-                font-size: Theme.font-lg;
+                font-size: 16px;
                 font-weight: Theme.weight-medium;
                 wrap: word-wrap;
             }
             if root.note != "": Text {
                 text: root.note;
                 color: Theme.text-secondary;
-                font-size: Theme.font-xs;
+                font-size: Theme.font-sm;
                 wrap: word-wrap;
             }
         }
         if root.action != "": Button {
             text: root.action;
-            kind: root.primary-action ? ButtonKind.primary : ButtonKind.ghost;
+            kind: root.primary-action ? ButtonKind.primary : ButtonKind.secondary;
             clicked => { root.acted(); }
         }
     }
@@ -573,7 +587,7 @@ component DetailsFold inherits VerticalLayout {
             Text {
                 width: 14px;
                 text: ScanState.details-open ? "–" : "+";
-                color: Theme.text-muted;
+                color: Theme.text-secondary;
                 font-size: Theme.font-md;
                 horizontal-alignment: center;
                 vertical-alignment: center;
@@ -616,15 +630,20 @@ component LivePage inherits Rectangle {
     ScrollPane {
         width: 100%;
         height: 100%;
+        // Top-aligned: the stack starts 24 px under the bar, as React does,
+        // and the column fills the window so a short page never floats.
         column := Rectangle {
             x: (parent.width - self.width) / 2;
+            y: 0;
             width: min(parent.width - 56px, 1680px);
-            height: stack.preferred-height;
+            height: max(stack.preferred-height, parent.height);
             background: transparent;
             stack := VerticalLayout {
+                x: 0;
+                y: 0;
                 width: 100%;
-                padding-top: Theme.space-6;
-                padding-bottom: Theme.space-6;
+                padding-top: 24px;
+                padding-bottom: 24px;
                 spacing: Theme.space-4;
                 HeroCard {}
                 StepStrip {}
@@ -663,13 +682,16 @@ component NoticePage inherits Rectangle {
         height: 100%;
         column := Rectangle {
             x: (parent.width - self.width) / 2;
+            y: 0;
             width: min(parent.width - 56px, 1440px);
-            height: stack.preferred-height;
+            height: max(stack.preferred-height, parent.height);
             background: transparent;
             stack := VerticalLayout {
+                x: 0;
+                y: 0;
                 width: 100%;
-                padding-top: Theme.space-6;
-                padding-bottom: Theme.space-6;
+                padding-top: 24px;
+                padding-bottom: 24px;
                 NoticeCard {}
             }
         }
