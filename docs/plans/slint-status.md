@@ -10,7 +10,7 @@ Branch: `feat/slint-ui` · Plan: `docs/plans/slint-port.md` · Orchestrator: Sub
 | L10-core | merged | ses_dae5bf720ffeckFpTi3wWseZkj | slint/L10-core | 5ef77fa / merge b3ec509 | engine review 10 pass 2 ignored, UI smoke 1, xwin pass |
 | L11-theme | merged | ses_dadda26deffezALjDrRptIx5hq | slint/L11-theme | b43a0cd / merge | 6 contrast tests, kitcheck builds, 31 icons; light accent -> #9e660b |
 | L12-kit | merged | ses_dada2f3f8ffeQ86Rv9106kojxX | slint/L12-kit | b8e3d66 / merge 3825601 | 4 kit tests + full controls; 6 gallery/overlay snapshots |
-| L12b-polish | todo | | | | Fix target/slint/reviews/L12-kit-sonnet.md (theme palettes, slider fills, sheet column, toast corner, control heights); deps L12 |
+| L12b-polish | running | ses_dac130e0effeiVh62pxfcpZDi5 | slint/L12b-polish | | DeepSeek; was todo | | | | Fix target/slint/reviews/L12-kit-sonnet.md (theme palettes, slider fills, sheet column, toast corner, control heights); deps L12 |
 | L20-P1 | merged | ses_dadda26d9ffewf8XZOqffquMVU | slint/L20-P1 | f63b86e / merge ee63b13 | 94 tests (97 JS - 3 explained) |
 | L21-P2 | merged | ses_dada3adebffelIwnmPgSY0Ddjf | slint/L21-P2 | 4d63675 / merge 2b69791 | 197 total view tests |
 | L22-P3 | merged | ses_dada3ade7ffepVjcKD6zxW04xl | slint/L22-P3 | fd8c386 / merge 2968a01 | 183 tests (186 JS - 3 cross-lane) |
@@ -18,10 +18,10 @@ Branch: `feat/slint-ui` · Plan: `docs/plans/slint-port.md` · Orchestrator: Sub
 | L24-P5 | merged | ses_dad2b0b75ffenEG4XkIjqLQSwG | slint/L24-P5 | 897a6ab / merge 490f395 | 53 tests (47 greycard + 6 JS) |
 | L26-mock | merged | ses_dad495826ffeQOYbB0mEWZaiy3 | slint/L26-mock | 0282fce / merge f12ba5e | 13 UI tests, mock snapshot byte-identical |
 | L30-images | merged | ses_dac9f6005ffesrUwvZF2rdg86D | slint/L30-images | fb226d9 / 4cfdec2 | conrod-ui 62 tests; no DCT-scaled decode (zune); HDR skip missing -> L30b |
-| L30b-hdr | todo | | | | Detect Windows Advanced Color/HDR (DisplayConfig advanced color info) and skip the lcms transform; plan risk table line 721 |
-| L31-grid | todo | | | | |
+| L30b-hdr | running | ses_dac12edeeffeB7Huu3EYS6hOtx | slint/L30b-hdr | | DeepSeek; was todo | | | | Detect Windows Advanced Color/HDR (DisplayConfig advanced color info) and skip the lcms transform; plan risk table line 721 |
+| L31-grid | running | ses_dac12c23effePjJssgMFTtrJQu | slint/L31-grid | | SubQ |
 | L32-stacks | todo | | | | |
-| L33-strip-loupe | todo | | | | |
+| L33-strip-loupe | running | ses_dac129d27ffe3hfx4ozk9COOYz | slint/L33-strip-loupe | | SubQ |
 | L34-shell | split (no delivery) | ses_dac9af2c6ffeme5wvrxGslrVXO | slint/L34-shell | none | stopped after reading; split into L34a + L34b per R5 |
 | L34a-chrome | running | ses_dac894ef8ffe0mP6z57iTGHFtN | slint/L34a-chrome | | Wave 3 |
 | L34b-structure | running | ses_dac894ee9ffeQ6PYztS4VqEuly | slint/L34b-structure | | Wave 3 |
@@ -99,3 +99,7 @@ Measured on the laptop over SSH (scheduled task in the user session), 9,349-fram
   keep its entries, grouping and navigation behaviour, but spacing, hierarchy, density and polish
   there are open to greycard-style improvement. Everything else (title bar, crumbs, hotkeys, flow,
   branding) stays strict React parity.
+- 2026-12-08: user asked for more parallelism. Lane cap raised to ~7 (+ read-only SubQ jobs). All
+  build lanes share target/wt-ui (disk: 33 GB free, wt-ui is 38 GB, no room for a second); cargo's
+  lock serialises builds, agents edit in parallel. Screen specs: docs/plans/screens/ (SubQ,
+  ses_dac172a71ffe1Vx9FyDsLVHiHb).
