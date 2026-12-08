@@ -936,7 +936,8 @@ mod tests {
         // A plain click on the second cell of the first row.
         let place = ctl.place(1);
         let x = place.x + 10.0;
-        let y = place.y + 10.0;
+        // The grid sits under the 40 px title strip.
+        let y = place.y + 10.0 + 40.0;
         for event in [
             WindowEvent::PointerMoved {
                 position: LogicalPosition::new(x, y),
@@ -962,14 +963,14 @@ mod tests {
         });
         for event in [
             WindowEvent::PointerMoved {
-                position: LogicalPosition::new(first.x + 10.0, first.y + 10.0),
+                position: LogicalPosition::new(first.x + 10.0, first.y + 10.0 + 40.0),
             },
             WindowEvent::PointerPressed {
-                position: LogicalPosition::new(first.x + 10.0, first.y + 10.0),
+                position: LogicalPosition::new(first.x + 10.0, first.y + 10.0 + 40.0),
                 button: PointerEventButton::Left,
             },
             WindowEvent::PointerReleased {
-                position: LogicalPosition::new(first.x + 10.0, first.y + 10.0),
+                position: LogicalPosition::new(first.x + 10.0, first.y + 10.0 + 40.0),
                 button: PointerEventButton::Left,
             },
         ] {
