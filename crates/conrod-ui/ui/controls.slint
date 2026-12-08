@@ -3636,6 +3636,11 @@ export component Sheet inherits Rectangle {
     in property <bool> show-close: true;
     in property <bool> can-confirm: true;
     in property <ButtonKind> confirm-kind: ButtonKind.primary;
+    /// A quiet line at the footer's left, beside the buttons: why the action
+    /// cannot be pressed, what the next step will do. It does not scroll away
+    /// with the body (React's `.import-foot` note) and never pushes the
+    /// buttons off, so one line, elided.
+    in property <string> foot-note;
     callback confirmed();
     callback cancelled();
     callback closed();
@@ -3772,11 +3777,19 @@ export component Sheet inherits Rectangle {
                     @children
                 }
             }
-            if root.confirm-text != "" || root.cancel-text != "": footer := HorizontalLayout {
+            if root.confirm-text != "" || root.cancel-text != "" || root.foot-note != "": footer := HorizontalLayout {
                 padding: Theme.space-5;
                 padding-top: Theme.space-2;
                 spacing: Theme.space-2;
                 alignment: end;
+                if root.foot-note != "": Text {
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    text: root.foot-note;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    overflow: elide;
+                }
                 if root.cancel-text != "": Button {
                     text: root.cancel-text;
                     kind: ButtonKind.secondary;

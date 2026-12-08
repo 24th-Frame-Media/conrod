@@ -1,0 +1,846 @@
+//! The Import sheet (`--page import`, `--sheet import`), split lane L46a.
+//!
+//! The sheet's frame and its main fields: the honest write promise and its one
+//! tick, the folder and the album name that follows it, the shoot type and the
+//! collapsed sentence saying what it does, then the workflow, the scope
+//! identification reads and the strictness slider; the footer holds the reason
+//! the primary is unavailable and the two actions.
+//!
+//! Every sentence comes from the ported conrod-view modules, exactly as
+//! `frontend/src/screens/Import.tsx` built it: `import_sheet` owns the button's
+//! words, the blocked reason and the promise, `preset_policy` the collapsed
+//! line, `workflow`/`identify` the hints, `wizard` the shoot-type list (the
+//! presets the backend still offers). This module keeps the draft the sheet
+//! edits and turns it into the `scan` command React sent.
+//!
+//! The Advanced fold (subfolders, burst gap, grouping, the entry list) is L46b.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use serde_json::{json, Value};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
+
+use conrod_view::i18n::t;
+use conrod_view::identify::{identify_scope_of, IDENTIFY_SCOPE_OPTIONS};
+use conrod_view::import_sheet::{
+    import_action_label, import_blocked_reason, policy_sentence, write_promise, writes_on_import,
+    WriteTargets,
+};
+use conrod_view::preset_policy::{default_summary, is_on, Summary};
+use conrod_view::review::filename;
+use conrod_view::settings::{
+    strictness_hint, strictness_id, strictness_index, strictness_stops, DEFAULT_STRICTNESS,
+};
+use conrod_view::wizard::{profile_of, shoot_type_hint, shoot_type_label, shoot_type_options};
+use conrod_view::workflow::{workflow_hint, workflow_mode_of, WORKFLOW_OPTIONS};
+
+use crate::bridge::exec::Exec;
+use crate::bridge::EngineApi;
+use crate::{App, ImportState};
+
+/// React's `DEFAULT_GAP`: the burst gap the engine gets when nothing is stored.
+const DEFAULT_GAP: f64 = 1.5;
+
+/// The draft the sheet edits and the settings it started from.
+struct Draft {
+    folder: String,
+    album: String,
+    /// Whether the album name still follows the folder's own name.
+    album_follows: bool,
+    /// The shoot type's engine id, e.g. `motorsport-track`.
+    shoot: String,
+    workflow: &'static str,
+    scope: &'static str,
+    strictness: &'static str,
+    strictness_touched: bool,
+    write_xmp: bool,
+    burst_gap: f64,
+    /// The engine's settings, for the promise's colour and the shoot list.
+    settings: Value,
+    /// Whether a scan is running and how many albums wait behind it.
+    scanning: bool,
+    queue: usize,
+    /// The primary was pressed and the engine has not answered yet.
+    busy: bool,
+    summary: Summary,
+}
+
+impl Draft {
+    fn gap_ok(&self) -> bool {
+        self.burst_gap.is_finite() && self.burst_gap > 0.0 && self.burst_gap <= 60.0
+    }
+
+    fn targets(&self) -> WriteTargets {
+        WriteTargets {
+            auto_apply: self.write_xmp,
+            rating: self.write_xmp,
+            label: self.write_xmp,
+            picks: self.write_xmp,
+            colour: self
+                .settings
+                .get("pick_label")
+                .and_then(Value::as_str)
+                .unwrap_or("Blue")
+                .to_string(),
+        }
+    }
+
+    fn blocked(&self) -> Option<String> {
+        import_blocked_reason(&self.folder, self.busy, self.gap_ok())
+    }
+
+    /// "This album joins the queue (2 already waiting) and starts when this
+    /// import finishes.", joined exactly as React joined it.
+    fn queue_note(&self) -> String {
+        if !self.scanning {
+            return String::new();
+        }
+        let mut words = t("This album joins the queue", None, None);
+        if self.queue > 0 {
+            words.push_str(&t(
+                " ({count} already waiting)",
+                Some(&[("count", self.queue.to_string())]),
+                None,
+            ));
+        }
+        words.push(' ');
+        words.push_str(&t("and starts when this import finishes.", None, None));
+        words
+    }
+
+    /// The two words the sheet joins into its one footer line: why the primary
+    /// is unavailable, then what pressing it will do to the queue.
+    fn foot_note(&self) -> String {
+        let reason = self.blocked().unwrap_or_default();
+        let note = self.queue_note();
+        match (reason.is_empty(), note.is_empty()) {
+            (true, true) => String::new(),
+            (false, true) => reason,
+            (true, false) => note,
+            (false, false) => format!("{reason} {note}"),
+        }
+    }
+}
+
+thread_local! {
+    /// The one Import sheet a window has, for a command pool reply that lands
+    /// on the loop with no `Rc` of its own to use.
+    static INSTALLED: RefCell<Option<Rc<ImportCtl>>> = const { RefCell::new(None) };
+}
+
+fn installed() -> Option<Rc<ImportCtl>> {
+    INSTALLED.with(|slot| slot.borrow().clone())
+}
+
+/// What the sheet draws, and the engine when one is there to ask.
+struct ImportCtl {
+    app: slint::Weak<App>,
+    draft: RefCell<Draft>,
+    exec: Option<Exec>,
+}
+
+pub fn install(app: &App, engine: Option<Arc<dyn EngineApi>>, sample: bool) {
+    let ctl = ImportCtl::new(app, engine);
+    if sample {
+        ctl.seed_sample_folder();
+    }
+    INSTALLED.with(|slot| *slot.borrow_mut() = Some(ctl.clone()));
+    ImportCtl::wire(&ctl);
+    ctl.sync();
+    app.global::<ImportState>().set_open(true);
+}
+
+impl ImportCtl {
+    fn new(app: &App, engine: Option<Arc<dyn EngineApi>>) -> Rc<ImportCtl> {
+        let boot = engine
+            .as_ref()
+            .and_then(|engine| engine.call("bootstrap", json!({})).ok());
+        let settings = boot
+            .as_ref()
+            .and_then(|boot| boot.get("settings"))
+            .cloned()
+            .unwrap_or_else(|| json!({}));
+        let status = boot
+            .as_ref()
+            .and_then(|boot| boot.get("status"))
+            .cloned()
+            .unwrap_or_else(|| json!({}));
+        let scanning = status
+            .get("activeJob")
+            .is_some_and(|job| !job.is_null());
+        let queue = status
+            .get("queue")
+            .and_then(Value::as_array)
+            .map(Vec::len)
+            .unwrap_or(0);
+        // The photographer's own level from setup, when they chose one;
+        // otherwise the usual default (React's `profileOf(settings).blur`).
+        let profile_blur = profile_of(Some(&settings))
+            .get("blur")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let stored_strictness = profile_blur.or_else(|| {
+            settings
+                .get("blur_strictness")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        });
+        let stored_gap = settings
+            .get("burst_gap")
+            .and_then(Value::as_f64)
+            .filter(|gap| *gap > 0.0)
+            .unwrap_or(DEFAULT_GAP);
+        let shoot = settings
+            .get("scan_profile")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .unwrap_or_else(|| "mix".to_string());
+        let workflow = workflow_static(
+            workflow_mode_of(settings.get("workflow_mode").and_then(Value::as_str)),
+        );
+        let scope =
+            scope_static(identify_scope_of(settings.get("identify_scope").and_then(Value::as_str)));
+        let strictness = match stored_strictness.as_deref() {
+            Some(value) => strictness_id(strictness_index(Some(value)) as i64),
+            None => DEFAULT_STRICTNESS,
+        };
+        let summary = default_summary(Some(&shoot));
+        Rc::new(ImportCtl {
+            app: app.as_weak(),
+            draft: RefCell::new(Draft {
+                folder: String::new(),
+                album: String::new(),
+                album_follows: true,
+                shoot,
+                workflow,
+                scope,
+                strictness,
+                strictness_touched: false,
+                write_xmp: writes_on_import(Some(&settings)),
+                burst_gap: stored_gap,
+                settings,
+                scanning,
+                queue,
+                busy: false,
+                summary,
+            }),
+            exec: engine.map(Exec::new),
+        })
+    }
+
+    /// The folder the demo page opens with: React's baseline is the sheet with a
+    /// folder typed and the album name following it. A real opening of the sheet
+    /// starts with an empty draft, so only `--page import` seeds one.
+    fn seed_sample_folder(&self) {
+        let mut draft = self.draft.borrow_mut();
+        draft.folder = sample_folder();
+        draft.album = filename(&draft.folder).to_string();
+        draft.album_follows = true;
+    }
+
+    /// Push the draft into the window's globals: every string the sheet draws.
+    fn sync(&self) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let draft = self.draft.borrow();
+        let state = app.global::<ImportState>();
+
+        state.set_folder(draft.folder.clone().into());
+        state.set_album(draft.album.clone().into());
+
+        // Only the presets the backend still offers, in the engine's order; the
+        // chosen one stays listed even when it was disabled since, so an album
+        // keeps showing the type it was imported with.
+        let options = shoot_type_options(Some(&draft.settings));
+        let mut ids: Vec<SharedString> = Vec::new();
+        let mut labels: Vec<SharedString> = Vec::new();
+        for option in options.iter().filter(|option| option.enabled) {
+            ids.push(option.id.clone().into());
+            labels.push(option.label.clone().into());
+        }
+        let mut at = ids
+            .iter()
+            .position(|id| id.as_str() == draft.shoot)
+            .map(|index| index as i32);
+        if at.is_none() {
+            ids.push(draft.shoot.clone().into());
+            labels.push(shoot_type_label(&draft.shoot).into());
+            at = Some(ids.len() as i32 - 1);
+        }
+        state.set_shoot_options(model(ids));
+        state.set_shoot_labels(model(labels));
+        state.set_shoot_current(at.unwrap_or(0));
+        state.set_shoot_hint(shoot_type_hint(&draft.shoot).into());
+        state.set_policy_line(policy_sentence(Some(&draft.summary)).into());
+
+        state.set_workflow_labels(model(
+            WORKFLOW_OPTIONS
+                .iter()
+                .map(|option| SharedString::from(t(option.label, None, None)))
+                .collect(),
+        ));
+        state.set_workflow(index_of_workflow(draft.workflow));
+        state.set_workflow_hint(
+            workflow_hint(Some(draft.workflow), car_shoot(&draft.summary)).into(),
+        );
+
+        let scope = index_of_scope(draft.scope) as usize;
+        state.set_read_labels(model(
+            IDENTIFY_SCOPE_OPTIONS
+                .iter()
+                .map(|option| SharedString::from(t(option.label, None, None)))
+                .collect(),
+        ));
+        state.set_read(scope as i32);
+        state.set_read_hint(t(IDENTIFY_SCOPE_OPTIONS[scope].hint, None, None).into());
+
+        state.set_strictness_labels(model(
+            strictness_stops()
+                .iter()
+                .map(|stop| SharedString::from(t(stop.name, None, None)))
+                .collect(),
+        ));
+        state.set_strictness(strictness_index(Some(draft.strictness)));
+        state.set_strictness_hint(strictness_hint(Some(draft.strictness)).into());
+
+        state.set_write_xmp(draft.write_xmp);
+        state.set_write_promise(write_promise(Some(&draft.targets())).into());
+
+        state.set_blocked_reason(draft.blocked().unwrap_or_default().into());
+        state.set_foot_note(draft.foot_note().into());
+        state.set_action_label(import_action_label(None, draft.scanning).into());
+        state.set_busy(draft.busy);
+    }
+
+    /// Wire the sheet's callbacks. Every one edits the draft and re-syncs; the
+    /// primary is the only one that talks to the engine.
+    fn wire(ctl: &Rc<ImportCtl>) {
+        let app = ctl.app.upgrade().expect("the window is open");
+        let state = app.global::<ImportState>();
+
+        {
+            let ctl = ctl.clone();
+            state.on_folder_edited(move |words| ctl.edit_folder(words.as_str()));
+        }
+        {
+            let ctl = ctl.clone();
+            state.on_album_edited(move |words| {
+                let mut draft = ctl.draft.borrow_mut();
+                draft.album = words.to_string();
+                draft.album_follows = false;
+                drop(draft);
+                ctl.sync();
+            });
+        }
+        {
+            let ctl = ctl.clone();
+            state.on_browsed(move || ImportCtl::browse(&ctl));
+        }
+        {
+            let ctl = ctl.clone();
+            state.on_shoot_picked(move |index| {
+                let Some(app) = ctl.app.upgrade() else { return };
+                let Some(id) = app
+                    .global::<ImportState>()
+                    .get_shoot_options()
+                    .row_data(index.max(0) as usize)
+                else {
+                    return;
+                };
+                let mut draft = ctl.draft.borrow_mut();
+                draft.shoot = id.to_string();
+                draft.summary = default_summary(Some(&draft.shoot));
+                drop(draft);
+                ctl.sync();
+            });
+        }
+        {
+            let ctl = ctl.clone();
+            state.on_workflow_picked(move |index| {
+                let mut draft = ctl.draft.borrow_mut();
+                draft.workflow = WORKFLOW_OPTIONS[index.clamp(0, 2) as usize].id;
+                drop(draft);
+                ctl.sync();
+            });
+        }
+        {
+            let ctl = ctl.clone();
+            state.on_read_picked(move |index| {
+                let mut draft = ctl.draft.borrow_mut();
+                draft.scope = IDENTIFY_SCOPE_OPTIONS[index.clamp(0, 1) as usize].id;
+                drop(draft);
+                ctl.sync();
+            });
+        }
+        {
+            let ctl = ctl.clone();
+            state.on_strictness_picked(move |index| {
+                let mut draft = ctl.draft.borrow_mut();
+                draft.strictness = strictness_id(index as i64);
+                draft.strictness_touched = true;
+                drop(draft);
+                ctl.sync();
+            });
+        }
+        {
+            let ctl = ctl.clone();
+            state.on_xmp_toggled(move |on| {
+                ctl.draft.borrow_mut().write_xmp = on;
+                ctl.sync();
+            });
+        }
+        {
+            let ctl = ctl.clone();
+            state.on_start(move || ctl.start());
+        }
+        {
+            let weak = ctl.app.clone();
+            state.on_cancel(move || {
+                if let Some(app) = weak.upgrade() {
+                    app.global::<ImportState>().set_open(false);
+                }
+            });
+        }
+        {
+            let weak = ctl.app.clone();
+            state.on_stepped(move |dir| {
+                let Some(app) = weak.upgrade() else { return };
+                let text: SharedString = if dir < 0 {
+                    slint::platform::Key::Backtab.into()
+                } else {
+                    slint::platform::Key::Tab.into()
+                };
+                app.window()
+                    .dispatch_event(slint::platform::WindowEvent::KeyPressed {
+                        text: text.clone(),
+                    });
+                app.window()
+                    .dispatch_event(slint::platform::WindowEvent::KeyReleased { text });
+            });
+        }
+    }
+
+    /// A key typed into the folder field: the album name follows the folder's
+    /// own name until the photographer types one of their own.
+    fn edit_folder(&self, words: &str) {
+        let mut draft = self.draft.borrow_mut();
+        let following = draft.album_follows
+            && (draft.album.is_empty() || draft.album == filename(&draft.folder));
+        draft.folder = words.to_string();
+        if following {
+            draft.album = if draft.folder.is_empty() {
+                String::new()
+            } else {
+                filename(&draft.folder).to_string()
+            };
+        }
+        drop(draft);
+        self.sync();
+    }
+
+    /// `Browse…`: the engine's folder picker, off the window's thread. The
+    /// reply lands on the loop, where the one controller for this window is
+    /// reachable again (the pool's closure must be `Send`, and an `Rc` is not).
+    fn browse(ctl: &Rc<ImportCtl>) {
+        let (Some(exec), Some(app)) = (&ctl.exec, ctl.app.upgrade()) else {
+            return;
+        };
+        exec.call(&app, "choose_folder", json!({}), |_, reply| {
+            let Ok(value) = reply else { return };
+            let Some(path) = value.as_str().filter(|path| !path.is_empty()) else {
+                return;
+            };
+            if let Some(ctl) = installed() {
+                ctl.edit_folder(path);
+            }
+        });
+    }
+
+    /// `Import …`: the scan's arguments and the choices it remembers, exactly
+    /// as `startScan` sent them; then the sheet closes.
+    fn start(&self) {
+        let mut draft = self.draft.borrow_mut();
+        if draft.blocked().is_some() {
+            return;
+        }
+        draft.busy = true;
+        let label = if draft.album.trim().is_empty() {
+            filename(&draft.folder).to_string()
+        } else {
+            draft.album.trim().to_string()
+        };
+        let mut args = json!({
+            "root": draft.folder.trim(),
+            "label": label,
+            "profile": draft.shoot,
+            "recursive": true,
+            "stage": "all",
+            "overrides": {},
+            "scanProfile": draft.shoot,
+            "burstGap": draft.burst_gap,
+            "workflowMode": draft.workflow,
+            "identifyScope": draft.scope,
+            "writeRating": draft.write_xmp,
+            "writeLabel": draft.write_xmp,
+            "markBurstPicks": draft.write_xmp,
+            "autoApply": draft.write_xmp,
+        });
+        // The strictness travels only when the photographer chose one.
+        if draft.strictness_touched {
+            args["blurStrictness"] = json!(draft.strictness);
+        }
+        drop(draft);
+        self.sync();
+        let Some(app) = self.app.upgrade() else { return };
+        app.global::<ImportState>().set_last_command("scan".into());
+        if let Some(exec) = &self.exec {
+            exec.call(&app, "scan", args, |app, _reply| {
+                let state = app.global::<ImportState>();
+                state.set_busy(false);
+                state.set_last_command("scan sent".into());
+            });
+        }
+        app.global::<ImportState>().set_open(false);
+    }
+}
+
+fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
+    ModelRc::new(VecModel::from(items))
+}
+
+/// A wedding or a bird shoot has no numbers or plates, so the workflow hint
+/// says what Conrod can actually see (React's `carShoot`).
+fn car_shoot(summary: &Summary) -> bool {
+    is_on(summary, "vehicles")
+}
+
+fn index_of_workflow(mode: &str) -> i32 {
+    WORKFLOW_OPTIONS
+        .iter()
+        .position(|option| option.id == mode)
+        .unwrap_or(0) as i32
+}
+
+fn index_of_scope(scope: &str) -> i32 {
+    IDENTIFY_SCOPE_OPTIONS
+        .iter()
+        .position(|option| option.id == scope)
+        .unwrap_or(0) as i32
+}
+
+/// The workflow mode as the `&'static str` the draft keeps.
+fn workflow_static(mode: &str) -> &'static str {
+    WORKFLOW_OPTIONS
+        .iter()
+        .find(|option| option.id == mode)
+        .map(|option| option.id)
+        .unwrap_or("both")
+}
+
+fn scope_static(scope: &str) -> &'static str {
+    IDENTIFY_SCOPE_OPTIONS
+        .iter()
+        .find(|option| option.id == scope)
+        .map(|option| option.id)
+        .unwrap_or("keepers")
+}
+
+/// The folder the demo page opens with, in the mock's own style: a shoot folder
+/// under the photographer's Pictures.
+fn sample_folder() -> String {
+    let sep = if cfg!(windows) { '\\' } else { '/' };
+    let home = if cfg!(windows) {
+        "C:\\Users\\you"
+    } else {
+        "/home/photographer"
+    };
+    [home, "Pictures", "2026", "12", "Sydney Dragway"].join(&sep.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::window;
+    use crate::AppState;
+    use slint::platform::{Key, PointerEventButton, WindowEvent};
+    use slint::{LogicalPosition, LogicalSize};
+
+    fn page(sample: bool) -> App {
+        let app = window();
+        app.window()
+            .set_size(LogicalSize::new(1440.0, 920.0));
+        app.global::<AppState>().set_page("import".into());
+        install(&app, None, sample);
+        settle(&app);
+        app
+    }
+
+    fn settle(app: &App) {
+        app.window().dispatch_event(WindowEvent::PointerMoved {
+            position: LogicalPosition::new(0.0, 0.0),
+        });
+    }
+
+    fn at(app: &App, label: &str) -> Option<(LogicalPosition, LogicalSize)> {
+        settle(app);
+        let found =
+            i_slint_backend_testing::ElementHandle::find_by_accessible_label(app, label).next()?;
+        Some((found.absolute_position(), found.size()))
+    }
+
+    fn click(app: &App, x: f32, y: f32) {
+        let position = LogicalPosition::new(x, y);
+        for event in [
+            WindowEvent::PointerMoved { position },
+            WindowEvent::PointerPressed {
+                position,
+                button: PointerEventButton::Left,
+            },
+            WindowEvent::PointerReleased {
+                position,
+                button: PointerEventButton::Left,
+            },
+        ] {
+            app.window().dispatch_event(event);
+        }
+    }
+
+    fn click_label(app: &App, label: &str) {
+        let (at, size) = at(app, label).unwrap_or_else(|| panic!("no control named {label}"));
+        click(app, at.x + size.width / 2.0, at.y + size.height / 2.0);
+        settle(app);
+    }
+
+    fn click_element(app: &App, element: &i_slint_backend_testing::ElementHandle) {
+        let at = element.absolute_position();
+        let size = element.size();
+        click(app, at.x + size.width / 2.0, at.y + size.height / 2.0);
+    }
+
+    /// Type words into whatever field has the keys, one key at a time.
+    fn type_words(app: &App, words: &str) {
+        for ch in words.chars() {
+            let text: SharedString = ch.to_string().into();
+            app.window().dispatch_event(WindowEvent::KeyPressed {
+                text: text.clone(),
+            });
+            app.window()
+                .dispatch_event(WindowEvent::KeyReleased { text });
+        }
+        settle(app);
+    }
+
+    fn key(app: &App, key: Key) {
+        let text: SharedString = key.into();
+        app.window().dispatch_event(WindowEvent::KeyPressed {
+            text: text.clone(),
+        });
+        app.window()
+            .dispatch_event(WindowEvent::KeyReleased { text });
+        settle(app);
+    }
+
+    /// Put the caret at the end of a field and type there.
+    fn edit_field(app: &App, label: &str, words: &str) {
+        click_label(app, label);
+        key(app, Key::End);
+        type_words(app, words);
+    }
+
+    fn import_button(app: &App) -> i_slint_backend_testing::ElementHandle {
+        use i_slint_backend_testing::{AccessibleRole, ElementRoot};
+        use std::ops::ControlFlow;
+        let mut found = None;
+        app.root_element().visit_descendants(|element| {
+            if element.accessible_role() == Some(AccessibleRole::Button)
+                && element.accessible_label().as_deref() == Some("Import photos")
+            {
+                found = Some(element.clone());
+                return ControlFlow::Break(());
+            }
+            ControlFlow::<()>::Continue(())
+        });
+        found.expect("the primary action")
+    }
+
+    #[test]
+    fn every_control_on_the_sheet_is_named() {
+        let app = page(true);
+        for label in [
+            "Folder",
+            "Album name",
+            "Shoot type",
+            "Workflow",
+            "Read",
+            "Strictness",
+            "Write ratings and picks to XMP as it scans",
+            "Browse…",
+            "Cancel",
+            "Close",
+        ] {
+            assert!(at(&app, label).is_some(), "no control named {label}");
+        }
+        let primary = import_button(&app);
+        assert_eq!(primary.accessible_enabled(), Some(true));
+    }
+
+    #[test]
+    fn the_album_name_follows_the_folder_until_the_photographer_names_it() {
+        let app = page(true);
+        let state = app.global::<ImportState>();
+        assert!(state.get_folder().ends_with("Sydney Dragway"));
+        assert_eq!(state.get_album(), "Sydney Dragway");
+
+        edit_field(&app, "Folder", " 2");
+        assert!(state.get_folder().ends_with("Sydney Dragway 2"));
+        assert_eq!(state.get_album(), "Sydney Dragway 2");
+
+        // A name of the photographer's own stops the following.
+        edit_field(&app, "Album name", " finals");
+        assert_eq!(state.get_album(), "Sydney Dragway 2 finals");
+        edit_field(&app, "Folder", "!");
+        assert_eq!(state.get_album(), "Sydney Dragway 2 finals");
+    }
+
+    #[test]
+    fn a_new_folder_i_choose_becomes_the_root_and_its_name() {
+        let app = page(true);
+        // Browse without an engine leaves the draft alone; with the mock it
+        // answers the command with a folder of its own.
+        let state = app.global::<ImportState>();
+        let before = state.get_folder();
+        click_label(&app, "Browse…");
+        assert_eq!(state.get_folder(), before);
+        // A folder the shell dropped in (L60) arrives as the same edit.
+        state.invoke_folder_edited("/photos/2026/12/Winter Nationals".into());
+        assert_eq!(state.get_album(), "Winter Nationals");
+    }
+
+    #[test]
+    fn the_shoot_type_rewrites_the_collapsed_sentence_and_its_hint() {
+        use slint::Model;
+        let app = page(true);
+        let state = app.global::<ImportState>();
+        let options = state.get_shoot_options();
+        let labels = state.get_shoot_labels();
+        let at = (0..options.row_count())
+            .find(|index| options.row_data(*index).as_deref() == Some("wedding"))
+            .expect("the wedding preset is offered");
+        assert!(labels.row_data(at).unwrap().starts_with("Events & sport · "));
+        state.invoke_shoot_picked(at as i32);
+        assert_eq!(state.get_shoot_hint(), "Couple, guests, expressions");
+        let sentence = state.get_policy_line();
+        assert!(sentence.starts_with("For Weddings, Conrod will "), "{sentence}");
+        assert!(!sentence.to_lowercase().contains("race number"), "{sentence}");
+    }
+
+    #[test]
+    fn the_workflow_and_read_choices_print_their_own_hints() {
+        let app = page(true);
+        let state = app.global::<ImportState>();
+        assert_eq!(state.get_workflow(), 0);
+        assert_eq!(
+            state.get_workflow_hint(),
+            "Rate and reject soft frames, then read numbers, plates and vehicle data on the keepers."
+        );
+        state.invoke_workflow_picked(1);
+        assert_eq!(
+            state.get_workflow_hint(),
+            "Rate and reject soft frames. Nothing is identified."
+        );
+        state.invoke_workflow_picked(2);
+        assert_eq!(
+            state.get_workflow_hint(),
+            "Keep every photo and identify all subjects. No automatic culls."
+        );
+
+        assert_eq!(state.get_read(), 0);
+        assert_eq!(
+            state.get_read_hint(),
+            "The keeper you picked, or the suggested keeper of each burst."
+        );
+        state.invoke_read_picked(1);
+        assert_eq!(
+            state.get_read_hint(),
+            "Every subject, including frames you have not kept."
+        );
+    }
+
+    #[test]
+    fn the_strictness_slider_prints_the_reason_for_the_stop_that_is_on() {
+        let app = page(true);
+        let state = app.global::<ImportState>();
+        // The mock's settings say moderate, the usual choice.
+        assert_eq!(state.get_strictness(), 2);
+        assert_eq!(
+            state.get_strictness_hint(),
+            "Suits long lenses and heat haze. The usual choice."
+        );
+        assert_eq!(state.get_strictness_labels().row_count(), 4);
+        state.invoke_strictness_picked(0);
+        assert_eq!(
+            state.get_strictness_hint(),
+            "Stars need visibly crisp edges. For track and race work."
+        );
+    }
+
+    #[test]
+    fn the_one_tick_switches_the_write_promise_between_writing_and_not() {
+        let app = page(true);
+        let state = app.global::<ImportState>();
+        assert!(state.get_write_xmp());
+        assert!(state
+            .get_write_promise()
+            .starts_with("Conrod will write a star rating and a blue pick label"));
+        click_label(&app, "Write ratings and picks to XMP as it scans");
+        assert!(!state.get_write_xmp());
+        assert_eq!(
+            state.get_write_promise(),
+            "Conrod will not write anything to your files as it scans. Your RAW files are never changed."
+        );
+        click_label(&app, "Write ratings and picks to XMP as it scans");
+        assert!(state.get_write_xmp());
+    }
+
+    #[test]
+    fn a_sheet_with_no_folder_says_why_the_primary_cannot_be_pressed() {
+        let app = page(false);
+        let state = app.global::<ImportState>();
+        assert_eq!(state.get_folder(), "");
+        assert_eq!(state.get_album(), "");
+        assert_eq!(state.get_blocked_reason(), "Choose a folder to import.");
+        assert_eq!(state.get_foot_note(), "Choose a folder to import.");
+        assert_eq!(import_button(&app).accessible_enabled(), Some(false));
+
+        state.invoke_folder_edited("/photos/2026/12/Bathurst 108".into());
+        assert_eq!(state.get_blocked_reason(), "");
+        assert_eq!(state.get_foot_note(), "");
+        assert_eq!(state.get_album(), "Bathurst 108");
+        assert_eq!(import_button(&app).accessible_enabled(), Some(true));
+    }
+
+    #[test]
+    fn the_primary_sends_the_scan_and_closes_the_sheet() {
+        let app = page(true);
+        let state = app.global::<ImportState>();
+        click_element(&app, &import_button(&app));
+        assert_eq!(state.get_last_command(), "scan");
+        assert!(!state.get_open());
+    }
+
+    #[test]
+    fn cancel_and_escape_close_the_sheet_without_importing() {
+        let app = page(true);
+        let state = app.global::<ImportState>();
+        click_label(&app, "Cancel");
+        assert!(!state.get_open());
+
+        state.set_open(true);
+        settle(&app);
+        key(&app, Key::Escape);
+        assert!(!state.get_open());
+    }
+}

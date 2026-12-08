@@ -93,9 +93,22 @@ fn run() -> Result<(), String> {
     )));
 
     let app = App::new().map_err(|error| format!("building the window: {error}"))?;
+    // A sheet is a page here, so `--sheet import` and `--page import` both open
+    // the Import sheet over the window; the shell will raise it over any page.
+    let page = if cli.sheet.as_deref() == Some("import") {
+        "import".to_string()
+    } else {
+        cli.page.clone()
+    };
     {
         let state = app.global::<AppState>();
-        state.set_page(shell.borrow().page.id().into());
+        // `--sheet import` / `--page import` show the Import sheet's demo page;
+        // every other page id comes from the shell's routing.
+        if page == "import" {
+            state.set_page(page.clone().into());
+        } else {
+            state.set_page(shell.borrow().page.id().into());
+        }
         state.set_dev(dev);
         state.set_title(if dev { "Conrod [DEV]" } else { "Conrod" }.into());
     }
@@ -289,6 +302,7 @@ fn run() -> Result<(), String> {
     let grid_demo = cli.page == "grid-demo";
     let ai_settings = cli.page == "ai-settings";
     let ai_state = cli.state.clone();
+    let import_demo = page == "import";
     {
         let adopted = adopted.clone();
         let weak = app.as_weak();
@@ -341,7 +355,13 @@ fn run() -> Result<(), String> {
                             screens::grid_ctl::install(&app, Some(engine.clone()));
                         }
                         if ai_settings {
-                            screens::ai_settings::install(&app, Some(engine), ai_state.as_deref());
+                            screens::ai_settings::install(&app, Some(engine.clone()), ai_state.as_deref());
+                        }
+                        // The Import sheet's demo page (`--page import`,
+                        // `--sheet import`): the mock's settings and a folder
+                        // typed, so the sheet matches the React baseline.
+                        if import_demo {
+                            screens::import::install(&app, Some(engine), true);
                         }
                         adopted.set(true);
                         // The album count decides the first-run wizard, as
@@ -1396,8 +1416,7 @@ fn usage() -> &'static str {
   --tab NAME             the section a page opens on (Settings)
   --state NAME           open a page in this state (screens from L11)
   --theme NAME           charcoal, grey or light
-  --window-size WxH      open at this logical size, e.g. 1440x920
-  --size WxH             the same as --window-size
+  --window-size WxH      open at this logical size, e.g. 1440x920 (--size works too)
   --snapshot FILE        write a PNG once the window is idle, then quit
   --sheet NAME           open a sheet before the snapshot (sheets from L13)
   --zoom NAME            the loupe demo's zoom: fit, 1:1, 2:1, or a number

@@ -1,0 +1,307 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// The Import sheet (`--page import`, `--sheet import`), split lane L46a: the
+// frame and the main fields. React's `screens/Import.tsx` is the content and
+// behaviour reference; the look is the kit's Sheet and SheetRow, in the theme's
+// tokens.
+//
+// `src/screens/import.rs` keeps the draft (folder, album name, the shoot type
+// and the three switches) and computes every sentence through the ported
+// conrod-view modules: `import_sheet` for the promise, the blocked reason and
+// the button's words, `preset_policy` for the collapsed checklist line,
+// `workflow`/`identify` for the hints. The tree only lays those strings out.
+//
+// L46b adds the Advanced fold (subfolders, burst gap, grouping, entry list)
+// under these fields; this lane leaves it out on purpose.
+
+import { Theme } from "../theme.slint";
+import {
+    Button, ButtonKind, Checkbox, Select, Sheet, SheetRow, StrictnessSlider, TextField,
+} from "../controls.slint";
+
+/// Everything the sheet draws and every action it raises.
+export global ImportState {
+    /// Whether the sheet is over the window.
+    in-out property <bool> open: false;
+
+    /// The folder being imported and the album name that follows it.
+    in-out property <string> folder: "";
+    in-out property <string> album: "";
+
+    /// The shoot-type picker: ids, the words shown, and the chosen index.
+    in-out property <[string]> shoot-options: [];
+    in-out property <[string]> shoot-labels: [];
+    in-out property <int> shoot-current: 0;
+    in-out property <string> shoot-hint: "";
+    /// The collapsed "what this shoot type does" sentence, from the policy.
+    in-out property <string> policy-line: "";
+
+    /// Workflow and Read: their words, chosen index and hint.
+    in-out property <[string]> workflow-labels: [];
+    in-out property <int> workflow: 0;
+    in-out property <string> workflow-hint: "";
+    in-out property <[string]> read-labels: [];
+    in-out property <int> read: 0;
+    in-out property <string> read-hint: "";
+
+    /// Strictness: the four stops, the chosen one and its reason.
+    in-out property <[string]> strictness-labels: [];
+    in-out property <int> strictness: 2;
+    in-out property <string> strictness-hint: "";
+
+    /// What a scan will write, and the one tick that turns the writes on.
+    in-out property <string> write-promise: "";
+    in-out property <bool> write-xmp: true;
+
+    /// The footer: why the primary is unavailable, what joining the queue
+    /// means, and the primary's own words.
+    in-out property <string> blocked-reason: "";
+    in-out property <string> foot-note: "";
+    in-out property <string> action-label: @tr("Import photos");
+    in-out property <bool> busy: false;
+
+    /// The last command the sheet sent the engine, for a test and the dev slot.
+    in-out property <string> last-command: "";
+
+    /// A key typed into the folder field.
+    callback folder-edited(string);
+    /// Browse… asks the engine's folder picker.
+    callback browsed();
+    callback album-edited(string);
+    callback shoot-picked(int);
+    callback workflow-picked(int);
+    callback read-picked(int);
+    callback strictness-picked(int);
+    callback xmp-toggled(bool);
+    /// The primary: the scan's arguments and the choices it remembers.
+    callback start();
+    callback cancel();
+    /// The sheet's focus ring's step (1 forward, -1 back): the head sends Tab.
+    callback stepped(int);
+}
+
+/// The Import sheet: an honest promise, the folder and its album name, the
+/// shoot type and what it does, then the workflow, what identification reads
+/// and how picky the culling is; the footer never scrolls away.
+export component ImportSheet inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: transparent;
+
+    sheet := Sheet {
+        open <=> ImportState.open;
+        // React's `.import-sheet` is `min(560px, 92vw)`; the kit Sheet clamps
+        // it to the window at the minimum size on its own.
+        sheet-width: 560px;
+        title: @tr("Import photos");
+        cancel-text: @tr("Cancel");
+        confirm-text: ImportState.action-label;
+        can-confirm: ImportState.blocked-reason == "" && !ImportState.busy;
+        foot-note: ImportState.foot-note;
+        confirmed => { ImportState.start(); }
+        cancelled => { ImportState.cancel(); }
+        closed => { ImportState.open = false; ImportState.cancel(); }
+        stepped(dir) => { ImportState.stepped(dir); }
+
+        // The lede: what the sheet is for, in one sentence.
+        Text {
+            accessible-role: none;
+            text: @tr("Choose a folder and what you shot. Conrod reads, sorts and picks keepers in one go.");
+            color: Theme.text-muted;
+            font-size: Theme.font-sm;
+            wrap: word-wrap;
+            height: self.preferred-height;
+        }
+
+        // What the scan writes into the files, before anything is ticked.
+        Text {
+            accessible-role: none;
+            text: ImportState.write-promise;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+            height: self.preferred-height;
+        }
+
+        Checkbox {
+            label: @tr("Write ratings and picks to XMP as it scans");
+            checked <=> ImportState.write-xmp;
+            toggled => { ImportState.xmp-toggled(ImportState.write-xmp); }
+        }
+
+        // Folder: the path, the picker, and the drop hint under it.
+        VerticalLayout {
+            spacing: 0px;
+            padding-bottom: Theme.space-2;
+            SheetRow {
+                label: @tr("Folder");
+                label-width: 104px;
+                TextField {
+                    horizontal-stretch: 1;
+                    text <=> ImportState.folder;
+                    placeholder-text: @tr("Choose a folder");
+                    label: @tr("Folder");
+                    edited(words) => { ImportState.folder-edited(words); }
+                }
+                Button {
+                    horizontal-stretch: 0;
+                    text: @tr("Browse…");
+                    kind: ButtonKind.ghost;
+                    clicked => { ImportState.browsed(); }
+                }
+            }
+            field-hint := VerticalLayout {
+                padding-left: 104px;
+                Text {
+                    accessible-role: none;
+                    text: @tr("Or drop a folder anywhere on the window.");
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                    height: self.preferred-height;
+                }
+            }
+        }
+
+        // Album name: the folder's own name until the photographer types one.
+        VerticalLayout {
+            spacing: 0px;
+            padding-bottom: Theme.space-2;
+            SheetRow {
+                label: @tr("Album name");
+                label-width: 104px;
+                TextField {
+                    horizontal-stretch: 1;
+                    text <=> ImportState.album;
+                    placeholder-text: @tr("Taken from the folder name");
+                    label: @tr("Album name");
+                    edited(words) => { ImportState.album-edited(words); }
+                }
+            }
+        }
+
+        // Shoot type, its hint, and the collapsed checklist sentence.
+        VerticalLayout {
+            spacing: 0px;
+            padding-bottom: Theme.space-2;
+            SheetRow {
+                label: @tr("Shoot type");
+                label-width: 104px;
+                Select {
+                    horizontal-stretch: 1;
+                    label: @tr("Shoot type");
+                    options: ImportState.shoot-options;
+                    labels: ImportState.shoot-labels;
+                    current <=> ImportState.shoot-current;
+                    picked(index) => { ImportState.shoot-picked(index); }
+                }
+            }
+            if ImportState.shoot-hint != "": VerticalLayout {
+                padding-left: 104px;
+                Text {
+                    accessible-role: none;
+                    text: ImportState.shoot-hint;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                    height: self.preferred-height;
+                }
+            }
+            if ImportState.policy-line != "": VerticalLayout {
+                padding-left: 104px;
+                Text {
+                    accessible-role: none;
+                    text: ImportState.policy-line;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                    height: self.preferred-height;
+                }
+            }
+        }
+
+        // Workflow: cull, identify or both.
+        VerticalLayout {
+            spacing: 0px;
+            padding-bottom: Theme.space-2;
+            SheetRow {
+                label: @tr("Workflow");
+                label-width: 104px;
+                Select {
+                    horizontal-stretch: 1;
+                    label: @tr("Workflow");
+                    options: ImportState.workflow-labels;
+                    labels: ImportState.workflow-labels;
+                    current <=> ImportState.workflow;
+                    picked(index) => { ImportState.workflow-picked(index); }
+                }
+            }
+            if ImportState.workflow-hint != "": VerticalLayout {
+                padding-left: 104px;
+                Text {
+                    accessible-role: none;
+                    text: ImportState.workflow-hint;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                    height: self.preferred-height;
+                }
+            }
+        }
+
+        // Read: the keepers, or everything identification can see.
+        VerticalLayout {
+            spacing: 0px;
+            padding-bottom: Theme.space-2;
+            SheetRow {
+                label: @tr("Read");
+                label-width: 104px;
+                Select {
+                    horizontal-stretch: 1;
+                    label: @tr("Read");
+                    options: ImportState.read-labels;
+                    labels: ImportState.read-labels;
+                    current <=> ImportState.read;
+                    picked(index) => { ImportState.read-picked(index); }
+                }
+            }
+            if ImportState.read-hint != "": VerticalLayout {
+                padding-left: 104px;
+                Text {
+                    accessible-role: none;
+                    text: ImportState.read-hint;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                    height: self.preferred-height;
+                }
+            }
+        }
+
+        // Strictness: the four stops and the reason for the one that is on.
+        VerticalLayout {
+            spacing: 0px;
+            SheetRow {
+                label: @tr("Strictness");
+                label-width: 104px;
+                StrictnessSlider {
+                    horizontal-stretch: 1;
+                    labels: ImportState.strictness-labels;
+                    level <=> ImportState.strictness;
+                    selected(index) => { ImportState.strictness-picked(index); }
+                }
+            }
+            if ImportState.strictness-hint != "": VerticalLayout {
+                padding-left: 104px;
+                Text {
+                    accessible-role: none;
+                    text: ImportState.strictness-hint;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                    height: self.preferred-height;
+                }
+            }
+        }
+    }
+}
