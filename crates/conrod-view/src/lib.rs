@@ -33,6 +33,7 @@ pub mod format;
 pub mod global_stats;
 pub mod grid;
 pub mod grid_guard;
+pub mod grouping_fields;
 pub mod health;
 pub mod hotkey_scope;
 pub mod i18n;

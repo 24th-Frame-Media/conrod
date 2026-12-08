@@ -155,6 +155,38 @@ pub fn next_overrides(overrides: Option<&Value>, row: &Row, on: bool) -> Map<Str
     next
 }
 
+/// The album's switches as the sheet opens: what was stored, plus the older
+/// habit of a shoot with its decision step off and moments to spot keeping
+/// moments off too (React's `seedOverrides`).
+pub fn seed_overrides(
+    preset: &str,
+    stored: Option<&Value>,
+    identify_decision: Option<bool>,
+) -> Map<String, Value> {
+    let base = overrides_of(stored);
+    if identify_decision == Some(false)
+        && !base.contains_key("moments_detect")
+        && !default_summary(Some(preset)).moments.vocabulary.is_empty()
+    {
+        let mut seeded = base;
+        seeded.insert("moments_detect".to_string(), Value::Bool(false));
+        return seeded;
+    }
+    base
+}
+
+/// The album's resolved lanes for a summary and the same switches the summary
+/// was made with; what the shoot's own words (subjects) need.
+pub fn lanes_of(summary: &Summary, overrides: Option<&Value>, user: Option<&Value>) -> Lanes {
+    let preset = ShootPreset::from_name(&summary.preset).unwrap_or(ShootPreset::Mix);
+    Lanes::resolve_with(
+        preset,
+        false,
+        &overrides_from(&stored_map(overrides)),
+        &overrides_from(&stored_map(user)),
+    )
+}
+
 /// Whether the row's reader is on in this summary.
 pub fn is_on(summary: &Summary, key: &str) -> bool {
     summary
@@ -555,5 +587,67 @@ mod tests {
         assert!(!keys("wedding").contains(&"tyre_smoke".to_string()));
         assert!(keys("motorsport-track").contains(&"tyre_smoke".to_string()));
         assert!(!keys("motorsport-track").contains(&"first_kiss".to_string()));
+    }
+
+    #[test]
+    fn a_shoot_with_its_decision_step_off_opens_with_moments_off() {
+        // A motorsport shoot has moments to spot, so an album whose decision
+        // step was off starts with the moments switch off too.
+        assert_eq!(
+            seed_overrides("motorsport", None, Some(false)),
+            map(json!({ "moments_detect": false }))
+        );
+        // A stored switch wins; the album's own choice is never overwritten.
+        assert_eq!(
+            seed_overrides("motorsport", Some(&json!({ "moments_detect": true })), Some(false)),
+            map(json!({ "moments_detect": true }))
+        );
+        // A shoot with no moments vocabulary has nothing to switch off.
+        let landscape = default_summary(Some("landscape"));
+        let has_moments = !landscape.moments.vocabulary.is_empty();
+        let seeded = seed_overrides("landscape", None, Some(false));
+        assert_eq!(seeded.contains_key("moments_detect"), has_moments);
+        // With the decision step on, the album's switches are just what was
+        // stored, and nothing else.
+        assert_eq!(
+            seed_overrides("motorsport", Some(&json!({ "numbers": false })), Some(true)),
+            map(json!({ "numbers": false }))
+        );
+        assert_eq!(
+            seed_overrides("motorsport", Some(&json!({ "numbers": false })), None),
+            map(json!({ "numbers": false }))
+        );
+    }
+
+    #[test]
+    fn the_shoot_s_own_words_follow_the_resolved_lanes() {
+        use crate::subjects::{subject_kind, subject_words};
+
+        let kinds = |preset: &str, overrides: Value, user: Value| {
+            let summary = default_summary(Some(preset));
+            let applied = apply_overrides(&summary, Some(&overrides), Some(&user));
+            let lanes = lanes_of(&applied, Some(&overrides), Some(&user));
+            subject_kind(Some(&lanes))
+        };
+        assert_eq!(kinds("motorsport", json!({}), json!({})), "vehicles");
+        assert_eq!(kinds("wedding", json!({}), json!({})), "people");
+        // The album's own switch changes the words: a portrait shoot that
+        // looks for cars talks about vehicles.
+        assert_eq!(
+            kinds("portrait", json!({ "vehicles": true }), json!({})),
+            "vehicles"
+        );
+        // The photographer's defaults count too, and the album's switch wins.
+        assert_eq!(
+            kinds("event-shows", json!({ "vehicles": true }), json!({ "vehicles": false })),
+            "vehicles"
+        );
+        assert_eq!(
+            kinds("event-shows", json!({ "vehicles": false }), json!({ "vehicles": true })),
+            "subjects"
+        );
+        let wedding = default_summary(Some("wedding"));
+        let lanes = lanes_of(&wedding, Some(&json!({})), Some(&json!({})));
+        assert_eq!(subject_words(Some(&lanes)).many, "people");
     }
 }

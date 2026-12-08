@@ -13,3 +13,4 @@ pub mod scan_flow;
 pub mod settings;
 pub mod wizard;
 pub mod stacks_ctl;
+pub mod shoot_settings;

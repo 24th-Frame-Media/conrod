@@ -34,6 +34,9 @@ import { Breadcrumb, TitleBar, WindowEdges } from "panel/titlebar.slint";
 import { GridState, PhotoGrid } from "panel/photo-grid.slint";
 import { ImportSheet, ImportState } from "panel/import.slint";
 import { StackGrid } from "panel/stack-grid.slint";
+import {
+    ShootSettingsSheet, ShootSettingsState, PolicyRowView, PolicyGroupView,
+} from "panel/review-sheets/shoot-settings.slint";
 import { ScanPage } from "panel/scan.slint";
 import { AiSettingsView, AiState } from "panel/settings/ai.slint";
 import { ShortcutsSheet } from "panel/shortcuts.slint";
@@ -58,6 +61,9 @@ export { Chrome, Breadcrumb } from "panel/titlebar.slint";
 export { GridState } from "panel/photo-grid.slint";
 export { ImportState } from "panel/import.slint";
 export { StacksState, StackCardData } from "panel/stack-grid.slint";
+export {
+    ShootSettingsState, PolicyRowView, PolicyGroupView,
+} from "panel/review-sheets/shoot-settings.slint";
 export { Thumb, ThumbChips, CellRow, GridPlace } from "panel/thumb-cell.slint";
 export { ScanState, ScanFoundRow, ScanStepRow, ScanHoldRow, ScanQueueRow, ScanFailedRow } from "panel/scan.slint";
 export { ScanFlowState, ScanFlowNode } from "panel/scan-flow.slint";
@@ -696,10 +702,8 @@ export component App inherits Window {
     }
 
     // SHEET:shoot-settings
-    Sheet {
+    ShootSettingsSheet {
         open <=> Shell.sheet-shoot-settings;
-        title: @tr("Manage shoot");
-        sheet-width: 560px;
         closed => { Shell.sheet = ""; }
     }
 

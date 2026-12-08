@@ -1,0 +1,571 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// The Shoot settings sheet (`--page shoot-settings`, `--sheet shoot-settings`),
+// split lane L44a: everything React's `ShootSettingsModal.tsx:158-282` shows,
+// over the kit's `Sheet`.
+//
+// `src/screens/shoot_settings.rs` keeps the draft and computes every sentence
+// through the ported conrod-view modules: `wizard` for the shoot-type list (the
+// presets the backend still offers), `preset_policy` for "what Conrod will do",
+// `vision`/`subjects`/`identify`/`moments` for the hints, `settings` for the
+// blur stops, and `grouping_fields` for the stacking body. The tree only lays
+// those strings out; it decides nothing on its own.
+//
+// The stacking controls live in `shoot-settings-grouping.slint` (L44 owns them;
+// L46's import sheet imports the same component).
+
+import { Theme } from "../../theme.slint";
+import {
+    Checkbox, NumberField, Select, Sheet,
+} from "../../controls.slint";
+import { GroupingFields } from "shoot-settings-grouping.slint";
+
+/// One detector or reader row of the policy: what it reads, whether it is on,
+/// and the two reasons it might stand quiet (blocked, or the album's own pick).
+export struct PolicyRowView {
+    key: string,
+    label: string,
+    ticked: bool,
+    blocked: bool,
+    /// "needs Cars & bikes" while the row waits for its detector.
+    note: string,
+    /// "on for this album" / "off for this album" when it is the album's own.
+    tag: string,
+}
+
+/// One heading of the policy card: Look for, Read or Moments, with the rows a
+/// click can use (in React's two columns) and the ones this shoot type cannot,
+/// folded away.
+export struct PolicyGroupView {
+    title: string,
+    /// The usable rows, dealt into the card's two columns row by row.
+    left: [PolicyRowView],
+    right: [PolicyRowView],
+    blocked: [PolicyRowView],
+    /// "More (2)": the fold's own words, empty when nothing is folded.
+    more: string,
+    /// Whether the fold is open.
+    open: bool,
+    /// The moments group's own vocabulary line; empty for every other group.
+    moments: string,
+}
+
+/// Everything the sheet draws and every action it raises.
+export global ShootSettingsState {
+    in-out property <bool> open: false;
+
+    /// The lede: "Customize processing for “Challenge Bathurst”".
+    in-out property <string> lede: "";
+
+    /// The shoot type: ids, the words shown, and the chosen index.
+    in-out property <[string]> shoot-options: [];
+    in-out property <[string]> shoot-labels: [];
+    in-out property <int> shoot-current: 0;
+    in-out property <string> shoot-hint: "";
+
+    /// The policy card: its title, its headings, and the sentence under them.
+    in-out property <string> policy-title: "";
+    in-out property <[PolicyGroupView]> policy-groups: [];
+    in-out property <string> policy-notes: "";
+
+    /// Blur strictness: the four stops, the chosen one, and whether it is the
+    /// shoot type's own.
+    in-out property <[string]> blur-options: [];
+    in-out property <[string]> blur-labels: [];
+    in-out property <int> blur-current: 2;
+
+    /// Identify scope: the two choices, the chosen one and its hint.
+    in-out property <[string]> scope-options: [];
+    in-out property <[string]> scope-labels: [];
+    in-out property <int> scope-current: 0;
+    in-out property <string> scope-hint: "";
+
+    /// How likely a moment must be before it counts.
+    in-out property <float> moments: 0.85;
+
+    /// The identify steps: OCR, and the vision model with the album's choice.
+    in-out property <bool> identify-ocr: true;
+    in-out property <bool> vision: true;
+    in-out property <string> vision-hint: "";
+
+    /// Action and grouping, in the shoot's own words.
+    in-out property <bool> read-action: true;
+    in-out property <string> action-hint: "";
+    in-out property <bool> group-vehicles: true;
+    in-out property <string> group-label: "";
+    in-out property <string> group-hint: "";
+
+    /// The stacking body (`GroupingFields`).
+    in-out property <bool> grouping-stacks: true;
+    in-out property <int> grouping-sensitivity: 2;
+    in-out property <float> grouping-pause: 0.8;
+    in-out property <bool> grouping-keep-pans: true;
+    in-out property <bool> grouping-merge: true;
+    in-out property <bool> grouping-focus-anchor: true;
+
+    /// The footer: whether a save is in flight, and why the last one failed.
+    in-out property <bool> saving: false;
+    in-out property <string> save-label: @tr("Save Shoot Settings");
+    in-out property <string> save-error: "";
+
+    /// The last command the sheet sent the engine, for a test and the dev slot.
+    in-out property <string> last-command: "";
+
+    /// The sheet was raised: its host re-reads the album.
+    callback opened();
+    callback shoot-picked(int);
+    /// A policy row was flipped: its key and what it is now.
+    callback policy-toggled(string, bool);
+    /// A folded heading was opened or closed: its title.
+    callback policy-folded(string);
+    callback blur-picked(int);
+    callback scope-picked(int);
+    callback moments-changed(float);
+    callback ocr-toggled(bool);
+    callback vision-toggled(bool);
+    callback action-toggled(bool);
+    callback vehicles-toggled(bool);
+    callback grouping-stacks-toggled(bool);
+    callback grouping-sensitivity-picked(int);
+    callback grouping-pause-changed(float);
+    callback grouping-keep-pans-toggled(bool);
+    callback grouping-merge-toggled(bool);
+    callback grouping-focus-anchor-toggled(bool);
+    /// The footer's primary: write the album's settings.
+    callback save();
+    callback cancelled();
+    /// The sheet's focus ring's step (1 forward, -1 back): the head sends Tab.
+    callback stepped(int);
+}
+
+/// One policy row: the switch, and the reason beside it when there is one.
+component PolicyRow inherits HorizontalLayout {
+    in property <PolicyRowView> data;
+    in property <bool> enabled: true;
+    spacing: Theme.space-2;
+    alignment: start;
+    cross-axis-alignment: center;
+    Checkbox {
+        horizontal-stretch: 1;
+        label: root.data.label;
+        checked: root.data.ticked;
+        enabled: root.enabled && !root.data.blocked;
+        toggled => { ShootSettingsState.policy-toggled(root.data.key, !root.data.ticked); }
+    }
+    if root.data.note != "": Text {
+        accessible-role: none;
+        text: root.data.note;
+        color: Theme.text-muted;
+        font-size: Theme.font-xs;
+        vertical-alignment: center;
+    }
+    if root.data.tag != "": Text {
+        accessible-role: none;
+        text: root.data.tag;
+        color: Theme.accent-text;
+        font-size: Theme.font-xs;
+        vertical-alignment: center;
+    }
+}
+
+/// A fold's summary: plain words at the left, a pointer and the keys on it.
+/// React's `<summary>` in `.policy-more`.
+component FoldToggle inherits Rectangle {
+    in property <string> words;
+    callback clicked();
+    height: 20px;
+    accessible-role: button;
+    accessible-label: root.words;
+    accessible-action-default => { root.clicked(); }
+    out property <bool> hot: area.has-hover || fs.has-focus;
+    Text {
+        accessible-role: none;
+        x: 0;
+        width: self.preferred-width;
+        height: 100%;
+        text: root.words;
+        color: root.hot ? Theme.text : Theme.text-muted;
+        font-size: Theme.font-xs;
+        vertical-alignment: center;
+    }
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    area := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            fs.focus();
+            root.clicked();
+        }
+    }
+}
+
+/// A switch with its own sentence: React's `.shoot-toggle-row`, a card the
+/// whole of which is the control (the checkbox carries the name and the keys).
+component ToggleRow inherits Rectangle {
+    in property <string> title;
+    in property <string> hint;
+    in property <bool> checked: false;
+    in property <bool> enabled: true;
+    callback toggled(bool);
+
+    height: card.preferred-height + 2 * Theme.space-3;
+    border-radius: Theme.radius-md;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: Theme.surface;
+
+    // A press anywhere on the card toggles, except on the checkbox itself,
+    // which is drawn above this and answers for its own 16 px.
+    TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { if (root.enabled) { root.toggled(!root.checked); } }
+    }
+
+    card := VerticalLayout {
+        x: Theme.space-3;
+        y: Theme.space-3;
+        width: parent.width - 2 * Theme.space-3;
+        spacing: 2px;
+        Checkbox {
+            label: root.title;
+            checked: root.checked;
+            enabled: root.enabled;
+            toggled => { root.toggled(!root.checked); }
+        }
+        VerticalLayout {
+            padding-left: 24px;
+            Text {
+                accessible-role: none;
+                text: root.hint;
+                color: Theme.text-dim;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+                height: self.preferred-height;
+            }
+        }
+    }
+}
+
+/// A field's small name above its control.
+component FieldLabel inherits Text {
+    color: Theme.text-dim;
+    font-size: Theme.font-xs;
+    font-weight: Theme.weight-medium;
+}
+
+/// The Shoot settings sheet: the shoot type and what it will do, the blur
+/// strictness, what identification reads and how sure a moment must be, the
+/// identify steps, action and grouping, and the stacking body.
+export component ShootSettingsSheet inherits Rectangle {
+    in-out property <bool> open: false;
+    callback closed();
+    callback stepped(int);
+    width: 100%;
+    height: 100%;
+    background: transparent;
+
+    // Every raise re-reads the album, so a change made elsewhere shows.
+    changed open => {
+        if (root.open) { ShootSettingsState.opened(); }
+    }
+
+    sheet := Sheet {
+        open <=> root.open;
+        // React: `.shoot-settings-modal` with `maxWidth: 540`.
+        sheet-width: 540px;
+        title: @tr("Shoot Settings");
+        cancel-text: @tr("Cancel");
+        confirm-text: ShootSettingsState.save-label;
+        can-confirm: !ShootSettingsState.saving;
+        confirmed => { ShootSettingsState.save(); }
+        cancelled => { ShootSettingsState.cancelled(); }
+        closed => { root.closed(); }
+        stepped(dir) => { ShootSettingsState.stepped(dir); }
+
+        VerticalLayout {
+            spacing: Theme.space-4;
+            // The lede: what this sheet customises, in one sentence.
+            Text {
+                accessible-role: none;
+                text: ShootSettingsState.lede;
+                color: Theme.text-muted;
+                font-size: Theme.font-sm;
+                wrap: word-wrap;
+                height: self.preferred-height;
+            }
+
+            // ── Type of shoot, and what that type will do ──────────────
+            VerticalLayout {
+                spacing: Theme.space-2;
+                FieldLabel {
+                    text: @tr("Type of shoot");
+                }
+                Select {
+                    label: @tr("Shoot type");
+                    options: ShootSettingsState.shoot-options;
+                    labels: ShootSettingsState.shoot-labels;
+                    current: ShootSettingsState.shoot-current;
+                    enabled: !ShootSettingsState.saving;
+                    picked(index) => { ShootSettingsState.shoot-picked(index); }
+                }
+                if ShootSettingsState.shoot-hint != "": Text {
+                    accessible-role: none;
+                    text: ShootSettingsState.shoot-hint;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                    height: self.preferred-height;
+                }
+
+                // The policy card: "For {type}, Conrod will", its three
+                // headings, the rows this type cannot use behind one fold,
+                // the moment words, and what is not a switch in plain words.
+                Rectangle {
+                    background: Theme.surface;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    border-radius: Theme.radius-md;
+                    height: policy.preferred-height + 2 * Theme.space-3;
+                    policy := VerticalLayout {
+                        x: Theme.space-3;
+                        y: Theme.space-3;
+                        width: parent.width - 2 * Theme.space-3;
+                        spacing: Theme.space-1;
+                        Text {
+                            accessible-role: none;
+                            text: ShootSettingsState.policy-title;
+                            color: Theme.text-dim;
+                            font-size: Theme.font-xs;
+                            font-weight: Theme.weight-medium;
+                            wrap: word-wrap;
+                            height: self.preferred-height;
+                        }
+                        for group in ShootSettingsState.policy-groups: VerticalLayout {
+                            spacing: 2px;
+                            padding-top: Theme.space-1;
+                            Text {
+                                accessible-role: none;
+                                text: group.title;
+                                color: Theme.text-muted;
+                                font-size: Theme.font-xs;
+                                font-weight: Theme.weight-medium;
+                            }
+                            if group.left.length > 0 || group.right.length > 0: HorizontalLayout {
+                                spacing: Theme.space-4;
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 1px;
+                                    for row in group.left: PolicyRow {
+                                        data: row;
+                                        enabled: !ShootSettingsState.saving;
+                                    }
+                                }
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 1px;
+                                    for row in group.right: PolicyRow {
+                                        data: row;
+                                        enabled: !ShootSettingsState.saving;
+                                    }
+                                }
+                            }
+                            if group.blocked.length > 0: VerticalLayout {
+                                spacing: 1px;
+                                FoldToggle {
+                                    words: group.more;
+                                    clicked => { ShootSettingsState.policy-folded(group.title); }
+                                }
+                                if group.open: VerticalLayout {
+                                    spacing: 1px;
+                                    for row in group.blocked: PolicyRow {
+                                        data: row;
+                                        enabled: !ShootSettingsState.saving;
+                                    }
+                                }
+                            }
+                            if group.moments != "": Text {
+                                accessible-role: none;
+                                text: group.moments;
+                                color: Theme.text-muted;
+                                font-size: Theme.font-xs;
+                                wrap: word-wrap;
+                                height: self.preferred-height;
+                            }
+                        }
+                        Text {
+                            accessible-role: none;
+                            text: ShootSettingsState.policy-notes;
+                            color: Theme.text-muted;
+                            font-size: Theme.font-xs;
+                            wrap: word-wrap;
+                            height: self.preferred-height;
+                        }
+                    }
+                }
+            }
+
+            // ── Blur strictness ────────────────────────────────────────
+            VerticalLayout {
+                spacing: Theme.space-2;
+                FieldLabel {
+                    text: @tr("Blur strictness");
+                }
+                Select {
+                    label: @tr("Blur strictness");
+                    options: ShootSettingsState.blur-options;
+                    labels: ShootSettingsState.blur-labels;
+                    current: ShootSettingsState.blur-current;
+                    enabled: !ShootSettingsState.saving;
+                    picked(index) => { ShootSettingsState.blur-picked(index); }
+                }
+                Text {
+                    accessible-role: none;
+                    text: @tr("How much softness to accept before a photo loses stars. Changing it re-rates this album.");
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                    height: self.preferred-height;
+                }
+            }
+
+            // ── Identify: which subjects it reads ──────────────────────
+            VerticalLayout {
+                spacing: Theme.space-2;
+                FieldLabel {
+                    text: @tr("Identify");
+                }
+                Select {
+                    label: @tr("Identify");
+                    options: ShootSettingsState.scope-options;
+                    labels: ShootSettingsState.scope-labels;
+                    current: ShootSettingsState.scope-current;
+                    enabled: !ShootSettingsState.saving;
+                    picked(index) => { ShootSettingsState.scope-picked(index); }
+                }
+                Text {
+                    accessible-role: none;
+                    text: ShootSettingsState.scope-hint;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                    height: self.preferred-height;
+                }
+            }
+
+            // ── Moment confidence ──────────────────────────────────────
+            VerticalLayout {
+                spacing: Theme.space-2;
+                FieldLabel {
+                    text: @tr("Moment confidence");
+                }
+                NumberField {
+                    width: 132px;
+                    label: @tr("Moment confidence");
+                    value: ShootSettingsState.moments;
+                    minimum: 0.5;
+                    maximum: 1;
+                    step: 0.05;
+                    decimals: 2;
+                    enabled: !ShootSettingsState.saving;
+                    changed(confidence) => { ShootSettingsState.moments-changed(confidence); }
+                }
+                Text {
+                    accessible-role: none;
+                    text: @tr("A moment must be this likely before it is shown as sure or can make a frame a stronger pick. Below it, it shows as maybe and never changes which frame is kept.");
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                    height: self.preferred-height;
+                }
+            }
+
+            // ── Identify steps ─────────────────────────────────────────
+            VerticalLayout {
+                spacing: Theme.space-2;
+                FieldLabel {
+                    text: @tr("Identify steps");
+                }
+                Text {
+                    accessible-role: none;
+                    text: @tr("Choose which identification passes run for this album. A step that is off shows greyed out in the run view.");
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                    height: self.preferred-height;
+                }
+                ToggleRow {
+                    title: @tr("Read plates, numbers and text (OCR)");
+                    hint: @tr("A separate first pass. Off: the vision model reads numbers on its own.");
+                    checked: ShootSettingsState.identify-ocr;
+                    enabled: !ShootSettingsState.saving;
+                    toggled(on) => { ShootSettingsState.ocr-toggled(on); }
+                }
+                ToggleRow {
+                    title: @tr("Read each subject with the vision model");
+                    hint: ShootSettingsState.vision-hint;
+                    checked: ShootSettingsState.vision;
+                    enabled: !ShootSettingsState.saving;
+                    toggled(on) => { ShootSettingsState.vision-toggled(on); }
+                }
+            }
+
+            // ── Action and grouping ────────────────────────────────────
+            VerticalLayout {
+                spacing: Theme.space-2;
+                FieldLabel {
+                    text: @tr("Action and grouping");
+                }
+                ToggleRow {
+                    title: @tr("Read action and atmosphere");
+                    hint: ShootSettingsState.action-hint;
+                    checked: ShootSettingsState.read-action;
+                    enabled: !ShootSettingsState.saving;
+                    toggled(on) => { ShootSettingsState.action-toggled(on); }
+                }
+                ToggleRow {
+                    title: ShootSettingsState.group-label;
+                    hint: ShootSettingsState.group-hint;
+                    checked: ShootSettingsState.group-vehicles;
+                    enabled: !ShootSettingsState.saving;
+                    toggled(on) => { ShootSettingsState.vehicles-toggled(on); }
+                }
+            }
+
+            // ── Stacking ───────────────────────────────────────────────
+            GroupingFields {
+                enabled: !ShootSettingsState.saving;
+                stacks: ShootSettingsState.grouping-stacks;
+                sensitivity: ShootSettingsState.grouping-sensitivity;
+                pause: ShootSettingsState.grouping-pause;
+                keep-pans: ShootSettingsState.grouping-keep-pans;
+                merge: ShootSettingsState.grouping-merge;
+                focus-anchor: ShootSettingsState.grouping-focus-anchor;
+                stacks-toggled(on) => { ShootSettingsState.grouping-stacks-toggled(on); }
+                sensitivity-picked(index) => { ShootSettingsState.grouping-sensitivity-picked(index); }
+                pause-changed(seconds) => { ShootSettingsState.grouping-pause-changed(seconds); }
+                keep-pans-toggled(on) => { ShootSettingsState.grouping-keep-pans-toggled(on); }
+                merge-toggled(on) => { ShootSettingsState.grouping-merge-toggled(on); }
+                focus-anchor-toggled(on) => { ShootSettingsState.grouping-focus-anchor-toggled(on); }
+            }
+
+            // Why the last save did not finish; the photographer's edits stay
+            // in the form beneath it (React's `role="alert"` line).
+            if ShootSettingsState.save-error != "": Text {
+                accessible-role: none;
+                text: ShootSettingsState.save-error;
+                color: Theme.warn-red;
+                font-size: Theme.font-sm;
+                wrap: word-wrap;
+                height: self.preferred-height;
+            }
+        }
+    }
+}
