@@ -3,3 +3,4 @@
 //! follow add their own modules.
 
 pub mod kit;
+pub mod loupe_ctl;

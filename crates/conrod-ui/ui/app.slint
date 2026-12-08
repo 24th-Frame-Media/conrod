@@ -4,6 +4,8 @@
 
 import { AppState, Startup } from "globals.slint";
 import { KitPage, KitState } from "panel/kit.slint";
+import { LoupePage, LoupeState, LoupeBox } from "panel/loupe.slint";
+import { FilmFrame, StripPlace } from "panel/filmstrip.slint";
 
 // Every global and struct the Rust side names must be exported from the
 // window, not just the file that defines it.
@@ -14,6 +16,8 @@ export {
     DeciderCurrent, DeciderBar, DeciderSaid, DeciderRecent, UpdateState,
 } from "globals.slint";
 export { KitState } from "panel/kit.slint";
+export { LoupeState, LoupeBox } from "panel/loupe.slint";
+export { FilmFrame, StripPlace } from "panel/filmstrip.slint";
 export { Theme } from "theme.slint";
 export { ChipData, RangeFacet, BarPart, ToastNote } from "controls.slint";
 
@@ -164,5 +168,10 @@ export component App inherits Window {
     // The control kit's gallery (L12): every shared control over sample data.
     KitPage {
         visible: AppState.page == "kit";
+    }
+
+    // The filmstrip and the loupe (L33), over mock frames.
+    LoupePage {
+        visible: AppState.page == "loupe-demo";
     }
 }
