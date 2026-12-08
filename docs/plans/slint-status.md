@@ -9,7 +9,7 @@ Branch: `feat/slint-ui` · Plan: `docs/plans/slint-port.md` · Orchestrator: Sub
 | L02-spike | merged | ses_daefb3f21ffeLwMygIXje6OExC | slint/L02-spike | eb6b870 / merge 0cd1fd1 | 30/30 tests, xwin pass, fling 109-124 fps, peak RSS 269 MB |
 | L10-core | merged | ses_dae5bf720ffeckFpTi3wWseZkj | slint/L10-core | 5ef77fa / merge b3ec509 | engine review 10 pass 2 ignored, UI smoke 1, xwin pass |
 | L11-theme | merged | ses_dadda26deffezALjDrRptIx5hq | slint/L11-theme | b43a0cd / merge | 6 contrast tests, kitcheck builds, 31 icons; light accent -> #9e660b |
-| L12-kit | running | ses_dada2f3f8ffeQ86Rv9106kojxX | slint/L12-kit | | Wave 1 |
+| L12-kit | merged | ses_dada2f3f8ffeQ86Rv9106kojxX | slint/L12-kit | b8e3d66 / merge 3825601 | 4 kit tests + full controls; 6 gallery/overlay snapshots |
 | L20-P1 | merged | ses_dadda26d9ffewf8XZOqffquMVU | slint/L20-P1 | f63b86e / merge ee63b13 | 94 tests (97 JS - 3 explained) |
 | L21-P2 | merged | ses_dada3adebffelIwnmPgSY0Ddjf | slint/L21-P2 | 4d63675 / merge 2b69791 | 197 total view tests |
 | L22-P3 | merged | ses_dada3ade7ffepVjcKD6zxW04xl | slint/L22-P3 | fd8c386 / merge 2968a01 | 183 tests (186 JS - 3 cross-lane) |
@@ -56,3 +56,15 @@ Splash, L10 snapshot vs React baseline (`splash-merged.png` vs `splash-dark.png`
 - L11: status green is `#4A9B5F` in Slint vs mint `#6DC9A4` in React; set the semantic tone deliberately.
 - Card panel and progress bar are missing by design (minimal splash), not a defect.
 - Amber is the user's chosen accent, not from the greycard palette - do not "fix" it to neutral.
+
+## R-GATE-0 (Windows) - partial, blocked on an active session
+
+Measured on the laptop over SSH (scheduled task in the user session), 9,349-frame album job 116:
+- Review open (typed): 249.3 / 250.7 / 276.6 / 344.6 ms across runs - borderline against the 300 ms gate.
+- Thumb decode: p50 3.89 ms, p95 5.48 ms (n=56). lcms: p50 0.21 ms (gate < 3 ms: pass).
+- Peak RSS at one window: 300.0 MB. LRU 0 MB (only one window decoded).
+- Monitor profile: WCS has no default profile for the monitor -> sRGB passthrough, transform still runs.
+- Full-scroll fps / RAM and the by-hand chrome, drop, HiDPI and loupe checks could NOT be run: the laptop
+  session is away (virtual screen 1024x768, black), so the window never redraws and the fling timer stalls.
+  They need the user at an unlocked laptop running scripts/windows-gate.md.
+- The release exe is already built on the laptop and the gate doc there is current (job 116, Tauri 1.0.7 baseline).
