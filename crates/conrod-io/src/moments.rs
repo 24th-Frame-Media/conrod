@@ -101,8 +101,11 @@ pub fn vlm_schema(vocab: &[Moment]) -> Value {
     })
 }
 
-/// A vision-model reply as readings. Tags outside the vocabulary are dropped;
-/// a model that says it is unsure produces maybes, never sure moments.
+/// A vision-model reply as readings. `moments` is the moments prompt's own key;
+/// a vehicle-read reply names the same visible effects under `action`, so those
+/// tags are read too. Tags outside the vocabulary are dropped; a model that
+/// says it is unsure produces maybes, never sure moments. An empty `action`
+/// list is still no moment: only populated tags are kept.
 pub fn read_vlm_reply(reply: &Value, vocab: &[Moment]) -> MomentVerdict {
     let confidence = reply
         .get("confidence")
@@ -114,16 +117,22 @@ pub fn read_vlm_reply(reply: &Value, vocab: &[Moment]) -> MomentVerdict {
         VLM_UNSURE_P
     };
     let mut readings: Vec<MomentReading> = Vec::new();
-    for tag in reply
+    // A non-empty moments list is the judge's own answer. An empty one may be a
+    // vehicle-shaped reply that also names its real action tags, so fall back
+    // to those rather than dropping a populated read.
+    let moments = reply
         .get("moments")
         .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        let Some(tag) = tag.as_str().map(str::trim) else {
+        .filter(|tags| !tags.is_empty());
+    let tags = moments.or_else(|| reply.get("action").and_then(Value::as_array));
+    for tag in tags.into_iter().flatten() {
+        let Some(tag) = tag
+            .as_str()
+            .map(|tag| tag.trim().to_lowercase().replace([' ', '-'], "_"))
+        else {
             continue;
         };
-        if vocab.iter().any(|m| m.key == tag) && !readings.iter().any(|r| r.tag == tag) {
+        if vocab.iter().any(|m| m.key == tag.as_str()) && !readings.iter().any(|r| r.tag == tag) {
             readings.push(MomentReading {
                 tag: tag.to_string(),
                 p,
@@ -436,7 +445,12 @@ impl ServiceJudge {
         let local_enabled = settings
             .moments_services
             .iter()
-            .any(|service| service.enabled && service.provider == "in_process");
+            .any(|service| service.enabled && service.provider == "in_process")
+            // The built-in Decider is the default moments judge whenever it is
+            // switched on and the album has not chosen a moments service of its
+            // own. An empty list used to force the photo-reader fallback even
+            // though the Decider was running.
+            || (settings.use_decider && settings.moments_services.is_empty());
         // The seat is a candidate only when the model is installed and the
         // graphics-memory check let it load; `is_available` already says so.
         let local = (local_enabled && in_process.is_available())
@@ -453,8 +467,12 @@ impl ServiceJudge {
                 })
             })
             .collect();
+        // A photographer who switched the Decider on chose it for moments. Do
+        // not quietly ask the photo reader when the Decider errors or is not
+        // installed: that made the answer look like a VLM answer and hid the
+        // Decider's absence. With the Decider off, the reader fallback stands.
         let fallback = vlm
-            .filter(|_| settings.moments_vlm_fallback && settings.use_vlm)
+            .filter(|_| settings.moments_vlm_fallback && settings.use_vlm && !settings.use_decider)
             .map(|(client, settings)| {
                 Box::new(VlmJudge { client, settings }) as Box<dyn MomentJudge>
             });
@@ -591,10 +609,12 @@ pub fn judge_for(
 ) -> Result<Box<dyn MomentJudge>, String> {
     let judge = ServiceJudge::new(settings, vlm, in_process);
     if !judge.judgeable() {
-        return Err(
+        let why = if settings.use_decider {
+            "The built-in Decider is on but its model is not ready; download it in Settings, AI models"
+        } else {
             "No moment service is on, and the car reader is off, so moments cannot be judged"
-                .into(),
-        );
+        };
+        return Err(why.into());
     }
     Ok(Box::new(judge))
 }
@@ -704,6 +724,31 @@ mod tests {
         assert!(read_vlm_reply(&json!("nonsense"), vocab)
             .readings
             .is_empty());
+    }
+
+    #[test]
+    fn a_vehicle_shaped_reply_keeps_its_populated_action_tags() {
+        let vocab = vocabulary(ShootPreset::MotorsportTrack);
+        let reply = json!({
+            "make": "Toyota",
+            "model": "GR Supra",
+            "action": ["tyre smoke", "wheel_lift", "not_a_moment"],
+            "confidence": 0.9
+        });
+        let verdict = read_vlm_reply(&reply, vocab);
+        let tags: Vec<&str> = verdict.readings.iter().map(|r| r.tag.as_str()).collect();
+        assert_eq!(tags, ["tyre_smoke", "wheel_lift"]);
+        assert!(verdict.readings.iter().all(|r| r.p == VLM_CONFIDENT_P));
+        // The car reader saw no action: that is still no moment, never a made-up one.
+        assert!(
+            read_vlm_reply(&json!({"make": "Toyota", "action": []}), vocab)
+                .readings
+                .is_empty()
+        );
+        // A moments reply wins over a stray action list.
+        let both =
+            json!({"moments": ["close_racing"], "action": ["tyre_smoke"], "confidence": 0.9});
+        assert_eq!(read_vlm_reply(&both, vocab).readings[0].tag, "close_racing");
     }
 
     #[test]
@@ -1181,6 +1226,88 @@ mod tests {
         // A switched-off local card is not asked even when the seat is ready.
         s.moments_services[0].enabled = false;
         assert!(judge_for(&s, None, InProcess::with(|_| Ok(Response::default()))).is_err());
+    }
+
+    #[test]
+    fn the_built_in_decider_is_the_default_moments_judge_when_the_list_is_empty() {
+        let s = Settings {
+            use_decider: true,
+            moments_services: Vec::new(),
+            moments_vlm_fallback: false,
+            ..Settings::default()
+        };
+        let judge = judge_for(&s, None, InProcess::with(|_| Ok(Response::default()))).unwrap();
+        assert_eq!(judge.name(), "services");
+        assert_eq!(ask(judge.as_ref()).unwrap().backend, "decider");
+        // Switched off: no local seat and no list, so nothing can judge.
+        let off = Settings {
+            use_decider: false,
+            ..s
+        };
+        assert!(judge_for(&off, None, InProcess::with(|_| Ok(Response::default()))).is_err());
+        // An explicit cloud-only list is the photographer's choice; the
+        // built-in Decider does not quietly join it.
+        let cloud_only = Settings {
+            moments_services: vec![MomentsService {
+                id: "moments-openrouter".into(),
+                provider: "openrouter".into(),
+                api_key: "or_key".into(),
+                enabled: true,
+                ..MomentsService::default()
+            }],
+            ..Settings::default()
+        };
+        assert!(judge_for(
+            &cloud_only,
+            None,
+            InProcess::with(|_| Ok(Response::default()))
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn a_decider_on_never_falls_back_to_the_photo_reader_for_moments() {
+        let s = Settings {
+            use_decider: true,
+            moments_vlm_fallback: true,
+            use_vlm: true,
+            vlm_provider: "ollama".into(),
+            vlm_model: "test-reader".into(),
+            vlm_timeout: 1.0,
+            ..Settings::default()
+        };
+        let vlm = (
+            VlmClient::new(Arc::new(vlm::RealClock::default())),
+            IoSettings::from_core(&s),
+        );
+        let local = InProcess::with(|_| Err("decider failed".into()));
+        let judge = judge_for(&s, Some(vlm), local).unwrap();
+        let err = judge
+            .judge(
+                "ctx",
+                vocabulary(ShootPreset::MotorsportTrack),
+                "data:image/jpeg;base64,AA==",
+            )
+            .unwrap_err();
+        assert!(err.contains("not judged"), "{err}");
+        assert!(err.contains("decider failed"), "{err}");
+
+        // With the Decider off, the reader is the fallback again.
+        let off = Settings {
+            use_decider: false,
+            ..s
+        };
+        let vlm = (
+            VlmClient::new(Arc::new(vlm::RealClock::default())),
+            IoSettings::from_core(&off),
+        );
+        let judge = judge_for(
+            &off,
+            Some(vlm),
+            InProcess::with(|_| Err("decider failed".into())),
+        )
+        .unwrap();
+        assert_eq!(judge.name(), "vlm");
     }
 
     #[test]

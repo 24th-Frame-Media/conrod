@@ -19,6 +19,23 @@ test('sure moments clear the threshold, maybes sit between 0.5 and it, the rest 
   assert.deepEqual(momentsOf(stored, vocab, 0.6).sure.map((x) => x.tag), ['first_kiss', 'confetti']);
   assert.deepEqual(momentsOf(stored, vocab, 0.99).sure, []);
   assert.deepEqual(sureTags(stored), ['first_kiss']);
+  const found = momentsOf(stored, vocab, 0.85);
+  assert.equal(found.judged, true);
+  assert.equal(found.none, false);
+});
+
+test('a judged frame with no moment reads differently from an unjudged one', () => {
+  const none = momentsOf('{"backend":"vlm","readings":[],"strength":null,"peak":null}', vocab, 0.85);
+  assert.equal(none.judged, true);
+  assert.equal(none.none, true);
+  const unseen = momentsOf(null, vocab, 0.85);
+  assert.equal(unseen.judged, false);
+  assert.equal(unseen.none, false);
+  // A low-confidence reading is still judged; it just has nothing clear to show.
+  const faint = momentsOf('{"backend":"decider","readings":[{"tag":"vows","p":0.2}]}', vocab, 0.85);
+  assert.equal(faint.judged, true);
+  assert.equal(faint.sure.length + faint.maybe.length, 0);
+  assert.equal(faint.none, true);
 });
 
 test('a broken or missing verdict is empty, never an error', () => {

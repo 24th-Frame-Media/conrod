@@ -269,8 +269,13 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
   // An unreadable file has no decision to make. Drop the stale selection so the
   // breadcrumb and the decide bar do not offer actions on a file that failed.
   useEffect(() => {
-    if (allFailed && selected != null) rv.setSelected(null);
-  }, [allFailed, selected, rv.setSelected]);
+    if (selected == null) return;
+    // A partly failed album can still select an unreadable frame: it has no
+    // card and no decision to make, so drop it instead of letting the decide
+    // strip act on a hidden file.
+    const selectedFrame = allFrames.find((f) => f.id === selected);
+    if (allFailed || selectedFrame?.status === 'error') rv.setSelected(null);
+  }, [allFailed, allFrames, selected, rv.setSelected]);
   /** Clicking or pressing a key while the album is still loading must not act on a stale card or a guessed frame. */
   const canAct = () => canUseGrid({ loading: rv.loading, frames });
   // A decision moves the view; the frame it lands on gets one short pulse, and the decision itself gets a plain word.
@@ -387,7 +392,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
   // The frames the Show counts partition: everything the other filters keep. Keepers, Undecided and
   // Rejected then split that list three ways, so the three numbers always add up to All photos.
   // A wholly unreadable album has no readable frames to count; the failure panel lists the files.
-  const countFrames = useMemo(() => (allFailed ? [] : review.frames), [allFailed, review.frames]);
+  const countFrames = useMemo(() => (allFailed ? [] : frames), [allFailed, frames]);
   const showFrames = useMemo(() => visibleFrames(countFrames, facts, { ...filters, view: 'all' }, keepers, rv.pickLabel), [countFrames, facts, filters, keepers, rv.pickLabel]);
   const counts = useMemo(() => {
     const parts = decisionCounts(showFrames, keepers, facts);
@@ -679,7 +684,7 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
   }
   const filtered = filters.search !== '' || filters.facet !== null || filters.view !== 'all' || filters.minStars > 0 || filters.label !== null;
   const emptyState = (
-    <Empty icon="images" title={t(review.frames.length ? tx('Nothing matches these filters') : rv.loading ? tx('Loading this album…') : scanning ? tx('Waiting for the first frames…') : tx('No photos yet'))}>
+    <Empty icon="images" title={t(filtered && frames.length > 0 ? tx('Nothing matches these filters') : scanning ? tx('Waiting for the first frames…') : tx('No photos yet'))}>
       {filtered && <button className="ghost" onClick={() => patchFilters({ ...defaultFilters })}>{t("Clear filters")}</button>}
     </Empty>
   );
@@ -1349,10 +1354,10 @@ export function ReviewScreen({ rv, jobs, jobId, scanning, status, settings, show
               culled={(f) => Boolean(facts.get(f.id)?.cull)} onToggle={toggleStack} onSelect={selectFrame} onOpen={openViewer} onPick={acceptSuggestion}
               onDecide={(id, values) => decide(values, id)} onReject={(id, rejected) => decide({ rejected }, id)} onStackAction={(stack, mode) => stackAction(mode, stack)}
               ariaLabel={groupingNow === 'dupes' ? 'Duplicate stacks' : groupingNow === 'vehicles' ? 'Vehicle stacks' : 'Burst stacks'} minW={cell}
-              empty={allFailed ? failedState : emptyState} />
+              empty={allFailed ? failedState : rv.loading ? null : emptyState} />
           : <PhotoGrid frames={allFailed ? [] : frames} facts={facts} ranks={ranks} keepers={keepers} singletons={singletons} suggestions={suggestions} selected={selected} flashId={flashId} onSelect={selectFrame} onOpen={openViewer} onCols={setCols} minW={Math.round(cell * 0.75)}
               chrome={gridChrome} checked={picked} onToggle={togglePicked} selecting={picking || picked.size > 0}
-              onReject={(id, rejected) => decide({ rejected }, id)} onPick={acceptSuggestion} empty={allFailed ? failedState : emptyState} />}
+              onReject={(id, rejected) => decide({ rejected }, id)} onPick={acceptSuggestion} empty={allFailed ? failedState : rv.loading ? null : emptyState} />}
         {rv.loading && (
           <div className="grid-loading" role="status" aria-live="polite">
             <span className="image-spinner" aria-hidden="true" />

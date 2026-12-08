@@ -260,6 +260,16 @@ button.crumb:hover { color: var(--text); background: var(--fill-2); }
 .screen-bar-title h1 { margin: 0; font-size: var(--fs-md); font-weight: 600; }
 .screen-bar-sub { font-size: var(--fs-xs); color: var(--text-mute); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .screen-bar > input, .screen-bar > select, .screen-bar > button { height: 32px; padding-top: 0; padding-bottom: 0; flex: none; }
+/* Narrow windows: the albums bar used to keep every control at full width, so
+   the title collapsed to 0px and the import button sat past the window edge.
+   The title keeps its words, the search and sort give way, and the zoom slider
+   steps aside; anything still too wide wraps instead of leaving the window. */
+.screen-bar-title { flex: 0 0 auto; }
+@media (max-width: 1000px) {
+  .lib .screen-bar { flex-wrap: wrap; height: auto; min-height: var(--bar-h); padding-block: var(--space-1); row-gap: var(--space-1); }
+  .lib .lib-search { flex: 1 1 150px; min-width: 130px; }
+  .lib .size-slider { display: none; }
+}
 .size-slider { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--text-mute); flex: none; cursor: pointer; }
 /* The track is drawn on the input itself: WebKitGTK does not always paint
    ::-webkit-slider-runnable-track once the native appearance is off. */
@@ -479,6 +489,37 @@ button.crumb:hover { color: var(--text); background: var(--fill-2); }
 .shell.insp-off .insp { border-left: 0; }
 .shell.insp-overlay.has-insp { grid-template-columns: var(--side-w) minmax(0, 1fr); }
 .shell.insp-overlay .insp { position: absolute; right: 0; top: 0; bottom: 0; width: var(--insp-w); z-index: 25; box-shadow: var(--shadow); }
+/* An overlay inspector covers the toolbar's right end, where Review keeps its
+   Accept all / Shoot controls. At narrow widths the bar gives that width back
+   and the wide steps pill may truncate, so its buttons wrap into the space
+   that is left instead of disappearing underneath the drawer. */
+/* The drawer covers the bar's right end at every width, so the bar always
+   keeps that width clear; only the steps pill needs to give way when narrow. */
+.shell.insp-overlay.has-insp .toolbar { padding-right: calc(var(--insp-w) + var(--space-2)); }
+/* Same for the decide strip: its Hide details button is the way to close the
+   drawer, so it must not sit underneath it. */
+.shell.insp-overlay.has-insp .decide-strip { padding-right: calc(var(--insp-w) + var(--space-2)); }
+/* At the minimum window the padded strip is narrower than its controls, so it
+   wraps into rows instead of running underneath the drawer. */
+@media (max-width: 1000px) {
+  .shell.insp-overlay.has-insp .decide-strip { flex-wrap: wrap; row-gap: var(--space-1); padding-block: var(--space-1); height: auto; }
+  .decide-strip .spacer { display: none; }
+}
+/* The hint bar at the bottom of the grid is the last right-aligned chrome the
+   drawer would cover. */
+.shell.insp-overlay.has-insp .grid-hint { padding-right: calc(var(--insp-w) + var(--space-2)); }
+@media (max-width: 1000px) {
+  .shell.insp-overlay.has-insp .grid-hint { flex-wrap: wrap; height: auto; row-gap: 2px; padding-block: 0; }
+}
+@media (max-width: 1000px) {
+  .toolbar .steps-pill { max-width: 150px; min-width: 0; }
+  .toolbar .steps-pill .menu-trigger { width: auto; min-width: 0; max-width: 150px; display: block; overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
+  /* A finished step is already a check mark: keeping its name would push the
+     step that still needs attention out of the 150 px pill. The last step keeps
+     its name, so the pill still says where the pipeline stands; every name
+     stays in the tooltip and in the pill's menu. */
+  .steps-seg.done:not(:last-child) .steps-label { display: none; }
+}
 .side-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: var(--space-2); padding-bottom: var(--space-4); display: flex; flex-direction: column; gap: 2px; scrollbar-gutter: stable; scroll-padding-block-end: var(--space-4); }
 /* A status row keeps its count clear of the scrollbar when the list scrolls, and scrolls fully into view on focus. */
 .side-scroll .side-row { scroll-margin-block: var(--space-2); }

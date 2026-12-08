@@ -161,9 +161,11 @@ pub fn geometry(af: FocusArea, frame: (usize, usize), boxes: &[[f64; 4]]) -> Opt
 }
 
 /// One AF box's edge-blur rating on native luma: the same measure as a
-/// detected subject's whole box. `None` for a box too small to measure or
-/// without edges (a completely blurred or featureless patch has a sigma at the
-/// floor, which is not evidence of focus).
+/// detected subject's box, and the same guard against a sharp margin vouching
+/// for a blurred subject -- the worse of the whole area and its centre 60%.
+/// `None` for a box too small to measure or without edges (a completely blurred
+/// or featureless patch has a sigma at the floor, which is not evidence of
+/// focus).
 pub fn rate_box(grey: &Gray, af: [f64; 4], strictness: &str) -> Option<f64> {
     let (fw, fh) = (grey.width, grey.height);
     let px = |v: f64, edge: usize| (v.max(0.0) as usize).min(edge);
@@ -171,14 +173,14 @@ pub fn rate_box(grey: &Gray, af: [f64; 4], strictness: &str) -> Option<f64> {
     if region[2] <= region[0] + 8 || region[3] <= region[1] + 8 {
         return None;
     }
-    let blur = conrod_vision::edgeblur::measure(grey, Some(region));
-    if blur.flat() {
+    let blur = crate::subject_blur(grey, af, fw.max(fh));
+    if blur.contrast.is_nan()
+        || blur.contrast < conrod_vision::edgeblur::MIN_CONTRAST
+        || blur.worst.is_nan()
+    {
         return None;
     }
-    sharpness::rating_from_blur(
-        blur.sigma_worst_at_reference(fw.max(fh)),
-        sharpness::BlurStrictness::parse(strictness),
-    )
+    sharpness::rating_from_blur(blur.worst, sharpness::BlurStrictness::parse(strictness))
 }
 
 /// The whole rule. `af` is the AF area in the preview's pixels, `boxes` the

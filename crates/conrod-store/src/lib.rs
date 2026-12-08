@@ -265,6 +265,10 @@ const MIGRATIONS: &[(&str, &str, &str)] = &[
     ("images", "detail_edges", "INTEGER"),
     ("images", "white_clip", "REAL"),
     ("images", "black_clip", "REAL"),
+    // A foreground edge (fence, armco, pole, marshal) crossed over the judged
+    // subject: stored so a re-rate and a re-score agree, and shown as
+    // `images.flaw = 'obstructed'`.
+    ("images", "obstructed", "INTEGER"),
     // The frame's own cull reason: `blurred` (nothing in it is in focus),
     // `overexposed` or `underexposed`. NULL for a frame with no such fault.
     ("images", "flaw", "TEXT"),

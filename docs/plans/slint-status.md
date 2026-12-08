@@ -10,18 +10,26 @@ Branch: `feat/slint-ui` · Plan: `docs/plans/slint-port.md` · Orchestrator: Sub
 | L10-core | merged | ses_dae5bf720ffeckFpTi3wWseZkj | slint/L10-core | 5ef77fa / merge b3ec509 | engine review 10 pass 2 ignored, UI smoke 1, xwin pass |
 | L11-theme | merged | ses_dadda26deffezALjDrRptIx5hq | slint/L11-theme | b43a0cd / merge | 6 contrast tests, kitcheck builds, 31 icons; light accent -> #9e660b |
 | L12-kit | merged | ses_dada2f3f8ffeQ86Rv9106kojxX | slint/L12-kit | b8e3d66 / merge 3825601 | 4 kit tests + full controls; 6 gallery/overlay snapshots |
-| L12b-polish | todo | | | | Fix target/slint/reviews/L12-kit-sonnet.md (theme palettes, slider fills, sheet column, toast corner, control heights); deps L12 |
+| L12b-polish | running | ses_dac130e0effeiVh62pxfcpZDi5 | slint/L12b-polish | | DeepSeek; was todo | | | | Fix target/slint/reviews/L12-kit-sonnet.md (theme palettes, slider fills, sheet column, toast corner, control heights); deps L12 |
 | L20-P1 | merged | ses_dadda26d9ffewf8XZOqffquMVU | slint/L20-P1 | f63b86e / merge ee63b13 | 94 tests (97 JS - 3 explained) |
 | L21-P2 | merged | ses_dada3adebffelIwnmPgSY0Ddjf | slint/L21-P2 | 4d63675 / merge 2b69791 | 197 total view tests |
 | L22-P3 | merged | ses_dada3ade7ffepVjcKD6zxW04xl | slint/L22-P3 | fd8c386 / merge 2968a01 | 183 tests (186 JS - 3 cross-lane) |
 | L23-P4 | merged | ses_dad6f881cffeWOZ1sUvEep1xyC | slint/L23-P4 | 9accd79 / merge 5663e24 | 149 tests (152 JS - 3 source scans) |
 | L24-P5 | merged | ses_dad2b0b75ffenEG4XkIjqLQSwG | slint/L24-P5 | 897a6ab / merge 490f395 | 53 tests (47 greycard + 6 JS) |
 | L26-mock | merged | ses_dad495826ffeQOYbB0mEWZaiy3 | slint/L26-mock | 0282fce / merge f12ba5e | 13 UI tests, mock snapshot byte-identical |
-| L30-images | running | ses_dac9f6005ffesrUwvZF2rdg86D | slint/L30-images | | Wave 3 |
-| L31-grid | todo | | | | |
+| L30-images | merged | ses_dac9f6005ffesrUwvZF2rdg86D | slint/L30-images | fb226d9 / 4cfdec2 | conrod-ui 62 tests; no DCT-scaled decode (zune); HDR skip missing -> L30b |
+| L30b-hdr | merged | ses_dac12edeeffeB7Huu3EYS6hOtx | slint/L30b-hdr | b040108 / 7502c4b | conrod-ui 67; HDR path untested on real hardware (R-GATE-1 item) DeepSeek; was todo | | | | Detect Windows Advanced Color/HDR (DisplayConfig advanced color info) and skip the lcms transform; plan risk table line 721 |
+| L31-grid | running | ses_dac12c23effePjJssgMFTtrJQu | slint/L31-grid | | SubQ |
 | L32-stacks | todo | | | | |
-| L33-strip-loupe | todo | | | | |
-| L34-shell | todo | | | | |
+| L33-strip-loupe | running | ses_dac129d27ffe3hfx4ozk9COOYz | slint/L33-strip-loupe | | SubQ |
+| L34-shell | split (no delivery) | ses_dac9af2c6ffeme5wvrxGslrVXO | slint/L34-shell | none | stopped after reading; split into L34a + L34b per R5 |
+| L34a-chrome | merged | ses_dac894ef8ffe0mP6z57iTGHFtN | slint/L34a-chrome | a387e1d / d5b51d2 | React titlebar (40 px, crumbs); Sonnet review ses_dab8da399ffeoUWacpyOX6if35 Wave 3 |
+| L34b-structure | running | ses_dac894ee9ffeQ6PYztS4VqEuly | slint/L34b-structure | | Wave 3 |
+| L34c-titlebar-fix | running | ses_dab8b1af4ffeStAli7nFC8zL6h | slint/L34c-titlebar-fix | | DeepSeek; Sonnet review items 1-3 + should-fix; splash (item 4) sent to L34b |
+| G1a-view-ports | merged | ses_dac060ed5fferLdGZrL5UDDfsK | slint/G1a-view | 9527ce3 / c9e63fb | DeepSeek; inspector, comparePanes, importSheet, bulk, cullQueue, gridGuard |
+| G1b-view-ports | merged | ses_dac05f03bffeW4DNZCCFKdQ4Pv | slint/G1b-view | a657cab / d7bebf8 | conrod-view 650 tests. CUTOVER: drop model_size test 13 (reads frontend/src/components/SetupWizard.tsx) | DeepSeek; sideFilters, modelSize, modelUpdates, updates, filmstrip extras, getCategory |
+| G2-bridge | running | ses_dac05c6e6ffeewDTIs7j8JcD2p | slint/G2-bridge | | SubQ; all call()/invoke() commands + asset paths |
+| G3-baselines | merged | ses_dac05a771ffe0761emQKXLrhh6 | slint/G3-baselines | a48e613 / 9637ae5 | DeepSeek; import sheet, scan notices |
 | L40-review-top | todo | | | | |
 | L41-review-body | todo | | | | |
 | L42-inspector | todo | | | | |
@@ -29,13 +37,13 @@ Branch: `feat/slint-ui` · Plan: `docs/plans/slint-port.md` · Orchestrator: Sub
 | L44-review-sheets | todo | | | | |
 | L45-loupe-compare | todo | | | | |
 | L46-import | todo | | | | |
-| L47-scan | todo | | | | |
+| L47a-scan | running | ses_dabc0c9feffe0qKSu9xyR8W2rO | slint/L47a-scan | | DeepSeek; L47b flow, L47c workers todo |
 | L48-identify | todo | | | | |
 | L49-library | todo | | | | |
 | L50-known-bench | todo | | | | |
-| L51-settings | todo | | | | |
+| L51a-settings | running | ses_dabc0da1bffe4Uu9bXTMwZCFuS | slint/L51a-settings | | SubQ; L51b todo |
 | L52-ai-settings | todo | | | | |
-| L53-wizard-lr | todo | | | | |
+| L53a-wizard | running | ses_dabc0b9baffepg45bCInm7LJ3L | slint/L53a-wizard | | DeepSeek; L53b todo |
 | L60-os | todo | | | | |
 | L61-updater | merged (Rust half) | ses_dad0aad80ffe1kgTOZuGKzyXZe | slint/L61-updater | 8c5260c / merge 3a7a3d6 | 24 UI tests, xwin pass; settings UI deferred to L51 |
 | L70-parity | todo | | | | |
@@ -71,3 +79,39 @@ Measured on the laptop over SSH (scheduled task in the user session), 9,349-fram
 - The release exe is already built on the laptop and the gate doc there is current (job 116, Tauri 1.0.7 baseline).
 - Vision routing note (user, 2026-12-08): Sonnet 5.5 (`teamclaude/claude-sonnet-5-5`) reads screenshot text
   better than the first SubQ pass; use it for image reviews where text legibility matters, SubQ for geometry.
+- Remote session follow-up (PsExec -i 1 into the console session, user present): the fling runs end to end
+  (scroll 269008 of 269008, 112 thumbs decoded, peak RSS 222-224 MB) but winit reports 0 RedrawRequested
+  frames in an SSH-spawned process, so the fps counter is unusable there. `--snapshot` DOES render on
+  Windows (gate-grid.png, exit 0), and the full metrics block prints on a clean close.
+- Windows numbers so far: review open 250-345 ms (9,349 frames, borderline vs 300 ms), thumb decode p50
+  ~4 ms / p95 ~5.3 ms, lcms 0.20 ms, peak RSS 222-300 MB at one window. Still needed at the physical
+  desktop: fling fps, RAM after a full LRU scroll, chrome/drop/HiDPI/loupe by hand.
+- 2026-12-08 handover: orchestrator is now Claude Opus 5.5 (teamclaude/claude-opus-5-5). Workers:
+  tokenrouter/deepseek/deepseek-v4.1-flash-1017-free for well-scoped implementation lanes;
+  subq/subq-savant-1.4 for long lanes and code reading/exploration; teamclaude/claude-sonnet-5-5 for ALL vision/screenshot reviews (SubQ has vision issues).
+- 2026-12-08: core (engine) work is happening in parallel on other branches; no UI work. Before each
+  wave and before L70-parity/L71-cutover: merge `main` into feat/slint-ui, then diff
+  crates/conrod-app/src (Tauri commands/events) and frontend/src/lib/api.ts since the last sync and
+  mirror any IPC change into crates/conrod-ui/src/bridge. Last sync: main == merge-base (0 ahead).
+- 2026-12-08 user rule: the Slint UI keeps the React navigation and branding exactly (user likes it).
+  React source wins over plan text where they differ. Found: plan's 36 px title bar with page
+  segmented/shell menu/health badge is NOT React; React is 40 px brand+wordmark, dev cluster, crumbs
+  (Library > Album > Photo), theme toggle, window controls, progress hairline. L34a corrected.
+  Parity spec: docs/plans/slint-nav-parity.md (SubQ, ses_dac3e7dceffegzWj1a0kBV71Bs); its checklist
+  joins every screen lane's done-criteria and the L70 Sonnet visual review. Logos verified: in-app
+  mark == conrod-app/icons/conrod-mark.svg; exe + installer use conrod.ico.
+- 2026-12-08 user refinement: the left side (sidebar/left pane) is mostly good but MAY be improved —
+  keep its entries, grouping and navigation behaviour, but spacing, hierarchy, density and polish
+  there are open to greycard-style improvement. Everything else (title bar, crumbs, hotkeys, flow,
+  branding) stays strict React parity.
+- 2026-12-08: user asked for more parallelism. Lane cap raised to ~7 (+ read-only SubQ jobs). All
+  build lanes share target/wt-ui (disk: 33 GB free, wt-ui is 38 GB, no room for a second); cargo's
+  lock serialises builds, agents edit in parallel. Screen specs: docs/plans/screens/ (SubQ,
+  ses_dac172a71ffe1Vx9FyDsLVHiHb).
+- 2026-12-08: merged engine branch feat/scan-focus-106 (665558e). UI asks from the backend agent's memory
+  handoff are in docs/plans/screens/INDEX.md "Engine handoff". Re-merge it when it moves.
+- 2026-12-08 DISK: fell to 15 GB free. Cause: cargo 1.100 build-dir keeps one ~1.3 GB conrod-ui copy
+  per worktree/feature set (37 stale copies, 16 GB), plus L34b's private target/wt-ui-l34b (9.6 GB,
+  told to delete). Pruned dirs untouched >90 min -> 29 GB. Automation aut_25449f1e1001NkzInWSC3xJSi3
+  prunes target/wt-ui/debug/build/conrod-ui{,-spike}/* older than 90 min every 30 min (expires 7 days).
+  Rule: no lane creates its own target dir.

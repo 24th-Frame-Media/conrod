@@ -1,7 +1,8 @@
-// Conrod's window: React's shell (`frontend/src/App.tsx`) in Slint — the
-// 40 px title bar, the sidebar, the centre stage, the Review inspector, the
-// title bar's progress line, the filmstrip under a Review view, the sheet
-// layer, the toasts and the start-up splash over all of it.
+// Conrod's window: React's shell (`frontend/src/App.tsx`) under the chrome.
+// The 40 px title strip comes from `panel/titlebar.slint` (lane L34a); this
+// file draws what is under it: the sidebar, the centre stage, the Review
+// inspector, the filmstrip under a Review view, the sheet layer, the toasts
+// and the start-up splash over all of it.
 //
 // Every page is a property-switched slot, never an `if` under a rounded clip
 // (docs/plans/slint-port.md §Gotchas 6). A screen lane replaces its own
@@ -10,22 +11,21 @@
 // views, so they are `// SUBVIEW:<id>` slots inside Review
 // (docs/plans/slint-nav-parity.md §1.1, §8 item 24).
 //
-// What this lane owns is the structure: the pages and views, the panes and
-// their 4 px edges, the splash overlay, the sheet layer's focus rules
-// (greycard `docs/notes/664`), the toasts, the dev chrome and the layout
-// prefs. Hotkeys are the hotkey lane's; window drag and snap are the chrome
-// lane's.
+// This lane owns the structure: the pages and views, the panes and their 4 px
+// edges, the splash overlay, the sheet layer's focus rules (greycard
+// `docs/notes/664`), the toasts and the layout prefs. The title bar's crumbs
+// are fed from `src/navigation.rs`; hotkeys are the hotkey lane's.
 
 import { AppState, Startup, Status, UpdateState } from "globals.slint";
 import { Theme, MenuFit } from "theme.slint";
 import {
-    IconButton, Icon, ToastNote, ToastHost, Sheet, ConfirmSheet, EmptyState, TipLayer,
+    Icon, ToastNote, ToastHost, Sheet, ConfirmSheet, EmptyState, TipLayer,
 } from "controls.slint";
 import { Splash } from "panel/splash.slint";
 import { SidePane, PaneEdge, FilmstripRegion } from "panel/panes.slint";
 import { KitPage, KitState } from "panel/kit.slint";
 import { WhatsNewSheet, WhatsNewState } from "panel/whats-new.slint";
-import { DevBadge, DevStatus } from "panel/dev-status.slint";
+import { Breadcrumb, TitleBar, WindowEdges } from "panel/titlebar.slint";
 
 // Every global and struct the Rust side names must be exported from the
 // window, not just the file that defines it.
@@ -37,20 +37,9 @@ export {
 } from "globals.slint";
 export { KitState } from "panel/kit.slint";
 export { WhatsNewState, WhatsNewEntry, WhatsNewSection } from "panel/whats-new.slint";
-export { DevStatus } from "panel/dev-status.slint";
+export { Chrome, Breadcrumb } from "panel/titlebar.slint";
 export { Theme } from "theme.slint";
 export { ChipData, RangeFacet, BarPart, ToastNote } from "controls.slint";
-
-/// One word in the title bar's path: `Library`, the album, the photo. The
-/// title bar takes `{ label, clickable, mono }`, the shape
-/// `frontend/src/components/TitleBar.tsx` renders.
-export struct Crumb {
-    label: string,
-    /// Whether the word is a link; the last crumb never is.
-    clickable: bool,
-    /// A file name, set in the mono face.
-    mono: bool,
-}
 
 /// One row of the sidebar's Albums list, from the engine's `jobs` reply.
 export struct AlbumRow {
@@ -63,8 +52,9 @@ export struct AlbumRow {
 }
 
 /// The shell's own state: which sheet is up, which panes show and how wide,
-/// the crumbs, the sidebar's albums, the splash, and the toasts.
-/// `src/main.rs` is the only writer, so a pane or a page never guesses.
+/// the sidebar's albums, the splash, and the toasts. `src/main.rs` is the only
+/// writer, so a pane or a page never guesses. The title bar's crumbs and
+/// progress are the window's own (`crumbs`, `task-progress`), from L34a.
 export global Shell {
     /// Which sheet id is up ("" for none), for the host.
     in-out property <string> sheet: "";
@@ -95,46 +85,37 @@ export global Shell {
     in-out property <length> window-width: 1440px;
     in-out property <length> window-height: 920px;
 
-    // The title bar.
-    in-out property <[Crumb]> crumbs;
-    /// The running task's share done, 0..100, or -1 for no task.
-    in-out property <float> progress: -1;
-    /// How many albums the engine reported, or -1 before the first count.
-    /// Start-up's first-run gate reads it.
-    in-out property <int> album-count: -1;
-    in-out property <bool> maximised: false;
-
     // The shell around the stage.
     /// The splash overlay is up (React mounts it over the shell; the host
     /// sets it until start-up settles).
     in-out property <bool> splash: false;
     /// The build's version, for the splash's "v1.0.5" line.
     in-out property <string> version: "";
+    /// The dev copy's data home, for the splash's dev strip.
+    in-out property <string> dev-home: "";
     /// React's Review views: "grid", "loupe" or "compare".
     in-out property <string> review-view: "grid";
     /// The album on screen, or -1.
     in-out property <int> job: -1;
     /// The sidebar's Albums list, newest first.
     in-out property <[AlbumRow]> albums;
+    /// How many albums the engine reported, or -1 before the first count.
+    /// Start-up's first-run gate reads it.
+    in-out property <int> album-count: -1;
     /// Whether the Albums section is folded away.
     in-out property <bool> albums-folded: false;
 
     /// The notes at the window's foot.
     in-out property <[ToastNote]> toasts;
 
-    callback theme-toggle();
-    callback crumb-clicked(int);
     callback toggle-panel(string);
     callback toggle-all();
     /// A drag on a pane's edge asks for this width, in window pixels.
     callback pane-size(string, length);
     /// A double-click on an edge: the mode's default width.
     callback pane-reset(string);
-    callback window-minimise();
-    callback window-maximise();
-    callback window-close();
     callback dismiss-toast(int);
-    /// A page named by the title bar's or a crumb's click.
+    /// A page named by a crumb's click.
     callback set-page(string);
     /// Sidebar: an album row was clicked (`openJob`).
     callback open-job(int);
@@ -178,12 +159,12 @@ component SideRow inherits Rectangle {
             background: root.dot == "update"
                 ? Theme.accent
                 : root.dot == "scanning" || root.dot == "done" || root.dot == "indexed"
-                ? Theme.ok-green
-                : root.dot == "queued" || root.dot == "stopped"
-                    ? Theme.warn-yellow
-                    : root.dot == "error" || root.dot == "retry"
-                        ? Theme.warn-red
-                        : Theme.text-muted;
+                    ? Theme.ok-green
+                    : root.dot == "queued" || root.dot == "stopped"
+                        ? Theme.warn-yellow
+                        : root.dot == "error" || root.dot == "retry"
+                            ? Theme.warn-red
+                            : Theme.text-muted;
         }
         if root.has-icon: Icon {
             source: root.icon;
@@ -261,177 +242,6 @@ component SideFold inherits Rectangle {
     }
 }
 
-/// One window control: minimise, maximise/restore, close. React's 46 px
-/// buttons, transparent until the pointer, the close red under it.
-component WindowButton inherits Rectangle {
-    in property <image> icon;
-    in property <string> label;
-    in property <bool> danger: false;
-    callback clicked();
-    width: 46px;
-    height: 100%;
-    background: area.pressed
-        ? (root.danger ? #c42b1c : Theme.pressed)
-        : area.has-hover
-            ? (root.danger ? #c42b1c : Theme.raised)
-            : transparent;
-    accessible-role: button;
-    accessible-label: root.label;
-    accessible-action-default => { root.clicked(); }
-    Icon {
-        source: root.icon;
-        icon-size: 16px;
-        x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2;
-        tint: root.danger && (area.has-hover || area.pressed) ? #ffffff : Theme.text-secondary;
-    }
-    area := TouchArea {
-        mouse-cursor: MouseCursor.pointer;
-        clicked => { root.clicked(); }
-    }
-}
-
-/// The 40 px title bar, React's order exactly: mark, wordmark, dev cluster,
-/// crumbs, spacer, theme toggle, window controls, and a 2 px progress line
-/// along the foot. Plan Phase 4's drag, snap and page segmented are not
-/// React's bar; drag and snap are the chrome lane's.
-component TitleBar inherits Rectangle {
-    height: 40px;
-    background: Theme.base;
-
-    // React's 1 px bottom border.
-    Rectangle {
-        y: parent.height - 1px;
-        width: 100%;
-        height: 1px;
-        background: Theme.border;
-    }
-
-    HorizontalLayout {
-        padding-left: Theme.space-4;
-        padding-right: 0px;
-        spacing: Theme.space-4;
-
-        // 1. Brand: the 22 px mark and the 16 px wordmark.
-        brand := HorizontalLayout {
-            spacing: Theme.space-2;
-            alignment: start;
-            Image {
-                source: @image-url("icons/brand-mark.svg");
-                width: 22px;
-                height: 22px;
-                image-fit: contain;
-                y: (parent.height - self.height) / 2;
-                accessible-role: image;
-                accessible-label: @tr("Conrod");
-            }
-            Text {
-                text: @tr("Conrod");
-                color: Theme.text;
-                font-size: 16px;
-                font-weight: Theme.weight-medium;
-                vertical-alignment: center;
-            }
-        }
-
-        // 2. The dev cluster, only in a dev run.
-        DevBadge { }
-
-        // 3. Where you are: Library › Album › Photo, each word a link but the
-        // last; the file name is mono.
-        crumbs := HorizontalLayout {
-            spacing: Theme.space-2;
-            alignment: start;
-            for crumb[i] in Shell.crumbs: HorizontalLayout {
-                spacing: Theme.space-2;
-                alignment: center;
-                if i > 0: Text {
-                    text: "›";
-                    color: Theme.text-muted;
-                    font-size: Theme.font-sm;
-                    vertical-alignment: center;
-                }
-                if crumb.clickable: Rectangle {
-                    width: words.preferred-width + 2 * Theme.space-1;
-                    height: 24px;
-                    border-radius: Theme.radius-md;
-                    background: area.has-hover ? Theme.hover : transparent;
-                    accessible-role: button;
-                    accessible-label: crumb.label;
-                    accessible-action-default => { Shell.crumb-clicked(i); }
-                    words := Text {
-                        accessible-role: none;
-                        x: Theme.space-1;
-                        height: 100%;
-                        text: crumb.label;
-                        color: area.has-hover ? Theme.text : Theme.text-secondary;
-                        font-size: Theme.font-sm;
-                        vertical-alignment: center;
-                        overflow: elide;
-                    }
-                    area := TouchArea {
-                        mouse-cursor: MouseCursor.pointer;
-                        clicked => { Shell.crumb-clicked(i); }
-                    }
-                }
-                if !crumb.clickable: Text {
-                    text: crumb.label;
-                    color: Theme.text;
-                    font-size: crumb.mono ? Theme.font-sm : Theme.font-md;
-                    font-family: crumb.mono ? "monospace" : "";
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
-            }
-        }
-
-        // 4. The bar's empty room, the window's drag region in React.
-        Rectangle {
-            horizontal-stretch: 1;
-            height: 100%;
-            background: transparent;
-        }
-
-        // 5. The theme toggle: sun in the dark palettes, moon in Light.
-        IconButton {
-            icon: Theme.light ? @image-url("icons/moon.svg") : @image-url("icons/sun.svg");
-            label: Theme.light ? @tr("Switch to the dark theme") : @tr("Switch to the light theme");
-            clicked => { Shell.theme-toggle(); }
-        }
-
-        // 6. The window's controls, 46 px each and flush with the window's
-        // edge (React's `.winctl` group).
-        winctl := HorizontalLayout {
-            spacing: 0px;
-            WindowButton {
-                icon: @image-url("icons/minus.svg");
-                label: @tr("Minimise");
-                clicked => { Shell.window-minimise(); }
-            }
-            WindowButton {
-                icon: Shell.maximised ? @image-url("icons/copy.svg") : @image-url("icons/square.svg");
-                label: Shell.maximised ? @tr("Restore") : @tr("Maximise");
-                clicked => { Shell.window-maximise(); }
-            }
-            WindowButton {
-                icon: @image-url("icons/x.svg");
-                label: @tr("Close");
-                danger: true;
-                clicked => { Shell.window-close(); }
-            }
-        }
-    }
-
-    // 7. The running task's progress, 2 px along the foot while it runs.
-    if Shell.progress >= 0: Rectangle {
-        x: 0;
-        y: parent.height - 2px;
-        width: parent.width * Shell.progress / 100;
-        height: 2px;
-        background: Theme.accent;
-    }
-}
-
 /// The stage's empty plate: shown in the bare shell (`--page shell`) and for a
 /// page id the window has no slot for.
 component EmptyStage inherits Rectangle {
@@ -453,6 +263,9 @@ component EmptyStage inherits Rectangle {
 
 export component App inherits Window {
     title: AppState.title;
+    icon: @image-url("../../conrod-app/icons/conrod.png");
+    // The window has no OS frame: the title strip, the window buttons and the
+    // resize border in `panel/titlebar.slint` are its chrome.
     no-frame: true;
     preferred-width: 1440px;
     preferred-height: 920px;
@@ -460,6 +273,31 @@ export component App inherits Window {
     min-height: 620px;
     background: Theme.canvas;
     default-font-size: Theme.font-md;
+
+    // The title strip's path, from `src/navigation.rs`: Library ▸ Album ▸
+    // Photo, each word a link but the last.
+    in-out property <[Breadcrumb]> crumbs: [{
+        label: AppState.page == "kit" ? @tr("Control kit")
+            : AppState.page == "splash" ? @tr("Starting")
+            : @tr("Library"),
+        clickable: false,
+        mono: false,
+    }];
+    // The dev slot's words and the running task's percent, filled by
+    // `src/main.rs`.
+    in-out property <string> dev-text: "";
+    in-out property <float> task-progress: -1;
+
+    // The actions the title strip and its resize border raise. The chrome
+    // functions in `src/shell/chrome.rs` answer the window ones; the window
+    // answers `crumb-clicked` and `close-window`'s quit itself.
+    callback crumb-clicked(int);
+    callback theme-toggled();
+    callback window-drag();
+    callback maximize-toggle();
+    callback minimise();
+    callback close-window();
+    callback resize-window(int);
 
     property <bool> no-slot: AppState.page != "library" && AppState.page != "review"
         && AppState.page != "scan" && AppState.page != "identify"
@@ -480,18 +318,29 @@ export component App inherits Window {
         MenuFit.window-height = self.height;
     }
 
-    VerticalLayout {
-        // The control gallery is a QA page, not a product screen: it fills the
-        // window as it did before the shell, so its snapshots and its own
-        // backdrop test keep their geometry.
-        // The window's chrome belongs to a page; the start-up default and the
-        // gallery are bare.
-        TitleBar {
-            visible: AppState.page != "kit" && AppState.page != "splash";
-        }
+    // The chrome, over every page.
+    TitleBar {
+        y: 0;
+        width: parent.width;
+        crumbs: root.crumbs;
+        dev: AppState.dev;
+        dev-text: root.dev-text;
+        progress: root.task-progress;
+        crumb-clicked(index) => { root.crumb-clicked(index); }
+        theme-toggled => { root.theme-toggled(); }
+        window-drag => { root.window-drag(); }
+        maximize-toggle => { root.maximize-toggle(); }
+        minimise => { root.minimise(); }
+        close-window => { root.close-window(); }
+    }
 
-        // The main row: the sidebar, its 4 px edge, the stage, the Review
-        // inspector's edge and the inspector.
+    // The shell: the sidebar, the stage and the Review inspector, with the
+    // filmstrip under them, all below the 40 px strip.
+    shell := VerticalLayout {
+        y: 40px;
+        width: parent.width;
+        height: parent.height - 40px;
+
         HorizontalLayout {
             spacing: 0px;
 
@@ -765,10 +614,12 @@ export component App inherits Window {
         }
     }
 
-    // The control gallery is a QA page, not a product screen: it covers the
-    // whole window as it did before the shell existed.
+    // The control kit's gallery (L12) is a QA page: it covers the window as it
+    // did before the shell, below the strip.
     KitPage {
         visible: AppState.page == "kit";
+        y: 40px;
+        height: parent.height - 40px;
     }
 
     // ── Sheets ───────────────────────────────────────────────────────
@@ -868,12 +719,19 @@ export component App inherits Window {
     // The tooltips, over the sheets (a rest of 600 ms; controls.slint).
     TipLayer { }
 
-    // The splash is React's overlay, mounted last: the shell is already
-    // Library under it, and it goes when start-up and the engine are done.
+    // The splash is React's overlay, mounted last over the shell: the shell is
+    // already Library under it, and it goes when start-up and the engine are
+    // done.
     Splash {
         up: Shell.splash;
         version: Shell.version;
         dev: AppState.dev;
-        data-home: DevStatus.home;
+        data-home: Shell.dev-home;
+    }
+
+    // The resize border last, so its 4 px cells take the edges over every page
+    // and the strip. Only the cells take presses.
+    WindowEdges {
+        resize-window(direction) => { root.resize-window(direction); }
     }
 }

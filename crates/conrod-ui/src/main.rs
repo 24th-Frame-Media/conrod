@@ -17,10 +17,13 @@ slint::include_modules!();
 
 mod bridge;
 mod capture;
+mod color;
 mod images;
 mod navigation;
 mod prefs;
 mod screens;
+#[path = "shell/chrome.rs"]
+mod chrome;
 #[cfg(test)]
 mod testing;
 mod update;
@@ -105,6 +108,7 @@ fn run() -> Result<(), String> {
         None => shell.borrow().prefs.theme(),
     };
     app.global::<Theme>().set_name(theme.into());
+    shell.borrow_mut().theme = theme.to_string();
     {
         let globals = app.global::<Shell>();
         globals.set_version(env!("CARGO_PKG_VERSION").into());
@@ -124,6 +128,10 @@ fn run() -> Result<(), String> {
 
     app.show()
         .map_err(|error| format!("showing the window: {error}"))?;
+    // The title strip's drag, the resize border, the window buttons, the
+    // breadcrumbs and the theme toggle. After `show` so the winit window exists
+    // and the first maximize state is the real one.
+    chrome::install(&app);
 
     // What the engine thread leaves for the window: the latest start-up step,
     // a failure, and the engine itself once it is open.
@@ -355,6 +363,23 @@ fn run() -> Result<(), String> {
                 {
                     open_sheet(&app, "confirm");
                 }
+                // The title bar's toggle is chrome.rs's; the choice is this
+                // lane's to remember (`conrod-theme`).
+                let theme = app.global::<Theme>().get_name().to_string();
+                if theme != state.theme {
+                    state.theme = theme.clone();
+                    state.prefs.set_theme(&theme);
+                }
+                // React's topbar hairline: the running task's share done.
+                let status = app.global::<Status>();
+                let mut progress = -1.0;
+                for task in status.get_tasks().iter() {
+                    if (task.state == "running" || task.state == "paused") && task.total > 0 {
+                        progress = task.done as f32 * 100.0 / task.total as f32;
+                        break;
+                    }
+                }
+                app.set_task_progress(progress);
                 state.prefs.flush_if_due(Instant::now());
             },
         );
@@ -420,6 +445,8 @@ struct ShellState {
     crumb_targets: Vec<Option<Page>>,
     /// The album on screen, when a screen has opened one.
     job: Option<i64>,
+    /// The palette last written, so a change from the title bar is stored.
+    theme: String,
     /// The window's logical size, as last read.
     width: f64,
     height: f64,
@@ -452,6 +479,7 @@ impl ShellState {
             crumbs: Vec::new(),
             crumb_targets: Vec::new(),
             job: None,
+            theme: "charcoal".to_string(),
             width: 1440.0,
             height: 920.0,
             prefs,
@@ -493,16 +521,16 @@ fn set_page(app: &App, state: &mut ShellState, page: Page) {
     app.global::<Shell>().set_review_view(state.view.into());
     state.crumbs = navigation::crumbs(page, None, None);
     state.crumb_targets = crumb_targets(page);
-    let rows: Vec<Crumb> = state
+    let rows: Vec<Breadcrumb> = state
         .crumbs
         .iter()
-        .map(|crumb| Crumb {
+        .map(|crumb| Breadcrumb {
             label: crumb.label.as_str().into(),
             clickable: crumb.clickable,
             mono: crumb.mono,
         })
         .collect();
-    app.global::<Shell>().set_crumbs(model(rows));
+    app.set_crumbs(model(rows));
     // The Albums section: React folds it by default on an album page in a
     // window under 1600 px, and remembers the fold per layout mode.
     let (vw, _) = window_box(app);
@@ -712,10 +740,9 @@ fn mark_seen(app: &App, state: &mut ShellState) {
     app.global::<WhatsNewState>().set_seen(version.into());
 }
 
-/// The dev chrome's data, or none of it in a normal run.
+/// The dev chrome's data, or none of it in a normal run. L34a's title strip
+/// has the dev slot (`dev-text`); the splash shows the data home in its strip.
 fn install_dev_status(app: &App, root: &Path, dev: bool) {
-    let status = app.global::<DevStatus>();
-    status.set_dev(dev);
     if !dev {
         return;
     }
@@ -727,18 +754,10 @@ fn install_dev_status(app: &App, root: &Path, dev: bool) {
         version: Some(env!("CARGO_PKG_VERSION")),
         commit: Some(""),
     });
-    status.set_home(info.home.into());
-    status.set_build(
+    app.global::<Shell>().set_dev_home(info.home.clone().into());
+    app.set_dev_text(
         conrod_view::dev_info::build_label(&info.version, &info.commit).into(),
     );
-    // The native window always runs the interface built into the executable;
-    // there is no dev server to connect to (yet).
-    status.set_source("Bundled with this build".into());
-    status.set_reload("bundled".into());
-    status.set_reload_label("Bundled UI".into());
-    status.set_state_word("Bundled UI".into());
-    status.set_state_tone("paused".into());
-    status.set_state_detail("This build runs the interface built into the executable.".into());
 }
 
 /// Where each of a page's clickable crumbs goes: the same places React's
@@ -870,23 +889,7 @@ fn install_shell(app: &App, shell: Rc<RefCell<ShellState>>) {
     {
         let weak = app.as_weak();
         let state = shell.clone();
-        app.global::<Shell>().on_theme_toggle(move || {
-            let Some(app) = weak.upgrade() else {
-                return;
-            };
-            // React's title bar flips dark ↔ light; the plan's Charcoal is
-            // dark, so the toggle is Charcoal ↔ Light.
-            let now = app.global::<Theme>().get_name().to_string();
-            let next = if now == "light" { "charcoal" } else { "light" };
-            app.global::<Theme>().set_name(next.into());
-            state.borrow_mut().prefs.set_theme(next);
-        });
-    }
-
-    {
-        let weak = app.as_weak();
-        let state = shell.clone();
-        app.global::<Shell>().on_crumb_clicked(move |index| {
+        app.on_crumb_clicked(move |index| {
             let Some(app) = weak.upgrade() else {
                 return;
             };
@@ -1115,35 +1118,6 @@ fn install_shell(app: &App, shell: Rc<RefCell<ShellState>>) {
         });
     }
 
-    {
-        let weak = app.as_weak();
-        app.global::<Shell>().on_window_minimise(move || {
-            if let Some(app) = weak.upgrade() {
-                app.window().set_minimized(true);
-            }
-        });
-    }
-    {
-        let weak = app.as_weak();
-        app.global::<Shell>().on_window_maximise(move || {
-            let Some(app) = weak.upgrade() else {
-                return;
-            };
-            let shell = app.global::<Shell>();
-            let maximised = !shell.get_maximised();
-            shell.set_maximised(maximised);
-            app.window().set_maximized(maximised);
-        });
-    }
-    {
-        let weak = app.as_weak();
-        app.global::<Shell>().on_window_close(move || {
-            if let Some(app) = weak.upgrade() {
-                app.hide().ok();
-            }
-            slint::quit_event_loop().ok();
-        });
-    }
 
     {
         let weak = app.as_weak();

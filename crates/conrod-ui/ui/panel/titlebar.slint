@@ -1,0 +1,442 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Adapted from greycard crates/greycard-slint/ui/app.slint @0f3e037
+
+// The frameless window's chrome: a 40 px title strip over the surface tone,
+// the resize border round the window, and the state the shell writes into it.
+//
+// The strip mirrors the React window's `.topbar` (frontend/src/components/
+// TitleBar.tsx and styles/base.css): the brand mark and wordmark, an optional
+// dev cluster, the breadcrumbs, the theme toggle and the window controls, with
+// the running task's hairline along the bottom edge. Every part that is not a
+// control drags the window; a double-click on it toggles maximize.
+//
+// `Chrome.maximized` is kept current by `src/shell/chrome.rs`, whose resize and
+// maximize handlers read the winit window back after each change.
+
+import { Theme } from "../theme.slint";
+import { Icon, TipArea } from "../controls.slint";
+
+/// One breadcrumb: its words, whether the host makes it a link, and whether it
+/// is a machine value (a frame name, a path) set smaller in the strip.
+export struct Breadcrumb {
+    label: string,
+    clickable: bool,
+    mono: bool,
+}
+
+/// The chrome state the shell writes and the strip draws.
+export global Chrome {
+    /// Whether the window is maximized, which switches the middle window
+    /// button between Maximise and Restore.
+    in-out property <bool> maximized: false;
+}
+
+/// The title strip. `crumbs` is the path the host is on; only a crumb before
+/// the last is a link, and its click raises `crumb-clicked` with its index.
+/// `progress` is the running task's percentage, or a negative number for none.
+export component TitleBar inherits Rectangle {
+    in property <[Breadcrumb]> crumbs: [];
+    /// The isolated development instance: the amber hairline and the dev slot.
+    in property <bool> dev: false;
+    /// The dev slot's words, from the dev status (L34b); empty hides the slot.
+    in property <string> dev-text: "";
+    /// The running task's percentage, 0 to 100; below 0 hides the hairline.
+    in property <float> progress: -1;
+    in-out property <bool> maximized <=> Chrome.maximized;
+
+    callback crumb-clicked(int);
+    callback theme-toggled();
+    callback window-drag();
+    callback maximize-toggle();
+    callback minimise();
+    callback close-window();
+
+    accessible-role: window-title-bar;
+    accessible-label: @tr("You are here");
+    height: 40px;
+    background: transparent;
+
+    // The strip's plate: React's `.topbar` surface, under everything.
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        background: Theme.surface;
+    }
+
+    // The strip's free area: a press moves the window, as a native title bar
+    // does, and a double-click maximizes. Controls declared after it take
+    // their own presses first.
+    title-area := TouchArea {
+        width: 100%;
+        height: 100%;
+        double-clicked => { root.maximize-toggle(); }
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                root.window-drag();
+            }
+        }
+    }
+
+    // The development marker, the 2 px amber line React gives the top edge.
+    Rectangle {
+        visible: root.dev;
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 2px;
+        background: Theme.accent;
+    }
+
+    // The brand: the amber mark at 22 px and the wordmark, 8 px apart.
+    Icon {
+        x: 16px;
+        y: (root.height - self.height) / 2;
+        icon-size: 22px;
+        source: @image-url("../icons/brand-mark.svg");
+        label: @tr("Conrod");
+    }
+    Text {
+        x: 46px;
+        y: 0;
+        width: 70px;
+        height: 100%;
+        text: @tr("Conrod");
+        color: Theme.text;
+        font-size: 16px;
+        font-weight: Theme.weight-medium;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    // The dev cluster slot (L34b's dev status): shown only when the host has
+    // both marked the instance dev and given it words.
+    dev-cluster := Rectangle {
+        visible: root.dev && root.dev-text != "";
+        x: 122px;
+        y: (root.height - self.height) / 2;
+        width: min(180px, dev-label.preferred-width + 20px);
+        height: 22px;
+        border-radius: Theme.radius-md;
+        background: Theme.accent;
+        accessible-role: text;
+        accessible-label: root.dev-text;
+        dev-label := Text {
+            accessible-role: none;
+            x: 10px;
+            width: parent.width - 14px;
+            height: 100%;
+            text: root.dev-text;
+            color: Theme.on-accent;
+            font-size: 12px;
+            font-weight: Theme.weight-semibold;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    // The breadcrumbs: `Library › Bathurst 108 › _DSC1234.NEF`, the last one
+    // the current page. A crumb that is not last and is clickable is a link.
+    crumbs-area := Rectangle {
+        x: root.dev && root.dev-text != "" ? 122px + dev-cluster.width + 16px : 124px;
+        y: 0;
+        width: max(0px, parent.width - 172px - 16px - self.x);
+        height: 100%;
+        clip: true;
+        HorizontalLayout {
+            width: 100%;
+            height: 100%;
+            spacing: 0px;
+            alignment: start;
+            for crumb[i] in root.crumbs : HorizontalLayout {
+                height: 100%;
+                spacing: 0px;
+                if i > 0: Text {
+                    width: 16px;
+                    height: 100%;
+                    text: "›";
+                    color: Theme.text-muted;
+                    font-size: 13px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                crumb-box := Rectangle {
+                    width: min(crumb-text.preferred-width + 4px, 256px);
+                    height: 100%;
+                    background: transparent;
+                    crumb-plate := Rectangle {
+                        x: 0;
+                        y: 8px;
+                        width: parent.width;
+                        height: 24px;
+                        border-radius: Theme.radius-sm;
+                        background: crumb-area.has-hover && crumb.clickable && i < root.crumbs.length - 1
+                            ? Theme.hover : transparent;
+                        animate background { duration: Theme.quick; }
+                    }
+                    crumb-text := Text {
+                        accessible-role: none;
+                        x: 2px;
+                        y: 8px;
+                        width: parent.width - 4px;
+                        height: 24px;
+                        text: crumb.label;
+                        color: i == root.crumbs.length - 1 ? Theme.text : Theme.text-secondary;
+                        font-size: crumb.mono ? 12px : 13px;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    crumb-area := TouchArea {
+                        enabled: crumb.clickable && i < root.crumbs.length - 1;
+                        mouse-cursor: crumb.clickable && i < root.crumbs.length - 1
+                            ? MouseCursor.pointer : MouseCursor.default;
+                        clicked => { root.crumb-clicked(i); }
+                    }
+                }
+            }
+        }
+    }
+
+    // The theme toggle: Charcoal shows the sun (switch to Light); Light shows
+    // the moon (switch to Charcoal). Grey switches to Light as Charcoal does.
+    theme-button := Rectangle {
+        x: parent.width - 172px;
+        y: (root.height - self.height) / 2;
+        width: 30px;
+        height: 30px;
+        border-radius: Theme.radius-sm;
+        background: theme-area.has-hover ? Theme.raised : transparent;
+        border-width: 1px;
+        border-color: theme-area.has-hover ? Theme.border : transparent;
+        animate background { duration: Theme.quick; }
+        accessible-role: button;
+        accessible-label: Theme.light ? @tr("Switch to the dark theme") : @tr("Switch to the light theme");
+        accessible-description: Theme.light ? @tr("Switch to the dark theme") : @tr("Switch to the light theme");
+        accessible-action-default => { root.theme-toggled(); }
+        Icon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            icon-size: 16px;
+            source: Theme.light ? @image-url("../icons/moon.svg") : @image-url("../icons/sun.svg");
+            tint: theme-area.has-hover ? Theme.text : Theme.text-muted;
+            label: Theme.light ? @tr("Switch to the dark theme") : @tr("Switch to the light theme");
+        }
+        theme-area := TipArea {
+            words: Theme.light ? @tr("Switch to the dark theme") : @tr("Switch to the light theme");
+            mouse-cursor: pointer;
+            clicked => { root.theme-toggled(); }
+        }
+    }
+
+    // The window controls: 46 px cells to the window's right edge, as the
+    // React `.winctl` has them. Close's hover is React's #c42b1c.
+    winctl := Rectangle {
+        x: parent.width - 138px;
+        y: 0;
+        width: 138px;
+        height: 100%;
+        background: transparent;
+        accessible-role: groupbox;
+        accessible-label: @tr("Window controls");
+
+        minimise-button := Rectangle {
+            x: 0;
+            y: 0;
+            width: 46px;
+            height: 100%;
+            background: minimise-area.has-hover ? Theme.hover : transparent;
+            animate background { duration: Theme.quick; }
+            accessible-role: button;
+            accessible-label: @tr("Minimise");
+            accessible-action-default => { root.minimise(); }
+            Icon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                icon-size: 16px;
+                source: @image-url("../icons/minus.svg");
+                tint: minimise-area.has-hover ? Theme.text : Theme.text-secondary;
+                label: @tr("Minimise");
+            }
+            minimise-area := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.minimise(); }
+            }
+        }
+        maximise-button := Rectangle {
+            x: 46px;
+            y: 0;
+            width: 46px;
+            height: 100%;
+            background: maximise-area.has-hover ? Theme.hover : transparent;
+            animate background { duration: Theme.quick; }
+            accessible-role: button;
+            accessible-label: root.maximized ? @tr("Restore") : @tr("Maximise");
+            accessible-action-default => { root.maximize-toggle(); }
+            Icon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                icon-size: 16px;
+                source: root.maximized
+                    ? @image-url("../icons/rectangle-horizontal.svg")
+                    : @image-url("../icons/square.svg");
+                tint: maximise-area.has-hover ? Theme.text : Theme.text-secondary;
+                label: root.maximized ? @tr("Restore") : @tr("Maximise");
+            }
+            maximise-area := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.maximize-toggle(); }
+            }
+        }
+        close-button := Rectangle {
+            x: 92px;
+            y: 0;
+            width: 46px;
+            height: 100%;
+            background: close-area.has-hover ? #c42b1c : transparent;
+            animate background { duration: Theme.quick; }
+            accessible-role: button;
+            accessible-label: @tr("Close");
+            accessible-action-default => { root.close-window(); }
+            Icon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                icon-size: 16px;
+                source: @image-url("../icons/x.svg");
+                tint: close-area.has-hover ? #ffffff : Theme.text-secondary;
+                label: @tr("Close");
+            }
+            close-area := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.close-window(); }
+            }
+        }
+    }
+
+    // The React topbar's hairline border and the running task's progress, from
+    // the bottom edge up: the task's line sits on the border when it is shown.
+    Rectangle {
+        x: 0;
+        y: parent.height - 1px;
+        width: 100%;
+        height: 1px;
+        background: Theme.border;
+    }
+    Rectangle {
+        visible: root.progress >= 0;
+        x: 0;
+        y: parent.height - 2px;
+        width: parent.width * (clamp(root.progress, 0.0, 100.0) / 100.0);
+        height: 2px;
+        background: Theme.accent;
+    }
+}
+
+/// The frameless window's resize border: 4 px round the window, each edge and
+/// corner with its own cursor and its own direction for `drag_resize_window`,
+/// numbered 0..7 clockwise from the north-west as the spike proved. It covers
+/// the window so the edge cells are on top of whatever the page draws; only
+/// the cells take presses.
+export component WindowEdges inherits Rectangle {
+    callback resize-window(int);
+    width: 100%;
+    height: 100%;
+    background: transparent;
+
+    north := TouchArea {
+        x: 4px;
+        y: 0;
+        width: parent.width - 8px;
+        height: 4px;
+        mouse-cursor: n-resize;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                root.resize-window(0);
+            }
+        }
+    }
+    corner-ne := TouchArea {
+        x: parent.width - 4px;
+        y: 0;
+        width: 4px;
+        height: 4px;
+        mouse-cursor: ne-resize;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                root.resize-window(1);
+            }
+        }
+    }
+    east := TouchArea {
+        x: parent.width - 4px;
+        y: 4px;
+        width: 4px;
+        height: parent.height - 8px;
+        mouse-cursor: e-resize;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                root.resize-window(2);
+            }
+        }
+    }
+    corner-se := TouchArea {
+        x: parent.width - 4px;
+        y: parent.height - 4px;
+        width: 4px;
+        height: 4px;
+        mouse-cursor: se-resize;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                root.resize-window(3);
+            }
+        }
+    }
+    south := TouchArea {
+        x: 4px;
+        y: parent.height - 4px;
+        width: parent.width - 8px;
+        height: 4px;
+        mouse-cursor: s-resize;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                root.resize-window(4);
+            }
+        }
+    }
+    corner-sw := TouchArea {
+        x: 0;
+        y: parent.height - 4px;
+        width: 4px;
+        height: 4px;
+        mouse-cursor: sw-resize;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                root.resize-window(5);
+            }
+        }
+    }
+    west := TouchArea {
+        x: 0;
+        y: 4px;
+        width: 4px;
+        height: parent.height - 8px;
+        mouse-cursor: w-resize;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                root.resize-window(6);
+            }
+        }
+    }
+    corner-nw := TouchArea {
+        x: 0;
+        y: 0;
+        width: 4px;
+        height: 4px;
+        mouse-cursor: nw-resize;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                root.resize-window(7);
+            }
+        }
+    }
+}

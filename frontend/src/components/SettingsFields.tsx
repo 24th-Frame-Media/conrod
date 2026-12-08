@@ -1,6 +1,6 @@
 import type { KeyboardEvent, ReactNode } from 'react';
 import type { SettingsField, SettingsFieldOption, SettingsSection } from '../lib/settings.mjs';
-import { fieldsOf, moveIdentifyStage, normalizeIdentifyOrder } from '../lib/settings.mjs';
+import { fieldsOf, moveIdentifyStage, normalizeIdentifyOrder, sameValue } from '../lib/settings.mjs';
 import type { SettingValue } from '../lib/types';
 import { ShootTypeSelect } from './ShootTypeSelect';
 import { Icon } from './basics';
@@ -228,7 +228,7 @@ export function SettingsSection({ section, draft, saved, onChange, rowProps, chi
 
   const headingId = `settings-section-${section.id}`;
   const hintId = section.hint ? `${headingId}-hint` : undefined;
-  const changed = fields.filter((field) => draft[field.key] !== saved[field.key]).length;
+  const changed = fields.filter((field) => !sameValue(draft[field.key], saved[field.key])).length;
   const rows = fields.map((field) => {
     const extra = rowProps?.(field);
     return (
@@ -236,7 +236,7 @@ export function SettingsSection({ section, draft, saved, onChange, rowProps, chi
         key={field.key}
         field={field}
         value={draft[field.key]}
-        changed={draft[field.key] !== saved[field.key]}
+        changed={!sameValue(draft[field.key], saved[field.key])}
         disabled={extra?.disabled}
         hintOverride={extra?.hintOverride}
         onChange={(value) => onChange(field.key, value)}

@@ -28,6 +28,18 @@ pub const EYES: &str = "ocec_l.onnx";
 /// SFace face identity (OpenCV zoo, Apache-2.0).
 pub const FACE_ID: &str = "face_recognition_sface_2021dec.onnx";
 pub const SIMILARITY: &str = "dinov2-small-quantized.onnx";
+/// The vehicle classifier's linear head, read beside [`SIMILARITY`]: classes,
+/// weights, bias, temperature and the abstain threshold. Small enough to ship
+/// with the app; absent means the feature is off.
+pub const VEHICLE_HEAD: &str = "vehicle-head.json";
+/// The motorsport classifier: a DINOv2-small tower fine-tuned on labelled race
+/// crops, plus its own family head. Used for motorsport albums when both files
+/// are on disk; the road head stays the fallback.
+pub const VEHICLE_RACE_TOWER: &str = "dinov2-race-small.onnx";
+pub const VEHICLE_RACE_HEAD: &str = "vehicle-race-head.json";
+/// Prototype embeddings a new model can be added to without retraining a head.
+/// Optional: absent means the classifier answers from the head alone.
+pub const VEHICLE_PROTOTYPES: &str = "vehicle-prototypes.json";
 pub const PLATE_DETECTOR: &str = "yolo-v9-t-640-license-plates-end2end.onnx";
 pub const PLATE_READER: &str = "global_mobile_vit_v2_ocr.onnx";
 /// The OCR pair is found by its detector; the recogniser sits beside it.

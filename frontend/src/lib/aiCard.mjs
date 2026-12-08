@@ -562,7 +562,7 @@ export function helperView(helperId, f = {}) {
     if (readyOnline.length) return view(t('Ready'), 'ok', t('Judged by {services}.', { services: joinNames(readyOnline) }), null, false);
     if (f.carReader) {
       const key = keyless ? ` ${t('Add your {service} key under Advanced to use it instead.', { service: keyless.service })}` : '';
-      return view(t('Uses photo reader'), 'ok', `${t('The photo reader judges moments for now.')}${later}${key}`);
+      return view(t('Uses photo reader'), 'ok', `${t('The photo reader reads vehicles only, so it cannot judge moments reliably. Add a moments helper for reliable results.')}${later}${key}`);
     }
     if (keyless) return view(t('Needs a key'), 'quiet', t('Add your {service} key under Advanced to judge moments.', { service: keyless.service }), { kind: 'key', label: t('Add key') });
     return view(t('Skipped for now'), 'quiet', `${t('Nothing can judge moments yet. Switch on Reads subjects, or add an online helper.')}${later}`);
@@ -626,13 +626,16 @@ export function decisionServices(settings = {}) {
   return cloudDecisions(settings).map(({ service, ready }) => ({ service, ready }));
 }
 
-/** Whether the moments lane's own seat on this PC is switched on in `moments_services`
- *  (the engine asks the local decision model only through an enabled `in_process` entry). */
+/** Whether the moments lane's own seat on this PC is switched on. An enabled
+ *  `in_process` entry asks the local decision model explicitly; an empty list with
+ *  the built-in Decider on is the same seat, which is the default. */
 export function localJudgeEnabled(settings = {}) {
-  return arr(settings && settings.moments_services).some((s) => {
+  const list = arr(settings && settings.moments_services);
+  if (list.some((s) => {
     const p = String((s && s.provider) || '').toLowerCase();
     return s && s.enabled !== false && (p === 'in_process' || p === 'local');
-  });
+  })) return true;
+  return Boolean(settings && settings.use_decider) && list.length === 0;
 }
 
 /** The online services reading cars, as { service, ready }, from the card context `servingFor` uses. */

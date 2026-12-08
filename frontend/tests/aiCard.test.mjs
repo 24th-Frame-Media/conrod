@@ -161,6 +161,8 @@ test('helper view: spots moments follows the engine order and never looks broken
   // No moments helper anywhere: the photo reader stands in (moments_vlm_fallback), green.
   const fallback = helperView('moments', { on: true, carReader: true, unreleased: true });
   assert.deepEqual([fallback.word, fallback.tone, fallback.action], ['Uses photo reader', 'ok', null]);
+  assert.match(fallback.reason, /reads vehicles only/);
+  assert.match(fallback.reason, /moments helper/);
   assert.match(fallback.reason, /not out yet/);
   const withKey = helperView('moments', { on: true, carReader: true, online: [{ service: 'OpenCode', ready: false }] });
   assert.match(withKey.reason, /Add your OpenCode key/);
@@ -234,6 +236,12 @@ test('helper facts: online services, the local seat and brief reasons', () => {
   };
   assert.equal(localJudgeEnabled(settings), true);
   assert.equal(localJudgeEnabled({ moments_services: [{ provider: 'in_process', enabled: false }] }), false);
+  // The built-in Decider on, no moments list: the local seat is the default.
+  assert.equal(localJudgeEnabled({ use_decider: true }), true);
+  assert.equal(localJudgeEnabled({ use_decider: true, moments_services: [] }), true);
+  assert.equal(localJudgeEnabled({ use_decider: false }), false);
+  // A chosen cloud list is not joined by the local Decider.
+  assert.equal(localJudgeEnabled({ use_decider: true, moments_services: [{ provider: 'opencode', enabled: true }] }), false);
   assert.deepEqual(decisionServices(settings), [{ service: 'OpenCode', ready: false }]);
   assert.deepEqual(visionServices([
     { type: 'opencode', enabled: true, visionSel: 'glm-5.3-flash', apiKey: 'k' },

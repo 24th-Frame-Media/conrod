@@ -11,6 +11,7 @@
 
 import { Startup } from "../globals.slint";
 import { Theme } from "../theme.slint";
+import { Icon } from "../controls.slint";
 
 export component Splash inherits Rectangle {
     /// The build's version, in the card's "v1.0.5" line.
@@ -34,7 +35,7 @@ export component Splash inherits Rectangle {
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
         width: 440px;
-        height: inner.preferred-height + 24px + 20px;
+        height: max(310px, inner.preferred-height + 24px + 20px);
         background: Theme.surface;
         border-radius: 14px;
         border-width: 1px;
@@ -51,42 +52,35 @@ export component Splash inherits Rectangle {
             HorizontalLayout {
                 spacing: Theme.space-4;
                 alignment: start;
-                Rectangle {
-                    width: 56px;
-                    height: 56px;
-                    border-radius: 12px;
-                    background: Theme.accent;
-                    Text {
-                        width: parent.width;
-                        height: parent.height;
-                        text: "C";
-                        color: Theme.on-accent;
-                        font-size: 32px;
-                        font-weight: Theme.weight-semibold;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
+                // The Conrod mark, 56 px, in the theme's accent (React draws
+                // the SVG's gradient; the strip's mark is tinted the same).
+                Icon {
+                    icon-size: 56px;
+                    source: @image-url("../icons/brand-mark.svg");
+                    tint: Theme.accent;
+                    label: @tr("Conrod");
+                    y: (parent.height - self.height) / 2;
                 }
                 VerticalLayout {
                     spacing: 2px;
                     alignment: center;
                     horizontal-stretch: 1;
-                    // "con" is one weight step heavier than "rod", as React
-                    // draws the wordmark.
+                    // React's wordmark: lowercase "conrod" at 32 px, "con" at
+                    // 400 and "rod" at 500 (`basics.tsx:144`).
                     HorizontalLayout {
                         spacing: 0px;
                         alignment: start;
                         Text {
                             text: "con";
                             color: Theme.text;
-                            font-size: 28px;
-                            font-weight: Theme.weight-medium;
+                            font-size: 32px;
+                            font-weight: Theme.weight-regular;
                         }
                         Text {
                             text: "rod";
                             color: Theme.text;
-                            font-size: 28px;
-                            font-weight: Theme.weight-regular;
+                            font-size: 32px;
+                            font-weight: Theme.weight-medium;
                         }
                     }
                     Text {

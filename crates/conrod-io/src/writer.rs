@@ -302,7 +302,7 @@ impl MetadataWriter {
     ) -> io::Result<WriteResult> {
         let keywords = dedup_nonempty(keywords);
         let caption = caption.filter(|caption| !caption.is_empty());
-        if keywords.is_empty() && rating.is_none() && label.is_none() {
+        if keywords.is_empty() && rating.is_none() && label.is_none() && caption.is_none() {
             return Ok(WriteResult {
                 path: image.to_path_buf(),
                 target: image.to_path_buf(),
@@ -386,7 +386,7 @@ pub fn write_keywords(
 ) -> io::Result<WriteResult> {
     let keywords = dedup_nonempty(keywords);
     let caption = caption.filter(|caption| !caption.is_empty());
-    if keywords.is_empty() && rating.is_none() && label.is_none() {
+    if keywords.is_empty() && rating.is_none() && label.is_none() && caption.is_none() {
         return Ok(WriteResult {
             path: image.to_path_buf(),
             target: image.to_path_buf(),
@@ -420,11 +420,14 @@ pub fn write_keywords(
     };
 
     if keywords.is_empty() {
-        // Nothing to keyword, but there is still a verdict to record: a
-        // frame the cull dropped has no vehicle worth naming and is
-        // exactly the one that needs to arrive in the catalogue marked
+        // Nothing to keyword, but there may still be a caption or a verdict
+        // to record: a frame the cull dropped has no vehicle worth naming and
+        // is exactly the one that needs to arrive in the catalogue marked
         // red. Running the keyword command with no keywords in it reported
         // failure for every such frame while the label was in fact written.
+        if let Some(caption) = caption {
+            write_caption(tool, &target, caption, jpeg, settings)?;
+        }
         let (wrote, output) = write_verdict(tool, &target, rating, label, jpeg, settings)?;
         // A create-only write that found a rating or label already there is a
         // deliberate skip, not a failure. Only ExifTool's own error text is.
@@ -432,7 +435,11 @@ pub fn write_keywords(
         let message = if wrote {
             "rating only".into()
         } else if output.trim().is_empty() {
-            "nothing to write".into()
+            if caption.is_some() {
+                "caption".into()
+            } else {
+                "nothing to write".into()
+            }
         } else {
             output.trim().to_string()
         };

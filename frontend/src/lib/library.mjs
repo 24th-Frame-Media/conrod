@@ -44,8 +44,6 @@ export const groupTitle = (name, count) => t('{group} · {count}', { group: name
 // ── the album wall's scale ──
 /** Cover cards never get narrower than this, whatever the thumbnail slider says. */
 export const GRID_MIN = 320;
-/** A lone album is capped at this many cells, then centred, so one card is not a wall. */
-export const LONE_SCALE = 1.5;
 
 /** The shortest track: the slider's cell, but never under a readable card. */
 export const gridMin = (cell) => Math.max(GRID_MIN, cell);
@@ -65,9 +63,6 @@ export const gridCardWidth = (contentWidth, cell, gap) => {
   const columns = gridColumns(contentWidth, cell, gap);
   return Math.round((contentWidth - gap * (columns - 1)) / columns);
 };
-
-/** The cap for a group holding one album: at most one and a half cells, centred. */
-export const loneCardWidth = (cell) => cell * LONE_SCALE;
 
 // ── state classification ──
 /** One bucket per album state. The engine's queue wins over the stored status. */

@@ -289,3 +289,8 @@ Confirm sheet:             text "______"; cancel / stop-and-update __
 Portable:                  download link only __ (screenshot)
 latest.json unmoved:       yes / no
 ```
+
+## HDR / advanced colour (L30b)
+With Windows HDR ("Use HDR") ON for the laptop display, start the Slint app and check stderr for
+`passthrough (advanced colour/HDR on)`; turn HDR off and confirm the line goes back to the WCS
+profile or `sRGB passthrough`. Photos must not look washed out or double-converted in either mode.

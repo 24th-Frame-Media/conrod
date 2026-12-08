@@ -621,6 +621,10 @@ pub struct Settings {
     pub identify_colour: bool,
     pub identify_team: bool,
     pub group_vehicles: bool,
+    /// Read make/model with the local DINOv2 linear head as well as the VLM.
+    /// Fills a blank model above the head's calibrated threshold and never
+    /// overwrites a stronger reading. Off simply means the VLM alone.
+    pub use_vehicle_classifier: bool,
     pub respect_culling: bool,
     pub skip_rejected: bool,
     pub write_rating: bool,
@@ -839,6 +843,7 @@ impl Default for Settings {
             identify_colour: true,
             identify_team: true,
             group_vehicles: true,
+            use_vehicle_classifier: true,
             respect_culling: true,
             skip_rejected: true,
             write_rating: true,
