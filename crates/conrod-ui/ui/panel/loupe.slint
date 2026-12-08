@@ -116,7 +116,6 @@ export global LoupeState {
     // The strip's arithmetic, answered from `conrod_view::strip`.
     pure callback strip-place(int, int) -> StripPlace;
     pure callback strip-length(int) -> length;
-    pure callback strip-reveal-to(length, length, int, int) -> length;
 }
 
 /// The star row: read-only, the frame's rating in the accent.
@@ -292,6 +291,16 @@ export component Loupe inherits Rectangle {
         animate x, y, width, height {
             duration: root.animate && !root.reduced-motion ? 80ms : 0ms;
             easing: ease-out;
+        }
+        // A dark inner line, so the box reads on a bright photo too.
+        Rectangle {
+            x: parent.border-width;
+            y: parent.border-width;
+            width: parent.width - 2 * parent.border-width;
+            height: parent.height - 2 * parent.border-width;
+            border-width: 1px;
+            border-color: #00000080;
+            background: transparent;
         }
         plate := Rectangle {
             visible: root.show-labels || b.focused;

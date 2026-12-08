@@ -457,22 +457,9 @@ fn dashed_box(w: f32, h: f32) -> String {
 }
 
 /// "Burst 1 · 12 frames · 3 keepers", the strip's head line
-/// (`filmstrip.mjs`'s `burstHead`, a private copy until G1b's port lands).
-fn burst_head(burst: usize, frames: usize, keepers: usize) -> String {
-    let count = if frames == 1 {
-        "1 frame".to_string()
-    } else {
-        format!("{frames} frames")
-    };
-    if frames <= 1 {
-        return format!("Burst {burst} · {count}");
-    }
-    let keepers = match keepers {
-        0 => "No keeper".to_string(),
-        1 => "1 keeper".to_string(),
-        n => format!("{n} keepers"),
-    };
-    format!("Burst {burst} · {count} · {keepers}")
+/// (`conrod_view::filmstrip::burst_head`).
+fn strip_head(frames: usize, keepers: usize) -> String {
+    conrod_view::filmstrip::burst_head(1, frames as i64, keepers as i64)
 }
 
 /// Rebuild the strip's layout from the frames and the pictures' height,
@@ -556,7 +543,7 @@ fn snapshot(inner: &Inner) -> Shown {
         strip_shape: inner.strip_shape,
         strip_photo: inner.strip_photo,
         strip_x: inner.strip_x,
-        strip_head: burst_head(1, inner.frames.len(), keepers),
+        strip_head: strip_head(inner.frames.len(), keepers),
         strip_next: String::new(),
     }
 }
@@ -789,7 +776,7 @@ pub fn install(app: &App, frames: Option<usize>, zoom_preset: Option<&str>) -> S
     state.set_boxes(ModelRc::new(VecModel::from(Vec::<LoupeBox>::new())));
     state.set_strip_photo(70.0);
     state.set_strip_height(120.0);
-    state.set_strip_head(burst_head(1, count, keepers).into());
+    state.set_strip_head(strip_head(count, keepers).into());
     state.set_strip_next("".into());
 
     let first = &frames_rows[0];
@@ -1135,13 +1122,6 @@ pub fn install(app: &App, frames: Option<usize>, zoom_preset: Option<&str>) -> S
             lock(&shared).strip.length()
         });
     }
-    {
-        let shared = shared.clone();
-        app.global::<LoupeState>()
-            .on_strip_reveal_to(move |offset, view, row, _shape| {
-                lock(&shared).strip.reveal(offset, view, row)
-            });
-    }
 
     // The filmstrip's thumbnails, decoded off the event loop and set into
     // their rows there.
@@ -1289,9 +1269,20 @@ mod tests {
         let image = i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, "Photo")
             .next()
             .expect("the picture is named");
+        // The title bar sits above the page, so the stage's own place is the
+        // origin the picture is measured from (40 px down).
+        let stage =
+            i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, "Photo stage")
+                .next()
+                .expect("the stage is named");
         let at = image.absolute_position();
+        let origin = stage.absolute_position();
         let size = image.size();
-        assert_eq!((at.x, at.y), (10.0, 20.0), "the picture is where it was put");
+        assert_eq!(
+            (at.x - origin.x, at.y - origin.y),
+            (10.0, 20.0),
+            "the picture is where it was put"
+        );
         assert_eq!((size.width, size.height), (100.0, 50.0));
     }
 
@@ -1383,14 +1374,6 @@ mod tests {
         assert_eq!(path.matches('M').count(), 30);
         assert!(path.starts_with("M 0 0 L 6 0"));
         assert!(path.ends_with(' '));
-    }
-
-    #[test]
-    fn the_head_line_counts_frames_and_keepers() {
-        assert_eq!(burst_head(1, 1, 0), "Burst 1 · 1 frame");
-        assert_eq!(burst_head(1, 12, 0), "Burst 1 · 12 frames · No keeper");
-        assert_eq!(burst_head(2, 12, 1), "Burst 2 · 12 frames · 1 keeper");
-        assert_eq!(burst_head(1, 12, 3), "Burst 1 · 12 frames · 3 keepers");
     }
 
     #[test]
