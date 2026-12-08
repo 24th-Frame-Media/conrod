@@ -1,0 +1,811 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// The first-run setup wizard (L53a): five short screens that tune Conrod to the
+// photographer, drawn as a modal over whatever page is open. `--page wizard`
+// (or `--sheet wizard`) opens it for a snapshot; `--step N` starts on a screen.
+//
+// Every word and every answer comes from `src/screens/wizard.rs`, which owns
+// the state and the engine calls: this file only draws the models it is given,
+// so a screen is whole before the controller runs and a test can set the
+// global straight. The layout follows `components/SetupWizard.tsx` (head, dot
+// strip, one screen, footer); the look follows the kit's tokens and controls.
+
+import { Theme } from "../theme.slint";
+import {
+    Button, ButtonKind, Checkbox, Chip, IconButton, Radio, Select, StrictnessSlider,
+    ScrollPane, Toast,
+} from "../controls.slint";
+
+/// One shoot type the wizard offers, as a chip: its id, its name and whether
+/// the photographer picked it.
+export struct WizardChip {
+    id: string,
+    text: string,
+    hint: string,
+    on: bool,
+}
+
+/// One heading of the first screen and the shoot types under it.
+export struct WizardGroup {
+    category: string,
+    chips: [WizardChip],
+}
+
+/// One named answer with its hint, repeated for every shoot type that asks.
+export struct WizardOption {
+    title: string,
+    hint: string,
+}
+
+/// "At rally, who is in your pictures?": the shoot type, the question, and
+/// which of `people-options` is picked (0 none, 1 around, 2 faces).
+export struct WizardAsk {
+    id: string,
+    legend: string,
+    answer: int,
+}
+
+/// One reader on the second screen: its name, where it applies, and whether it
+/// is on. A dead one is dimmed and cannot be ticked.
+export struct WizardRead {
+    key: string,
+    label: string,
+    note: string,
+    checked: bool,
+    dead: bool,
+}
+
+/// One model-size radio on the fourth screen.
+export struct WizardSize {
+    size: string,
+    label: string,
+    detail: string,
+    ready: bool,
+    selected: bool,
+    recommended: bool,
+}
+
+/// One line of the last screen: a shoot type and what Conrod will do there.
+export struct WizardSummary {
+    title: string,
+    sentence: string,
+}
+
+/// Everything the five screens show and all their answers. The controller in
+/// `src/screens/wizard.rs` fills it on open and after every answer; a test sets
+/// it directly.
+export global WizardState {
+    // ── The head and the footer, the same on every screen ──────────────
+    /// Which of the five screens is up, 0-based.
+    in-out property <int> step: 0;
+    in-out property <int> steps: 5;
+    /// "Step 1 of 5".
+    in-out property <string> step-word: "Step 1 of 5";
+    /// The screen's heading and lede.
+    in-out property <string> title: "";
+    in-out property <string> lede: "";
+    /// The Language row, on the first screen only.
+    in-out property <bool> show-language: true;
+    in-out property <[string]> languages: ["Automatic", "English"];
+    in-out property <int> language: 1;
+    in-out property <bool> back-visible: false;
+    in-out property <string> next-text: "Next";
+    in-out property <bool> next-primary: true;
+    in-out property <bool> saving: false;
+    /// A note at the window's foot: a failed save, while the sheet stays up.
+    in-out property <string> notice: "";
+    in-out property <bool> notice-bad: false;
+
+    // ── Step 1: what you shoot ─────────────────────────────────────────
+    in-out property <[WizardGroup]> groups: [];
+    /// The default shoot type, when there is more than one: the list is the
+    /// picks in their saved order, the first one is the default.
+    in-out property <bool> show-default: false;
+    in-out property <[string]> default-options: [];
+    in-out property <int> default-index: 0;
+    /// The one-pick case: "New imports will start as {type}."
+    in-out property <bool> show-single: false;
+    in-out property <string> single-note: "";
+
+    // ── Step 2: people and reading ─────────────────────────────────────
+    in-out property <[WizardAsk]> asks: [];
+    in-out property <[WizardOption]> people-options: [];
+    in-out property <[WizardRead]> reads: [];
+
+    // ── Step 3: how picky ──────────────────────────────────────────────
+    /// "Always the same level": one blur strictness for every album.
+    in-out property <bool> blur-same: false;
+    in-out property <int> strictness: 2;
+    in-out property <[string]> strictness-labels: ["Critical", "Strict", "Moderate", "Lenient"];
+    in-out property <string> strictness-hint: "";
+    in-out property <bool> moments: true;
+
+    // ── Step 4: this computer ──────────────────────────────────────────
+    /// "Checking your graphics card", until the engine has answered.
+    in-out property <bool> checking: true;
+    in-out property <string> gpu-name: "";
+    in-out property <string> gpu-memory: "";
+    in-out property <bool> show-sizes: false;
+    in-out property <[WizardSize]> sizes: [];
+    /// Why the built-in reader cannot run here; empty when it can (or is not
+    /// known yet).
+    in-out property <string> vision-warning: "";
+    in-out property <string> vision-consequence: "";
+    in-out property <bool> vision-unavailable: false;
+    in-out property <bool> show-vision: false;
+    in-out property <string> vision-title: "";
+    in-out property <string> vision-hint: "";
+    in-out property <string> vision-needs: "";
+    in-out property <bool> vision: false;
+    /// Why the moment judge cannot run here; empty when it can.
+    in-out property <string> decider-warning: "";
+    in-out property <bool> show-decider: false;
+    in-out property <string> decider-title: "";
+    in-out property <string> decider-hint: "";
+    in-out property <string> decider-needs: "";
+    in-out property <bool> decider: false;
+
+    // ── Step 5: all set ────────────────────────────────────────────────
+    in-out property <[WizardSummary]> summary: [];
+    in-out property <string> note-vision: "";
+    in-out property <string> note-decider: "";
+
+    // ── The answers, to the controller ─────────────────────────────────
+    callback toggle-shoot(string);
+    callback pick-default(int);
+    callback pick-people(string, int);
+    callback toggle-read(string);
+    callback pick-blur(bool);
+    callback set-strictness(int);
+    callback toggle-moments(bool);
+    callback set-size(string);
+    callback toggle-vision(bool);
+    callback toggle-decider(bool);
+    callback pick-language(int);
+    callback back();
+    callback next();
+    callback skip();
+    /// Save, close, and open Settings for the vision services.
+    callback open-settings();
+    /// A note for the window's toast host (the shell owns the host).
+    callback toast(string, bool);
+}
+
+/// A legend over a group of answers: the kit's quiet small caps line.
+component Legend inherits Text {
+    color: Theme.text-muted;
+    font-size: Theme.font-xs;
+    font-weight: Theme.weight-medium;
+    vertical-alignment: center;
+    height: self.preferred-height;
+}
+
+/// A plate around one answer: the radio or tick, and its hint under it.
+component AnswerPlate inherits Rectangle {
+    in property <bool> chosen: false;
+    in property <bool> dimmed: false;
+    in property <string> label;
+    callback toggled();
+    height: row.preferred-height + 2 * Theme.space-2;
+    border-radius: Theme.radius-md;
+    border-width: 1px;
+    border-color: root.chosen ? Theme.border-strong : Theme.border;
+    background: root.chosen ? Theme.raised : Theme.base;
+    opacity: root.dimmed ? 0.55 : 1;
+    // Under the answers: a press on the plate away from the control is the
+    // label's press, as the React `<label>` wraps the whole row.
+    ta := TouchArea {
+        enabled: !root.dimmed;
+        mouse-cursor: root.dimmed ? MouseCursor.default : MouseCursor.pointer;
+        clicked => { root.toggled(); }
+    }
+    row := VerticalLayout {
+        x: Theme.space-3;
+        y: Theme.space-2;
+        width: parent.width - 2 * Theme.space-3;
+        spacing: 2px;
+        @children
+    }
+}
+
+/// The setup wizard's modal: a dim backdrop, the sheet, and one screen of the
+/// five. Shown by the page check in `app.slint`.
+export component WizardSheet inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: transparent;
+
+    // The dimming over the page, as the import sheet dims it.
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #000000a0;
+    }
+
+    keys := FocusScope {
+        width: 100%;
+        height: 100%;
+        // Enter goes on, Escape skips the whole setup, exactly as React's
+        // window listener does. A focused button or select keeps its own keys.
+        key-pressed(e) => {
+            if (WizardState.saving) { return reject; }
+            if (e.text == Key.Escape) {
+                WizardState.skip();
+                return accept;
+            }
+            if (e.text == Key.Return) {
+                WizardState.next();
+                return accept;
+            }
+            return reject;
+        }
+        init => { self.focus(); }
+
+        plate := Rectangle {
+            accessible-role: groupbox;
+            accessible-label: WizardState.title;
+            x: (root.width - self.width) / 2;
+            // Top-anchored as React draws it, so the footer does not move
+            // between screens.
+            y: max(Theme.space-5, root.height * 8 / 100);
+            width: min(640px, root.width - 2 * Theme.space-5);
+            height: min(max(480px, outer.preferred-height), root.height * 84 / 100);
+            background: Theme.sheet;
+            border-radius: Theme.radius-lg;
+            border-width: 1px;
+            border-color: Theme.border;
+            drop-shadow-blur: 32px;
+            drop-shadow-color: #00000099;
+
+            // Skip setup: the X at the corner, out of the head's way.
+            skip-button := IconButton {
+                x: parent.width - self.width - 14px;
+                y: 14px;
+                icon: @image-url("../icons/x.svg");
+                label: @tr("Skip setup");
+                shortcut: @tr("Esc");
+                enabled: !WizardState.saving;
+                clicked => { WizardState.skip(); }
+            }
+
+            outer := VerticalLayout {
+                padding-top: Theme.space-5;
+                padding-left: 32px;
+                padding-right: 32px;
+                padding-bottom: Theme.space-4;
+                spacing: 0px;
+
+                // Step {n} of 5, and the language on the first screen.
+                head := HorizontalLayout {
+                    height: Theme.control-height;
+                    spacing: Theme.space-3;
+                    alignment: center;
+                    Text {
+                        text: WizardState.step-word;
+                        color: Theme.text-muted;
+                        font-size: Theme.font-xs;
+                        vertical-alignment: center;
+                    }
+                    Rectangle { horizontal-stretch: 1; background: transparent; }
+                    if WizardState.show-language: HorizontalLayout {
+                        spacing: Theme.space-2;
+                        alignment: center;
+                        Text {
+                            text: @tr("Language");
+                            color: Theme.text-muted;
+                            font-size: Theme.font-xs;
+                            vertical-alignment: center;
+                        }
+                        lang := Select {
+                            width: 150px;
+                            options: WizardState.languages;
+                            current: WizardState.language;
+                            label: @tr("Language");
+                            picked(i) => { WizardState.pick-language(i); }
+                        }
+                    }
+                }
+
+                Rectangle { height: Theme.space-2; }
+
+                // The five dots: past grey, the current one amber.
+                dots := HorizontalLayout {
+                    height: 3px;
+                    spacing: Theme.space-2;
+                    for i in WizardState.steps: Rectangle {
+                        width: 28px;
+                        height: 3px;
+                        border-radius: Theme.radius-sm;
+                        background: i == WizardState.step ? Theme.accent
+                            : i < WizardState.step ? Theme.text-muted
+                            : Theme.border;
+                    }
+                }
+
+                Rectangle { height: Theme.space-4; }
+
+                // One screen: the longest one scrolls here, the footer stays.
+                screen := ScrollPane {
+                    vertical-stretch: 1;
+                    min-height: 0px;
+                    preferred-height: body.preferred-height;
+                    content-height: body.preferred-height;
+                    content-width: self.visible-width;
+                    body := VerticalLayout {
+                        width: screen.visible-width - Theme.scrollbar-band;
+                        spacing: 0px;
+                        section := VerticalLayout {
+                            spacing: Theme.space-2;
+                            Text {
+                                text: WizardState.title;
+                                color: Theme.text;
+                                font-size: Theme.font-xl;
+                                font-weight: Theme.weight-semibold;
+                                height: self.preferred-height;
+                                wrap: word-wrap;
+                            }
+                            Text {
+                                text: WizardState.lede;
+                                color: Theme.text-muted;
+                                font-size: Theme.font-md;
+                                height: self.preferred-height;
+                                wrap: word-wrap;
+                            }
+
+                            // ── Step 1: what you shoot ───────────────────
+                            if WizardState.step == 0: VerticalLayout {
+                                spacing: Theme.space-4;
+                                for group in WizardState.groups: VerticalLayout {
+                                    spacing: Theme.space-2;
+                                    Legend { text: group.category; }
+                                    FlexboxLayout {
+                                        spacing: Theme.space-2;
+                                        flex-wrap: wrap;
+                                        for chip in group.chips: HorizontalLayout {
+                                            Chip {
+                                                text: chip.text;
+                                                shows-count: false;
+                                                on: chip.on;
+                                                name: chip.text;
+                                                clicked(ctrl) => { WizardState.toggle-shoot(chip.id); }
+                                            }
+                                        }
+                                    }
+                                }
+                                if WizardState.show-default: HorizontalLayout {
+                                    spacing: Theme.space-3;
+                                    alignment: center;
+                                    Text {
+                                        text: @tr("New imports start as");
+                                        color: Theme.text-secondary;
+                                        font-size: Theme.font-sm;
+                                        vertical-alignment: center;
+                                    }
+                                    def := Select {
+                                        width: 240px;
+                                        options: WizardState.default-options;
+                                        current: WizardState.default-index;
+                                        label: @tr("New imports start as");
+                                        picked(i) => { WizardState.pick-default(i); }
+                                    }
+                                }
+                                if WizardState.show-single: Text {
+                                    text: WizardState.single-note;
+                                    color: Theme.text-muted;
+                                    font-size: Theme.font-xs;
+                                    height: self.preferred-height;
+                                    wrap: word-wrap;
+                                }
+                            }
+
+                            // ── Step 2: people and reading ───────────────
+                            if WizardState.step == 1: VerticalLayout {
+                                spacing: Theme.space-5;
+                                for ask in WizardState.asks: VerticalLayout {
+                                    spacing: Theme.space-2;
+                                    Legend { text: ask.legend; }
+                                    for opt[i] in WizardState.people-options: AnswerPlate {
+                                        chosen: ask.answer == i;
+                                        label: opt.title;
+                                        toggled => { WizardState.pick-people(ask.id, i); }
+                                        Radio {
+                                            label: opt.title;
+                                            checked: ask.answer == i;
+                                            toggled => { WizardState.pick-people(ask.id, i); }
+                                        }
+                                        Text {
+                                            text: opt.hint;
+                                            color: Theme.text-muted;
+                                            font-size: Theme.font-xs;
+                                            height: self.preferred-height;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+                                }
+                                VerticalLayout {
+                                    spacing: Theme.space-2;
+                                    Legend { text: @tr("What should Conrod read?"); }
+                                    Text {
+                                        text: @tr("Ticked ones come from what you shoot. Each works only where it can: numbers on subjects that wear them, names from faces.");
+                                        color: Theme.text-muted;
+                                        font-size: Theme.font-xs;
+                                        height: self.preferred-height;
+                                        wrap: word-wrap;
+                                    }
+                                    for read in WizardState.reads: AnswerPlate {
+                                        chosen: read.checked && !read.dead;
+                                        dimmed: read.dead;
+                                        label: read.label;
+                                        toggled => { WizardState.toggle-read(read.key); }
+                                        Checkbox {
+                                            label: read.label;
+                                            checked: read.checked && !read.dead;
+                                            enabled: !read.dead;
+                                            toggled => { WizardState.toggle-read(read.key); }
+                                        }
+                                        if read.note != "": Text {
+                                            text: read.note;
+                                            color: Theme.text-muted;
+                                            font-size: Theme.font-xs;
+                                            height: self.preferred-height;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+                                }
+                            }
+
+                            // ── Step 3: how picky ────────────────────────
+                            if WizardState.step == 2: VerticalLayout {
+                                spacing: Theme.space-5;
+                                VerticalLayout {
+                                    spacing: Theme.space-2;
+                                    Legend { text: @tr("Blur check"); }
+                                    AnswerPlate {
+                                        chosen: !WizardState.blur-same;
+                                        label: @tr("Match each shoot type");
+                                        toggled => { WizardState.pick-blur(false); }
+                                        Radio {
+                                            label: @tr("Match each shoot type");
+                                            checked: !WizardState.blur-same;
+                                            toggled => { WizardState.pick-blur(false); }
+                                        }
+                                        Text {
+                                            text: @tr("Strict for portraits and property, forgiving for concerts and rally. The usual choice.");
+                                            color: Theme.text-muted;
+                                            font-size: Theme.font-xs;
+                                            height: self.preferred-height;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+                                    AnswerPlate {
+                                        chosen: WizardState.blur-same;
+                                        label: @tr("Always the same level");
+                                        toggled => { WizardState.pick-blur(true); }
+                                        Radio {
+                                            label: @tr("Always the same level");
+                                            checked: WizardState.blur-same;
+                                            toggled => { WizardState.pick-blur(true); }
+                                        }
+                                        Text {
+                                            text: @tr("One level for every new album. You can still change it per album.");
+                                            color: Theme.text-muted;
+                                            font-size: Theme.font-xs;
+                                            height: self.preferred-height;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+                                    if WizardState.blur-same: VerticalLayout {
+                                        padding-left: Theme.space-3;
+                                        padding-right: Theme.space-3;
+                                        spacing: 0px;
+                                        StrictnessSlider {
+                                            level: WizardState.strictness;
+                                            labels: WizardState.strictness-labels;
+                                            label: @tr("Strictness");
+                                            selected(level) => { WizardState.set-strictness(level); }
+                                        }
+                                        if WizardState.strictness-hint != "": Text {
+                                            text: WizardState.strictness-hint;
+                                            color: Theme.text-muted;
+                                            font-size: Theme.font-xs;
+                                            height: self.preferred-height;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+                                }
+                                VerticalLayout {
+                                    spacing: Theme.space-2;
+                                    Legend { text: @tr("Moments"); }
+                                    AnswerPlate {
+                                        chosen: WizardState.moments;
+                                        label: @tr("Let moments help choose keepers");
+                                        toggled => { WizardState.toggle-moments(!WizardState.moments); }
+                                        Checkbox {
+                                            label: @tr("Let moments help choose keepers");
+                                            checked: WizardState.moments;
+                                            toggled => { WizardState.toggle-moments(!WizardState.moments); }
+                                        }
+                                        Text {
+                                            text: @tr("Conrod spots a first kiss, tyre smoke or a jump at its peak, and uses it to choose between frames that are equally sharp. It can be wrong, so a moment it is not sure about is only labelled Maybe. It never rescues a blurred frame and never pushes a sharp one down.");
+                                            color: Theme.text-muted;
+                                            font-size: Theme.font-xs;
+                                            height: self.preferred-height;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+                                }
+                            }
+
+                            // ── Step 4: this computer ────────────────────
+                            if WizardState.step == 3: VerticalLayout {
+                                spacing: Theme.space-3;
+                                Rectangle {
+                                    height: hardware.preferred-height + 2 * Theme.space-4;
+                                    background: Theme.base;
+                                    border-radius: Theme.radius-md;
+                                    border-width: 1px;
+                                    border-color: Theme.border;
+                                    hardware := VerticalLayout {
+                                        x: Theme.space-4;
+                                        y: Theme.space-4;
+                                        width: parent.width - 2 * Theme.space-4;
+                                        spacing: Theme.space-3;
+                                        if WizardState.checking: Text {
+                                        text: @tr("Checking your graphics card");
+                                        color: Theme.text-muted;
+                                        font-size: Theme.font-sm;
+                                        height: self.preferred-height;
+                                        wrap: word-wrap;
+                                    }
+                                    if !WizardState.checking: HorizontalLayout {
+                                        spacing: Theme.space-2;
+                                        alignment: center;
+                                        Text {
+                                            text: WizardState.gpu-name;
+                                            color: Theme.text;
+                                            font-size: Theme.font-sm;
+                                            font-weight: Theme.weight-medium;
+                                            vertical-alignment: center;
+                                            overflow: elide;
+                                        }
+                                        if WizardState.gpu-memory != "": Text {
+                                            text: WizardState.gpu-memory;
+                                            color: Theme.text-muted;
+                                            font-size: Theme.font-sm;
+                                            vertical-alignment: center;
+                                            overflow: elide;
+                                        }
+                                    }
+                                    if WizardState.show-sizes: VerticalLayout {
+                                        spacing: Theme.space-2;
+                                        Legend { text: @tr("Model size"); }
+                                        Text {
+                                            text: @tr("Smaller and faster needs less video memory and reads about as well. Change it any time in Settings.");
+                                            color: Theme.text-muted;
+                                            font-size: Theme.font-xs;
+                                            height: self.preferred-height;
+                                            wrap: word-wrap;
+                                        }
+                                        for option in WizardState.sizes: AnswerPlate {
+                                            chosen: option.selected;
+                                            dimmed: !option.ready;
+                                            label: option.label;
+                                            toggled => { WizardState.set-size(option.size); }
+                                            HorizontalLayout {
+                                                spacing: Theme.space-2;
+                                                alignment: start;
+                                                Radio {
+                                                    label: option.label;
+                                                    checked: option.selected;
+                                                    enabled: option.ready;
+                                                    toggled => { WizardState.set-size(option.size); }
+                                                }
+                                            }
+                                            if option.detail != "": Text {
+                                                text: option.detail;
+                                                color: option.recommended ? Theme.accent-text : Theme.text-muted;
+                                                font-size: Theme.font-xs;
+                                                height: self.preferred-height;
+                                                wrap: word-wrap;
+                                            }
+                                        }
+                                    }
+                                    if WizardState.vision-warning != "": Text {
+                                        text: WizardState.vision-warning;
+                                        color: Theme.text-muted;
+                                        font-size: Theme.font-xs;
+                                        height: self.preferred-height;
+                                        wrap: word-wrap;
+                                    }
+                                    if WizardState.vision-consequence != "": Text {
+                                        text: WizardState.vision-consequence;
+                                        color: Theme.text-muted;
+                                        font-size: Theme.font-xs;
+                                        height: self.preferred-height;
+                                        wrap: word-wrap;
+                                    }
+                                    if WizardState.vision-unavailable: Text {
+                                        text: @tr("The photo helper for this computer is not out yet.");
+                                        color: Theme.text-muted;
+                                        font-size: Theme.font-xs;
+                                        height: self.preferred-height;
+                                        wrap: word-wrap;
+                                    }
+                                    if WizardState.show-vision: AnswerPlate {
+                                        chosen: WizardState.vision;
+                                        label: WizardState.vision-title;
+                                        toggled => { WizardState.toggle-vision(!WizardState.vision); }
+                                        Checkbox {
+                                            label: WizardState.vision-title;
+                                            checked: WizardState.vision;
+                                            toggled => { WizardState.toggle-vision(!WizardState.vision); }
+                                        }
+                                        Text {
+                                            text: WizardState.vision-hint;
+                                            color: Theme.text-muted;
+                                            font-size: Theme.font-xs;
+                                            height: self.preferred-height;
+                                            wrap: word-wrap;
+                                        }
+                                        Text {
+                                            text: WizardState.vision-needs;
+                                            color: Theme.text-muted;
+                                            font-size: Theme.font-xs;
+                                            height: self.preferred-height;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+                                    if WizardState.decider-warning != "": Text {
+                                        text: WizardState.decider-warning;
+                                        color: Theme.text-muted;
+                                        font-size: Theme.font-xs;
+                                        height: self.preferred-height;
+                                        wrap: word-wrap;
+                                    }
+                                    if WizardState.show-decider: AnswerPlate {
+                                        chosen: WizardState.decider;
+                                        label: WizardState.decider-title;
+                                        toggled => { WizardState.toggle-decider(!WizardState.decider); }
+                                        Checkbox {
+                                            label: WizardState.decider-title;
+                                            checked: WizardState.decider;
+                                            toggled => { WizardState.toggle-decider(!WizardState.decider); }
+                                        }
+                                        Text {
+                                            text: WizardState.decider-hint;
+                                            color: Theme.text-muted;
+                                            font-size: Theme.font-xs;
+                                            height: self.preferred-height;
+                                            wrap: word-wrap;
+                                        }
+                                        Text {
+                                            text: WizardState.decider-needs;
+                                            color: Theme.text-muted;
+                                            font-size: Theme.font-xs;
+                                            height: self.preferred-height;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+                                }
+                                }
+                                HorizontalLayout {
+                                    spacing: Theme.space-1;
+                                    alignment: center;
+                                    Text {
+                                        text: @tr("Other vision models and services are set up in Settings.");
+                                        color: Theme.text-muted;
+                                        font-size: Theme.font-xs;
+                                        horizontal-stretch: 1;
+                                        height: self.preferred-height;
+                                        wrap: word-wrap;
+                                    }
+                                    Button {
+                                        kind: ButtonKind.ghost;
+                                        text: @tr("Finish and open Settings");
+                                        enabled: !WizardState.saving;
+                                        clicked => { WizardState.open-settings(); }
+                                    }
+                                }
+                            }
+
+                            // ── Step 5: all set ──────────────────────────
+                            if WizardState.step == 4: VerticalLayout {
+                                spacing: Theme.space-3;
+                                VerticalLayout {
+                                    spacing: Theme.space-3;
+                                    for line[i] in WizardState.summary: Rectangle {
+                                        height: summary-row.preferred-height + 2 * Theme.space-3;
+                                        border-radius: Theme.radius-md;
+                                        border-width: 1px;
+                                        border-color: Theme.border;
+                                        background: Theme.base;
+                                        summary-row := VerticalLayout {
+                                            x: Theme.space-3;
+                                            y: Theme.space-3;
+                                            width: parent.width - 2 * Theme.space-3;
+                                            spacing: Theme.space-1;
+                                            HorizontalLayout {
+                                                spacing: Theme.space-2;
+                                                alignment: center;
+                                                Text {
+                                                    text: line.title;
+                                                    color: Theme.text;
+                                                    font-size: Theme.font-sm;
+                                                    font-weight: Theme.weight-medium;
+                                                    vertical-alignment: center;
+                                                }
+                                                if i == 0: Text {
+                                                    text: @tr("new imports");
+                                                    color: Theme.accent-text;
+                                                    font-size: Theme.font-xs;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
+                                            Text {
+                                                text: line.sentence;
+                                                color: Theme.text-secondary;
+                                                font-size: Theme.font-xs;
+                                                height: self.preferred-height;
+                                                wrap: word-wrap;
+                                            }
+                                        }
+                                    }
+                                }
+                                if WizardState.note-vision != "": Text {
+                                    text: WizardState.note-vision;
+                                    color: Theme.text-muted;
+                                    font-size: Theme.font-xs;
+                                    height: self.preferred-height;
+                                    wrap: word-wrap;
+                                }
+                                if WizardState.note-decider != "": Text {
+                                    text: WizardState.note-decider;
+                                    color: Theme.text-muted;
+                                    font-size: Theme.font-xs;
+                                    height: self.preferred-height;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                        Rectangle { height: Theme.space-1; background: transparent; }
+                    }
+                }
+
+                Rectangle { height: Theme.space-4; }
+                Rectangle { height: 1px; background: Theme.border; }
+                Rectangle { height: Theme.space-4; }
+
+                // Back on every screen but the first; Next, Skip this step,
+                // Save and finish, or Saving… on the last.
+                actions := HorizontalLayout {
+                    height: Theme.control-height;
+                    spacing: Theme.space-3;
+                    alignment: end;
+                    Rectangle { horizontal-stretch: 1; background: transparent; }
+                    if WizardState.back-visible: Button {
+                        text: @tr("Back");
+                        kind: ButtonKind.ghost;
+                        enabled: !WizardState.saving;
+                        clicked => { WizardState.back(); }
+                    }
+                    Button {
+                        text: WizardState.next-text;
+                        kind: WizardState.next-primary ? ButtonKind.primary : ButtonKind.ghost;
+                        enabled: !WizardState.saving;
+                        clicked => { WizardState.next(); }
+                    }
+                }
+            }
+        }
+    }
+
+    // A note over the foot: a save that did not finish, edits kept.
+    if WizardState.notice != "": Toast {
+        x: (root.width - self.width) / 2;
+        y: root.height - self.height - Theme.space-5;
+        width: min(420px, root.width - 2 * Theme.space-5);
+        text: WizardState.notice;
+        bad: WizardState.notice-bad;
+        dismissed => { WizardState.notice = ""; }
+    }
+}

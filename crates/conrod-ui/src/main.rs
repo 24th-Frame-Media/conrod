@@ -60,7 +60,14 @@ fn run() -> Result<(), String> {
     let app = App::new().map_err(|error| format!("building the window: {error}"))?;
     {
         let state = app.global::<AppState>();
-        state.set_page(cli.page.clone().into());
+        // `--sheet wizard` opens the modal over the page it is asked for; the
+        // page itself is the wizard until the shell owns the overlay slot.
+        let page = if cli.sheet.as_deref() == Some("wizard") {
+            "wizard"
+        } else {
+            cli.page.as_str()
+        };
+        state.set_page(page.into());
         state.set_dev(dev);
         state.set_title(if dev { "Conrod [DEV]" } else { "Conrod" }.into());
     }
@@ -213,6 +220,7 @@ fn run() -> Result<(), String> {
     // manifest (Phase 8.4).
     update::launch_check(&app);
 
+    let wizard_step = cli.step.unwrap_or(0);
     let adopt = slint::Timer::default();
     let adopted = std::rc::Rc::new(std::cell::Cell::new(false));
     {
@@ -256,6 +264,9 @@ fn run() -> Result<(), String> {
                     {
                         *exec.borrow_mut() = Some(bridge::exec::Exec::new(engine.clone()));
                         *pump.borrow_mut() = Some(Pump::start(engine, &app));
+                        // The wizard's controller: its answers, the card it
+                        // asks about, and the one save.
+                        screens::wizard::install(&app, Some(exec.clone()), wizard_step);
                         adopted.set(true);
                     }
                 }
@@ -347,6 +358,8 @@ struct Cli {
     press: Option<String>,
     keys: Option<String>,
     sheet: Option<String>,
+    /// The wizard screen `--page wizard` opens on.
+    step: Option<usize>,
     help: bool,
 }
 
@@ -377,13 +390,20 @@ impl Cli {
                 "--state" => cli.state = Some(value("--state")?),
                 "--theme" => cli.theme = Some(value("--theme")?),
                 "--snapshot" => cli.snapshot = Some(PathBuf::from(value("--snapshot")?)),
-                "--window-size" => {
-                    let text = value("--window-size")?;
+                "--window-size" | "--size" => {
+                    let text = value(&arg)?;
                     cli.window_size = Some(parse_size(&text)?);
                 }
                 "--press" => cli.press = Some(value("--press")?),
                 "--keys" => cli.keys = Some(value("--keys")?),
                 "--sheet" => cli.sheet = Some(value("--sheet")?),
+                "--step" => {
+                    let text = value("--step")?;
+                    cli.step = Some(
+                        text.parse()
+                            .map_err(|error| format!("--step {text}: {error}"))?,
+                    );
+                }
                 "--help" | "-h" => cli.help = true,
                 other => return Err(format!("unknown argument {other}\n{}", usage())),
             }
@@ -405,9 +425,10 @@ fn usage() -> &'static str {
   --page NAME            the page to open (default: splash)
   --state NAME           open a page in this state (screens from L11)
   --theme NAME           charcoal, grey or light (theme from L11)
-  --window-size WxH      open at this logical size, e.g. 1440x920
+  --window-size WxH      open at this logical size, e.g. 1440x920 (also --size)
   --snapshot FILE        write a PNG once the window is idle, then quit
   --sheet NAME           open a sheet before the snapshot (sheets from L13)
+  --step N               the wizard screen to open on, 0 to 4 (L53a)
   --press KEY            press a key before the snapshot
   --keys \"...\"           send these keys before the snapshot"
 }

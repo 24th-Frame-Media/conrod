@@ -4,6 +4,7 @@
 
 import { AppState, Startup } from "globals.slint";
 import { KitPage, KitState } from "panel/kit.slint";
+import { WizardSheet } from "panel/wizard.slint";
 
 // Every global and struct the Rust side names must be exported from the
 // window, not just the file that defines it.
@@ -14,6 +15,10 @@ export {
     DeciderCurrent, DeciderBar, DeciderSaid, DeciderRecent, UpdateState,
 } from "globals.slint";
 export { KitState } from "panel/kit.slint";
+export {
+    WizardState, WizardChip, WizardGroup, WizardOption, WizardAsk, WizardRead,
+    WizardSize, WizardSummary,
+} from "panel/wizard.slint";
 export { Theme } from "theme.slint";
 export { ChipData, RangeFacet, BarPart, ToastNote } from "controls.slint";
 
@@ -164,5 +169,11 @@ export component App inherits Window {
     // The control kit's gallery (L12): every shared control over sample data.
     KitPage {
         visible: AppState.page == "kit";
+    }
+
+    // The first-run setup wizard (L53a): five short screens as a modal over
+    // the page. `--page wizard` (or `--sheet wizard`) opens it for a snapshot.
+    WizardSheet {
+        visible: AppState.page == "wizard";
     }
 }
