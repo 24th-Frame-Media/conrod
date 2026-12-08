@@ -38,6 +38,12 @@ impl Real {
 
 impl EngineApi for Real {
     fn call(&self, action: &str, args: Value) -> anyhow::Result<Value> {
+        // The folder chooser is not an engine command (React called it through
+        // Tauri's dialog plugin), but it is one of the API's actions and the
+        // window asks for it on the command pool like any other.
+        if action == "choose_folder" {
+            return Ok(json!(super::api::pick_folder()?));
+        }
         self.desktop
             .dispatch(action, args)
             .map_err(anyhow::Error::msg)

@@ -349,6 +349,105 @@ pub fn wizard_presets() -> Vec<&'static str> {
         .collect()
 }
 
+/// One entry of a shoot-type picker: the id the engine stores, the words the
+/// list shows, the hint under the control, and whether the backend still
+/// offers it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShootTypeOption {
+    pub id: String,
+    pub label: String,
+    pub hint: String,
+    pub enabled: bool,
+}
+
+/// A group's own general preset as the picker names it.
+fn general_label(group: &Group) -> String {
+    match group.general_title {
+        Some(title) => t(title, None, None),
+        None => t("{group} · general", Some(&[("group", t(group.title, None, None))]), None),
+    }
+}
+
+/// A type inside a group as the picker names it.
+fn child_label(group: &Group, choice: &Choice) -> String {
+    t(
+        "{group} · {type}",
+        Some(&[
+            ("group", t(group.title, None, None)),
+            ("type", t(choice.title, None, None)),
+        ]),
+        None,
+    )
+}
+
+fn group_of(preset: &str) -> Option<(&'static Group, Option<&'static Choice>)> {
+    for group in WIZARD_GROUPS.iter() {
+        if group.id == preset {
+            return Some((group, None));
+        }
+        if let Some(choice) = group.choices.iter().find(|choice| choice.id == preset) {
+            return Some((group, Some(choice)));
+        }
+    }
+    None
+}
+
+/// Whether the backend still offers a preset. The engine's capability table
+/// (`settings.preset_overrides`, preset id → enabled) decides; a preset it does
+/// not mention stays on, which is how all of them start.
+fn preset_enabled(settings: Option<&Value>, preset: &str) -> bool {
+    settings
+        .and_then(|settings| settings.get("preset_overrides"))
+        .and_then(|overrides| overrides.get(preset))
+        .and_then(Value::as_bool)
+        .unwrap_or(true)
+}
+
+/// The shoot types a picker offers, in the groups the Import sheet uses: each
+/// group's general preset first, then its types. Flat, because Slint's menus
+/// draw no `optgroup` headings. `Auto` is absent: it is an album state, and the
+/// engine's profile takes only real presets.
+pub fn shoot_type_options(settings: Option<&Value>) -> Vec<ShootTypeOption> {
+    let mut options = Vec::new();
+    for group in WIZARD_GROUPS.iter() {
+        options.push(ShootTypeOption {
+            id: group.id.to_string(),
+            label: general_label(group),
+            hint: t(group.hint, None, None),
+            enabled: preset_enabled(settings, group.id),
+        });
+        for choice in group.choices.iter().filter(|choice| choice.id != group.id) {
+            options.push(ShootTypeOption {
+                id: choice.id.to_string(),
+                label: child_label(group, choice),
+                hint: t(choice.hint, None, None),
+                enabled: preset_enabled(settings, choice.id),
+            });
+        }
+    }
+    options
+}
+
+/// The words a chosen shoot type shows in a picker; an unknown id reads as
+/// itself, as React's `profileLabel` did.
+pub fn shoot_type_label(preset: &str) -> String {
+    match group_of(preset) {
+        Some((group, Some(choice))) => child_label(group, choice),
+        Some((group, None)) => general_label(group),
+        None => preset.to_string(),
+    }
+}
+
+/// The hint under a picker: the chosen type's own, else its group's, so a
+/// group's general preset never borrows a type's sentence.
+pub fn shoot_type_hint(preset: &str) -> String {
+    match group_of(preset) {
+        Some((_, Some(choice))) => t(choice.hint, None, None),
+        Some((group, None)) => t(group.hint, None, None),
+        None => String::new(),
+    }
+}
+
 fn choice_of(id: &str) -> Option<&'static Choice> {
     WIZARD_GROUPS
         .iter()
@@ -927,6 +1026,64 @@ mod tests {
             !presets.contains(&"auto"),
             "the wizard deliberately does not offer Auto"
         );
+    }
+
+    #[test]
+    fn the_shoot_type_picker_lists_the_backends_enabled_presets_group_by_group() {
+        let all = shoot_type_options(None);
+        assert_eq!(all.len(), 40);
+        // Each group's general preset comes first, named as Import names it.
+        assert_eq!(all[0].id, "motorsport");
+        assert_eq!(all[0].label, "Motorsport · general");
+        assert_eq!(all[1].id, "motorsport-track");
+        assert_eq!(all[1].label, "Motorsport · Track days");
+        assert!(all.iter().all(|option| option.enabled));
+        // A group with its own general name says so ("Heavy vehicles").
+        let vehicles = all
+            .iter()
+            .find(|option| option.id == "heavy-vehicle")
+            .expect("the Vehicles group");
+        assert_eq!(vehicles.label, "Heavy vehicles");
+        // Nothing is duplicated, and every id is one the engine stores.
+        let unique: std::collections::BTreeSet<&str> =
+            all.iter().map(|option| option.id.as_str()).collect();
+        assert_eq!(unique.len(), all.len());
+        for option in all.iter() {
+            assert!(
+                conrod_core::profile::ShootPreset::from_name(&option.id).is_some(),
+                "{}",
+                option.id
+            );
+        }
+        // The backend disables a preset and the picker carries the flag, not a
+        // filtered list: the screen shows every entry and offers only the on ones.
+        let settings = json!({ "preset_overrides": { "motorsport-track": false } });
+        let listed = shoot_type_options(Some(&settings));
+        assert_eq!(listed.len(), 40);
+        let off = listed
+            .iter()
+            .find(|option| option.id == "motorsport-track")
+            .expect("the disabled entry");
+        assert!(!off.enabled);
+        assert!(listed
+            .iter()
+            .filter(|option| option.id != "motorsport-track")
+            .all(|option| option.enabled));
+    }
+
+    #[test]
+    fn a_chosen_shoot_type_shows_its_own_words_and_hint_and_a_general_one_its_groups() {
+        assert_eq!(shoot_type_label("motorsport-track"), "Motorsport · Track days");
+        assert_eq!(shoot_type_hint("motorsport-track"), "Road cars on a circuit");
+        assert_eq!(shoot_type_label("heavy-vehicle"), "Heavy vehicles");
+        assert_eq!(
+            shoot_type_hint("heavy-vehicle"),
+            "Trucks, buses and heavy gear"
+        );
+        assert_eq!(shoot_type_label("mix"), "Mixed · general");
+        // An unknown id reads as itself, with no hint to borrow.
+        assert_eq!(shoot_type_label("something-new"), "something-new");
+        assert_eq!(shoot_type_hint("something-new"), "");
     }
 
     #[test]

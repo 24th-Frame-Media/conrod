@@ -7,6 +7,7 @@ import { KitPage, KitState } from "panel/kit.slint";
 import { Breadcrumb, TitleBar, WindowEdges } from "panel/titlebar.slint";
 import { Theme } from "theme.slint";
 import { GridState, PhotoGrid } from "panel/photo-grid.slint";
+import { ImportSheet, ImportState } from "panel/import.slint";
 import { ScanPage } from "panel/scan.slint";
 
 // Every global and struct the Rust side names must be exported from the
@@ -20,6 +21,7 @@ export {
 export { KitState } from "panel/kit.slint";
 export { Chrome, Breadcrumb } from "panel/titlebar.slint";
 export { GridState } from "panel/photo-grid.slint";
+export { ImportState } from "panel/import.slint";
 export { Thumb, ThumbChips, CellRow, GridPlace } from "panel/thumb-cell.slint";
 export { ScanState, ScanFoundRow, ScanStepRow, ScanHoldRow, ScanQueueRow, ScanFailedRow } from "panel/scan.slint";
 export { Theme } from "theme.slint";
@@ -229,6 +231,12 @@ export component App inherits Window {
         visible: AppState.page == "scan";
         y: 40px;
         height: parent.height - 40px;
+    }
+
+    // The Import sheet (L46a): over the page while it is open. `--sheet import`
+    // opens it; the shell's Import photos (L34) and Ctrl+I will raise it.
+    ImportSheet {
+        visible: AppState.page == "import" || ImportState.open;
     }
 
     // The resize border last, so its 4 px cells take the edges over every page

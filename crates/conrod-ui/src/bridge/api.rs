@@ -608,11 +608,18 @@ impl Api {
     /// The engine's own folder picker, exactly as the Tauri `choose_folder`
     /// command opened it.
     pub fn choose_folder(&self) -> anyhow::Result<Option<String>> {
-        Ok(rfd::FileDialog::new()
-            .set_title("Choose a photo folder")
-            .pick_folder()
-            .map(|path| path.to_string_lossy().into_owned()))
+        pick_folder()
     }
+}
+
+/// The folder picker behind `choose_folder`. The window reaches it as the one
+/// `choose_folder` action, so a screen can ask for a folder from the command
+/// pool, and `--mock` can answer without opening a dialog.
+pub fn pick_folder() -> anyhow::Result<Option<String>> {
+    Ok(rfd::FileDialog::new()
+        .set_title("Choose a photo folder")
+        .pick_folder()
+        .map(|path| path.to_string_lossy().into_owned()))
 }
 
 #[cfg(test)]

@@ -61,9 +61,16 @@ fn run() -> Result<(), String> {
     let _claim = claim(&root)?;
 
     let app = App::new().map_err(|error| format!("building the window: {error}"))?;
+    // A sheet is a page here, so `--sheet import` and `--page import` both open
+    // the Import sheet over the window; the shell will raise it over any page.
+    let page = if cli.sheet.as_deref() == Some("import") {
+        "import".to_string()
+    } else {
+        cli.page.clone()
+    };
     {
         let state = app.global::<AppState>();
-        state.set_page(cli.page.clone().into());
+        state.set_page(page.clone().into());
         state.set_dev(dev);
         state.set_title(if dev { "Conrod [DEV]" } else { "Conrod" }.into());
     }
@@ -224,6 +231,7 @@ fn run() -> Result<(), String> {
     let adopt = slint::Timer::default();
     let adopted = std::rc::Rc::new(std::cell::Cell::new(false));
     let grid_demo = cli.page == "grid-demo";
+    let import_demo = page == "import";
     {
         let adopted = adopted.clone();
         let weak = app.as_weak();
@@ -268,7 +276,13 @@ fn run() -> Result<(), String> {
                         // The review grid's demo page: the mock album's
                         // frames over the sheet (`--page grid-demo`).
                         if grid_demo {
-                            screens::grid_ctl::install(&app, Some(engine));
+                            screens::grid_ctl::install(&app, Some(engine.clone()));
+                        }
+                        // The Import sheet's demo page (`--page import`,
+                        // `--sheet import`): the mock's settings and a folder
+                        // typed, so the sheet matches the React baseline.
+                        if import_demo {
+                            screens::import::install(&app, Some(engine), true);
                         }
                         adopted.set(true);
                     }
@@ -391,7 +405,7 @@ impl Cli {
                 "--state" => cli.state = Some(value("--state")?),
                 "--theme" => cli.theme = Some(value("--theme")?),
                 "--snapshot" => cli.snapshot = Some(PathBuf::from(value("--snapshot")?)),
-                "--window-size" => {
+                "--window-size" | "--size" => {
                     let text = value("--window-size")?;
                     cli.window_size = Some(parse_size(&text)?);
                 }
@@ -419,7 +433,7 @@ fn usage() -> &'static str {
   --page NAME            the page to open (default: splash)
   --state NAME           open a page in this state (screens from L11)
   --theme NAME           charcoal, grey or light (theme from L11)
-  --window-size WxH      open at this logical size, e.g. 1440x920
+  --window-size WxH      open at this logical size, e.g. 1440x920 (--size works too)
   --snapshot FILE        write a PNG once the window is idle, then quit
   --sheet NAME           open a sheet before the snapshot (sheets from L13)
   --press KEY            press a key before the snapshot
