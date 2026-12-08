@@ -80,3 +80,6 @@ Measured on the laptop over SSH (scheduled task in the user session), 9,349-fram
 - Windows numbers so far: review open 250-345 ms (9,349 frames, borderline vs 300 ms), thumb decode p50
   ~4 ms / p95 ~5.3 ms, lcms 0.20 ms, peak RSS 222-300 MB at one window. Still needed at the physical
   desktop: fling fps, RAM after a full LRU scroll, chrome/drop/HiDPI/loupe by hand.
+- 2026-12-08 handover: orchestrator is now Claude Opus 5.5 (teamclaude/claude-opus-5-5). Workers:
+  tokenrouter/deepseek/deepseek-v4.1-flash-1017-free for well-scoped implementation lanes;
+  subq/subq-savant-1.4 for long lanes, code reading/exploration and vision reviews.
