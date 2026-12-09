@@ -43,7 +43,7 @@ fi
 exec nix develop "$wt" -c bash -c '
   export CARGO_BUILD_BUILD_DIR="$0"
   export CARGO_TARGET_DIR="$1"
-  export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}"
+  export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-8}"
   export LD_LIBRARY_PATH="$0/debug/build${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
   cd "$2"; shift 2
   exec "$@"
