@@ -1,0 +1,1965 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The Review toolbar and stepper (`--page review`), split lane L40a.
+//!
+//! `ui/panel/review-top.slint` draws what this fills: the view switch, the
+//! album title and its sub line, the pipeline stepper and its menu, the
+//! search, the group and order pickers, the thumbnail size, the primary split
+//! and the Shoot menu (`Review.tsx:1059-1132`, items at `:866-1054`).
+//!
+//! Every word is computed here through the ported conrod-view modules:
+//! `workflow` for the steps and the workflow picker, `identify` for the three
+//! counts and the action labels, `rerun` for a stage rerun, `apply` for the
+//! note, `preset_policy`/`wizard` for the shoot type and its lanes,
+//! `subjects` for the album's own noun, `stacks` and `decisions` for the burst
+//! counts, and `facets` for whether the album browses by vehicle. The Slint
+//! tree only lays those strings out.
+//!
+//! Boundaries: the decide strip and the filter sections under the bar are
+//! L40b (their region stays empty), the grid body is L41's, the sheets are
+//! L44's. A menu that asks for a sheet calls `crate::open_sheet`.
+//!
+//! Two React surfaces are drawn here because their owner has not landed:
+//! React's `window.confirm`/`window.prompt` for the album resets and the
+//! rename (L60 owns a native confirm/prompt sheet), and the two remembered
+//! flags (`conrod.autoAdvance`, `conrod.crossStacks`), whose store is main's.
+//! Both are listed under Open in the lane's report.
+
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use std::sync::Arc;
+
+use conrod_view::apply::{apply_line, ApplyLineInput};
+use conrod_view::decisions::reviewed_stacks;
+use conrod_view::i18n::{fmt_number, t, tn};
+use conrod_view::identify::{
+    everything_count, has_readings, identify_action_label, identify_scope_of, keeper_count,
+};
+use conrod_view::preset_policy;
+use conrod_view::rerun::{
+    any_rerun_running, rerun_hint, rerun_label, rerun_started_text, running_rerun, RERUN_STAGES,
+};
+use conrod_view::review::{self, ReviewFrameFacts};
+use conrod_view::review_types::ReviewDetection;
+use conrod_view::stacks;
+use conrod_view::subjects::{subject_words, SubjectWords};
+use conrod_view::types::{Review, ReviewFrame};
+use conrod_view::wizard::WIZARD_GROUPS;
+use conrod_view::workflow::{
+    pipeline_steps, workflow_includes_cull, workflow_includes_identify, workflow_label,
+    workflow_mode_of, PipelineState, WORKFLOW_OPTIONS,
+};
+use serde_json::{json, Value};
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
+
+use crate::bridge::api::Api;
+use crate::bridge::EngineApi;
+use crate::{App, ReviewMenuRow, ReviewStepSeg, ReviewTopState, Shell, Status};
+
+/// What the primary split button does when its main half is pressed. React
+/// picks one of the five by the album's state (`Review.tsx:838-864`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Primary {
+    Cull,
+    Identify,
+    Accept,
+    Export,
+}
+
+/// The album and the bar's own choices, shared by the Slint callbacks.
+struct State {
+    job: Value,
+    settings: Value,
+    review: Review,
+    /// The detections by frame, the shape `identify`'s counts read.
+    dets: HashMap<i64, Vec<ReviewDetection>>,
+    facts: HashMap<i64, ReviewFrameFacts>,
+    keepers: HashSet<i64>,
+    grouping: String,
+    sort: String,
+    search: String,
+    cell: usize,
+    /// React's `useLocalFlag` pair (`Review.tsx:215-216`).
+    auto_advance: bool,
+    cross_stacks: bool,
+    /// The reset waiting for its confirmation; "" for none.
+    reset: String,
+    last_action: String,
+}
+
+/// The Review bar's controller.
+pub struct ReviewCtl {
+    app: slint::Weak<App>,
+    api: Api,
+    album: i64,
+    state: RefCell<State>,
+}
+
+// ---- the album's own values ----------------------------------------------
+
+fn album_own(state: &State, key: &str) -> Option<Value> {
+    state
+        .job
+        .get("settings_json")
+        .and_then(Value::as_str)
+        .and_then(|text| serde_json::from_str::<Value>(text).ok())
+        .and_then(|value| value.get(key).cloned())
+}
+
+/// React's `albumSetting`: the album's own value, else the global one.
+fn album_value(state: &State, key: &str) -> Option<Value> {
+    album_own(state, key).or_else(|| state.settings.get(key).cloned())
+}
+
+fn album_str(state: &State, key: &str) -> Option<String> {
+    album_value(state, key).and_then(|value| value.as_str().map(str::to_string))
+}
+
+fn album_flag(state: &State, key: &str) -> Option<bool> {
+    album_value(state, key).and_then(|value| value.as_bool())
+}
+
+fn job_str(state: &State, key: &str) -> String {
+    state
+        .job
+        .get(key)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string()
+}
+
+fn job_count(state: &State, key: &str) -> i64 {
+    state.job.get(key).and_then(Value::as_i64).unwrap_or(0)
+}
+
+fn count(n: i64) -> String {
+    fmt_number(n as f64)
+}
+
+fn preset_of(state: &State) -> String {
+    album_str(state, "scan_profile")
+        .or_else(|| {
+            state
+                .settings
+                .get("scan_profile")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| "motorsport".to_string())
+}
+
+/// The album's resolved lanes, from the shoot type and its own overrides.
+fn lanes_of(state: &State) -> conrod_core::profile::Lanes {
+    let preset = preset_of(state);
+    let summary = preset_policy::default_summary(Some(&preset));
+    let overrides = album_own(state, "overrides");
+    let user = state.settings.get("user_defaults").cloned();
+    preset_policy::lanes_of(&summary, overrides.as_ref(), user.as_ref())
+}
+
+/// React's `profileLabel` (`types.ts:517-525`): a group's own title, or
+/// "Group · type" for one of its choices. The wizard's `shoot_type_label`
+/// names a group "... · general", which is the picker's wording, not the
+/// toolbar's; a port of `profileLabel` itself is still a G1 follow-up.
+fn profile_label(preset: &str) -> String {
+    for group in WIZARD_GROUPS.iter() {
+        if group.id == preset {
+            return t(group.title, None, None);
+        }
+        if let Some(choice) = group.choices.iter().find(|choice| choice.id == preset) {
+            return t(
+                "{group} · {type}",
+                Some(&[
+                    ("group", t(group.title, None, None)),
+                    ("type", t(choice.title, None, None)),
+                ]),
+                None,
+            );
+        }
+    }
+    preset.to_string()
+}
+
+fn subject_of(state: &State) -> &'static SubjectWords {
+    let lanes = lanes_of(state);
+    subject_words(Some(&lanes))
+}
+
+/// Whether this album browses by vehicle: the shipped `facetsFor` test, read
+/// from the same surfaced lanes (`Review.tsx:374`).
+fn vehicle_browse(state: &State) -> bool {
+    let lanes = lanes_of(state);
+    lanes.numbers || lanes.plates || lanes.make_model
+}
+
+fn status_of(state: &State) -> String {
+    job_str(state, "status")
+}
+
+fn scanning(state: &State) -> bool {
+    status_of(state) == "scanning"
+}
+
+fn identifying(state: &State) -> bool {
+    status_of(state) == "identifying"
+}
+
+fn busy(state: &State) -> bool {
+    scanning(state) || identifying(state)
+}
+
+fn workflow_of(state: &State) -> &'static str {
+    let value = album_str(state, "workflow_mode");
+    workflow_mode_of(value.as_deref())
+}
+
+fn scope_of(state: &State) -> &'static str {
+    let value = album_str(state, "identify_scope");
+    identify_scope_of(value.as_deref())
+}
+
+fn has_read(state: &State) -> bool {
+    has_readings(&state.review.frames, Some(&state.dets))
+}
+
+fn keeper_eligible(state: &State) -> i64 {
+    keeper_count(&state.review.frames, Some(&state.dets), &state.keepers)
+}
+
+fn everything_eligible(state: &State) -> i64 {
+    everything_count(&state.review.frames, Some(&state.dets))
+}
+
+fn scope_eligible(state: &State) -> i64 {
+    if scope_of(state) == "everything" {
+        everything_eligible(state)
+    } else {
+        keeper_eligible(state)
+    }
+}
+
+/// Frames the scan has not measured yet (`Review.tsx:709`).
+fn pending(state: &State) -> i64 {
+    state
+        .review
+        .frames
+        .iter()
+        .filter(|frame| {
+            frame.status != "error"
+                && frame.status != "done"
+                && !state
+                    .facts
+                    .get(&frame.id)
+                    .map(|fact| fact.cull.is_some())
+                    .unwrap_or(false)
+        })
+        .count() as i64
+}
+
+fn scanned(state: &State) -> bool {
+    job_count(state, "total") > 0
+        && job_count(state, "done") >= job_count(state, "total")
+        && !scanning(state)
+}
+
+/// React's `decisionOf` (`stacks.mjs:9-14`). `conrod-view` has no per-frame
+/// port of it yet; the four lines live here until it does.
+fn undecided(frame: &ReviewFrame, facts: &HashMap<i64, ReviewFrameFacts>) -> bool {
+    if frame.rejected != 0 {
+        return false;
+    }
+    if frame.picked != 0 {
+        return false;
+    }
+    !facts
+        .get(&frame.id)
+        .map(|fact| fact.cull.is_some())
+        .unwrap_or(false)
+}
+
+// ---- the primary action ---------------------------------------------------
+
+/// The five states, in React's order (`Review.tsx:838-864`). The last field is
+/// whether the button may be pressed.
+fn primary_of(state: &State) -> (Primary, String, String, bool) {
+    let workflow = workflow_of(state);
+    let scope = scope_of(state);
+    let eligible = scope_eligible(state);
+    let read = has_read(state);
+    let subject = subject_of(state);
+    if !busy(state) && pending(state) > 0 && workflow_includes_cull(Some(workflow)) {
+        return (
+            Primary::Cull,
+            t(
+                "Suggest culls ({count})",
+                Some(&[("count", count(pending(state)))]),
+                None,
+            ),
+            t(
+                "Check sharpness and suggest keepers for the photos not yet decided",
+                None,
+                None,
+            ),
+            true,
+        );
+    }
+    if identifying(state) {
+        return (
+            Primary::Identify,
+            t("Identifying…", None, None),
+            t("Identification is currently running", None, None),
+            false,
+        );
+    }
+    if !busy(state) && eligible > 0 && workflow_includes_identify(Some(workflow)) {
+        let tip = if read {
+            tn(
+                "{n} subject found since this album was identified; read only those",
+                "{n} subjects found since this album was identified; read only those",
+                eligible as f64,
+                Some(&[("n", count(eligible))]),
+                None,
+            )
+        } else if scope == "everything" {
+            t(
+                "Read {fields} on every subject, culled frames included",
+                Some(&[("fields", t(subject.fields.read_data, None, None))]),
+                None,
+            )
+        } else {
+            t(
+                "Read {fields} on the keeper you picked, or the suggested one",
+                Some(&[("fields", t(subject.fields.read_data, None, None))]),
+                None,
+            )
+        };
+        return (
+            Primary::Identify,
+            t(
+                "Identify {count}",
+                Some(&[("count", count(eligible))]),
+                None,
+            ),
+            tip,
+            true,
+        );
+    }
+    let unreviewed = state
+        .review
+        .detections
+        .iter()
+        .any(|detection| detection.reviewed == 0);
+    if !identifying(state) && workflow_includes_identify(Some(workflow)) && unreviewed {
+        return (
+            Primary::Accept,
+            t("Accept all", None, None),
+            t("Accept everything Conrod found and read", None, None),
+            true,
+        );
+    }
+    (
+        Primary::Export,
+        t("Export", None, None),
+        t(
+            "Write stars, labels and {subject} details to XMP sidecars",
+            Some(&[("subject", t(subject.one, None, None))]),
+            None,
+        ),
+        true,
+    )
+}
+
+// ---- menu rows ------------------------------------------------------------
+
+/// One menu row, in the shape `ReviewMenuRow` takes.
+fn row(
+    kind: &str,
+    label: impl Into<slint::SharedString>,
+    hint: impl Into<slint::SharedString>,
+    badge: impl Into<slint::SharedString>,
+    checked: bool,
+    enabled: bool,
+    danger: bool,
+    id: &str,
+) -> ReviewMenuRow {
+    ReviewMenuRow {
+        kind: kind.into(),
+        label: label.into(),
+        hint: hint.into(),
+        badge: badge.into(),
+        checked,
+        enabled,
+        danger,
+        id: id.into(),
+    }
+}
+
+fn header(label: impl Into<slint::SharedString>) -> ReviewMenuRow {
+    row("header", label, "", "", false, true, false, "")
+}
+
+fn note(text: impl Into<slint::SharedString>) -> ReviewMenuRow {
+    row("note", text, "", "", false, true, false, "")
+}
+
+fn divider() -> ReviewMenuRow {
+    row("divider", "", "", "", false, true, false, "")
+}
+
+fn item(
+    id: &str,
+    label: impl Into<slint::SharedString>,
+    hint: impl Into<slint::SharedString>,
+    badge: impl Into<slint::SharedString>,
+    enabled: bool,
+    danger: bool,
+) -> ReviewMenuRow {
+    row("item", label, hint, badge, false, enabled, danger, id)
+}
+
+fn choice(
+    kind: &str,
+    id: &str,
+    label: impl Into<slint::SharedString>,
+    hint: impl Into<slint::SharedString>,
+    checked: bool,
+) -> ReviewMenuRow {
+    row(kind, label, hint, "", checked, true, false, id)
+}
+
+/// The stepper's menu (`Review.tsx:950-973`). `operations` is the shell's
+/// live operation list: a running stage rerun blocks the next one
+/// (`rerunBusy` in React).
+fn step_items(state: &State, operations: &[String]) -> Vec<ReviewMenuRow> {
+    let workflow = workflow_of(state);
+    let read = has_read(state);
+    let new_to_read = keeper_eligible(state);
+    let stale = album_flag(state, "native_identify_stale").unwrap_or(false);
+    let subject = subject_of(state);
+    let mut rows = vec![note(apply_line(&ApplyLineInput {
+        auto_apply: album_flag(state, "auto_apply"),
+        status: Some(status_of(state)),
+        pick_label: album_str(state, "pick_label"),
+    }))];
+    if identifying(state) {
+        rows.push(divider());
+        rows.push(item(
+            "watch_identify",
+            t("Watch identification", None, None),
+            t("Watch Conrod read this album", None, None),
+            "",
+            true,
+            false,
+        ));
+    }
+    if read && !identifying(state) && (new_to_read > 0 || stale) {
+        let mut words = Vec::new();
+        if new_to_read > 0 {
+            words.push(t(
+                "{count} new {subjects} to read",
+                Some(&[
+                    ("count", count(new_to_read)),
+                    (
+                        "subjects",
+                        t(
+                            if new_to_read == 1 {
+                                subject.one
+                            } else {
+                                subject.many
+                            },
+                            None,
+                            None,
+                        ),
+                    ),
+                ]),
+                None,
+            ));
+        }
+        if stale {
+            words.push(t("reader settings changed", None, None));
+        }
+        rows.push(divider());
+        rows.push(header(words.join(" · ")));
+        if new_to_read > 0 {
+            rows.push(item(
+                "identify_new",
+                t("Identify new only", None, None),
+                "",
+                "",
+                true,
+                false,
+            ));
+        }
+        rows.push(item(
+            "skip_new",
+            t("Skip", None, None),
+            t("Keep what is on disk as it stands", None, None),
+            "",
+            true,
+            false,
+        ));
+    }
+    rows.push(divider());
+    rows.push(header(t("Workflow", None, None)));
+    for option in WORKFLOW_OPTIONS {
+        rows.push(choice(
+            "radio",
+            &format!("workflow_{}", option.id),
+            t(option.label, None, None),
+            t(option.hint, None, None),
+            workflow == option.id,
+        ));
+    }
+    let rerun = rerun_items(state, operations);
+    if !rerun.is_empty() {
+        rows.push(divider());
+        rows.push(header(t("Run one step again", None, None)));
+        rows.extend(rerun);
+    }
+    rows
+}
+
+/// The stages this album has actually run (`Review.tsx:770-790`).
+fn rerun_items(state: &State, operations: &[String]) -> Vec<ReviewMenuRow> {
+    let workflow = workflow_of(state);
+    let preset = preset_of(state);
+    let summary = preset_policy::default_summary(Some(&preset));
+    let moments = preset_policy::is_on(&summary, "moments_detect");
+    let vehicles = vehicle_browse(state);
+    let has_detections = !state.review.detections.is_empty();
+    let scan_done = scanned(state);
+    // React's `rerunBusy`: this album's work, or any stage rerun anywhere.
+    let stopped = busy(state) || any_rerun_running(Some(operations));
+    let subject = subject_of(state);
+    let mut rows = Vec::new();
+    for stage in RERUN_STAGES {
+        let offered = match stage {
+            "detect" | "rate" | "pick" => scan_done,
+            "identify" => workflow_includes_identify(Some(workflow)) && has_detections,
+            "moments" => moments,
+            _ => false,
+        };
+        if !offered {
+            continue;
+        }
+        rows.push(item(
+            &format!("rerun_{stage}"),
+            rerun_label(Some(stage), vehicles),
+            rerun_hint(Some(stage)),
+            "",
+            !stopped,
+            false,
+        ));
+    }
+    if !rows.is_empty() {
+        rows.push(divider());
+        rows.push(item(
+            "group",
+            t(
+                "Regroup {subjects}",
+                Some(&[("subjects", t(subject_words(None).many, None, None))]),
+                None,
+            ),
+            t(
+                "Group the same {subjects} across bursts",
+                Some(&[("subjects", t(subject.many, None, None))]),
+                None,
+            ),
+            "",
+            !stopped,
+            false,
+        ));
+    }
+    rows
+}
+
+/// The primary split's menu (`Review.tsx:866-927`).
+fn action_items(state: &State) -> Vec<ReviewMenuRow> {
+    let workflow = workflow_of(state);
+    let keepers = keeper_eligible(state);
+    let everything = everything_eligible(state);
+    let eligible = scope_eligible(state);
+    let read = has_read(state);
+    let subject = subject_of(state);
+    let stopped = busy(state);
+    let working = identifying(state);
+    let mut rows = Vec::new();
+    if workflow_includes_cull(Some(workflow)) {
+        let n = pending(state);
+        rows.push(item(
+            "cull",
+            t("Suggest culls", None, None),
+            t(
+                "Check sharpness and keepers again for the photos not yet decided",
+                None,
+                None,
+            ),
+            if n > 0 { count(n) } else { String::new() },
+            !stopped && n > 0,
+            false,
+        ));
+    }
+    if workflow_includes_identify(Some(workflow)) {
+        rows.push(item(
+            "identify_keepers",
+            identify_action_label(Some("keepers"), keepers as f64),
+            t(
+                "Read plates, numbers and the {subject} on your keeper, or the suggested one",
+                Some(&[("subject", t(subject.one, None, None))]),
+                None,
+            ),
+            if keepers > 0 {
+                count(keepers)
+            } else {
+                String::new()
+            },
+            !stopped && !working && keepers > 0,
+            false,
+        ));
+        rows.push(item(
+            "identify_everything",
+            identify_action_label(Some("everything"), everything as f64),
+            t(
+                "Read every subject, culled frames included; bystanders skipped",
+                None,
+                None,
+            ),
+            if everything > 0 {
+                count(everything)
+            } else {
+                String::new()
+            },
+            !stopped && !working && everything > 0,
+            false,
+        ));
+        rows.push(item(
+            "skip_identify",
+            t("Skip identify", None, None),
+            t(
+                "Accept what is on disk as it stands and go to Review; nothing is read",
+                None,
+                None,
+            ),
+            if eligible > 0 {
+                count(eligible)
+            } else {
+                String::new()
+            },
+            !stopped && !working && read && eligible > 0,
+            false,
+        ));
+        let readable = state.review.detections.iter().any(|detection| {
+            detection.number.is_some()
+                || detection.plate.is_some()
+                || detection
+                    .attributes
+                    .as_deref()
+                    .map(|text| !text.is_empty() && text != "{}")
+                    .unwrap_or(false)
+        });
+        rows.push(item(
+            "identified",
+            t("Identifications…", None, None),
+            t(
+                "See what was read on each photo, and accept it one by one",
+                None,
+                None,
+            ),
+            "",
+            readable,
+            false,
+        ));
+        let unreviewed = state
+            .review
+            .detections
+            .iter()
+            .any(|detection| detection.reviewed == 0);
+        rows.push(item(
+            "accept_all",
+            t("Accept all identifications", None, None),
+            t(
+                "Accept everything found in this album that you have not checked",
+                None,
+                None,
+            ),
+            "",
+            unreviewed,
+            false,
+        ));
+    }
+    rows.push(item(
+        "write",
+        t("Export…", None, None),
+        t(
+            "Review what leaves Conrod, then write XMP sidecars",
+            None,
+            None,
+        ),
+        "",
+        true,
+        false,
+    ));
+    rows.push(item(
+        "dry_run",
+        t("Preview what would be written", None, None),
+        t(
+            "List what would be written without touching files on disk",
+            None,
+            None,
+        ),
+        "",
+        true,
+        false,
+    ));
+    rows
+}
+
+/// The Shoot menu (`Review.tsx:976-1054`).
+fn manage_items(state: &State) -> Vec<ReviewMenuRow> {
+    let profile = profile_label(&preset_of(state));
+    vec![
+        item(
+            "shoot_settings",
+            t("Shoot type and settings…", None, None),
+            t("Shoot type: {type}", Some(&[("type", t(&profile, None, None))]), None),
+            "",
+            true,
+            false,
+        ),
+        divider(),
+        header(t("Culling", None, None)),
+        choice(
+            "check",
+            "toggle_auto_advance",
+            t("Auto-advance after P and X", None, None),
+            t(
+                "P goes to the next burst, X to the next undecided frame",
+                None,
+                None,
+            ),
+            state.auto_advance,
+        ),
+        choice(
+            "check",
+            "toggle_cross_stacks",
+            t("Arrow keys continue into the next stack", None, None),
+            t(
+                "→ on a stack’s last frame opens the next stack; ← on its first goes back",
+                None,
+                None,
+            ),
+            state.cross_stacks,
+        ),
+        divider(),
+        header(t("Album resets", None, None)),
+        item(
+            "reset_ratings",
+            t("Remove all ratings…", None, None),
+            t("Clears the stars you gave and puts back Conrod's", None, None),
+            "",
+            true,
+            true,
+        ),
+        item(
+            "reset_identifications",
+            t("Remove all identifications…", None, None),
+            t("Clears plates, numbers, and detected subject names", None, None),
+            "",
+            true,
+            true,
+        ),
+        item(
+            "reset_detections",
+            t("Reset detections & crops…", None, None),
+            t("Removes the boxes and saved crops", None, None),
+            "",
+            true,
+            true,
+        ),
+        item(
+            "reset_album",
+            t("Reset all…", None, None),
+            t(
+                "Back to the moment this album was created. Deletes every measurement, star, pick and identification here.",
+                None,
+                None,
+            ),
+            "",
+            true,
+            true,
+        ),
+        divider(),
+        item("rename", t("Rename album…", None, None), "", "", true, false),
+        item(
+            "stats",
+            t("Album statistics…", None, None),
+            t("Frames, gear, exposure and quality", None, None),
+            "",
+            true,
+            false,
+        ),
+        item(
+            "lightroom_import",
+            t("Import from Lightroom…", None, None),
+            t(
+                "Read the flags, stars and colour labels you gave this shoot in Lightroom Classic",
+                None,
+                None,
+            ),
+            "",
+            true,
+            false,
+        ),
+    ]
+}
+
+fn group_choices(state: &State) -> Vec<(&'static str, String)> {
+    let mut choices = vec![("bursts", t("Burst stacks", None, None))];
+    if vehicle_browse(state) {
+        choices.push(("vehicles", t("By vehicle", None, None)));
+    }
+    choices.push(("dupes", t("Duplicates", None, None)));
+    choices.push(("flat", t("Individual photos", None, None)));
+    choices
+}
+
+fn order_choices(state: &State) -> Vec<(&'static str, String)> {
+    let mut choices = vec![
+        ("frame", t("Filename order", None, None)),
+        ("best", t("Highest rated first", None, None)),
+        ("worst", t("Lowest rated first", None, None)),
+        ("pick", t("Keepers first", None, None)),
+    ];
+    if state.review.taste_head {
+        choices.push(("taste", t("Your taste", None, None)));
+    }
+    choices
+}
+
+/// The View menu (`Review.tsx:929-947`).
+fn view_items(state: &State) -> Vec<ReviewMenuRow> {
+    let grouping_now = if state.grouping == "vehicles" && !vehicle_browse(state) {
+        "bursts"
+    } else {
+        state.grouping.as_str()
+    };
+    let order_now = if !state.review.taste_head && state.sort == "taste" {
+        "frame"
+    } else {
+        state.sort.as_str()
+    };
+    let mut rows = vec![header(t("Group", None, None))];
+    for (id, label) in group_choices(state) {
+        rows.push(choice(
+            "radio",
+            &format!("group_{id}"),
+            label,
+            "",
+            grouping_now == id,
+        ));
+    }
+    rows.push(divider());
+    rows.push(header(t("Order", None, None)));
+    for (id, label) in order_choices(state) {
+        rows.push(choice(
+            "radio",
+            &format!("order_{id}"),
+            label,
+            "",
+            order_now == id,
+        ));
+    }
+    rows
+}
+
+// ---- the controller -------------------------------------------------------
+
+impl ReviewCtl {
+    fn state(&self) -> std::cell::RefMut<'_, State> {
+        self.state.borrow_mut()
+    }
+
+    fn publish<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
+        ModelRc::new(VecModel::from(items))
+    }
+
+    /// Read the album's payload and the derived facts. L41 owns the refresh
+    /// loop; this reads once when the page opens.
+    fn analyse(&self, engine: &Arc<dyn EngineApi>) {
+        let payload = engine.review(self.album).unwrap_or_default();
+        let mut dets: HashMap<i64, Vec<ReviewDetection>> = HashMap::new();
+        for detection in &payload.detections {
+            dets.entry(detection.image_id)
+                .or_default()
+                .push(detection.clone());
+        }
+        let facts = review::build_facts(&payload);
+        let keepers = stacks::keeper_ids(&payload.frames, &facts);
+        let mut state = self.state();
+        state.review = payload;
+        state.dets = dets;
+        state.facts = facts;
+        state.keepers = keepers;
+    }
+
+    /// Re-read the album's row in the jobs list (a rename, a settings save).
+    fn refresh_job(&self) {
+        let Ok(jobs) = self.api.jobs() else { return };
+        let id = self.album;
+        if let Some(job) = jobs.as_array().and_then(|jobs| {
+            jobs.iter()
+                .find(|job| job.get("id").and_then(Value::as_i64) == Some(id))
+        }) {
+            self.state().job = job.clone();
+        }
+    }
+
+    fn set_last(&self, app: &App, action: &str) {
+        {
+            let mut state = self.state();
+            state.last_action = action.to_string();
+        }
+        app.global::<ReviewTopState>()
+            .set_last_action(action.to_string().into());
+    }
+
+    /// Fill every property the bar reads, and the four menus' rows.
+    fn push(&self) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let state = self.state();
+        let ui = app.global::<ReviewTopState>();
+        // The shell's live operation list: a stage rerun shows in the pill and
+        // blocks the next one, as React's `runningRerun`/`anyRerunRunning` do.
+        let operations: Vec<String> = app
+            .global::<Status>()
+            .get_operations()
+            .iter()
+            .map(|key| key.to_string())
+            .collect();
+        let running = running_rerun(Some(&operations), self.album);
+        let label = job_str(&state, "label");
+        let label = if label.is_empty() {
+            t("Album", None, None)
+        } else {
+            label
+        };
+        let root = job_str(&state, "root");
+        let profile = profile_label(&preset_of(&state));
+        let subject = subject_of(&state);
+        let workflow = workflow_of(&state);
+        let working = identifying(&state);
+        let scanning_now = scanning(&state);
+        let read = has_read(&state);
+        let eligible = scope_eligible(&state);
+        let steps = pipeline_steps(
+            Some(workflow),
+            Some(PipelineState {
+                scanned: scanned(&state),
+                identified: eligible == 0 && !state.review.detections.is_empty(),
+                identifying: working,
+                scanning: scanning_now,
+            }),
+        );
+        let segments: Vec<ReviewStepSeg> = steps
+            .iter()
+            .map(|step| ReviewStepSeg {
+                label: step.label.clone().into(),
+                state: if step.done {
+                    "done".into()
+                } else if step.active {
+                    "active".into()
+                } else {
+                    "open".into()
+                },
+            })
+            .collect();
+        let new_to_read = if read && !working && eligible > 0 {
+            tn(
+                "{n} new {subject} to read",
+                "{n} new {subjects} to read",
+                eligible as f64,
+                Some(&[
+                    ("n", count(eligible)),
+                    ("subject", t(subject.one, None, None)),
+                    ("subjects", t(subject.many, None, None)),
+                ]),
+                None,
+            )
+        } else {
+            String::new()
+        };
+        let apply = apply_line(&ApplyLineInput {
+            auto_apply: album_flag(&state, "auto_apply"),
+            status: Some(status_of(&state)),
+            pick_label: album_str(&state, "pick_label"),
+        });
+        // React's burst counter: `reviewedStacks` over the whole album's
+        // stacks (`Review.tsx:389-390`).
+        let album_frames: Vec<ReviewFrame> = state
+            .review
+            .frames
+            .iter()
+            .filter(|frame| frame.status == "done")
+            .cloned()
+            .collect();
+        let groups: Vec<Vec<ReviewFrame>> = stacks::build_stacks(
+            &album_frames,
+            &state.facts,
+            &state.keepers,
+            &state.review.frames,
+            false,
+        )
+        .iter()
+        .map(|stack| stack.frames.clone())
+        .collect();
+        let reviewed = reviewed_stacks(&groups, |frame| undecided(frame, &state.facts));
+        let groups_now = group_choices(&state);
+        let orders_now = order_choices(&state);
+        // React's `groupingNow`/`orderNow`: a choice the album cannot show
+        // falls back to the first, and the pickers read the fallback.
+        let grouping_now = if state.grouping == "vehicles" && !vehicle_browse(&state) {
+            "bursts".to_string()
+        } else {
+            state.grouping.clone()
+        };
+        let order_now = if !state.review.taste_head && state.sort == "taste" {
+            "frame".to_string()
+        } else {
+            state.sort.clone()
+        };
+        let stacked = grouping_now != "flat";
+        let (kind, primary, tip, enabled) = primary_of(&state);
+
+        ui.set_album(label.into());
+        ui.set_album_tip(root.into());
+        ui.set_shoot_type(profile.clone().into());
+        ui.set_shoot_tip(
+            t(
+                "Shoot type: {type}. Click to change it or the detection options.",
+                Some(&[("type", t(&profile, None, None))]),
+                None,
+            )
+            .into(),
+        );
+        ui.set_reviewed(
+            (if stacked && workflow != "identify" {
+                t(
+                    " · Bursts reviewed: {reviewed} of {total}",
+                    Some(&[
+                        ("reviewed", count(reviewed.reviewed)),
+                        ("total", count(reviewed.total)),
+                    ]),
+                    None,
+                )
+            } else {
+                String::new()
+            })
+            .into(),
+        );
+        ui.set_selection("".into());
+        ui.set_steps(Self::publish(segments));
+        ui.set_running(running.is_some());
+        ui.set_running_label(
+            running
+                .map(|stage| rerun_label(Some(stage), vehicle_browse(&state)))
+                .unwrap_or_default()
+                .into(),
+        );
+        ui.set_new_to_read(new_to_read.into());
+        ui.set_apply_line(apply.into());
+        ui.set_search(state.search.clone().into());
+        ui.set_group(state.grouping.clone().into());
+        ui.set_order(state.sort.clone().into());
+        ui.set_group_options(Self::publish(
+            groups_now
+                .iter()
+                .map(|(id, _)| slint::SharedString::from(*id))
+                .collect(),
+        ));
+        ui.set_group_labels(Self::publish(
+            groups_now
+                .iter()
+                .map(|(_, label)| slint::SharedString::from(label.as_str()))
+                .collect(),
+        ));
+        ui.set_group_index(
+            groups_now
+                .iter()
+                .position(|(id, _)| *id == grouping_now)
+                .unwrap_or(0) as i32,
+        );
+        ui.set_order_options(Self::publish(
+            orders_now
+                .iter()
+                .map(|(id, _)| slint::SharedString::from(*id))
+                .collect(),
+        ));
+        ui.set_order_labels(Self::publish(
+            orders_now
+                .iter()
+                .map(|(_, label)| slint::SharedString::from(label.as_str()))
+                .collect(),
+        ));
+        ui.set_order_index(
+            orders_now
+                .iter()
+                .position(|(id, _)| *id == order_now)
+                .unwrap_or(0) as i32,
+        );
+        ui.set_cell(state.cell as f32);
+        ui.set_primary(primary.into());
+        ui.set_primary_tip(tip.into());
+        ui.set_primary_enabled(enabled);
+        ui.set_primary_export(kind == Primary::Export);
+        ui.set_step_items(Self::publish(step_items(&state, &operations)));
+        ui.set_action_items(Self::publish(action_items(&state)));
+        ui.set_manage_items(Self::publish(manage_items(&state)));
+        ui.set_view_items(Self::publish(view_items(&state)));
+        ui.set_last_action(state.last_action.clone().into());
+    }
+
+    /// A menu row was pressed. `id` is the row's own id.
+    fn pick(&self, app: &App, id: &str) {
+        let album = self.album;
+        // What every branch may need, read once so no borrow is held while a
+        // command runs.
+        let (subject_removed, subject_removed_done) = {
+            let state = self.state();
+            let subject = subject_of(&state);
+            (
+                t(subject.fields.removed, None, None),
+                t(subject.fields.removed_done, None, None),
+            )
+        };
+        match id {
+            "watch_identify" => {
+                app.global::<Shell>().invoke_set_page("identify".into());
+            }
+            "identify_new" => {
+                self.set_last(app, "identify_new");
+                let scope = self.state();
+                let scope = scope_of(&scope);
+                self.api.identify(album, Some(json!(scope)), true).ok();
+            }
+            "skip_new" => {
+                self.set_last(app, "skip_new");
+                self.api.skip_identify(album).ok();
+            }
+            "skip_identify" => {
+                self.set_last(app, "skip_identify");
+                let reply = self.api.skip_identify(album).ok();
+                let skipped = reply
+                    .as_ref()
+                    .and_then(|value| value.get("skipped"))
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0);
+                crate::toast(
+                    app,
+                    &t(
+                        "Skipped. {count} subjects accepted as they stand.",
+                        Some(&[("count", count(skipped))]),
+                        None,
+                    ),
+                    false,
+                );
+            }
+            "cull" => {
+                self.set_last(app, "cull");
+                self.api.scan(json!({ "jobId": album })).ok();
+            }
+            "identify_keepers" | "identify_everything" => {
+                self.set_last(app, id);
+                let scope = if id == "identify_everything" {
+                    "everything"
+                } else {
+                    "keepers"
+                };
+                self.api.identify(album, Some(json!(scope)), true).ok();
+            }
+            "identified" => crate::open_sheet(app, "identifications"),
+            "accept_all" => {
+                self.set_last(app, "accept_all");
+                let ids: Vec<i64> = {
+                    let state = self.state();
+                    state
+                        .review
+                        .detections
+                        .iter()
+                        .filter(|detection| {
+                            detection.reviewed == 0
+                                && state.review.frames.iter().any(|frame| {
+                                    frame.id == detection.image_id
+                                        && !review::subject_excluded(frame, detection)
+                                })
+                        })
+                        .map(|detection| detection.id)
+                        .collect()
+                };
+                if !ids.is_empty() {
+                    self.api.accept_identifications(&ids).ok();
+                }
+                self.api.seed_known(album).ok();
+                crate::toast(
+                    app,
+                    &t(
+                        "{count} subjects accepted. Write XMP when you’re ready.",
+                        Some(&[("count", count(ids.len() as i64))]),
+                        None,
+                    ),
+                    false,
+                );
+            }
+            "write" => crate::open_sheet(app, "export"),
+            "dry_run" => {
+                self.set_last(app, "dry_run");
+                self.api.write(album, true).ok();
+                crate::toast(
+                    app,
+                    &t(
+                        "Checking what would be written. The activity menu lists it and no file is touched.",
+                        None,
+                        None,
+                    ),
+                    false,
+                );
+            }
+            "shoot_settings" => crate::open_sheet(app, "shoot-settings"),
+            "stats" => crate::open_sheet(app, "shoot-stats"),
+            "lightroom_import" => crate::open_sheet(app, "lightroom-import"),
+            "group" => {
+                self.set_last(app, "group");
+                self.api.regroup(album).ok();
+                let subject = {
+                    let state = self.state();
+                    t(subject_of(&state).title, None, None)
+                };
+                crate::toast(
+                    app,
+                    &t(
+                        "{subjects} re-grouped.",
+                        Some(&[("subjects", subject)]),
+                        None,
+                    ),
+                    false,
+                );
+            }
+            "rename" => {
+                let label = job_str(&self.state(), "label");
+                let ui = app.global::<ReviewTopState>();
+                ui.set_rename_draft(label.into());
+                ui.set_renaming(true);
+            }
+            "rename-cancel" => {
+                app.global::<ReviewTopState>().set_renaming(false);
+            }
+            "rename-go" => {
+                let ui = app.global::<ReviewTopState>();
+                let draft = ui.get_rename_draft().to_string();
+                let current = job_str(&self.state(), "label");
+                ui.set_renaming(false);
+                let next = draft.trim().to_string();
+                if !next.is_empty() && next != current {
+                    self.api.rename_job(album, &next).ok();
+                    self.refresh_job();
+                    self.push();
+                    crate::toast(app, &t("Album renamed.", None, None), false);
+                }
+            }
+            "reset_ratings" | "reset_identifications" | "reset_detections" | "reset_album" => {
+                let (title, action, body, gate) = match id {
+                    "reset_ratings" => (
+                        t("Remove all ratings?", None, None),
+                        t("Remove ratings", None, None),
+                        t("This clears the stars and rejects you set in this album and puts back Conrod's ratings. Your photos are not touched.", None, None),
+                        "",
+                    ),
+                    "reset_identifications" => (
+                        t("Remove all identifications?", None, None),
+                        t("Remove identifications", None, None),
+                        t(
+                            "This removes all {fields} detected or assigned in this album. Original photograph files and photo ratings remain untouched.",
+                            Some(&[("fields", subject_removed)]),
+                            None,
+                        ),
+                        "",
+                    ),
+                    "reset_detections" => (
+                        t("Reset detections and crops?", None, None),
+                        t("Reset detections", None, None),
+                        t("This clears the subjects found, their boxes and the saved crops for this album. Your photos are not touched.", None, None),
+                        "",
+                    ),
+                    _ => (
+                        t("Reset this album?", None, None),
+                        t("Reset album", None, None),
+                        t("This puts this album back to the moment it was created. It deletes, here only: every measurement and cull verdict; every star, pick and reject; every identification (numbers, plates, names); the autofocus reads and the grouping. It keeps the album and its settings, ready to scan again. Your photos and XMP sidecars are never touched.", None, None),
+                        "RESET",
+                    ),
+                };
+                let ui = app.global::<ReviewTopState>();
+                ui.set_confirm_kind(id.into());
+                ui.set_confirm_title(title.into());
+                ui.set_confirm_action(action.into());
+                ui.set_confirm_body(body.into());
+                ui.set_confirm_gate(gate.into());
+                ui.set_confirm_draft("".into());
+                ui.set_confirm_ready(gate.is_empty());
+                self.state().reset = id.to_string();
+            }
+            "cancel" => {
+                let ui = app.global::<ReviewTopState>();
+                ui.set_confirm_kind("".into());
+                ui.set_confirm_gate("".into());
+                ui.set_confirm_ready(false);
+                self.state().reset.clear();
+            }
+            "confirm" => {
+                let reset = self.state().reset.clone();
+                let ui = app.global::<ReviewTopState>();
+                ui.set_confirm_kind("".into());
+                ui.set_confirm_gate("".into());
+                ui.set_confirm_ready(false);
+                self.state().reset.clear();
+                let done = match reset.as_str() {
+                    "reset_ratings" => {
+                        self.api.reset_ratings(album).ok();
+                        t("All ratings and rejections cleared.", None, None)
+                    }
+                    "reset_identifications" => {
+                        self.api.reset_identifications(album).ok();
+                        subject_removed_done
+                    }
+                    "reset_detections" => {
+                        self.api.reset_detections(album).ok();
+                        t("Detections and cached crops reset.", None, None)
+                    }
+                    "reset_album" => {
+                        self.api.reset_album(album).ok();
+                        t("Album reset to its imported state.", None, None)
+                    }
+                    _ => String::new(),
+                };
+                if !done.is_empty() {
+                    self.set_last(app, &reset);
+                    self.refresh_job();
+                    self.push();
+                    crate::toast(app, &done, false);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// A checkbox or radio row was flipped.
+    fn toggle(&self, app: &App, id: &str, on: bool) {
+        if let Some(mode) = id.strip_prefix("workflow_") {
+            self.pick_workflow(app, mode);
+        } else if let Some(group) = id.strip_prefix("group_") {
+            self.state().grouping = group.to_string();
+            self.push();
+        } else if let Some(order) = id.strip_prefix("order_") {
+            self.state().sort = order.to_string();
+            self.push();
+        } else {
+            match id {
+                "toggle_auto_advance" => {
+                    self.state().auto_advance = on;
+                    self.push();
+                }
+                "toggle_cross_stacks" => {
+                    self.state().cross_stacks = on;
+                    self.push();
+                }
+                _ => self.pick(app, id),
+            }
+        }
+    }
+
+    /// React's `pickWorkflow` (`Review.tsx:824-830`).
+    fn pick_workflow(&self, app: &App, mode: &str) {
+        self.api
+            .update_job_settings(self.album, json!({ "workflow_mode": mode }))
+            .ok();
+        self.set_last(app, &format!("workflow_{mode}"));
+        self.refresh_job();
+        self.push();
+        crate::toast(
+            app,
+            &t(
+                "Workflow: {mode}.",
+                Some(&[("mode", workflow_label(Some(mode)))]),
+                None,
+            ),
+            false,
+        );
+    }
+}
+
+// ---- install -------------------------------------------------------------
+
+/// Install the bar on `--page review`. The first album in the engine's list is
+/// the album on screen, as the mock's Library would open it.
+pub fn install(app: &App, engine: Option<Arc<dyn EngineApi>>) {
+    let Some(engine) = engine else {
+        return;
+    };
+    let api = Api::new(engine.clone());
+    let job = api
+        .jobs()
+        .ok()
+        .as_ref()
+        .and_then(Value::as_array)
+        .and_then(|jobs| jobs.first().cloned())
+        .unwrap_or(Value::Null);
+    let album = job.get("id").and_then(Value::as_i64).unwrap_or(-1);
+    if album < 0 {
+        return;
+    }
+    let settings = api
+        .bootstrap()
+        .ok()
+        .and_then(|value| value.get("settings").cloned())
+        .unwrap_or(Value::Null);
+    let ctl = Rc::new(ReviewCtl {
+        app: app.as_weak(),
+        api,
+        album,
+        state: RefCell::new(State {
+            job,
+            settings,
+            review: Review::default(),
+            dets: HashMap::new(),
+            facts: HashMap::new(),
+            keepers: HashSet::new(),
+            grouping: "bursts".into(),
+            sort: "frame".into(),
+            search: String::new(),
+            cell: 2,
+            auto_advance: true,
+            cross_stacks: true,
+            reset: String::new(),
+            last_action: String::new(),
+        }),
+    });
+    app.global::<Shell>().set_job(album as i32);
+    ctl.analyse(&engine);
+    wire(&ctl);
+    ctl.push();
+}
+
+fn wire(ctl: &Rc<ReviewCtl>) {
+    let Some(app) = ctl.app.upgrade() else {
+        return;
+    };
+    let ui = app.global::<ReviewTopState>();
+    {
+        let ctl = ctl.clone();
+        ui.on_search_edited(move |text| {
+            ctl.state().search = text.to_string();
+        });
+    }
+    {
+        let ctl = ctl.clone();
+        ui.on_grouping_picked(move |id| {
+            ctl.state().grouping = id.to_string();
+            ctl.push();
+        });
+    }
+    {
+        let ctl = ctl.clone();
+        ui.on_sort_picked(move |id| {
+            ctl.state().sort = id.to_string();
+            ctl.push();
+        });
+    }
+    {
+        let ctl = ctl.clone();
+        ui.on_cell_changed(move |index| {
+            ctl.state().cell = index.clamp(0, 4) as usize;
+        });
+    }
+    {
+        let ctl = ctl.clone();
+        let weak = ctl.app.clone();
+        ui.on_primary_clicked(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let (kind, scope) = {
+                let state = ctl.state();
+                (primary_of(&state).0, scope_of(&state))
+            };
+            match kind {
+                Primary::Cull => {
+                    ctl.set_last(&app, "cull");
+                    ctl.api.scan(json!({ "jobId": ctl.album })).ok();
+                }
+                Primary::Identify => {
+                    ctl.set_last(&app, "identify");
+                    ctl.api.identify(ctl.album, Some(json!(scope)), true).ok();
+                }
+                Primary::Accept => ctl.pick(&app, "accept_all"),
+                Primary::Export => crate::open_sheet(&app, "export"),
+            }
+        });
+    }
+    {
+        let ctl = ctl.clone();
+        let weak = ctl.app.clone();
+        ui.on_menu_picked(move |id| {
+            let Some(app) = weak.upgrade() else { return };
+            let id = id.to_string();
+            if let Some(mode) = id.strip_prefix("workflow_") {
+                let mode = mode.to_string();
+                ctl.pick_workflow(&app, &mode);
+            } else if let Some(group) = id.strip_prefix("group_") {
+                ctl.state().grouping = group.to_string();
+                ctl.push();
+            } else if let Some(order) = id.strip_prefix("order_") {
+                ctl.state().sort = order.to_string();
+                ctl.push();
+            } else if let Some(stage) = id.strip_prefix("rerun_") {
+                let stage = stage.to_string();
+                ctl.set_last(&app, &id);
+                ctl.api.rerun_stage(ctl.album, &stage, false, None).ok();
+                crate::toast(&app, &rerun_started_text(&stage), false);
+            } else {
+                ctl.pick(&app, &id);
+            }
+        });
+    }
+    {
+        let ctl = ctl.clone();
+        let weak = ctl.app.clone();
+        ui.on_menu_toggled(move |id, on| {
+            let Some(app) = weak.upgrade() else { return };
+            ctl.toggle(&app, &id, on);
+        });
+    }
+    {
+        let weak = ctl.app.clone();
+        ui.on_shoot_clicked(move || {
+            let Some(app) = weak.upgrade() else { return };
+            crate::open_sheet(&app, "shoot-settings");
+        });
+    }
+    {
+        let weak = ctl.app.clone();
+        ui.on_view_picked(move |view| {
+            let Some(app) = weak.upgrade() else { return };
+            app.global::<Shell>().set_review_view(view);
+        });
+    }
+    {
+        let weak = ctl.app.clone();
+        ui.on_confirm_typed(move |text| {
+            let Some(app) = weak.upgrade() else { return };
+            let ui = app.global::<ReviewTopState>();
+            let gate = ui.get_confirm_gate().to_string();
+            ui.set_confirm_ready(gate.is_empty() || text.trim().eq_ignore_ascii_case(&gate));
+        });
+    }
+    {
+        let ctl = ctl.clone();
+        ui.on_closed(move || {
+            ctl.state().reset.clear();
+        });
+    }
+}
+
+/// Install the bar over a given engine, album row and settings, for a test.
+#[cfg(test)]
+pub fn install_for_test(
+    app: &App,
+    engine: Arc<dyn EngineApi>,
+    job: Value,
+    settings: Value,
+) -> Rc<ReviewCtl> {
+    let album = job.get("id").and_then(Value::as_i64).unwrap_or(1);
+    let ctl = Rc::new(ReviewCtl {
+        app: app.as_weak(),
+        api: Api::new(engine.clone()),
+        album,
+        state: RefCell::new(State {
+            job,
+            settings,
+            review: Review::default(),
+            dets: HashMap::new(),
+            facts: HashMap::new(),
+            keepers: HashSet::new(),
+            grouping: "bursts".into(),
+            sort: "frame".into(),
+            search: String::new(),
+            cell: 2,
+            auto_advance: true,
+            cross_stacks: true,
+            reset: String::new(),
+            last_action: String::new(),
+        }),
+    });
+    ctl.analyse(&engine);
+    wire(&ctl);
+    ctl.push();
+    ctl
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::sync::Mutex;
+
+    use conrod_view::review_types::ReviewPayload;
+    use slint::platform::{Key, PointerEventButton, WindowEvent};
+    use slint::{LogicalPosition, LogicalSize, Model, ModelRc, SharedString, VecModel};
+
+    use crate::bridge::Snapshots;
+    use crate::testing::window;
+    use crate::{AppState, Shell, Status};
+
+    /// An engine that records the commands the bar sends and answers the
+    /// album's review payload as it was built.
+    struct Recorder {
+        album: Mutex<Value>,
+        payload: Review,
+        calls: Mutex<Vec<(String, Value)>>,
+    }
+
+    impl Recorder {
+        fn new(album: Value, payload: Review) -> Arc<Recorder> {
+            Arc::new(Recorder {
+                album: Mutex::new(album),
+                payload,
+                calls: Mutex::new(Vec::new()),
+            })
+        }
+
+        fn actions(&self) -> Vec<String> {
+            self.calls
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .iter()
+                .map(|(action, _)| action.clone())
+                .collect()
+        }
+    }
+
+    impl EngineApi for Recorder {
+        fn call(&self, action: &str, args: Value) -> anyhow::Result<Value> {
+            self.calls
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push((action.to_string(), args.clone()));
+            Ok(match action {
+                "jobs" => json!([self.album.lock().unwrap_or_else(|e| e.into_inner()).clone()]),
+                "bootstrap" => json!({ "settings": {} }),
+                "skip_identify" => json!({ "skipped": 3 }),
+                // A saved album setting lands in the album's own settings, as
+                // the engine stores it, so the bar's next read sees it.
+                "update_job_settings" => {
+                    let mut album = self.album.lock().unwrap_or_else(|e| e.into_inner());
+                    let mut settings = album
+                        .get("settings_json")
+                        .and_then(Value::as_str)
+                        .and_then(|text| serde_json::from_str::<Value>(text).ok())
+                        .and_then(|value| value.as_object().cloned())
+                        .unwrap_or_default();
+                    if let Some(patch) = args.get("patch").and_then(Value::as_object) {
+                        for (key, value) in patch {
+                            settings.insert(key.clone(), value.clone());
+                        }
+                    }
+                    album["settings_json"] = json!(Value::Object(settings).to_string());
+                    json!({})
+                }
+                _ => json!({}),
+            })
+        }
+        fn thumb_path(&self, _image: i64) -> Option<PathBuf> {
+            None
+        }
+        fn preview_path(&self, _image: i64) -> Option<PathBuf> {
+            None
+        }
+        fn crop_path(&self, _detection: i64) -> Option<PathBuf> {
+            None
+        }
+        fn cover_path(&self, _job: i64, _full: bool) -> Option<PathBuf> {
+            None
+        }
+        fn review(&self, _job: i64) -> anyhow::Result<ReviewPayload> {
+            Ok(self.payload.clone())
+        }
+        fn snapshots(&self) -> Snapshots {
+            Snapshots::default()
+        }
+    }
+
+    fn frame(id: i64, status: &str) -> ReviewFrame {
+        ReviewFrame {
+            id,
+            path: format!("/photos/IMG_{id:04}.CR3"),
+            status: status.into(),
+            width: Some(6000),
+            height: Some(4000),
+            burst_key: Some(1),
+            ..ReviewFrame::default()
+        }
+    }
+
+    fn detection(id: i64, image_id: i64) -> ReviewDetection {
+        ReviewDetection {
+            id,
+            image_id,
+            cls: Some("car".into()),
+            number: Some("103F".into()),
+            region_type: Some("vehicle".into()),
+            ..ReviewDetection::default()
+        }
+    }
+
+    fn album(status: &str, total: i64, done: i64) -> Value {
+        json!({
+            "id": 1,
+            "label": "Challenge Bathurst",
+            "root": "/photos/2026/10/Challenge Bathurst",
+            "status": status,
+            "total": total,
+            "done": done,
+        })
+    }
+
+    fn settings() -> Value {
+        json!({
+            "workflow_mode": "both",
+            "identify_scope": "keepers",
+            "scan_profile": "motorsport",
+            "auto_apply": true,
+            "pick_label": "Blue",
+        })
+    }
+
+    /// An album whose two frames the scan has not measured: React offers
+    /// "Suggest culls (2)" and no reading at all.
+    fn culling_album() -> Review {
+        Review {
+            frames: vec![frame(1, "pending"), frame(2, "pending")],
+            ..Review::default()
+        }
+    }
+
+    /// An album read but not accepted: React offers "Accept all".
+    fn read_album() -> Review {
+        Review {
+            frames: vec![frame(1, "done"), frame(2, "done")],
+            detections: vec![detection(10, 1), detection(11, 2)],
+            ..Review::default()
+        }
+    }
+
+    fn bar(review: Review) -> (App, Arc<Recorder>, Rc<ReviewCtl>) {
+        let app = window();
+        app.window().set_size(LogicalSize::new(1440.0, 920.0));
+        app.global::<AppState>().set_page("review".into());
+        app.global::<Shell>().set_review_view("grid".into());
+        let job = album("done", 2, 2);
+        let engine = Recorder::new(album("done", 2, 2), review);
+        let ctl = install_for_test(&app, engine.clone(), job, settings());
+        settle(&app);
+        (app, engine, ctl)
+    }
+
+    fn settle(app: &App) {
+        app.window().dispatch_event(WindowEvent::PointerMoved {
+            position: LogicalPosition::new(0.0, 0.0),
+        });
+    }
+
+    fn at(app: &App, label: &str) -> Option<(LogicalPosition, LogicalSize)> {
+        settle(app);
+        let found =
+            i_slint_backend_testing::ElementHandle::find_by_accessible_label(app, label).next()?;
+        Some((found.absolute_position(), found.size()))
+    }
+
+    fn click(app: &App, x: f32, y: f32) {
+        let position = LogicalPosition::new(x, y);
+        for event in [
+            WindowEvent::PointerMoved { position },
+            WindowEvent::PointerPressed {
+                position,
+                button: PointerEventButton::Left,
+            },
+            WindowEvent::PointerReleased {
+                position,
+                button: PointerEventButton::Left,
+            },
+        ] {
+            app.window().dispatch_event(event);
+        }
+    }
+
+    fn click_label(app: &App, label: &str) {
+        let (at, size) = at(app, label).unwrap_or_else(|| panic!("no control named {label}"));
+        click(app, at.x + size.width / 2.0, at.y + size.height / 2.0);
+        settle(app);
+    }
+
+    fn key(app: &App, key: Key) {
+        let text: SharedString = key.into();
+        app.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        app.window()
+            .dispatch_event(WindowEvent::KeyReleased { text });
+        settle(app);
+    }
+
+    fn type_words(app: &App, words: &str) {
+        for ch in words.chars() {
+            let text: SharedString = ch.to_string().into();
+            app.window()
+                .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+            app.window()
+                .dispatch_event(WindowEvent::KeyReleased { text });
+        }
+        settle(app);
+    }
+
+    #[test]
+    fn every_control_of_the_bar_is_found_by_its_accessible_label() {
+        let (app, _engine, _ctl) = bar(culling_album());
+        for label in [
+            "Challenge Bathurst",
+            "Motorsport",
+            "Processing pipeline",
+            "Search photos",
+            "View",
+            "Shoot",
+            "More actions",
+        ] {
+            assert!(
+                i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, label)
+                    .count()
+                    >= 1,
+                "the bar carries a control named {label}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_unmeasured_album_offers_to_suggest_culls_and_an_unaccepted_read_offers_accept_all() {
+        let (app, _engine, _ctl) = bar(culling_album());
+        assert_eq!(
+            app.global::<ReviewTopState>().get_primary(),
+            "Suggest culls (2)"
+        );
+
+        let (app, _engine, _ctl) = bar(read_album());
+        assert_eq!(app.global::<ReviewTopState>().get_primary(), "Accept all");
+    }
+
+    #[test]
+    fn the_stepper_menu_carries_the_apply_note_and_saves_a_workflow_choice() {
+        let (app, engine, ctl) = bar(read_album());
+        click_label(&app, "Processing pipeline");
+        let ui = app.global::<ReviewTopState>();
+        assert_eq!(ui.get_open_menu(), "steps");
+        // React's note is the menu's first line.
+        assert_eq!(
+            ui.get_step_items().row_data(0).unwrap().kind.as_str(),
+            "note"
+        );
+        click_label(&app, "Cull only");
+        assert!(engine
+            .actions()
+            .iter()
+            .any(|action| action == "update_job_settings"));
+        let state = ctl.state();
+        assert_eq!(workflow_of(&state), "cull");
+    }
+
+    #[test]
+    fn escape_closes_a_menu_and_an_outside_press_closes_it_too() {
+        let (app, _engine, _ctl) = bar(read_album());
+        click_label(&app, "Processing pipeline");
+        assert_eq!(app.global::<ReviewTopState>().get_open_menu(), "steps");
+        key(&app, Key::Escape);
+        assert_eq!(app.global::<ReviewTopState>().get_open_menu(), "");
+
+        click_label(&app, "Shoot");
+        assert_eq!(app.global::<ReviewTopState>().get_open_menu(), "manage");
+        click(&app, 8.0, 900.0);
+        assert_eq!(app.global::<ReviewTopState>().get_open_menu(), "");
+    }
+
+    #[test]
+    fn a_running_stage_rerun_shows_in_the_pill_and_blocks_the_next() {
+        let (app, _engine, ctl) = bar(read_album());
+        app.global::<Status>()
+            .set_operations(ModelRc::new(VecModel::from(vec![SharedString::from(
+                "Rerunning moments:1",
+            )])));
+        ctl.push();
+        let ui = app.global::<ReviewTopState>();
+        assert!(ui.get_running());
+        assert_eq!(ui.get_running_label(), "Judge moments again");
+        // The rerun rows are all off while a rerun runs (React's `rerunBusy`).
+        let rows = ui.get_step_items();
+        let rerun = (0..rows.row_count())
+            .filter_map(|i| rows.row_data(i))
+            .find(|row| row.id.starts_with("rerun_"))
+            .expect("the album has run a stage to offer again");
+        assert!(!rerun.enabled);
+    }
+
+    #[test]
+    fn the_shoot_menu_remembers_its_two_toggles_and_asks_before_a_reset() {
+        let (app, engine, ctl) = bar(read_album());
+        click_label(&app, "Shoot");
+        click_label(&app, "Auto-advance after P and X");
+        assert!(!ctl.state().auto_advance);
+        assert!(ctl.state().cross_stacks);
+
+        click_label(&app, "Reset all…");
+        let ui = app.global::<ReviewTopState>();
+        assert_eq!(ui.get_confirm_kind(), "reset_album");
+        assert_eq!(ui.get_confirm_gate(), "RESET");
+        assert!(!ui.get_confirm_ready());
+
+        // The typed gate is React's: the word RESET unlocks the action.
+        click_label(&app, "Type RESET to confirm");
+        type_words(&app, "reset");
+        assert!(ui.get_confirm_ready());
+        click_label(&app, "Reset album");
+        assert_eq!(ui.get_confirm_kind(), "");
+        assert!(engine
+            .actions()
+            .iter()
+            .any(|action| action == "reset_album"));
+    }
+
+    #[test]
+    fn a_reset_without_a_gate_runs_at_once_but_only_when_confirmed() {
+        let (app, engine, _ctl) = bar(read_album());
+        click_label(&app, "Shoot");
+        click_label(&app, "Remove all ratings…");
+        let ui = app.global::<ReviewTopState>();
+        assert_eq!(ui.get_confirm_kind(), "reset_ratings");
+        assert!(ui.get_confirm_ready());
+        click_label(&app, "Cancel");
+        assert_eq!(ui.get_confirm_kind(), "");
+        assert!(!engine
+            .actions()
+            .iter()
+            .any(|action| action == "reset_ratings"));
+
+        click_label(&app, "Remove all ratings…");
+        click_label(&app, "Remove ratings");
+        assert_eq!(ui.get_confirm_kind(), "");
+        assert!(engine
+            .actions()
+            .iter()
+            .any(|action| action == "reset_ratings"));
+    }
+}

@@ -11,6 +11,7 @@ pub mod kit;
 pub mod known;
 pub mod loupe_ctl;
 pub mod library;
+pub mod review_top;
 pub mod scan;
 pub mod scan_flow;
 pub mod scan_workers;
