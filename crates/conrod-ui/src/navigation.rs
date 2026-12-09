@@ -169,10 +169,21 @@ pub fn route(text: &str) -> Option<Route> {
             page: Page::Library,
             view: "grid",
         }),
-        _ => Page::parse(text).map(|page| Route {
-            page,
-            view: if page == Page::Review { "grid" } else { "" },
-        }),
+        // A demo page wins over a sheet with the same id: `--page import` is
+        // the Import sheet's demo page (`--sheet import` raises the sheet).
+        _ => match Page::parse(text) {
+            Some(page) => Some(Route {
+                page,
+                view: if page == Page::Review { "grid" } else { "" },
+            }),
+            // Any other sheet id (`--page shoot-settings`, ...) is the sheet
+            // React keeps over Review.
+            None if sheet_exists(&text.trim().to_ascii_lowercase()) => Some(Route {
+                page: Page::Review,
+                view: "grid",
+            }),
+            None => None,
+        },
     }
 }
 
@@ -410,6 +421,14 @@ mod tests {
                     assert!(
                         window.contains("open <=> Shell.sheet-wizard"),
                         "the wizard has its slot"
+                    );
+                }
+                // A sheet id with no page of its own is the sheet over Review.
+                id if Page::parse(id).is_none() && sheet_exists(id) => {
+                    assert_eq!(route.page, Page::Review, "--page {id} becomes {route:?}");
+                    assert!(
+                        window.contains(&format!("// SHEET:{id}")),
+                        "--page {id} has no sheet slot"
                     );
                 }
                 // Loupe and Compare are Review's two other views.

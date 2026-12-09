@@ -84,17 +84,7 @@ fn run() -> Result<(), String> {
     // The shell's own choices, and the page the command line asked for. A
     // named `--page` is obeyed and stays put; with none, start-up lands the
     // window on Library (or the wizard) by itself.
-    // A sheet id is not a page id. The wizard and Import are modals over
-    // Library (React); every other sheet (`--page shoot-settings`, ...) routes to
-    // Review, the page React keeps those sheets over.
-    let asked = if cli.page.eq_ignore_ascii_case("wizard") || cli.page.eq_ignore_ascii_case("import") {
-        "library"
-    } else if navigation::sheet_exists(&cli.page) {
-        "review"
-    } else {
-        cli.page.as_str()
-    };
-    let route = navigation::route(asked)
+    let route = navigation::route(&cli.page)
         .ok_or_else(|| format!("--page {}: no such page", cli.page))?;
     let shell = Rc::new(RefCell::new(ShellState::new(
         route.page,
