@@ -16,3 +16,4 @@ pub mod settings;
 pub mod wizard;
 pub mod stacks_ctl;
 pub mod shoot_settings;
+pub mod settings_extra;

@@ -27,6 +27,8 @@ mod prefs;
 mod screens;
 #[path = "shell/chrome.rs"]
 mod chrome;
+#[path = "shell/open.rs"]
+mod open;
 #[cfg(test)]
 mod testing;
 mod update;
@@ -141,7 +143,7 @@ fn run() -> Result<(), String> {
     }
 
     install_dev_status(&app, &root, dev);
-    install_whats_new(&app, &shell);
+    install_whats_new(&app, &shell, cli.snapshot.is_some());
     install_shell(&app, shell.clone());
     screens::kit::install(&app, cli.state.as_deref());
     // Settings starts from the mock engine's own map on a `--mock` run, so a
@@ -152,7 +154,15 @@ fn run() -> Result<(), String> {
     } else {
         None
     };
-    let settings = screens::settings::install(&app, cli.tab.as_deref(), seed, exec.clone());
+    let settings = screens::settings::install(
+        &app,
+        cli.tab.as_deref(),
+        seed,
+        exec.clone(),
+        // The page's own handle on the prefs file, for the Display rows; the
+        // shell has one too and both merge on write.
+        std::rc::Rc::new(std::cell::RefCell::new(prefs::Prefs::in_root(&root))),
+    );
     // The wizard is a sheet: `--sheet wizard` (or `--page wizard`) opens it over
     // the page the shell routes to, on the mock's settings and card.
     if cli.sheet.as_deref() == Some("wizard") || cli.page.eq_ignore_ascii_case("wizard") {
@@ -958,8 +968,10 @@ fn album_rows(reply: Option<&serde_json::Value>) -> Vec<AlbumRow> {
 
 /// The What's new sheet's models, and whether it opens by itself: once per
 /// version bump, or when Settings asks. The entries are the release notes the
-/// React app shipped, from the JSON the release script writes.
-fn install_whats_new(app: &App, shell: &Rc<RefCell<ShellState>>) {
+/// React app shipped, from the JSON the release script writes. A snapshot run
+/// keeps the first-run sheet away unless `--sheet whats-new` asked for it, so a
+/// screen's picture is the screen and not a dialog over it.
+fn install_whats_new(app: &App, shell: &Rc<RefCell<ShellState>>, snapshot: bool) {
     let version = env!("CARGO_PKG_VERSION");
     let seen = shell.borrow().prefs.get(WHATS_NEW_SEEN).map(str::to_string);
     let raw = whats_new_entries();
@@ -996,8 +1008,9 @@ fn install_whats_new(app: &App, shell: &Rc<RefCell<ShellState>>) {
     sheet.set_earlier(model(earlier.into_iter().map(entry_row).collect()));
     sheet.set_seen(seen.unwrap_or_default().into());
     // A structure snapshot (`--page shell`) or the gallery wants the bare
-    // window, not the first-run sheet over it.
-    let quiet = matches!(shell.borrow().page, Page::Shell | Page::Kit);
+    // window, not the first-run sheet over it; so does any snapshot, unless
+    // the sheet itself was asked for.
+    let quiet = matches!(shell.borrow().page, Page::Shell | Page::Kit) || snapshot;
     if open && !quiet {
         open_sheet(app, "whats-new");
     }

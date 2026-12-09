@@ -5,9 +5,9 @@
 //! tabs, sections and fields is `conrod_view::settings`; this module only
 //! arranges it for the Slint page and holds the draft the person edits.
 //!
-//! L51a fills the page frame and the ordinary field rows. The AI card (L52),
-//! the Lightroom bridge card and the wizard (L53), the Maintenance, About and
-//! Advanced tab bodies (L51b) are other lanes' and are not built here.
+//! L51a fills the page frame and the ordinary field rows. The Maintenance,
+//! About and Advanced tab bodies are L51b's, in `settings_extra.rs`; the AI
+//! card (L52) and the Lightroom bridge card (L53) are other lanes'.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -16,21 +16,12 @@ use std::sync::{Arc, Mutex};
 use conrod_view::settings as catalog;
 use conrod_view::wizard::WIZARD_GROUPS;
 use serde_json::{Map, Value};
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::bridge::exec::Exec;
+use crate::prefs::Prefs;
+use crate::screens::settings_extra;
 use crate::{App, AppState, SettingsCardData, SettingsNavRow, SettingsRowData, SettingsState};
-
-/// The section-list entries this lane can show. Maintenance, About and
-/// Advanced are L51b's tab bodies; until they land their entries are hidden
-/// (see the lane report's Deviations).
-const VISIBLE_NAV: [&str; 5] = [
-    "culling",
-    "new-imports",
-    "photo-reading",
-    "files",
-    "lightroom",
-];
 
 /// One option of the shoot-type picker: the engine id and the words shown.
 struct Preset {
@@ -59,12 +50,14 @@ pub struct SettingsScreen {
 
 /// Fill the page's models and wire its actions. `tab` is `--tab`: a nav id or
 /// an old tab id (`identification`, `system`); `seed` is the settings map the
-/// page starts from (the mock's, on a `--mock` run).
+/// page starts from (the mock's, on a `--mock` run); `prefs` is the page's
+/// handle on `ui-prefs.json` for the Display rows.
 pub fn install(
     app: &App,
     tab: Option<&str>,
     seed: Option<Value>,
     exec: Rc<RefCell<Option<Exec>>>,
+    prefs: Rc<RefCell<Prefs>>,
 ) -> SettingsScreen {
     let seed = seed.unwrap_or_else(|| {
         serde_json::to_value(conrod_core::settings::Settings::default())
@@ -74,7 +67,6 @@ pub fn install(
     let active = tab
         .map(catalog::resolve_nav)
         .map(|nav| nav.id)
-        .filter(|id| VISIBLE_NAV.contains(id))
         .unwrap_or("culling")
         .to_string();
     let dev = app.global::<AppState>().get_dev();
@@ -261,6 +253,26 @@ pub fn install(
             }
         });
     }
+    {
+        // The Advanced tab's stage moves and presets hand a whole order back:
+        // it is the same draft field a text row would edit.
+        let ctl = ctl.clone();
+        let weak = app.as_weak();
+        state.on_ordered(move |key, order| {
+            if let Some(app) = weak.upgrade() {
+                let mut ctl = ctl.lock().unwrap_or_else(|e| e.into_inner());
+                let list = order
+                    .iter()
+                    .map(|stage| Value::String(stage.to_string()))
+                    .collect();
+                ctl.set_value(&key, Value::Array(list));
+                ctl.push(&app);
+            }
+        });
+    }
+
+    // The Maintenance, About and Advanced bodies (L51b).
+    settings_extra::install(app, exec.clone(), prefs);
 
     SettingsScreen { ctl }
 }
@@ -276,6 +288,10 @@ impl SettingsScreen {
             let mut ctl = ctl.lock().unwrap_or_else(|e| e.into_inner());
             ctl.adopt(settings);
             ctl.push(app);
+            // The update card's install kind and library numbers, the known
+            // count and the cache reading come from the same answer; the
+            // follow-up calls find the command pool through the controller.
+            settings_extra::load(app, &value, &ctl.draft, &ctl.saved);
         });
     }
 }
@@ -305,11 +321,7 @@ impl Controller {
     }
 
     fn visible_ids(&self) -> Vec<&'static str> {
-        catalog::NAV
-            .iter()
-            .filter(|nav| VISIBLE_NAV.contains(&nav.id))
-            .map(|nav| nav.id)
-            .collect()
+        catalog::NAV.iter().map(|nav| nav.id).collect()
     }
 
     fn set_value(&mut self, key: &str, value: Value) {
@@ -364,7 +376,6 @@ impl Controller {
         let dirty = catalog::dirty_nav(&self.draft, &self.saved);
         catalog::NAV
             .iter()
-            .filter(|nav| VISIBLE_NAV.contains(&nav.id))
             .map(|nav| SettingsNavRow {
                 id: nav.id.into(),
                 label: nav.label.into(),
@@ -388,9 +399,11 @@ impl Controller {
     }
 
     /// Sections this lane draws. The AI models card is L52's, the Lightroom
-    /// bridge card is L53's; both are left to their owners.
+    /// bridge card is L53's; both are left to their owners. The identify
+    /// workflow is drawn by the Advanced tab itself (L51b), with the stage
+    /// list React has, so it is not one of the generic cards.
     fn shown(&self, section: &str) -> bool {
-        !matches!(section, "ai-models" | "lightroom")
+        !matches!(section, "ai-models" | "lightroom" | "identify-workflow")
     }
 
     fn search_hits(&self) -> Vec<catalog::SearchHit> {
@@ -578,6 +591,9 @@ impl Controller {
             }
             .into(),
         );
+        // The Advanced tab's stage list and developer fields are the draft's
+        // too: they follow every edit, not just a tab change.
+        settings_extra::sync(app, &self.draft, &self.saved);
     }
 }
 
@@ -667,7 +683,16 @@ mod tests {
             .set_size(LogicalSize::new(1440.0, 2400.0));
         app.global::<crate::AppState>().set_page("settings".into());
         let exec = Rc::new(RefCell::new(None));
-        install(&app, Some("culling"), Some(sample()), exec);
+        let prefs = crate::prefs::Prefs::load(
+            std::env::temp_dir().join(format!("conrod-settings-page-{}.json", std::process::id())),
+        );
+        install(
+            &app,
+            Some("culling"),
+            Some(sample()),
+            exec,
+            Rc::new(RefCell::new(prefs)),
+        );
         settle(&app);
         app
     }
@@ -801,16 +826,25 @@ mod tests {
     }
 
     #[test]
-    fn the_hidden_tabs_are_not_in_the_nav() {
+    fn every_tab_is_in_the_nav() {
         let app = page();
         let nav = app.global::<SettingsState>().get_nav();
         let labels: Vec<String> = nav.iter().map(|row| row.label.to_string()).collect();
         assert_eq!(
             labels,
-            ["Culling", "New imports", "AI models", "Files and metadata", "Lightroom"]
+            [
+                "Culling",
+                "New imports",
+                "AI models",
+                "Files and metadata",
+                "Lightroom",
+                "Maintenance",
+                "About Conrod",
+                "Advanced"
+            ]
         );
-        for hidden in ["Maintenance", "About Conrod", "Advanced"] {
-            assert!(at(&app, hidden).is_none(), "{hidden} waits for L51b");
+        for shown in ["Maintenance", "About Conrod", "Advanced"] {
+            assert!(at(&app, shown).is_some(), "{shown} has its tab");
         }
     }
 
@@ -825,7 +859,7 @@ mod tests {
         press(&app, Key::UpArrow);
         assert_eq!(state.get_active(), "culling");
         press(&app, Key::End);
-        assert_eq!(state.get_active(), "lightroom");
+        assert_eq!(state.get_active(), "advanced");
         press(&app, Key::DownArrow);
         assert_eq!(state.get_active(), "culling", "the list wraps");
         press(&app, Key::Home);

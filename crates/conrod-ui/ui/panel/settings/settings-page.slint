@@ -9,9 +9,12 @@
 import { Theme } from "../../theme.slint";
 import { AppState } from "../../globals.slint";
 import { AiSettingsView } from "ai.slint";
+import { MaintenanceState, MaintenanceTab } from "maintenance.slint";
+import { AboutState, AboutTab } from "about.slint";
+import { AdvancedState, AdvancedTab } from "advanced.slint";
 import {
-    Button, ButtonKind, Icon, IconButton, Segmented, Select, Switch, TextField,
-    NumberField, ScrollPane, TipArea,
+    Button, ButtonKind, ConfirmSheet, Icon, IconButton, Segmented, Select,
+    Switch, TextField, NumberField, ScrollPane, TipArea,
 } from "../../controls.slint";
 
 /// One entry of the section list.
@@ -100,6 +103,8 @@ export global SettingsState {
     /// A toggle, segmented or profile pick: the page redraws.
     callback toggled(string, bool);
     callback selected(string, string);
+    /// A whole list value (the identify stage order) was reordered.
+    callback ordered(string, [string]);
     /// An advanced group's summary was clicked.
     callback folded(string);
     callback save();
@@ -616,16 +621,19 @@ export component SettingsPage inherits Rectangle {
     height: 100%;
     background: Theme.canvas;
 
-    // A layout nested in a Rectangle takes only its preferred size, so the
-    // page's own layout is given the whole plate.
+    // A layout fills its parent by itself (Slint's default-fill-parent), but
+    // only while nothing else claims its width or height: a binding on them
+    // wins and shrinks the page to its content. So no size bindings here.
     root-layout := VerticalLayout {
-        width: parent.width;
-        height: parent.height;
         spacing: 0px;
         if AppState.dev: DevBanner { }
 
         HorizontalLayout {
             vertical-stretch: 1;
+            // Uncapped, so the row takes the page's spare height instead of
+            // stopping at its content's preferred size; the save bar keeps
+            // its 52 px at the bottom.
+            max-height: 100000px;
             SettingsNav { }
 
             // The one 980 px column of cards, scrolling under its own bar.
@@ -693,6 +701,13 @@ export component SettingsPage inherits Rectangle {
                             }
                         }
 
+                        // The three non-generic tab bodies (L51b): maintenance,
+                        // about and advanced are their own components, not
+                        // catalogue cards.
+                        if SettingsState.active == "maintenance" && !SettingsState.searching: MaintenanceTab { }
+                        if SettingsState.active == "about" && !SettingsState.searching: AboutTab { }
+                        if SettingsState.active == "advanced" && !SettingsState.searching: AdvancedTab { }
+
                         for card in SettingsState.cards: SettingsCard {
                             data: card;
                             page-width: root.width;
@@ -708,5 +723,17 @@ export component SettingsPage inherits Rectangle {
         }
 
         SaveBar { }
+    }
+
+    // The Maintenance tab's confirms (clear cache, reset the library) dim the
+    // whole page, as React's modal does. `settings_extra.rs` sets the words.
+    ConfirmSheet {
+        open: MaintenanceState.confirm-open;
+        title: MaintenanceState.confirm-title;
+        text: MaintenanceState.confirm-text;
+        confirm-text: MaintenanceState.confirm-action;
+        danger: MaintenanceState.confirm-danger;
+        answered(go) => { MaintenanceState.confirm-answered(go); }
+        closed => { MaintenanceState.confirm-closed(); }
     }
 }
