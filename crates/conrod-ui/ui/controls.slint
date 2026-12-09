@@ -440,6 +440,9 @@ export component SplitButton inherits Rectangle {
 export component Switch inherits Rectangle {
     in-out property <bool> checked: true;
     in property <bool> enabled: true;
+    /// The owner keeps `checked`: a click or a key only asks, through
+    /// `toggled`, and the switch shows whatever the owner's state comes to.
+    in property <bool> follows: false;
     /// Its name to a screen reader: the section's title.
     in property <string> label;
     /// Shown off whatever `checked` says: for a switch another section has
@@ -484,7 +487,9 @@ export component Switch inherits Rectangle {
         key-pressed(e) => {
             if (e.text == " " || e.text == Key.Return) {
                 if (root.enabled) {
-                    root.checked = !root.checked;
+                    if (!root.follows) {
+                        root.checked = !root.checked;
+                    }
                     root.toggled();
                 }
                 return accept;
@@ -500,7 +505,9 @@ export component Switch inherits Rectangle {
         clicked => {
             if (root.enabled) {
                 fs.focus();
-                root.checked = !root.checked;
+                if (!root.follows) {
+                    root.checked = !root.checked;
+                }
                 root.toggled();
             }
         }

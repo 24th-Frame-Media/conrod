@@ -8,7 +8,7 @@
 //! `DEBOUNCE`, because a drag on a pane produces a change every frame; the host
 //! runs `flush_if_due` from a timer and calls `flush` once at exit.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -40,6 +40,10 @@ pub fn theme_name(value: Option<&str>) -> &'static str {
 pub struct Prefs {
     path: PathBuf,
     values: BTreeMap<String, String>,
+    /// The keys changed since the last write. A flush merges just these over
+    /// the file, so a second handle on the same file (the shell's and the
+    /// settings page's) never drops the other's choices.
+    changed: BTreeSet<String>,
     dirty: bool,
     changed_at: Option<Instant>,
     /// The last write's failure, in words, for the log.
@@ -63,6 +67,7 @@ impl Prefs {
         Prefs {
             path,
             values,
+            changed: BTreeSet::new(),
             dirty: false,
             changed_at: None,
             error: None,
@@ -84,11 +89,13 @@ impl Prefs {
             return;
         }
         self.values.insert(key.to_string(), value);
+        self.changed.insert(key.to_string());
         self.touched();
     }
 
     pub fn remove(&mut self, key: &str) {
         if self.values.remove(key).is_some() {
+            self.changed.insert(key.to_string());
             self.touched();
         }
     }
@@ -126,9 +133,28 @@ impl Prefs {
         if !self.dirty {
             return Ok(());
         }
-        let outcome = self.write_atomic();
+        // Merge over what is on disk: this handle only writes the keys it
+        // changed, so another handle's choices (the shell's layout, this
+        // page's display settings) survive.
+        let mut merged: BTreeMap<String, String> = fs::read_to_string(&self.path)
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default();
+        for key in &self.changed {
+            match self.values.get(key) {
+                Some(value) => {
+                    merged.insert(key.clone(), value.clone());
+                }
+                None => {
+                    merged.remove(key);
+                }
+            }
+        }
+        let outcome = self.write_atomic(&merged);
         match &outcome {
             Ok(()) => {
+                self.values = merged;
+                self.changed.clear();
                 self.dirty = false;
                 self.changed_at = None;
                 self.error = None;
@@ -138,12 +164,12 @@ impl Prefs {
         outcome
     }
 
-    fn write_atomic(&self) -> Result<(), String> {
+    fn write_atomic(&self, values: &BTreeMap<String, String>) -> Result<(), String> {
         if let Some(parent) = self.path.parent() {
             fs::create_dir_all(parent)
                 .map_err(|error| format!("creating {}: {error}", parent.display()))?;
         }
-        let text = serde_json::to_string_pretty(&self.values)
+        let text = serde_json::to_string_pretty(values)
             .map_err(|error| format!("the prefs file: {error}"))?;
         let temp = self.path.with_extension("json.tmp");
         {
@@ -341,6 +367,30 @@ mod tests {
         prefs.remove("conrod-theme");
         assert!(prefs.dirty());
         assert_eq!(prefs.theme(), "charcoal", "removal reads as the default");
+    }
+
+    #[test]
+    fn two_handles_on_one_file_keep_each_others_keys() {
+        let file = TempFile::new("two-handles");
+        let mut shell = Prefs::load(&file.0);
+        let mut page = Prefs::load(&file.0);
+        shell.set("conrod-theme", "light");
+        page.set("color_manage_previews", "false");
+        // The shell writes first, then the page: neither loses the other's key.
+        shell.flush().expect("the shell writes");
+        page.flush().expect("the page writes");
+        let read = Prefs::load(&file.0);
+        assert_eq!(read.get("conrod-theme"), Some("light"));
+        assert_eq!(read.get("color_manage_previews"), Some("false"));
+        // A removal is a change too, and sticks.
+        let mut page = Prefs::load(&file.0);
+        page.remove("conrod-theme");
+        page.flush().expect("the removal writes");
+        assert_eq!(Prefs::load(&file.0).get("conrod-theme"), None);
+        assert_eq!(
+            Prefs::load(&file.0).get("color_manage_previews"),
+            Some("false")
+        );
     }
 
     #[test]

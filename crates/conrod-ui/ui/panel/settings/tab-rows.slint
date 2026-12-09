@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// The plain building blocks the Settings tab bodies share (L51b): a card with a
+// section head, and a labelled row whose control sits at the right, or under
+// the words when the page is narrow (React's 1200 px media query). The look is
+// the kit's own tokens; nothing here restyles a kit control.
+
+import { Theme } from "../../theme.slint";
+
+/// One card of related rows: the section's title and hint, then the rows.
+export component TabCard inherits Rectangle {
+    in property <string> title;
+    in property <string> hint;
+    /// The one card whose action cannot be undone: a red edge and a wash.
+    in property <bool> danger: false;
+    width: 100%;
+    background: root.danger
+        ? Theme.warn-red.mix(Theme.surface, 0.05)
+        : Theme.surface;
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: root.danger
+        ? Theme.warn-red.mix(transparent, 0.25)
+        : Theme.border;
+    preferred-height: body.preferred-height;
+    min-height: body.preferred-height;
+    max-height: body.preferred-height;
+
+    body := VerticalLayout {
+        padding-left: Theme.space-5;
+        padding-right: Theme.space-5;
+        padding-top: Theme.space-3;
+        padding-bottom: Theme.space-2;
+        spacing: 0px;
+        if root.title != "": VerticalLayout {
+            padding-top: 2px;
+            padding-bottom: 2px;
+            spacing: 4px;
+            Text {
+                text: root.title;
+                color: root.danger ? Theme.warn-red : Theme.text;
+                font-size: Theme.font-sm;
+                font-weight: Theme.weight-medium;
+            }
+            if root.hint != "": Text {
+                text: root.hint;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+                max-width: 640px;
+            }
+        }
+        @children
+    }
+}
+
+/// One labelled row of a card: the words and help at the left, the controls
+/// the parent puts inside at the right. A narrow page wraps the controls under
+/// the words, as React's media query stacks the row.
+export component TabRow inherits Rectangle {
+    in property <string> label;
+    in property <string> hint;
+    /// The first row of a card has no rule above it.
+    in property <bool> first: false;
+    /// A row whose action is destructive: its label is red.
+    in property <bool> danger: false;
+    /// Room the control column asks for before the row wraps.
+    in property <length> control-room: 280px;
+    background: transparent;
+    preferred-height: body.preferred-height;
+    min-height: body.preferred-height;
+    max-height: body.preferred-height;
+    if !root.first: Rectangle {
+        y: 0;
+        width: 100%;
+        height: 1px;
+        background: Theme.border;
+    }
+    body := FlexboxLayout {
+        padding-top: 12px;
+        padding-bottom: 12px;
+        spacing: Theme.space-5;
+        flex-wrap: wrap;
+        alignment: start;
+        copy := VerticalLayout {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            spacing: 4px;
+            Text {
+                text: root.label;
+                color: root.danger ? Theme.warn-red : Theme.text;
+                font-size: Theme.font-sm;
+                overflow: elide;
+            }
+            if root.hint != "": Text {
+                text: root.hint;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+                max-width: 520px;
+            }
+        }
+        controls := HorizontalLayout {
+            alignment: end;
+            cross-axis-alignment: center;
+            spacing: Theme.space-2;
+            min-width: root.control-room;
+            @children
+        }
+    }
+}
+
+/// The quiet reading at a row's right: a count, a path, a state word.
+export component TabValue inherits Text {
+    in property <bool> muted: false;
+    color: root.muted ? Theme.text-muted : Theme.text-secondary;
+    font-size: Theme.font-sm;
+    vertical-alignment: center;
+    overflow: elide;
+}
