@@ -14,8 +14,11 @@
 
 import { Theme } from "../theme.slint";
 import {
-    Button, ButtonKind, EmptyState, Icon, ProgressBar, ScrollPane, Segmented,
+    Button, ButtonKind, EmptyState, Icon, ProgressBar, ScrollPane, Segmented, TipArea,
 } from "../controls.slint";
+import {
+    DeciderLaneCard, IdentifyConcurrencyView, IdentifyDetailCard,
+} from "identify-detail.slint";
 
 /// One figure of the header's count line.
 export struct IdentifyFoundRow {
@@ -156,6 +159,10 @@ export global IdentifyState {
     in-out property <string> strip-empty-note;
     in-out property <bool> strip-newest: true;
 
+    /// The Details fold: one subject's page, the decider lane and the
+    /// two-local-model seats.
+    in-out property <bool> details-open: false;
+
     /// The idle page.
     in-out property <string> idle-title: "No identification is running";
     in-out property <string> idle-note;
@@ -177,6 +184,8 @@ export global IdentifyState {
     callback clear-filter();
     callback vision-action(string);
     callback open-lane(int);
+    callback open-recent(int);
+    callback toggle-details();
     callback idle-action-clicked();
 }
 
@@ -972,6 +981,9 @@ component StripCard inherits Rectangle {
     border-width: 1px;
     border-color: root.entry.selected ? Theme.accent : Theme.border;
     background: Theme.surface;
+    accessible-role: button;
+    accessible-label: root.entry.number + " · " + root.entry.make;
+    accessible-action-default => { IdentifyState.open-recent(root.entry.id); }
 
     VerticalLayout {
         x: Theme.space-2;
@@ -1023,6 +1035,10 @@ component StripCard inherits Rectangle {
             overflow: elide;
         }
     }
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { IdentifyState.open-recent(root.entry.id); }
+    }
 }
 
 component RecentStrip inherits VerticalLayout {
@@ -1063,6 +1079,60 @@ component RecentStrip inherits VerticalLayout {
     }
 }
 
+// ── the details fold ───────────────────────────────────────────────
+
+// Closed by default, as the React `<details>` is. Its body is this lane's
+// page for one subject (or frame), the decision model's lane and the
+// two-local-model seats.
+component DetailsFold inherits VerticalLayout {
+    spacing: 0px;
+    Rectangle {
+        height: 42px;
+        border-radius: Theme.radius-lg;
+        border-width: 1px;
+        border-color: Theme.border;
+        background: Theme.surface;
+        accessible-role: button;
+        accessible-label: @tr("Details");
+        accessible-expandable: true;
+        accessible-expanded: IdentifyState.details-open;
+        accessible-action-default => { IdentifyState.toggle-details(); }
+        HorizontalLayout {
+            padding-left: Theme.space-4;
+            padding-right: Theme.space-4;
+            spacing: Theme.space-3;
+            alignment: start;
+            Text {
+                width: 14px;
+                text: IdentifyState.details-open ? "–" : "+";
+                color: Theme.text-secondary;
+                font-size: Theme.font-md;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            Text {
+                text: @tr("Details");
+                color: Theme.text-secondary;
+                font-size: Theme.font-md;
+                vertical-alignment: center;
+            }
+        }
+        ta := TipArea {
+            words: @tr("Details");
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { IdentifyState.toggle-details(); }
+        }
+    }
+    if IdentifyState.details-open: VerticalLayout {
+        width: 100%;
+        padding-top: Theme.space-4;
+        spacing: Theme.space-4;
+        IdentifyDetailCard {}
+        DeciderLaneCard {}
+        IdentifyConcurrencyView {}
+    }
+}
+
 // ── the page ────────────────────────────────────────────────────────
 
 component LivePage inherits Rectangle {
@@ -1089,6 +1159,7 @@ component LivePage inherits Rectangle {
                 StepStrip {}
                 if IdentifyState.holds.length > 0: HoldsRow {}
                 if IdentifyState.has-summary: SummaryCard {}
+                DetailsFold {}
                 WorkersPanel {}
                 RecentStrip {}
             }

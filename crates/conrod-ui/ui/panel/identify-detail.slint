@@ -1,0 +1,1345 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// The Identify page's Details, lane L48b: one subject's full page, a frame's
+// detail host, the decision model's HUD lane and the two-local-model worker
+// seats.
+//
+// React is the content reference (`IdentifyParts.tsx`'s `IdentifyDetail` and
+// `Chips`, `IngestLane.tsx`'s `FrameDetail`, `DeciderLane.tsx` and
+// `IdentifyConcurrency.tsx`) and the look follows the shared tokens in
+// `theme.slint`. The controller in `src/screens/identify_detail.rs` fills every
+// string from the ported conrod-view logic (`identify_flow`, `decider`,
+// `surface`); this file only lays them out.
+
+import { Theme } from "../theme.slint";
+import { Button, ButtonKind, Icon, NumberField } from "../controls.slint";
+
+/// One fact of a frame: its name and its value.
+export struct DetailFactRow {
+    key: string,
+    value: string,
+}
+
+/// One field chip under the model's reply: `make BMW`.
+export struct DetailChipRow {
+    key: string,
+    value: string,
+}
+
+/// One numbered line of the model's trace.
+export struct DetailTraceRow {
+    number: string,
+    line: string,
+}
+
+/// One detection of a frame, in the detail's list.
+export struct DetailDetectionRow {
+    label: string,
+    confidence: string,
+    role: string,
+}
+
+/// One detection box on a frame, as fractions of the upright frame.
+export struct DetailBoxRow {
+    x1: float,
+    y1: float,
+    x2: float,
+    y2: float,
+    role: string,
+}
+
+/// One option bar under a decider answer.
+export struct DeciderBarRow {
+    label: string,
+    /// 0..100.
+    percent: int,
+    top: bool,
+    tone: string,
+}
+
+/// One answered (or pending) question of the Moments panel.
+export struct DeciderMomentRow {
+    question: string,
+    pick: string,
+    tone: string,
+    pending: bool,
+    bars: [DeciderBarRow],
+}
+
+/// One worker-seat field of the two-local-model section.
+export struct ConcurrencySeatRow {
+    key: string,
+    label: string,
+    hint: string,
+    value: int,
+}
+
+/// Everything L48b draws: the picked subject or frame, the decider lane and
+/// the concurrency seats. `src/screens/identify_detail.rs` fills it; the Slint
+/// tree only lays it out.
+export global IdentifyDetailState {
+    /// Which card the Details hold: "" (none), "subject" or "frame".
+    in-out property <string> picked;
+
+    // ── the subject's page ──
+    /// "Vehicle being read", for the left section's name.
+    in-out property <string> subject-label;
+    in-out property <string> file;
+    in-out property <bool> has-image: false;
+    in-out property <image> image;
+    in-out property <string> empty;
+    in-out property <bool> live: false;
+    in-out property <string> number;
+    in-out property <string> source;
+    in-out property <string> title;
+    in-out property <string> team;
+    in-out property <bool> has-team: false;
+    in-out property <string> colour-plate;
+    in-out property <string> failures;
+    in-out property <bool> has-failures: false;
+    in-out property <string> confidence-label;
+    in-out property <string> confidence;
+    in-out property <string> confidence-tone: "none";
+    in-out property <bool> has-confidence: false;
+    in-out property <bool> has-confidence-bar: false;
+    in-out property <int> confidence-percent: 0;
+    in-out property <string> prompt;
+    in-out property <string> prompt-empty;
+    in-out property <string> reply;
+    in-out property <string> reply-empty;
+    in-out property <[DetailChipRow]> chips;
+    in-out property <[string]> action-tags;
+    in-out property <[DetailTraceRow]> trace;
+    in-out property <string> trace-empty;
+    in-out property <string> vision-action;
+    in-out property <string> vision-action-id;
+    /// The item's detection id and picture file, so the page can ask for the
+    /// big picture until it lands.
+    in-out property <int> picture-id: 0;
+    in-out property <string> picture-path;
+
+    // ── the frame's page ──
+    in-out property <string> frame-label;
+    in-out property <string> frame-file;
+    in-out property <string> frame-badge;
+    in-out property <string> frame-verdict;
+    in-out property <string> frame-stars;
+    in-out property <string> frame-tone: "none";
+    /// The verdict pill's words: "Sharp", "Blurred" or "unrated".
+    in-out property <string> frame-pill;
+    in-out property <string> frame-reads;
+    in-out property <[DetailFactRow]> frame-facts;
+    in-out property <[DetailDetectionRow]> detections;
+    in-out property <string> detections-empty;
+    in-out property <string> autofocus;
+    in-out property <[DetailBoxRow]> boxes;
+
+    // ── the decision model's lane ──
+    in-out property <bool> decider-visible: false;
+    /// The head's stage pill ("paused", "loading", "deciding", "ready").
+    in-out property <string> decider-stage;
+    /// "paused" | "busy" | "idle": the pill's tone.
+    in-out property <string> decider-tone: "idle";
+    in-out property <bool> decider-busy: false;
+    in-out property <bool> decider-dot: false;
+    in-out property <string> decider-row-word;
+    in-out property <string> decider-row-rate;
+    in-out property <string> decider-row-last;
+    in-out property <bool> decider-has-image: false;
+    in-out property <image> decider-image;
+    in-out property <string> decider-picture-path;
+    in-out property <string> decider-empty;
+    in-out property <string> decider-file;
+    in-out property <string> decider-frames;
+    in-out property <string> decider-failed;
+    in-out property <bool> decider-failed-bad: false;
+    in-out property <string> decider-per-frame;
+    in-out property <string> decider-gpu;
+    in-out property <string> decider-check-count;
+    in-out property <[DeciderMomentRow]> decider-moments;
+    in-out property <string> decider-moments-empty;
+    in-out property <bool> decider-last-failed: false;
+    in-out property <string> decider-foot;
+
+    // ── the two-local-model seats ──
+    in-out property <bool> concurrency-visible: false;
+    in-out property <bool> concurrency-warning: false;
+    in-out property <string> concurrency-warning-title;
+    in-out property <string> concurrency-serial;
+    in-out property <string> concurrency-numbers;
+    in-out property <bool> seats-visible: false;
+    in-out property <[ConcurrencySeatRow]> seats;
+    in-out property <string> seats-empty;
+    in-out property <string> concurrency-mode;
+
+    /// The way back to the grid.
+    callback close();
+    /// The vision-off action under a subject.
+    callback vision-action-clicked(string);
+    /// A seat field was typed or nudged: the settings key and its new value.
+    callback seat-changed(string, float);
+}
+
+// ── shared pieces ───────────────────────────────────────────────────
+
+// One L of the stage's corner marks.
+component StageCorner inherits Rectangle {
+    in property <bool> right: false;
+    in property <bool> bottom: false;
+    width: 16px;
+    height: 16px;
+    background: transparent;
+    Rectangle {
+        x: 0;
+        y: root.bottom ? parent.height - 1px : 0;
+        width: parent.width;
+        height: 1px;
+        background: #ffffff80;
+    }
+    Rectangle {
+        x: root.right ? parent.width - 1px : 0;
+        y: 0;
+        width: 1px;
+        height: parent.height;
+        background: #ffffff80;
+    }
+}
+
+// The dark picture stage: the image (or the reason it is empty), the four
+// corner marks, the file caption and the scanline while the model reads.
+component DetailStage inherits Rectangle {
+    in property <bool> has-image: false;
+    in property <image> picture;
+    in property <string> empty;
+    in property <string> file;
+    in property <string> badge;
+    in property <bool> live: false;
+    in property <[DetailBoxRow]> boxes;
+    in property <bool> compact: false;
+
+    // A fixed height, not a width-derived one: a height from the width loops
+    // through the split's own allocation and collapses the stage (and its
+    // neighbour column) to nothing.
+    height: root.compact ? 170px : 280px;
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: Theme.border;
+    // The grid the React stage paints behind a picture, and its dark ground.
+    background: #0a0b0c;
+    clip: true;
+
+    if root.has-image: Rectangle {
+        // The upright frame, contained in the stage at its own 3:2 shape.
+        frame := Rectangle {
+            property <length> fit: min(parent.width, parent.height * 3 / 2);
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: self.fit;
+            height: self.fit * 2 / 3;
+            background: transparent;
+            clip: true;
+            Image {
+                width: 100%;
+                height: 100%;
+                source: root.picture;
+                image-fit: fill;
+            }
+            for box in root.boxes: Rectangle {
+                x: frame.width * min(box.x1, box.x2);
+                y: frame.height * min(box.y1, box.y2);
+                width: frame.width * (max(box.x1, box.x2) - min(box.x1, box.x2));
+                height: frame.height * (max(box.y1, box.y2) - min(box.y1, box.y2));
+                border-radius: Theme.radius-sm;
+                border-width: box.role == "main" ? 2px : 1px;
+                border-color: box.role == "main" ? #ffffffe6
+                    : box.role == "background" ? #ffffff66
+                    : #4cc38a;
+                background: box.role == "main" ? #ffffff10
+                    : box.role == "background" ? transparent
+                    : #4cc38a1a;
+            }
+        }
+    }
+    if !root.has-image: Text {
+        width: min(parent.width - 2 * Theme.space-5, 420px);
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        text: root.empty;
+        color: Theme.text-muted;
+        font-size: Theme.font-sm;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+    if root.live && !root.has-image: Rectangle {
+        x: 0;
+        y: parent.height / 3;
+        width: 100%;
+        height: 1px;
+        background: #4cc38a99;
+    }
+    StageCorner { x: 10px; y: 10px; }
+    StageCorner { x: parent.width - 26px; y: 10px; right: true; }
+    StageCorner { x: 10px; y: parent.height - 26px; bottom: true; }
+    StageCorner { x: parent.width - 26px; y: parent.height - 26px; right: true; bottom: true; }
+    if root.badge != "": Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: 12px;
+        height: 20px;
+        border-radius: Theme.radius-sm;
+        border-width: 1px;
+        border-color: #ffffff29;
+        background: #00000099;
+        Text {
+            x: Theme.space-2;
+            width: parent.width - 2 * Theme.space-2;
+            height: 100%;
+            text: root.badge;
+            color: #d0d0d0;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+        }
+    }
+    if root.file != "": Rectangle {
+        x: 10px;
+        y: parent.height - self.height - 10px;
+        height: 20px;
+        width: parent.width * 0.72;
+        border-radius: Theme.radius-sm;
+        background: #0000008c;
+        file-text := Text {
+            x: Theme.space-2;
+            width: parent.width - 2 * Theme.space-2;
+            height: 100%;
+            text: root.file;
+            color: #d0d0d0;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+// One field chip under the reply.
+component FieldChip inherits Rectangle {
+    in property <DetailChipRow> chip;
+    height: 20px;
+    border-radius: Theme.radius-sm;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: transparent;
+    HorizontalLayout {
+        padding-left: Theme.space-2;
+        padding-right: Theme.space-2;
+        spacing: Theme.space-1;
+        alignment: center;
+        Text {
+            text: root.chip.key;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.chip.value;
+            color: Theme.text-dim;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// A small tag: the action the model saw.
+component ActionTag inherits Rectangle {
+    in property <string> words;
+    height: 20px;
+    border-radius: Theme.radius-sm;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: Theme.surface;
+    Text {
+        x: Theme.space-2;
+        width: parent.width - 2 * Theme.space-2;
+        height: 100%;
+        text: root.words;
+        color: Theme.text-secondary;
+        font-size: Theme.font-xs;
+        vertical-alignment: center;
+    }
+}
+
+// The right column's panels are written out inline at each use: a shared
+// component with `@children` in a manually sized layout reports a preferred
+// height of zero here, collapsing the panel (and its heading) away.
+
+// ── the subject's page ──────────────────────────────────────────────
+
+/// The full page for one subject: the picture with its number, the facts, the
+/// confidence, the question, the reply and the trace.
+export component IdentifyDetailCard inherits Rectangle {
+    visible: IdentifyDetailState.picked == "subject";
+    height: body.preferred-height + 2 * Theme.space-4;
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: Theme.base;
+
+    body := VerticalLayout {
+        x: Theme.space-4;
+        y: Theme.space-4;
+        width: parent.width - 2 * Theme.space-4;
+        height: parent.height - 2 * Theme.space-4;
+        spacing: Theme.space-3;
+
+        HorizontalLayout {
+            spacing: Theme.space-3;
+            alignment: start;
+            Text {
+                text: IdentifyDetailState.subject-label;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Button {
+                text: @tr("Back to workers");
+                kind: ButtonKind.ghost;
+                clicked => { IdentifyDetailState.close(); }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: Theme.space-5;
+            alignment: start;
+
+            // The subject itself: picture, then the result card. Its width is
+            // a share of the row, not a stretch: the picture's own size would
+            // otherwise take the whole row and starve the panels beside it.
+            VerticalLayout {
+                width: parent.width * 0.58;
+                spacing: Theme.space-3;
+                DetailStage {
+                    has-image: IdentifyDetailState.has-image;
+                    picture: IdentifyDetailState.image;
+                    empty: IdentifyDetailState.empty;
+                    file: IdentifyDetailState.file;
+                    live: IdentifyDetailState.live;
+                }
+                Rectangle {
+                    height: result.preferred-height + 2 * Theme.space-4;
+                    border-radius: Theme.radius-lg;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    background: Theme.surface;
+                    result := HorizontalLayout {
+                        x: Theme.space-4;
+                        y: Theme.space-4;
+                        width: parent.width - 2 * Theme.space-4;
+                        height: parent.height - 2 * Theme.space-4;
+                        spacing: Theme.space-5;
+                        alignment: start;
+
+                        VerticalLayout {
+                            spacing: 2px;
+                            HorizontalLayout {
+                                spacing: Theme.space-2;
+                                alignment: start;
+                                Text {
+                                    text: IdentifyDetailState.number;
+                                    color: Theme.text;
+                                    font-size: 34px;
+                                    font-weight: Theme.weight-semibold;
+                                    vertical-alignment: bottom;
+                                }
+                                if IdentifyDetailState.source != "": Text {
+                                    text: IdentifyDetailState.source;
+                                    color: IdentifyDetailState.source == "VLM"
+                                        ? Theme.text : Theme.text-dim;
+                                    font-size: Theme.font-xs;
+                                    vertical-alignment: bottom;
+                                }
+                            }
+                            Text {
+                                text: IdentifyDetailState.title;
+                                color: Theme.text;
+                                font-size: Theme.font-lg;
+                                font-weight: Theme.weight-medium;
+                                wrap: word-wrap;
+                            }
+                            if IdentifyDetailState.has-team: Text {
+                                text: IdentifyDetailState.team;
+                                color: Theme.text-dim;
+                                font-size: Theme.font-xs;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: IdentifyDetailState.colour-plate;
+                                color: Theme.text-dim;
+                                font-size: Theme.font-xs;
+                                overflow: elide;
+                            }
+                            if IdentifyDetailState.has-failures: Text {
+                                text: IdentifyDetailState.failures;
+                                color: Theme.warn-red;
+                                font-size: Theme.font-xs;
+                                wrap: word-wrap;
+                            }
+                        }
+
+                        Rectangle { horizontal-stretch: 1; }
+
+                        VerticalLayout {
+                            spacing: Theme.space-1;
+                            alignment: start;
+                            Text {
+                                text: IdentifyDetailState.confidence-label;
+                                color: Theme.text-muted;
+                                font-size: Theme.font-xs;
+                                horizontal-alignment: right;
+                            }
+                            if IdentifyDetailState.has-confidence-bar: Rectangle {
+                                width: 96px;
+                                height: 5px;
+                                border-radius: Theme.radius-sm;
+                                background: Theme.raised;
+                                clip: true;
+                                Rectangle {
+                                    width: parent.width * IdentifyDetailState.confidence-percent / 100;
+                                    height: 100%;
+                                    border-radius: Theme.radius-sm;
+                                    background: IdentifyDetailState.confidence-tone == "good" ? Theme.ok-green
+                                        : IdentifyDetailState.confidence-tone == "warn" ? Theme.warn-yellow
+                                        : IdentifyDetailState.confidence-tone == "bad" ? Theme.warn-red
+                                        : Theme.text-muted;
+                                }
+                            }
+                            if IdentifyDetailState.has-confidence: Text {
+                                text: IdentifyDetailState.confidence;
+                                color: IdentifyDetailState.confidence-tone == "good" ? Theme.ok-green
+                                    : IdentifyDetailState.confidence-tone == "warn" ? Theme.warn-yellow
+                                    : IdentifyDetailState.confidence-tone == "bad" ? Theme.warn-red
+                                    : Theme.text-muted;
+                                font-size: Theme.font-xs;
+                                horizontal-alignment: right;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // What was asked, said and did.
+            VerticalLayout {
+                width: parent.width * 0.42 - Theme.space-5;
+                spacing: Theme.space-3;
+
+                Rectangle {
+                    height: asking-body.preferred-height + 2 * Theme.space-3;
+                    border-radius: Theme.radius-md;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    background: Theme.surface;
+                    asking-body := VerticalLayout {
+                        x: Theme.space-3;
+                        y: Theme.space-3;
+                        width: parent.width - 2 * Theme.space-3;
+                        height: parent.height - 2 * Theme.space-3;
+                        spacing: Theme.space-2;
+                        Text {
+                            text: @tr("Asking");
+                            color: Theme.text-muted;
+                            font-size: Theme.font-xs;
+                            font-weight: Theme.weight-medium;
+                        }
+                    if IdentifyDetailState.prompt != "": Rectangle {
+                        height: min(prompt-text.preferred-height, 170px);
+                        clip: true;
+                        prompt-text := Text {
+                            width: parent.width;
+                            text: IdentifyDetailState.prompt;
+                            color: Theme.text-dim;
+                            font-size: Theme.font-xs;
+                            font-family: "Cascadia Mono";
+                            wrap: word-wrap;
+                        }
+                    }
+                    if IdentifyDetailState.prompt == "": Text {
+                        width: 100%;
+                        text: IdentifyDetailState.prompt-empty;
+                        color: Theme.text-muted;
+                        font-size: Theme.font-xs;
+                        wrap: word-wrap;
+                    }
+                    if IdentifyDetailState.vision-action != "": HorizontalLayout {
+                        alignment: start;
+                        Button {
+                            width: 280px;
+                            text: IdentifyDetailState.vision-action;
+                            kind: ButtonKind.ghost;
+                            clicked => {
+                                IdentifyDetailState.vision-action-clicked(
+                                    IdentifyDetailState.vision-action-id);
+                            }
+                        }
+                    }
+                    }
+                }
+
+                Rectangle {
+                    height: model-body.preferred-height + 2 * Theme.space-3;
+                    border-radius: Theme.radius-md;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    background: Theme.surface;
+                    model-body := VerticalLayout {
+                        x: Theme.space-3;
+                        y: Theme.space-3;
+                        width: parent.width - 2 * Theme.space-3;
+                        height: parent.height - 2 * Theme.space-3;
+                        spacing: Theme.space-2;
+                        Text {
+                            text: @tr("Model says");
+                            color: Theme.text-muted;
+                            font-size: Theme.font-xs;
+                            font-weight: Theme.weight-medium;
+                        }
+                    if IdentifyDetailState.reply != "": Rectangle {
+                        height: min(reply-text.preferred-height, 200px);
+                        clip: true;
+                        reply-text := Text {
+                            width: parent.width;
+                            text: IdentifyDetailState.reply;
+                            color: Theme.text;
+                            font-size: Theme.font-xs;
+                            font-family: "Cascadia Mono";
+                            wrap: word-wrap;
+                        }
+                    }
+                    if IdentifyDetailState.reply == "": Text {
+                        width: 100%;
+                        text: IdentifyDetailState.reply-empty;
+                        color: Theme.text-muted;
+                        font-size: Theme.font-xs;
+                        wrap: word-wrap;
+                    }
+                    if IdentifyDetailState.action-tags.length > 0: FlexboxLayout {
+                        spacing: Theme.space-1;
+                        for tag in IdentifyDetailState.action-tags: ActionTag { words: tag; }
+                    }
+                    if IdentifyDetailState.chips.length > 0: FlexboxLayout {
+                        spacing: Theme.space-1;
+                        for chip in IdentifyDetailState.chips: FieldChip { chip: chip; }
+                    }
+                    }
+                }
+
+                Rectangle {
+                    height: trace-body.preferred-height + 2 * Theme.space-3;
+                    border-radius: Theme.radius-md;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    background: Theme.surface;
+                    trace-body := VerticalLayout {
+                        x: Theme.space-3;
+                        y: Theme.space-3;
+                        width: parent.width - 2 * Theme.space-3;
+                        height: parent.height - 2 * Theme.space-3;
+                        spacing: Theme.space-2;
+                        Text {
+                            text: @tr("Trace");
+                            color: Theme.text-muted;
+                            font-size: Theme.font-xs;
+                            font-weight: Theme.weight-medium;
+                        }
+                    if IdentifyDetailState.trace.length > 0: Flickable {
+                        width: 100%;
+                        height: min(trace-list.preferred-height, 220px);
+                        interactive: true;
+                        trace-list := VerticalLayout {
+                            width: parent.width;
+                            spacing: Theme.space-1;
+                            for row in IdentifyDetailState.trace: HorizontalLayout {
+                                spacing: Theme.space-2;
+                                alignment: start;
+                                Text {
+                                    width: 18px;
+                                    text: row.number;
+                                    color: Theme.text-muted;
+                                    font-size: Theme.font-xs;
+                                    font-family: "Cascadia Mono";
+                                    horizontal-alignment: right;
+                                }
+                                Text {
+                                    horizontal-stretch: 1;
+                                    text: row.line;
+                                    color: Theme.text-dim;
+                                    font-size: Theme.font-xs;
+                                    font-family: "Cascadia Mono";
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+                    if IdentifyDetailState.trace.length == 0: Text {
+                        width: 100%;
+                        text: IdentifyDetailState.trace-empty;
+                        color: Theme.text-muted;
+                        font-size: Theme.font-xs;
+                    }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ── the frame's page ────────────────────────────────────────────────
+
+/// The full page for one culled frame: the picture with its boxes and
+/// autofocus area, the rating facts, the detections and the autofocus note.
+export component FrameDetailCard inherits Rectangle {
+    visible: IdentifyDetailState.picked == "frame";
+    height: body.preferred-height + 2 * Theme.space-4;
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: Theme.base;
+
+    body := VerticalLayout {
+        x: Theme.space-4;
+        y: Theme.space-4;
+        width: parent.width - 2 * Theme.space-4;
+        height: parent.height - 2 * Theme.space-4;
+        spacing: Theme.space-3;
+
+        HorizontalLayout {
+            spacing: Theme.space-3;
+            alignment: start;
+            Text {
+                text: IdentifyDetailState.frame-label;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Button {
+                text: @tr("Back to workers");
+                kind: ButtonKind.ghost;
+                clicked => { IdentifyDetailState.close(); }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: Theme.space-5;
+            alignment: start;
+
+            VerticalLayout {
+                width: parent.width * 0.58;
+                spacing: Theme.space-3;
+                DetailStage {
+                    has-image: IdentifyDetailState.has-image;
+                    picture: IdentifyDetailState.image;
+                    empty: IdentifyDetailState.empty;
+                    file: IdentifyDetailState.frame-file;
+                    badge: IdentifyDetailState.frame-badge;
+                    boxes: IdentifyDetailState.boxes;
+                }
+                Rectangle {
+                    height: frame-result.preferred-height + 2 * Theme.space-4;
+                    border-radius: Theme.radius-lg;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    background: Theme.surface;
+                    frame-result := HorizontalLayout {
+                        x: Theme.space-4;
+                        y: Theme.space-4;
+                        width: parent.width - 2 * Theme.space-4;
+                        height: parent.height - 2 * Theme.space-4;
+                        spacing: Theme.space-5;
+                        alignment: start;
+                        Text {
+                            text: IdentifyDetailState.frame-stars;
+                            color: IdentifyDetailState.frame-stars == "☆☆☆☆☆"
+                                ? Theme.text-muted : Theme.accent;
+                            font-size: 24px;
+                            font-family: "Cascadia Mono";
+                            vertical-alignment: center;
+                        }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 2px;
+                            Text {
+                                text: IdentifyDetailState.frame-verdict;
+                                color: Theme.text;
+                                font-size: Theme.font-lg;
+                                font-weight: Theme.weight-medium;
+                                wrap: word-wrap;
+                            }
+                            Text {
+                                text: IdentifyDetailState.frame-reads;
+                                color: Theme.text-dim;
+                                font-size: Theme.font-xs;
+                                overflow: elide;
+                            }
+                        }
+                        Rectangle {
+                            height: 20px;
+                            border-radius: Theme.radius-sm;
+                            border-width: 1px;
+                            border-color: IdentifyDetailState.frame-tone == "sharp" ? Theme.ok-green.mix(transparent, 0.55)
+                                : IdentifyDetailState.frame-tone == "soft" ? Theme.warn-yellow.mix(transparent, 0.55)
+                                : IdentifyDetailState.frame-tone == "blurred" ? Theme.warn-red.mix(transparent, 0.55)
+                                : Theme.border;
+                            Text {
+                                x: Theme.space-2;
+                                width: parent.width - 2 * Theme.space-2;
+                                height: 100%;
+                                text: IdentifyDetailState.frame-pill;
+                                color: IdentifyDetailState.frame-tone == "sharp" ? Theme.ok-green
+                                    : IdentifyDetailState.frame-tone == "soft" ? Theme.warn-yellow
+                                    : IdentifyDetailState.frame-tone == "blurred" ? Theme.warn-red
+                                    : Theme.text-muted;
+                                font-size: Theme.font-xs;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+            }
+
+            VerticalLayout {
+                width: parent.width * 0.42 - Theme.space-5;
+                spacing: Theme.space-3;
+                Rectangle {
+                    height: facts-body.preferred-height + 2 * Theme.space-3;
+                    border-radius: Theme.radius-md;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    background: Theme.surface;
+                    facts-body := VerticalLayout {
+                        x: Theme.space-3;
+                        y: Theme.space-3;
+                        width: parent.width - 2 * Theme.space-3;
+                        height: parent.height - 2 * Theme.space-3;
+                        spacing: Theme.space-1;
+                        Text {
+                            text: @tr("Facts");
+                            color: Theme.text-muted;
+                            font-size: Theme.font-xs;
+                            font-weight: Theme.weight-medium;
+                        }
+                    for fact in IdentifyDetailState.frame-facts: HorizontalLayout {
+                        spacing: Theme.space-2;
+                        alignment: start;
+                        Text {
+                            width: 84px;
+                            text: fact.key;
+                            color: Theme.text-muted;
+                            font-size: Theme.font-xs;
+                            vertical-alignment: top;
+                        }
+                        Text {
+                            horizontal-stretch: 1;
+                            text: fact.value;
+                            color: Theme.text-dim;
+                            font-size: Theme.font-xs;
+                            font-family: "Cascadia Mono";
+                            wrap: word-wrap;
+                        }
+                    }
+                    }
+                }
+                Rectangle {
+                    height: detections-body.preferred-height + 2 * Theme.space-3;
+                    border-radius: Theme.radius-md;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    background: Theme.surface;
+                    detections-body := VerticalLayout {
+                        x: Theme.space-3;
+                        y: Theme.space-3;
+                        width: parent.width - 2 * Theme.space-3;
+                        height: parent.height - 2 * Theme.space-3;
+                        spacing: Theme.space-1;
+                        Text {
+                            text: @tr("Detections");
+                            color: Theme.text-muted;
+                            font-size: Theme.font-xs;
+                            font-weight: Theme.weight-medium;
+                        }
+                    for detection in IdentifyDetailState.detections: HorizontalLayout {
+                        spacing: Theme.space-2;
+                        alignment: start;
+                        Text {
+                            horizontal-stretch: 1;
+                            text: detection.label;
+                            color: Theme.text-dim;
+                            font-size: Theme.font-xs;
+                            overflow: elide;
+                        }
+                        if detection.role != "": Text {
+                            text: detection.role;
+                            color: Theme.text-muted;
+                            font-size: Theme.font-xs;
+                        }
+                        Text {
+                            text: detection.confidence;
+                            color: Theme.text-muted;
+                            font-size: Theme.font-xs;
+                            font-family: "Cascadia Mono";
+                        }
+                    }
+                    if IdentifyDetailState.detections.length == 0: Text {
+                        width: 100%;
+                        text: IdentifyDetailState.detections-empty;
+                        color: Theme.text-muted;
+                        font-size: Theme.font-xs;
+                        wrap: word-wrap;
+                    }
+                    }
+                }
+                Rectangle {
+                    height: focus-body.preferred-height + 2 * Theme.space-3;
+                    border-radius: Theme.radius-md;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    background: Theme.surface;
+                    focus-body := VerticalLayout {
+                        x: Theme.space-3;
+                        y: Theme.space-3;
+                        width: parent.width - 2 * Theme.space-3;
+                        height: parent.height - 2 * Theme.space-3;
+                        spacing: Theme.space-2;
+                        Text {
+                            text: @tr("Autofocus");
+                            color: Theme.text-muted;
+                            font-size: Theme.font-xs;
+                            font-weight: Theme.weight-medium;
+                        }
+                        Text {
+                            width: 100%;
+                            text: IdentifyDetailState.autofocus;
+                            color: Theme.text-muted;
+                            font-size: Theme.font-xs;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ── the decision model's lane ───────────────────────────────────────
+
+// One counter of the decider's row.
+component DeciderCounter inherits VerticalLayout {
+    in property <string> label;
+    in property <string> value;
+    in property <bool> bad: false;
+    spacing: 1px;
+    Rectangle {
+        width: 100%;
+        height: counter-body.preferred-height + 2 * Theme.space-2;
+        border-radius: Theme.radius-sm;
+        border-width: 1px;
+        border-color: Theme.border;
+        background: Theme.surface;
+        counter-body := VerticalLayout {
+            x: Theme.space-2;
+            y: Theme.space-2;
+            width: parent.width - 2 * Theme.space-2;
+            spacing: 1px;
+            Text {
+                text: root.label;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                overflow: elide;
+            }
+            Text {
+                text: root.value;
+                color: root.bad ? Theme.warn-red : Theme.text-secondary;
+                font-size: Theme.font-sm;
+                font-family: "Cascadia Mono";
+                overflow: elide;
+            }
+        }
+    }
+}
+
+// One answered question: what was asked, the pick and the option bars.
+component MomentAnswer inherits VerticalLayout {
+    in property <DeciderMomentRow> moment;
+    // One line of question plus the 4 px bar under it; explicit, so the
+    // panel's height counts every answer it holds.
+    height: 22px;
+    spacing: 2px;
+    HorizontalLayout {
+        spacing: Theme.space-3;
+        alignment: start;
+        Text {
+            horizontal-stretch: 1;
+            text: root.moment.question;
+            color: Theme.text-dim;
+            font-size: Theme.font-xs;
+            overflow: elide;
+        }
+        Text {
+            text: root.moment.pick;
+            color: root.moment.pending ? Theme.text-muted
+                : root.moment.tone == "good" ? Theme.ok-green
+                : root.moment.tone == "warn" ? Theme.warn-yellow
+                : Theme.text-dim;
+            font-size: Theme.font-xs;
+            font-family: "Cascadia Mono";
+        }
+    }
+    HorizontalLayout {
+        width: 100%;
+        spacing: Theme.space-1;
+        height: 4px;
+        if root.moment.pending: Rectangle {
+            width: 35%;
+            height: 4px;
+            border-radius: Theme.radius-sm;
+            background: Theme.text-muted;
+        }
+        for bar in root.moment.bars: Rectangle {
+            horizontal-stretch: 1;
+            height: 4px;
+            border-radius: Theme.radius-sm;
+            background: Theme.raised;
+            clip: true;
+            Rectangle {
+                width: parent.width * bar.percent / 100;
+                height: 100%;
+                border-radius: Theme.radius-sm;
+                background: !bar.top ? Theme.text-muted
+                    : bar.tone == "good" ? Theme.ok-green
+                    : bar.tone == "warn" ? Theme.warn-yellow
+                    : Theme.text-dim;
+            }
+        }
+    }
+}
+
+/// The decision model's HUD card: the frame it reads, its counters and the
+/// Moments panel of structured verdicts.
+export component DeciderLaneCard inherits Rectangle {
+    visible: IdentifyDetailState.decider-visible;
+    height: body.preferred-height + 2 * Theme.space-3;
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: IdentifyDetailState.decider-busy ? Theme.border-strong : Theme.border;
+    background: Theme.base;
+    accessible-role: AccessibleRole.groupbox;
+    accessible-label: @tr("Decision model");
+
+    body := VerticalLayout {
+        x: Theme.space-3;
+        y: Theme.space-3;
+        width: parent.width - 2 * Theme.space-3;
+        height: parent.height - 2 * Theme.space-3;
+        spacing: Theme.space-2;
+
+        // The head: name, state pill, live dot.
+        HorizontalLayout {
+            spacing: Theme.space-2;
+            cross-axis-alignment: center;
+            Text {
+                text: @tr("Decider");
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                font-family: "Cascadia Mono";
+                vertical-alignment: center;
+            }
+            Rectangle {
+                horizontal-stretch: 0;
+                height: 17px;
+                border-radius: Theme.radius-sm;
+                border-width: 1px;
+                border-color: IdentifyDetailState.decider-tone == "busy" ? Theme.border-strong
+                    : IdentifyDetailState.decider-tone == "paused" ? Theme.warn-yellow.mix(transparent, 0.4)
+                    : Theme.border;
+                background: Theme.surface;
+                HorizontalLayout {
+                    padding-left: 5px;
+                    padding-right: 6px;
+                    spacing: 5px;
+                    alignment: center;
+                    Rectangle {
+                        width: 5px;
+                        height: 5px;
+                        border-radius: 3px;
+                        background: IdentifyDetailState.decider-tone == "busy" ? Theme.accent
+                            : IdentifyDetailState.decider-tone == "paused" ? Theme.warn-yellow
+                            : Theme.text-muted;
+                    }
+                    Text {
+                        text: IdentifyDetailState.decider-stage;
+                        color: Theme.text-secondary;
+                        font-size: 10px;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            if IdentifyDetailState.decider-dot: Rectangle {
+                width: 6px;
+                height: 6px;
+                border-radius: 3px;
+                background: Theme.accent;
+            }
+        }
+
+        // The one-line row: state, pace, last answer.
+        HorizontalLayout {
+            width: 100%;
+            spacing: Theme.space-3;
+            alignment: start;
+            Text {
+                text: IdentifyDetailState.decider-row-word;
+                color: Theme.text;
+                font-size: Theme.font-sm;
+                font-weight: Theme.weight-medium;
+            }
+            Text {
+                text: IdentifyDetailState.decider-row-rate;
+                color: Theme.text-secondary;
+                font-size: Theme.font-xs;
+                font-family: "Cascadia Mono";
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: IdentifyDetailState.decider-row-last;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                overflow: elide;
+            }
+        }
+
+        // The frame it reads, then its file name.
+        DetailStage {
+            has-image: IdentifyDetailState.decider-has-image;
+            picture: IdentifyDetailState.decider-image;
+            empty: IdentifyDetailState.decider-empty;
+            live: IdentifyDetailState.decider-busy;
+            compact: true;
+        }
+        if IdentifyDetailState.decider-file != "": Text {
+            text: IdentifyDetailState.decider-file;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            font-family: "Cascadia Mono";
+            overflow: elide;
+        }
+
+        // The four counters.
+        HorizontalLayout {
+            width: 100%;
+            spacing: Theme.space-2;
+            DeciderCounter { label: @tr("Frames"); value: IdentifyDetailState.decider-frames; horizontal-stretch: 1; }
+            DeciderCounter { label: @tr("Failed"); value: IdentifyDetailState.decider-failed; bad: IdentifyDetailState.decider-failed-bad; horizontal-stretch: 1; }
+            DeciderCounter { label: @tr("Per frame"); value: IdentifyDetailState.decider-per-frame; horizontal-stretch: 1; }
+            DeciderCounter { label: @tr("GPU slots"); value: IdentifyDetailState.decider-gpu; horizontal-stretch: 1; }
+        }
+
+        // The Moments panel.
+        Rectangle {
+            height: moments.preferred-height + 2 * Theme.space-3;
+            border-radius: Theme.radius-md;
+            border-width: 1px;
+            border-color: Theme.border;
+            background: Theme.surface;
+            moments := VerticalLayout {
+                x: Theme.space-3;
+                y: Theme.space-3;
+                width: parent.width - 2 * Theme.space-3;
+                height: parent.height - 2 * Theme.space-3;
+                spacing: Theme.space-2;
+                HorizontalLayout {
+                    spacing: Theme.space-2;
+                    alignment: start;
+                    Text {
+                        horizontal-stretch: 1;
+                        text: @tr("Moments");
+                        color: Theme.text-muted;
+                        font-size: Theme.font-xs;
+                        font-weight: Theme.weight-medium;
+                    }
+                    if IdentifyDetailState.decider-check-count != "": Text {
+                        text: IdentifyDetailState.decider-check-count;
+                        color: Theme.text-muted;
+                        font-size: Theme.font-xs;
+                        font-family: "Cascadia Mono";
+                    }
+                }
+                if IdentifyDetailState.decider-moments.length > 0: VerticalLayout {
+                    width: 100%;
+                    spacing: Theme.space-2;
+                    for moment in IdentifyDetailState.decider-moments: MomentAnswer { moment: moment; }
+                }
+                if IdentifyDetailState.decider-moments.length == 0: Text {
+                    width: 100%;
+                    text: IdentifyDetailState.decider-moments-empty;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                }
+                if IdentifyDetailState.decider-last-failed: Text {
+                    width: 100%;
+                    text: @tr("The last frame failed; the scan went on without it.");
+                    color: Theme.warn-red;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                }
+            }
+        }
+
+        Text {
+            text: IdentifyDetailState.decider-foot;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            font-family: "Cascadia Mono";
+            overflow: elide;
+        }
+    }
+}
+
+// ── the two-local-model seats ───────────────────────────────────────
+
+/// The concurrency preference and the VRAM fit warning, from
+/// `conrod_view::surface::concurrency_view`.
+export component IdentifyConcurrencyView inherits Rectangle {
+    visible: IdentifyDetailState.concurrency-visible;
+    height: body.preferred-height + 2 * Theme.space-4;
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: Theme.raised;
+
+    body := VerticalLayout {
+        x: Theme.space-4;
+        y: Theme.space-4;
+        width: parent.width - 2 * Theme.space-4;
+        height: parent.height - 2 * Theme.space-4;
+        spacing: Theme.space-2;
+
+        HorizontalLayout {
+            spacing: Theme.space-2;
+            alignment: start;
+            Icon {
+                source: @image-url("../icons/sliders-horizontal.svg");
+                tint: Theme.text-muted;
+                icon-size: 15px;
+            }
+            Text {
+                text: @tr("Two local models");
+                color: Theme.text;
+                font-size: Theme.font-md;
+                font-weight: Theme.weight-semibold;
+                vertical-alignment: center;
+            }
+        }
+        Text {
+            width: 100%;
+            text: @tr("When the decision model and the vision model both run on this PC, you can set how many workers each stage uses.");
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+        }
+
+        if IdentifyDetailState.concurrency-warning: Rectangle {
+            height: warning-body.preferred-height + 2 * Theme.space-3;
+            border-radius: Theme.radius-md;
+            border-width: 1px;
+            border-color: Theme.warn-yellow.mix(transparent, 0.5);
+            background: Theme.surface;
+            warning-body := VerticalLayout {
+                x: Theme.space-3;
+                y: Theme.space-3;
+                width: parent.width - 2 * Theme.space-3;
+                height: parent.height - 2 * Theme.space-3;
+                spacing: Theme.space-1;
+                HorizontalLayout {
+                    spacing: Theme.space-2;
+                    alignment: start;
+                    Icon {
+                        source: @image-url("../icons/hourglass.svg");
+                        tint: Theme.warn-yellow;
+                        icon-size: 15px;
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: IdentifyDetailState.concurrency-warning-title;
+                        color: Theme.text;
+                        font-size: Theme.font-xs;
+                        font-weight: Theme.weight-medium;
+                        wrap: word-wrap;
+                    }
+                }
+                Text {
+                    width: 100%;
+                    text: IdentifyDetailState.concurrency-serial;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                }
+                if IdentifyDetailState.concurrency-numbers != "": Text {
+                    width: 100%;
+                    text: IdentifyDetailState.concurrency-numbers;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                }
+            }
+        }
+        if !IdentifyDetailState.concurrency-warning && IdentifyDetailState.concurrency-numbers != "": Text {
+            width: 100%;
+            text: IdentifyDetailState.concurrency-numbers;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+        }
+
+        if IdentifyDetailState.seats-visible: HorizontalLayout {
+            width: 100%;
+            spacing: Theme.space-5;
+            alignment: start;
+            for seat in IdentifyDetailState.seats: VerticalLayout {
+                spacing: Theme.space-1;
+                Text {
+                    text: seat.label;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-xs;
+                    font-weight: Theme.weight-medium;
+                }
+                NumberField {
+                    width: 84px;
+                    value: seat.value;
+                    minimum: 1;
+                    maximum: 16;
+                    step: 1;
+                    label: seat.label;
+                    changed(value) => { IdentifyDetailState.seat-changed(seat.key, value); }
+                }
+                Text {
+                    text: seat.hint;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                }
+            }
+        }
+        if !IdentifyDetailState.seats-visible: Text {
+            width: 100%;
+            text: IdentifyDetailState.seats-empty;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+        }
+        if !IdentifyDetailState.concurrency-warning: Text {
+            width: 100%;
+            text: IdentifyDetailState.concurrency-mode;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+        }
+    }
+}

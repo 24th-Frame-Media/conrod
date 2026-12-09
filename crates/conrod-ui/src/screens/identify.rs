@@ -21,6 +21,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -47,15 +48,17 @@ use conrod_view::stage_state::{
 use conrod_view::subjects::VEHICLES;
 use conrod_view::surface::skip_consequence;
 use conrod_view::types::{
-    DeciderLive as DeciderSnapshot, IdentifyItem as IdentifyItemView,
-    IdentifyLive as IdentifySnapshot, IdentifyPhase,
+    DeciderAsk, DeciderBar, DeciderCurrent, DeciderLive as DeciderSnapshot, DeciderResult,
+    DeciderSaid, IdentifyItem as IdentifyItemView, IdentifyLive as IdentifySnapshot, IdentifyPhase,
 };
 use conrod_view::vision::{vision_header, vision_lane_words};
 
+use super::identify_detail;
+use crate::bridge::exec::Exec;
 use crate::{
-    App, AppState, DeciderLive as DeciderFeed, IdentifyFieldRow, IdentifyFoundRow, IdentifyHoldRow,
-    IdentifyLaneRow, IdentifyLive as IdentifyFeed, IdentifyState, IdentifyStepRow,
-    IdentifyStripRow, Shell, Status,
+    App, AppState, DeciderLive as DeciderFeed, IdentifyDetailState, IdentifyFieldRow,
+    IdentifyFoundRow, IdentifyHoldRow, IdentifyLaneRow, IdentifyLive as IdentifyFeed, IdentifyState,
+    IdentifyStepRow, IdentifyStripRow, Shell, Status,
 };
 
 const LANE_PX: u32 = 640;
@@ -98,6 +101,12 @@ fn redraw(app: &App) {
     }
 }
 
+/// The snapshot the page last drew: the Details reads it to resolve a pick,
+/// and the source strip can ring the picked subject.
+pub(crate) fn shown_live() -> Option<IdentifySnapshot> {
+    SHOWN.with(|slot| slot.borrow().as_ref().map(|shown| shown.live.clone()))
+}
+
 fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
     ModelRc::new(VecModel::from(items))
 }
@@ -111,9 +120,10 @@ fn t(text: &str, pairs: &[(&str, String)]) -> String {
 }
 
 /// `Install the fixture or wire the page. `state` is `--state`.
-pub fn install(app: &App, state: Option<&str>) {
+pub fn install(app: &App, state: Option<&str>, exec: Rc<RefCell<Option<Exec>>>) {
     wire(app);
     install_pictures(app);
+    crate::screens::identify_detail::install(app, exec, state.is_some());
     {
         let global = app.global::<IdentifyState>();
         global.set_filter("".into());
@@ -144,6 +154,14 @@ pub fn install(app: &App, state: Option<&str>) {
     if state.is_none() {
         follow_live(app);
     } else if fixture.live.is_some() {
+        // The Details fold opens on the newest finished subject, so a
+        // snapshot has the subject's page, the decider lane and the seats
+        // drawn.
+        if name.ends_with("-details") {
+            app.global::<IdentifyState>().set_details_open(true);
+            crate::screens::identify_detail::pick_subject(app, 9000);
+            redraw(app);
+        }
         retry_pictures(app);
     }
 }
@@ -284,6 +302,49 @@ impl Fixture {
                 avg_ms: Some(820.0),
                 model: Some("Conrod Decider".into()),
                 device: Some("RTX 3070 Ti".into()),
+                current: Some(DeciderCurrent {
+                    label: "IMG_0006.CR3".into(),
+                    thumb: Some(mock_picture("view", 1005)),
+                    queued: false,
+                    elapsed_ms: 640.0,
+                    asking: vec![DeciderAsk {
+                        id: "m_wheel_lift".into(),
+                        kind: "noul".into(),
+                        text: "Is a wheel off the ground?".into(),
+                        options: 2,
+                    }],
+                }),
+                recent: vec![DeciderResult {
+                    label: "IMG_0005.CR3".into(),
+                    thumb: Some(mock_picture("view", 1004)),
+                    ms: 820.0,
+                    tokens: 244,
+                    ok: true,
+                    says: vec![
+                        DeciderSaid {
+                            id: "m_wheel_lift".into(),
+                            kind: "noul".into(),
+                            text: "Is a wheel off the ground?".into(),
+                            label: "yes".into(),
+                            p: 0.91,
+                            bars: vec![
+                                DeciderBar { label: "yes".into(), probability: 0.91 },
+                                DeciderBar { label: "no".into(), probability: 0.09 },
+                            ],
+                        },
+                        DeciderSaid {
+                            id: "m_panning".into(),
+                            kind: "pan".into(),
+                            text: "Is the car panning?".into(),
+                            label: "sharp".into(),
+                            p: 0.72,
+                            bars: vec![
+                                DeciderBar { label: "sharp".into(), probability: 0.72 },
+                                DeciderBar { label: "pan".into(), probability: 0.28 },
+                            ],
+                        },
+                    ],
+                }],
                 ..Default::default()
             }),
             album,
@@ -660,6 +721,22 @@ fn request_pictures(app: &App) {
     for card in state.get_strip().iter().filter(|card| !card.has_image) {
         request(card.id as i64, &card.picture_path, STRIP_PX);
     }
+    // The Details' big picture, and the decision model's frame.
+    let detail = app.global::<IdentifyDetailState>();
+    if detail.get_picked() == "subject" && !detail.get_has_image() {
+        request(
+            detail.get_picture_id() as i64,
+            &detail.get_picture_path(),
+            identify_detail::DETAIL_PX,
+        );
+    }
+    if detail.get_decider_visible() && !detail.get_decider_has_image() {
+        request(
+            identify_detail::DECIDER_PICTURE,
+            &detail.get_decider_picture_path(),
+            identify_detail::DECIDER_PX,
+        );
+    }
 }
 
 /// Re-ask a dozen times, half a second apart, while a fixture's files are
@@ -686,6 +763,14 @@ fn retry_pictures(app: &App) {
 
 fn picture_landed(app: &App, id: i64, px: u32, picture: &crate::images::Picture) {
     let image = picture.to_image();
+    if px == identify_detail::DETAIL_PX {
+        identify_detail::picture_landed(app, id, image);
+        return;
+    }
+    if px == identify_detail::DECIDER_PX {
+        identify_detail::decider_picture_landed(app, image);
+        return;
+    }
     let state = app.global::<IdentifyState>();
     if px == LANE_PX {
         let mut lanes: Vec<IdentifyLaneRow> = state.get_lanes().iter().collect();
@@ -1376,7 +1461,7 @@ fn apply(
                     path.to_string()
                 }
                 .into(),
-                selected: false,
+                selected: identify_detail::picked_subject() == Some(car.detection_id),
             }
         })
         .collect();
@@ -1429,6 +1514,9 @@ fn apply(
     state.set_strip(model(strip.clone()));
     state.set_strip_title(strip_title.into());
     state.set_strip_empty_note(strip_empty_note.into());
+
+    // The Details: one subject's page, the decider lane and the seats.
+    super::identify_detail::fill(app, live, decider, paused);
 
     // Ask for the pictures the cards show.
     request_pictures(app);
@@ -1537,8 +1625,29 @@ fn wire(app: &App) {
     let weak = app.as_weak();
     app.global::<IdentifyState>().on_open_lane(move |worker| {
         if let Some(app) = weak.upgrade() {
-            app.global::<IdentifyState>()
-                .set_last_action(format!("open:{worker}").into());
+            let state = app.global::<IdentifyState>();
+            state.set_last_action(format!("open:{worker}").into());
+            state.set_details_open(true);
+            crate::screens::identify_detail::pick_worker(&app, worker as i64);
+            redraw(&app);
+        }
+    });
+    let weak = app.as_weak();
+    app.global::<IdentifyState>().on_open_recent(move |id| {
+        if let Some(app) = weak.upgrade() {
+            let state = app.global::<IdentifyState>();
+            state.set_last_action(format!("open-recent:{id}").into());
+            state.set_details_open(true);
+            crate::screens::identify_detail::pick_subject(&app, id as i64);
+            redraw(&app);
+        }
+    });
+    let weak = app.as_weak();
+    app.global::<IdentifyState>().on_toggle_details(move || {
+        if let Some(app) = weak.upgrade() {
+            let state = app.global::<IdentifyState>();
+            state.set_details_open(!state.get_details_open());
+            state.set_last_action("details".into());
         }
     });
     let weak = app.as_weak();
@@ -1555,6 +1664,7 @@ fn wire(app: &App) {
 mod tests {
     use super::*;
     use crate::testing::window;
+    use serde_json::Value;
     use slint::platform::{PointerEventButton, WindowEvent};
     use slint::{LogicalPosition, LogicalSize};
 
@@ -1566,8 +1676,12 @@ mod tests {
 
     fn page(state: &str) -> App {
         let app = window();
+        // The page is taller than the default window: the worker cards and
+        // the Details sit below the fold, and a click outside the window
+        // lands on nothing (or on whatever the backend clamps to).
+        app.window().set_size(LogicalSize::new(1440.0, 3200.0));
         app.global::<AppState>().set_page("identify".into());
-        install(&app, Some(state));
+        install(&app, Some(state), Rc::new(RefCell::new(None)));
         settle(&app);
         app
     }
@@ -1633,6 +1747,7 @@ mod tests {
         for state in [
             "idle",
             "running",
+            "running-details",
             "vision-off",
             "done",
             "stopped",
@@ -1872,5 +1987,146 @@ mod tests {
         assert!(state
             .get_summary_note()
             .contains("vision model could not be loaded"));
+    }
+
+    #[test]
+    fn the_details_fold_opens_on_a_picked_worker_with_its_page_decider_and_seats() {
+        let app = page("running-details");
+        let state = app.global::<IdentifyState>();
+        assert!(state.get_details_open(), "the fixture opens the fold");
+        let detail = app.global::<IdentifyDetailState>();
+        assert_eq!(detail.get_picked(), "subject");
+        assert!(!detail.get_title().is_empty());
+        assert_eq!(detail.get_number(), "#911");
+        assert!(detail.get_trace().row_count() > 0);
+        assert!(!detail.get_prompt().is_empty());
+        assert!(detail.get_reply().contains("Porsche"), "{}", detail.get_reply());
+        assert!(detail.get_chips().row_count() > 0);
+        // The decider lane reads the global feed's shape.
+        assert!(detail.get_decider_visible());
+        assert_eq!(detail.get_decider_frames(), "18");
+        assert_eq!(detail.get_decider_moments().row_count(), 2, "two answered questions");
+        // Both models local: the seat fields show.
+        assert!(detail.get_concurrency_visible());
+        assert!(!detail.get_concurrency_warning());
+        assert!(detail.get_seats_visible());
+        assert_eq!(detail.get_seats().row_count(), 2);
+        assert!(detail.get_concurrency_numbers().contains("both fit"));
+
+        // Back to the grid clears the card, and the fold stays open.
+        click_label(&app, "Back to workers");
+        assert_eq!(app.global::<IdentifyDetailState>().get_picked(), "");
+        assert!(app.global::<IdentifyState>().get_details_open());
+    }
+
+    #[test]
+    fn the_details_button_toggles_the_fold() {
+        let app = page("running");
+        assert!(!app.global::<IdentifyState>().get_details_open());
+        click_label(&app, "Details");
+        assert!(app.global::<IdentifyState>().get_details_open());
+        click_label(&app, "Details");
+        assert!(!app.global::<IdentifyState>().get_details_open());
+    }
+
+    #[test]
+    fn a_recent_card_opens_its_subject_and_rings_it() {
+        let app = page("running");
+        let detail = app.global::<IdentifyDetailState>();
+        assert_eq!(detail.get_picked(), "");
+        click_label(&app, "#911 · Porsche 911 GT3");
+        assert_eq!(app.global::<IdentifyDetailState>().get_picked(), "subject");
+        assert!(app.global::<IdentifyState>().get_details_open());
+        let strip = app.global::<IdentifyState>().get_strip();
+        assert!(
+            strip.iter().any(|card| card.selected),
+            "the picked subject's card is ringed"
+        );
+    }
+
+    #[test]
+    fn the_details_vision_action_reaches_the_page() {
+        let app = page("vision-off");
+        click_label(&app, "Worker 01");
+        assert_eq!(app.global::<IdentifyDetailState>().get_picked(), "subject");
+        click_label(&app, "Turn vision on for this album");
+        assert_eq!(
+            app.global::<IdentifyState>().get_last_action(),
+            "vision:album"
+        );
+    }
+
+    #[derive(Default)]
+    struct Recorder {
+        calls: Mutex<Vec<(String, Value)>>,
+    }
+
+    impl crate::bridge::EngineApi for Recorder {
+        fn call(&self, action: &str, args: Value) -> anyhow::Result<Value> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push((action.to_string(), args));
+            Ok(Value::Null)
+        }
+
+        fn thumb_path(&self, _image: i64) -> Option<std::path::PathBuf> {
+            None
+        }
+
+        fn preview_path(&self, _image: i64) -> Option<std::path::PathBuf> {
+            None
+        }
+
+        fn crop_path(&self, _detection: i64) -> Option<std::path::PathBuf> {
+            None
+        }
+
+        fn cover_path(&self, _job: i64, _full: bool) -> Option<std::path::PathBuf> {
+            None
+        }
+
+        fn review(&self, _job: i64) -> anyhow::Result<conrod_view::review_types::ReviewPayload> {
+            Ok(Default::default())
+        }
+
+        fn snapshots(&self) -> crate::bridge::Snapshots {
+            Default::default()
+        }
+    }
+
+    #[test]
+    fn a_seat_change_updates_the_view_and_saves_the_setting() {
+        let app = window();
+        app.global::<AppState>().set_page("identify".into());
+        let recorder = Arc::new(Recorder::default());
+        let exec = Rc::new(RefCell::new(Some(crate::bridge::exec::Exec::new(
+            recorder.clone(),
+        ))));
+        install(&app, Some("running-details"), exec);
+        settle(&app);
+        app.global::<IdentifyDetailState>()
+            .invoke_seat_changed("identify_vision_workers".into(), 3.0);
+        assert_eq!(
+            app.global::<IdentifyDetailState>()
+                .get_seats()
+                .row_data(1)
+                .unwrap()
+                .value,
+            3
+        );
+        let mut saved = None;
+        for _ in 0..40 {
+            let calls = recorder.calls.lock().unwrap().clone();
+            if let Some((_, args)) = calls.iter().find(|(action, _)| action == "save_settings") {
+                saved = Some(args.clone());
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        assert_eq!(
+            saved,
+            Some(serde_json::json!({ "identify_vision_workers": 3 }))
+        );
     }
 }
