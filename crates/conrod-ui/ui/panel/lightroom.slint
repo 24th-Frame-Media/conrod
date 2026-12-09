@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// The Settings page's Lightroom tab body (L53b): the optional Conrod Bridge
+// plug-in card. React's `LightroomBridge.tsx`; the status words are
+// `conrod_view::lightroom_plugin`'s, and `src/screens/lightroom.rs` asks the
+// bridge and answers the buttons. The tab's plain rows (auto-apply, pick
+// colour) stay the Settings page's own cards, as React renders them with
+// `SettingsSection`.
+
+import { Theme } from "../theme.slint";
+import { Button, ButtonKind } from "../controls.slint";
+import { TabCard, TabRow } from "settings/tab-rows.slint";
+
+/// The plug-in card's data and actions.
+export global LightroomState {
+    /// The status line under the row: installed, not, or what is wrong.
+    in-out property <string> status-line: @tr("Checking…");
+    /// Which version this build carries, when it carries one.
+    in-out property <string> bundle-line: "";
+    in-out property <bool> installed: false;
+    /// This build has a plug-in to install; a missing one disables Install.
+    in-out property <bool> bundled: true;
+    in-out property <bool> busy: false;
+    /// The remove confirm is up.
+    in-out property <bool> confirm-open: false;
+
+    callback install-asked();
+    callback remove-asked();
+    callback confirm-answered(bool);
+    callback confirm-closed();
+}
+
+/// The Lightroom tab's plug-in card.
+export component LightroomTab inherits VerticalLayout {
+    spacing: Theme.space-4;
+
+    TabCard {
+        title: @tr("Lightroom Plug-in");
+        hint: @tr("Optional. Adds live flags and labels inside Lightroom Classic without re-reading metadata. Conrod reads and writes the files fine without it; restart Lightroom after installing so it loads.");
+
+        TabRow {
+            first: true;
+            control-room: 180px;
+            label: @tr("Lightroom Classic plug-in");
+            hint: LightroomState.status-line;
+            Button {
+                text: LightroomState.busy ? @tr("Working…")
+                    : LightroomState.installed ? @tr("Remove plug-in")
+                    : @tr("Install plug-in");
+                kind: LightroomState.installed ? ButtonKind.ghost : ButtonKind.secondary;
+                enabled: !LightroomState.busy && (LightroomState.installed || LightroomState.bundled);
+                clicked => {
+                    if (LightroomState.installed) {
+                        LightroomState.remove-asked();
+                    } else {
+                        LightroomState.install-asked();
+                    }
+                }
+            }
+        }
+
+        // The bundle note sits under the row, as React's `.lightroom-plugin-note`.
+        if LightroomState.bundle-line != "": VerticalLayout {
+            padding-top: Theme.space-2;
+            Text {
+                text: LightroomState.bundle-line;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+            }
+        }
+    }
+}

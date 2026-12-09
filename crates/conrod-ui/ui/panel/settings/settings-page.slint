@@ -12,6 +12,7 @@ import { AiSettingsView } from "ai.slint";
 import { MaintenanceState, MaintenanceTab } from "maintenance.slint";
 import { AboutState, AboutTab } from "about.slint";
 import { AdvancedState, AdvancedTab } from "advanced.slint";
+import { LightroomState, LightroomTab } from "../lightroom.slint";
 import {
     Button, ButtonKind, ConfirmSheet, Icon, IconButton, Segmented, Select,
     Switch, TextField, NumberField, ScrollPane, TipArea,
@@ -717,6 +718,10 @@ export component SettingsPage inherits Rectangle {
                             toggled(key, on) => { SettingsState.toggled(key, on); }
                             selected(key, option) => { SettingsState.selected(key, option); }
                         }
+
+                        // The Lightroom plug-in card (L53b): React draws it
+                        // after the tab's plain rows, so it follows the cards.
+                        if SettingsState.active == "lightroom" && !SettingsState.searching: LightroomTab { }
                     }
                 }
             }
@@ -735,5 +740,15 @@ export component SettingsPage inherits Rectangle {
         danger: MaintenanceState.confirm-danger;
         answered(go) => { MaintenanceState.confirm-answered(go); }
         closed => { MaintenanceState.confirm-closed(); }
+    }
+
+    // The Lightroom plug-in's remove confirm (L53b): React's window.confirm.
+    ConfirmSheet {
+        open: LightroomState.confirm-open;
+        title: @tr("Remove the plug-in?");
+        text: @tr("Remove the Conrod Bridge from Lightroom Classic? Your photos and catalog are not touched.");
+        confirm-text: @tr("Remove plug-in");
+        answered(go) => { LightroomState.confirm-answered(go); }
+        closed => { LightroomState.confirm-closed(); }
     }
 }

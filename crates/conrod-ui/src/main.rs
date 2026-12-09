@@ -240,6 +240,7 @@ fn run() -> Result<(), String> {
                 }
                 match Desktop::open(root) {
                     Ok(desktop) => {
+                        conrod_engine::lightroom::set_plugin_source(lightroom_plugin_dir());
                         conrod_engine::lightroom::sync_on_start(&desktop);
                         conrod_engine::operations::enable_auto_apply();
                         // Once a day, off the start-up path: newer builds of
@@ -794,7 +795,7 @@ fn close_sheets(app: &App) {
 
 /// One note at the window's foot: a repeated message replaces itself, and at
 /// most three wait there.
-fn toast(app: &App, text: &str, bad: bool) {
+pub(crate) fn toast(app: &App, text: &str, bad: bool) {
     let shell = app.global::<Shell>();
     let mut notes: Vec<ToastNote> = shell
         .get_toasts()
@@ -809,6 +810,28 @@ fn toast(app: &App, text: &str, bad: bool) {
         bad,
     });
     shell.set_toasts(model(notes));
+}
+
+/// Where the bundled Conrod Bridge plug-in is: next to `Conrod.exe` in the
+/// installer's resources (cargo-packager's `lightroom-plugin/` target), an
+/// explicit `CONROD_LIGHTROOM_PLUGIN`, or the checkout in a development build.
+fn lightroom_plugin_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("CONROD_LIGHTROOM_PLUGIN")
+        .map(PathBuf::from)
+        .filter(|path| path.is_dir())
+    {
+        return dir;
+    }
+    if let Some(beside) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf))
+    {
+        let bundled = beside.join("lightroom-plugin").join("ConrodBridge.lrplugin");
+        if bundled.is_dir() {
+            return bundled;
+        }
+    }
+    conrod_engine::lightroom::default_plugin_source().join("ConrodBridge.lrplugin")
 }
 
 /// Start-up's hand-over: splash until the engine is ready, then the wizard on
