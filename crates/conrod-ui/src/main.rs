@@ -31,8 +31,6 @@ mod chrome;
 mod dialogs;
 #[path = "shell/drop.rs"]
 mod drop;
-#[path = "shell/events.rs"]
-mod shell_events;
 #[path = "shell/open.rs"]
 mod open;
 #[path = "shell/resources.rs"]
@@ -46,6 +44,7 @@ mod tray;
 #[cfg(test)]
 mod testing;
 mod update;
+mod window_events;
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -113,17 +112,7 @@ fn run() -> Result<(), String> {
     // The shell's own choices, and the page the command line asked for. A
     // named `--page` is obeyed and stays put; with none, start-up lands the
     // window on Library (or the wizard) by itself.
-    // A sheet id is not a page id. The wizard and Import are modals over
-    // Library (React); every other sheet (`--page shoot-settings`, ...) routes to
-    // Review, the page React keeps those sheets over.
-    let asked = if cli.page.eq_ignore_ascii_case("wizard") || cli.page.eq_ignore_ascii_case("import") {
-        "library"
-    } else if navigation::sheet_exists(&cli.page) {
-        "review"
-    } else {
-        cli.page.as_str()
-    };
-    let route = navigation::route(asked)
+    let route = navigation::route(&cli.page)
         .ok_or_else(|| format!("--page {}: no such page", cli.page))?;
     let shell = Rc::new(RefCell::new(ShellState::new(
         route.page,
@@ -185,7 +174,7 @@ fn run() -> Result<(), String> {
     }
 
     install_dev_status(&app, &root, dev);
-    install_whats_new(&app, &shell);
+    install_whats_new(&app, &shell, cli.snapshot.is_some());
     install_shell(&app, shell.clone());
     screens::kit::install(&app, cli.state.as_deref());
     // Settings starts from the mock engine's own map on a `--mock` run, so a
@@ -196,7 +185,15 @@ fn run() -> Result<(), String> {
     } else {
         None
     };
-    let settings = screens::settings::install(&app, cli.tab.as_deref(), seed, exec.clone());
+    let settings = screens::settings::install(
+        &app,
+        cli.tab.as_deref(),
+        seed,
+        exec.clone(),
+        // The page's own handle on the prefs file, for the Display rows; the
+        // shell has one too and both merge on write.
+        std::rc::Rc::new(std::cell::RefCell::new(prefs::Prefs::in_root(&root))),
+    );
     // The wizard is a sheet: `--sheet wizard` (or `--page wizard`) opens it over
     // the page the shell routes to, on the mock's settings and card.
     if cli.sheet.as_deref() == Some("wizard") || cli.page.eq_ignore_ascii_case("wizard") {
@@ -214,6 +211,10 @@ fn run() -> Result<(), String> {
     }
     screens::scan::install(&app, cli.state.as_deref());
     screens::scan_flow::install(&app, cli.state.as_deref(), exec.clone());
+    // The Library page (L49a). Its albums are the browser mock's until the
+    // engine thread attaches the real list a few ticks below.
+    let library = (cli.page == "library")
+        .then(|| screens::library::install(&app, cli.state.as_deref(), cli.sheet.as_deref()));
 
     // Frames drawn, for the snapshot's idle test.
     capture::install(&app);
@@ -396,6 +397,7 @@ fn run() -> Result<(), String> {
     let stacks_state = cli.state.clone();
     let shoot_settings_demo = cli.sheet.as_deref() == Some("shoot-settings")
         || cli.page.eq_ignore_ascii_case("shoot-settings");
+    let known_sample = cli.mock;
     {
         let adopted = adopted.clone();
         let weak = app.as_weak();
@@ -406,6 +408,7 @@ fn run() -> Result<(), String> {
         let exec = exec.clone();
         let settings = settings.clone();
         let ai_state = ai_state.clone();
+        let library = library.clone();
         adopt.start(
             slint::TimerMode::Repeated,
             Duration::from_millis(50),
@@ -445,6 +448,11 @@ fn run() -> Result<(), String> {
                         // The wizard's controller: its answers, the card it
                         // asks about, and the one save.
                         screens::wizard::install(&app, Some(exec.clone()), wizard_step);
+                        // The Library page's real album list and covers
+                        // (L49a); `--state empty` keeps it empty.
+                        if let Some(ctl) = &library {
+                            screens::library::attach(ctl, engine.clone());
+                        }
                         // The review grid's demo page: the mock album's
                         // frames over the sheet (`--page grid-demo`).
                         if grid_demo {
@@ -462,6 +470,10 @@ fn run() -> Result<(), String> {
                         if ai_settings {
                             screens::ai_settings::install(&app, Some(engine.clone()), ai_state.as_deref());
                         }
+                        // The Known vehicles page's controller: the page is
+                        // reachable from Settings as well as by `--page
+                        // known`, so it is ready for the shell's slot.
+                        screens::known::install(&app, Some(engine.clone()), known_sample);
                         // The Import sheet's demo page (`--page import`,
                         // `--sheet import`): the mock's settings and a folder
                         // typed, so the sheet matches the React baseline.
@@ -954,7 +966,15 @@ fn crumb_targets(page: Page) -> Vec<Option<Page>> {
         Page::Settings | Page::Known | Page::Benchmark => {
             vec![Some(Page::Library), None]
         }
-        Page::Splash | Page::Shell | Page::Library | Page::Kit | Page::StacksDemo => vec![None],
+        Page::AiSettings => vec![Some(Page::Library), None],
+        Page::Splash
+        | Page::Shell
+        | Page::Library
+        | Page::Kit
+        | Page::StacksDemo
+        | Page::GridDemo
+        | Page::LoupeDemo
+        | Page::Import => vec![None],
     }
 }
 
@@ -1001,8 +1021,10 @@ fn album_rows(reply: Option<&serde_json::Value>) -> Vec<AlbumRow> {
 
 /// The What's new sheet's models, and whether it opens by itself: once per
 /// version bump, or when Settings asks. The entries are the release notes the
-/// React app shipped, from the JSON the release script writes.
-fn install_whats_new(app: &App, shell: &Rc<RefCell<ShellState>>) {
+/// React app shipped, from the JSON the release script writes. A snapshot run
+/// keeps the first-run sheet away unless `--sheet whats-new` asked for it, so a
+/// screen's picture is the screen and not a dialog over it.
+fn install_whats_new(app: &App, shell: &Rc<RefCell<ShellState>>, snapshot: bool) {
     let version = env!("CARGO_PKG_VERSION");
     let seen = shell.borrow().prefs.get(WHATS_NEW_SEEN).map(str::to_string);
     let raw = whats_new_entries();
@@ -1039,8 +1061,9 @@ fn install_whats_new(app: &App, shell: &Rc<RefCell<ShellState>>) {
     sheet.set_earlier(model(earlier.into_iter().map(entry_row).collect()));
     sheet.set_seen(seen.unwrap_or_default().into());
     // A structure snapshot (`--page shell`) or the gallery wants the bare
-    // window, not the first-run sheet over it.
-    let quiet = matches!(shell.borrow().page, Page::Shell | Page::Kit);
+    // window, not the first-run sheet over it; so does any snapshot, unless
+    // the sheet itself was asked for.
+    let quiet = matches!(shell.borrow().page, Page::Shell | Page::Kit) || snapshot;
     if open && !quiet {
         open_sheet(app, "whats-new");
     }
@@ -1662,7 +1685,7 @@ impl Cli {
                 "--theme" => cli.theme = Some(value("--theme")?),
                 "--snapshot" => cli.snapshot = Some(PathBuf::from(value("--snapshot")?)),
                 "--window-size" | "--size" => {
-                    let text = value("--window-size")?;
+                    let text = value(arg.as_str())?;
                     cli.window_size = Some(parse_size(&text)?);
                 }
                 "--press" => cli.press = Some(value("--press")?),
@@ -1696,7 +1719,9 @@ fn usage() -> &'static str {
   --frames N             the mock album's frame count (L26)
   --dev                  the isolated development instance (~/.conrod-dev, [DEV] title)
   --page NAME            the page to open: splash, shell, library, review, loupe,
-                         compare, scan, identify, known, benchmark, settings, kit
+                         compare, scan, identify, known, benchmark, settings, kit,
+                         grid-demo, stacks-demo, loupe-demo, ai-settings, import,
+                         wizard
                          (default: start-up lands on library, or the wizard)
   --tab NAME             the section a page opens on (Settings)
   --state NAME           open a page in this state (screens from L11)

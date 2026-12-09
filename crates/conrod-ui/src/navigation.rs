@@ -33,6 +33,16 @@ pub enum Page {
     Kit,
     /// The stack grid's QA page (`--page stacks-demo`), as Grid's demo is.
     StacksDemo,
+    /// The review grid's QA page (`--page grid-demo`): the mock album as a
+    /// contact sheet.
+    GridDemo,
+    /// The loupe's QA page (`--page loupe-demo`): the viewer over the mock
+    /// frames.
+    LoupeDemo,
+    /// The AI settings card's QA page (`--page ai-settings`).
+    AiSettings,
+    /// The Import sheet's demo (`--page import`, `--sheet import`).
+    Import,
 }
 
 /// A page and, for a Review route, which of its views shows.
@@ -56,7 +66,7 @@ impl Page {
         Page::Settings,
     ];
 
-    pub const ALL: [Page; 11] = [
+    pub const ALL: [Page; 15] = [
         Page::Splash,
         Page::Shell,
         Page::Library,
@@ -68,6 +78,10 @@ impl Page {
         Page::Settings,
         Page::Kit,
         Page::StacksDemo,
+        Page::GridDemo,
+        Page::LoupeDemo,
+        Page::AiSettings,
+        Page::Import,
     ];
 
     pub fn id(self) -> &'static str {
@@ -83,6 +97,10 @@ impl Page {
             Page::Settings => "settings",
             Page::Kit => "kit",
             Page::StacksDemo => "stacks-demo",
+            Page::GridDemo => "grid-demo",
+            Page::LoupeDemo => "loupe-demo",
+            Page::AiSettings => "ai-settings",
+            Page::Import => "import",
         }
     }
 
@@ -110,6 +128,10 @@ impl Page {
             Page::Settings => tx("Settings").to_string(),
             Page::Kit => tx("Kit").to_string(),
             Page::StacksDemo => tx("Stacks").to_string(),
+            Page::GridDemo => tx("Review").to_string(),
+            Page::LoupeDemo => tx("Loupe").to_string(),
+            Page::AiSettings => tx("Settings").to_string(),
+            Page::Import => tx("Import photos").to_string(),
         }
     }
 
@@ -142,10 +164,26 @@ pub fn route(text: &str) -> Option<Route> {
             page: Page::Library,
             view: "grid",
         }),
-        _ => Page::parse(text).map(|page| Route {
-            page,
-            view: if page == Page::Review { "grid" } else { "" },
+        // The wizard is a sheet over Library (React), not a page of its own.
+        "wizard" => Some(Route {
+            page: Page::Library,
+            view: "grid",
         }),
+        // A demo page wins over a sheet with the same id: `--page import` is
+        // the Import sheet's demo page (`--sheet import` raises the sheet).
+        _ => match Page::parse(text) {
+            Some(page) => Some(Route {
+                page,
+                view: if page == Page::Review { "grid" } else { "" },
+            }),
+            // Any other sheet id (`--page shoot-settings`, ...) is the sheet
+            // React keeps over Review.
+            None if sheet_exists(&text.trim().to_ascii_lowercase()) => Some(Route {
+                page: Page::Review,
+                view: "grid",
+            }),
+            None => None,
+        },
     }
 }
 
@@ -238,10 +276,19 @@ pub fn crumbs(page: Page, album: Option<&str>, photo: Option<&str>) -> Vec<Crumb
             album(true),
             Crumb::here(&t("Identify", None, None)),
         ],
-        Page::Settings => vec![library(), Crumb::here(&Page::Settings.title())],
-        Page::Known => vec![library(), Crumb::here(&Page::Known.title())],
-        Page::Benchmark => vec![library(), Crumb::here(&Page::Benchmark.title())],
-        Page::Splash | Page::Shell | Page::Library | Page::Kit | Page::StacksDemo => {
+        // Known and Benchmark open from Settings (React), so they share its
+        // one-step trail.
+        Page::Settings | Page::AiSettings | Page::Known | Page::Benchmark => {
+            vec![library(), Crumb::here(&Page::Settings.title())]
+        }
+        Page::Splash
+        | Page::Shell
+        | Page::Library
+        | Page::Kit
+        | Page::StacksDemo
+        | Page::GridDemo
+        | Page::LoupeDemo
+        | Page::Import => {
             vec![Crumb::here(&Page::Library.title())]
         }
     }
@@ -332,6 +379,91 @@ mod tests {
     }
 
     #[test]
+    fn every_page_id_the_window_and_command_line_name_routes_and_shows() {
+        // The ids are the window's own switches and every id `main.rs` names
+        // on the command line or in its demo checks.
+        fn quoted_after<'a>(text: &'a str, needle: &str) -> Vec<&'a str> {
+            let mut ids = Vec::new();
+            let mut rest = text;
+            while let Some(at) = rest.find(needle) {
+                rest = &rest[at + needle.len()..];
+                let after = rest.trim_start();
+                let Some(inner) = after.strip_prefix('"') else {
+                    continue;
+                };
+                if let Some(end) = inner.find('"') {
+                    ids.push(&inner[..end]);
+                }
+            }
+            ids
+        }
+
+        let window = include_str!("../ui/app.slint");
+        let main = include_str!("main.rs");
+        let mut ids = quoted_after(window, "AppState.page == ");
+        ids.extend(quoted_after(main, "cli.page == "));
+        ids.extend(quoted_after(main, "cli.page.eq_ignore_ascii_case("));
+        ids.extend(quoted_after(main, "page == "));
+        ids.sort_unstable();
+        ids.dedup();
+        assert!(ids.len() > 10, "the scan finds the ids: {ids:?}");
+
+        for id in ids {
+            let route = route(id).unwrap_or_else(|| panic!("--page {id} does not route"));
+            match id {
+                // The splash is the overlay over Library, held up by main.
+                "splash" => {
+                    assert_eq!(route.page, Page::Library);
+                    assert!(window.contains("up: Shell.splash"), "the splash has its slot");
+                }
+                // The wizard is a sheet over Library, opened by main.
+                "wizard" => {
+                    assert_eq!(route.page, Page::Library);
+                    assert!(
+                        window.contains("open <=> Shell.sheet-wizard"),
+                        "the wizard has its slot"
+                    );
+                }
+                // A sheet id with no page of its own is the sheet over Review.
+                id if Page::parse(id).is_none() && sheet_exists(id) => {
+                    assert_eq!(route.page, Page::Review, "--page {id} becomes {route:?}");
+                    assert!(
+                        window.contains(&format!("// SHEET:{id}")),
+                        "--page {id} has no sheet slot"
+                    );
+                }
+                // Loupe and Compare are Review's two other views.
+                "loupe" | "compare" => {
+                    assert_eq!(route.page, Page::Review);
+                    assert_eq!(route.view, id);
+                    assert!(window.contains(&format!("// SUBVIEW:{id}")), "missing {id}");
+                }
+                _ => {
+                    assert_eq!(route.page.id(), id, "--page {id} becomes {route:?}");
+                    assert!(
+                        window.contains(&format!("AppState.page == \"{id}\"")),
+                        "--page {id} has no visible slot"
+                    );
+                }
+            }
+        }
+
+        // Every page the enum carries routes back to itself (the splash is
+        // the one held overlay) and shows somewhere in the window.
+        for page in Page::ALL {
+            let route = route(page.id()).unwrap_or_else(|| panic!("{} does not route", page.id()));
+            if page == Page::Splash {
+                assert_eq!(route.page, Page::Library);
+            } else {
+                assert_eq!(route.page, page, "{}", page.id());
+            }
+            let shown = window.contains(&format!("AppState.page == \"{}\"", page.id()))
+                || matches!(page, Page::Splash | Page::Shell);
+            assert!(shown, "{} has no visible slot", page.id());
+        }
+    }
+
+    #[test]
     fn loupe_and_compare_route_to_review_with_their_view() {
         assert_eq!(
             route("loupe"),
@@ -418,6 +550,14 @@ mod tests {
         assert_eq!(settings.len(), 2);
         assert_eq!(settings[1].label, "Settings");
         assert!(!settings[1].clickable);
+        // The Known and Benchmark pages are Settings catalogues, so the trail
+        // is Settings' own (L50 doc §4): no extra crumb.
+        for page in [Page::Known, Page::Benchmark] {
+            let trail = crumbs(page, None, None);
+            assert_eq!(trail.len(), 2);
+            assert_eq!(trail[1].label, "Settings");
+            assert!(trail[0].clickable);
+        }
         // React has no Separate page for a review view: the trail is Review's.
         assert_eq!(
             route("loupe").map(|route| route.page),

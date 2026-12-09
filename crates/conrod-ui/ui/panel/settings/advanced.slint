@@ -1,0 +1,515 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// The Settings page's Advanced tab (L51b): the new Display section first
+// (theme, colour-managed previews, thumbnail sizes), then React's
+// `WorkflowSettings` (parallel reading, stage order, preview) and
+// `DeveloperModels` (the deliberate developer toggle and model overrides).
+//
+// Everything is decided in `src/screens/settings_extra.rs`; the settings
+// draft itself stays the page controller's, so an edit here dirties the save
+// bar exactly like a row on any other tab.
+
+import { Theme } from "../../theme.slint";
+import {
+    Button, ButtonKind, IconButton, Segmented, Select, Switch, TextField,
+} from "../../controls.slint";
+import { TabCard, TabRow, TabValue } from "tab-rows.slint";
+
+/// One stage of the reading order, with its place.
+export struct StageRow {
+    id: string,
+    label: string,
+    badge: string,
+    hint: string,
+    position: int,
+}
+
+/// One stage-order preset.
+export struct PresetRow {
+    id: string,
+    label: string,
+    active: bool,
+}
+
+/// One developer override field: a path or a name, in the settings draft.
+export struct DevFieldRow {
+    key: string,
+    label: string,
+    hint: string,
+    text: string,
+    changed: bool,
+}
+
+/// The Advanced tab's data and actions.
+export global AdvancedState {
+    // ── Display ───────────────────────────────────────────────────
+    /// Colours are managed by default; the switch turns the conversion off.
+    in-out property <bool> manage-previews: true;
+    /// The thumbnail widths on offer (the grid's own steps), their words, and
+    /// each grid's chosen one.
+    in-out property <[string]> cell-options: ["200", "240", "280", "340", "420"];
+    in-out property <[string]> cell-labels: ["200 px", "240 px", "280 px", "340 px", "420 px"];
+    in-out property <int> album-cell: 3;
+    in-out property <int> burst-cell: 2;
+
+    // ── Identify workflow ─────────────────────────────────────────
+    in-out property <bool> parallel: false;
+    /// Why parallel can change results, shown under the switch.
+    in-out property <string> parallel-note: "";
+    /// What this computer can do, from the graphics card the engine found.
+    in-out property <string> hardware-note: "";
+    in-out property <bool> hardware-warn: false;
+    in-out property <[StageRow]> stages;
+    in-out property <[PresetRow]> presets;
+    in-out property <string> order-hint: "";
+    in-out property <bool> order-dirty: false;
+    /// "Sequential", "Parallel" or "Hybrid parallel", and the pill words.
+    in-out property <string> preview-kind: "";
+    in-out property <[string]> preview-pills: [];
+
+    // ── Developer ────────────────────────────────────────────────
+    in-out property <bool> developer-shown: false;
+    in-out property <string> vlm-status: "";
+    in-out property <[string]> vlm-warnings: [];
+    in-out property <[DevFieldRow]> vlm-rows;
+    in-out property <string> decider-status: "";
+    in-out property <[string]> decider-warnings: [];
+    in-out property <[DevFieldRow]> decider-rows;
+
+    // Display
+    callback theme-picked(string);
+    callback previews-toggled(bool);
+    callback album-cell-picked(int);
+    callback burst-cell-picked(int);
+    // Workflow
+    callback parallel-toggled(bool);
+    callback preset-picked(string);
+    /// A stage moved earlier (-1) or later (1).
+    callback stage-moved(string, int);
+    // Developer
+    callback developer-toggled(bool);
+    callback field-edited(string, string);
+    /// "vlm" or "decider": every override of that group back to the default.
+    callback developer-reset(string);
+}
+
+/// A full-width row inside a card, with the card's own side margins.
+component Padding inherits Rectangle {
+    background: transparent;
+    preferred-height: pad.preferred-height + 2 * Theme.space-2;
+    min-height: self.preferred-height;
+    max-height: self.preferred-height;
+    pad := VerticalLayout {
+        y: Theme.space-2;
+        width: 100%;
+        @children
+    }
+}
+
+/// One stage of the order: its number, name, badge, hint and the two moves.
+component StageLine inherits Rectangle {
+    in property <StageRow> stage;
+    callback moved(int);
+    background: transparent;
+    preferred-height: line.preferred-height + 2 * Theme.space-2;
+    min-height: self.preferred-height;
+    max-height: self.preferred-height;
+    border-radius: Theme.radius-md;
+    line := HorizontalLayout {
+        y: Theme.space-2;
+        width: 100%;
+        spacing: Theme.space-3;
+        cross-axis-alignment: center;
+        Text {
+            text: stage.position < 9 ? "0" + (stage.position + 1) : "" + (stage.position + 1);
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            font-family: "monospace";
+            vertical-alignment: center;
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 2px;
+            HorizontalLayout {
+                spacing: Theme.space-2;
+                Text {
+                    text: stage.label;
+                    color: Theme.text;
+                    font-size: Theme.font-sm;
+                    font-weight: Theme.weight-medium;
+                    vertical-alignment: center;
+                }
+                Rectangle {
+                    height: 18px;
+                    width: badge-text.preferred-width + 2 * Theme.space-2;
+                    border-radius: Theme.radius-sm;
+                    background: Theme.raised;
+                    badge-text := Text {
+                        text: stage.badge;
+                        color: Theme.text-muted;
+                        font-size: Theme.font-xs;
+                        font-family: "monospace";
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+            Text {
+                text: stage.hint;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+            }
+        }
+        IconButton {
+            icon: @image-url("../../icons/arrow-up.svg");
+            label: @tr("Move {} earlier", stage.label);
+            enabled: stage.position > 0;
+            clicked => { moved(-1); }
+        }
+        IconButton {
+            icon: @image-url("../../icons/arrow-down.svg");
+            label: @tr("Move {} later", stage.label);
+            enabled: stage.position < AdvancedState.stages.length - 1;
+            clicked => { moved(1); }
+        }
+    }
+}
+
+/// One developer override: its name, help and text field.
+component DevField inherits Rectangle {
+    in property <DevFieldRow> data;
+    callback edited(string, string);
+    background: data.changed
+        ? Theme.accent.mix(transparent, 0.04)
+        : transparent;
+    preferred-height: field-row.preferred-height + 2 * Theme.space-2;
+    min-height: self.preferred-height;
+    max-height: self.preferred-height;
+    if data.changed: Rectangle {
+        width: 2px;
+        height: parent.height;
+        background: Theme.accent;
+    }
+    field-row := HorizontalLayout {
+        y: Theme.space-2;
+        width: parent.width;
+        spacing: Theme.space-5;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 2px;
+            Text {
+                text: data.label;
+                color: Theme.text;
+                font-size: Theme.font-sm;
+            }
+            if data.hint != "": Text {
+                text: data.hint;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+            }
+        }
+        TextField {
+            width: 320px;
+            text: data.text;
+            label: data.label;
+            edited(words) => { edited(data.key, words); }
+        }
+    }
+}
+
+export component AdvancedTab inherits VerticalLayout {
+    spacing: Theme.space-4;
+
+    // ── Display (new in the plan, no React source) ─────────────────
+    TabCard {
+        title: @tr("Display");
+        hint: @tr("How Conrod looks on this computer.");
+        TabRow {
+            first: true;
+            control-room: 280px;
+            label: @tr("Theme");
+            hint: @tr("Charcoal is the dark workspace, Grey the mid one, Light for a bright room. The title bar's moon toggles Charcoal and Light.");
+            Segmented {
+                options: ["charcoal", "grey", "light"];
+                labels: [@tr("Charcoal"), @tr("Grey"), @tr("Light")];
+                current: Theme.name;
+                // The palette global is the owner: a pick asks, it does not
+                // write the row's own copy.
+                picks: false;
+                label: @tr("Theme");
+                selected(option) => { AdvancedState.theme-picked(option); }
+            }
+        }
+        TabRow {
+            control-room: 120px;
+            label: @tr("Colour-manage previews");
+            hint: @tr("Show photos in your monitor's own colours. Turn it off only if previews look wrong.");
+            Switch {
+                label: @tr("Colour-manage previews");
+                checked: AdvancedState.manage-previews;
+                follows: true;
+                toggled => { AdvancedState.previews-toggled(!AdvancedState.manage-previews); }
+            }
+        }
+        TabRow {
+            control-room: 280px;
+            label: @tr("Album thumbnails");
+            hint: @tr("How wide one album tile is in the Library grid.");
+            Select {
+                width: 280px;
+                options: AdvancedState.cell-options;
+                labels: AdvancedState.cell-labels;
+                current: AdvancedState.album-cell;
+                label: @tr("Album thumbnails");
+                picked(index) => { AdvancedState.album-cell-picked(index); }
+            }
+        }
+        TabRow {
+            control-room: 280px;
+            label: @tr("Burst thumbnails");
+            hint: @tr("How wide one frame is in the Review grid.");
+            Select {
+                width: 280px;
+                options: AdvancedState.cell-options;
+                labels: AdvancedState.cell-labels;
+                current: AdvancedState.burst-cell;
+                label: @tr("Burst thumbnails");
+                picked(index) => { AdvancedState.burst-cell-picked(index); }
+            }
+        }
+    }
+
+    // ── identify workflow ─────────────────────────────────────────
+    TabCard {
+        title: @tr("Identify workflow");
+        hint: @tr("Choose the order OCR, Decider, and Vision run in, or allow them to run at the same time to cut total wait time.");
+
+        TabRow {
+            first: true;
+            control-room: 60px;
+            label: @tr("Run OCR, Decider and Vision at the same time");
+            hint: @tr("Runs CPU OCR, the decision model, and the vision model concurrently when your hardware allows it.");
+            Switch {
+                label: @tr("Run OCR, Decider and Vision at the same time");
+                checked: AdvancedState.parallel;
+                follows: true;
+                toggled => { AdvancedState.parallel-toggled(!AdvancedState.parallel); }
+            }
+        }
+        if AdvancedState.parallel-note != "": Padding {
+            Text {
+                text: AdvancedState.parallel-note;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+            }
+        }
+        if AdvancedState.hardware-note != "": Padding {
+            HorizontalLayout {
+                spacing: Theme.space-2;
+                Rectangle {
+                    width: 7px;
+                    height: 7px;
+                    border-radius: 4px;
+                    y: (parent.height - self.height) / 2;
+                    background: AdvancedState.hardware-warn ? Theme.warn-yellow : Theme.ok-green;
+                }
+                Text {
+                    text: AdvancedState.hardware-note;
+                    color: AdvancedState.hardware-warn ? Theme.warn-yellow : Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                    horizontal-stretch: 1;
+                }
+            }
+        }
+
+        // The stage order: presets, the three stages with their moves, and
+        // what the pipeline will do.
+        Rectangle {
+            background: transparent;
+            preferred-height: order-block.preferred-height + 2 * Theme.space-3;
+            min-height: self.preferred-height;
+            max-height: self.preferred-height;
+            Rectangle {
+                y: 0;
+                width: 100%;
+                height: 1px;
+                background: Theme.border;
+            }
+            order-block := VerticalLayout {
+                y: Theme.space-3;
+                width: 100%;
+                spacing: Theme.space-3;
+                HorizontalLayout {
+                    spacing: Theme.space-2;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 2px;
+                        Text {
+                            text: @tr("Stage order");
+                            color: Theme.text;
+                            font-size: Theme.font-sm;
+                        }
+                        Text {
+                            text: AdvancedState.order-hint;
+                            color: Theme.text-muted;
+                            font-size: Theme.font-xs;
+                            wrap: word-wrap;
+                        }
+                    }
+                    for preset in AdvancedState.presets: Button {
+                        text: preset.label;
+                        kind: preset.active ? ButtonKind.secondary : ButtonKind.ghost;
+                        clicked => { AdvancedState.preset-picked(preset.id); }
+                    }
+                }
+                for stage in AdvancedState.stages: StageLine {
+                    stage: stage;
+                    moved(delta) => { AdvancedState.stage-moved(stage.id, delta); }
+                }
+                HorizontalLayout {
+                    spacing: Theme.space-2;
+                    cross-axis-alignment: center;
+                    Text {
+                        text: AdvancedState.preview-kind;
+                        color: Theme.text-muted;
+                        font-size: Theme.font-xs;
+                        font-family: "monospace";
+                        vertical-alignment: center;
+                    }
+                    for pill in AdvancedState.preview-pills: Rectangle {
+                        height: 22px;
+                        width: pill-text.preferred-width + 2 * Theme.space-2;
+                        border-radius: Theme.radius-sm;
+                        background: Theme.raised;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        pill-text := Text {
+                            text: pill;
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-xs;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+            }
+        }
+    }
+
+    // ── developer model overrides ─────────────────────────────────
+    TabCard {
+        title: @tr("Developer");
+        hint: @tr("Override the models Conrod ships with. Only for testing a new GGUF or prompt.");
+        TabRow {
+            first: true;
+            control-room: 60px;
+            label: @tr("Show developer options");
+            hint: @tr("Changes the built-in model and prompt. Can break output parsing; leave off unless you mean it.");
+            Switch {
+                label: @tr("Show developer options");
+                checked: AdvancedState.developer-shown;
+                follows: true;
+                toggled => { AdvancedState.developer-toggled(!AdvancedState.developer-shown); }
+            }
+        }
+
+        if AdvancedState.developer-shown: Padding {
+            VerticalLayout {
+                spacing: 4px;
+                Text {
+                    text: @tr("Spotter (vision)");
+                    color: Theme.text;
+                    font-size: Theme.font-sm;
+                    font-weight: Theme.weight-medium;
+                }
+                Text {
+                    text: AdvancedState.vlm-status;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                }
+                for warning in AdvancedState.vlm-warnings: Text {
+                    text: warning;
+                    color: Theme.warn-yellow;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                }
+            }
+        }
+        if AdvancedState.developer-shown: Padding {
+            VerticalLayout {
+                spacing: 0px;
+                for entry in AdvancedState.vlm-rows: DevField {
+                    data: entry;
+                    edited(key, words) => { AdvancedState.field-edited(key, words); }
+                }
+            }
+        }
+        if AdvancedState.developer-shown: Padding {
+            HorizontalLayout {
+                Button {
+                    text: @tr("Reset to default");
+                    kind: ButtonKind.ghost;
+                    clicked => { AdvancedState.developer-reset("vlm"); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+        }
+
+        if AdvancedState.developer-shown: Padding {
+            VerticalLayout {
+                spacing: 4px;
+                Text {
+                    text: @tr("Decision model");
+                    color: Theme.text;
+                    font-size: Theme.font-sm;
+                    font-weight: Theme.weight-medium;
+                }
+                Text {
+                    text: AdvancedState.decider-status;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                }
+                for warning in AdvancedState.decider-warnings: Text {
+                    text: warning;
+                    color: Theme.warn-yellow;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                }
+            }
+        }
+        if AdvancedState.developer-shown: Padding {
+            VerticalLayout {
+                spacing: 0px;
+                for entry in AdvancedState.decider-rows: DevField {
+                    data: entry;
+                    edited(key, words) => { AdvancedState.field-edited(key, words); }
+                }
+            }
+        }
+        if AdvancedState.developer-shown: Padding {
+            HorizontalLayout {
+                Button {
+                    text: @tr("Reset to default");
+                    kind: ButtonKind.ghost;
+                    clicked => { AdvancedState.developer-reset("decider"); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+        }
+        if AdvancedState.developer-shown: Padding {
+            Text {
+                text: @tr("Overriding a model can break output parsing. An empty field uses the default; a path that cannot be read is ignored with a warning and falls back.");
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+            }
+        }
+    }
+}

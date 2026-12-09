@@ -209,11 +209,9 @@ fn profile_of(window: &slint::Window) -> MonitorProfile {
 /// platform reads no profile, so nothing is watched.
 #[cfg(windows)]
 fn watch_window(app: &crate::App, state: Arc<ColorState>) -> Option<slint::Timer> {
-    use slint::winit_030::WinitWindowAccessor;
-
     {
         let state = state.clone();
-        app.window().on_winit_window_event(move |window, event| {
+        crate::window_events::on_window_event(app, move |window, event| {
             use slint::winit_030::winit::event::WindowEvent;
             if matches!(
                 event,
@@ -223,7 +221,6 @@ fn watch_window(app: &crate::App, state: Arc<ColorState>) -> Option<slint::Timer
             ) {
                 state.set(profile_of(window));
             }
-            slint::winit_030::EventResult::Propagate
         });
     }
     let timer = slint::Timer::default();

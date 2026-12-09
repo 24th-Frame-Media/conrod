@@ -440,6 +440,9 @@ export component SplitButton inherits Rectangle {
 export component Switch inherits Rectangle {
     in-out property <bool> checked: true;
     in property <bool> enabled: true;
+    /// The owner keeps `checked`: a click or a key only asks, through
+    /// `toggled`, and the switch shows whatever the owner's state comes to.
+    in property <bool> follows: false;
     /// Its name to a screen reader: the section's title.
     in property <string> label;
     /// Shown off whatever `checked` says: for a switch another section has
@@ -484,7 +487,9 @@ export component Switch inherits Rectangle {
         key-pressed(e) => {
             if (e.text == " " || e.text == Key.Return) {
                 if (root.enabled) {
-                    root.checked = !root.checked;
+                    if (!root.follows) {
+                        root.checked = !root.checked;
+                    }
                     root.toggled();
                 }
                 return accept;
@@ -500,7 +505,9 @@ export component Switch inherits Rectangle {
         clicked => {
             if (root.enabled) {
                 fs.focus();
-                root.checked = !root.checked;
+                if (!root.follows) {
+                    root.checked = !root.checked;
+                }
                 root.toggled();
             }
         }
@@ -3834,6 +3841,8 @@ export component Sheet inherits Rectangle {
 export component ConfirmSheet inherits Rectangle {
     in-out property <bool> open: false;
     in property <bool> inline: false;
+    /// The plate's width, as React's `.small-dialog` 440 px is.
+    in property <length> sheet-width: 520px;
     in property <string> title;
     in property <string> text;
     in property <string> confirm-text: @tr("OK");
@@ -3849,6 +3858,7 @@ export component ConfirmSheet inherits Rectangle {
     sheet := Sheet {
         open <=> root.open;
         inline: root.inline;
+        sheet-width: root.sheet-width;
         title: root.title;
         confirm-text: root.confirm-text;
         cancel-text: root.cancel-text;

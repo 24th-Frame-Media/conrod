@@ -93,14 +93,13 @@ pub fn install(app: &App) {
     // middle button's icon follows it.
     {
         let weak = app.as_weak();
-        crate::shell_events::listen(app, move |_window, event| {
+        crate::window_events::on_window_event(app, move |_window, event| {
             use slint::winit_030::winit::event::WindowEvent;
             if matches!(event, WindowEvent::Resized(_)) {
                 if let Some(app) = weak.upgrade() {
                     sync_maximized(&app);
                 }
             }
-            slint::winit_030::EventResult::Propagate
         });
     }
 }

@@ -97,6 +97,31 @@ pub fn group_title(name: &str, count: i64) -> String {
 
 /// Cover cards never get narrower than this, whatever the thumbnail slider says.
 pub const GRID_MIN: i64 = 320;
+/// The thumbnail slider's five widths in px, as `CELL_STEPS` in
+/// `frontend/src/lib/layout.mjs`. Albums open on 340.
+pub const CELL_STEPS: [i64; 5] = [200, 240, 280, 340, 420];
+/// The album wall's default cell.
+pub const DEFAULT_CELL: i64 = 340;
+
+/// The step nearest a stored width, so an old or odd value still lands on the
+/// slider. `frontend/src/lib/layout.mjs::cellIndex`.
+pub fn cell_index(width: i64) -> usize {
+    let mut best = 0;
+    for i in 1..CELL_STEPS.len() {
+        if (CELL_STEPS[i] - width).abs() < (CELL_STEPS[best] - width).abs() {
+            best = i;
+        }
+    }
+    best
+}
+
+/// One + or - press: the next width up or down, held at the ends.
+/// `frontend/src/lib/layout.mjs::stepCell`.
+pub fn cell_step(width: i64, delta: i64) -> i64 {
+    let last = CELL_STEPS.len() as i64 - 1;
+    let at = (cell_index(width) as i64 + delta.signum()).clamp(0, last);
+    CELL_STEPS[at as usize]
+}
 /// A lone album is capped at this many cells, then centred, so one card is not a wall.
 pub const LONE_SCALE: f64 = 1.5;
 
@@ -1254,6 +1279,20 @@ mod tests {
         assert_eq!(lone_card_width(420), 630.0);
         // The CSS that centres it (a 1.5-cell cap, full-row span) lives in the
         // Slint layout now; the cap itself is pinned here.
+    }
+
+    #[test]
+    fn the_size_slider_walks_the_five_cell_steps_and_stops_at_the_ends() {
+        assert_eq!(CELL_STEPS, [200, 240, 280, 340, 420]);
+        assert_eq!(DEFAULT_CELL, 340);
+        assert_eq!(cell_index(340), 3);
+        assert_eq!(cell_index(341), 3);
+        assert_eq!(cell_index(201), 0);
+        assert_eq!(cell_index(410), 4);
+        assert_eq!(cell_step(340, 1), 420);
+        assert_eq!(cell_step(340, -1), 280);
+        assert_eq!(cell_step(420, 1), 420);
+        assert_eq!(cell_step(200, -1), 200);
     }
 
     #[test]

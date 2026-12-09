@@ -15,16 +15,17 @@ use std::path::{Path, PathBuf};
 
 use slint::ComponentHandle;
 use slint::winit_030::winit::event::WindowEvent;
-use slint::winit_030::EventResult;
 
 use crate::App;
 
-/// Listen for drops on the window. Call once, before the event loop runs.
+/// Listen for drops on the window. Call once, before the event loop runs; the
+/// winit filter itself is `src/window_events.rs`, shared with the chrome and
+/// the capture.
 pub fn install(app: &App) {
     let weak = app.as_weak();
-    crate::shell_events::listen(app, move |_window, event| {
+    crate::window_events::on_window_event(app, move |_window, event| {
         let Some(app) = weak.upgrade() else {
-            return EventResult::Propagate;
+            return;
         };
         match event {
             WindowEvent::HoveredFile(_) => app.set_drop_over(true),
@@ -35,7 +36,6 @@ pub fn install(app: &App) {
             }
             _ => {}
         }
-        EventResult::Propagate
     });
 }
 

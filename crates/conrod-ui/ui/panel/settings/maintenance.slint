@@ -1,0 +1,159 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// The Settings page's Maintenance tab (L51b): setup and the health list, the
+// cache's usage and the two clears, and the library reset. React's
+// `Maintenance.tsx` inside `Settings.tsx`'s system section.
+//
+// The confirm sheet is hosted by the page root (`settings-page.slint`), so it
+// dims the whole page as React's modal does; this global carries its words and
+// what the answer should do. `src/screens/settings_extra.rs` fills everything.
+
+import { Theme } from "../../theme.slint";
+import { Button, ButtonKind } from "../../controls.slint";
+import { TabCard, TabRow } from "tab-rows.slint";
+
+/// One line of the setup health list: a model or tool, and whether it is here.
+export struct HealthRow {
+    name: string,
+    ready: bool,
+    /// The engine's reason, or "Ready" / "Not downloaded".
+    detail: string,
+}
+
+/// The Maintenance tab's data and actions.
+export global MaintenanceState {
+    /// The cache line under "Cache and storage": what is stored, or the
+    /// sentence that says what the numbers will be.
+    in-out property <string> cache-hint: @tr("See how much space thumbnails, previews and temporary files use.");
+    in-out property <bool> can-clear-unused: true;
+    in-out property <bool> can-clear-previews: true;
+    in-out property <[HealthRow]> health;
+    /// An engine call is in flight: the buttons wait for it.
+    in-out property <bool> working: false;
+
+    // The confirm sheet the page root draws.
+    in-out property <bool> confirm-open: false;
+    in-out property <string> confirm-title: "";
+    in-out property <string> confirm-text: "";
+    in-out property <string> confirm-action: "";
+    in-out property <bool> confirm-danger: false;
+
+    callback check-setup();
+    callback install-missing();
+    callback refresh-cache();
+    /// "orphaned" or "previews".
+    callback ask-clear(string);
+    callback ask-reset();
+    /// The confirm sheet's answer: yes does what it asked about.
+    callback confirm-answered(bool);
+    /// The sheet closed any other way.
+    callback confirm-closed();
+}
+
+export component MaintenanceTab inherits VerticalLayout {
+    spacing: Theme.space-4;
+
+    TabCard {
+        title: @tr("Maintenance");
+        hint: @tr("Check that everything Conrod needs is downloaded, clear saved previews, or reset the library. None of these touch your photos.");
+
+        TabRow {
+            first: true;
+            control-room: 360px;
+            label: @tr("Setup");
+            hint: @tr("Check that everything Conrod needs is installed.");
+            Button {
+                text: @tr("Check setup");
+                kind: ButtonKind.ghost;
+                enabled: !MaintenanceState.working;
+                clicked => { MaintenanceState.check-setup(); }
+            }
+            Button {
+                text: @tr("Install what is missing");
+                kind: ButtonKind.ghost;
+                enabled: !MaintenanceState.working;
+                clicked => { MaintenanceState.install-missing(); }
+            }
+        }
+
+        // The health list fills in after "Check setup", as React's does.
+        if MaintenanceState.health.length > 0: Rectangle {
+            background: transparent;
+            preferred-height: health-rows.preferred-height + 2 * Theme.space-3;
+            min-height: self.preferred-height;
+            max-height: self.preferred-height;
+            Rectangle {
+                y: 0;
+                width: 100%;
+                height: 1px;
+                background: Theme.border;
+            }
+            health-rows := VerticalLayout {
+                y: Theme.space-3;
+                width: 100%;
+                spacing: Theme.space-2;
+                for row in MaintenanceState.health: HorizontalLayout {
+                    spacing: Theme.space-2;
+                    cross-axis-alignment: center;
+                    Rectangle {
+                        width: 7px;
+                        height: 7px;
+                        border-radius: 4px;
+                        background: row.ready ? Theme.ok-green : Theme.warn-red;
+                    }
+                    Text {
+                        text: row.name;
+                        color: Theme.text;
+                        font-size: Theme.font-xs;
+                        vertical-alignment: center;
+                    }
+                    detail := Text {
+                        text: row.detail;
+                        color: Theme.text-muted;
+                        font-size: Theme.font-xs;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+                }
+            }
+        }
+
+        TabRow {
+            control-room: 360px;
+            label: @tr("Cache and storage");
+            hint: MaintenanceState.cache-hint;
+            Button {
+                text: @tr("Refresh usage");
+                kind: ButtonKind.ghost;
+                enabled: !MaintenanceState.working;
+                clicked => { MaintenanceState.refresh-cache(); }
+            }
+            Button {
+                text: @tr("Clear unused cache");
+                kind: ButtonKind.ghost;
+                enabled: !MaintenanceState.working && MaintenanceState.can-clear-unused;
+                clicked => { MaintenanceState.ask-clear("orphaned"); }
+            }
+            Button {
+                text: @tr("Clear previews");
+                kind: ButtonKind.ghost;
+                enabled: !MaintenanceState.working && MaintenanceState.can-clear-previews;
+                clicked => { MaintenanceState.ask-clear("previews"); }
+            }
+        }
+
+        TabRow {
+            danger: true;
+            control-room: 200px;
+            label: @tr("Reset library data");
+            hint: @tr("Removes scanned albums, detections and ratings. Your original RAW and JPEG files are never modified or deleted.");
+            Button {
+                text: @tr("Reset library…");
+                kind: ButtonKind.danger;
+                enabled: !MaintenanceState.working;
+                clicked => { MaintenanceState.ask-reset(); }
+            }
+        }
+    }
+}

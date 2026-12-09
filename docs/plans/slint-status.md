@@ -35,25 +35,27 @@ Branch: `feat/slint-ui` · Plan: `docs/plans/slint-port.md` · Orchestrator: Sub
 | G3-baselines | merged | ses_dac05a771ffe0761emQKXLrhh6 | slint/G3-baselines | a48e613 / 9637ae5 | DeepSeek; import sheet, scan notices |
 | L35-hotkeys | merged | ses_daa02e97bffeq2Qy20PO4XUuJM | slint/L35-hotkeys | 10c0884 | DeepSeek; gap: hotkeys were out of L34b's scope |
 | L40a-review-top | running | ses_da7bf99e1ffeIDpo7nfUdIRaDY | slint/L40a-review-top | | DeepSeek; L40b decide strip + filter sections todo |
-| F1-route-redraw | running | ses_da8172e4fffeKJP6uIw15XzHn9 | slint/F1-route-redraw | | SubQ; grid-demo routing + snapshot redraw loop |
+| F1-route-redraw | merged | ses_da8172e4fffeKJP6uIw15XzHn9 | slint/F1-route-redraw | f1633d1 / 30add22 + 02e40c6 | snapshot 21-23 s -> 2.6-4.7 s on all 10 pages; winit filter chain fix; sheet ids now route in navigation |
 | L47c-workers | running | ses_da81718f8ffeTU9SO6FRA5zmot | slint/L47c-workers | | DeepSeek; workers grid, worker panel, recent strip |
 | L48a-identify | running | ses_da81703f9ffeGq1JKGfcGJ6Oqe | slint/L48a-identify | | SubQ; hero + lanes; detail cards owned by L47c |
 | L41-review-body | todo | | | | |
 | L42-inspector | todo | | | | |
-| L43-detections | todo | | | | |
+| L43-detections | running | ses_da6ec6579ffegSHJWHGO1R3OlT | slint/L43-detections | | SubQ |
 | L44a-shoot | merged | ses_da91c5ea3ffedu6G4zTRonKNm0 | slint/L44a-shoot | f890958 | GroupingFields shared; WorkflowSettings (identify order block, Settings-only) still unbuilt -> L52b; DeepSeek; owns WorkflowSettings; L44b todo |
-| L45-loupe-compare | todo | | | | |
+| L45-loupe-compare | running | ses_da6421aefffezv3Ijl4S5IbDty | slint/L45-loupe-compare | | SubQ |
 | L46a-import | merged | ses_dab21a1d6ffe6cgssrXYPpEIpE | slint/L46a-import | 1919363 | DeepSeek; L46b advanced todo |
+| L46b-import | running | ses_da6421ae9ffeXtNwfcDpOMXkCo | slint/L46b-import | | DeepSeek; advanced block, grouping, entry list |
 | L47b-flow | merged | ses_da91ca77dffe3Ha0vPnpQq4Cbk | slint/L47b-flow | 25fb3fc / fc08c59 | open: live ScanLive refresh; DeepSeek; L47c workers todo |
 | L47a-scan | merged | ses_dabc0c9feffe0qKSu9xyR8W2rO | slint/L47a-scan | 4adb5df / merge after 3ccd991 | open: hero/notice actions local, need shell wiring; DeepSeek; L47b flow, L47c workers todo |
 | L48-identify | todo | | | | |
-| L49a-library | running | ses_dab218f15ffeVM4X357GrBrDFO | slint/L49a-library | | DeepSeek; L49b global stats todo |
-| L50a-known | running | ses_da91c9456ffec9FNkAAJTuQJe7 | slint/L50a-known | | DeepSeek; L50b bench todo |
+| L49a-library | merged | ses_dab218f15ffeVM4X357GrBrDFO | slint/L49a-library | 0a760be | open: card actions only record last-action, shell must navigate; L49b stats todo |
+| L50a-known | merged | ses_da91c9456ffec9FNkAAJTuQJe7 | slint/L50a-known | aa144c4 | open: L51 must host it from Settings > About (show-host-chrome: false); L50b todo |
+| L50b-bench | running | ses_da6ec6584ffeGbMd2vyBW6ozbt | slint/L50b-bench | | DeepSeek |
 | L51a-settings | merged | ses_dabc0da1bffe4Uu9bXTMwZCFuS | slint/L51a-settings | b5a6a97 / 4297879 | hosts AiSettingsView |
-| L51b-settings | running | ses_da91c7350ffeUtkdGe2AlpfP4J | slint/L51b-settings | | SubQ; maintenance, about/updates, advanced, Display section |
+| L51b-settings | merged | ses_da91c7350ffeUtkdGe2AlpfP4J | slint/L51b-settings | ba83501 | creates src/shell/open.rs (L60 must merge it); snapshots no longer auto-open What's new |
 | L52a-ai | merged | ses_dab217c4bffeb1dJ9uIFIqS4DQ | slint/L52a-ai | a92d5de | SubQ; L52b todo |
 | L53a-wizard | merged | ses_dabc0b9baffepg45bCInm7LJ3L | slint/L53a-wizard | e4afc41 / cc7a5d0 | in SHEET:wizard slot; DeepSeek; L53b todo |
-| L60-os | todo | | | | |
+| L60-os | running | ses_da79f1097ffeophxDIZvYuAZB5 | slint/L60-os | | SubQ; single instance, tray, taskbar, drop, open, dialogs |
 | L61-updater | merged (Rust half) | ses_dad0aad80ffe1kgTOZuGKzyXZe | slint/L61-updater | 8c5260c / merge 3a7a3d6 | 24 UI tests, xwin pass; settings UI deferred to L51 |
 | L70-parity | todo | | | | |
 | L71-cutover | todo | | | | |
@@ -148,6 +150,11 @@ Screens are built standalone (`--page`/`--sheet` demos); these joins are owed:
 - Settings edits from L52a's AI view persist through L51a's save bar.
 - Drop overlay + folder drop (L60) -> import sheet `folder-edited`.
 - Presets: `settings.preset_overrides` read now; switch to the capability command when the engine lands it.
+- Library (L49a): card/primary/menu actions record `LibraryState.last-action` (`open:<id>`,
+  `resume:<id>`, `identify:<id>`, `import`, `statistics`, `setup`) -> shell navigation; refresh jobs
+  after a rescan; merge the pump's `Status.queue` into the live queue view; window-wide toast host.
+- Known (L50a): Settings > About "Open known vehicles" must show KnownPage with
+  `show-host-chrome: false`.
 - Hotkey follow-ups (L35 open): Review page must bind Shell.hotkey verbs (undo, redo, next-burst,
   next-undecided, stack-keep, stack-cull, stars, clear) and mount GridState; Compare keys await L45;
   sheets need Tab trapping via Sheet.stepped (shortcuts sheet); Escape's third step (clear selection /

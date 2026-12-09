@@ -71,6 +71,23 @@ const CARS: [[&str; 6]; 6] = [
     ],
 ];
 
+/// The invented registry `--mock` starts with: the six cars of the sample
+/// album, in the browser mock's own order (`Known.tsx`'s baseline order).
+pub fn mock_known() -> Vec<Value> {
+    CARS.iter()
+        .map(|[make, model, colour, team, race_number, plate]| {
+            json!({
+                "plate": plate,
+                "make": make,
+                "model": model,
+                "colour": colour,
+                "team": team,
+                "race_number": race_number,
+            })
+        })
+        .collect()
+}
+
 /// The recorded size of most frames; frame 1000 is the "tall" one, reported by
 /// its camera as landscape exactly like this.
 const FRAME_WIDTH: i64 = 6000;
@@ -397,12 +414,7 @@ fn make_db(frames: usize, images: &Library, os: &str) -> Db {
             1_783_000_000,
         ),
     ];
-    let known = CARS
-        .iter()
-        .map(|[make, model, colour, team, race_number, plate]| {
-            json!({ "plate": plate, "make": make, "model": model, "colour": colour, "team": team, "race_number": race_number })
-        })
-        .collect();
+    let known = mock_known();
     Db {
         jobs,
         frames: album_frames,
@@ -2500,6 +2512,10 @@ impl EngineApi for Mock {
             }
             "seed_known" => json!({ "written": inner.db.known.len() }),
             "import_known" => json!({ "written": 1 }),
+            // The bridge's CSV dialogs are the real engine's; a mock run has
+            // no files to pick, so the page's buttons stay quiet.
+            "import_known_file" => json!({ "written": 1 }),
+            "export_known_file" => Value::Null,
             "export_known" => json!("plate,make,model\nABC123,Ford,Falcon\n"),
             "import_entries" => json!({ "count": 12 }),
             "worker_limits" => {

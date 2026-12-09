@@ -1,0 +1,75 @@
+//! The window's winit event filters, chained.
+//!
+//! `slint::Window::on_winit_window_event` keeps ONE filter per window: a
+//! second registration replaces the first (`i-slint-backend-winit`'s
+//! `window_event_filter.set`). The capture counts the frames the window draws,
+//! the chrome follows the maximize state, and the colour watch re-reads the
+//! monitor's profile - registered one by one, only the last would ever run,
+//! and `--snapshot` would wait forever for a frame count that never moves.
+//!
+//! So this module registers the one filter Slint keeps and hands each event
+//! to every subscriber, in the order they asked.
+
+use std::cell::{Cell, RefCell};
+
+use slint::ComponentHandle;
+
+use crate::App;
+
+type Handler = Box<dyn FnMut(&slint::Window, &slint::winit_030::winit::event::WindowEvent)>;
+
+thread_local! {
+    static HANDLERS: RefCell<Vec<Handler>> = const { RefCell::new(Vec::new()) };
+    static INSTALLED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Call `handler` for every winit event on the window.
+///
+/// The first call installs the single filter Slint keeps; every call after it
+/// joins the list. Handlers run on the window's thread, in registration order.
+pub fn on_window_event(
+    app: &App,
+    handler: impl FnMut(&slint::Window, &slint::winit_030::winit::event::WindowEvent) + 'static,
+) {
+    HANDLERS.with(|handlers| handlers.borrow_mut().push(Box::new(handler)));
+    if INSTALLED.with(Cell::get) {
+        return;
+    }
+    INSTALLED.with(|installed| installed.set(true));
+    use slint::winit_030::WinitWindowAccessor;
+    app.window().on_winit_window_event(|window, event| {
+        dispatch(window, event);
+        slint::winit_030::EventResult::Propagate
+    });
+}
+
+/// Hand one event to every subscriber, oldest first.
+fn dispatch(window: &slint::Window, event: &slint::winit_030::winit::event::WindowEvent) {
+    HANDLERS.with(|handlers| {
+        for handler in handlers.borrow_mut().iter_mut() {
+            handler(window, event);
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::window;
+    use std::rc::Rc;
+
+    #[test]
+    fn every_handler_sees_the_event_not_only_the_last() {
+        // The bug this guards: Slint keeps one filter, so the second
+        // registration used to replace the first (the capture's frame count).
+        let app = window();
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        for name in ["capture", "chrome"] {
+            let seen = seen.clone();
+            on_window_event(&app, move |_window, _event| seen.borrow_mut().push(name));
+        }
+        let event = slint::winit_030::winit::event::WindowEvent::RedrawRequested;
+        dispatch(&app.window(), &event);
+        assert_eq!(*seen.borrow(), vec!["capture", "chrome"]);
+    }
+}
