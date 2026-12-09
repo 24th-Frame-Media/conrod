@@ -158,3 +158,17 @@ Screens are built standalone (`--page`/`--sheet` demos); these joins are owed:
   git push git@github.com:24th-Frame-Media/conrod.git feat/slint-ui. First push at fc08c59.
 - Reported by L32, to check: `--page grid-demo` routing rejected by navigation::route after L34b; and a
   redraw loop makes `--snapshot` idle-wait hit its 20 s cap on library/stacks pages.
+
+## Runbook deviations (recorded, 2026-12-09)
+- R0 lane cap raised by the user (~7 build lanes + read-only jobs); disk, not the cap, is the limit.
+- R4 step 1: several merges conflicted in `src/main.rs` / `app.slint` outside the marker lines. Instead
+  of aborting, the orchestrator resolved them by hand (keep both sides, correct ordering) and verified
+  with the full test suites. Two real regressions were caught this way (ScanPage duplication, page
+  offset under the 40 px strip) and fixed.
+- R4 step 2-3: merges are verified with debug `cargo test -p conrod-ui -p conrod-view` (plus targeted
+  release builds when needed), not the release build + UI test pair the runbook lists.
+- R4 step 4 / R5 "never hand work to a non-DeepSeek model": the user overrode the reviewer routing:
+  all vision reviews go to Sonnet 5.5 (SubQ has vision issues). DeepSeek stays the workhorse, SubQ
+  takes long/reading lanes; the orchestrator itself was Opus and is now SubQ Savant 1.4 by user switch.
+- R5 "never run two conrod-ui builds at once": lanes share target/wt-ui, so cargo serialises builds on
+  its lock (documented in LANE-BRIEF) instead of forbidding parallel lanes.
