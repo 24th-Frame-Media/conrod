@@ -69,6 +69,19 @@ impl EngineApi for Real {
                 .map_err(|error| anyhow::anyhow!("{}: {error}", path))?;
             return Ok(json!(path));
         }
+        // The Import sheet's entry list: React read a picked file as text and
+        // sent it to `import_entries`, which counts the rows it understands.
+        if action == "import_entries_file" {
+            let Some(path) = super::api::pick_entries_file()? else {
+                return Ok(Value::Null);
+            };
+            let csv = std::fs::read_to_string(&path)
+                .map_err(|error| anyhow::anyhow!("{}: {error}", path))?;
+            return self
+                .desktop
+                .dispatch("import_entries", json!({ "csv": csv }))
+                .map_err(anyhow::Error::msg);
+        }
         self.desktop
             .dispatch(action, args)
             .map_err(anyhow::Error::msg)

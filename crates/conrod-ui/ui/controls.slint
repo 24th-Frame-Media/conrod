@@ -3653,6 +3653,10 @@ export component Sheet inherits Rectangle {
     /// with the body (React's `.import-foot` note) and never pushes the
     /// buttons off, so one line, elided.
     in property <string> foot-note;
+    /// The body's scroll offset, 0 at the top and negative towards its end.
+    /// A host opens a long sheet at its end by driving it down; the ScrollPane
+    /// clamps it to the body's own length.
+    in-out property <length> body-y <=> body-scroll.content-y;
     callback confirmed();
     callback cancelled();
     callback closed();

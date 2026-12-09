@@ -397,6 +397,7 @@ fn run() -> Result<(), String> {
     let ai_settings = cli.page == "ai-settings";
     let ai_state = cli.state.clone();
     let import_demo = page == "import";
+    let import_state = cli.state.clone();
     let stacks_demo = cli.page == "stacks-demo";
     let stacks_state = cli.state.clone();
     let shoot_settings_demo = cli.sheet.as_deref() == Some("shoot-settings")
@@ -487,7 +488,12 @@ fn run() -> Result<(), String> {
                         // `--sheet import`): the mock's settings and a folder
                         // typed, so the sheet matches the React baseline.
                         if import_demo {
-                            screens::import::install(&app, Some(engine.clone()), true);
+                            screens::import::install(
+                                &app,
+                                Some(engine.clone()),
+                                true,
+                                import_state.as_deref(),
+                            );
                         }
                         // The Shoot settings sheet's demo page (`--page
                         // shoot-settings`, `--sheet shoot-settings`): the mock's
