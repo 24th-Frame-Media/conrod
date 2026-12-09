@@ -197,3 +197,6 @@ Screens are built standalone (`--page`/`--sheet` demos); these joins are owed:
 - 2026-12-09 (user): vision/screenshot reviews now use Muse Ember 1.1 Free
   (`opencode-go/muse-ember-1.1-free`; `opencode/muse-ember-1.1-free` is the same model on the other
   provider). Supersedes Sonnet 5.5 for ALL visual viewing. Earlier SubQ-vision note is history.
+- 2026-12-10 (user): Muse Ember for vision may come from OpenRouter or OpenCode Go - use whichever is
+  faster. In this session OpenRouter is not configured (models query: none), so
+  `opencode-go/muse-ember-1.1-free` is the default; re-check both providers when OpenRouter is added.
