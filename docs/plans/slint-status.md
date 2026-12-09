@@ -34,7 +34,7 @@ Branch: `feat/slint-ui` · Plan: `docs/plans/slint-port.md` · Orchestrator: Sub
 | G2-bridge | merged | ses_dac05c6e6ffeewDTIs7j8JcD2p | slint/G2-bridge | 66f8794 / 53395ff | 91 commands bridged + inventory test; docs/plans/bridge-inventory.md; added Desktop::thumb_path/crop_path (read-only) in conrod-engine; SubQ; all call()/invoke() commands + asset paths |
 | G3-baselines | merged | ses_dac05a771ffe0761emQKXLrhh6 | slint/G3-baselines | a48e613 / 9637ae5 | DeepSeek; import sheet, scan notices |
 | L35-hotkeys | merged | ses_daa02e97bffeq2Qy20PO4XUuJM | slint/L35-hotkeys | 10c0884 | DeepSeek; gap: hotkeys were out of L34b's scope |
-| L40a-review-top | running | ses_da7bf99e1ffeIDpo7nfUdIRaDY | slint/L40a-review-top | | DeepSeek; L40b decide strip + filter sections todo |
+| L40a-review-top | running | ses_da50b0c7bffeGBd24s7K3gzFZA | slint/L40a-review-top | | SubQ (DeepSeek outage killed ses_da7bf99e1ffeIDpo7nfUdIRaDY); L40b todo |
 | F1-route-redraw | merged | ses_da8172e4fffeKJP6uIw15XzHn9 | slint/F1-route-redraw | f1633d1 / 30add22 + 02e40c6 | snapshot 21-23 s -> 2.6-4.7 s on all 10 pages; winit filter chain fix; sheet ids now route in navigation |
 | L47c-workers | merged | ses_da81718f8ffeTU9SO6FRA5zmot | slint/L47c-workers | d723697 / bb685fc | NOTE: bb685fc is the L47c merge commit but its message says "docs: user feedback..." (a docs commit ran during the merge). open: car cards in recent strip, recent card opens L48 detail, filter shared by poll |
 | L48a-identify | merged | ses_da81703f9ffeGq1JKGfcGJ6Oqe | slint/L48a-identify | 12dc7b2 | open: identify job label/settings, preview/crop by id, vision action stub; L48b todo |
