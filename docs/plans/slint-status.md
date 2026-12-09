@@ -184,3 +184,8 @@ Screens are built standalone (`--page`/`--sheet` demos); these joins are owed:
   and kit (spacing rhythm, type scale, contrast, alignment); (b) the L70 parity loop re-reviews every
   page with Sonnet against the React baselines and files per-page fix lanes; (c) no screen counts as
   done from tests alone.
+- 2026-12-09 DeepSeek outage (tokenrouter: "No available workers, all circuits open or unhealthy").
+  L50b-bench (ses_da6ec6584ffeGbMd2vyBW6ozbt, retried once, failed again) and L46b-import
+  (ses_da6421ae9ffeXtNwfcDpOMXkCo) were moved to SubQ in the same worktrees, continuing from their
+  uncommitted work: L50b ses_da5231e7fffeEeGviLbASk8KUn, L46b ses_da523bfc3ffeGZMzD42XpyIV0X.
+  Routing unchanged when DeepSeek is healthy.
