@@ -47,7 +47,7 @@ Branch: `feat/slint-ui` · Plan: `docs/plans/slint-port.md` · Orchestrator: Sub
 | L47b-flow | merged | ses_da91ca77dffe3Ha0vPnpQq4Cbk | slint/L47b-flow | 25fb3fc / fc08c59 | open: live ScanLive refresh; DeepSeek; L47c workers todo |
 | L47a-scan | merged | ses_dabc0c9feffe0qKSu9xyR8W2rO | slint/L47a-scan | 4adb5df / merge after 3ccd991 | open: hero/notice actions local, need shell wiring; DeepSeek; L47b flow, L47c workers todo |
 | L48-identify | todo | | | | |
-| L49a-library | running | ses_dab218f15ffeVM4X357GrBrDFO | slint/L49a-library | | DeepSeek; L49b global stats todo |
+| L49a-library | merged | ses_dab218f15ffeVM4X357GrBrDFO | slint/L49a-library | 0a760be | open: card actions only record last-action, shell must navigate; L49b stats todo |
 | L50a-known | merged | ses_da91c9456ffec9FNkAAJTuQJe7 | slint/L50a-known | aa144c4 | open: L51 must host it from Settings > About (show-host-chrome: false); L50b todo |
 | L50b-bench | running | ses_da6ec6584ffeGbMd2vyBW6ozbt | slint/L50b-bench | | DeepSeek |
 | L51a-settings | merged | ses_dabc0da1bffe4Uu9bXTMwZCFuS | slint/L51a-settings | b5a6a97 / 4297879 | hosts AiSettingsView |
