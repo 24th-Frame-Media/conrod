@@ -1,0 +1,805 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// The Review inspector (L42): the right pane's head (car, file, camera, date),
+// the decide buttons and stars, and its three tabs — Photo (framing, moments,
+// the classifier line and the details), Subjects (the merged detections
+// panel, L43) and Burst (stack actions and the burst's frames).
+//
+// React is the content and behaviour reference
+// (`frontend/src/components/Inspector.tsx`, styled in
+// `frontend/src/styles/screens.css:356-401`) and
+// `src/screens/inspector.rs` is the controller: it words every line through
+// the ported conrod-view modules (`inspector`, `shot`, `composition`,
+// `moments`, `review`, `decisions`, `stacks`) and sends the marks. This file
+// lays those strings out in the theme's tokens and the kit's controls; it
+// decides nothing alone.
+//
+// React scrolls the whole pane (`.inspector { overflow-y: auto }`); here the
+// head, decide row and tabs stay pinned and the tab body scrolls, so a long
+// Subjects list never scrolls the Keeper button away. At the sizes the
+// snapshots take the two read the same.
+
+import { Theme } from "../theme.slint";
+import {
+    Button, ButtonKind, Icon, Pill, PillKind, ScrollPane, Stars, TipArea,
+} from "../controls.slint";
+import { DetectionsPanel } from "detections.slint";
+
+/// One chip of the Framing or Moments section: its words, its tone
+/// (`good`, `ok`, `warn`, `bad`, `sure` or `maybe`) and its tooltip.
+export struct InspectorTag {
+    text: string,
+    tone: string,
+    tip: string,
+}
+
+/// One row of the Details list: the quiet label, the value, and the tooltip
+/// (the AF box's own words, else the value, as React's `title`).
+export struct InspectorRow {
+    label: string,
+    value: string,
+    tip: string,
+}
+
+/// One frame of the Burst tab: its file, its stars as words, whether the
+/// engine keeps it (and whether the photographer picked it), whether it is
+/// the frame on show or culled, its tooltip (the path) and its thumbnail.
+export struct InspectorBurstFrame {
+    id: int,
+    file: string,
+    stars: string,
+    keeper: bool,
+    keeper-picked: bool,
+    current: bool,
+    culled: bool,
+    tip: string,
+    image: image,
+}
+
+/// What the inspector draws; Rust fills it (`src/screens/inspector.rs`).
+export global InspectorState {
+    in-out property <bool> has-frame: false;
+    in-out property <string> empty-text: "";
+    // The head.
+    in-out property <string> title: "";
+    in-out property <string> title-tip: "";
+    in-out property <string> detail: "";
+    in-out property <string> file-line: "";
+    in-out property <string> shot-line: "";
+    in-out property <string> taken-line: "";
+    /// The status tag's words, or "" while the frame is done.
+    in-out property <string> status: "";
+    // Decide and stars.
+    in-out property <bool> keeper-on: false;
+    in-out property <string> keeper-tip: "";
+    in-out property <bool> reject-on: false;
+    in-out property <string> reject-text: "";
+    in-out property <string> reject-tip: "";
+    in-out property <int> stars: 0;
+    in-out property <string> star-source: "";
+    in-out property <string> why: "";
+    // The tabs: photo, subjects or burst.
+    in-out property <string> tab: "photo";
+    /// The Subjects tab's badge: detections left after the kind filter.
+    in-out property <int> subjects-count: 0;
+    // Photo tab.
+    in-out property <bool> show-framing: false;
+    in-out property <[InspectorTag]> framing-tags;
+    in-out property <bool> show-moments: false;
+    in-out property <bool> moments-none: false;
+    in-out property <bool> moments-unjudged: false;
+    in-out property <[InspectorTag]> moment-tags;
+    in-out property <string> lift-note: "";
+    /// The classifier line above Details, or "" when no classifier answer
+    /// was kept for this frame.
+    in-out property <string> classifier-line: "";
+    in-out property <[InspectorRow]> detail-rows;
+    in-out property <string> taste-line: "";
+    in-out property <string> path: "";
+    in-out property <string> error: "";
+    // Subjects tab.
+    in-out property <bool> show-identify: true;
+    in-out property <bool> identify-busy: false;
+    in-out property <string> guess: "";
+    in-out property <bool> people-note-shown: false;
+    /// The empty list's words for this frame and kind ("" keeps the panel's
+    /// own, as while the frame is still scanning).
+    in-out property <string> empty-message: "";
+    // Burst tab.
+    in-out property <bool> burst-shown: false;
+    in-out property <string> burst-head: "";
+    /// The low-star tag's words, or "" when the burst has a 4-star frame.
+    in-out property <string> low-star: "";
+    in-out property <bool> burst-actions-shown: false;
+    in-out property <[InspectorBurstFrame]> burst-frames;
+
+    callback tab-picked(string);
+    callback keeper-clicked();
+    callback reject-clicked();
+    callback stars-picked(int);
+    callback clear-clicked();
+    callback identify-clicked();
+    callback burst-keep-clicked();
+    callback burst-cull-clicked();
+    callback burst-frame-picked(int);
+}
+
+/// A keycap plate: the one-letter hint inside a button (React's `kbd`).
+component KbdCap inherits Rectangle {
+    in property <string> text;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    height: 16px;
+    min-width: cap.preferred-width + 2 * Theme.space-1;
+    preferred-width: cap.preferred-width + 2 * Theme.space-1;
+    border-radius: 3px;
+    background: Theme.raised;
+    border-width: 1px;
+    border-color: Theme.border;
+    cap := Text {
+        x: Theme.space-1;
+        width: parent.width - 2 * Theme.space-1;
+        height: 100%;
+        text: root.text;
+        color: Theme.text;
+        font-size: Theme.font-xs;
+        font-weight: Theme.weight-medium;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+/// One of the two decide buttons: an icon, its word and its keycap. The on
+/// state is the keeper green or the reject tint, as `.decide-btn.on` draws.
+component DecideButton inherits Rectangle {
+    in property <string> text;
+    in property <string> tip;
+    in property <image> icon;
+    in property <bool> on: false;
+    in property <bool> danger: false;
+    in property <string> cap;
+    callback clicked();
+    height: 34px;
+    border-radius: Theme.radius-md;
+    border-width: 1px;
+    border-color: root.on && root.danger ? Theme.warn-red
+        : root.on ? Theme.ok-green
+        : Theme.border-strong;
+    background: root.on && root.danger ? Theme.warn-red.mix(transparent, 0.14)
+        : root.on ? Theme.ok-green
+        : area.pressed ? Theme.pressed
+        : area.has-hover ? Theme.hover
+        : Theme.raised;
+    property <color> ink: root.on && root.danger ? Theme.warn-red
+        : root.on ? Theme.on-accent
+        : Theme.text;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-description: root.tip;
+    accessible-checkable: true;
+    accessible-checked: root.on;
+    accessible-action-default => { root.clicked(); }
+    HorizontalLayout {
+        alignment: center;
+        cross-axis-alignment: center;
+        spacing: Theme.space-2;
+        padding-left: Theme.space-2;
+        padding-right: Theme.space-2;
+        Icon {
+            source: root.icon;
+            icon-size: 14px;
+            tint: root.ink;
+        }
+        Text {
+            accessible-role: none;
+            text: root.text;
+            color: root.ink;
+            font-size: Theme.font-sm;
+            font-weight: Theme.weight-medium;
+            overflow: elide;
+        }
+        KbdCap {
+            text: root.cap;
+        }
+    }
+    area := TipArea {
+        words: root.tip;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+/// One tab of the inspector's tablist: plain words over a rule, the active
+/// one underlined in the accent (`.insp-tabs button.on`).
+component InspTab inherits Rectangle {
+    in property <string> text;
+    /// The count badge beside the word, or -1 for none.
+    in property <int> count: -1;
+    in property <bool> on: false;
+    callback clicked();
+    height: 32px;
+    background: transparent;
+    accessible-role: tab;
+    accessible-label: root.text;
+    accessible-checkable: true;
+    accessible-checked: root.on;
+    accessible-action-default => { root.clicked(); }
+    HorizontalLayout {
+        padding-left: Theme.space-3;
+        padding-right: Theme.space-3;
+        spacing: Theme.space-1;
+        label := Text {
+            accessible-role: none;
+            text: root.text;
+            color: root.on ? Theme.text : Theme.text-dim;
+            font-size: Theme.font-sm;
+            font-weight: root.on ? Theme.weight-medium : Theme.weight-regular;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.count >= 0: count-text := Text {
+            accessible-role: none;
+            text: "" + root.count;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+        }
+    }
+    Rectangle {
+        visible: root.on;
+        y: parent.height - 2px;
+        width: parent.width;
+        height: 2px;
+        background: Theme.accent;
+    }
+    area := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+/// A small tag with its tone dot (`.tag`): the dot carries the tone, the
+/// words stay quiet except where React inks a confident moment full strength.
+component TagChip inherits Rectangle {
+    in property <InspectorTag> data;
+    height: 22px;
+    horizontal-stretch: 0;
+    preferred-width: ink.preferred-width + dot.width + Theme.space-4;
+    border-radius: Theme.radius-md;
+    background: root.data.tone == "maybe" ? transparent : Theme.raised;
+    border-width: root.data.tone == "maybe" ? 1px : 0px;
+    border-color: Theme.border;
+    accessible-role: text;
+    accessible-label: root.data.text;
+    accessible-description: root.data.tip;
+    property <color> dot-color: root.data.tone == "good" || root.data.tone == "sure" ? Theme.ok-green
+        : root.data.tone == "warn" || root.data.tone == "maybe" ? Theme.warn-yellow
+        : root.data.tone == "bad" ? Theme.warn-red
+        : Theme.text-muted;
+    dot := Rectangle {
+        x: Theme.space-2;
+        y: (parent.height - self.height) / 2;
+        width: 6px;
+        height: 6px;
+        border-radius: 3px;
+        background: root.dot-color;
+    }
+    ink := Text {
+        x: Theme.space-2 + dot.width + Theme.space-1;
+        width: ink.preferred-width;
+        height: 100%;
+        text: root.data.text;
+        color: root.data.tone == "maybe" ? Theme.text-muted : Theme.text-secondary;
+        font-size: Theme.font-xs;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    TipArea {
+        words: root.data.tip;
+    }
+}
+
+/// A section head (`.insp-section h3`): small, regular, quiet.
+component SectionHead inherits Text {
+    color: Theme.text-muted;
+    font-size: Theme.font-xs;
+    font-weight: Theme.weight-medium;
+}
+
+/// The inspector itself, as the Review page's right pane hosts it.
+export component InspectorPanel inherits Rectangle {
+    background: transparent;
+    accessible-role: groupbox;
+    accessible-label: @tr("Selected photograph");
+
+    VerticalLayout {
+        padding: Theme.space-2;
+        padding-bottom: Theme.space-3;
+        spacing: Theme.space-3;
+
+        if !InspectorState.has-frame: Text {
+            text: InspectorState.empty-text;
+            color: Theme.text-muted;
+            font-size: Theme.font-sm;
+            wrap: word-wrap;
+        }
+
+        if InspectorState.has-frame: VerticalLayout {
+            vertical-stretch: 1;
+            spacing: Theme.space-3;
+
+            // The head: the car, its file and burst position, the camera and
+            // the date, and a status tag while the frame is not done.
+            VerticalLayout {
+                spacing: 2px;
+                title-box := Rectangle {
+                    height: title.preferred-height < 1px ? 20px : title.preferred-height;
+                    background: transparent;
+                    title := Text {
+                        width: 100%;
+                        text: InspectorState.title;
+                        color: Theme.text;
+                        font-size: Theme.font-lg;
+                        font-weight: Theme.weight-semibold;
+                        wrap: word-wrap;
+                    }
+                    TipArea {
+                        words: InspectorState.title-tip;
+                    }
+                }
+                if InspectorState.detail != "": Text {
+                    text: InspectorState.detail;
+                    color: Theme.text-dim;
+                    font-size: Theme.font-sm;
+                    wrap: word-wrap;
+                }
+                file-box := Rectangle {
+                    height: file.preferred-height < 1px ? 16px : file.preferred-height;
+                    background: transparent;
+                    file := Text {
+                        width: 100%;
+                        text: InspectorState.file-line;
+                        color: Theme.text-dim;
+                        font-size: Theme.font-xs;
+                        font-family: "Cascadia Mono";
+                        wrap: word-wrap;
+                    }
+                    TipArea {
+                        words: InspectorState.title-tip;
+                    }
+                }
+                if InspectorState.shot-line != "": Text {
+                    text: InspectorState.shot-line;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                }
+                if InspectorState.status != "": Pill {
+                    text: InspectorState.status;
+                    kind: PillKind.neutral;
+                }
+            }
+
+            // Decide: Keeper (P) and Reject/Undo reject (X).
+            HorizontalLayout {
+                spacing: Theme.space-2;
+                accessible-role: groupbox;
+                accessible-label: @tr("Decide this photo");
+                DecideButton {
+                    horizontal-stretch: 1;
+                    text: @tr("Keeper");
+                    tip: InspectorState.keeper-tip;
+                    icon: @image-url("../icons/check.svg");
+                    on: InspectorState.keeper-on;
+                    cap: "P";
+                    clicked => { InspectorState.keeper-clicked(); }
+                }
+                DecideButton {
+                    horizontal-stretch: 1;
+                    text: InspectorState.reject-text;
+                    tip: InspectorState.reject-tip;
+                    icon: @image-url("../icons/x.svg");
+                    on: InspectorState.reject-on;
+                    danger: true;
+                    cap: "X";
+                    clicked => { InspectorState.reject-clicked(); }
+                }
+            }
+
+            // Stars, who set them, and the way back to the measured rating.
+            HorizontalLayout {
+                spacing: Theme.space-3;
+                cross-axis-alignment: center;
+                Stars {
+                    value <=> InspectorState.stars;
+                    picked(n) => { InspectorState.stars-picked(n); }
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    background: transparent;
+                }
+                Text {
+                    text: InspectorState.star-source;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    vertical-alignment: center;
+                }
+                clear-btn := Rectangle {
+                    height: 20px;
+                    background: transparent;
+                    accessible-role: button;
+                    accessible-label: @tr("Clear");
+                    accessible-description: @tr("Back to the measured rating (U)");
+                    accessible-action-default => { InspectorState.clear-clicked(); }
+                    HorizontalLayout {
+                        spacing: Theme.space-1;
+                        clear-label := Text {
+                            text: @tr("Clear");
+                            color: clear-area.has-hover ? Theme.text : Theme.text-dim;
+                            font-size: Theme.font-xs;
+                            vertical-alignment: center;
+                        }
+                        clear-cap := KbdCap {
+                            text: "U";
+                        }
+                    }
+                    clear-area := TipArea {
+                        words: @tr("Back to the measured rating (U)");
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => { InspectorState.clear-clicked(); }
+                    }
+                }
+            }
+
+            if InspectorState.why != "": Text {
+                text: InspectorState.why;
+                color: Theme.text;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+            }
+
+            // The tabs, over their rule.
+            VerticalLayout {
+                spacing: 0px;
+                HorizontalLayout {
+                    spacing: Theme.space-1;
+                    accessible-role: tab-list;
+                    accessible-label: @tr("Inspector sections");
+                    InspTab {
+                        text: @tr("Photo");
+                        on: InspectorState.tab == "photo";
+                        clicked => { InspectorState.tab-picked("photo"); }
+                    }
+                    InspTab {
+                        text: @tr("Subjects");
+                        count: InspectorState.subjects-count > 0 ? InspectorState.subjects-count : -1;
+                        on: InspectorState.tab == "subjects";
+                        clicked => { InspectorState.tab-picked("subjects"); }
+                    }
+                    InspTab {
+                        text: @tr("Burst");
+                        on: InspectorState.tab == "burst";
+                        clicked => { InspectorState.tab-picked("burst"); }
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        background: transparent;
+                    }
+                }
+                Rectangle {
+                    height: 1px;
+                    background: Theme.border;
+                }
+            }
+
+            // Photo: framing, moments, the classifier line, then Details.
+            if InspectorState.tab == "photo": body := ScrollPane {
+                vertical-stretch: 1;
+                Rectangle {
+                    x: 0px;
+                    y: 0px;
+                    width: body.visible-width;
+                    height: stack.preferred-height;
+                    background: transparent;
+                    stack := VerticalLayout {
+                        width: parent.width;
+                        padding-right: Theme.space-1;
+                        padding-bottom: Theme.space-4;
+                        spacing: Theme.space-4;
+
+                    if InspectorState.show-framing: VerticalLayout {
+                        spacing: Theme.space-2;
+                        SectionHead {
+                            text: @tr("Framing");
+                        }
+                        FlexboxLayout {
+                            spacing: Theme.space-2;
+                            for tag in InspectorState.framing-tags: TagChip {
+                                data: tag;
+                            }
+                        }
+                    }
+
+                    if InspectorState.show-moments: VerticalLayout {
+                        spacing: Theme.space-2;
+                        SectionHead {
+                            text: @tr("Moments");
+                        }
+                        if InspectorState.moments-none: Text {
+                            text: @tr("Moments were judged; none were found in this frame.");
+                            color: Theme.text-muted;
+                            font-size: Theme.font-xs;
+                            wrap: word-wrap;
+                        }
+                        if InspectorState.moments-unjudged: Text {
+                            text: @tr("Moments have not been judged for this frame.");
+                            color: Theme.text-muted;
+                            font-size: Theme.font-xs;
+                            wrap: word-wrap;
+                        }
+                        if InspectorState.moment-tags.length > 0 || InspectorState.lift-note != "": FlexboxLayout {
+                            spacing: Theme.space-2;
+                            for tag in InspectorState.moment-tags: TagChip {
+                                data: tag;
+                            }
+                            if InspectorState.lift-note != "": Text {
+                                width: 100%;
+                                text: InspectorState.lift-note;
+                                color: Theme.text-muted;
+                                font-size: Theme.font-xs;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    if InspectorState.classifier-line != "": classifier := Rectangle {
+                        height: classifier-text.preferred-height < 1px ? 16px : classifier-text.preferred-height;
+                        background: transparent;
+                        classifier-text := Text {
+                            width: 100%;
+                            text: InspectorState.classifier-line;
+                            color: Theme.text-dim;
+                            font-size: Theme.font-xs;
+                            wrap: word-wrap;
+                        }
+                        TipArea {
+                            words: @tr("Read by the local make and model classifier. It fills a blank model and never overwrites a plate or badge reading.");
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: Theme.space-2;
+                        SectionHead {
+                            text: @tr("Details");
+                        }
+                        for row in InspectorState.detail-rows: HorizontalLayout {
+                            spacing: Theme.space-4;
+                            Text {
+                                min-width: 72px;
+                                preferred-width: 72px;
+                                text: row.label;
+                                color: Theme.text-muted;
+                                font-size: Theme.font-xs;
+                                vertical-alignment: center;
+                            }
+                            row-box := Rectangle {
+                                horizontal-stretch: 1;
+                                height: row-text.preferred-height < 1px ? 14px : row-text.preferred-height;
+                                background: transparent;
+                                row-text := Text {
+                                    width: 100%;
+                                    text: row.value;
+                                    color: Theme.text;
+                                    font-size: Theme.font-xs;
+                                    font-family: "Cascadia Mono";
+                                    horizontal-alignment: right;
+                                    wrap: word-wrap;
+                                }
+                                TipArea {
+                                    words: row.tip;
+                                }
+                            }
+                        }
+                        if InspectorState.taste-line != "": taste := Rectangle {
+                            height: taste-text.preferred-height < 1px ? 16px : taste-text.preferred-height;
+                            background: transparent;
+                            taste-text := Text {
+                                width: 100%;
+                                text: InspectorState.taste-line;
+                                color: Theme.text-muted;
+                                font-size: Theme.font-xs;
+                                wrap: word-wrap;
+                            }
+                            TipArea {
+                                words: @tr("Learned taste: ranks this frame against its burst. A sort signal, not a keeper.");
+                            }
+                        }
+                        if InspectorState.path != "": path-box := Rectangle {
+                            height: path-text.preferred-height < 1px ? 16px : path-text.preferred-height;
+                            background: transparent;
+                            path-text := Text {
+                                width: 100%;
+                                text: InspectorState.path;
+                                color: Theme.text-muted;
+                                font-size: Theme.font-xs;
+                                font-family: "Cascadia Mono";
+                                wrap: word-wrap;
+                            }
+                            TipArea {
+                                words: InspectorState.path;
+                            }
+                        }
+                        if InspectorState.error != "": Text {
+                            text: InspectorState.error;
+                            color: Theme.warn-red;
+                            font-size: Theme.font-xs;
+                            wrap: word-wrap;
+                        }
+                    }
+                    }
+                }
+            }
+
+            // Subjects: the Identify question, the people note, and the
+            // detections panel L43 merged (hosted, not redrawn).
+            if InspectorState.tab == "subjects": VerticalLayout {
+                vertical-stretch: 1;
+                spacing: Theme.space-3;
+                if InspectorState.show-identify: HorizontalLayout {
+                    alignment: start;
+                    spacing: Theme.space-2;
+                    cross-axis-alignment: center;
+                    Button {
+                        horizontal-stretch: 0;
+                        text: @tr("Identify");
+                        kind: ButtonKind.ghost;
+                        enabled: !InspectorState.identify-busy;
+                        tip: @tr("Ask about this photo. Nothing is saved.");
+                        clicked => { InspectorState.identify-clicked(); }
+                    }
+                    if InspectorState.guess != "": Text {
+                        horizontal-stretch: 1;
+                        text: InspectorState.guess;
+                        color: Theme.text-dim;
+                        font-size: Theme.font-xs;
+                        font-family: "Cascadia Mono";
+                        wrap: word-wrap;
+                        vertical-alignment: center;
+                    }
+                }
+                if InspectorState.people-note-shown: Text {
+                    text: @tr("People boxes are shown but people reading is off for this album");
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                }
+                DetectionsPanel {
+                    vertical-stretch: 1;
+                    width: 100%;
+                    empty-message: InspectorState.empty-message;
+                }
+            }
+
+            // Burst: the head line, the stack actions, and the frames.
+            if InspectorState.tab == "burst": burst-body := ScrollPane {
+                vertical-stretch: 1;
+                Rectangle {
+                    x: 0px;
+                    y: 0px;
+                    width: burst-body.visible-width;
+                    height: burst-stack.preferred-height;
+                    background: transparent;
+                    burst-stack := VerticalLayout {
+                        width: parent.width;
+                        padding-right: Theme.space-1;
+                        padding-bottom: Theme.space-4;
+                        spacing: Theme.space-3;
+
+                    if !InspectorState.burst-shown: Text {
+                        text: @tr("This photo is not in a burst.");
+                        color: Theme.text-muted;
+                        font-size: Theme.font-sm;
+                        wrap: word-wrap;
+                    }
+                    if InspectorState.burst-shown: HorizontalLayout {
+                        spacing: Theme.space-2;
+                        cross-axis-alignment: center;
+                        Text {
+                            text: InspectorState.burst-head;
+                            color: Theme.text-dim;
+                            font-size: Theme.font-sm;
+                            vertical-alignment: center;
+                        }
+                        if InspectorState.low-star != "": Pill {
+                            text: InspectorState.low-star;
+                            kind: PillKind.soft;
+                            label: InspectorState.low-star;
+                        }
+                    }
+                    if InspectorState.burst-actions-shown: HorizontalLayout {
+                        alignment: start;
+                        spacing: Theme.space-2;
+                        Button {
+                            horizontal-stretch: 0;
+                            text: @tr("Keep this, cull the rest");
+                            kind: ButtonKind.ghost;
+                            tip: @tr("Keep this photo and cull the rest of the burst (B)");
+                            clicked => { InspectorState.burst-keep-clicked(); }
+                        }
+                        Button {
+                            text: @tr("Cull burst");
+                            kind: ButtonKind.danger;
+                            tip: @tr("Cull the whole burst (Shift+B)");
+                            clicked => { InspectorState.burst-cull-clicked(); }
+                        }
+                    }
+                    for frame in InspectorState.burst-frames: burst-row := Rectangle {
+                        height: 44px;
+                        border-radius: Theme.radius-sm;
+                        background: frame.current ? Theme.hover : frame-area.has-hover ? Theme.hover : transparent;
+                        border-width: 1px;
+                        border-color: frame.current ? Theme.border : transparent;
+                        opacity: frame.culled ? 0.55 : 1;
+                        accessible-role: button;
+                        accessible-label: frame.file;
+                        accessible-description: frame.tip;
+                        accessible-action-default => { InspectorState.burst-frame-picked(frame.id); }
+                        HorizontalLayout {
+                            padding: Theme.space-1;
+                            spacing: Theme.space-2;
+                            cross-axis-alignment: center;
+                            Rectangle {
+                                width: 54px;
+                                height: 36px;
+                                border-radius: 4px;
+                                background: Theme.base;
+                                clip: true;
+                                Image {
+                                    width: 100%;
+                                    height: 100%;
+                                    source: frame.image;
+                                    image-fit: cover;
+                                }
+                            }
+                            Text {
+                                horizontal-stretch: 1;
+                                text: frame.file;
+                                color: Theme.text;
+                                font-size: Theme.font-xs;
+                                font-family: "Cascadia Mono";
+                                overflow: elide;
+                                vertical-alignment: center;
+                            }
+                            if frame.keeper: Rectangle {
+                                width: 18px;
+                                height: 18px;
+                                border-radius: Theme.radius-sm;
+                                background: frame.keeper-picked ? Theme.ok-green : Theme.ok-green.mix(transparent, 0.78);
+                                Icon {
+                                    x: 3px;
+                                    y: 3px;
+                                    source: @image-url("../icons/check.svg");
+                                    icon-size: 12px;
+                                    tint: frame.keeper-picked ? Theme.on-accent : Theme.ok-green;
+                                }
+                            }
+                            Text {
+                                text: frame.stars;
+                                color: Theme.text-dim;
+                                font-size: 10px;
+                                vertical-alignment: center;
+                            }
+                        }
+                        frame-area := TipArea {
+                            words: frame.tip;
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { InspectorState.burst-frame-picked(frame.id); }
+                        }
+                    }
+                    }
+                }
+            }
+        }
+    }
+}

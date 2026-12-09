@@ -4,10 +4,12 @@
 //! the facts the review builder already assembled, the camera and date from the
 //! frame's own shot rows.
 
-use crate::i18n::{fmt_number, t};
+use crate::category::{get_category, Category};
+use crate::i18n::{fmt_number, t, tx};
 use crate::review::ReviewFrameFacts;
 use crate::shot::shot_rows;
-use crate::types::Frame;
+use crate::types::{Detection, Frame};
+use crate::viewer::af_label;
 
 /// A value that was read, trimmed; blank counts as missing.
 fn text(value: Option<&str>) -> Option<&str> {
@@ -117,6 +119,199 @@ pub fn shot_lines(frame: Option<&Frame>) -> ShotLines {
         settings,
         taken: row("Taken").unwrap_or("").to_string(),
     }
+}
+
+/// Which rows the inspector's Subjects list shows (`ReviewKind` in React,
+/// `Inspector.tsx:19`): portrait albums care about people, car-only albums
+/// about vehicles, everything else about whatever was read.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ReviewKind {
+    Portrait,
+    Motorsport,
+    MotorsportPeople,
+    #[default]
+    Mixed,
+}
+
+impl ReviewKind {
+    /// The id the host stores, as React's `Review.tsx` computes it.
+    pub fn id(self) -> &'static str {
+        match self {
+            ReviewKind::Portrait => "portrait",
+            ReviewKind::Motorsport => "motorsport",
+            ReviewKind::MotorsportPeople => "motorsport+people",
+            ReviewKind::Mixed => "mixed",
+        }
+    }
+
+    /// The kind a word names; anything else is the mixed list.
+    pub fn parse(word: &str) -> ReviewKind {
+        match word {
+            "portrait" => ReviewKind::Portrait,
+            "motorsport" => ReviewKind::Motorsport,
+            "motorsport+people" => ReviewKind::MotorsportPeople,
+            _ => ReviewKind::Mixed,
+        }
+    }
+}
+
+/// The list kind for a shoot (`Review.tsx:730-734`): the preset's parent
+/// group decides, with the vehicles lane, the faces lane and the album's
+/// people switch settling the motorsport words.
+pub fn review_kind(
+    parent: &str,
+    vehicles_on: bool,
+    faces_on: bool,
+    include_people: bool,
+) -> ReviewKind {
+    if parent == "portrait" {
+        return ReviewKind::Portrait;
+    }
+    if parent == "motorsport" {
+        if !vehicles_on {
+            return ReviewKind::Mixed;
+        }
+        return if include_people || faces_on {
+            ReviewKind::MotorsportPeople
+        } else {
+            ReviewKind::Motorsport
+        };
+    }
+    ReviewKind::Mixed
+}
+
+/// Whether one detection belongs on the Subjects list (`Inspector.tsx:55-61`).
+pub fn keeps_at_kind(detection: &Detection, kind: ReviewKind) -> bool {
+    match kind {
+        ReviewKind::Portrait => {
+            let category = get_category(detection);
+            category == Category::Person || category == Category::Landmark
+        }
+        // The boxes overlay draws people too, even on a shoot where people
+        // reading is off; the Subjects tab counts what is drawn.
+        ReviewKind::Motorsport => {
+            let category = get_category(detection);
+            category == Category::Vehicle
+                || category == Category::Plate
+                || category == Category::Person
+        }
+        ReviewKind::MotorsportPeople | ReviewKind::Mixed => true,
+    }
+}
+
+/// The detections a kind keeps, in payload order (`filterByKind`).
+pub fn filter_by_kind(detections: &[Detection], kind: ReviewKind) -> Vec<Detection> {
+    detections
+        .iter()
+        .filter(|detection| keeps_at_kind(detection, kind))
+        .cloned()
+        .collect()
+}
+
+/// Whether person boxes are in the list only because people are drawn, not
+/// read (`Inspector.tsx:114`): the note under the Identify button.
+pub fn people_boxes_only(kind: ReviewKind, detections: &[Detection]) -> bool {
+    kind == ReviewKind::Motorsport
+        && detections
+            .iter()
+            .any(|detection| get_category(detection) == Category::Person)
+}
+
+/// The classifier line above Details (`Inspector.tsx:176-180`): the local
+/// classifier's label and how sure it was, only when the facts kept it (the
+/// engine sends it only when its make agrees with the read make).
+pub fn classifier_line(facts: Option<&ReviewFrameFacts>) -> Option<String> {
+    let classifier = facts.and_then(|facts| facts.classifier.as_ref())?;
+    let mut line = format!("{}: {}", t("Classifier", None, None), classifier.label);
+    if let Some(confidence) = classifier.confidence {
+        line.push_str(&format!(" · {}%", (confidence * 100.0).round() as i64));
+    }
+    Some(line)
+}
+
+/// One row of the Photo tab's Details list (`Inspector.tsx:184-192`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DetailRow {
+    pub label: String,
+    pub value: String,
+    /// The row's tooltip: the AF box's own words, else the value itself.
+    pub tip: String,
+}
+
+/// The Details rows: size, focus, burst and the AF box, then the shot rows
+/// the head did not already say (camera, lens and settings stay in the head).
+pub fn detail_rows(frame: Option<&Frame>, all_frames: &[Frame]) -> Vec<DetailRow> {
+    let Some(frame) = frame else {
+        return Vec::new();
+    };
+    let none = || t("None", None, None);
+    let mut rows = vec![
+        DetailRow {
+            label: tx("Size").to_string(),
+            value: match (frame.width, frame.height) {
+                (Some(width), Some(height)) => format!("{width} × {height}"),
+                _ => none(),
+            },
+            tip: String::new(),
+        },
+        DetailRow {
+            label: tx("Focus").to_string(),
+            value: frame
+                .rating
+                .filter(|rating| rating.is_finite())
+                .map(|rating| format!("{rating:.3}"))
+                .unwrap_or_else(none),
+            tip: String::new(),
+        },
+    ];
+    let burst = match frame.burst_key {
+        None => none(),
+        Some(key)
+            if !all_frames.is_empty()
+                && all_frames
+                    .iter()
+                    .filter(|other| other.burst_key == Some(key))
+                    .count()
+                    < 2 =>
+        {
+            none()
+        }
+        Some(key) => key.to_string(),
+    };
+    rows.push(DetailRow {
+        label: tx("Burst").to_string(),
+        value: burst,
+        tip: String::new(),
+    });
+    if let Some(af) = af_label(Some(frame)) {
+        rows.push(DetailRow {
+            label: tx("AF box").to_string(),
+            value: af,
+            tip: t("Camera's autofocus area", None, None),
+        });
+    }
+    // The head already showed these; the rest (exposure bias, focus distance,
+    // file size) belong here.
+    const HEAD_LABELS: [&str; 7] = [
+        "Camera",
+        "Lens",
+        "Focal length",
+        "Aperture",
+        "Shutter",
+        "ISO",
+        "Taken",
+    ];
+    for row in shot_rows(Some(frame)) {
+        if HEAD_LABELS.contains(&row.label.as_str()) {
+            continue;
+        }
+        rows.push(DetailRow {
+            label: row.label.clone(),
+            value: row.value.clone(),
+            tip: row.value,
+        });
+    }
+    rows
 }
 
 /// "Measured" until a person sets the stars, then "By hand".
@@ -271,5 +466,129 @@ mod tests {
             "By hand"
         );
         assert_eq!(star_source(None), "Measured");
+    }
+
+    fn detection(cls: &str) -> Detection {
+        Detection {
+            cls: Some(cls.to_string()),
+            ..Detection::default()
+        }
+    }
+
+    #[test]
+    fn the_kind_follows_the_shoot_parent_and_the_people_switches() {
+        assert_eq!(
+            review_kind("portrait", false, true, false),
+            ReviewKind::Portrait
+        );
+        assert_eq!(
+            review_kind("motorsport", false, true, true),
+            ReviewKind::Mixed
+        );
+        assert_eq!(
+            review_kind("motorsport", true, false, false),
+            ReviewKind::Motorsport
+        );
+        assert_eq!(
+            review_kind("motorsport", true, true, false),
+            ReviewKind::MotorsportPeople
+        );
+        assert_eq!(
+            review_kind("motorsport", true, false, true),
+            ReviewKind::MotorsportPeople
+        );
+        assert_eq!(review_kind("event", true, true, true), ReviewKind::Mixed);
+        assert_eq!(ReviewKind::parse("motorsport+people").id(), "motorsport+people");
+        assert_eq!(ReviewKind::parse("nonsense"), ReviewKind::Mixed);
+    }
+
+    #[test]
+    fn a_portrait_list_shows_people_and_landmarks_a_car_list_vehicles_plates_and_people() {
+        let dets = vec![
+            detection("car"),
+            detection("plate"),
+            detection("person"),
+            detection("horse"),
+            detection("eye"),
+        ];
+        let kept = |kind: ReviewKind| {
+            let filtered = filter_by_kind(&dets, kind);
+            filtered
+                .iter()
+                .map(|d| d.cls.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(kept(ReviewKind::Portrait), vec![Some("person".to_string()), Some("eye".to_string())]);
+        assert_eq!(
+            kept(ReviewKind::Motorsport),
+            vec![
+                Some("car".to_string()),
+                Some("plate".to_string()),
+                Some("person".to_string())
+            ]
+        );
+        assert_eq!(kept(ReviewKind::Mixed).len(), 5);
+        assert_eq!(kept(ReviewKind::MotorsportPeople).len(), 5);
+        assert!(people_boxes_only(ReviewKind::Motorsport, &dets));
+        assert!(!people_boxes_only(ReviewKind::MotorsportPeople, &dets));
+        assert!(!people_boxes_only(
+            ReviewKind::Motorsport,
+            &[detection("car")]
+        ));
+    }
+
+    #[test]
+    fn the_classifier_line_names_the_label_and_the_percent_only_when_the_facts_kept_it() {
+        let mut with = facts(None, None, None, None, None);
+        with.classifier = Some(crate::review::ClassifierFacts {
+            label: "Ford Falcon FG".to_string(),
+            confidence: Some(0.914),
+        });
+        assert_eq!(
+            classifier_line(Some(&with)).as_deref(),
+            Some("Classifier: Ford Falcon FG · 91%")
+        );
+        with.classifier.as_mut().unwrap().confidence = None;
+        assert_eq!(
+            classifier_line(Some(&with)).as_deref(),
+            Some("Classifier: Ford Falcon FG")
+        );
+        assert_eq!(classifier_line(Some(&facts(None, None, None, None, None))), None);
+        assert_eq!(classifier_line(None), None);
+    }
+
+    #[test]
+    fn the_details_rows_start_with_size_focus_and_burst_then_the_rest_of_the_shot() {
+        let frame = Frame {
+            width: Some(6000),
+            height: Some(4000),
+            rating: Some(0.5),
+            burst_key: Some(0),
+            camera: Some("Canon EOS R7".to_string()),
+            file_size: Some(24_300_000),
+            ..Frame::default()
+        };
+        let alone = Frame {
+            burst_key: Some(9),
+            ..Frame::default()
+        };
+        let rows = detail_rows(Some(&frame), &[alone]);
+        assert_eq!(rows[0].label, "Size");
+        assert_eq!(rows[0].value, "6000 × 4000");
+        assert_eq!(rows[1].value, "0.500");
+        // A burst key no other frame shares reads as no burst.
+        assert_eq!(rows[2].value, "None");
+        assert!(rows.iter().any(|row| row.label == "File size"));
+        assert!(!rows.iter().any(|row| row.label == "Camera"));
+        let rows = detail_rows(Some(&frame), &[frame.clone(), frame.clone()]);
+        assert_eq!(rows[2].value, "0");
+        let bare = detail_rows(
+            Some(&Frame::default()),
+            &[],
+        );
+        assert_eq!(bare[0].value, "None");
+        assert_eq!(bare[1].value, "None");
+        assert_eq!(bare[2].value, "None");
+        assert!(detail_rows(None, &[]).is_empty());
     }
 }
