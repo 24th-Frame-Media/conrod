@@ -10,7 +10,7 @@ Branch: `feat/slint-ui` · Plan: `docs/plans/slint-port.md` · Orchestrator: Sub
 | L10-core | merged | ses_dae5bf720ffeckFpTi3wWseZkj | slint/L10-core | 5ef77fa / merge b3ec509 | engine review 10 pass 2 ignored, UI smoke 1, xwin pass |
 | L11-theme | merged | ses_dadda26deffezALjDrRptIx5hq | slint/L11-theme | b43a0cd / merge | 6 contrast tests, kitcheck builds, 31 icons; light accent -> #9e660b |
 | L12-kit | merged | ses_dada2f3f8ffeQ86Rv9106kojxX | slint/L12-kit | b8e3d66 / merge 3825601 | 4 kit tests + full controls; 6 gallery/overlay snapshots |
-| L12b-polish | merged | ses_dac130e0effeiVh62pxfcpZDi5 | slint/L12b-polish | deca73d / 9413e25 | DeepSeek; was todo | | | | Fix target/slint/reviews/L12-kit-sonnet.md (theme palettes, slider fills, sheet column, toast corner, control heights); deps L12 |
+| L12b-polish | merged | ses_dac130e0effeiVh62pxfcpZDi5 | slint/L12b-polish | deca73d / 9413e25 | DeepSeek; was todo; Fix target/slint/reviews/L12-kit-sonnet.md (theme palettes, slider fills, sheet column, toast corner, control heights); deps L12 |
 | L20-P1 | merged | ses_dadda26d9ffewf8XZOqffquMVU | slint/L20-P1 | f63b86e / merge ee63b13 | 94 tests (97 JS - 3 explained) |
 | L21-P2 | merged | ses_dada3adebffelIwnmPgSY0Ddjf | slint/L21-P2 | 4d63675 / merge 2b69791 | 197 total view tests |
 | L22-P3 | merged | ses_dada3ade7ffepVjcKD6zxW04xl | slint/L22-P3 | fd8c386 / merge 2968a01 | 183 tests (186 JS - 3 cross-lane) |
@@ -18,38 +18,41 @@ Branch: `feat/slint-ui` · Plan: `docs/plans/slint-port.md` · Orchestrator: Sub
 | L24-P5 | merged | ses_dad2b0b75ffenEG4XkIjqLQSwG | slint/L24-P5 | 897a6ab / merge 490f395 | 53 tests (47 greycard + 6 JS) |
 | L26-mock | merged | ses_dad495826ffeQOYbB0mEWZaiy3 | slint/L26-mock | 0282fce / merge f12ba5e | 13 UI tests, mock snapshot byte-identical |
 | L30-images | merged | ses_dac9f6005ffesrUwvZF2rdg86D | slint/L30-images | fb226d9 / 4cfdec2 | conrod-ui 62 tests; no DCT-scaled decode (zune); HDR skip missing -> L30b |
-| L30b-hdr | merged | ses_dac12edeeffeB7Huu3EYS6hOtx | slint/L30b-hdr | b040108 / 7502c4b | conrod-ui 67; HDR path untested on real hardware (R-GATE-1 item) DeepSeek; was todo | | | | Detect Windows Advanced Color/HDR (DisplayConfig advanced color info) and skip the lcms transform; plan risk table line 721 |
+| L30b-hdr | merged | ses_dac12edeeffeB7Huu3EYS6hOtx | slint/L30b-hdr | b040108 / 7502c4b | conrod-ui 67; HDR path untested on real hardware (R-GATE-1 item) DeepSeek; was todo; Detect Windows Advanced Color/HDR (DisplayConfig advanced color info) and skip the lcms transform; plan risk table line 721 |
 | L31-grid | merged | ses_dac12c23effePjJssgMFTtrJQu | slint/L31-grid | 94982f7 / f893676+8ce3861 | SubQ |
-| L31c-grid-fix | merged | ses_dab1f2d8cffenstex7BjQ1kuVT | slint/L31c-grid-fix | 429fa84 / c0f16a0 | grid::LABEL 22->44, overlay-* tokens | Sonnet must-fix: caption/chips, Light pill contrast, undo icon, #N rank, 900 px gutters |
-| L47d-scan-fix | merged | ses_dab1f11e8ffeZUclchj7gIQ0mT | slint/L47d-scan-fix | 1b2974b / c3c89eb | | Sonnet must-fix: top-align, found row, overall bar, banner layout, bordered secondaries |
-| L12c-kit-fix | merged | ses_dab1ef446ffe8We5sAfwn7HhgY | slint/L12c-kit-fix | 2b19ab6 / 6e6a949 | Grey text ladder compressed (muted vs secondary 1.08:1) - re-review | Sonnet should-fix: range fill, muted contrast, missing sheet/confirm/toast shots |
-| L32-stacks | merged | ses_daa030e73ffe8vB9maAYvX2gmS | slint/L32-stacks | 3baf5d8 | open: markMany for one-step undo | SubQ |
-| L33-strip-loupe | merged | ses_dac129d27ffe3hfx4ozk9COOYz | slint/L33-strip-loupe | 2f14e05 / 46e1afc | filmstrip, loupe, BurstFilmstrip, idle.rs | SubQ |
+| L31c-grid-fix | merged | ses_dab1f2d8cffenstex7BjQ1kuVT | slint/L31c-grid-fix | 429fa84 / c0f16a0 | grid::LABEL 22->44, overlay-* tokens; Sonnet must-fix: caption/chips, Light pill contrast, undo icon, #N rank, 900 px gutters |
+| L47d-scan-fix | merged | ses_dab1f11e8ffeZUclchj7gIQ0mT | slint/L47d-scan-fix | 1b2974b / c3c89eb | Sonnet must-fix: top-align, found row, overall bar, banner layout, bordered secondaries |
+| L12c-kit-fix | merged | ses_dab1ef446ffe8We5sAfwn7HhgY | slint/L12c-kit-fix | 2b19ab6 / 6e6a949 | Grey text ladder compressed (muted vs secondary 1.08:1) - re-review; Sonnet should-fix: range fill, muted contrast, missing sheet/confirm/toast shots |
+| L32-stacks | merged | ses_daa030e73ffe8vB9maAYvX2gmS | slint/L32-stacks | 3baf5d8 | open: markMany for one-step undo; SubQ |
+| L33-strip-loupe | merged | ses_dac129d27ffe3hfx4ozk9COOYz | slint/L33-strip-loupe | 2f14e05 / 46e1afc | filmstrip, loupe, BurstFilmstrip, idle.rs; SubQ |
 | L34-shell | split (no delivery) | ses_dac9af2c6ffeme5wvrxGslrVXO | slint/L34-shell | none | stopped after reading; split into L34a + L34b per R5 |
 | L34a-chrome | merged | ses_dac894ef8ffe0mP6z57iTGHFtN | slint/L34a-chrome | a387e1d / d5b51d2 | React titlebar (40 px, crumbs); Sonnet review ses_dab8da399ffeoUWacpyOX6if35 Wave 3 |
-| L34b-structure | merged | ses_dac894ee9ffeQ6PYztS4VqEuly | slint/L34b-structure | b4315f4 / 5659366 | shell, panes, splash, navigation, prefs, layout+activity_error ports; no-op `shell` feature removed d6929f7 | Wave 3 |
-| L34c-titlebar-fix | merged | ses_dab8b1af4ffeStAli7nFC8zL6h | slint/L34c-titlebar-fix | 0e772e7 / 3ccd991 | all elements within 1 px of React | DeepSeek; Sonnet review items 1-3 + should-fix; splash (item 4) sent to L34b |
+| L34b-structure | merged | ses_dac894ee9ffeQ6PYztS4VqEuly | slint/L34b-structure | b4315f4 / 5659366 | shell, panes, splash, navigation, prefs, layout+activity_error ports; no-op `shell` feature removed d6929f7; Wave 3 |
+| L34c-titlebar-fix | merged | ses_dab8b1af4ffeStAli7nFC8zL6h | slint/L34c-titlebar-fix | 0e772e7 / 3ccd991 | all elements within 1 px of React; DeepSeek; Sonnet review items 1-3 + should-fix; splash (item 4) sent to L34b |
 | G1a-view-ports | merged | ses_dac060ed5fferLdGZrL5UDDfsK | slint/G1a-view | 9527ce3 / c9e63fb | DeepSeek; inspector, comparePanes, importSheet, bulk, cullQueue, gridGuard |
-| G1b-view-ports | merged | ses_dac05f03bffeW4DNZCCFKdQ4Pv | slint/G1b-view | a657cab / d7bebf8 | conrod-view 650 tests. CUTOVER: drop model_size test 13 (reads frontend/src/components/SetupWizard.tsx) | DeepSeek; sideFilters, modelSize, modelUpdates, updates, filmstrip extras, getCategory |
-| G2-bridge | merged | ses_dac05c6e6ffeewDTIs7j8JcD2p | slint/G2-bridge | 66f8794 / 53395ff | 91 commands bridged + inventory test; docs/plans/bridge-inventory.md; added Desktop::thumb_path/crop_path (read-only) in conrod-engine | SubQ; all call()/invoke() commands + asset paths |
+| G1b-view-ports | merged | ses_dac05f03bffeW4DNZCCFKdQ4Pv | slint/G1b-view | a657cab / d7bebf8 | conrod-view 650 tests. CUTOVER: drop model_size test 13 (reads frontend/src/components/SetupWizard.tsx); DeepSeek; sideFilters, modelSize, modelUpdates, updates, filmstrip extras, getCategory |
+| G2-bridge | merged | ses_dac05c6e6ffeewDTIs7j8JcD2p | slint/G2-bridge | 66f8794 / 53395ff | 91 commands bridged + inventory test; docs/plans/bridge-inventory.md; added Desktop::thumb_path/crop_path (read-only) in conrod-engine; SubQ; all call()/invoke() commands + asset paths |
 | G3-baselines | merged | ses_dac05a771ffe0761emQKXLrhh6 | slint/G3-baselines | a48e613 / 9637ae5 | DeepSeek; import sheet, scan notices |
 | L35-hotkeys | merged | ses_daa02e97bffeq2Qy20PO4XUuJM | slint/L35-hotkeys | 10c0884 | DeepSeek; gap: hotkeys were out of L34b's scope |
 | L40a-review-top | running | ses_da7bf99e1ffeIDpo7nfUdIRaDY | slint/L40a-review-top | | DeepSeek; L40b decide strip + filter sections todo |
+| F1-route-redraw | running | ses_da8172e4fffeKJP6uIw15XzHn9 | slint/F1-route-redraw | | SubQ; grid-demo routing + snapshot redraw loop |
+| L47c-workers | running | ses_da81718f8ffeTU9SO6FRA5zmot | slint/L47c-workers | | DeepSeek; workers grid, worker panel, recent strip |
+| L48a-identify | running | ses_da81703f9ffeGq1JKGfcGJ6Oqe | slint/L48a-identify | | SubQ; hero + lanes; detail cards owned by L47c |
 | L41-review-body | todo | | | | |
 | L42-inspector | todo | | | | |
 | L43-detections | todo | | | | |
-| L44a-shoot | merged | ses_da91c5ea3ffedu6G4zTRonKNm0 | slint/L44a-shoot | f890958 | GroupingFields shared; WorkflowSettings (identify order block, Settings-only) still unbuilt -> L52b | DeepSeek; owns WorkflowSettings; L44b todo |
+| L44a-shoot | merged | ses_da91c5ea3ffedu6G4zTRonKNm0 | slint/L44a-shoot | f890958 | GroupingFields shared; WorkflowSettings (identify order block, Settings-only) still unbuilt -> L52b; DeepSeek; owns WorkflowSettings; L44b todo |
 | L45-loupe-compare | todo | | | | |
-| L46a-import | merged | ses_dab21a1d6ffe6cgssrXYPpEIpE | slint/L46a-import | 1919363 | | DeepSeek; L46b advanced todo |
-| L47b-flow | merged | ses_da91ca77dffe3Ha0vPnpQq4Cbk | slint/L47b-flow | 25fb3fc / fc08c59 | open: live ScanLive refresh | DeepSeek; L47c workers todo |
-| L47a-scan | merged | ses_dabc0c9feffe0qKSu9xyR8W2rO | slint/L47a-scan | 4adb5df / merge after 3ccd991 | open: hero/notice actions local, need shell wiring | DeepSeek; L47b flow, L47c workers todo |
+| L46a-import | merged | ses_dab21a1d6ffe6cgssrXYPpEIpE | slint/L46a-import | 1919363 | DeepSeek; L46b advanced todo |
+| L47b-flow | merged | ses_da91ca77dffe3Ha0vPnpQq4Cbk | slint/L47b-flow | 25fb3fc / fc08c59 | open: live ScanLive refresh; DeepSeek; L47c workers todo |
+| L47a-scan | merged | ses_dabc0c9feffe0qKSu9xyR8W2rO | slint/L47a-scan | 4adb5df / merge after 3ccd991 | open: hero/notice actions local, need shell wiring; DeepSeek; L47b flow, L47c workers todo |
 | L48-identify | todo | | | | |
 | L49a-library | running | ses_dab218f15ffeVM4X357GrBrDFO | slint/L49a-library | | DeepSeek; L49b global stats todo |
 | L50a-known | running | ses_da91c9456ffec9FNkAAJTuQJe7 | slint/L50a-known | | DeepSeek; L50b bench todo |
 | L51a-settings | merged | ses_dabc0da1bffe4Uu9bXTMwZCFuS | slint/L51a-settings | b5a6a97 / 4297879 | hosts AiSettingsView |
 | L51b-settings | running | ses_da91c7350ffeUtkdGe2AlpfP4J | slint/L51b-settings | | SubQ; maintenance, about/updates, advanced, Display section |
 | L52a-ai | merged | ses_dab217c4bffeb1dJ9uIFIqS4DQ | slint/L52a-ai | a92d5de | SubQ; L52b todo |
-| L53a-wizard | merged | ses_dabc0b9baffepg45bCInm7LJ3L | slint/L53a-wizard | e4afc41 / cc7a5d0 | in SHEET:wizard slot | DeepSeek; L53b todo |
+| L53a-wizard | merged | ses_dabc0b9baffepg45bCInm7LJ3L | slint/L53a-wizard | e4afc41 / cc7a5d0 | in SHEET:wizard slot; DeepSeek; L53b todo |
 | L60-os | todo | | | | |
 | L61-updater | merged (Rust half) | ses_dad0aad80ffe1kgTOZuGKzyXZe | slint/L61-updater | 8c5260c / merge 3a7a3d6 | 24 UI tests, xwin pass; settings UI deferred to L51 |
 | L70-parity | todo | | | | |
