@@ -47,6 +47,10 @@ import { ShortcutsSheet } from "panel/shortcuts.slint";
 import { WizardSheet } from "panel/wizard.slint";
 import { LibraryCardRow, LibraryPage, LibraryState } from "panel/library.slint";
 import { DetectionsPage } from "panel/detections.slint";
+import {
+    GlobalStatsSheet, GlobalStatsState, StatsTileView, GearRowView, BucketRowView,
+    QualitySegView, MiniStatView,
+} from "panel/global-stats.slint";
 
 // Every global and struct the Rust side names must be exported from the
 // window, not just the file that defines it.
@@ -96,6 +100,9 @@ export {
 export { KnownState, KnownRow, MergeField } from "panel/known.slint";
 export { LibraryState, LibraryCardRow } from "panel/library.slint";
 export { BenchmarkState, BenchItemRow, BenchModel, BenchGroup, BenchAnswer, BenchResult } from "panel/benchmark.slint";
+export {
+    GlobalStatsState, StatsTileView, GearRowView, BucketRowView, QualitySegView, MiniStatView,
+} from "panel/global-stats.slint";
 export { Theme } from "theme.slint";
 export { ChipData, RangeFacet, BarPart, ToastNote } from "controls.slint";
 export {
@@ -728,13 +735,8 @@ export component App inherits Window {
         closed => { Shell.sheet = ""; }
     }
 
-    // SHEET:global-stats
-    Sheet {
-        open <=> Shell.sheet-global-stats;
-        title: @tr("Library statistics");
-        sheet-width: 640px;
-        closed => { Shell.sheet = ""; }
-    }
+    // SHEET:global-stats lives after the Library page below: the page is
+    // drawn after the sheet layer, and this sheet opens over it.
 
     // SHEET:identifications
     Sheet {
@@ -860,6 +862,12 @@ export component App inherits Window {
         visible: AppState.page == "detections";
         y: 40px;
         height: parent.height - 40px;
+    }
+
+    // SHEET:global-stats
+    GlobalStatsSheet {
+        open <=> Shell.sheet-global-stats;
+        closed => { Shell.sheet = ""; }
     }
 
     // The resize border last, so its 4 px cells take the edges over every page

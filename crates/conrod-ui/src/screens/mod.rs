@@ -7,6 +7,7 @@ pub mod ai_settings;
 pub mod compare_ctl;
 pub mod detections_ctl;
 pub mod benchmark;
+pub mod global_stats;
 pub mod grid_ctl;
 pub mod identify;
 pub mod import;

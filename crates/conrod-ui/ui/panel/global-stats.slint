@@ -1,0 +1,580 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// The Library statistics sheet (`--page library --sheet global-stats`), split
+// lane L49b: everything React's `GlobalStatsModal.tsx:74-223` shows, over the
+// kit's `Sheet`.
+//
+// `src/screens/global_stats.rs` reads `global_stats` from the engine and
+// computes every sentence through the ported conrod-view modules:
+// `global_stats` for the hero tiles and the completeness note,
+// `shot_stats` for the gear rows, exposure buckets, chips and quality
+// segments, `shot` for the aperture and shutter words. The tree only lays
+// those strings out; it decides nothing on its own.
+//
+// `Distribution` is shared with the shoot statistics sheet (React exports it
+// from `ShootStatsModal.tsx` and `GlobalStatsModal` imports it). L44b did not
+// land yet, so it lives here: L44b imports it from this file.
+
+import { Theme } from "../theme.slint";
+import { Sheet, TipArea } from "../controls.slint";
+
+/// One hero or exposure tile: its label, its big value and its one-line sub.
+export struct StatsTileView {
+    key: string,
+    label: string,
+    value: string,
+    sub: string,
+}
+
+/// One camera or lens row: the name, its count and its share of the frames.
+export struct GearRowView {
+    name: string,
+    count-label: string,
+    /// 0..100 of the frames.
+    share: int,
+    most-used: bool,
+}
+
+/// One exposure bucket: the readable value, its count and its bar against the
+/// top value.
+export struct BucketRowView {
+    label: string,
+    count-label: string,
+    /// 0..100 against the biggest bucket.
+    bar: int,
+}
+
+/// One stacked quality segment.
+export struct QualitySegView {
+    key: string,
+    label: string,
+    /// "good" | "warn" | "bad".
+    tone: string,
+    count-label: string,
+    percent: int,
+}
+
+/// One small stat under the quality bar.
+export struct MiniStatView {
+    key: string,
+    label: string,
+    value: string,
+}
+
+/// Everything the sheet draws. The controller fills it from the ported
+/// global-statistics view; the Slint tree only lays it out.
+export global GlobalStatsState {
+    /// "Across 4 albums", or "Every album in this library" before the read.
+    in-out property <string> lede: @tr("Every album in this library");
+    in-out property <bool> loading: false;
+    in-out property <bool> failed: false;
+    /// The engine's error, for the error line's tip.
+    in-out property <string> error-detail: "";
+    /// The library has no frames at all: React's "No library statistics yet."
+    in-out property <bool> empty: false;
+    /// At least one section has something to draw.
+    in-out property <bool> has-data: false;
+
+    in-out property <[StatsTileView]> tiles: [];
+    /// Why gear and exposure cover fewer albums, when they do.
+    in-out property <string> note: "";
+    /// At least one album has complete shot data: the gear and exposure rows.
+    in-out property <bool> has-complete: false;
+
+    in-out property <[GearRowView]> cameras: [];
+    in-out property <[GearRowView]> lenses: [];
+    /// "{count} more", when the lens list hides some.
+    in-out property <string> lenses-more: "";
+
+    in-out property <[StatsTileView]> exposure: [];
+    in-out property <[BucketRowView]> f-stops: [];
+    in-out property <[BucketRowView]> shutters: [];
+    in-out property <[string]> chips: [];
+
+    in-out property <[QualitySegView]> quality: [];
+    in-out property <[MiniStatView]> mini: [];
+    in-out property <[string]> af-chips: [];
+
+    /// The sheet was raised: the controller reads the library once.
+    callback opened();
+    /// The sheet went down: a reply still in flight is dropped.
+    callback dismissed();
+}
+
+/// One exposure bucket's bar: the value and its count over a thin share bar.
+///
+/// Shared with the shoot statistics sheet: L44b imports this component from
+/// here (React exports it from `ShootStatsModal.tsx` and both dialogs use it).
+export component Distribution inherits VerticalLayout {
+    in property <string> title;
+    in property <[BucketRowView]> rows;
+    spacing: Theme.space-2;
+
+    Text {
+        accessible-role: none;
+        text: root.title;
+        color: Theme.text-muted;
+        font-size: Theme.font-xs;
+        font-weight: Theme.weight-medium;
+    }
+
+    for row in root.rows: VerticalLayout {
+        spacing: Theme.space-1;
+        HorizontalLayout {
+            spacing: Theme.space-2;
+            Text {
+                accessible-role: none;
+                text: row.label;
+                color: Theme.text;
+                font-size: Theme.font-xs;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            Text {
+                accessible-role: none;
+                text: row.count-label;
+                color: Theme.text-dim;
+                font-size: Theme.font-xs;
+            }
+        }
+        Rectangle {
+            height: 3px;
+            border-radius: 2px;
+            background: Theme.raised;
+            Rectangle {
+                x: 0;
+                width: parent.width * clamp(row.bar, 0, 100) / 100;
+                height: 100%;
+                border-radius: 2px;
+                background: Theme.text-muted;
+            }
+        }
+    }
+}
+
+// One hero or exposure tile: label, big value, sub. The text heights are
+// fixed slots (the sub gets two lines): a wrapping text's preferred height
+// is measured before its width settles and the card would come up short.
+component TileCard inherits Rectangle {
+    in property <StatsTileView> tile;
+    /// The hero tiles' 24 px value (React's --fs-2xl); exposure tiles are 18.
+    in property <bool> big: true;
+    horizontal-stretch: 1;
+    height: tile-body.preferred-height + 2 * Theme.space-3;
+    background: Theme.surface;
+    border-width: 1px;
+    border-color: Theme.border;
+    border-radius: Theme.radius-md;
+
+    tile-body := VerticalLayout {
+        x: Theme.space-4;
+        y: Theme.space-3;
+        width: parent.width - 2 * Theme.space-4;
+        spacing: Theme.space-1;
+        Text {
+            accessible-role: none;
+            height: 17px;
+            text: root.tile.label;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            overflow: elide;
+        }
+        Text {
+            accessible-role: none;
+            height: root.big ? 34px : 26px;
+            text: root.tile.value;
+            color: Theme.text;
+            font-size: root.big ? 24px : Theme.font-xl;
+            font-weight: Theme.weight-medium;
+            overflow: elide;
+        }
+        if root.tile.sub != "": Text {
+            accessible-role: none;
+            height: 34px;
+            text: root.tile.sub;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+        }
+    }
+}
+
+// A camera row: the body's name and its frame count.
+component CameraRow inherits Rectangle {
+    in property <GearRowView> entry;
+    height: 30px;
+    background: Theme.surface;
+    border-width: 1px;
+    border-color: Theme.border;
+    border-radius: Theme.radius-md;
+
+    HorizontalLayout {
+        x: Theme.space-3;
+        width: parent.width - 2 * Theme.space-3;
+        spacing: Theme.space-3;
+        alignment: space-between;
+        cross-axis-alignment: center;
+        Text {
+            accessible-role: none;
+            text: root.entry.name;
+            color: Theme.text;
+            font-size: Theme.font-xs;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        Text {
+            accessible-role: none;
+            text: root.entry.count-label;
+            color: Theme.text-dim;
+            font-size: Theme.font-xs;
+        }
+    }
+}
+
+// A lens row: the name, the Most used pill, the count and a share bar.
+component LensRow inherits Rectangle {
+    in property <GearRowView> entry;
+    height: lens-body.preferred-height + 2 * Theme.space-2;
+    background: Theme.surface;
+    border-width: 1px;
+    border-color: Theme.border;
+    border-radius: Theme.radius-md;
+
+    lens-body := VerticalLayout {
+        x: Theme.space-3;
+        y: Theme.space-2;
+        width: parent.width - 2 * Theme.space-3;
+        spacing: Theme.space-2;
+        HorizontalLayout {
+            spacing: Theme.space-2;
+            cross-axis-alignment: center;
+            Text {
+                accessible-role: none;
+                text: root.entry.name;
+                color: Theme.text;
+                font-size: Theme.font-xs;
+                overflow: elide;
+            }
+            if root.entry.most-used: Rectangle {
+                width: pill.preferred-width + 2 * Theme.space-2;
+                height: 18px;
+                border-radius: Theme.radius-sm;
+                background: Theme.accent-muted;
+                border-width: 1px;
+                border-color: Theme.accent;
+                pill := Text {
+                    x: Theme.space-2;
+                    width: parent.width - 2 * Theme.space-2;
+                    height: 100%;
+                    vertical-alignment: center;
+                    text: @tr("Most used");
+                    color: Theme.accent-text;
+                    font-size: Theme.font-xs;
+                    font-weight: Theme.weight-medium;
+                }
+            }
+            Rectangle {
+                height: 0px;
+                horizontal-stretch: 1;
+            }
+            Text {
+                accessible-role: none;
+                text: root.entry.count-label;
+                color: Theme.text-dim;
+                font-size: Theme.font-xs;
+            }
+        }
+        Rectangle {
+            height: 3px;
+            border-radius: 2px;
+            background: Theme.raised;
+            Rectangle {
+                x: 0;
+                width: parent.width * clamp(root.entry.share, 0, 100) / 100;
+                height: 100%;
+                border-radius: 2px;
+                background: Theme.text-muted;
+            }
+        }
+    }
+}
+
+// One chip: a static plate of words (a filter chip is the kit's `Chip`; these
+// lead nowhere).
+component ChipPlate inherits Rectangle {
+    in property <string> text;
+    height: 22px;
+    width: words.preferred-width + 2 * Theme.space-2;
+    border-radius: Theme.radius-sm;
+    background: Theme.surface;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    words := Text {
+        x: Theme.space-2;
+        width: parent.width - 2 * Theme.space-2;
+        height: 100%;
+        vertical-alignment: center;
+        text: root.text;
+        color: Theme.text-muted;
+        font-size: Theme.font-xs;
+    }
+}
+
+// A row of chips.
+component ChipRow inherits HorizontalLayout {
+    in property <[string]> chips;
+    spacing: Theme.space-2;
+    alignment: start;
+    for chip in root.chips: ChipPlate { text: chip; }
+}
+
+// One legend item: the tone dot, the name, the count and the percent.
+component LegendItem inherits HorizontalLayout {
+    in property <QualitySegView> seg;
+    spacing: Theme.space-1;
+    alignment: start;
+    cross-axis-alignment: center;
+    Rectangle {
+        width: 7px;
+        height: 7px;
+        border-radius: 2px;
+        background: root.seg.tone == "good" ? Theme.ok-green
+            : root.seg.tone == "warn" ? Theme.warn-yellow
+            : Theme.warn-red;
+    }
+    Text {
+        accessible-role: none;
+        text: root.seg.label;
+        color: Theme.text-secondary;
+        font-size: Theme.font-xs;
+    }
+    Text {
+        accessible-role: none;
+        text: root.seg.count-label;
+        color: Theme.text;
+        font-size: Theme.font-xs;
+        font-weight: Theme.weight-medium;
+    }
+    Text {
+        accessible-role: none;
+        text: "" + root.seg.percent + "%";
+        color: Theme.text-muted;
+        font-size: Theme.font-xs;
+    }
+}
+
+// The sheet's section heading, with the hairline that separates sections.
+component SectionHead inherits VerticalLayout {
+    in property <string> title;
+    spacing: Theme.space-2;
+    Rectangle {
+        height: 1px;
+        background: Theme.border;
+    }
+    Text {
+        accessible-role: none;
+        text: root.title;
+        color: Theme.text-muted;
+        font-size: Theme.font-xs;
+        font-weight: Theme.weight-medium;
+    }
+}
+
+/// The Library statistics sheet: the lede, loading and error lines, the hero
+/// tiles, the completeness note, then gear, exposure and quality.
+export component GlobalStatsSheet inherits Rectangle {
+    in-out property <bool> open: false;
+    callback closed();
+    width: 100%;
+    height: 100%;
+    background: transparent;
+
+    // Every raise reads the library once; a close drops the reply in flight.
+    changed open => {
+        if (root.open) { GlobalStatsState.opened(); }
+        else { GlobalStatsState.dismissed(); }
+    }
+
+    sheet := Sheet {
+        open <=> root.open;
+        // React: `.shoot-stats-dialog` is `min(760px, 94vw)`.
+        sheet-width: 760px;
+        title: @tr("Library statistics");
+        closed => { root.closed(); }
+
+        // The lede: which albums these numbers cover.
+        Text {
+            accessible-role: none;
+            text: GlobalStatsState.lede;
+            color: Theme.text-muted;
+            font-size: Theme.font-sm;
+            wrap: word-wrap;
+            height: self.preferred-height;
+        }
+
+        if GlobalStatsState.loading: Text {
+            accessible-role: none;
+            text: @tr("Reading library data…");
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+        }
+
+        if GlobalStatsState.failed: Rectangle {
+            height: error-words.preferred-height;
+            error-words := Text {
+                width: 100%;
+                text: @tr("Library statistics could not be read.");
+                color: Theme.warn-red;
+                font-size: Theme.font-sm;
+                wrap: word-wrap;
+                height: self.preferred-height;
+            }
+            TipArea {
+                width: 100%;
+                height: 100%;
+                words: GlobalStatsState.error-detail;
+            }
+        }
+
+        if GlobalStatsState.has-data: VerticalLayout {
+            spacing: Theme.space-3;
+
+            // Hero tiles: frames, time shooting, hit rate, keepers.
+            if GlobalStatsState.tiles.length > 0: HorizontalLayout {
+                spacing: Theme.space-3;
+                for tile in GlobalStatsState.tiles: TileCard { tile: tile; }
+            }
+
+            // The completeness note, or why the sections below are missing.
+            if GlobalStatsState.note != "": Text {
+                accessible-role: none;
+                text: GlobalStatsState.note;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+                height: self.preferred-height;
+            }
+            if !GlobalStatsState.has-complete: Text {
+                accessible-role: none;
+                text: @tr("No album has complete shot data yet.");
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+            }
+
+            // ── Gear: camera bodies, then the lenses with their shares ──
+            if GlobalStatsState.cameras.length > 0 || GlobalStatsState.lenses.length > 0: VerticalLayout {
+                spacing: Theme.space-2;
+                SectionHead { title: @tr("Gear"); }
+                if GlobalStatsState.cameras.length > 0: VerticalLayout {
+                    spacing: Theme.space-2;
+                    for camera in GlobalStatsState.cameras: CameraRow { entry: camera; }
+                }
+                if GlobalStatsState.lenses.length > 0: VerticalLayout {
+                    spacing: Theme.space-2;
+                    Text {
+                        accessible-role: none;
+                        text: @tr("Lenses");
+                        color: Theme.text-muted;
+                        font-size: Theme.font-xs;
+                    }
+                    for lens in GlobalStatsState.lenses: LensRow { entry: lens; }
+                    if GlobalStatsState.lenses-more != "": Text {
+                        accessible-role: none;
+                        text: GlobalStatsState.lenses-more;
+                        color: Theme.text-muted;
+                        font-size: Theme.font-xs;
+                    }
+                }
+            }
+
+            // ── Exposure: most-used values, the two histograms, the ranges ──
+            if GlobalStatsState.exposure.length > 0 || GlobalStatsState.f-stops.length > 0 || GlobalStatsState.shutters.length > 0 || GlobalStatsState.chips.length > 0: VerticalLayout {
+                spacing: Theme.space-2;
+                SectionHead { title: @tr("Exposure"); }
+                if GlobalStatsState.exposure.length > 0: HorizontalLayout {
+                    spacing: Theme.space-3;
+                    for tile in GlobalStatsState.exposure: TileCard {
+                        tile: tile;
+                        big: false;
+                    }
+                }
+                if GlobalStatsState.f-stops.length > 0 || GlobalStatsState.shutters.length > 0: HorizontalLayout {
+                    spacing: Theme.space-4;
+                    if GlobalStatsState.f-stops.length > 0: Distribution {
+                        horizontal-stretch: 1;
+                        title: @tr("f-stops");
+                        rows: GlobalStatsState.f-stops;
+                    }
+                    if GlobalStatsState.shutters.length > 0: Distribution {
+                        horizontal-stretch: 1;
+                        title: @tr("Shutters");
+                        rows: GlobalStatsState.shutters;
+                    }
+                }
+                if GlobalStatsState.chips.length > 0: ChipRow { chips: GlobalStatsState.chips; }
+            }
+
+            // ── Quality: the sharpness stack, its legend, the mini stats, AF ──
+            if GlobalStatsState.quality.length > 0 || GlobalStatsState.mini.length > 0 || GlobalStatsState.af-chips.length > 0: VerticalLayout {
+                spacing: Theme.space-2;
+                SectionHead { title: @tr("Quality"); }
+                if GlobalStatsState.quality.length > 0: VerticalLayout {
+                    spacing: Theme.space-2;
+                    Rectangle {
+                        height: 8px;
+                        border-radius: 4px;
+                        background: Theme.raised;
+                        clip: true;
+                        accessible-role: image;
+                        accessible-label: @tr("Subject sharpness");
+                        HorizontalLayout {
+                            spacing: 2px;
+                            for seg in GlobalStatsState.quality: Rectangle {
+                                horizontal-stretch: max(0, seg.percent) * 1.0;
+                                min-width: seg.percent > 0 ? 2px : 0px;
+                                height: 100%;
+                                background: seg.tone == "good" ? Theme.ok-green
+                                    : seg.tone == "warn" ? Theme.warn-yellow
+                                    : Theme.warn-red;
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: Theme.space-4;
+                        alignment: start;
+                        for seg in GlobalStatsState.quality: LegendItem { seg: seg; }
+                    }
+                }
+                if GlobalStatsState.mini.length > 0: HorizontalLayout {
+                    spacing: Theme.space-6;
+                    alignment: start;
+                    for item in GlobalStatsState.mini: VerticalLayout {
+                        spacing: 0px;
+                        Text {
+                            accessible-role: none;
+                            text: item.value;
+                            color: Theme.text;
+                            font-size: Theme.font-md;
+                            font-weight: Theme.weight-medium;
+                        }
+                        Text {
+                            accessible-role: none;
+                            text: item.label;
+                            color: Theme.text-muted;
+                            font-size: Theme.font-xs;
+                        }
+                    }
+                }
+                if GlobalStatsState.af-chips.length > 0: ChipRow { chips: GlobalStatsState.af-chips; }
+            }
+        }
+
+        if GlobalStatsState.empty && !GlobalStatsState.loading: Text {
+            accessible-role: none;
+            text: @tr("No library statistics yet.");
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+        }
+    }
+}

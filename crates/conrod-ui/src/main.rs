@@ -226,6 +226,9 @@ fn run() -> Result<(), String> {
     // engine thread attaches the real list a few ticks below.
     let library = (cli.page == "library")
         .then(|| screens::library::install(&app, cli.state.as_deref(), cli.sheet.as_deref()));
+    // The Library statistics sheet (L49b) is part of the window from the start;
+    // its engine arrives below.
+    let global_stats = screens::global_stats::install(&app);
     // The worker lanes, their recent strip and the worker-count rail: the same
     // fixture states as the flow, and the live feed once the engine opens.
     let scan_workers = screens::scan_workers::install(&app, cli.state.as_deref(), exec.clone());
@@ -437,6 +440,7 @@ fn run() -> Result<(), String> {
         let ai_state = ai_state.clone();
         let library = library.clone();
         let benchmark_truth = benchmark_truth.clone();
+        let global_stats = global_stats.clone();
         adopt.start(
             slint::TimerMode::Repeated,
             Duration::from_millis(50),
@@ -485,6 +489,8 @@ fn run() -> Result<(), String> {
                         if let Some(ctl) = &library {
                             screens::library::attach(ctl, engine.clone());
                         }
+                        // The Library statistics sheet reads once its engine is here.
+                        screens::global_stats::attach(&global_stats, engine.clone());
                         // The review grid's demo page: the mock album's
                         // frames over the sheet (`--page grid-demo`).
                         if grid_demo {
