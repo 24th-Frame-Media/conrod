@@ -386,6 +386,16 @@ pub fn file_name(item: Option<&IdentifyItem>) -> String {
     path.split(['\\', '/']).last().unwrap_or(&path).to_string()
 }
 
+/// The race number as the cards print it: `#96`, a leading `#` only once, or
+/// `No number` when nothing was read.
+pub fn hash(number: Option<&str>) -> String {
+    match number.map(str::trim).filter(|number| !number.is_empty()) {
+        Some(number) if number.starts_with('#') => number.to_string(),
+        Some(number) => format!("#{number}"),
+        None => t("No number", None, None),
+    }
+}
+
 /// The car the stage and the side panels show: the strip's selection when it
 /// still exists in this run, otherwise the live car, otherwise the newest
 /// finished one.
@@ -1181,6 +1191,15 @@ mod tests {
         assert_eq!(action_label(Some("knee_down")), "Knee down");
         assert_eq!(action_label(Some("mystery")), "mystery");
         assert_eq!(action_label(None), "");
+    }
+
+    #[test]
+    fn the_number_prints_with_one_hash_or_says_none_was_read() {
+        assert_eq!(hash(Some("96")), "#96");
+        assert_eq!(hash(Some("#96")), "#96", "no second hash");
+        assert_eq!(hash(Some(" C151 ")), "#C151", "letters count, spaces go");
+        assert_eq!(hash(Some("   ")), "No number");
+        assert_eq!(hash(None), "No number");
     }
 
     #[test]

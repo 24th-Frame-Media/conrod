@@ -187,6 +187,7 @@ fn run() -> Result<(), String> {
     // The worker lanes, their recent strip and the worker-count rail: the same
     // fixture states as the flow, and the live feed once the engine opens.
     let scan_workers = screens::scan_workers::install(&app, cli.state.as_deref(), exec.clone());
+    screens::identify::install(&app, cli.state.as_deref());
 
     // Frames drawn, for the snapshot's idle test.
     capture::install(&app);

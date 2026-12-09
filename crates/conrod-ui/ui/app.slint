@@ -39,6 +39,7 @@ import {
 } from "panel/review-sheets/shoot-settings.slint";
 import { ScanPage } from "panel/scan.slint";
 import { KnownPage, KnownState, KnownRow, MergeField } from "panel/known.slint";
+import { IdentifyPage } from "panel/identify.slint";
 import { AiSettingsView, AiState } from "panel/settings/ai.slint";
 import { ShortcutsSheet } from "panel/shortcuts.slint";
 import { WizardSheet } from "panel/wizard.slint";
@@ -73,6 +74,10 @@ export {
 } from "panel/review-sheets/shoot-settings.slint";
 export { Thumb, ThumbChips, CellRow, GridPlace } from "panel/thumb-cell.slint";
 export { ScanState, ScanFoundRow, ScanStepRow, ScanHoldRow, ScanQueueRow, ScanFailedRow } from "panel/scan.slint";
+export {
+    IdentifyState, IdentifyFoundRow, IdentifyStepRow, IdentifyHoldRow,
+    IdentifyFieldRow, IdentifyLaneRow, IdentifyStripRow,
+} from "panel/identify.slint";
 export { ScanFlowState, ScanFlowNode } from "panel/scan-flow.slint";
 export {
     ScanWorkersState, ScanLaneRow, ScanBoxRow, ScanStepSeg, ScanLegendRow,
@@ -577,14 +582,9 @@ export component App inherits Window {
                     width: 100%;
                     height: 100%;
                     background: Theme.canvas;
-                    EmptyState {
-                        x: 0;
-                        y: 0;
+                    IdentifyPage {
                         width: 100%;
                         height: 100%;
-                        icon: @image-url("icons/car.svg");
-                        title: @tr("Identify");
-                        text: @tr("One panel per reading worker, and the cars they have read.");
                     }
                 }
 

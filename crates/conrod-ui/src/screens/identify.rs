@@ -1,0 +1,1876 @@
+//! The Identify page (`--page identify`), split lane L48a.
+//!
+//! It draws the hero (album, one sentence, the vision-off reason, the shared-card
+//! note, the state and its actions, the overall bar, the run's counts), the step
+//! strip, the stage holds, the identify summary, the recent strip and the grid
+//! of identify worker lanes. The Details fold (flowchart, one lane's detail,
+//! the Decider lane and the local-model seats) is the handoff with L47c / L48b.
+//!
+//! Every decision comes from the ported conrod-view modules: `ingest_phase`
+//! names the phase, `identify_eta`/`hero_sentence` produce the header's time and
+//! sentence, `worker_lanes`/`visible_worker_lanes`/`worker_grid_mode` pick the
+//! cards, `identify_flow` owns the card's words, and `vision` says why the model
+//! is not asked. `useIdentifyProgress`'s bounded per-album cache is
+//! `progress_cache::remember_progress` over the identify payload, with
+//! `with_eta_sample` accumulating the pace the ETA reads.
+//!
+//! `--state` opens a fixed fixture (for a snapshot): `idle`, `running` (the
+//! default), `vision-off`, `done`, `stopped`, `error`, `many` or `filtered`.
+//! With no `--state` the page follows the engine's `IdentifyLive` and
+//! `DeciderLive` globals.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
+
+use conrod_view::decider::decider_for_job;
+use conrod_view::engine_text::engine_text_str;
+use conrod_view::entry_check::vehicle_name;
+use conrod_view::identify_flow::{
+    action_label, confidence_percent, confidence_tone, display_path, elapsed, file_name, hash,
+    progress_percent, source_label, visible_worker_lanes, vision_off_reason, worker_grid_mode,
+    worker_lanes, GridDensity, WorkerLane,
+};
+use conrod_view::ingest::{identify_eta, ingest_phase, strip_items, with_eta_sample, IngestMode};
+use conrod_view::progress_cache::{remember_progress, PROGRESS_KEEP};
+use conrod_view::progress_words::{
+    hero_sentence, left_words, photo_steps, status_word, step_name, step_strip_states, PhotoNode,
+    StepMode,
+};
+use conrod_view::scan::eta_label;
+use conrod_view::stage_state::{
+    continue_reading_label, skip_button_label, skip_header_note, stage_name,
+};
+use conrod_view::subjects::VEHICLES;
+use conrod_view::surface::skip_consequence;
+use conrod_view::types::{
+    DeciderLive as DeciderSnapshot, IdentifyItem as IdentifyItemView,
+    IdentifyLive as IdentifySnapshot, IdentifyPhase,
+};
+use conrod_view::vision::{vision_header, vision_lane_words};
+
+use crate::{
+    App, AppState, DeciderLive as DeciderFeed, IdentifyFieldRow, IdentifyFoundRow, IdentifyHoldRow,
+    IdentifyLaneRow, IdentifyLive as IdentifyFeed, IdentifyState, IdentifyStepRow,
+    IdentifyStripRow, Shell, Status,
+};
+
+const LANE_PX: u32 = 640;
+const STRIP_PX: u32 = 320;
+
+thread_local! {
+    /// The decoders behind the lane and strip pictures. One per window; a new
+    /// window replaces (and joins) the old one.
+    static PICTURES: RefCell<Option<Arc<crate::images::ThumbService>>> =
+        const { RefCell::new(None) };
+    /// The snapshot the page last drew: a local control (density, overflow,
+    /// the filter's Clear) re-runs the same view over it, as React re-renders
+    /// on its own state.
+    static SHOWN: RefCell<Option<Shown>> = const { RefCell::new(None) };
+}
+
+#[derive(Clone)]
+struct Shown {
+    live: IdentifySnapshot,
+    decider: Option<DeciderSnapshot>,
+    album: String,
+    identifying: bool,
+    now: f64,
+}
+
+/// Redraw the page from the last snapshot, with the current local state.
+fn redraw(app: &App) {
+    let shown = SHOWN.with(|slot| slot.borrow().clone());
+    if let Some(shown) = shown {
+        let paused = app.global::<IdentifyState>().get_paused();
+        apply(
+            app,
+            Some(&shown.live),
+            shown.decider.as_ref(),
+            paused,
+            &shown.album,
+            shown.identifying,
+            shown.now,
+        );
+    }
+}
+
+fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
+    ModelRc::new(VecModel::from(items))
+}
+
+fn translate(text: &str) -> String {
+    conrod_view::i18n::t(text, None, None)
+}
+
+fn t(text: &str, pairs: &[(&str, String)]) -> String {
+    conrod_view::i18n::t(text, Some(pairs), None)
+}
+
+/// `Install the fixture or wire the page. `state` is `--state`.
+pub fn install(app: &App, state: Option<&str>) {
+    wire(app);
+    install_pictures(app);
+    {
+        let global = app.global::<IdentifyState>();
+        global.set_filter("".into());
+        global.set_show_all(false);
+        global.set_density("auto".into());
+    }
+    let name = state.unwrap_or("running");
+    let fixture = Fixture::of(name);
+    app.global::<IdentifyState>()
+        .set_filter(fixture.filter.clone().into());
+    let identifying = fixture
+        .live
+        .as_ref()
+        .map(|live| live.state == "running")
+        .unwrap_or(false);
+    match fixture.live.as_ref() {
+        Some(live) => apply(
+            app,
+            Some(live),
+            fixture.decider.as_ref(),
+            fixture.paused,
+            &fixture.album,
+            identifying,
+            0.0,
+        ),
+        None => show_idle(app),
+    }
+    if state.is_none() {
+        follow_live(app);
+    } else if fixture.live.is_some() {
+        retry_pictures(app);
+    }
+}
+
+fn show_idle(app: &App) {
+    let state = app.global::<IdentifyState>();
+    state.set_mode("idle".into());
+    state.set_idle_title(translate("No identification is running").into());
+    state.set_idle_note(
+        t(
+            "Start one from an album with {action}, or watch a finished one from Review.",
+            &[("action", translate("Identify"))],
+        )
+        .into(),
+    );
+    state.set_idle_action(translate("Back to review").into());
+}
+
+// ---- the fixture -------------------------------------------------------
+
+struct Fixture {
+    live: Option<IdentifySnapshot>,
+    decider: Option<DeciderSnapshot>,
+    album: String,
+    paused: bool,
+    filter: String,
+}
+
+fn mock_picture(kind: &str, id: i64) -> String {
+    std::env::temp_dir()
+        .join("conrod-mock")
+        .join("images")
+        .join(format!("{kind}-{id}.jpg"))
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// One invented subject, shaped like the browser mock's: the first few cars
+/// answered, the rest still being read.
+fn fixture_item(k: usize, stage: &str, worker: Option<i64>) -> IdentifyItemView {
+    const CARS: [(&str, &str, &str, &str, &str, &str); 4] = [
+        ("Porsche", "911 GT3", "White", "Manthey", "911", "WP0ZZZ99Z"),
+        ("BMW", "M4 GT3", "Blue", "WRT", "32", "BMW32"),
+        ("Ferrari", "296 GT3", "Red", "AF Corse", "51", "FER51"),
+        ("Audi", "R8 LMS", "Grey", "Phoenix", "7", "AUD7"),
+    ];
+    let (make, model, colour, team, no, plate) = CARS[k % CARS.len()];
+    let answered = stage == "done";
+    let lines = match stage {
+        "read" => 1,
+        "crop" => 2,
+        "vision" => 3,
+        _ => 4,
+    };
+    let question = if stage == "vision" {
+        "reading the number and make"
+    } else {
+        "queued"
+    };
+    let trace = vec![
+        format!("read IMG_{:04}.CR3 · RAW preview 1920 px", k + 1),
+        format!("crop subject · {model}"),
+        format!("vlm 1 ask(s): {question}"),
+        format!("entry list: 26 candidates · best match #{no}"),
+    ];
+    IdentifyItemView {
+        detection_id: 9000 + k as i64,
+        image_id: 1000 + k as i64,
+        path: format!("/photos/meet/IMG_{:04}.CR3", k + 1),
+        thumb_path: Some(mock_picture("thumb", 1000 + k as i64)),
+        preview_path: Some(mock_picture("view", 1000 + k as i64)),
+        crop_path: Some(mock_picture("crop", 1000 + k as i64)),
+        stage: stage.into(),
+        prompt: Some(
+            "You are reading one subject. Read the race number from the windscreen or side window first, then the door board. Take the make and model from badges or the body shape, and the team from the livery."
+                .into(),
+        ),
+        reply: answered.then(|| {
+            serde_json::json!({
+                "number": no, "make": make, "model": model, "colour": colour,
+                "team": team, "plate": plate,
+            })
+        }),
+        trace: trace.into_iter().take(lines).collect(),
+        number: answered.then(|| no.to_string()),
+        number_source: Some(if k % 5 == 0 { "ocr+entry".into() } else { "vlm".into() }),
+        number_conf: Some(0.62 + ((k * 7) % 36) as f64 / 100.0),
+        plate: answered.then(|| plate.to_string()),
+        make: answered.then(|| make.to_string()),
+        model: answered.then(|| model.to_string()),
+        team: answered.then(|| team.to_string()),
+        colour: answered.then(|| colour.to_string()),
+        worker,
+        entry: answered.then(|| if k % 4 == 0 { "not_listed" } else { "confirmed" }.to_string()),
+        action: if k % 4 == 0 {
+            vec!["dust".into()]
+        } else if k % 7 == 0 {
+            vec!["airborne".into(), "tyre_smoke".into()]
+        } else {
+            Vec::new()
+        },
+        failures: Vec::new(),
+        ms: Some(1200.0 + ((k * 37) % 900) as f64),
+        at: Some((k as f64 + 1.0) * 2.0),
+    }
+}
+
+impl Fixture {
+    fn of(name: &str) -> Fixture {
+        let album = "Challenge Bathurst".to_string();
+        let mut live = IdentifySnapshot {
+            job_id: 1,
+            state: "running".into(),
+            done: 4,
+            total: 12,
+            elapsed_ms: Some(48_000.0),
+            stage: "vision".into(),
+            model: Some("qwen2.5vl:7b".into()),
+            workers: Some(3),
+            ..Default::default()
+        };
+        live.active = vec![
+            fixture_item(3, "read", Some(0)),
+            fixture_item(4, "crop", Some(1)),
+            fixture_item(5, "vision", Some(2)),
+        ];
+        live.current = Some(live.active[0].clone());
+        live.recent = (0..4)
+            .map(|k| fixture_item(k, "done", Some((k % 3) as i64)))
+            .collect();
+        let mut fixture = Fixture {
+            live: Some(live),
+            decider: Some(DeciderSnapshot {
+                state: "running".into(),
+                busy: 1,
+                done: 18,
+                capacity: 1,
+                avg_ms: Some(820.0),
+                model: Some("Conrod Decider".into()),
+                device: Some("RTX 3070 Ti".into()),
+                ..Default::default()
+            }),
+            album,
+            paused: false,
+            filter: String::new(),
+        };
+        match name {
+            "idle" => {
+                fixture.live = None;
+                fixture.decider = None;
+            }
+            "vision-off" => {
+                if let Some(live) = fixture.live.as_mut() {
+                    live.vision_off_reason = Some("settings".into());
+                    live.model = None;
+                }
+            }
+            "done" => {
+                if let Some(live) = fixture.live.as_mut() {
+                    live.state = "done".into();
+                    live.done = 12;
+                    live.stage = "done".into();
+                    live.active.clear();
+                    live.current = None;
+                    live.recent = (0..12)
+                        .rev()
+                        .map(|k| fixture_item(k, "done", None))
+                        .collect();
+                    live.phase = Some(IdentifyPhase {
+                        name: "peaks".into(),
+                        done: 12,
+                        total: 12,
+                        state: "done".into(),
+                    });
+                    live.phase_seen = Some(12);
+                    live.phase_done = Some(12);
+                }
+            }
+            "stopped" => {
+                if let Some(live) = fixture.live.as_mut() {
+                    live.state = "stopped".into();
+                    live.done = 7;
+                    live.active.clear();
+                    live.current = None;
+                    live.recent = (0..7)
+                        .rev()
+                        .map(|k| fixture_item(k, "done", None))
+                        .collect();
+                    live.resume_stage = Some("identify:vision".into());
+                }
+            }
+            "error" => {
+                if let Some(live) = fixture.live.as_mut() {
+                    live.state = "error".into();
+                    live.errors = vec!["The vision model could not be loaded.".into()];
+                }
+            }
+            "many" => {
+                if let Some(live) = fixture.live.as_mut() {
+                    live.workers = Some(10);
+                    live.active = (0..10)
+                        .map(|k| fixture_item(k, "vision", Some(k as i64)))
+                        .collect();
+                    live.current = live.active.first().cloned();
+                    live.done = 10;
+                    live.total = 20;
+                }
+            }
+            "filtered" => {
+                fixture.filter = "vision".to_string();
+            }
+            _ => {}
+        }
+        fixture
+    }
+}
+
+// ---- the live feed -----------------------------------------------------
+
+fn optional(text: slint::SharedString) -> Option<String> {
+    (!text.is_empty()).then(|| text.to_string())
+}
+
+fn item_from_feed(item: &crate::IdentifyItem) -> IdentifyItemView {
+    IdentifyItemView {
+        detection_id: item.detection_id as i64,
+        image_id: item.image_id as i64,
+        path: item.path.to_string(),
+        thumb_path: optional(item.thumb_path.clone()),
+        preview_path: optional(item.preview_path.clone()),
+        crop_path: optional(item.crop_path.clone()),
+        stage: item.stage.to_string(),
+        prompt: optional(item.prompt.clone()),
+        reply: serde_json::from_str(&item.reply).ok(),
+        trace: item.trace.iter().map(|line| line.to_string()).collect(),
+        number: optional(item.number.clone()),
+        number_source: optional(item.number_source.clone()),
+        number_conf: (item.number_conf >= 0.0).then_some(item.number_conf as f64),
+        plate: optional(item.plate.clone()),
+        make: optional(item.make.clone()),
+        model: optional(item.model.clone()),
+        team: optional(item.team.clone()),
+        colour: optional(item.colour.clone()),
+        worker: Some(item.worker as i64),
+        action: item.action.iter().map(|tag| tag.to_string()).collect(),
+        entry: optional(item.entry.clone()),
+        failures: item.failures.iter().map(|line| line.to_string()).collect(),
+        ms: Some(item.ms as f64),
+        at: Some(item.at as f64),
+    }
+}
+
+fn identify_from_feed(feed: &IdentifyFeed) -> IdentifySnapshot {
+    let phase = feed.get_phase();
+    IdentifySnapshot {
+        job_id: feed.get_job_id() as i64,
+        state: feed.get_state().to_string(),
+        done: feed.get_done() as i64,
+        total: feed.get_total() as i64,
+        started_at: (feed.get_started_at() > 0.0).then_some(feed.get_started_at() as f64),
+        elapsed_ms: Some(feed.get_elapsed_ms() as f64),
+        stage: feed.get_stage().to_string(),
+        phase: feed.get_has_phase().then(|| IdentifyPhase {
+            name: phase.name.to_string(),
+            done: phase.done as i64,
+            total: phase.total as i64,
+            state: phase.state.to_string(),
+        }),
+        model: optional(feed.get_model()),
+        vision_off_reason: optional(feed.get_vision_off_reason()),
+        note: optional(feed.get_note()),
+        resume_stage: optional(feed.get_resume_stage()),
+        workers: (feed.get_workers() > 0).then_some(feed.get_workers() as i64),
+        current: feed
+            .get_has_current()
+            .then(|| item_from_feed(&feed.get_current())),
+        active: feed
+            .get_active()
+            .iter()
+            .map(|item| item_from_feed(&item))
+            .collect(),
+        recent: feed
+            .get_recent()
+            .iter()
+            .map(|item| item_from_feed(&item))
+            .collect(),
+        errors: feed
+            .get_errors()
+            .iter()
+            .map(|line| line.to_string())
+            .collect(),
+        ..Default::default()
+    }
+}
+
+fn decider_from_feed(feed: &DeciderFeed) -> DeciderSnapshot {
+    let current = feed.get_current();
+    DeciderSnapshot {
+        job_id: None,
+        state: feed.get_state().to_string(),
+        enabled: feed.get_enabled(),
+        message: feed.get_message().to_string(),
+        model: optional(feed.get_model()),
+        device: optional(feed.get_device()),
+        capacity: feed.get_capacity() as i64,
+        busy: feed.get_busy() as i64,
+        queued: feed.get_queued() as i64,
+        done: feed.get_done() as i64,
+        errors: feed.get_errors() as i64,
+        avg_ms: (feed.get_avg_ms() >= 0.0).then_some(feed.get_avg_ms() as f64),
+        current: feed
+            .get_has_current()
+            .then(|| conrod_view::types::DeciderCurrent {
+                label: current.label.to_string(),
+                thumb: optional(current.thumb.clone()),
+                queued: current.queued,
+                elapsed_ms: current.elapsed_ms as f64,
+                asking: current
+                    .asking
+                    .iter()
+                    .map(|ask| conrod_view::types::DeciderAsk {
+                        id: ask.id.to_string(),
+                        kind: ask.kind.to_string(),
+                        text: ask.text.to_string(),
+                        options: ask.options as i64,
+                    })
+                    .collect(),
+            }),
+        recent: feed
+            .get_recent()
+            .iter()
+            .map(|recent| conrod_view::types::DeciderResult {
+                label: recent.label.to_string(),
+                thumb: optional(recent.thumb.clone()),
+                ms: recent.ms as f64,
+                tokens: recent.tokens as i64,
+                ok: recent.ok,
+                says: recent
+                    .says
+                    .iter()
+                    .map(|said| conrod_view::types::DeciderSaid {
+                        id: said.id.to_string(),
+                        kind: said.kind.to_string(),
+                        text: said.text.to_string(),
+                        label: said.label.to_string(),
+                        p: said.p as f64,
+                        bars: said
+                            .bars
+                            .iter()
+                            .map(|bar| conrod_view::types::DeciderBar {
+                                label: bar.label.to_string(),
+                                probability: bar.p as f64,
+                            })
+                            .collect(),
+                    })
+                    .collect(),
+            })
+            .collect(),
+        install: feed
+            .get_installing()
+            .then(|| conrod_view::types::InstallProgress {
+                done: feed.get_install_done() as i64,
+                total: feed.get_install_total() as i64,
+            }),
+    }
+}
+
+fn album_label(app: &App, job_id: i64) -> String {
+    for row in app.global::<Shell>().get_albums().iter() {
+        if row.id as i64 == job_id {
+            return row.label.to_string();
+        }
+    }
+    let current = app.global::<IdentifyState>().get_album().to_string();
+    if current.is_empty() {
+        String::new()
+    } else {
+        current
+    }
+}
+
+/// Mirror the engine's identify and decider feeds on the page while it runs.
+fn follow_live(app: &App) {
+    let weak = app.as_weak();
+    let clock = std::time::Instant::now();
+    let cache: Arc<Mutex<HashMap<i64, IdentifySnapshot>>> = Arc::new(Mutex::new(HashMap::new()));
+    let order: Arc<Mutex<Vec<i64>>> = Arc::new(Mutex::new(Vec::new()));
+    let timer = slint::Timer::default();
+    timer.start(
+        slint::TimerMode::Repeated,
+        Duration::from_millis(400),
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            if app.global::<AppState>().get_page() != "identify" {
+                return;
+            }
+            let feed = app.global::<IdentifyFeed>();
+            if feed.get_job_id() < 0 || feed.get_state().is_empty() {
+                return;
+            }
+            let raw = identify_from_feed(&feed);
+            let now = clock.elapsed().as_secs_f64() * 1000.0;
+            let (previous, kept_order) = {
+                let cache = cache.lock().unwrap_or_else(|error| error.into_inner());
+                let order = order.lock().unwrap_or_else(|error| error.into_inner());
+                (cache.get(&raw.job_id).cloned(), order.clone())
+            };
+            let sampled = with_eta_sample(previous.as_ref(), Some(&raw), now).unwrap_or(raw);
+            let (all, next_order) = {
+                let cache = cache.lock().unwrap_or_else(|error| error.into_inner());
+                (cache.clone(), kept_order)
+            };
+            let next = remember_progress(&all, &next_order, &sampled, PROGRESS_KEEP);
+            {
+                let mut cache = cache.lock().unwrap_or_else(|error| error.into_inner());
+                let mut order = order.lock().unwrap_or_else(|error| error.into_inner());
+                *cache = next.all;
+                *order = next.order;
+            }
+            let decider_feed = app.global::<DeciderFeed>();
+            let decider = decider_from_feed(&decider_feed);
+            let status = app.global::<Status>();
+            let identifying = status
+                .get_operations()
+                .iter()
+                .any(|operation| operation.starts_with("Identifying:"));
+            let active_job =
+                (status.get_active_job() >= 0).then_some(status.get_active_job() as i64);
+            let ended = sampled.state != "running" && !identifying;
+            let per_job = sampled.decider.clone();
+            let shown = decider_for_job(
+                per_job.as_ref(),
+                Some(&decider),
+                Some(sampled.job_id),
+                active_job,
+                identifying,
+                ended,
+            );
+            let album = album_label(&app, sampled.job_id);
+            let paused = app.global::<IdentifyState>().get_paused();
+            apply(
+                &app,
+                Some(&sampled),
+                shown.as_ref(),
+                paused,
+                &album,
+                identifying,
+                now,
+            );
+        },
+    );
+    // The window keeps this Timer for the process's life.
+    std::mem::forget(timer);
+}
+
+// ---- pictures ----------------------------------------------------------
+
+fn install_pictures(app: &App) {
+    let delivered = {
+        let weak = app.as_weak();
+        move |event: crate::images::ThumbEvent| match event {
+            crate::images::ThumbEvent::Ready {
+                id,
+                px,
+                picture,
+                pending,
+                ..
+            } => {
+                let weak = weak.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(app) = weak.upgrade() {
+                        picture_landed(&app, id, px, &picture);
+                    }
+                    pending.done();
+                });
+            }
+            crate::images::ThumbEvent::Failed { pending, .. } => {
+                pending.done();
+            }
+        }
+    };
+    let colors = Arc::new(crate::color::ColorState::new(
+        crate::color::monitor::MonitorProfile::srgb(),
+    ));
+    let service = crate::images::ThumbService::new(
+        crate::images::thumbs::ThumbSettings::default(),
+        colors,
+        delivered,
+    );
+    PICTURES.with(|slot| {
+        *slot.borrow_mut() = Some(service);
+    });
+}
+
+fn request(id: i64, path: &str, px: u32) {
+    if id == 0 || path.is_empty() {
+        return;
+    }
+    PICTURES.with(|slot| {
+        if let Some(service) = slot.borrow().as_ref() {
+            service.request(id, std::path::PathBuf::from(path), px, 0, 0);
+        }
+    });
+}
+
+/// Ask for every picture a card shows and does not have yet. The files a mock
+/// run paints appear a moment after the page, so a fixture asks again on a
+/// short timer (below) instead of once into an empty folder.
+fn request_pictures(app: &App) {
+    let state = app.global::<IdentifyState>();
+    for lane in state.get_lanes().iter().filter(|lane| !lane.has_image) {
+        request(lane.detection_id as i64, &lane.picture_path, LANE_PX);
+    }
+    for card in state.get_strip().iter().filter(|card| !card.has_image) {
+        request(card.id as i64, &card.picture_path, STRIP_PX);
+    }
+}
+
+/// Re-ask a dozen times, half a second apart, while a fixture's files are
+/// still being painted. Each miss releases its decode ticket, and once every
+/// card has its picture the timer does nothing.
+fn retry_pictures(app: &App) {
+    let weak = app.as_weak();
+    let left = std::rc::Rc::new(std::cell::Cell::new(12u32));
+    let timer = slint::Timer::default();
+    timer.start(
+        slint::TimerMode::Repeated,
+        Duration::from_millis(600),
+        move || {
+            if left.get() == 0 {
+                return;
+            }
+            left.set(left.get() - 1);
+            let Some(app) = weak.upgrade() else { return };
+            request_pictures(&app);
+        },
+    );
+    std::mem::forget(timer);
+}
+
+fn picture_landed(app: &App, id: i64, px: u32, picture: &crate::images::Picture) {
+    let image = picture.to_image();
+    let state = app.global::<IdentifyState>();
+    if px == LANE_PX {
+        let mut lanes: Vec<IdentifyLaneRow> = state.get_lanes().iter().collect();
+        let mut changed = false;
+        for lane in lanes
+            .iter_mut()
+            .filter(|lane| lane.detection_id as i64 == id)
+        {
+            lane.image = image.clone();
+            lane.has_image = true;
+            changed = true;
+        }
+        if changed {
+            state.set_lanes(model(lanes));
+        }
+    } else {
+        let mut strip: Vec<IdentifyStripRow> = state.get_strip().iter().collect();
+        let mut changed = false;
+        for card in strip.iter_mut().filter(|card| card.id as i64 == id) {
+            card.image = image.clone();
+            card.has_image = true;
+            changed = true;
+        }
+        if changed {
+            state.set_strip(model(strip));
+        }
+    }
+}
+
+// ---- one application of a snapshot -------------------------------------
+
+fn entry_words(item: &IdentifyItemView) -> Option<String> {
+    if item.number.as_deref().unwrap_or("").is_empty() {
+        return None;
+    }
+    match item.entry.as_deref() {
+        Some("confirmed") => Some(translate("entry list")),
+        Some("not_listed") => Some(translate("not sure")),
+        _ => None,
+    }
+}
+
+fn field(label: &str, value: Option<&str>, pending: bool, muted: bool) -> IdentifyFieldRow {
+    IdentifyFieldRow {
+        label: translate(label).into(),
+        value: value.unwrap_or("").into(),
+        pending,
+        muted,
+    }
+}
+
+fn lane_row(
+    lane: &WorkerLane,
+    vision_off: Option<&str>,
+    ocr_phase: bool,
+    tile: bool,
+) -> IdentifyLaneRow {
+    let subject = &VEHICLES;
+    let item = lane.item.as_ref();
+    let make_model = item
+        .map(|item| vehicle_name(item.make.as_deref(), item.model.as_deref()))
+        .unwrap_or_default();
+    let vision_pending = item.is_some() && lane.live && !ocr_phase && vision_off.is_none();
+    let words = vision_lane_words(vision_off);
+    let title = if !make_model.is_empty() {
+        make_model.clone()
+    } else if let Some(_item) = item {
+        if ocr_phase {
+            if lane.live {
+                translate(subject.fields.ocr_live)
+            } else {
+                translate("OCR complete")
+            }
+        } else if vision_off.is_some() {
+            words.title.to_string()
+        } else if lane.live {
+            translate("Reading…")
+        } else {
+            translate(subject.fields.not_read)
+        }
+    } else {
+        t(
+            "Waiting for a {subject}",
+            &[("subject", translate(subject.one))],
+        )
+    };
+    let answered = item
+        .map(|item| !item.number.as_deref().unwrap_or("").is_empty())
+        .unwrap_or(false);
+    let entry = item.and_then(entry_words);
+    let confidence = if let Some(entry) = entry.clone() {
+        entry
+    } else if answered {
+        item.and_then(|item| confidence_percent(item.number_conf))
+            .map(|pct| format!("{pct}%"))
+            .unwrap_or_else(|| translate("None"))
+    } else {
+        translate("None")
+    };
+    let tone = if item.and_then(|item| item.entry.as_deref()) == Some("not_listed") {
+        "warn"
+    } else if answered {
+        confidence_tone(item.and_then(|item| item.number_conf))
+    } else {
+        "none"
+    };
+    let detail = item
+        .map(|item| {
+            let joined = [item.colour.as_deref(), item.plate.as_deref()]
+                .into_iter()
+                .flatten()
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join(" · ");
+            if !joined.is_empty() {
+                joined
+            } else {
+                let source = source_label(item.number_source.as_deref());
+                if !source.is_empty() {
+                    source
+                } else {
+                    translate("None")
+                }
+            }
+        })
+        .unwrap_or_else(|| translate("None"));
+    let file = item
+        .map(|item| {
+            item.path
+                .split(['\\', '/'])
+                .last()
+                .filter(|name| !name.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| file_name(Some(item)))
+        })
+        .unwrap_or_default();
+    let empty = if lane.live {
+        translate("Opening the RAW…")
+    } else {
+        t(
+            "This worker has no {subject} yet.",
+            &[("subject", translate(subject.one))],
+        )
+    };
+    let plate_pending = item.is_some() && lane.live && ocr_phase;
+    let fields = vec![
+        field(
+            subject.fields.make_model,
+            Some(if !make_model.is_empty() {
+                make_model.as_str()
+            } else if ocr_phase {
+                "Waiting for vision"
+            } else if vision_off.is_some() {
+                "Vision off"
+            } else {
+                ""
+            })
+            .filter(|value| !value.is_empty()),
+            vision_pending && make_model.is_empty(),
+            make_model.is_empty() && (ocr_phase || vision_off.is_some()),
+        ),
+        field(
+            subject.fields.plate,
+            item.and_then(|item| item.plate.as_deref()),
+            plate_pending
+                && item
+                    .and_then(|item| item.plate.as_deref())
+                    .unwrap_or("")
+                    .is_empty(),
+            false,
+        ),
+        field(
+            subject.fields.colour,
+            Some(
+                if let Some(colour) = item.and_then(|item| item.colour.as_deref()) {
+                    colour
+                } else if ocr_phase {
+                    "Waiting for vision"
+                } else {
+                    ""
+                },
+            )
+            .filter(|value| !value.is_empty()),
+            vision_pending && item.and_then(|item| item.colour.as_deref()).is_none(),
+            item.and_then(|item| item.colour.as_deref()).is_none() && ocr_phase,
+        ),
+        field(
+            subject.fields.team,
+            item.and_then(|item| item.team.as_deref()),
+            vision_pending && item.and_then(|item| item.team.as_deref()).is_none(),
+            false,
+        ),
+    ];
+    let actions: Vec<slint::SharedString> = item
+        .map(|item| {
+            item.action
+                .iter()
+                .map(|tag| action_label(Some(tag)).into())
+                .collect()
+        })
+        .unwrap_or_default();
+    let failures = item
+        .map(|item| {
+            item.failures
+                .iter()
+                .map(|line| engine_text_str(line))
+                .collect::<Vec<_>>()
+                .join(" · ")
+        })
+        .unwrap_or_default();
+    let vision_action = item
+        .filter(|_| vision_off.is_some())
+        .and_then(|_| words.action)
+        .map(|action| translate(action.label))
+        .unwrap_or_default();
+    let vision_action_id = item
+        .filter(|_| vision_off.is_some())
+        .and_then(|_| words.action)
+        .map(|action| action.id.to_string())
+        .unwrap_or_default();
+    let number = hash(item.and_then(|item| item.number.as_deref()));
+    IdentifyLaneRow {
+        worker: lane.worker as i32,
+        label: format!("{} {:02}", translate("Worker"), lane.worker + 1).into(),
+        live: lane.live,
+        has_item: item.is_some(),
+        detection_id: item.map(|item| item.detection_id as i32).unwrap_or(0),
+        stage: item
+            .map(|item| item.stage.clone())
+            .unwrap_or_else(|| translate("idle"))
+            .into(),
+        source: item
+            .map(|item| source_label(item.number_source.as_deref()))
+            .unwrap_or_default()
+            .into(),
+        confidence: confidence.into(),
+        confidence_tone: tone.into(),
+        number: number.into(),
+        title: title.into(),
+        detail: detail.into(),
+        file: file.into(),
+        has_image: false,
+        image: slint::Image::default(),
+        picture_path: item
+            .map(|item| display_path(Some(item)))
+            .unwrap_or_default()
+            .into(),
+        empty: empty.into(),
+        fields: model(fields),
+        actions: model(actions),
+        failures: failures.into(),
+        vision_action: vision_action.into(),
+        vision_action_id: vision_action_id.into(),
+        clickable: item.is_some(),
+        tile,
+    }
+}
+
+fn density_of(word: &str) -> GridDensity {
+    match word {
+        "cards" => GridDensity::Cards,
+        "tiles" => GridDensity::Tiles,
+        _ => GridDensity::Auto,
+    }
+}
+
+/// Turn one identify snapshot (and this album's decider feed) into the page.
+fn apply(
+    app: &App,
+    live: Option<&IdentifySnapshot>,
+    decider: Option<&DeciderSnapshot>,
+    paused: bool,
+    album: &str,
+    identifying: bool,
+    now: f64,
+) {
+    let Some(live) = live else {
+        show_idle(app);
+        return;
+    };
+    SHOWN.with(|slot| {
+        *slot.borrow_mut() = Some(Shown {
+            live: live.clone(),
+            decider: decider.cloned(),
+            album: album.to_string(),
+            identifying,
+            now,
+        });
+    });
+    let state = app.global::<IdentifyState>();
+    let subject = &VEHICLES;
+    let reads = true;
+    let phase = ingest_phase(IngestMode::Identify, None, Some(live), identifying);
+    let live_phase = matches!(phase, "vision" | "peaks" | "starting");
+    let active_phase = live.phase.as_ref().filter(|phase| phase.state == "running");
+    let ocr_phase = active_phase
+        .map(|phase| phase.name == "ocr")
+        .unwrap_or(false);
+    let run_level_phase = active_phase
+        .map(|phase| phase.name == "moments" || phase.name == "peaks")
+        .unwrap_or(false);
+    let done = live.done.max(0);
+    let total = live.total.max(0);
+    let phase_counts = active_phase
+        .map(|phase| phase.total > 0 && (done == 0 || phase.name == "peaks" || !reads))
+        .unwrap_or(false);
+    let shown_done = if phase_counts {
+        active_phase.map(|phase| phase.done.max(0)).unwrap_or(0)
+    } else {
+        done
+    };
+    let shown_total = if phase_counts {
+        active_phase.map(|phase| phase.total.max(0)).unwrap_or(0)
+    } else {
+        total
+    };
+    let pct = progress_percent(shown_done as f64, shown_total as f64);
+    let judged_frames = if done == 0 {
+        live.phase_seen.unwrap_or(0).max(0)
+    } else {
+        0
+    };
+    let judged_pct = if judged_frames > 0 && live.phase_done.unwrap_or(0) > 0 {
+        (100.0 * live.phase_done.unwrap_or(0) as f64 / judged_frames as f64)
+            .round()
+            .clamp(0.0, 100.0) as i64
+    } else {
+        pct
+    };
+
+    // The one header sentence: the step in photographer words and the time left.
+    let hero_step = if phase == "done" {
+        "done"
+    } else if phase == "starting" {
+        "starting"
+    } else {
+        match active_phase.map(|phase| phase.name.as_str()) {
+            Some("ocr") => "identify:ocr",
+            Some("moments") | Some("peaks") => "identify:decision",
+            _ if !reads => "identify:decision",
+            _ => "identify:vision",
+        }
+    };
+    let hero_done = shown_done as f64;
+    let hero_total = shown_total as f64;
+    let mut measured = live.clone();
+    if phase_counts {
+        measured.done = shown_done;
+        measured.total = shown_total;
+    }
+    let eta = identify_eta(Some(&measured), now);
+    let stable = shown_done >= 3;
+    let left = if phase == "done" || phase == "stopped" {
+        None
+    } else {
+        Some(left_words(Some(&eta_label(eta, stable))))
+    };
+    let sentence = if phase == "done" {
+        let done_step = if judged_frames > 0 {
+            translate("All frames judged")
+        } else {
+            t(
+                "All {subjects} named",
+                &[("subjects", translate(subject.many))],
+            )
+        };
+        hero_sentence(Some(&done_step), hero_done, hero_total, None)
+    } else {
+        hero_sentence(
+            Some(&step_name(Some(hero_step), StepMode::Identify)),
+            hero_done,
+            hero_total,
+            left.as_deref(),
+        )
+    };
+
+    let vision_off = vision_off_reason(Some(live));
+    let vision_note = if vision_off.is_some() {
+        vision_header(vision_off)
+    } else {
+        String::new()
+    };
+    let shared_note = if live.note.as_deref() == Some("shared_card") {
+        translate("Two models share your graphics card; Conrod reads one stage at a time.")
+    } else {
+        String::new()
+    };
+    let frozen = live_phase && paused;
+    let state_word = status_word(phase, frozen);
+    let state_tone = conrod_view::ingest::phase_tone(phase, frozen);
+
+    // The stage the Skip button would skip: the run-level phase while it works.
+    let active_stage = if matches!(phase, "vision" | "peaks") {
+        if ocr_phase {
+            Some(("identify:ocr", "OCR".to_string()))
+        } else if run_level_phase || !reads {
+            Some(("identify:decision", translate("Spotting moments")))
+        } else {
+            Some(("identify:vision", translate("Vision")))
+        }
+    } else {
+        None
+    };
+    let (skip_stage, skip_label, skip_note) = match active_stage {
+        Some((id, label)) => {
+            let key = id.trim_start_matches("identify:");
+            let remaining = (shown_total - shown_done).max(0) as f64;
+            (
+                id.to_string(),
+                skip_button_label(&label),
+                skip_header_note(id, &skip_consequence(key, subject, remaining)),
+            )
+        }
+        None => (String::new(), String::new(), String::new()),
+    };
+
+    // The counts line: the subjects read, or the frames judged.
+    let found: Vec<IdentifyFoundRow> = if matches!(phase, "vision" | "peaks") && !run_level_phase {
+        vec![
+            IdentifyFoundRow {
+                label: t("{subject} read", &[("subject", translate(subject.title))]).into(),
+                value: conrod_view::i18n::fmt_number(shown_done as f64).into(),
+                zero: shown_done == 0,
+            },
+            IdentifyFoundRow {
+                label: translate("Still to read").into(),
+                value: conrod_view::i18n::fmt_number((shown_total - shown_done).max(0) as f64)
+                    .into(),
+                zero: shown_total <= shown_done,
+            },
+        ]
+    } else {
+        Vec::new()
+    };
+
+    // The step strip and its nodes: the identify flow in the user's order.
+    let decider_for_flow = live.decider.as_ref().or(decider);
+    let nodes: Vec<PhotoNode> = conrod_view::ingest::identify_nodes(
+        Some(live),
+        live.model.as_deref().unwrap_or(""),
+        decider_for_flow,
+        None,
+        subject,
+        None,
+    )
+    .into_iter()
+    .map(|node| PhotoNode {
+        id: node.id,
+        label: Some(node.label),
+        state: Some(node.state.to_string()),
+        off: node.off,
+    })
+    .collect();
+    let steps: Vec<IdentifyStepRow> = step_strip_states(
+        &photo_steps(Some(&nodes), StepMode::Identify),
+        Some(hero_step),
+    )
+    .into_iter()
+    .enumerate()
+    .map(|(i, step)| IdentifyStepRow {
+        number: format!("{:02}", i + 1).into(),
+        name: step.name.into(),
+        state: step.state.into(),
+        off: step.off,
+    })
+    .collect();
+
+    // Holds: the stages parked or skipped for this album.
+    let holds: Vec<IdentifyHoldRow> =
+        conrod_view::stage_state::parked_stage_ids(Some(&[]), None, live_phase)
+            .into_iter()
+            .map(|id| {
+                let name = stage_name(Some(&id));
+                IdentifyHoldRow {
+                    kind: "paused".into(),
+                    text: t("{stage} is paused", &[("stage", name.clone())]).into(),
+                    note: "".into(),
+                    action: t("Resume {stage}", &[("stage", name)]).into(),
+                    stage: id.into(),
+                }
+            })
+            .collect();
+
+    // The summary a finished, stopped or failed run gets.
+    let has_summary = matches!(phase, "done" | "stopped" | "error");
+    let (summary_tone, summary_title, summary_note) = if has_summary {
+        let title = match phase {
+            "done" => {
+                let time = {
+                    let words = elapsed(live.elapsed_ms);
+                    if words.is_empty() {
+                        translate("no time at all")
+                    } else {
+                        words
+                    }
+                };
+                if judged_frames > 0 {
+                    conrod_view::i18n::tn(
+                        "1 frame judged in {time}",
+                        "{n} frames judged in {time}",
+                        judged_frames as f64,
+                        Some(&[
+                            ("n", conrod_view::i18n::fmt_number(judged_frames as f64)),
+                            ("time", time),
+                        ]),
+                        None,
+                    )
+                } else {
+                    t(
+                        "{count} {subjects} read in {time}",
+                        &[
+                            ("count", conrod_view::i18n::fmt_number(done as f64)),
+                            ("subjects", translate(subject.many)),
+                            ("time", time),
+                        ],
+                    )
+                }
+            }
+            "stopped" => {
+                if judged_frames > 0 {
+                    format!(
+                        "{} · {}",
+                        t(
+                            "Stopped at {percent}%",
+                            &[("percent", judged_pct.to_string())]
+                        ),
+                        conrod_view::i18n::tn(
+                            "1 frame judged",
+                            "{n} frames judged",
+                            judged_frames as f64,
+                            Some(&[("n", conrod_view::i18n::fmt_number(judged_frames as f64))]),
+                            None,
+                        )
+                    )
+                } else {
+                    t(
+                        "Stopped at {percent}% · {count} {subjects} read",
+                        &[
+                            ("percent", pct.to_string()),
+                            ("count", conrod_view::i18n::fmt_number(done as f64)),
+                            ("subjects", translate(subject.many)),
+                        ],
+                    )
+                }
+            }
+            _ => translate("Reading did not finish"),
+        };
+        let note = if phase == "error" {
+            live.errors
+                .first()
+                .map(|line| engine_text_str(line))
+                .filter(|line| !line.is_empty())
+                .unwrap_or_else(|| translate("Check the activity log in the top bar."))
+        } else {
+            translate("What Conrod read is a suggestion until you accept it.")
+        };
+        let tone = match phase {
+            "done" => "done",
+            "stopped" => "stopped",
+            _ => "error",
+        };
+        (tone, title, note)
+    } else {
+        ("done", String::new(), String::new())
+    };
+    let can_continue = matches!(phase, "stopped" | "error");
+    let continue_label = continue_reading_label(live.resume_stage.as_deref());
+
+    // The workers: one card per lane, filtered and capped as React's grid is.
+    let density = state.get_density().to_string();
+    let all_lanes = visible_worker_lanes(Some(&worker_lanes(Some(live))), live.phase.as_ref());
+    let layout = worker_grid_mode(all_lanes.len() as f64, false, density_of(&density));
+    let tile = layout == "tiles";
+    let cap = if tile { 6 } else { 8 };
+    let show_all = state.get_show_all();
+    let filter = state.get_filter().to_string();
+    let filtered: Vec<WorkerLane> = if filter.is_empty() {
+        all_lanes.clone()
+    } else {
+        all_lanes
+            .iter()
+            .filter(|lane| {
+                lane.item
+                    .as_ref()
+                    .map(|item| item.stage == filter)
+                    .unwrap_or(false)
+            })
+            .cloned()
+            .collect()
+    };
+    let shown: Vec<&WorkerLane> = if show_all {
+        filtered.iter().collect()
+    } else {
+        filtered.iter().take(cap).collect()
+    };
+    let lane_rows: Vec<IdentifyLaneRow> = shown
+        .iter()
+        .map(|lane| lane_row(lane, vision_off, ocr_phase, tile))
+        .collect();
+    let live_count = lane_rows.iter().filter(|lane| lane.live).count();
+    let workers_badge = if lane_rows.is_empty() {
+        String::new()
+    } else if live_count > 0 {
+        format!(
+            "{} · {}",
+            t("{n} live", &[("n", live_count.to_string())]),
+            t("{n} shown", &[("n", lane_rows.len().to_string())])
+        )
+    } else {
+        t("{n} shown", &[("n", lane_rows.len().to_string())])
+    };
+    let lanes_empty = if phase == "starting" {
+        translate("Getting ready and listing the photos. Progress shows in a moment.")
+    } else {
+        t(
+            "Waiting for the workers to pick up the first {subjects}…",
+            &[("subjects", translate(subject.many))],
+        )
+    };
+    let has_more = filtered.len() > lane_rows.len() || show_all;
+    let overflow_label = if show_all {
+        translate("Show the busiest only")
+    } else {
+        t("Show all {n} workers", &[("n", filtered.len().to_string())])
+    };
+
+    // The recent strip, newest first.
+    let strip_title = t(
+        "Recent {subjects}",
+        &[("subjects", translate(subject.many))],
+    );
+    let strip: Vec<IdentifyStripRow> = strip_items(&live.recent, &[], 40)
+        .into_iter()
+        .filter_map(|entry| entry.car)
+        .map(|car| {
+            let answered = !car.number.as_deref().unwrap_or("").is_empty();
+            let entry = entry_words(&car);
+            let confidence = if let Some(entry) = entry.clone() {
+                entry
+            } else if let Some(pct) = confidence_percent(car.number_conf) {
+                format!("{pct}%")
+            } else if answered {
+                translate("not sure")
+            } else if live.state == "running" {
+                translate("Reading…")
+            } else {
+                translate("No number")
+            };
+            let make = {
+                let named = vehicle_name(car.make.as_deref(), car.model.as_deref());
+                if !named.is_empty() {
+                    named
+                } else if let Some(plate) = car.plate.as_deref().filter(|plate| !plate.is_empty()) {
+                    plate.to_string()
+                } else if vision_off.is_some() {
+                    translate("Vision off")
+                } else {
+                    translate(subject.fields.not_read)
+                }
+            };
+            IdentifyStripRow {
+                id: car.detection_id as i32,
+                number: if answered {
+                    hash(car.number.as_deref())
+                } else if live.state == "running" {
+                    translate("Reading…")
+                } else {
+                    hash(None)
+                }
+                .into(),
+                make: make.into(),
+                confidence: confidence.into(),
+                tone: if car.entry.as_deref() == Some("not_listed") {
+                    "warn"
+                } else {
+                    confidence_tone(car.number_conf)
+                }
+                .into(),
+                has_image: false,
+                image: slint::Image::default(),
+                picture_path: {
+                    let path = car
+                        .thumb_path
+                        .as_deref()
+                        .filter(|path| !path.is_empty())
+                        .or_else(|| car.preview_path.as_deref().filter(|path| !path.is_empty()))
+                        .unwrap_or(&car.path);
+                    path.to_string()
+                }
+                .into(),
+                selected: false,
+            }
+        })
+        .collect();
+    let strip_empty_note = t(
+        "Finished {subjects} appear here, with the number Conrod read.",
+        &[("subjects", translate(subject.many))],
+    );
+
+    // Fill the page.
+    state.set_mode("live".into());
+    state.set_album(album.into());
+    state.set_eyebrow(translate("Identify").into());
+    state.set_sentence(sentence.into());
+    state.set_vision_note(vision_note.into());
+    state.set_shared_note(shared_note.into());
+    state.set_state_word(state_word.into());
+    state.set_state_tone(state_tone.into());
+    state.set_phase_id(phase.into());
+    state.set_paused(paused);
+    state.set_live(live_phase);
+    state.set_percent(pct as i32);
+    state.set_fraction(pct as f32 / 100.0);
+    state.set_progress_label(translate("Identification progress").into());
+    state.set_skip_stage(skip_stage.into());
+    state.set_skip_label(skip_label.into());
+    state.set_skip_note(skip_note.into());
+    state.set_found(model(found));
+    state.set_steps(model(steps));
+    state.set_holds(model(holds));
+    state.set_has_summary(has_summary);
+    state.set_summary_tone(summary_tone.into());
+    state.set_summary_title(summary_title.into());
+    state.set_summary_note(summary_note.into());
+    state.set_can_continue(can_continue);
+    state.set_continue_label(continue_label.into());
+    state.set_lanes(model(lane_rows.clone()));
+    state.set_lanes_empty(lanes_empty.into());
+    state.set_workers_badge(workers_badge.into());
+    state.set_has_more(has_more);
+    state.set_overflow_label(overflow_label.into());
+    let filter_text = if filter.is_empty() {
+        String::new()
+    } else {
+        t(
+            "Showing {stage}",
+            &[("stage", step_name(Some(&filter), StepMode::Identify))],
+        )
+    };
+    state.set_filter_text(filter_text.into());
+    state.set_strip(model(strip.clone()));
+    state.set_strip_title(strip_title.into());
+    state.set_strip_empty_note(strip_empty_note.into());
+
+    // Ask for the pictures the cards show.
+    request_pictures(app);
+}
+
+// ---- the page's controls ------------------------------------------------
+
+fn wire(app: &App) {
+    let weak = app.as_weak();
+    app.global::<IdentifyState>().on_pause(move || {
+        if let Some(app) = weak.upgrade() {
+            let state = app.global::<IdentifyState>();
+            state.set_paused(true);
+            state.set_state_word(status_word(&state.get_phase_id(), true).into());
+            state.set_last_action("pause".into());
+        }
+    });
+    let weak = app.as_weak();
+    app.global::<IdentifyState>().on_resume(move || {
+        if let Some(app) = weak.upgrade() {
+            let state = app.global::<IdentifyState>();
+            state.set_paused(false);
+            state.set_state_word(status_word(&state.get_phase_id(), false).into());
+            state.set_last_action("resume".into());
+        }
+    });
+    let weak = app.as_weak();
+    app.global::<IdentifyState>().on_stop(move || {
+        if let Some(app) = weak.upgrade() {
+            let state = app.global::<IdentifyState>();
+            state.set_stopping(true);
+            state.set_last_action("stop".into());
+        }
+    });
+    let weak = app.as_weak();
+    app.global::<IdentifyState>().on_skip_toggle(move || {
+        if let Some(app) = weak.upgrade() {
+            let state = app.global::<IdentifyState>();
+            state.set_skip_asking(!state.get_skip_asking());
+        }
+    });
+    let weak = app.as_weak();
+    app.global::<IdentifyState>().on_skip_cancel(move || {
+        if let Some(app) = weak.upgrade() {
+            app.global::<IdentifyState>().set_skip_asking(false);
+        }
+    });
+    let weak = app.as_weak();
+    app.global::<IdentifyState>().on_skip_confirm(move || {
+        if let Some(app) = weak.upgrade() {
+            let state = app.global::<IdentifyState>();
+            state.set_skip_asking(false);
+            state.set_last_action(format!("skip:{}", state.get_skip_stage()).into());
+        }
+    });
+    let weak = app.as_weak();
+    app.global::<IdentifyState>().on_continue_run(move || {
+        if let Some(app) = weak.upgrade() {
+            app.global::<IdentifyState>()
+                .set_last_action("continue".into());
+        }
+    });
+    let weak = app.as_weak();
+    app.global::<IdentifyState>().on_review(move || {
+        if let Some(app) = weak.upgrade() {
+            app.global::<IdentifyState>()
+                .set_last_action("review".into());
+        }
+    });
+    let weak = app.as_weak();
+    app.global::<IdentifyState>().on_set_density(move |choice| {
+        if let Some(app) = weak.upgrade() {
+            let state = app.global::<IdentifyState>();
+            state.set_density(choice.clone());
+            state.set_last_action(format!("density:{choice}").into());
+            redraw(&app);
+        }
+    });
+    let weak = app.as_weak();
+    app.global::<IdentifyState>().on_overflow_clicked(move || {
+        if let Some(app) = weak.upgrade() {
+            let state = app.global::<IdentifyState>();
+            state.set_show_all(!state.get_show_all());
+            state.set_last_action("show-all".into());
+            redraw(&app);
+        }
+    });
+    let weak = app.as_weak();
+    app.global::<IdentifyState>().on_clear_filter(move || {
+        if let Some(app) = weak.upgrade() {
+            let state = app.global::<IdentifyState>();
+            state.set_filter("".into());
+            state.set_filter_text("".into());
+            state.set_last_action("clear-filter".into());
+            redraw(&app);
+        }
+    });
+    let weak = app.as_weak();
+    app.global::<IdentifyState>()
+        .on_vision_action(move |action| {
+            if let Some(app) = weak.upgrade() {
+                app.global::<IdentifyState>()
+                    .set_last_action(format!("vision:{action}").into());
+            }
+        });
+    let weak = app.as_weak();
+    app.global::<IdentifyState>().on_open_lane(move |worker| {
+        if let Some(app) = weak.upgrade() {
+            app.global::<IdentifyState>()
+                .set_last_action(format!("open:{worker}").into());
+        }
+    });
+    let weak = app.as_weak();
+    app.global::<IdentifyState>()
+        .on_idle_action_clicked(move || {
+            if let Some(app) = weak.upgrade() {
+                app.global::<IdentifyState>()
+                    .set_last_action("review".into());
+            }
+        });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::window;
+    use slint::platform::{PointerEventButton, WindowEvent};
+    use slint::{LogicalPosition, LogicalSize};
+
+    fn settle(app: &App) {
+        app.window().dispatch_event(WindowEvent::PointerMoved {
+            position: LogicalPosition::new(0.0, 0.0),
+        });
+    }
+
+    fn page(state: &str) -> App {
+        let app = window();
+        app.global::<AppState>().set_page("identify".into());
+        install(&app, Some(state));
+        settle(&app);
+        app
+    }
+
+    fn at(app: &App, label: &str) -> Option<(LogicalPosition, LogicalSize)> {
+        settle(app);
+        let found =
+            i_slint_backend_testing::ElementHandle::find_by_accessible_label(app, label).next()?;
+        Some((found.absolute_position(), found.size()))
+    }
+
+    fn click(app: &App, x: f32, y: f32) {
+        let position = LogicalPosition::new(x, y);
+        for event in [
+            WindowEvent::PointerMoved { position },
+            WindowEvent::PointerPressed {
+                position,
+                button: PointerEventButton::Left,
+            },
+            WindowEvent::PointerReleased {
+                position,
+                button: PointerEventButton::Left,
+            },
+        ] {
+            app.window().dispatch_event(event);
+        }
+    }
+
+    fn click_label(app: &App, label: &str) {
+        let (at, size) = at(app, label).unwrap_or_else(|| panic!("no control named {label}"));
+        click(app, at.x + size.width / 2.0, at.y + size.height / 2.0);
+        settle(app);
+    }
+
+    /// The last control with that name: the confirm's button shares its words
+    /// with the header button that opened it.
+    fn click_last_label(app: &App, label: &str) {
+        settle(app);
+        let found = i_slint_backend_testing::ElementHandle::find_by_accessible_label(app, label)
+            .last()
+            .unwrap_or_else(|| panic!("no control named {label}"));
+        let (at, size) = (found.absolute_position(), found.size());
+        click(app, at.x + size.width / 2.0, at.y + size.height / 2.0);
+        settle(app);
+    }
+
+    #[test]
+    fn the_identify_page_names_every_control_in_each_state() {
+        use i_slint_backend_testing::{AccessibleRole, ElementRoot};
+        use std::ops::ControlFlow;
+
+        let interactive = [
+            AccessibleRole::Button,
+            AccessibleRole::Checkbox,
+            AccessibleRole::Combobox,
+            AccessibleRole::RadioButton,
+            AccessibleRole::Slider,
+            AccessibleRole::Spinbox,
+            AccessibleRole::Switch,
+            AccessibleRole::Tab,
+            AccessibleRole::TextInput,
+        ];
+        for state in [
+            "idle",
+            "running",
+            "vision-off",
+            "done",
+            "stopped",
+            "error",
+            "many",
+            "filtered",
+        ] {
+            let app = page(state);
+            let mut counted = 0;
+            let mut unnamed = Vec::new();
+            app.root_element().visit_descendants(|element| {
+                let Some(role) = element.accessible_role() else {
+                    return ControlFlow::<()>::Continue(());
+                };
+                if !interactive.contains(&role) {
+                    return ControlFlow::Continue(());
+                }
+                counted += 1;
+                let named = element
+                    .accessible_label()
+                    .is_some_and(|words| !words.trim().is_empty());
+                if !named {
+                    unnamed.push(format!(
+                        "{state}: {role:?} at {:.0},{:.0}",
+                        element.absolute_position().x,
+                        element.absolute_position().y
+                    ));
+                }
+                ControlFlow::Continue(())
+            });
+            assert!(counted >= 1, "{state}: only {counted} controls");
+            assert!(unnamed.is_empty(), "controls with no name: {unnamed:#?}");
+        }
+    }
+
+    #[test]
+    fn the_running_hero_says_what_is_read_and_fills_the_bar() {
+        let app = page("running");
+        let state = app.global::<IdentifyState>();
+        assert_eq!(state.get_mode(), "live");
+        assert!(
+            state.get_sentence().contains("Naming subjects"),
+            "{}",
+            state.get_sentence()
+        );
+        assert!(
+            state.get_sentence().contains("of 12"),
+            "{}",
+            state.get_sentence()
+        );
+        assert!(state.get_percent() > 0, "{}", state.get_percent());
+        assert_eq!(state.get_state_word(), "Working");
+        assert!(at(&app, "Pause").is_some());
+        assert!(at(&app, "Stop reading").is_some());
+        assert!(at(&app, "Skip Vision").is_some());
+        assert_eq!(state.get_lanes().row_count(), 3);
+        assert!(at(&app, "Worker 01").is_some());
+        assert!(at(&app, "Worker 03").is_some());
+    }
+
+    #[test]
+    fn pause_and_resume_flip_the_state_word_and_the_button() {
+        let app = page("running");
+        click_label(&app, "Pause");
+        let state = app.global::<IdentifyState>();
+        assert!(state.get_paused());
+        assert_eq!(state.get_state_word(), "Paused");
+        assert!(at(&app, "Resume").is_some(), "Pause became Resume");
+
+        click_label(&app, "Resume");
+        assert!(!state.get_paused());
+        assert_eq!(state.get_state_word(), "Working");
+    }
+
+    #[test]
+    fn stop_marks_the_button_and_the_action() {
+        let app = page("running");
+        click_label(&app, "Stop reading");
+        let state = app.global::<IdentifyState>();
+        assert!(state.get_stopping());
+        assert_eq!(state.get_last_action(), "stop");
+        assert!(at(&app, "Stopping…").is_some());
+    }
+
+    #[test]
+    fn skip_asks_first_with_the_consequence_then_acts() {
+        let app = page("running");
+        let state = app.global::<IdentifyState>();
+        assert!(!state.get_skip_asking());
+        click_label(&app, "Skip Vision");
+        assert!(state.get_skip_asking(), "the button opens the confirm");
+        assert!(
+            state.get_skip_note().contains("Skipping Vision"),
+            "{}",
+            state.get_skip_note()
+        );
+        assert!(at(&app, "Cancel").is_some());
+        click_label(&app, "Cancel");
+        assert!(!state.get_skip_asking(), "Cancel closes it");
+        click_label(&app, "Skip Vision");
+        assert!(state.get_skip_asking());
+        click_last_label(&app, "Skip Vision");
+        let state = app.global::<IdentifyState>();
+        assert!(!state.get_skip_asking());
+        assert!(
+            state.get_last_action().starts_with("skip:identify:"),
+            "{}",
+            state.get_last_action()
+        );
+    }
+
+    #[test]
+    fn the_density_choice_rebuilds_the_grid_as_tiles() {
+        let app = page("running");
+        let state = app.global::<IdentifyState>();
+        assert_eq!(state.get_density(), "auto");
+        assert!(
+            !state.get_lanes().row_data(0).unwrap().tile,
+            "auto is cards for three"
+        );
+        click_label(&app, "Tiles");
+        assert_eq!(state.get_density(), "tiles");
+        assert!(state.get_lanes().row_data(0).unwrap().tile);
+        click_label(&app, "Cards");
+        assert!(!state.get_lanes().row_data(0).unwrap().tile);
+    }
+
+    #[test]
+    fn the_overflow_pill_shows_the_rest_of_the_workers() {
+        let app = page("many");
+        let state = app.global::<IdentifyState>();
+        assert_eq!(state.get_density(), "auto");
+        // Ten lanes in auto mode are tiles, six at a time.
+        assert_eq!(
+            state.get_lanes().row_count(),
+            6,
+            "the tile cap holds ten to six"
+        );
+        click_label(&app, "Cards");
+        assert_eq!(
+            state.get_lanes().row_count(),
+            8,
+            "the card cap holds ten to eight"
+        );
+        assert!(state.get_has_more());
+        assert!(at(&app, "Show all 10 workers").is_some());
+        click_label(&app, "Show all 10 workers");
+        assert_eq!(state.get_lanes().row_count(), 10);
+        assert!(at(&app, "Show the busiest only").is_some());
+    }
+
+    #[test]
+    fn the_filter_chip_clears() {
+        let app = page("filtered");
+        let state = app.global::<IdentifyState>();
+        assert_eq!(state.get_filter(), "vision");
+        assert!(at(&app, "Clear").is_some());
+        click_label(&app, "Clear");
+        assert_eq!(state.get_filter(), "");
+        assert!(at(&app, "Clear").is_none());
+    }
+
+    #[test]
+    fn a_lane_opens_its_detail_by_its_worker_name() {
+        let app = page("running");
+        click_label(&app, "Worker 01");
+        assert_eq!(app.global::<IdentifyState>().get_last_action(), "open:0");
+    }
+
+    #[test]
+    fn the_recent_strip_lists_the_finished_subjects_and_the_summary_reads_at_the_end() {
+        let app = page("running");
+        let state = app.global::<IdentifyState>();
+        assert_eq!(state.get_strip().row_count(), 4);
+        assert_eq!(state.get_strip().row_data(0).unwrap().number, "#911");
+        assert!(state.get_strip_title().contains("Recent vehicles"));
+
+        let done = page("done");
+        let state = done.global::<IdentifyState>();
+        assert!(state.get_has_summary());
+        assert_eq!(state.get_summary_tone(), "done");
+        assert!(
+            state.get_summary_title().contains("vehicles read in"),
+            "{}",
+            state.get_summary_title()
+        );
+        assert!(at(&done, "Back to review").is_some());
+    }
+
+    #[test]
+    fn a_vision_off_run_says_why_and_offers_the_way_to_change_it() {
+        let app = page("vision-off");
+        let state = app.global::<IdentifyState>();
+        assert!(
+            state
+                .get_vision_note()
+                .contains("vision model off in Settings"),
+            "{}",
+            state.get_vision_note()
+        );
+        assert!(at(&app, "Turn vision on for this album").is_some());
+        click_label(&app, "Turn vision on for this album");
+        assert_eq!(
+            app.global::<IdentifyState>().get_last_action(),
+            "vision:album"
+        );
+    }
+
+    #[test]
+    fn the_idle_page_points_back_to_review() {
+        let app = page("idle");
+        let state = app.global::<IdentifyState>();
+        assert_eq!(state.get_mode(), "idle");
+        assert!(at(&app, "No identification is running").is_some());
+        click_label(&app, "Back to review");
+        assert_eq!(state.get_last_action(), "review");
+    }
+
+    #[test]
+    fn the_stopped_run_offers_to_continue_where_it_stopped() {
+        let app = page("stopped");
+        let state = app.global::<IdentifyState>();
+        assert!(state.get_has_summary());
+        assert_eq!(state.get_summary_tone(), "stopped");
+        assert!(state.get_can_continue());
+        assert!(at(&app, "Continue reading · Naming subjects").is_some());
+        click_label(&app, "Continue reading · Naming subjects");
+        assert_eq!(state.get_last_action(), "continue");
+    }
+
+    #[test]
+    fn a_failed_run_names_the_engine_error() {
+        let app = page("error");
+        let state = app.global::<IdentifyState>();
+        assert_eq!(state.get_summary_tone(), "error");
+        assert!(state.get_summary_title().contains("Reading did not finish"));
+        assert!(state
+            .get_summary_note()
+            .contains("vision model could not be loaded"));
+    }
+}
