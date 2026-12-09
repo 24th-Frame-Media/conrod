@@ -35,7 +35,7 @@ Branch: `feat/slint-ui` · Plan: `docs/plans/slint-port.md` · Orchestrator: Sub
 | G3-baselines | merged | ses_dac05a771ffe0761emQKXLrhh6 | slint/G3-baselines | a48e613 / 9637ae5 | DeepSeek; import sheet, scan notices |
 | L35-hotkeys | merged | ses_daa02e97bffeq2Qy20PO4XUuJM | slint/L35-hotkeys | 10c0884 | DeepSeek; gap: hotkeys were out of L34b's scope |
 | L40a-review-top | running | ses_da7bf99e1ffeIDpo7nfUdIRaDY | slint/L40a-review-top | | DeepSeek; L40b decide strip + filter sections todo |
-| F1-route-redraw | running | ses_da8172e4fffeKJP6uIw15XzHn9 | slint/F1-route-redraw | | SubQ; grid-demo routing + snapshot redraw loop |
+| F1-route-redraw | merged | ses_da8172e4fffeKJP6uIw15XzHn9 | slint/F1-route-redraw | f1633d1 / 30add22 + 02e40c6 | snapshot 21-23 s -> 2.6-4.7 s on all 10 pages; winit filter chain fix; sheet ids now route in navigation |
 | L47c-workers | running | ses_da81718f8ffeTU9SO6FRA5zmot | slint/L47c-workers | | DeepSeek; workers grid, worker panel, recent strip |
 | L48a-identify | running | ses_da81703f9ffeGq1JKGfcGJ6Oqe | slint/L48a-identify | | SubQ; hero + lanes; detail cards owned by L47c |
 | L41-review-body | todo | | | | |
