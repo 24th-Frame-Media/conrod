@@ -208,3 +208,6 @@ Screens are built standalone (`--page`/`--sheet` demos); these joins are owed:
 - 2026-12-10 (user): SubQ lanes feel slow. Rule: new well-scoped lanes go to Muse Ember or DeepSeek,
   SubQ only for reading/analysis or genuinely long tasks; and hold new lanes while 8 are running (the
   shared build lock serialises them, so more lanes = each slower). Running SubQ lanes finish as-is.
+- 2026-12-10 (user): Muse Ember is quicker, better and smarter than DeepSeek. Default worker is now
+  Muse Ember (`openrouter/meta/muse-ember-1.1:free` or `opencode-go/muse-ember-1.1-free`, probe for
+  the faster provider); DeepSeek only for SIMPLE lanes. SubQ stays for long/reading work.
