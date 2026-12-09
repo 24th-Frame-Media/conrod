@@ -44,6 +44,7 @@ import { AiSettingsView, AiState } from "panel/settings/ai.slint";
 import { ShortcutsSheet } from "panel/shortcuts.slint";
 import { WizardSheet } from "panel/wizard.slint";
 import { LibraryCardRow, LibraryPage, LibraryState } from "panel/library.slint";
+import { DetectionsPage } from "panel/detections.slint";
 
 // Every global and struct the Rust side names must be exported from the
 // window, not just the file that defines it.
@@ -92,6 +93,9 @@ export { KnownState, KnownRow, MergeField } from "panel/known.slint";
 export { LibraryState, LibraryCardRow } from "panel/library.slint";
 export { Theme } from "theme.slint";
 export { ChipData, RangeFacet, BarPart, ToastNote } from "controls.slint";
+export {
+    DetectionsState, DetectionRow, EvidenceRow, EvidenceValue, EditFieldData, MetaItem,
+} from "panel/detections.slint";
 
 /// One row of the sidebar's Albums list, from the engine's `jobs` reply.
 export struct AlbumRow {
@@ -837,6 +841,14 @@ export component App inherits Window {
     // The Library page (L49a): the album wall. Its sidebar is the shell's.
     LibraryPage {
         visible: AppState.page == "library";
+        y: 40px;
+        height: parent.height - 40px;
+    }
+
+    // PAGE:detections — the Review inspector's detections panel (L43), alone
+    // on its QA page until the inspector (L42) hosts it.
+    DetectionsPage {
+        visible: AppState.page == "detections";
         y: 40px;
         height: parent.height - 40px;
     }

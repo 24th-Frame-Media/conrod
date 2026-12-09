@@ -400,6 +400,8 @@ fn run() -> Result<(), String> {
     let import_state = cli.state.clone();
     let stacks_demo = cli.page == "stacks-demo";
     let stacks_state = cli.state.clone();
+    let detections_demo = cli.page == "detections";
+    let detections_state = cli.state.clone();
     let shoot_settings_demo = cli.sheet.as_deref() == Some("shoot-settings")
         || cli.page.eq_ignore_ascii_case("shoot-settings");
     let known_sample = cli.mock;
@@ -475,6 +477,15 @@ fn run() -> Result<(), String> {
                                 &app,
                                 Some(engine.clone()),
                                 stacks_state.as_deref(),
+                            );
+                        }
+                        // The detections panel's demo page (L43): the Review
+                        // inspector's Subjects tab over the mock album.
+                        if detections_demo {
+                            screens::detections_ctl::install(
+                                &app,
+                                Some(engine.clone()),
+                                detections_state.as_deref(),
                             );
                         }
                         if ai_settings {
@@ -989,7 +1000,8 @@ fn crumb_targets(page: Page) -> Vec<Option<Page>> {
         | Page::StacksDemo
         | Page::GridDemo
         | Page::LoupeDemo
-        | Page::Import => vec![None],
+        | Page::Import
+        | Page::Detections => vec![None],
     }
 }
 
@@ -1736,7 +1748,7 @@ fn usage() -> &'static str {
   --page NAME            the page to open: splash, shell, library, review, loupe,
                          compare, scan, identify, known, benchmark, settings, kit,
                          grid-demo, stacks-demo, loupe-demo, ai-settings, import,
-                         wizard
+                         detections, wizard
                          (default: start-up lands on library, or the wizard)
   --tab NAME             the section a page opens on (Settings)
   --state NAME           open a page in this state (screens from L11)

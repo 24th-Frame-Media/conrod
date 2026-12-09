@@ -4,6 +4,7 @@
 //! modules.
 
 pub mod ai_settings;
+pub mod detections_ctl;
 pub mod grid_ctl;
 pub mod identify;
 pub mod import;
