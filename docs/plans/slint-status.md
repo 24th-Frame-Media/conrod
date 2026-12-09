@@ -211,3 +211,6 @@ Screens are built standalone (`--page`/`--sheet` demos); these joins are owed:
 - 2026-12-10 (user): Muse Ember is quicker, better and smarter than DeepSeek. Default worker is now
   Muse Ember (`openrouter/meta/muse-ember-1.1:free` or `opencode-go/muse-ember-1.1-free`, probe for
   the faster provider); DeepSeek only for SIMPLE lanes. SubQ stays for long/reading work.
+- 2026-12-10 (user): swap running lanes to Muse Ember via follow-ups. Rule: when a lane reports, its
+  NEXT round is sent with model: muse-ember (same sessionID, same worktree, context intact) instead
+  of its old model; only mid-run can't be swapped (a follow-up joins the current run).
