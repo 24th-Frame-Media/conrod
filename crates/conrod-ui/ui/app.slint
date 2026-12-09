@@ -41,6 +41,7 @@ import {
 import { ScanPage } from "panel/scan.slint";
 import { KnownPage, KnownState, KnownRow, MergeField } from "panel/known.slint";
 import { IdentifyPage } from "panel/identify.slint";
+import { BenchmarkPage, BenchmarkState, BenchItemRow, BenchModel, BenchGroup, BenchAnswer, BenchResult } from "panel/benchmark.slint";
 import { AiSettingsView, AiState } from "panel/settings/ai.slint";
 import { ShortcutsSheet } from "panel/shortcuts.slint";
 import { WizardSheet } from "panel/wizard.slint";
@@ -94,6 +95,7 @@ export {
 } from "panel/wizard.slint";
 export { KnownState, KnownRow, MergeField } from "panel/known.slint";
 export { LibraryState, LibraryCardRow } from "panel/library.slint";
+export { BenchmarkState, BenchItemRow, BenchModel, BenchGroup, BenchAnswer, BenchResult } from "panel/benchmark.slint";
 export { Theme } from "theme.slint";
 export { ChipData, RangeFacet, BarPart, ToastNote } from "controls.slint";
 export {
@@ -614,14 +616,9 @@ export component App inherits Window {
                     width: 100%;
                     height: 100%;
                     background: Theme.canvas;
-                    EmptyState {
-                        x: 0;
-                        y: 0;
+                    BenchmarkPage {
                         width: 100%;
                         height: 100%;
-                        icon: @image-url("icons/sliders-horizontal.svg");
-                        title: @tr("Benchmark");
-                        text: @tr("Time a stage on this machine, with the picks you choose.");
                     }
                 }
 
