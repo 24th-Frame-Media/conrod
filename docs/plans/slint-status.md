@@ -179,3 +179,8 @@ Screens are built standalone (`--page`/`--sheet` demos); these joins are owed:
   takes long/reading lanes; the orchestrator itself was Opus and is now SubQ Savant 1.4 by user switch.
 - R5 "never run two conrod-ui builds at once": lanes share target/wt-ui, so cargo serialises builds on
   its lock (documented in LANE-BRIEF) instead of forbidding parallel lanes.
+- 2026-12-09 user feedback on the screenshot gallery: "looking rough". Polish is a first-class
+  deliverable, not a leftover. Plan: (a) after integration (L36) a global polish lane over the shell
+  and kit (spacing rhythm, type scale, contrast, alignment); (b) the L70 parity loop re-reviews every
+  page with Sonnet against the React baselines and files per-page fix lanes; (c) no screen counts as
+  done from tests alone.

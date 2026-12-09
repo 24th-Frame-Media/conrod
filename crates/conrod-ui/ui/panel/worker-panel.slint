@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// The Scan page's worker-count rail, lane L47c.
+//
+// The port of `frontend/src/components/WorkerPanel.tsx` and the rail card it
+// sits in (`frontend/src/styles/screens.css:2365-2378`): the "Workers" heading,
+// the one note that says whether the counts apply now or next scan, and one row
+// per pool with its hint and its − / count / + stepper, plus the decision and
+// vision seats when both models run locally.
+//
+// Every word and every limit comes from `conrod_view::scan::WORKER_POOLS`,
+// `clamp_workers` and the engine's `worker_limits` answer, which
+// `src/screens/scan_workers.rs` puts in `ScanWorkersState.pools`; this file only
+// lays the rows out.
+
+import { Theme } from "../theme.slint";
+import { IconButton } from "../controls.slint";
+import { ScanWorkersState } from "scan-workers.slint";
+
+/// The pool list: "Workers", the note, then one row per pool.
+export component WorkerPanel inherits Rectangle {
+    width: 100%;
+    visible: ScanWorkersState.has-limits;
+    height: body.preferred-height + 2 * Theme.space-4;
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: Theme.raised;
+
+    body := VerticalLayout {
+        x: Theme.space-4;
+        y: Theme.space-4;
+        width: parent.width - 2 * Theme.space-4;
+        spacing: 2px;
+
+        Text {
+            text: @tr("Workers");
+            color: Theme.text;
+            font-size: Theme.font-md;
+            font-weight: Theme.weight-semibold;
+        }
+        Text {
+            width: 100%;
+            text: ScanWorkersState.panel-note;
+            color: Theme.text-dim;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+        }
+
+        for pool in ScanWorkersState.pools: VerticalLayout {
+            width: 100%;
+            spacing: 0px;
+            Rectangle {
+                width: 100%;
+                height: 1px;
+                background: Theme.border;
+            }
+            HorizontalLayout {
+                width: 100%;
+                padding-top: Theme.space-2;
+                padding-bottom: Theme.space-2;
+                spacing: Theme.space-3;
+                cross-axis-alignment: center;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 1px;
+                    Text {
+                        text: pool.label;
+                        color: Theme.text;
+                        font-size: Theme.font-sm;
+                        font-weight: Theme.weight-medium;
+                        overflow: elide;
+                    }
+                    Text {
+                        width: 100%;
+                        text: pool.hint;
+                        color: Theme.text-muted;
+                        font-size: Theme.font-xs;
+                        wrap: word-wrap;
+                    }
+                }
+                HorizontalLayout {
+                    spacing: Theme.space-1;
+                    alignment: end;
+                    cross-axis-alignment: center;
+                    IconButton {
+                        icon: @image-url("../icons/minus.svg");
+                        label: pool.fewer;
+                        enabled: pool.can-less;
+                        clicked => { ScanWorkersState.fewer(pool.id); }
+                    }
+                    Text {
+                        width: 26px;
+                        text: pool.count;
+                        color: Theme.text;
+                        font-size: Theme.font-sm;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    IconButton {
+                        icon: @image-url("../icons/plus.svg");
+                        label: pool.more;
+                        enabled: pool.can-more;
+                        clicked => { ScanWorkersState.more(pool.id); }
+                    }
+                }
+            }
+        }
+    }
+}

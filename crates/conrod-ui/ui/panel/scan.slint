@@ -14,6 +14,8 @@ import {
     Button, ButtonKind, Icon, ProgressBar, ScrollPane, TipArea,
 } from "../controls.slint";
 import { ScanFlow } from "scan-flow.slint";
+import { ScanRecentStrip, ScanWorkers, ScanWorkersState } from "scan-workers.slint";
+import { WorkerPanel } from "worker-panel.slint";
 
 /// One figure in the "Found so far" line.
 export struct ScanFoundRow {
@@ -606,16 +608,31 @@ component DetailsFold inherits VerticalLayout {
             clicked => { ScanState.details-open = !ScanState.details-open; }
         }
     }
-    if ScanState.details-open: HorizontalLayout {
+    if ScanState.details-open: VerticalLayout {
         width: 100%;
         spacing: Theme.space-4;
         ScanFlow { // L47b: the flowchart column
-            horizontal-stretch: 3;
+            width: 100%;
         }
-        Rectangle { // L47c: the worker lanes and the worker-count rail
-            horizontal-stretch: 2;
-            height: 1px;
-            background: transparent;
+        if ScanWorkersState.rail-under: VerticalLayout { // L47c: the worker lanes, the rail under them
+            width: 100%;
+            spacing: Theme.space-4;
+            ScanWorkers {
+                width: 100%;
+            }
+            WorkerPanel {
+                width: 100%;
+            }
+        }
+        if !ScanWorkersState.rail-under: HorizontalLayout { // L47c: the worker lanes and the worker-count rail
+            width: 100%;
+            spacing: Theme.space-4;
+            ScanWorkers {
+                horizontal-stretch: 1;
+            }
+            WorkerPanel {
+                width: 264px;
+            }
         }
     }
 }
@@ -663,7 +680,9 @@ component LivePage inherits Rectangle {
                     primary-action: true;
                     acted => { ScanState.review(); }
                 }
-                // L47c owns the "Just finished" recent strip that sits here.
+                // L47c: the "Just finished" recent strip sits between the
+                // summary and the fold, as React draws it.
+                ScanRecentStrip {}
                 DetailsFold {}
             }
         }
