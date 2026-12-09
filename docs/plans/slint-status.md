@@ -36,7 +36,7 @@ Branch: `feat/slint-ui` · Plan: `docs/plans/slint-port.md` · Orchestrator: Sub
 | L35-hotkeys | merged | ses_daa02e97bffeq2Qy20PO4XUuJM | slint/L35-hotkeys | 10c0884 | DeepSeek; gap: hotkeys were out of L34b's scope |
 | L40a-review-top | running | ses_da7bf99e1ffeIDpo7nfUdIRaDY | slint/L40a-review-top | | DeepSeek; L40b decide strip + filter sections todo |
 | F1-route-redraw | merged | ses_da8172e4fffeKJP6uIw15XzHn9 | slint/F1-route-redraw | f1633d1 / 30add22 + 02e40c6 | snapshot 21-23 s -> 2.6-4.7 s on all 10 pages; winit filter chain fix; sheet ids now route in navigation |
-| L47c-workers | running | ses_da81718f8ffeTU9SO6FRA5zmot | slint/L47c-workers | | DeepSeek; workers grid, worker panel, recent strip |
+| L47c-workers | merged | ses_da81718f8ffeTU9SO6FRA5zmot | slint/L47c-workers | d723697 / bb685fc | NOTE: bb685fc is the L47c merge commit but its message says "docs: user feedback..." (a docs commit ran during the merge). open: car cards in recent strip, recent card opens L48 detail, filter shared by poll |
 | L48a-identify | running | ses_da81703f9ffeGq1JKGfcGJ6Oqe | slint/L48a-identify | | SubQ; hero + lanes; detail cards owned by L47c |
 | L41-review-body | todo | | | | |
 | L42-inspector | todo | | | | |
@@ -179,3 +179,8 @@ Screens are built standalone (`--page`/`--sheet` demos); these joins are owed:
   takes long/reading lanes; the orchestrator itself was Opus and is now SubQ Savant 1.4 by user switch.
 - R5 "never run two conrod-ui builds at once": lanes share target/wt-ui, so cargo serialises builds on
   its lock (documented in LANE-BRIEF) instead of forbidding parallel lanes.
+- 2026-12-09 user feedback on the screenshot gallery: "looking rough". Polish is a first-class
+  deliverable, not a leftover. Plan: (a) after integration (L36) a global polish lane over the shell
+  and kit (spacing rhythm, type scale, contrast, alignment); (b) the L70 parity loop re-reviews every
+  page with Sonnet against the React baselines and files per-page fix lanes; (c) no screen counts as
+  done from tests alone.

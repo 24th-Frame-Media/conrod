@@ -1,0 +1,827 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// The Scan page's worker grid and recent strip, lane L47c.
+//
+// The content and behaviour are the port of `frontend/src/components/
+// IngestLane.tsx` (`ScanLane`, `FrameStage`, the lane steps and legend) and of
+// `Ingest.tsx`'s workers head, barrier, overflow cue and "Just finished" strip.
+// The grid is fed from `ScanLive.workers` / `ScanLive.recent` through
+// `conrod_view::run_snapshot::active_workers` (active-only: a finished worker
+// leaves, a worker past its report window is honestly stalled) and
+// `conrod_view::ingest` (`lane_state`, `lane_text`, `lane_frame`, `step_progress`,
+// `box_role`, `box_legend`, `verdict_text`, `stars_text`). Nothing is re-derived
+// here: `src/screens/scan_workers.rs` fills every row.
+//
+// The look follows the shared tokens in `theme.slint` and the kit controls in
+// `controls.slint`; the card structure follows `IngestLane.tsx` and the
+// `ing-*` / `id-lane` rules in `frontend/src/styles/ingest.css` and `screens.css`.
+
+import { Theme } from "../theme.slint";
+import { Button, ButtonKind, Icon, Segmented, TipArea } from "../controls.slint";
+import { ScanFlowState } from "scan-flow.slint";
+
+/// One detection box on a lane frame, as fractions of the upright frame.
+export struct ScanBoxRow {
+    x1: float,
+    y1: float,
+    x2: float,
+    y2: float,
+    /// "main", "background", or "" for an unjudged box.
+    role: string,
+}
+
+/// One segment of a lane's step bar.
+export struct ScanStepSeg {
+    /// "done" | "cur" | "todo".
+    state: string,
+}
+
+/// One entry of a frame's box key.
+export struct ScanLegendRow {
+    kind: string,
+    label: string,
+}
+
+/// One worker lane, already worded by the controller.
+export struct ScanLaneRow {
+    key: string,
+    /// "Worker 01": the 1-based number, zero padded.
+    worker-label: string,
+    stage: string,
+    /// "busy" | "waiting" | "paused" | "idle" | "stalled".
+    state: string,
+    /// The engine's own word for this lane: its step, "waiting for a lock",
+    /// "paused", or "idle".
+    text: string,
+    file: string,
+    image: image,
+    /// The frame's image id, so the controller can ask the bridge for its thumb.
+    image-id: int,
+    has-image: bool,
+    boxes: [ScanBoxRow],
+    has-af: bool,
+    af-x1: float,
+    af-y1: float,
+    af-x2: float,
+    af-y2: float,
+    af-kind: string,
+    has-steps: bool,
+    steps: [ScanStepSeg],
+    step-label: string,
+    stars: string,
+    has-stars: bool,
+    /// "4 stars", or "Not rated yet", for a screen reader.
+    stars-aria: string,
+    verdict: string,
+    detections: string,
+    legend: [ScanLegendRow],
+    /// The one short line centred in an empty frame.
+    empty: string,
+    /// "Worker 01, Sharpness, sharp, DSC_1042.CR3", for a screen reader.
+    aria: string,
+}
+
+/// One frame that just finished, for the recent strip.
+export struct ScanRecentRow {
+    image-id: int,
+    image: image,
+    has-image: bool,
+    verdict: string,
+    label: string,
+    stars: string,
+    file: string,
+    /// "sharp" | "soft" | "blurred" | "".
+    tone: string,
+    aria: string,
+}
+
+/// One row of the worker-count rail.
+export struct ScanPoolRow {
+    id: string,
+    label: string,
+    hint: string,
+    count: string,
+    fewer: string,
+    more: string,
+    can-less: bool,
+    can-more: bool,
+}
+
+/// Everything L47c draws. `src/screens/scan_workers.rs` fills it from the
+/// ported lane logic; the Slint tree only lays it out.
+export global ScanWorkersState {
+    in-out property <[ScanLaneRow]> lanes;
+    in-out property <[ScanRecentRow]> recent;
+    in-out property <bool> has-recent: false;
+    /// "newest first", shown beside the strip's title once it has a card.
+    in-out property <string> recent-note;
+    in-out property <int> live-count: 0;
+    in-out property <int> shown-count: 0;
+    in-out property <int> hidden: 0;
+
+    /// "auto" | "cards" | "tiles"; the head's switch writes it.
+    in-out property <string> density: "auto";
+    /// The layout the density resolves to, from `identify_flow::worker_grid_mode`.
+    in-out property <bool> tiles: false;
+    /// How many cards a row holds, from the fold's width (the controller
+    /// measures the window, the sidebar and the rail, so no layout loop).
+    in-out property <int> columns: 2;
+    /// The rail sits under the lanes when the page is too narrow for both.
+    in-out property <bool> rail-under: false;
+    in-out property <bool> show-all: false;
+    /// "Show all {n} scan workers" or "Show the busiest only".
+    in-out property <string> more-label;
+    in-out property <bool> show-more: false;
+    /// "+{n} more workers below" or "More below", on the pill under the grid.
+    in-out property <string> overflow-label;
+    /// What the pill's press does, for a screen reader: "Show all {n} scan
+    /// workers".
+    in-out property <string> overflow-aria;
+    in-out property <bool> has-overflow: false;
+    /// "1 live · 3 shown", or "3 shown" when nothing is busy.
+    in-out property <string> counts-text;
+
+    /// Grouping / picking has no workers of its own: the note takes the grid's
+    /// place and says what the engine is doing.
+    in-out property <bool> barrier: false;
+    in-out property <string> barrier-title;
+    in-out property <string> barrier-note;
+    /// The plain line when there is nothing to draw.
+    in-out property <bool> empty: false;
+    in-out property <string> empty-note;
+
+    /// The worker-count rail.
+    in-out property <bool> has-limits: false;
+    in-out property <string> panel-note;
+    in-out property <int> cores: 0;
+    in-out property <[ScanPoolRow]> pools;
+
+    callback set-density(string);
+    callback show-all-now(bool);
+    callback fewer(string);
+    callback more(string);
+}
+
+// One corner bracket of the HUD frame: an L, 16 px, a step in from the edge.
+component Corner inherits Path {
+    in property <string> at: "tl";
+    width: 16px;
+    height: 16px;
+    commands: root.at == "tr" ? "M0 0 L16 0 L16 1" : root.at == "bl" ? "M1 0 L0 16 L0 0"
+        : root.at == "br" ? "M16 0 L16 16 L0 16" : "M0 16 L0 0 L16 0";
+    stroke: Theme.overlay-line;
+    stroke-width: 1px;
+    fill: transparent;
+}
+
+// The frame a lane holds: the picture in its own aspect, the detection boxes,
+// the autofocus area, the HUD corners and the busy scanline. This is React's
+// `FrameStage` with `labels` off, so no box carries a tag.
+component LaneFrameStage inherits Rectangle {
+    in property <image> picture;
+    in property <bool> has-picture: false;
+    in property <[ScanBoxRow]> boxes;
+    in property <bool> has-af: false;
+    in property <float> af-x1: 0;
+    in property <float> af-y1: 0;
+    in property <float> af-x2: 0;
+    in property <float> af-y2: 0;
+    in property <string> af-kind: "";
+    in property <bool> busy: false;
+    in property <string> empty: "";
+    /// A tile's stage is a fixed height, as React's `.id-lane.tile` is.
+    in property <bool> compact: false;
+
+    height: root.compact ? 96px : min(self.width * 9 / 16, 150px);
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: #0a0b0c;
+    clip: true;
+
+    if root.has-picture: Rectangle {
+        // The upright frame, contained in the stage at its own 3:2 shape.
+        frame := Rectangle {
+            property <length> fit: min(parent.width, parent.height * 3 / 2);
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: self.fit;
+            height: self.fit * 2 / 3;
+            background: transparent;
+            clip: true;
+            Image {
+                width: 100%;
+                height: 100%;
+                source: root.picture;
+                image-fit: fill;
+            }
+            for box in root.boxes: Rectangle {
+                x: frame.width * min(box.x1, box.x2);
+                y: frame.height * min(box.y1, box.y2);
+                width: frame.width * (max(box.x1, box.x2) - min(box.x1, box.x2));
+                height: frame.height * (max(box.y1, box.y2) - min(box.y1, box.y2));
+                border-radius: Theme.radius-sm;
+                border-width: box.role == "main" ? 2px : 1px;
+                border-color: box.role == "main" ? Theme.overlay-text
+                    : box.role == "background" ? Theme.overlay-dim.mix(transparent, 0.7)
+                    : Theme.overlay-good;
+                background: box.role == "main" ? #ffffff10
+                    : box.role == "background" ? transparent
+                    : #4cc38a1a;
+            }
+            if root.has-af: Rectangle {
+                x: frame.width * min(root.af-x1, root.af-x2);
+                y: frame.height * min(root.af-y1, root.af-y2);
+                width: frame.width * (max(root.af-x1, root.af-x2) - min(root.af-x1, root.af-x2));
+                height: frame.height * (max(root.af-y1, root.af-y2) - min(root.af-y1, root.af-y2));
+                border-radius: Theme.radius-sm;
+                border-width: 1px;
+                border-color: Theme.af-box.mix(transparent, 0.65);
+                background: #ffffff0a;
+            }
+        }
+        Corner { x: 10px; y: 10px; at: "tl"; }
+        Corner { x: parent.width - 26px; y: 10px; at: "tr"; }
+        Corner { x: 10px; y: parent.height - 26px; at: "bl"; }
+        Corner { x: parent.width - 26px; y: parent.height - 26px; at: "br"; }
+        // The scanline a busy lane carries: one quiet amber line over the
+        // picture, as the React overlay draws while the worker reads.
+        if root.busy: Rectangle {
+            x: 0;
+            y: parent.height * 2 / 5;
+            width: 100%;
+            height: 1px;
+            background: Theme.overlay-good.mix(transparent, 0.55);
+        }
+    }
+    if !root.has-picture: VerticalLayout {
+        width: 100%;
+        height: 100%;
+        alignment: center;
+        spacing: Theme.space-2;
+        Rectangle {
+            width: 54px;
+            height: 36px;
+            border-radius: Theme.radius-sm;
+            border-width: 1px;
+            border-color: Theme.text-muted.mix(transparent, 0.6);
+            background: transparent;
+        }
+        Text {
+            text: root.empty;
+            color: Theme.text-muted;
+            font-size: Theme.font-sm;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+            width: min(parent.width - 24px, 240px);
+        }
+    }
+}
+
+// The lane's segmented step bar and its one full step name: "Sharpness · 4 of 6".
+component LaneSteps inherits VerticalLayout {
+    in property <[ScanStepSeg]> steps;
+    in property <string> label;
+    in property <string> tone: "busy";
+    spacing: Theme.space-1;
+    HorizontalLayout {
+        width: 100%;
+        spacing: 3px;
+        for step in root.steps: Rectangle {
+            horizontal-stretch: 1;
+            height: 4px;
+            border-radius: 2px;
+            background: step.state == "done" ? Theme.ok-green.mix(transparent, 0.6)
+                : step.state == "cur" ? (root.tone == "busy" ? Theme.accent : Theme.warn-yellow)
+                : Theme.border;
+        }
+    }
+    Text {
+        text: root.label;
+        color: Theme.text-dim;
+        font-size: Theme.font-xs;
+        overflow: elide;
+    }
+}
+
+// The key to the outlines, since the picture itself carries no text.
+component LaneLegend inherits FlexboxLayout {
+    in property <[ScanLegendRow]> items;
+    spacing: 4px;
+    for item in root.items: HorizontalLayout {
+        spacing: 5px;
+        alignment: start;
+        Rectangle {
+            width: 12px;
+            height: 8px;
+            border-radius: 2px;
+            border-width: item.kind == "main" ? 2px : 1px;
+            border-color: item.kind == "af" ? Theme.text-muted
+                : item.kind == "main" ? Theme.text
+                : Theme.text-muted;
+            background: transparent;
+        }
+        Text {
+            text: item.label;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+        }
+    }
+}
+
+// The rating and what the scan measured on the frame: stars, verdict, the
+// detection count and the box legend.
+component LaneResult inherits HorizontalLayout {
+    in property <ScanLaneRow> lane;
+    in property <bool> tiles: false;
+    spacing: Theme.space-3;
+    cross-axis-alignment: center;
+    Text {
+        text: root.lane.stars != "" ? root.lane.stars : "☆☆☆☆☆";
+        color: root.lane.has-stars ? Theme.accent : Theme.text-muted;
+        font-size: Theme.font-md;
+        opacity: root.lane.has-stars ? 1 : 0.55;
+        vertical-alignment: top;
+        accessible-label: root.lane.stars-aria;
+    }
+    VerticalLayout {
+        horizontal-stretch: 1;
+        spacing: 1px;
+        Text {
+            text: root.lane.verdict;
+            color: Theme.text;
+            font-size: Theme.font-sm;
+            font-weight: Theme.weight-medium;
+            wrap: word-wrap;
+        }
+        Text {
+            text: root.lane.detections;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            overflow: elide;
+        }
+        if root.lane.legend.length > 0: LaneLegend { items: root.lane.legend; }
+    }
+}
+
+// One worker lane card. `layout` is the chosen density, so a card can be the
+// tall picture-over-facts card or the tile with the picture beside them.
+component LaneCard inherits Rectangle {
+    in property <ScanLaneRow> lane;
+    in property <bool> tiles: false;
+    in property <bool> paused-run: false;
+
+    property <length> least: root.tiles ? 370px : 280px;
+    min-width: self.least;
+    preferred-width: self.least;
+    // A solo lane keeps React's `.single` cap; a row of them fills its share.
+    max-width: ScanWorkersState.lanes.length == 1
+        ? (root.tiles ? 620px : 520px)
+        : 100000px;
+    height: body.preferred-height + 2 * Theme.space-3;
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: root.lane.state == "waiting" ? Theme.border-strong
+        : root.lane.state == "paused" ? Theme.warn-yellow.mix(transparent, 0.45)
+        : root.lane.state == "stalled" ? Theme.warn-yellow.mix(transparent, 0.35)
+        : root.lane.state == "busy" ? Theme.border-strong
+        : Theme.border;
+    background: Theme.surface;
+    opacity: root.lane.state == "idle" ? 0.5 : 1;
+    accessible-role: AccessibleRole.groupbox;
+    accessible-label: root.lane.aria;
+
+    body := VerticalLayout {
+        x: Theme.space-3;
+        y: Theme.space-3;
+        width: parent.width - 2 * Theme.space-3;
+        spacing: Theme.space-2;
+
+        // Worker number, stage pill, the engine's word and the live dot.
+        HorizontalLayout {
+            spacing: Theme.space-2;
+            cross-axis-alignment: center;
+            Text {
+                text: root.lane.worker-label;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+            }
+            Rectangle {
+                height: 17px;
+                border-radius: Theme.radius-sm;
+                border-width: 1px;
+                border-color: root.lane.state == "busy" ? Theme.border-strong
+                    : root.lane.state == "waiting" || root.lane.state == "paused"
+                        || root.lane.state == "stalled" ? Theme.warn-yellow.mix(transparent, 0.4)
+                    : Theme.border;
+                background: Theme.base;
+                HorizontalLayout {
+                    padding-left: 5px;
+                    padding-right: 6px;
+                    spacing: 5px;
+                    alignment: center;
+                    Rectangle {
+                        width: 5px;
+                        height: 5px;
+                        border-radius: 3px;
+                        background: root.lane.state == "busy" ? Theme.accent
+                            : root.lane.state == "waiting" || root.lane.state == "paused"
+                                || root.lane.state == "stalled" ? Theme.warn-yellow
+                            : Theme.text-muted;
+                    }
+                    Text {
+                        text: root.lane.stage;
+                        color: root.lane.state == "idle" ? Theme.text-muted
+                            : root.lane.state == "waiting" || root.lane.state == "paused"
+                                || root.lane.state == "stalled" ? Theme.warn-yellow
+                            : Theme.text-secondary;
+                        font-size: 10px;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: root.lane.state == "busy" ? "" : root.lane.text;
+                color: root.lane.state == "waiting" || root.lane.state == "paused"
+                    || root.lane.state == "stalled" ? Theme.warn-yellow : Theme.text-muted;
+                font-size: Theme.font-xs;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+
+        if root.tiles: HorizontalLayout {
+            width: 100%;
+            spacing: Theme.space-3;
+            vertical-stretch: 1;
+            LaneFrameStage {
+                width: 152px;
+                picture: root.lane.image;
+                has-picture: root.lane.has-image;
+                boxes: root.lane.boxes;
+                has-af: root.lane.has-af;
+                af-x1: root.lane.af-x1;
+                af-y1: root.lane.af-y1;
+                af-x2: root.lane.af-x2;
+                af-y2: root.lane.af-y2;
+                af-kind: root.lane.af-kind;
+                busy: root.lane.state == "busy";
+                empty: root.lane.empty;
+                compact: true;
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: Theme.space-2;
+                if root.lane.file != "": Text {
+                    text: root.lane.file;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    overflow: elide;
+                }
+                if root.lane.has-steps: LaneSteps {
+                    steps: root.lane.steps;
+                    label: root.lane.step-label;
+                    tone: root.lane.state;
+                }
+                LaneResult {
+                    lane: root.lane;
+                    tiles: true;
+                    vertical-stretch: 1;
+                }
+            }
+        }
+
+        if !root.tiles: LaneFrameStage {
+            width: 100%;
+            picture: root.lane.image;
+            has-picture: root.lane.has-image;
+            boxes: root.lane.boxes;
+            has-af: root.lane.has-af;
+            af-x1: root.lane.af-x1;
+            af-y1: root.lane.af-y1;
+            af-x2: root.lane.af-x2;
+            af-y2: root.lane.af-y2;
+            af-kind: root.lane.af-kind;
+            busy: root.lane.state == "busy";
+            empty: root.lane.empty;
+        }
+        if !root.tiles && root.lane.file != "": Text {
+            text: root.lane.file;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            overflow: elide;
+        }
+        if !root.tiles && root.lane.has-steps: LaneSteps {
+            steps: root.lane.steps;
+            label: root.lane.step-label;
+            tone: root.lane.state;
+        }
+        if !root.tiles: LaneResult { lane: root.lane; }
+    }
+}
+
+// The "Just finished" strip: compact frame cards, newest first. Picking one
+// opens the frame's details in React; the card stays a read-only glance here
+// until the details view lands (L48).
+component RecentCard inherits Rectangle {
+    in property <ScanRecentRow> frame;
+    width: 96px;
+    height: 134px;
+    border-radius: Theme.radius-sm;
+    border-width: 1px;
+    border-color: root.frame.tone == "soft" ? Theme.warn-yellow.mix(transparent, 0.45)
+        : root.frame.tone == "blurred" ? Theme.warn-red.mix(transparent, 0.45)
+        : Theme.border;
+    background: Theme.surface;
+    accessible-role: AccessibleRole.button;
+    accessible-label: root.frame.aria;
+    visible: true;
+
+    VerticalLayout {
+        padding: Theme.space-1;
+        spacing: 2px;
+        Rectangle {
+            width: 100%;
+            height: 62px;
+            border-radius: Theme.radius-sm;
+            background: #08080a;
+            clip: true;
+            if root.frame.has-image: Image {
+                width: 100%;
+                height: 100%;
+                source: root.frame.image;
+                image-fit: fill;
+            }
+            if !root.frame.has-image: VerticalLayout {
+                width: 100%;
+                height: 100%;
+                alignment: center;
+                spacing: 2px;
+                Icon {
+                    source: @image-url("../icons/folder.svg");
+                    tint: Theme.text-muted;
+                    icon-size: 14px;
+                }
+                Text {
+                    text: @tr("Making the thumbnail");
+                    color: Theme.text-muted;
+                    font-size: 10px;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                    width: 100%;
+                }
+            }
+        }
+        Text {
+            text: root.frame.verdict;
+            color: root.frame.tone == "sharp" ? Theme.ok-green
+                : root.frame.tone == "soft" ? Theme.warn-yellow
+                : root.frame.tone == "blurred" ? Theme.warn-red
+                : Theme.text;
+            font-size: Theme.font-xs;
+            font-weight: Theme.weight-medium;
+            overflow: elide;
+        }
+        Text {
+            text: root.frame.label;
+            color: Theme.text-muted;
+            font-size: 10px;
+            overflow: elide;
+        }
+        Text {
+            text: root.frame.stars;
+            color: Theme.accent;
+            font-size: Theme.font-xs;
+            overflow: elide;
+        }
+    }
+    TipArea {
+        words: root.frame.aria;
+    }
+}
+
+/// The recent strip under the summary: "Just finished · newest first", then
+/// one card per frame as it comes through.
+export component ScanRecentStrip inherits VerticalLayout {
+    visible: ScanWorkersState.has-recent;
+    spacing: Theme.space-2;
+    HorizontalLayout {
+        spacing: Theme.space-2;
+        alignment: start;
+        Text {
+            text: @tr("Just finished");
+            color: Theme.text-muted;
+            font-size: Theme.font-sm;
+            font-weight: Theme.weight-medium;
+        }
+        if ScanWorkersState.recent-note != "": Text {
+            text: ScanWorkersState.recent-note;
+            color: Theme.text-dim;
+            font-size: Theme.font-xs;
+            vertical-alignment: bottom;
+        }
+    }
+    flick := Flickable {
+        width: 100%;
+        height: 138px;
+        interactive: true;
+        HorizontalLayout {
+            spacing: Theme.space-2;
+            for frame in ScanWorkersState.recent: RecentCard { frame: frame; }
+        }
+    }
+}
+
+/// The workers grid: its head (count, filter chip, density), the grouping /
+/// picking barrier, the active-only lanes and the way to the hidden ones.
+export component ScanWorkers inherits VerticalLayout {
+    spacing: Theme.space-2;
+
+    // The density the grid draws with, resolved by the controller through
+    // `identify_flow::worker_grid_mode` (an explicit choice wins, "auto" is
+    // 1–3 workers as cards and 4+ as tiles).
+    property <bool> tiles: ScanWorkersState.tiles;
+    property <length> gap: 12px;
+
+    // The head: the label, the count badge, the filter and the density switch.
+    HorizontalLayout {
+        width: 100%;
+        spacing: Theme.space-3;
+        cross-axis-alignment: center;
+        Text {
+            text: @tr("Workers");
+            color: Theme.text-muted;
+            font-size: Theme.font-sm;
+            font-weight: Theme.weight-medium;
+            vertical-alignment: center;
+        }
+        if ScanWorkersState.shown-count > 0: Rectangle {
+            height: 19px;
+            border-radius: Theme.radius-sm;
+            border-width: 1px;
+            border-color: Theme.border;
+            background: Theme.surface;
+            HorizontalLayout {
+                padding-left: 7px;
+                padding-right: 7px;
+                alignment: center;
+                Text {
+                    text: ScanWorkersState.counts-text;
+                    color: Theme.text-dim;
+                    font-size: Theme.font-xs;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+            background: transparent;
+        }
+        if ScanFlowState.filter != "": Rectangle {
+            height: 24px;
+            border-radius: Theme.radius-sm;
+            border-width: 1px;
+            border-color: Theme.border-strong;
+            background: Theme.raised;
+            HorizontalLayout {
+                padding-left: Theme.space-2;
+                padding-right: Theme.space-1;
+                spacing: Theme.space-1;
+                alignment: center;
+                Text {
+                    text: ScanFlowState.filter-label;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-xs;
+                    vertical-alignment: center;
+                }
+                Button {
+                    text: @tr("Clear");
+                    kind: ButtonKind.ghost;
+                    tip: @tr("Show all workers");
+                    clicked => { ScanFlowState.set-filter(""); }
+                }
+            }
+        }
+        if ScanWorkersState.shown-count > 0: Segmented {
+            options: ["auto", "cards", "tiles"];
+            labels: [@tr("Auto"), @tr("Cards"), @tr("Tiles")];
+            current: ScanWorkersState.density;
+            picks: false;
+            label: @tr("Worker card layout");
+            selected(mode) => { ScanWorkersState.set-density(mode); }
+        }
+    }
+
+    if ScanWorkersState.barrier: Rectangle {
+        width: 100%;
+        height: barrier-body.preferred-height + 2 * Theme.space-4;
+        border-radius: Theme.radius-lg;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        background: Theme.raised;
+        accessible-role: AccessibleRole.groupbox;
+        accessible-label: ScanWorkersState.barrier-title;
+        barrier-body := HorizontalLayout {
+            x: Theme.space-4;
+            y: Theme.space-4;
+            width: parent.width - 2 * Theme.space-4;
+            spacing: Theme.space-3;
+            cross-axis-alignment: center;
+            Rectangle {
+                width: 8px;
+                height: 8px;
+                border-radius: 4px;
+                background: Theme.accent;
+            }
+            Text {
+                text: ScanWorkersState.barrier-title;
+                color: Theme.text;
+                font-size: Theme.font-xs;
+                font-weight: Theme.weight-medium;
+                vertical-alignment: center;
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: ScanWorkersState.barrier-note;
+                color: Theme.text-muted;
+                font-size: Theme.font-sm;
+                vertical-alignment: center;
+                wrap: word-wrap;
+            }
+        }
+    }
+
+    if ScanWorkersState.lanes.length > 0: GridLayout {
+        width: 100%;
+        spacing: root.gap;
+        for lane[i] in ScanWorkersState.lanes: LaneCard {
+            col: Math.mod(i, ScanWorkersState.columns);
+            row: i / ScanWorkersState.columns;
+            lane: lane;
+            tiles: root.tiles;
+        }
+    }
+
+    if ScanWorkersState.show-more: HorizontalLayout {
+        width: 100%;
+        alignment: start;
+        Button {
+            text: ScanWorkersState.more-label;
+            kind: ButtonKind.ghost;
+            clicked => { ScanWorkersState.show-all-now(!ScanWorkersState.show-all); }
+        }
+    }
+
+    if ScanWorkersState.has-overflow: HorizontalLayout {
+        width: 100%;
+        alignment: center;
+        Rectangle {
+            height: 24px;
+            border-radius: Theme.radius-sm;
+            border-width: 1px;
+            border-color: Theme.border-strong;
+            background: Theme.raised;
+            accessible-role: AccessibleRole.button;
+            accessible-label: ScanWorkersState.overflow-aria;
+            HorizontalLayout {
+                padding-left: Theme.space-3;
+                padding-right: Theme.space-2;
+                spacing: 6px;
+                alignment: center;
+                Text {
+                    text: ScanWorkersState.overflow-label;
+                    color: Theme.text;
+                    font-size: Theme.font-xs;
+                    vertical-alignment: center;
+                }
+                Icon {
+                    source: @image-url("../icons/arrow-down.svg");
+                    tint: Theme.text-muted;
+                    icon-size: 12px;
+                }
+            }
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => { ScanWorkersState.show-all-now(true); }
+            }
+        }
+    }
+
+    if ScanWorkersState.empty: Rectangle {
+        width: 100%;
+        height: empty-text.preferred-height + Theme.space-4;
+        background: transparent;
+        empty-text := Text {
+            x: 0;
+            y: Theme.space-2;
+            width: 100%;
+            text: ScanWorkersState.empty-note;
+            color: Theme.text-muted;
+            font-size: Theme.font-sm;
+            wrap: word-wrap;
+        }
+    }
+}
