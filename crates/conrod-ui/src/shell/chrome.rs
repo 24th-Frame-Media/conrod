@@ -92,16 +92,14 @@ pub fn install(app: &App) {
     // going through the button: read the state back after every resize so the
     // middle button's icon follows it.
     {
-        use slint::winit_030::WinitWindowAccessor;
         let weak = app.as_weak();
-        app.window().on_winit_window_event(move |_window, event| {
+        crate::window_events::on_window_event(app, move |_window, event| {
             use slint::winit_030::winit::event::WindowEvent;
             if matches!(event, WindowEvent::Resized(_)) {
                 if let Some(app) = weak.upgrade() {
                     sync_maximized(&app);
                 }
             }
-            slint::winit_030::EventResult::Propagate
         });
     }
 }

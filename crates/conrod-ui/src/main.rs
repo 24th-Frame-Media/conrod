@@ -30,6 +30,7 @@ mod chrome;
 #[cfg(test)]
 mod testing;
 mod update;
+mod window_events;
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -880,7 +881,15 @@ fn crumb_targets(page: Page) -> Vec<Option<Page>> {
         Page::Settings | Page::Known | Page::Benchmark => {
             vec![Some(Page::Library), None]
         }
-        Page::Splash | Page::Shell | Page::Library | Page::Kit | Page::StacksDemo => vec![None],
+        Page::AiSettings => vec![Some(Page::Library), None],
+        Page::Splash
+        | Page::Shell
+        | Page::Library
+        | Page::Kit
+        | Page::StacksDemo
+        | Page::GridDemo
+        | Page::LoupeDemo
+        | Page::Import => vec![None],
     }
 }
 
@@ -1641,7 +1650,9 @@ fn usage() -> &'static str {
   --frames N             the mock album's frame count (L26)
   --dev                  the isolated development instance (~/.conrod-dev, [DEV] title)
   --page NAME            the page to open: splash, shell, library, review, loupe,
-                         compare, scan, identify, known, benchmark, settings, kit
+                         compare, scan, identify, known, benchmark, settings, kit,
+                         grid-demo, stacks-demo, loupe-demo, ai-settings, import,
+                         wizard
                          (default: start-up lands on library, or the wizard)
   --tab NAME             the section a page opens on (Settings)
   --state NAME           open a page in this state (screens from L11)
