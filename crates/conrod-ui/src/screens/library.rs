@@ -981,7 +981,15 @@ impl LibraryCtl {
             }
             {
                 let ctl = ctl.clone();
-                state.on_statistics(move || ctl.record("statistics"));
+                state.on_statistics(move || {
+                    ctl.record("statistics");
+                    // L49b's sheet reads the library; the shell owns the slot.
+                    if let Some(app) = ctl.app.upgrade() {
+                        let shell = app.global::<crate::Shell>();
+                        shell.set_sheet("global-stats".into());
+                        shell.set_sheet_global_stats(true);
+                    }
+                });
             }
             {
                 let ctl = ctl.clone();
@@ -1345,6 +1353,22 @@ mod tests {
         assert_eq!(
             app.global::<LibraryState>().get_last_action(),
             SharedString::from("setup")
+        );
+    }
+
+    #[test]
+    fn the_statistics_button_raises_the_global_stats_sheet() {
+        let app = page(None);
+        assert!(!app.global::<crate::Shell>().get_sheet_global_stats());
+        click_label(&app, "Statistics");
+        assert_eq!(
+            app.global::<LibraryState>().get_last_action(),
+            SharedString::from("statistics")
+        );
+        assert!(app.global::<crate::Shell>().get_sheet_global_stats());
+        assert_eq!(
+            app.global::<crate::Shell>().get_sheet(),
+            SharedString::from("global-stats")
         );
     }
 
