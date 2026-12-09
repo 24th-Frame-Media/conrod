@@ -1,0 +1,397 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Compare: one burst in 1, 2 or 4 panes, every pane zoomed and panned
+// together. React's `Compare.tsx`, drawn as Review's compare subview.
+//
+// The pane arithmetic is not here: `conrod_view::compare_panes` decides which
+// frame each pane shows (`pane_ids`), which pane the keys follow
+// (`clamp_focus`) and the foot's words (`pane_state`); `src/screens/
+// compare_ctl.rs` owns the zoom state and answers every callback. This file
+// places what it is told where.
+//
+// Each pane is L33's `Loupe` in its `compact` mode: the picture, the boxes,
+// the AF area and the gestures, without the stage's own zoom bar, pills,
+// arrows or keys - Compare has one shared tool row for every pane, and its
+// keys live in the window's hotkey table (`hotkeys::CompareKey`), as React's
+// Compare listener runs beside `useHotkeys`.
+
+import { Theme } from "../theme.slint";
+import { Button, ButtonKind, Icon, Stars } from "../controls.slint";
+import { Loupe, LoupeBox } from "loupe.slint";
+
+/// One Compare pane: the frame it shows (or none, an empty slot), its marks,
+/// and where the shared zoom state puts its picture and boxes.
+export struct ComparePane {
+    frame-id: int,
+    name: string,
+    image: image,
+    has-frame: bool,
+    /// The grid's state key: "keeper", "suggested", "rejected", "undecided".
+    state: string,
+    /// The foot's words for it: "Keeper", "Suggested keeper", ...
+    words: string,
+    stars: int,
+    picked: bool,
+    rejected: bool,
+    /// A preset or a key glides; a wheel or a drag does not.
+    animate: bool,
+    at-fit: bool,
+    picture-x: length,
+    picture-y: length,
+    picture-width: length,
+    picture-height: length,
+    boxes: [LoupeBox],
+    has-af: bool,
+    af-x: length,
+    af-y: length,
+    af-width: length,
+    af-height: length,
+    af-path: string,
+}
+
+/// Compare's state: the panes the controller fills, the shared zoom readout,
+/// and the 1/2/4 choice. `src/screens/compare_ctl.rs` is the only writer of
+/// the panes; the page writes what a hand or a key does and the controller
+/// answers.
+export global CompareState {
+    in-out property <[ComparePane]> panes;
+    /// How many photos to compare: 1, 2 or 4, remembered across runs.
+    in-out property <int> count: 2;
+    /// The pane the keys, the tools and the stars act on.
+    in-out property <int> focus: 0;
+    in-out property <string> zoom-percent: "100%";
+    in-out property <bool> show-boxes: true;
+    in-out property <bool> show-labels: true;
+    /// The four-up's honesty line when the burst is short ("This burst has
+    /// one frame; four-up needs four."); empty when there is nothing to say.
+    in-out property <string> short-note: "";
+
+    /// A pane was pressed: it is the focused one from now on.
+    callback focus-pane(int);
+    callback set-count(int);
+    callback close();
+    callback toggle-boxes();
+    callback toggle-labels();
+    /// F: cycle the box each pane focuses.
+    callback cycle-box();
+    /// The foot's stars: the pane and its new rating.
+    callback mark-stars(int, int);
+
+    // The shared zoom tools and keys act on the focused pane.
+    callback preset(string);
+    callback zoom-step(int);
+    callback toggle-zoom(int);
+
+    // One pane's own gestures, with its index.
+    callback pane-wheel(int, float, length, length);
+    callback pane-pan(int, length, length);
+    callback pane-toggle-zoom(int, length, length);
+    callback pane-double-click(int, length, length);
+    callback pane-pinch(int, float, length, length);
+    callback pane-sized(int, length, length);
+}
+
+/// One pane: the stage, its foot, or the words of an empty slot.
+component ComparePaneView inherits Rectangle {
+    in property <ComparePane> pane;
+    in property <int> index: 0;
+    in property <bool> active: false;
+    property <length> foot-height: 34px;
+
+    background: transparent;
+
+    if root.pane.has-frame: stage := Loupe {
+        y: 0;
+        width: parent.width;
+        height: parent.height - root.foot-height;
+        compact: true;
+        source: root.pane.image;
+        picture-x: root.pane.picture-x;
+        picture-y: root.pane.picture-y;
+        picture-width: root.pane.picture-width;
+        picture-height: root.pane.picture-height;
+        boxes: root.pane.boxes;
+        show-boxes: CompareState.show-boxes;
+        show-labels: CompareState.show-labels;
+        has-af: root.pane.has-af;
+        af-x: root.pane.af-x;
+        af-y: root.pane.af-y;
+        af-width: root.pane.af-width;
+        af-height: root.pane.af-height;
+        af-path: root.pane.af-path;
+        animate: root.pane.animate;
+        reduced-motion: false;
+        scale-over-one: !root.pane.at-fit;
+        closable: false;
+        activated => { CompareState.focus-pane(root.index); }
+        wheel(delta, x, y) => { CompareState.pane-wheel(root.index, delta, x, y); }
+        pan(dx, dy) => { CompareState.pane-pan(root.index, dx, dy); }
+        toggle-zoom(x, y) => { CompareState.pane-toggle-zoom(root.index, x, y); }
+        double-click(x, y) => { CompareState.pane-double-click(root.index, x, y); }
+        pinch(factor, x, y) => { CompareState.pane-pinch(root.index, factor, x, y); }
+        stage-sized(w, h) => { CompareState.pane-sized(root.index, w, h); }
+    }
+
+    // The foot: the file, what the frame is, the stars. React draws it under
+    // every non-empty pane, and the whole pane is its click target.
+    if root.pane.has-frame: foot := Rectangle {
+        y: parent.height - root.foot-height;
+        width: parent.width;
+        height: root.foot-height;
+        background: root.active ? Theme.raised : Theme.base;
+
+        // A press anywhere on the foot focuses the pane, as React's div does;
+        // under the stars and the words, so it never takes their presses.
+        foot-ta := TouchArea {
+            accessible-role: button;
+            accessible-label: @tr("Focus compare pane {}", root.index + 1);
+            clicked => { CompareState.focus-pane(root.index); }
+        }
+        HorizontalLayout {
+            x: Theme.space-3;
+            width: parent.width - 2 * Theme.space-3;
+            height: parent.height;
+            spacing: Theme.space-2;
+            cross-axis-alignment: center;
+            Text {
+                horizontal-stretch: 1;
+                text: root.pane.name;
+                color: Theme.text-secondary;
+                font-family: "monospace";
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if root.pane.picked: Icon {
+                width: 12px;
+                height: 12px;
+                source: @image-url("../icons/check.svg");
+                tint: Theme.keep;
+            }
+            if root.pane.rejected: Icon {
+                width: 12px;
+                height: 12px;
+                source: @image-url("../icons/x.svg");
+                tint: Theme.cull;
+            }
+            Text {
+                text: root.pane.words;
+                color: root.pane.state == "keeper" ? Theme.keep
+                    : root.pane.state == "suggested" ? Theme.keep
+                    : root.pane.state == "rejected" ? Theme.cull
+                    : Theme.text-muted;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+            Stars {
+                value: root.pane.stars;
+                label: @tr("Star rating for {}", root.pane.name);
+                picked(n) => {
+                    CompareState.focus-pane(root.index);
+                    CompareState.mark-stars(root.index, n);
+                }
+            }
+        }
+    }
+
+    // A rejected pane reads at its edge, as React's red left border.
+    if root.pane.has-frame && root.pane.rejected: Rectangle {
+        x: 0;
+        y: 0;
+        width: 3px;
+        height: parent.height - root.foot-height;
+        background: Theme.cull;
+    }
+
+    if !root.pane.has-frame: Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: Theme.canvas;
+        Text {
+            x: Theme.space-4;
+            y: (parent.height - self.height) / 2;
+            width: parent.width - 2 * Theme.space-4;
+            height: self.preferred-height;
+            text: @tr("No other frame in this view to compare with.");
+            color: Theme.text-muted;
+            font-size: Theme.font-sm;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+        TouchArea {
+            clicked => { CompareState.focus-pane(root.index); }
+        }
+    }
+
+    // The focused pane's ring, inside the pane so a neighbour's edge cannot
+    // shrink it to a hairline: amber, or the keeper's green.
+    if root.active: Rectangle {
+        x: 4px;
+        y: 4px;
+        width: parent.width - 8px;
+        height: parent.height - 8px;
+        border-width: 2px;
+        border-color: root.pane.picked ? Theme.keep : Theme.accent;
+        background: transparent;
+    }
+}
+
+/// The compare view: the panes, the short-burst note, the shared zoom tools
+/// and the way back. Its state is `CompareState`.
+export component ComparePage inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: Theme.canvas;
+    clip: true;
+
+    // The pane grid: one or two in a row, three or four in a 2 × 2 (React's
+    // `panes-{n}` classes; a short four-up keeps the empty cells).
+    for pane[i] in CompareState.panes: ComparePaneView {
+        width: parent.width / (CompareState.panes.length >= 3 ? 2 : max(1, CompareState.panes.length));
+        height: parent.height / (CompareState.panes.length >= 3 ? 2 : 1);
+        x: (CompareState.panes.length >= 3 ? Math.mod(i, 2) : i * 1.0) * self.width;
+        y: (CompareState.panes.length >= 3 ? floor(i * 1.0 / 2) : 0 * 1.0) * self.height;
+        index: i;
+        pane: pane;
+        active: i == CompareState.focus;
+    }
+
+    // The short burst's note, top left: four-up says how many frames there are.
+    if CompareState.short-note != "": Rectangle {
+        x: Theme.space-3;
+        y: Theme.space-3;
+        width: min(note.preferred-width + 2 * Theme.space-3, parent.width / 2 - 2 * Theme.space-3);
+        height: note.preferred-height + 2 * Theme.space-1;
+        border-radius: Theme.radius-md;
+        background: #000000b3;
+        border-width: 1px;
+        border-color: #ffffff26;
+        note := Text {
+            x: Theme.space-3;
+            y: Theme.space-1;
+            width: parent.width - 2 * Theme.space-3;
+            height: parent.height - 2 * Theme.space-1;
+            text: CompareState.short-note;
+            color: #ffffff;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+        }
+    }
+
+    // The shared zoom tools, along the top: the presets, a stepper, the
+    // linked note and the 1/2/4 choice.
+    tools-plate := Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: Theme.space-3;
+        width: tools.preferred-width + 8px;
+        height: 36px;
+        border-radius: Theme.radius-lg;
+        background: #000000b3;
+        border-width: 1px;
+        border-color: #ffffff26;
+
+        tools := HorizontalLayout {
+            x: 4px;
+            y: 4px;
+            height: 28px;
+            spacing: 2px;
+            cross-axis-alignment: center;
+            Button {
+                text: @tr("Fit");
+                kind: ButtonKind.ghost;
+                tip: @tr("Fit to view (Space / Z)");
+                clicked => { CompareState.preset("fit"); }
+            }
+            Button {
+                text: "1:1";
+                kind: ButtonKind.ghost;
+                tip: @tr("100% on every photo");
+                clicked => { CompareState.preset("1:1"); }
+            }
+            Rectangle {
+                width: 1px;
+                height: 16px;
+                background: Theme.border;
+            }
+            Button {
+                text: "−";
+                kind: ButtonKind.ghost;
+                tip: @tr("Zoom out (−)");
+                clicked => { CompareState.zoom-step(-1); }
+            }
+            Button {
+                text: "+";
+                kind: ButtonKind.ghost;
+                tip: @tr("Zoom in (+)");
+                clicked => { CompareState.zoom-step(1); }
+            }
+            Rectangle {
+                width: 1px;
+                height: 16px;
+                background: Theme.border;
+            }
+            Text {
+                text: @tr("Linked");
+                color: #ffffffa0;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+                horizontal-alignment: center;
+                min-width: 48px;
+            }
+            for n in [1, 2, 4]: Button {
+                text: n;
+                kind: CompareState.count == n ? ButtonKind.primary : ButtonKind.ghost;
+                tip: n == 1 ? @tr("One photo") : @tr("{} photos side by side", n);
+                clicked => { CompareState.set-count(n); }
+            }
+        }
+    }
+
+    // The way back: Close, and Esc.
+    close-plate := Rectangle {
+        x: parent.width - self.width - Theme.space-3;
+        y: Theme.space-3;
+        width: close-row.preferred-width + 2 * Theme.space-2;
+        height: 32px;
+        border-radius: Theme.radius-md;
+        background: #000000b3;
+        border-width: 1px;
+        border-color: #ffffff26;
+        close-row := HorizontalLayout {
+            x: Theme.space-2;
+            y: (parent.height - self.height) / 2;
+            height: 20px;
+            spacing: Theme.space-1;
+            Text {
+                text: @tr("Close");
+                color: #ffffff;
+                font-size: Theme.font-xs;
+                font-weight: Theme.weight-medium;
+                vertical-alignment: center;
+            }
+            Rectangle {
+                width: kbd.preferred-width + 8px;
+                height: 16px;
+                border-radius: 3px;
+                background: #ffffff1f;
+                kbd := Text {
+                    width: parent.width;
+                    height: parent.height;
+                    text: "Esc";
+                    color: #ffffffa0;
+                    font-size: 10px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        close-ta := TouchArea {
+            accessible-role: button;
+            accessible-label: @tr("Close compare");
+            clicked => { CompareState.close(); }
+        }
+    }
+}

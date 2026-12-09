@@ -29,6 +29,7 @@ import {
 } from "panel/settings/settings-page.slint";
 import { WhatsNewSheet, WhatsNewState } from "panel/whats-new.slint";
 import { LoupePage, LoupeState, LoupeBox } from "panel/loupe.slint";
+import { ComparePage, CompareState, ComparePane } from "panel/compare.slint";
 import { FilmFrame, StripPlace } from "panel/filmstrip.slint";
 import { Breadcrumb, TitleBar, WindowEdges } from "panel/titlebar.slint";
 import { GridState, PhotoGrid } from "panel/photo-grid.slint";
@@ -65,6 +66,7 @@ export {
 } from "panel/settings/advanced.slint";
 export { WhatsNewState, WhatsNewEntry, WhatsNewSection } from "panel/whats-new.slint";
 export { LoupeState, LoupeBox } from "panel/loupe.slint";
+export { CompareState, ComparePane } from "panel/compare.slint";
 export { FilmFrame, StripPlace } from "panel/filmstrip.slint";
 export { Chrome, Breadcrumb } from "panel/titlebar.slint";
 export { GridState } from "panel/photo-grid.slint";
@@ -344,6 +346,7 @@ export component App inherits Window {
         label: AppState.page == "kit" ? @tr("Control kit")
             : AppState.page == "splash" ? @tr("Starting")
             : AppState.page == "loupe-demo" ? @tr("Loupe")
+            : AppState.page == "compare-demo" ? @tr("Compare")
             : @tr("Library"),
         clickable: false,
         mono: false,
@@ -804,6 +807,14 @@ export component App inherits Window {
     // The filmstrip and the loupe (L33), over mock frames.
     LoupePage {
         visible: AppState.page == "loupe-demo";
+        y: 40px;
+        height: parent.height - 40px;
+    }
+
+    // The compare view (L45), over mock frames: 1, 2 or 4 panes with one
+    // linked zoom.
+    ComparePage {
+        visible: AppState.page == "compare-demo";
         y: 40px;
         height: parent.height - 40px;
     }

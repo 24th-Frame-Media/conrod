@@ -56,15 +56,15 @@ pub struct Services {
 /// The zoom state of the stage: the photo's fit size, its own size, the
 /// scale that shows it at 1:1, and the view in hand.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Zoom {
-    stage: (f64, f64),
+pub(crate) struct Zoom {
+    pub(crate) stage: (f64, f64),
     /// The photo's size at scale 1: fit-contained in the stage, never
     /// enlarged past the photo's own pixels.
-    image: (f64, f64),
+    pub(crate) image: (f64, f64),
     /// The photo's own size.
-    natural: (f64, f64),
-    scale1to1: f64,
-    view: View,
+    pub(crate) natural: (f64, f64),
+    pub(crate) scale1to1: f64,
+    pub(crate) view: View,
 }
 
 /// The photo's fit size inside `stage` and the scale that shows it at its
@@ -91,7 +91,7 @@ fn fit(stage: (f64, f64), natural: (f64, f64)) -> ((f64, f64), f64) {
 }
 
 impl Zoom {
-    fn new(stage: (f64, f64), natural: (f64, f64)) -> Zoom {
+    pub(crate) fn new(stage: (f64, f64), natural: (f64, f64)) -> Zoom {
         let (image, scale1to1) = fit(stage, natural);
         Zoom {
             stage,
@@ -103,7 +103,7 @@ impl Zoom {
     }
 
     /// A new frame: its own shape, at fit.
-    fn rephoto(&mut self, natural: (f64, f64)) {
+    pub(crate) fn rephoto(&mut self, natural: (f64, f64)) {
         self.natural = natural;
         self.view = View::identity();
         let (image, scale1to1) = fit(self.stage, natural);
@@ -113,7 +113,7 @@ impl Zoom {
 
     /// The stage changed size: a fit stays a fit, a zoom keeps its scale
     /// but is held inside the new stage.
-    fn resize(&mut self, stage: (f64, f64)) {
+    pub(crate) fn resize(&mut self, stage: (f64, f64)) {
         let was_fit = self.view.scale <= 1.02;
         self.stage = stage;
         let (image, scale1to1) = fit(stage, self.natural);
@@ -127,12 +127,12 @@ impl Zoom {
         }
     }
 
-    fn max_scale(&self) -> f64 {
+    pub(crate) fn max_scale(&self) -> f64 {
         (16.0f64).max(self.scale1to1 * 4.0)
     }
 
     /// The picture's place in the stage: x, y, width, height.
-    fn rect(&self) -> (f64, f64, f64, f64) {
+    pub(crate) fn rect(&self) -> (f64, f64, f64, f64) {
         let (w, h) = (self.image.0 * self.view.scale, self.image.1 * self.view.scale);
         (
             self.stage.0 / 2.0 - w / 2.0 + self.view.x,
@@ -144,7 +144,7 @@ impl Zoom {
 
     /// A fractional box of the photo (x1, y1, x2, y2 of 0..1), in stage
     /// pixels.
-    fn box_rect(&self, box_: [f64; 4]) -> (f64, f64, f64, f64) {
+    pub(crate) fn box_rect(&self, box_: [f64; 4]) -> (f64, f64, f64, f64) {
         let (x1, y1) = self.on_stage((box_[0], box_[1]));
         let (x2, y2) = self.on_stage((box_[2], box_[3]));
         (x1, y1, x2 - x1, y2 - y1)
@@ -170,13 +170,13 @@ impl Zoom {
         )
     }
 
-    fn reset(&mut self) {
+    pub(crate) fn reset(&mut self) {
         self.view = View::identity();
     }
 
     /// Ask for `asked` scale, about `at` (stage pixels): a click puts the
     /// point in the middle, a wheel keeps it under the cursor.
-    fn zoom_to(&mut self, asked: f64, at: Option<(f64, f64)>, centre: bool) {
+    pub(crate) fn zoom_to(&mut self, asked: f64, at: Option<(f64, f64)>, centre: bool) {
         let scale = asked.clamp(1.0, self.max_scale());
         if scale <= 1.01 {
             self.reset();
@@ -202,16 +202,16 @@ impl Zoom {
         });
     }
 
-    fn zoom_factor(&mut self, factor: f64, at: (f64, f64)) {
+    pub(crate) fn zoom_factor(&mut self, factor: f64, at: (f64, f64)) {
         self.zoom_to(self.view.scale * factor, Some(at), false);
     }
 
-    fn step(&mut self, dir: i32) {
+    pub(crate) fn step(&mut self, dir: i32) {
         let factor = if dir > 0 { 1.3 } else { 1.0 / 1.3 };
         self.zoom_to(self.view.scale * factor, None, false);
     }
 
-    fn preset(&mut self, name: &str) {
+    pub(crate) fn preset(&mut self, name: &str) {
         match name {
             "fit" => self.reset(),
             "1:1" => self.zoom_to(self.scale1to1, None, false),
@@ -225,7 +225,7 @@ impl Zoom {
     }
 
     /// A click: Fit goes to 1:1 about the point, anything past it goes back.
-    fn toggle(&mut self, at: (f64, f64)) {
+    pub(crate) fn toggle(&mut self, at: (f64, f64)) {
         if self.view.scale > 1.05 {
             self.reset();
         } else {
@@ -235,7 +235,7 @@ impl Zoom {
 
     /// A double-click: Fit -> 1:1, any zoom -> Fit. Each click of the pair has
     /// already toggled, so this reads the state it lands on, not a count.
-    fn double_click(&mut self, at: (f64, f64)) {
+    pub(crate) fn double_click(&mut self, at: (f64, f64)) {
         if self.view.scale <= 1.05 {
             self.zoom_to(self.scale1to1, Some(at), true);
         } else {
@@ -245,7 +245,7 @@ impl Zoom {
 
     /// A drag of the picture: the offset moves by the pointer, held to the
     /// photo's edges.
-    fn pan(&mut self, dx: f64, dy: f64) {
+    pub(crate) fn pan(&mut self, dx: f64, dy: f64) {
         if self.view.scale <= 1.01 {
             return;
         }
@@ -264,7 +264,7 @@ impl Zoom {
     }
 
     /// Put a fractional box of the photo in the middle.
-    fn focus_box(&mut self, box_: [f64; 4]) {
+    pub(crate) fn focus_box(&mut self, box_: [f64; 4]) {
         self.view = focus_view(
             box_,
             self.stage.0,
@@ -278,29 +278,29 @@ impl Zoom {
 
 /// One frame of the demo, in the order the filmstrip walks.
 #[derive(Debug, Clone)]
-struct FrameRow {
-    id: i64,
-    name: String,
-    view: PathBuf,
-    thumb: PathBuf,
+pub(crate) struct FrameRow {
+    pub(crate) id: i64,
+    pub(crate) name: String,
+    pub(crate) view: PathBuf,
+    pub(crate) thumb: PathBuf,
     /// Height over width, as the strip's layout takes it.
-    aspect: f32,
-    width: f64,
-    height: f64,
-    stars: i32,
-    kept: bool,
-    picked: bool,
-    culled: bool,
-    rank: i32,
+    pub(crate) aspect: f32,
+    pub(crate) width: f64,
+    pub(crate) height: f64,
+    pub(crate) stars: i32,
+    pub(crate) kept: bool,
+    pub(crate) picked: bool,
+    pub(crate) culled: bool,
+    pub(crate) rank: i32,
 }
 
 /// A detection box of the selected frame: its identity, what it read, and
 /// where it is as fractions of the photo.
 #[derive(Debug, Clone)]
-struct BoxSpec {
-    id: i64,
-    label: String,
-    frac: [f64; 4],
+pub(crate) struct BoxSpec {
+    pub(crate) id: i64,
+    pub(crate) label: String,
+    pub(crate) frac: [f64; 4],
 }
 
 /// The whole demo's state. Plain data and service-free, so a callback that
@@ -341,7 +341,7 @@ fn lock(shared: &Shared) -> MutexGuard<'_, Inner> {
 
 /// The demo's frame rows: `count` mock ids from [`FIRST_ID`], a burst's worth
 /// of marks and shapes.
-fn rows(library: &Library, count: usize) -> Vec<FrameRow> {
+pub(crate) fn rows(library: &Library, count: usize) -> Vec<FrameRow> {
     (0..count)
         .map(|i| {
             let id = FIRST_ID + i as i64;
@@ -366,7 +366,7 @@ fn rows(library: &Library, count: usize) -> Vec<FrameRow> {
 /// The selected frame's detection boxes, as the review payload would carry
 /// them: full-frame pixels turned into fractions by
 /// `conrod_view::review::box_of`. A vehicle with its plate, and a face.
-fn boxes_for(row: &FrameRow) -> Vec<BoxSpec> {
+pub(crate) fn boxes_for(row: &FrameRow) -> Vec<BoxSpec> {
     let frame = ReviewFrame {
         id: row.id,
         path: row.name.clone(),
@@ -414,7 +414,7 @@ fn boxes_for(row: &FrameRow) -> Vec<BoxSpec> {
 }
 
 /// The selected frame's autofocus area, as `conrod_view::viewer` reads it.
-fn af_for(row: &FrameRow) -> Option<[f64; 4]> {
+pub(crate) fn af_for(row: &FrameRow) -> Option<[f64; 4]> {
     let frame = ReviewFrame {
         id: row.id,
         af_x1: Some(0.38),
@@ -429,7 +429,7 @@ fn af_for(row: &FrameRow) -> Option<[f64; 4]> {
 /// The dashed outline of a box `w` by `h`: segments of `dash` with `gap`
 /// between, walking the four sides. Slint's `Path` has no dash array, so the
 /// segments are the commands.
-fn dashed_box(w: f32, h: f32) -> String {
+pub(crate) fn dashed_box(w: f32, h: f32) -> String {
     const DASH: f32 = 6.0;
     const GAP: f32 = 4.0;
     let mut commands = String::new();

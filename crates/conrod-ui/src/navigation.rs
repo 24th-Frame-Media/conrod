@@ -39,6 +39,9 @@ pub enum Page {
     /// The loupe's QA page (`--page loupe-demo`): the viewer over the mock
     /// frames.
     LoupeDemo,
+    /// The compare view's QA page (`--page compare-demo`): panes over the
+    /// mock frames with one linked zoom.
+    CompareDemo,
     /// The AI settings card's QA page (`--page ai-settings`).
     AiSettings,
     /// The Import sheet's demo (`--page import`, `--sheet import`).
@@ -69,7 +72,7 @@ impl Page {
         Page::Settings,
     ];
 
-    pub const ALL: [Page; 16] = [
+    pub const ALL: [Page; 17] = [
         Page::Splash,
         Page::Shell,
         Page::Library,
@@ -83,6 +86,7 @@ impl Page {
         Page::StacksDemo,
         Page::GridDemo,
         Page::LoupeDemo,
+        Page::CompareDemo,
         Page::AiSettings,
         Page::Import,
         Page::Detections,
@@ -103,6 +107,7 @@ impl Page {
             Page::StacksDemo => "stacks-demo",
             Page::GridDemo => "grid-demo",
             Page::LoupeDemo => "loupe-demo",
+            Page::CompareDemo => "compare-demo",
             Page::AiSettings => "ai-settings",
             Page::Import => "import",
             Page::Detections => "detections",
@@ -135,6 +140,7 @@ impl Page {
             Page::StacksDemo => tx("Stacks").to_string(),
             Page::GridDemo => tx("Review").to_string(),
             Page::LoupeDemo => tx("Loupe").to_string(),
+            Page::CompareDemo => tx("Compare").to_string(),
             Page::AiSettings => tx("Settings").to_string(),
             Page::Import => tx("Import photos").to_string(),
             Page::Detections => tx("Detections").to_string(),
@@ -294,6 +300,7 @@ pub fn crumbs(page: Page, album: Option<&str>, photo: Option<&str>) -> Vec<Crumb
         | Page::StacksDemo
         | Page::GridDemo
         | Page::LoupeDemo
+        | Page::CompareDemo
         | Page::Import
         | Page::Detections => {
             vec![Crumb::here(&Page::Library.title())]

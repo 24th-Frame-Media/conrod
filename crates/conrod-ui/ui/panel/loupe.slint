@@ -194,7 +194,13 @@ export component Loupe inherits Rectangle {
     in property <bool> scale-over-one: false;
     /// A frame exists and there is a grid to go back to: G and the button.
     in property <bool> closable: false;
+    /// A compare pane: the stage keeps its picture, its boxes and its
+    /// gestures, but the page owns the keys and the tools (Compare has one
+    /// shared zoom bar and one key handler for every pane).
+    in property <bool> compact: false;
 
+    /// The stage was pressed: a compare pane takes the focus with it.
+    callback activated();
     /// The wheel over the stage: the unscaled delta, at the pointer.
     callback wheel(float, length, length);
     /// A drag of the picture, in stage pixels.
@@ -219,6 +225,11 @@ export component Loupe inherits Rectangle {
     accessible-role: image;
     accessible-label: @tr("Photo stage");
 
+    // A compact stage is made after the window has its size (a compare pane
+    // appears with its frame): its width and height are born final, so
+    // `changed` never fires and the host would never learn the stage. Report
+    // once at creation too.
+    init => { if (root.compact) { root.stage-sized(self.width, self.height); } }
     changed width => { root.stage-sized(self.width, self.height); }
     changed height => { root.stage-sized(self.width, self.height); }
 
@@ -342,7 +353,8 @@ export component Loupe inherits Rectangle {
         pointer-event(e) => {
             root.activity();
             if (e.kind == PointerEventKind.down) {
-                keys.focus();
+                root.activated();
+                if (!root.compact) { keys.focus(); }
                 self.down-x = self.mouse-x;
                 self.down-y = self.mouse-y;
                 self.last-x = self.mouse-x;
@@ -392,6 +404,9 @@ export component Loupe inherits Rectangle {
     // + and - steps, F cycles the boxes, Home/End the burst's ends, G the grid.
     keys := FocusScope {
         key-pressed(e) => {
+            // A compare pane has no keys of its own: the window's hotkey
+            // table (`hotkeys::action`, scope compare) has them.
+            if (root.compact) { return reject; }
             root.activity();
             if (e.modifiers.control || e.modifiers.meta || e.modifiers.alt) { return reject; }
             if (e.text == "l" || e.text == "L") { root.toggle-labels(); return accept; }
@@ -407,6 +422,7 @@ export component Loupe inherits Rectangle {
             return reject;
         }
         key-released(e) => {
+            if (root.compact) { return reject; }
             if (e.text == " ") {
                 ta.space-held = false;
                 if (!ta.space-panned) { root.toggle-zoom(ta.mouse-x, ta.mouse-y); }
