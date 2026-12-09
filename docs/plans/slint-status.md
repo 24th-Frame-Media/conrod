@@ -45,7 +45,7 @@ Branch: `feat/slint-ui` · Plan: `docs/plans/slint-port.md` · Orchestrator: Sub
 | L44a-shoot | merged | ses_da91c5ea3ffedu6G4zTRonKNm0 | slint/L44a-shoot | f890958 | GroupingFields shared; WorkflowSettings (identify order block, Settings-only) still unbuilt -> L52b; DeepSeek; owns WorkflowSettings; L44b todo |
 | L45-loupe-compare | running | ses_da6421aefffezv3Ijl4S5IbDty | slint/L45-loupe-compare | | SubQ |
 | L46a-import | merged | ses_dab21a1d6ffe6cgssrXYPpEIpE | slint/L46a-import | 1919363 | DeepSeek; L46b advanced todo |
-| L46b-import | running | ses_da6421ae9ffeXtNwfcDpOMXkCo | slint/L46b-import | | DeepSeek; advanced block, grouping, entry list |
+| L46b-import | merged | ses_da523bfc3ffeGZMzD42XpyIV0X | slint/L46b-import | 23dcddf | SubQ takeover after the outage; advanced block, policy body, entry list, pick_entries_file |
 | L47b-flow | merged | ses_da91ca77dffe3Ha0vPnpQq4Cbk | slint/L47b-flow | 25fb3fc / fc08c59 | open: live ScanLive refresh; DeepSeek; L47c workers todo |
 | L47a-scan | merged | ses_dabc0c9feffe0qKSu9xyR8W2rO | slint/L47a-scan | 4adb5df / merge after 3ccd991 | open: hero/notice actions local, need shell wiring; DeepSeek; L47b flow, L47c workers todo |
 | L48-identify | todo | | | | |
@@ -218,3 +218,6 @@ Screens are built standalone (`--page`/`--sheet` demos); these joins are owed:
   Rule: assign `openrouter/meta/muse-ember-1.1:free` and `opencode-go/muse-ember-1.1-free`
   round-robin across lanes (the 7 running lanes were all sent opencode-go, so the next ones start on
   OpenRouter, then alternate).
+- NOTE 2026-12-10: commit `4067340` is labelled "docs: L46b merged" but contains only the
+  scripts/slint-run.sh change that builds our crates at opt-level 0 (a docs commit swept up the
+  uncommitted wrapper edit). The L46b merge itself is `23dcddf` + its merge commit.
