@@ -57,7 +57,7 @@ Branch: `feat/slint-ui` · Plan: `docs/plans/slint-port.md` · Orchestrator: Sub
 | L52a-ai | merged | ses_dab217c4bffeb1dJ9uIFIqS4DQ | slint/L52a-ai | a92d5de | SubQ; L52b todo |
 | L53a-wizard | merged | ses_dabc0b9baffepg45bCInm7LJ3L | slint/L53a-wizard | e4afc41 / cc7a5d0 | in SHEET:wizard slot; DeepSeek; L53b todo |
 | L53b-lightroom | running | ses_da4f0c099ffet4gbLiZUB2wvsr | slint/L53b-lightroom | | SubQ #max; Lightroom tab only (About is L51) |
-| L60-os | running | ses_da79f1097ffeophxDIZvYuAZB5 | slint/L60-os | | SubQ; single instance, tray, taskbar, drop, open, dialogs |
+| L60-os | merged | ses_da79f1097ffeophxDIZvYuAZB5 | slint/L60-os | 2047821 / 6ec4346 | open: import controller must be installed by the shell for drops, prompt/confirm callers; Windows parts need the laptop gate |
 | L61-updater | merged (Rust half) | ses_dad0aad80ffe1kgTOZuGKzyXZe | slint/L61-updater | 8c5260c / merge 3a7a3d6 | 24 UI tests, xwin pass; settings UI deferred to L51 |
 | L70-parity | todo | | | | |
 | L71-cutover | todo | | | | |
