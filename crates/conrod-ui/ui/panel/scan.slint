@@ -16,6 +16,7 @@ import {
 import { ScanFlow } from "scan-flow.slint";
 import { ScanRecentStrip, ScanWorkers, ScanWorkersState } from "scan-workers.slint";
 import { WorkerPanel } from "worker-panel.slint";
+import { FrameDetailCard, IdentifyDetailState } from "identify-detail.slint";
 
 /// One figure in the "Found so far" line.
 export struct ScanFoundRow {
@@ -614,7 +615,11 @@ component DetailsFold inherits VerticalLayout {
         ScanFlow { // L47b: the flowchart column
             width: 100%;
         }
-        if ScanWorkersState.rail-under: VerticalLayout { // L47c: the worker lanes, the rail under them
+        // L48b: a recent card's frame opens its own page in place of the grid.
+        if IdentifyDetailState.picked == "frame": FrameDetailCard {
+            width: 100%;
+        }
+        if IdentifyDetailState.picked != "frame" && ScanWorkersState.rail-under: VerticalLayout { // L47c: the worker lanes, the rail under them
             width: 100%;
             spacing: Theme.space-4;
             ScanWorkers {
@@ -624,7 +629,7 @@ component DetailsFold inherits VerticalLayout {
                 width: 100%;
             }
         }
-        if !ScanWorkersState.rail-under: HorizontalLayout { // L47c: the worker lanes and the worker-count rail
+        if IdentifyDetailState.picked != "frame" && !ScanWorkersState.rail-under: HorizontalLayout { // L47c: the worker lanes and the worker-count rail
             width: 100%;
             spacing: Theme.space-4;
             ScanWorkers {

@@ -160,6 +160,8 @@ export global ScanWorkersState {
     callback show-all-now(bool);
     callback fewer(string);
     callback more(string);
+    /// A recent card was picked: the frame's own page opens.
+    callback open-frame(int);
 }
 
 // One corner bracket of the HUD frame: an L, 16 px, a step in from the edge.
@@ -600,6 +602,7 @@ component RecentCard inherits Rectangle {
     }
     TipArea {
         words: root.frame.aria;
+        clicked => { ScanWorkersState.open-frame(root.frame.image-id); }
     }
 }
 

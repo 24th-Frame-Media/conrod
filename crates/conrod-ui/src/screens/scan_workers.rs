@@ -51,7 +51,7 @@ use crate::images::thumbs::{ThumbEvent, ThumbService, ThumbSettings, VISIBLE};
 use crate::images::Pending;
 use crate::{
     App, AppState, ScanFlowState, ScanLaneRow, ScanLegendRow, ScanLive, ScanPoolRow, ScanRecentRow,
-    ScanStepSeg, ScanWorkersState, Shell, WorkerLane,
+    ScanState, ScanStepSeg, ScanWorkersState, Shell, WorkerLane,
 };
 
 /// The grid's lane budget before the overflow cue asks "Show all".
@@ -1432,9 +1432,29 @@ fn wire(ctl: &Rc<Ctl>) {
             controller.step_pool(&app, key.as_str(), 1);
         });
     }
+    let weak = ctl.app.clone();
+    let controller = ctl.clone();
+    if let Some(app) = weak.upgrade() {
+        app.global::<ScanWorkersState>()
+            .on_open_frame(move |image_id| {
+                let Some(app) = weak.upgrade() else { return };
+                controller.open_frame(&app, image_id as i64);
+            });
+    }
 }
 
 impl Ctl {
+    /// One recent card picked: open the frame's page in the Details fold.
+    fn open_frame(&self, app: &App, image_id: i64) {
+        let recent = self.recent.borrow();
+        let Some(frame) = recent.iter().find(|frame| frame.image_id == image_id) else {
+            return;
+        };
+        let image = self.images.borrow().get(&image_id).cloned();
+        crate::screens::identify_detail::show_frame(app, frame, image);
+        app.global::<ScanState>().set_details_open(true);
+    }
+
     /// One press of a pool's − or +: clamp into the pool's own range, show it
     /// at once (React does the same), then save the one key the pool owns.
     fn step_pool(&self, app: &App, key: &str, delta: i64) {
@@ -1518,7 +1538,7 @@ mod tests {
 
     use crate::bridge::{EngineApi, Snapshots};
     use crate::testing::window;
-    use crate::{AppState, Shell};
+    use crate::{AppState, IdentifyDetailState, Shell};
     use conrod_view::review_types::ReviewPayload;
 
     #[derive(Default)]
@@ -1825,6 +1845,27 @@ mod tests {
         assert_eq!(first.aria, "DSC_1046.CR3 · Sharp");
         assert!(at(&app, &first.aria).is_some(), "the newest frame is named");
         assert_eq!(scan.get_recent().row_data(2).unwrap().verdict, "Blurred");
+    }
+
+    #[test]
+    fn a_recent_card_opens_the_frames_page_in_the_fold() {
+        let (app, _, _) = page("running-details");
+        let frame = fixture_recent().into_iter().next().expect("a recent frame");
+        app.global::<ScanWorkersState>()
+            .invoke_open_frame(frame.image_id as i32);
+        assert!(
+            app.global::<ScanState>().get_details_open(),
+            "picking a card opens the fold"
+        );
+        let detail = app.global::<IdentifyDetailState>();
+        assert_eq!(detail.get_picked(), "frame");
+        assert_eq!(
+            detail.get_frame_file(),
+            frame.file.clone().unwrap_or_default().as_str()
+        );
+        assert_eq!(detail.get_frame_facts().row_count(), 6);
+        assert!(!detail.get_autofocus().is_empty());
+        assert!(at(&app, "Back to workers").is_some());
     }
 
     #[test]
