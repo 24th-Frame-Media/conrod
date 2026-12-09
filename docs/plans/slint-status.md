@@ -149,6 +149,11 @@ Screens are built standalone (`--page`/`--sheet` demos); these joins are owed:
 - Settings edits from L52a's AI view persist through L51a's save bar.
 - Drop overlay + folder drop (L60) -> import sheet `folder-edited`.
 - Presets: `settings.preset_overrides` read now; switch to the capability command when the engine lands it.
+- Library (L49a): card/primary/menu actions record `LibraryState.last-action` (`open:<id>`,
+  `resume:<id>`, `identify:<id>`, `import`, `statistics`, `setup`) -> shell navigation; refresh jobs
+  after a rescan; merge the pump's `Status.queue` into the live queue view; window-wide toast host.
+- Known (L50a): Settings > About "Open known vehicles" must show KnownPage with
+  `show-host-chrome: false`.
 - Hotkey follow-ups (L35 open): Review page must bind Shell.hotkey verbs (undo, redo, next-burst,
   next-undecided, stack-keep, stack-cull, stars, clear) and mount GridState; Compare keys await L45;
   sheets need Tab trapping via Sheet.stepped (shortcuts sheet); Escape's third step (clear selection /
