@@ -82,6 +82,18 @@ pub enum Mark {
     CullStack,
 }
 
+/// Compare's own keys (`Compare.tsx:75-90`): the focused pane's zoom, and
+/// the toggles that reach every pane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompareKey {
+    ToggleZoom,
+    ZoomIn,
+    ZoomOut,
+    Labels,
+    Boxes,
+    CycleBox,
+}
+
 /// One thing a key does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
@@ -108,6 +120,8 @@ pub enum Action {
     Enter,
     OpenViewer,
     SetView(View),
+    /// The compare surface's own keys.
+    Compare(CompareKey),
 }
 
 /// Whether a page id names React's `Review` (the shell's id is lowercase).
@@ -195,6 +209,22 @@ pub fn action(press: &Press, scope: &Scope) -> Option<Action> {
     }
     if key == "?" {
         return Some(Action::ToggleHelp);
+    }
+    // Compare's own window listener runs beside React's hotkey table; here
+    // the two are one table, and Compare comes first so Space zooms a pane
+    // instead of opening the loupe over it.
+    if (scope.page == "compare-demo" || (is_review(scope.page) && scope.view == "compare"))
+        && !scope.sheet_open
+    {
+        match key.as_str() {
+            "z" | " " => return Some(Action::Compare(CompareKey::ToggleZoom)),
+            "+" | "=" => return Some(Action::Compare(CompareKey::ZoomIn)),
+            "-" | "_" => return Some(Action::Compare(CompareKey::ZoomOut)),
+            "l" => return Some(Action::Compare(CompareKey::Labels)),
+            "o" => return Some(Action::Compare(CompareKey::Boxes)),
+            "f" => return Some(Action::Compare(CompareKey::CycleBox)),
+            _ => {}
+        }
     }
     if matches!(key.as_str(), "+" | "=" | "-" | "_") && !scope.sheet_open && takes_size(scope) {
         let delta = if key == "+" || key == "=" { 1 } else { -1 };
@@ -650,6 +680,60 @@ mod tests {
             ..press("x")
         };
         assert_eq!(action(&meta, &review()), None);
+    }
+
+    #[test]
+    fn compare_keys_zoom_the_focused_pane_and_reach_every_pane() {
+        fn compare() -> Scope<'static> {
+            Scope {
+                view: "compare",
+                ..review()
+            }
+        }
+        assert_eq!(
+            action(&press("z"), &compare()),
+            Some(Action::Compare(CompareKey::ToggleZoom))
+        );
+        assert_eq!(
+            action(&press(" "), &compare()),
+            Some(Action::Compare(CompareKey::ToggleZoom)),
+            "Space zooms the pane, not the loupe"
+        );
+        for (key, wanted) in [
+            ("+", CompareKey::ZoomIn),
+            ("=", CompareKey::ZoomIn),
+            ("-", CompareKey::ZoomOut),
+            ("_", CompareKey::ZoomOut),
+            ("l", CompareKey::Labels),
+            ("o", CompareKey::Boxes),
+            ("f", CompareKey::CycleBox),
+        ] {
+            assert_eq!(action(&press(key), &compare()), Some(Action::Compare(wanted)), "{key}");
+        }
+        // The demo page has the same surface.
+        let demo = Scope {
+            page: "compare-demo",
+            view: "",
+            ..review()
+        };
+        assert_eq!(
+            action(&press("l"), &demo),
+            Some(Action::Compare(CompareKey::Labels))
+        );
+        // The grid and the loupe keep their own keys.
+        assert_eq!(action(&press("z"), &review()), None);
+        assert_eq!(action(&press("l"), &Scope { view: "loupe", ..review() }), None);
+        assert_eq!(
+            action(
+                &press("f"),
+                &Scope {
+                    sheet_open: true,
+                    ..compare()
+                }
+            ),
+            None,
+            "a sheet owns the keys"
+        );
     }
 
     #[test]

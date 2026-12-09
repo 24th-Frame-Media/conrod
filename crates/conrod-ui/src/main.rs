@@ -178,6 +178,17 @@ fn run() -> Result<(), String> {
             cli.zoom.as_deref(),
         ));
     }
+    // The compare demo (L45): the same mock frames in 1, 2 or 4 panes with one
+    // linked zoom, and its pane count from the stored choice.
+    let mut compare: Option<screens::compare_ctl::Services> = None;
+    if cli.page == "compare-demo" {
+        compare = Some(screens::compare_ctl::install(
+            &app,
+            cli.frames,
+            cli.panes,
+            &root,
+        ));
+    }
     screens::scan::install(&app, cli.state.as_deref());
     screens::scan_flow::install(&app, cli.state.as_deref(), exec.clone());
     // The Library page (L49a). Its albums are the browser mock's until the
@@ -536,8 +547,9 @@ fn run() -> Result<(), String> {
     drop(adopt);
     drop(tick);
     drop(capture_timer);
-    // The loupe's image threads stop with the window's services.
+    // The loupe's and compare's image threads stop with the window's services.
     drop(loupe);
+    drop(compare);
 
     // The last choices a drag made, written whole.
     if let Err(error) = shell.borrow_mut().prefs.flush() {
@@ -921,6 +933,7 @@ fn crumb_targets(page: Page) -> Vec<Option<Page>> {
         | Page::StacksDemo
         | Page::GridDemo
         | Page::LoupeDemo
+        | Page::CompareDemo
         | Page::Import => vec![None],
     }
 }
@@ -1415,6 +1428,21 @@ fn install_hotkeys(app: &App, shell: Rc<RefCell<ShellState>>) {
                 open_viewer(&app, &mut state);
             }
             hotkeys::Action::SetView(chosen) => set_review_view(&app, &mut state, chosen),
+            // Compare's own keys, performed on its surface: the focused
+            // pane's zoom, and the toggles every pane follows.
+            hotkeys::Action::Compare(key) => {
+                let compare = app.global::<CompareState>();
+                match key {
+                    hotkeys::CompareKey::ToggleZoom => {
+                        compare.invoke_toggle_zoom(compare.get_focus())
+                    }
+                    hotkeys::CompareKey::ZoomIn => compare.invoke_zoom_step(1),
+                    hotkeys::CompareKey::ZoomOut => compare.invoke_zoom_step(-1),
+                    hotkeys::CompareKey::Labels => compare.invoke_toggle_labels(),
+                    hotkeys::CompareKey::Boxes => compare.invoke_toggle_boxes(),
+                    hotkeys::CompareKey::CycleBox => compare.invoke_cycle_box(),
+                }
+            }
             // The Review surface's own verbs: forwarded with the row's name and
             // argument, for the screen that owns the frames.
             hotkeys::Action::NextBurst(delta) => {
@@ -1612,6 +1640,8 @@ struct Cli {
     window_size: Option<(f32, f32)>,
     /// The loupe demo's zoom: `fit`, `1:1`, `2:1`, or a scale number.
     zoom: Option<String>,
+    /// The compare demo's pane count: 1, 2 or 4.
+    panes: Option<i64>,
     press: Option<String>,
     keys: Option<String>,
     sheet: Option<String>,
@@ -1666,6 +1696,13 @@ impl Cli {
                     );
                 }
                 "--zoom" => cli.zoom = Some(value("--zoom")?),
+                "--panes" => {
+                    let text = value("--panes")?;
+                    cli.panes = Some(
+                        text.parse()
+                            .map_err(|error| format!("--panes {text}: {error}"))?,
+                    );
+                }
                 "--help" | "-h" => cli.help = true,
                 other => return Err(format!("unknown argument {other}\n{}", usage())),
             }
@@ -1686,8 +1723,8 @@ fn usage() -> &'static str {
   --dev                  the isolated development instance (~/.conrod-dev, [DEV] title)
   --page NAME            the page to open: splash, shell, library, review, loupe,
                          compare, scan, identify, known, benchmark, settings, kit,
-                         grid-demo, stacks-demo, loupe-demo, ai-settings, import,
-                         wizard
+                         grid-demo, stacks-demo, loupe-demo, compare-demo,
+                         ai-settings, import, wizard
                          (default: start-up lands on library, or the wizard)
   --tab NAME             the section a page opens on (Settings)
   --state NAME           open a page in this state (screens from L11)
@@ -1697,6 +1734,7 @@ fn usage() -> &'static str {
   --sheet NAME           open a sheet before the snapshot (sheets from L13)
   --step N               the wizard screen to open on, 0 to 4 (L53a)
   --zoom NAME            the loupe demo's zoom: fit, 1:1, 2:1, or a number
+  --panes N              the compare demo's pane count: 1, 2 or 4
   --press KEY            press a key before the snapshot
   --keys \"...\"           send these keys before the snapshot"
 }

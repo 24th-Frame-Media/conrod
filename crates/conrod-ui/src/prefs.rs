@@ -21,6 +21,8 @@ use conrod_view::layout::{
 
 /// The pref that names the palette: `charcoal`, `grey` or `light`.
 pub const THEME_KEY: &str = "conrod-theme";
+/// Compare's pane count (1, 2 or 4), React's `conrod.comparePanes`.
+pub const COMPARE_PANES_KEY: &str = "conrod.comparePanes";
 /// The sidebar's width, one choice for the whole app rather than per mode.
 pub const SIDE_WIDTH_KEY: &str = "conrod.layout.sideW";
 /// How long after the last change the file is written.
@@ -253,6 +255,16 @@ impl Prefs {
     pub fn set_section_open(&mut self, mode: LayoutMode, id: &str, open: bool) {
         self.set(&section_key(mode, id), if open { "1" } else { "0" });
     }
+
+    /// Compare's pane count: one, two or four, two unless a valid one is
+    /// stored (React's `parsePanes`).
+    pub fn compare_panes(&self) -> i64 {
+        conrod_view::compare_panes::parse_panes(self.get(COMPARE_PANES_KEY))
+    }
+
+    pub fn set_compare_panes(&mut self, count: i64) {
+        self.set(COMPARE_PANES_KEY, count.to_string());
+    }
 }
 
 #[cfg(test)]
@@ -338,6 +350,20 @@ mod tests {
         assert_eq!(prefs.theme(), "charcoal");
         prefs.set_theme("grey");
         assert_eq!(prefs.get(THEME_KEY), Some("grey"));
+    }
+
+    #[test]
+    fn the_compare_pane_count_round_trips_and_reads_only_offered_counts() {
+        let file = TempFile::new("compare-panes");
+        let mut prefs = Prefs::load(&file.0);
+        assert_eq!(prefs.compare_panes(), 2, "two is the default");
+        prefs.set_compare_panes(4);
+        prefs.flush().expect("the file writes");
+        assert_eq!(Prefs::load(&file.0).compare_panes(), 4);
+        // Anything else stored is the default again.
+        let mut prefs = Prefs::load(&file.0);
+        prefs.set(COMPARE_PANES_KEY, "3");
+        assert_eq!(prefs.compare_panes(), 2);
     }
 
     #[test]
