@@ -3,10 +3,17 @@
 
 //! `--snapshot`: the window as drawn, written as a PNG once it is idle.
 //!
-//! The rule is greycard's: wait until no image is being decoded
+//! The rule follows greycard's: wait until no image is being decoded
 //! ([`crate::images::PENDING`]) and two frames have gone by with nothing
-//! redrawn, then take the window's own pixels. A run that never settles still
-//! writes at 20 s so a broken screen reports rather than hangs.
+//! redrawn, then take the window's own pixels. A screen that keeps animating
+//! on purpose (a visible spinner) never stops redrawing, so once nothing has
+//! been pending for [`SETTLE`] the window is taken as it is - greycard waits
+//! for the work to be quiet and then a fixed moment, never for the frames to
+//! stop. A run that never settles still writes at 20 s so a broken screen
+//! reports rather than hangs.
+//!
+//! The frame count comes through [`crate::window_events`]: Slint keeps one
+//! winit event filter per window, and the chrome wants the same events.
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -22,15 +29,18 @@ pub static RENDERED: AtomicUsize = AtomicUsize::new(0);
 /// Whether a capture failed; `main` turns this into a non-zero exit.
 pub static FAILED: AtomicBool = AtomicBool::new(false);
 
+/// How long nothing may be pending before a still-animating window is taken
+/// as it is: twice the longest fade the window runs (200 ms) with room to
+/// spare, so a one-shot transition has finished drawing.
+const SETTLE: Duration = Duration::from_millis(800);
+
 /// Count the frames the backend draws, for the idle test.
 pub fn install(app: &App) {
-    use slint::winit_030::WinitWindowAccessor;
-    app.window().on_winit_window_event(|_window, event| {
+    crate::window_events::on_window_event(app, |_window, event| {
         use slint::winit_030::winit::event::WindowEvent;
         if matches!(event, WindowEvent::RedrawRequested) {
             RENDERED.fetch_add(1, Ordering::Relaxed);
         }
-        slint::winit_030::EventResult::Propagate
     });
 }
 
@@ -45,6 +55,8 @@ pub fn schedule(app: &App, path: std::path::PathBuf, keys: Vec<String>) -> slint
     let started = Instant::now();
     let mut last = 0usize;
     let mut idle = 0u32;
+    // When nothing was pending: the settle clock behind the frames' own idle.
+    let mut quiet_since: Option<Instant> = None;
     let mut done = false;
     let mut keys: std::collections::VecDeque<String> = keys.into();
     let mut keys_sent_at: Option<Instant> = None;
@@ -74,13 +86,23 @@ pub fn schedule(app: &App, path: std::path::PathBuf, keys: Vec<String>) -> slint
             }
             let rendered = RENDERED.load(Ordering::Relaxed);
             let pending = crate::images::PENDING.load(Ordering::Relaxed);
+            if pending == 0 {
+                quiet_since.get_or_insert_with(Instant::now);
+            } else {
+                quiet_since = None;
+            }
             if pending == 0 && rendered > 0 && rendered == last {
                 idle += 1;
             } else {
                 idle = 0;
             }
             last = rendered;
-            if idle < 2 && started.elapsed() < Duration::from_secs(20) {
+            // Two quiet frames, or a window that is only still animating:
+            // nothing pending for SETTLE, which a spinner never satisfies
+            // the frames' way.
+            let quiet = idle >= 2 && rendered > 0;
+            let settled = quiet_since.is_some_and(|at| at.elapsed() >= SETTLE);
+            if !quiet && !settled && started.elapsed() < Duration::from_secs(20) {
                 return;
             }
             done = true;
