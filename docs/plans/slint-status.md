@@ -49,6 +49,7 @@ Branch: `feat/slint-ui` · Plan: `docs/plans/slint-port.md` · Orchestrator: Sub
 | L48-identify | todo | | | | |
 | L49a-library | running | ses_dab218f15ffeVM4X357GrBrDFO | slint/L49a-library | | DeepSeek; L49b global stats todo |
 | L50a-known | merged | ses_da91c9456ffec9FNkAAJTuQJe7 | slint/L50a-known | aa144c4 | open: L51 must host it from Settings > About (show-host-chrome: false); L50b todo |
+| L50b-bench | running | ses_da6ec6584ffeGbMd2vyBW6ozbt | slint/L50b-bench | | DeepSeek |
 | L51a-settings | merged | ses_dabc0da1bffe4Uu9bXTMwZCFuS | slint/L51a-settings | b5a6a97 / 4297879 | hosts AiSettingsView |
 | L51b-settings | running | ses_da91c7350ffeUtkdGe2AlpfP4J | slint/L51b-settings | | SubQ; maintenance, about/updates, advanced, Display section |
 | L52a-ai | merged | ses_dab217c4bffeb1dJ9uIFIqS4DQ | slint/L52a-ai | a92d5de | SubQ; L52b todo |
