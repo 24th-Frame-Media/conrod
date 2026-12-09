@@ -418,6 +418,12 @@ fn run() -> Result<(), String> {
     let detections_state = cli.state.clone();
     // The Review page's bar (L40a) is mounted by the shell's PAGE:review slot.
     let review_page = page == "review";
+    // The Review inspector (L42) rides in the shell's right pane on the same
+    // page; `--state subjects|burst` opens its tab, and a demo or snapshot
+    // run (`--mock`, or any `--state`) shows the pane the compact default
+    // would hide.
+    let inspector_state = cli.state.clone();
+    let inspector_force = cli.mock || cli.state.is_some();
     let shoot_settings_demo = cli.sheet.as_deref() == Some("shoot-settings")
         || cli.page.eq_ignore_ascii_case("shoot-settings");
     let known_sample = cli.mock;
@@ -443,6 +449,7 @@ fn run() -> Result<(), String> {
         let library = library.clone();
         let benchmark_truth = benchmark_truth.clone();
         let global_stats = global_stats.clone();
+        let inspector_state = inspector_state.clone();
         adopt.start(
             slint::TimerMode::Repeated,
             Duration::from_millis(50),
@@ -502,6 +509,16 @@ fn run() -> Result<(), String> {
                         // title, steps, counts and the four menus over it.
                         if review_page {
                             screens::review_top::install(&app, Some(engine.clone()));
+                        }
+                        // The Review inspector (L42): head, decide, stars,
+                        // the Photo/Subjects/Burst tabs over the same album.
+                        if review_page {
+                            screens::inspector::install(
+                                &app,
+                                Some(engine.clone()),
+                                inspector_state.as_deref(),
+                                inspector_force,
+                            );
                         }
                         // The stack grid's demo page: the mock album as
                         // bursts, with the drawer (`--page stacks-demo`).

@@ -48,6 +48,7 @@ import { ShortcutsSheet } from "panel/shortcuts.slint";
 import { WizardSheet } from "panel/wizard.slint";
 import { LibraryCardRow, LibraryPage, LibraryState } from "panel/library.slint";
 import { DetectionsPage } from "panel/detections.slint";
+import { InspectorPanel } from "panel/inspector.slint";
 import {
     GlobalStatsSheet, GlobalStatsState, StatsTileView, GearRowView, BucketRowView,
     QualitySegView, MiniStatView,
@@ -115,6 +116,7 @@ export { ChipData, RangeFacet, BarPart, ToastNote } from "controls.slint";
 export {
     DetectionsState, DetectionRow, EvidenceRow, EvidenceValue, EditFieldData, MetaItem,
 } from "panel/detections.slint";
+export { InspectorState, InspectorTag, InspectorRow, InspectorBurstFrame } from "panel/inspector.slint";
 
 /// One row of the sidebar's Albums list, from the engine's `jobs` reply.
 export struct AlbumRow {
@@ -669,6 +671,12 @@ export component App inherits Window {
             if Shell.insp-live && !Shell.insp-hidden: SidePane {
                 width: Shell.insp-width;
                 title: @tr("Photo details");
+                // PAGE:inspector — the Review inspector (L42) in the shell's
+                // right pane: head, decide, stars and its three tabs.
+                InspectorPanel {
+                    vertical-stretch: 1;
+                    width: 100%;
+                }
             }
         }
 

@@ -1,0 +1,1221 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The Review inspector (`--page review`'s right pane), split lane L42.
+//!
+//! `ui/panel/inspector.slint` draws what this fills: the head (car, file,
+//! camera, date), the decide buttons and stars, the why note, the three tabs
+//! (Photo, Subjects, Burst) and the burst box. React is the reference
+//! (`frontend/src/components/Inspector.tsx`); every word is computed here
+//! through the ported conrod-view modules: `inspector` for the head and the
+//! Photo tab's details, `shot`/`composition`/`moments` for the Photo tab,
+//! `review` for the facts (the classifier line included), the excluded test
+//! and the why note, `decisions` for the marks and the stack actions, and
+//! `stacks` for the burst the frame sits in.
+//!
+//! The Subjects tab hosts L43's merged detections panel: this controller
+//! hands it the kind-filtered review for the frame on show
+//! (`detections_ctl::install_review`, the `filterByKind` rule staying here in
+//! `conrod_view::inspector::filter_by_kind`) and passes the empty message
+//! React passes. A mark is applied locally at once (React's optimistic
+//! decide) and sent to the bridge off the UI thread; burst actions send one
+//! mark per frame (there is no mark-many bridge command yet).
+
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use conrod_core::moments::vocabulary as moments_vocabulary;
+use conrod_core::profile::{Lanes, ShootPreset};
+use conrod_view::composition::composition_labels;
+use conrod_view::decisions::{apply_decision, low_star_badge, stack_decision, KeepId, MarkValues};
+use conrod_view::i18n::{t, tn};
+use conrod_view::inspector::{
+    car_detail, car_title, classifier_line, detail_rows, filter_by_kind, people_boxes_only,
+    position_line, review_kind, shot_lines, star_source, ReviewKind,
+};
+use conrod_view::moments::{describe, lift_note, moments_of};
+use conrod_view::preset_policy;
+use conrod_view::review::{self, frame_excluded, ReviewFrameFacts};
+use conrod_view::stacks::{self, Stack};
+use conrod_view::subjects::VEHICLES;
+use conrod_view::types::{Frame, Review};
+use conrod_view::wizard::WIZARD_GROUPS;
+use serde_json::{json, Value};
+use slint::{ComponentHandle, Image, Model, VecModel};
+
+use crate::bridge::api::Api;
+use crate::bridge::exec::Exec;
+use crate::bridge::EngineApi;
+use crate::images::thumbs::{ThumbEvent, ThumbService, ThumbSettings, MARGIN};
+use crate::images::Pending;
+use crate::screens::detections_ctl;
+use crate::{
+    App, DetectionsState, InspectorBurstFrame, InspectorRow, InspectorState, InspectorTag, Shell,
+};
+
+/// How often the controller looks for landed burst thumbnails.
+const TICK: Duration = Duration::from_millis(16);
+/// How long a thumbnail waits for its file to appear before asking again.
+const RETRY: Duration = Duration::from_millis(250);
+/// How many tries a thumbnail gets, a few seconds' worth.
+const TRIES: u32 = 40;
+/// The burst thumb's long edge: the cell is 54 px wide, two on a high-DPI
+/// screen.
+const THUMB_PX: f32 = 108.0;
+
+// ---- the album's own values (as `review_top` reads them) -------------------
+
+fn album_own(job: &Value, key: &str) -> Option<Value> {
+    job.get("settings_json")
+        .and_then(Value::as_str)
+        .and_then(|text| serde_json::from_str::<Value>(text).ok())
+        .and_then(|value| value.get(key).cloned())
+}
+
+/// React's `albumSetting`: the album's own value, else the global one.
+fn album_value(job: &Value, settings: &Value, key: &str) -> Option<Value> {
+    album_own(job, key).or_else(|| settings.get(key).cloned())
+}
+
+fn preset_of(job: &Value, settings: &Value) -> String {
+    album_value(job, settings, "scan_profile")
+        .and_then(|value| value.as_str().map(str::to_string))
+        .unwrap_or_else(|| "motorsport".to_string())
+}
+
+/// The preset's parent group (`profileParent`, `types.ts:513-515`).
+fn parent_of(preset: &str) -> &'static str {
+    for group in WIZARD_GROUPS.iter() {
+        if group.id == preset || group.choices.iter().any(|choice| choice.id == preset) {
+            return group.id;
+        }
+    }
+    "mix"
+}
+
+/// The album's resolved lanes, from the shoot type and its own overrides.
+fn lanes_of(job: &Value, settings: &Value) -> Lanes {
+    let preset = preset_of(job, settings);
+    let summary = preset_policy::default_summary(Some(&preset));
+    let overrides = album_own(job, "overrides");
+    let user = settings.get("user_defaults").cloned();
+    preset_policy::lanes_of(&summary, overrides.as_ref(), user.as_ref())
+}
+
+/// The Subjects list kind for this album (`Review.tsx:730-734`).
+fn kind_of(job: &Value, settings: &Value) -> ReviewKind {
+    let lanes = lanes_of(job, settings);
+    let include_people = job
+        .get("include_people")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    review_kind(
+        parent_of(&preset_of(job, settings)),
+        lanes.vehicles,
+        lanes.faces,
+        include_people,
+    )
+}
+
+/// The mark values as the bridge's `mark` patch (only the fields set).
+fn mark_patch(values: &MarkValues, explicit_stars: Option<Option<i64>>) -> Value {
+    let mut patch = json!({});
+    if let Some(stars) = explicit_stars {
+        patch["stars"] = match stars {
+            Some(stars) => json!(stars),
+            None => Value::Null,
+        };
+    } else if let Some(stars) = values.stars {
+        patch["stars"] = json!(stars);
+    }
+    if let Some(rejected) = values.rejected {
+        patch["rejected"] = json!(rejected);
+    }
+    if let Some(picked) = values.picked {
+        patch["picked"] = json!(picked);
+    }
+    patch
+}
+
+/// The Identify answer as React words it (`Inspector.tsx:81-84`): the make,
+/// model, colour and #number joined, "Nothing recognised" when the model
+/// saw nothing, or the refusal when the ask failed. A `null` reply (the
+/// mock's unmocked default) reads as nothing recognised.
+fn format_guess(result: anyhow::Result<Value>) -> String {
+    match result {
+        Err(error) => t(
+            "Could not ask: {error}",
+            Some(&[("error", error.to_string())]),
+            None,
+        ),
+        Ok(value) => {
+            let word = |key: &str| {
+                value
+                    .get(key)
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|word| !word.is_empty())
+                    .map(str::to_string)
+            };
+            let mut parts: Vec<String> = ["make", "model", "colour"]
+                .iter()
+                .filter_map(|key| word(key))
+                .collect();
+            if let Some(number) = word("number") {
+                parts.push(format!("#{number}"));
+            }
+            if parts.is_empty() {
+                t("Nothing recognised", None, None)
+            } else {
+                parts.join(" · ")
+            }
+        }
+    }
+}
+
+// ---- the controller ---------------------------------------------------------
+
+struct State {
+    job: Value,
+    settings: Value,
+    review: Review,
+    facts: HashMap<i64, ReviewFrameFacts>,
+    keepers: HashSet<i64>,
+    stacks: Vec<Stack>,
+    selected: i64,
+    kind: ReviewKind,
+}
+
+/// The inspector's controller: the frame on show, its marks and the burst
+/// thumbnails, shared between the Slint callbacks and the thumb timer.
+pub struct InspectorCtl {
+    app: slint::Weak<App>,
+    engine: Option<Arc<dyn EngineApi>>,
+    exec: Option<Exec>,
+    state: RefCell<State>,
+    /// The detections panel's controller, kept alive while it is hosted.
+    detections: RefCell<Option<Rc<detections_ctl::DetectionsCtl>>>,
+    identify_busy: Cell<bool>,
+    /// Ticks left to re-show the pane on a demo/snapshot run: the shell's
+    /// layout applies just after install (its first heartbeat), so one
+    /// write would be overwritten before the snapshot.
+    force_ticks: Cell<u32>,
+
+    // Burst thumbnails.
+    thumbs: Arc<ThumbService>,
+    events: crossbeam_channel::Receiver<ThumbEvent>,
+    held: RefCell<HashMap<i64, Pending>>,
+    asked: RefCell<HashSet<i64>>,
+    tries: RefCell<HashMap<i64, u32>>,
+    retry_at: RefCell<HashMap<i64, Instant>>,
+    images: RefCell<HashMap<i64, Image>>,
+    burst_model: Rc<VecModel<InspectorBurstFrame>>,
+    burst_ids: RefCell<Vec<i64>>,
+    timer: slint::Timer,
+}
+
+impl InspectorCtl {
+    fn new(
+        app: &App,
+        job: Value,
+        settings: Value,
+        review: Review,
+        engine: Option<Arc<dyn EngineApi>>,
+        state: Option<&str>,
+        force_visible: bool,
+    ) -> Rc<InspectorCtl> {
+        let facts = review::build_facts(&review);
+        let keepers = stacks::keeper_ids(&review.frames, &facts);
+        let all_stacks =
+            stacks::build_stacks(&review.frames, &facts, &keepers, &review.frames, false);
+        let selected = review.frames.first().map(|frame| frame.id).unwrap_or(-1);
+        let kind = kind_of(&job, &settings);
+        let (sender, events) = crossbeam_channel::unbounded();
+        let colors = Arc::new(crate::color::ColorState::new(
+            crate::color::monitor::MonitorProfile::srgb(),
+        ));
+        let thumbs = ThumbService::new(ThumbSettings::default(), colors, move |event| {
+            let _ = sender.send(event);
+        });
+        let exec = engine.clone().map(Exec::new);
+        let ctl = Rc::new(InspectorCtl {
+            app: app.as_weak(),
+            engine,
+            exec,
+            state: RefCell::new(State {
+                job,
+                settings,
+                review,
+                facts,
+                keepers,
+                stacks: all_stacks,
+                selected,
+                kind,
+            }),
+            detections: RefCell::new(None),
+            identify_busy: Cell::new(false),
+            force_ticks: Cell::new(0),
+            thumbs,
+            events,
+            held: RefCell::new(HashMap::new()),
+            asked: RefCell::new(HashSet::new()),
+            tries: RefCell::new(HashMap::new()),
+            retry_at: RefCell::new(HashMap::new()),
+            images: RefCell::new(HashMap::new()),
+            burst_model: Rc::new(VecModel::from(Vec::<InspectorBurstFrame>::new())),
+            burst_ids: RefCell::new(Vec::new()),
+            timer: slint::Timer::default(),
+        });
+        let tab = match state {
+            Some("subjects") => "subjects",
+            Some("burst") => "burst",
+            _ => "photo",
+        };
+        if let Some(app) = ctl.app.upgrade() {
+            app.global::<InspectorState>().set_tab(tab.into());
+        }
+        if force_visible {
+            ctl.force_ticks.set(120);
+        }
+        ctl.install_detections();
+        ctl
+    }
+
+    fn state(&self) -> std::cell::Ref<'_, State> {
+        self.state.borrow()
+    }
+
+    fn frame(&self, id: i64) -> Option<Frame> {
+        self.state()
+            .review
+            .frames
+            .iter()
+            .find(|frame| frame.id == id)
+            .cloned()
+    }
+
+    /// The stack (and burst number) holding `id`, if the album stacks it.
+    fn stack_at(&self, id: i64) -> Option<(usize, Stack)> {
+        let state = self.state();
+        state.stacks.iter().enumerate().find_map(|(index, stack)| {
+            stack
+                .frames
+                .iter()
+                .any(|frame| frame.id == id)
+                .then(|| (index, stack.clone()))
+        })
+    }
+
+    /// Hand the Subjects tab to the merged detections panel (L43): the
+    /// kind-filtered review, for the frame on show.
+    fn install_detections(&self) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let (review, frame, kind) = {
+            let state = self.state();
+            (state.review.clone(), state.selected, state.kind)
+        };
+        let mut filtered = review;
+        filtered.detections = filter_by_kind(&filtered.detections, kind);
+        let ctl = detections_ctl::install_review(
+            &app,
+            filtered,
+            (frame >= 0).then_some(frame),
+            self.engine.clone(),
+            None,
+        );
+        *self.detections.borrow_mut() = Some(ctl);
+    }
+
+    /// Follow another frame (a burst row, or the host's selection).
+    fn set_frame(&self, id: i64) {
+        if id < 0 || self.frame(id).is_none() {
+            return;
+        }
+        self.state.borrow_mut().selected = id;
+        self.install_detections();
+        self.rebuild();
+    }
+
+    /// Apply one mark patch locally at once and send it to the bridge.
+    fn decide(&self, id: i64, patch: &Value) {
+        {
+            let mut state = self.state.borrow_mut();
+            if let Some(frame) = state
+                .review
+                .frames
+                .iter_mut()
+                .find(|frame| frame.id == id)
+            {
+                if let Some(picked) = patch.get("picked").and_then(Value::as_bool) {
+                    frame.picked = i64::from(picked);
+                }
+                if let Some(rejected) = patch.get("rejected").and_then(Value::as_bool) {
+                    frame.rejected = i64::from(rejected);
+                }
+                if let Some(stars) = patch.get("stars") {
+                    frame.manual_stars = stars.as_i64();
+                }
+            }
+            let facts = review::build_facts(&state.review);
+            state.keepers = stacks::keeper_ids(&state.review.frames, &facts);
+            state.facts = facts;
+            state.stacks = stacks::build_stacks(
+                &state.review.frames,
+                &state.facts,
+                &state.keepers,
+                &state.review.frames,
+                false,
+            );
+        }
+        if let (Some(exec), Some(app)) = (&self.exec, self.app.upgrade()) {
+            let (action, args) = Api::mark_call(id, patch.clone());
+            exec.call(&app, action, args, |_, _| {});
+        }
+        self.rebuild();
+    }
+
+    /// Keeper (`P`): clear the pick, or keep (which clears a reject).
+    fn keeper(&self) {
+        let Some(frame) = self.frame(self.state().selected) else {
+            return;
+        };
+        let id = frame.id;
+        let patch = if frame.picked != 0 {
+            json!({ "picked": false })
+        } else {
+            mark_patch(&apply_decision(Some(&frame), "keep"), None)
+        };
+        self.decide(id, &patch);
+    }
+
+    /// Reject (`X`): toggle the excluded state, as React's button does.
+    fn reject(&self) {
+        let id = self.state().selected;
+        let Some(frame) = self.frame(id) else {
+            return;
+        };
+        let dets = self
+            .state()
+            .facts
+            .get(&id)
+            .map(|facts| facts.dets.clone())
+            .unwrap_or_default();
+        let excluded = frame_excluded(&frame, &dets);
+        self.decide(id, &json!({ "rejected": !excluded }));
+    }
+
+    /// Ask the Settings model about this frame (`Identify`): shown only,
+    /// never stored (React's `describe_image` call).
+    fn identify(&self) {
+        if self.identify_busy.get() {
+            return;
+        }
+        let Some(frame) = self.frame(self.state().selected) else {
+            return;
+        };
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let ui = app.global::<InspectorState>();
+        self.identify_busy.set(true);
+        ui.set_identify_busy(true);
+        ui.set_guess(t("Asking…", None, None).into());
+        let Some(exec) = &self.exec else {
+            self.identify_busy.set(false);
+            ui.set_identify_busy(false);
+            ui.set_guess(format_guess(Err(anyhow::anyhow!("no engine"))).into());
+            return;
+        };
+        let weak = self.app.clone();
+        exec.call(
+            &app,
+            "describe_image",
+            json!({ "path": frame.path }),
+            move |app, result| {
+                let _ = &weak;
+                let ui = app.global::<InspectorState>();
+                ui.set_identify_busy(false);
+                ui.set_guess(format_guess(result).into());
+            },
+        );
+    }
+
+    /// Keep this frame, cull the rest of its burst (`B`).
+    fn burst_keep(&self) {
+        self.burst_action(true);
+    }
+
+    /// Cull the whole burst (`Shift+B`).
+    fn burst_cull(&self) {
+        self.burst_action(false);
+    }
+
+    fn burst_action(&self, keep_current: bool) {
+        let selected = self.state().selected;
+        let Some((_, stack)) = self.stack_at(selected) else {
+            return;
+        };
+        let keep_id = if keep_current {
+            KeepId::Frame(selected)
+        } else {
+            KeepId::Cull
+        };
+        for change in stack_decision(&stack.frames, keep_id) {
+            self.decide(change.id, &mark_patch(&change.values, None));
+        }
+    }
+
+    // ── draw ───────────────────────────────────────────────────────────────
+
+    /// Fill the global from the frame on show. React recomputes the same
+    /// words per render; the call order below follows `Inspector.tsx`.
+    fn rebuild(&self) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let ui = app.global::<InspectorState>();
+        let state = self.state();
+        let Some(frame) = state
+            .review
+            .frames
+            .iter()
+            .find(|frame| frame.id == state.selected)
+            .cloned()
+        else {
+            let scanning = state
+                .job
+                .get("status")
+                .and_then(Value::as_str)
+                == Some("scanning");
+            ui.set_has_frame(false);
+            ui.set_empty_text(
+                if scanning {
+                    t(
+                        "Results appear here while the scan runs",
+                        None,
+                        None,
+                    )
+                } else {
+                    t("Select a photo", None, None)
+                }
+                .into(),
+            );
+            return;
+        };
+        let facts = state.facts.get(&frame.id);
+        let file = review::filename(&frame.path).to_string();
+        let (stack_index, stack) = self.stack_at(frame.id).unwrap_or((0, Stack {
+            key: String::new(),
+            frames: Vec::new(),
+            keepers: Vec::new(),
+            lead: frame.clone(),
+            total: 0,
+        }));
+        let index = stack
+            .frames
+            .iter()
+            .position(|other| other.id == frame.id)
+            .map(|at| at as i64)
+            .unwrap_or(-1);
+        let position = position_line(
+            index,
+            stack.frames.len(),
+            (stack_index + 1) as i64,
+            state.stacks.len() as i64,
+        );
+        let shot = shot_lines(Some(&frame));
+        let dets = facts.map(|facts| facts.dets.clone()).unwrap_or_default();
+        let shown = filter_by_kind(&dets, state.kind);
+        let excluded = frame_excluded(&frame, &dets);
+
+        ui.set_has_frame(true);
+        ui.set_title(car_title(facts, &file).into());
+        ui.set_title_tip(frame.path.clone().into());
+        ui.set_detail(car_detail(facts).into());
+        ui.set_file_line(
+            if position.is_empty() {
+                file.clone()
+            } else {
+                format!("{file} · {position}")
+            }
+            .into(),
+        );
+        let shot_line = [shot.camera.is_empty(), shot.settings.is_empty()]
+            .iter()
+            .zip([&shot.camera, &shot.settings])
+            .filter(|(empty, _)| !**empty)
+            .map(|(_, value)| value.as_str())
+            .collect::<Vec<_>>()
+            .join(" · ");
+        ui.set_shot_line(shot_line.into());
+        ui.set_taken_line(shot.taken.clone().into());
+        ui.set_status(
+            if frame.status != "done" {
+                frame.status.clone()
+            } else {
+                String::new()
+            }
+            .into(),
+        );
+        ui.set_keeper_on(frame.picked != 0);
+        ui.set_keeper_tip(t("Keeper (P)", None, None).into());
+        ui.set_reject_on(excluded);
+        ui.set_reject_text(
+            if excluded {
+                t("Undo reject", None, None)
+            } else {
+                t("Reject", None, None)
+            }
+            .into(),
+        );
+        ui.set_reject_tip(
+            if excluded {
+                t("Undo reject (X)", None, None)
+            } else {
+                t("Reject (X)", None, None)
+            }
+            .into(),
+        );
+        ui.set_stars(review::frame_stars(&frame) as i32);
+        ui.set_star_source(star_source(Some(&frame)).into());
+        ui.set_why(facts.and_then(|facts| facts.why.clone()).unwrap_or_default().into());
+
+        ui.set_subjects_count(shown.len() as i32);
+
+        // Photo: framing chips.
+        let framing_tip = t(
+            "Composition: measured framing, balance, background and leading lines. Nothing is culled.",
+            None,
+            None,
+        );
+        let framing: Vec<InspectorTag> = composition_labels(Some(&frame))
+            .into_iter()
+            .map(|label| InspectorTag {
+                text: label.text.into(),
+                tone: label.tone.into(),
+                tip: framing_tip.clone().into(),
+            })
+            .collect();
+        ui.set_show_framing(!framing.is_empty());
+        ui.set_framing_tags(slint::ModelRc::new(VecModel::from(framing)));
+
+        // Photo: moments, when the album judges them.
+        let lanes = lanes_of(&state.job, &state.settings);
+        let mut moment_tags: Vec<InspectorTag> = Vec::new();
+        let mut none_found = false;
+        let mut unjudged = false;
+        let mut lift = String::new();
+        let show_moments = lanes.moments_detect;
+        if show_moments {
+            let preset = ShootPreset::parse(&preset_of(&state.job, &state.settings));
+            let vocabulary = moments_vocabulary(preset);
+            let threshold = album_value(&state.job, &state.settings, "moments_threshold")
+                .and_then(|value| value.as_f64());
+            let seen = moments_of(frame.moments.as_deref(), vocabulary, threshold);
+            let judged = !seen.backend.is_empty();
+            none_found =
+                judged && seen.sure.is_empty() && seen.maybe.is_empty() && !seen.peak;
+            unjudged = !judged;
+            for moment in &seen.sure {
+                moment_tags.push(InspectorTag {
+                    text: moment.label.clone().into(),
+                    tone: "sure".into(),
+                    tip: describe(moment).into(),
+                });
+            }
+            for moment in &seen.maybe {
+                moment_tags.push(InspectorTag {
+                    text: t(
+                        "Maybe: {moment}",
+                        Some(&[("moment", t(&moment.label, None, None))]),
+                        None,
+                    )
+                    .into(),
+                    tone: "maybe".into(),
+                    tip: t(
+                        "{moment}. Not sure enough to change the order.",
+                        Some(&[("moment", describe(moment))]),
+                        None,
+                    )
+                    .into(),
+                });
+            }
+            if seen.peak {
+                moment_tags.push(InspectorTag {
+                    text: t("Peak of burst", None, None).into(),
+                    tone: "sure".into(),
+                    tip: t("Conrod judged this the peak of its burst", None, None).into(),
+                });
+            }
+            lift = lift_note(
+                frame.moments.as_deref(),
+                vocabulary,
+                threshold,
+                lanes.moments_rank,
+            );
+        }
+        ui.set_show_moments(show_moments);
+        ui.set_moments_none(none_found);
+        ui.set_moments_unjudged(unjudged);
+        ui.set_moment_tags(slint::ModelRc::new(VecModel::from(moment_tags)));
+        ui.set_lift_note(lift.into());
+
+        // Photo: classifier line, details, taste, path, error.
+        ui.set_classifier_line(classifier_line(facts).unwrap_or_default().into());
+        let rows: Vec<InspectorRow> = detail_rows(Some(&frame), &state.review.frames)
+            .into_iter()
+            .map(|row| InspectorRow {
+                label: row.label.into(),
+                value: row.value.into(),
+                tip: row.tip.into(),
+            })
+            .collect();
+        ui.set_detail_rows(slint::ModelRc::new(VecModel::from(rows)));
+        ui.set_taste_line(
+            frame
+                .taste
+                .filter(|taste| taste.is_finite())
+                .map(|taste| {
+                    t(
+                        "Taste {score}",
+                        Some(&[("score", format!("{taste:.2}"))]),
+                        None,
+                    )
+                })
+                .unwrap_or_default()
+                .into(),
+        );
+        ui.set_path(frame.path.clone().into());
+        ui.set_error(frame.error.clone().unwrap_or_default().into());
+
+        // Subjects: the Identify gate, the people note and the empty words.
+        ui.set_show_identify(state.kind != ReviewKind::Portrait);
+        ui.set_people_note_shown(people_boxes_only(state.kind, &shown));
+        let det_filter = app.global::<DetectionsState>().get_filter();
+        ui.set_empty_message(
+            if frame.status != "done" {
+                String::new()
+            } else if state.kind.id() == "motorsport" || det_filter.as_str() == "vehicles" {
+                t(
+                    "No {subjects} found in this photo",
+                    Some(&[("subjects", VEHICLES.many.to_string())]),
+                    None,
+                )
+            } else {
+                t("No subjects found in this photo", None, None)
+            }
+            .into(),
+        );
+
+        // Burst.
+        let in_burst = stack.total > 1 && !stack.frames.is_empty();
+        ui.set_burst_shown(in_burst);
+        if in_burst {
+            let count = stack.frames.len();
+            let keepers = stack
+                .frames
+                .iter()
+                .filter(|other| state.keepers.contains(&other.id))
+                .count();
+            let mut head = tn(
+                "1 frame",
+                "{n} frames",
+                count as f64,
+                Some(&[("n", count.to_string())]),
+                None,
+            );
+            if count > 1 {
+                let keepers_word = if keepers == 0 {
+                    t("No keeper", None, None)
+                } else {
+                    tn(
+                        "1 keeper",
+                        "{n} keepers",
+                        keepers as f64,
+                        Some(&[("n", keepers.to_string())]),
+                        None,
+                    )
+                };
+                head.push_str(&format!(" · {keepers_word}"));
+            }
+            ui.set_burst_head(head.into());
+            let best = stack
+                .frames
+                .iter()
+                .map(|other| {
+                    if frame_excluded(
+                        other,
+                        &state
+                            .facts
+                            .get(&other.id)
+                            .map(|facts| facts.dets.as_slice())
+                            .unwrap_or(&[]),
+                    ) {
+                        0
+                    } else {
+                        review::frame_stars(other)
+                    }
+                })
+                .max()
+                .unwrap_or(0);
+            ui.set_low_star(
+                if count > 1 {
+                    low_star_badge(Some(best)).unwrap_or_default()
+                } else {
+                    String::new()
+                }
+                .into(),
+            );
+            ui.set_burst_actions_shown(count > 1);
+            let mut rows: Vec<InspectorBurstFrame> = Vec::new();
+            let mut ids: Vec<i64> = Vec::new();
+            for other in &stack.frames {
+                ids.push(other.id);
+                rows.push(InspectorBurstFrame {
+                    id: other.id as i32,
+                    file: review::filename(&other.path).to_string().into(),
+                    stars: "★".repeat(review::frame_stars(other).max(0) as usize).into(),
+                    keeper: state.keepers.contains(&other.id),
+                    keeper_picked: other.picked != 0,
+                    current: other.id == frame.id,
+                    culled: frame_excluded(
+                        other,
+                        &state
+                            .facts
+                            .get(&other.id)
+                            .map(|facts| facts.dets.as_slice())
+                            .unwrap_or(&[]),
+                    ),
+                    tip: other.path.clone().into(),
+                    image: self.images.borrow().get(&other.id).cloned().unwrap_or_default(),
+                });
+            }
+            *self.burst_ids.borrow_mut() = ids.clone();
+            self.burst_model.set_vec(rows);
+            for id in ids {
+                self.request_thumb(id);
+            }
+        } else {
+            ui.set_burst_head("".into());
+            ui.set_low_star("".into());
+            ui.set_burst_actions_shown(false);
+            *self.burst_ids.borrow_mut() = Vec::new();
+            self.burst_model.set_vec(Vec::new());
+        }
+        ui.set_burst_frames(slint::ModelRc::new(self.burst_model.clone()));
+    }
+
+    // ── burst thumbnails ───────────────────────────────────────────────────
+
+    fn thumb_path(&self, id: i64) -> Option<PathBuf> {
+        self.frame(id)
+            .and_then(|frame| frame.thumb_path)
+            .map(PathBuf::from)
+            .or_else(|| self.engine.as_ref().and_then(|engine| engine.thumb_path(id)))
+    }
+
+    fn request_thumb(&self, id: i64) {
+        if self.images.borrow().contains_key(&id) || self.held.borrow().contains_key(&id) {
+            return;
+        }
+        let Some(path) = self.thumb_path(id) else {
+            return;
+        };
+        if !self.asked.borrow_mut().insert(id) {
+            return;
+        }
+        self.held.borrow_mut().insert(id, Pending::new());
+        self.thumbs
+            .request(id, path, conrod_view::grid::render_size(THUMB_PX), MARGIN, 0);
+    }
+
+    fn drain(&self) {
+        let left = self.force_ticks.get();
+        if left > 0 {
+            self.force_ticks.set(left - 1);
+            if let Some(app) = self.app.upgrade() {
+                let shell = app.global::<Shell>();
+                shell.set_insp_live(true);
+                shell.set_insp_hidden(false);
+            }
+        }
+        while let Ok(event) = self.events.try_recv() {
+            self.deliver(event);
+        }
+        let now = Instant::now();
+        let due: Vec<i64> = self
+            .retry_at
+            .borrow()
+            .iter()
+            .filter(|(_, at)| **at <= now)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in due {
+            self.retry_at.borrow_mut().remove(&id);
+            self.held.borrow_mut().remove(&id);
+            self.asked.borrow_mut().remove(&id);
+            self.request_thumb(id);
+        }
+    }
+
+    fn deliver(&self, event: ThumbEvent) {
+        match event {
+            ThumbEvent::Ready {
+                id, picture, pending, ..
+            } => {
+                drop(pending);
+                self.held.borrow_mut().remove(&id);
+                self.tries.borrow_mut().remove(&id);
+                self.retry_at.borrow_mut().remove(&id);
+                if let Some(at) = self
+                    .burst_ids
+                    .borrow()
+                    .iter()
+                    .position(|frame| *frame == id)
+                {
+                    if let Some(mut row) = self.burst_model.row_data(at) {
+                        row.image = picture.to_image();
+                        self.burst_model.set_row_data(at, row);
+                    }
+                }
+                self.images.borrow_mut().insert(id, picture.to_image());
+            }
+            ThumbEvent::Failed {
+                id, pending, ..
+            } => {
+                let tries = {
+                    let mut tries = self.tries.borrow_mut();
+                    let count = tries.entry(id).or_insert(0);
+                    *count += 1;
+                    *count
+                };
+                if tries < TRIES {
+                    // Keep the ticket while waiting: a snapshot must not
+                    // fire before the picture has had its tries.
+                    self.held.borrow_mut().insert(id, pending);
+                    self.retry_at
+                        .borrow_mut()
+                        .insert(id, Instant::now() + RETRY);
+                    return;
+                }
+                drop(pending);
+                self.held.borrow_mut().remove(&id);
+            }
+        }
+    }
+}
+
+fn wire(ctl: &Rc<InspectorCtl>) {
+    let Some(app) = ctl.app.upgrade() else {
+        return;
+    };
+    let ui = app.global::<InspectorState>();
+    ui.set_burst_frames(slint::ModelRc::new(ctl.burst_model.clone()));
+    {
+        let ctl = ctl.clone();
+        let weak = ctl.app.clone();
+        ui.on_tab_picked(move |word| {
+            if let Some(app) = weak.upgrade() {
+                app.global::<InspectorState>().set_tab(word.clone());
+            }
+            let _ = &ctl;
+        });
+    }
+    {
+        let ctl = ctl.clone();
+        ui.on_keeper_clicked(move || ctl.keeper());
+    }
+    {
+        let ctl = ctl.clone();
+        ui.on_reject_clicked(move || ctl.reject());
+    }
+    {
+        let ctl = ctl.clone();
+        ui.on_stars_picked(move |stars| {
+            let id = ctl.state().selected;
+            ctl.decide(id, &json!({ "stars": stars }));
+        });
+    }
+    {
+        let ctl = ctl.clone();
+        ui.on_clear_clicked(move || {
+            let id = ctl.state().selected;
+            ctl.decide(id, &json!({ "stars": Value::Null, "rejected": false }));
+        });
+    }
+    {
+        let ctl = ctl.clone();
+        ui.on_identify_clicked(move || ctl.identify());
+    }
+    {
+        let ctl = ctl.clone();
+        ui.on_burst_keep_clicked(move || ctl.burst_keep());
+    }
+    {
+        let ctl = ctl.clone();
+        ui.on_burst_cull_clicked(move || ctl.burst_cull());
+    }
+    {
+        let ctl = ctl.clone();
+        ui.on_burst_frame_picked(move |id| ctl.set_frame(id as i64));
+    }
+    let weak = Rc::downgrade(ctl);
+    ctl.timer.start(slint::TimerMode::Repeated, TICK, move || {
+        if let Some(ctl) = weak.upgrade() {
+            ctl.drain();
+        }
+    });
+}
+
+/// Install the inspector over the album `engine` opens (the Review page's
+/// right pane). `state` is the command line's `--state`: `subjects` or
+/// `burst` opens that tab. `force_visible` shows the pane for the demo and
+/// snapshot runs (`--mock`, or any `--state`), where the compact-window
+/// default would hide it.
+pub fn install(
+    app: &App,
+    engine: Option<Arc<dyn EngineApi>>,
+    state: Option<&str>,
+    force_visible: bool,
+) {
+    let Some(engine) = engine else {
+        return;
+    };
+    let api = Api::new(engine.clone());
+    let job = api
+        .jobs()
+        .ok()
+        .as_ref()
+        .and_then(Value::as_array)
+        .and_then(|jobs| jobs.first().cloned())
+        .unwrap_or(Value::Null);
+    if job.get("id").and_then(Value::as_i64).is_none() {
+        return;
+    }
+    let settings = api
+        .bootstrap()
+        .ok()
+        .and_then(|value| value.get("settings").cloned())
+        .unwrap_or(Value::Null);
+    let review = engine.review(0).unwrap_or_default();
+    let ctl = install_over(app, job, settings, review, Some(engine), state, force_visible);
+    if force_visible {
+        let shell = app.global::<Shell>();
+        shell.set_insp_live(true);
+        shell.set_insp_hidden(false);
+    }
+    drop(ctl);
+}
+
+/// Install over a review already in hand (the tests, and a host that owns
+/// the payload), wired to the window; the controller is returned so the
+/// caller can hold it and read its state.
+pub fn install_over(
+    app: &App,
+    job: Value,
+    settings: Value,
+    review: Review,
+    engine: Option<Arc<dyn EngineApi>>,
+    state: Option<&str>,
+    force_visible: bool,
+) -> Rc<InspectorCtl> {
+    let ctl = InspectorCtl::new(app, job, settings, review, engine, state, force_visible);
+    wire(&ctl);
+    ctl.rebuild();
+    ctl
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing;
+    use conrod_view::types::Detection;
+    use slint::Model;
+
+    fn det(id: i64, image: i64, cls: &str, number: Option<&str>) -> Detection {
+        Detection {
+            id,
+            image_id: image,
+            cls: Some(cls.into()),
+            number: number.map(str::to_string),
+            plate: Some(format!("TSM{id}")),
+            attributes: Some(
+                json!({
+                    "make": "Ford", "model": "Mustang GT", "colour": "red",
+                    "team": "Trackside Motorsport", "race_number": number.unwrap_or("17"),
+                })
+                .to_string(),
+            ),
+            ..Detection::default()
+        }
+    }
+
+    fn frame(id: i64, burst: i64, picked: i64) -> Frame {
+        Frame {
+            id,
+            path: format!("/photos/IMG_{}.CR3", 4200 + id - 1),
+            status: "done".into(),
+            width: Some(6000),
+            height: Some(4000),
+            rating: Some(0.5),
+            picked,
+            burst_key: Some(burst),
+            ..Frame::default()
+        }
+    }
+
+    /// One burst of five (frame 1 on show, keeper-less) plus a stranger.
+    fn review() -> Review {
+        Review {
+            frames: (1..=5).map(|id| frame(id, 0, 0)).chain([frame(9, 3, 0)]).collect(),
+            detections: vec![
+                det(501, 1, "car", Some("17")),
+                det(502, 1, "horse", None),
+                det(503, 9, "car", Some("23")),
+            ],
+            taste_head: false,
+        }
+    }
+
+    fn job() -> Value {
+        json!({ "id": 1, "label": "Challenge Bathurst", "status": "done", "scan_profile": "motorsport" })
+    }
+
+    fn settings() -> Value {
+        json!({ "scan_profile": "motorsport", "include_people": false })
+    }
+
+    fn install(review: Review) -> (App, Rc<InspectorCtl>) {
+        let app = testing::window();
+        // The pane on show, as the Review page leaves it.
+        let shell = app.global::<Shell>();
+        shell.set_insp_live(true);
+        shell.set_insp_hidden(false);
+        let ctl = install_over(&app, job(), settings(), review, None, None, false);
+        (app, ctl)
+    }
+
+    #[test]
+    fn the_head_names_the_car_and_says_where_the_frame_sits() {
+        let (app, _ctl) = install(review());
+        let ui = app.global::<InspectorState>();
+        assert!(ui.get_has_frame());
+        assert_eq!(ui.get_title().as_str(), "#17 Ford Mustang GT");
+        assert_eq!(ui.get_detail().as_str(), "Trackside Motorsport · red · TSM501");
+        assert!(ui
+            .get_file_line()
+            .as_str()
+            .contains("IMG_4200.CR3 · Burst 1 of 2, frame 1 of 5"));
+        assert_eq!(ui.get_star_source().as_str(), "Measured");
+        // Frame 1 is soft (rating .5) with a motion-blur-free read, but the
+        // fixture's car is trimmed: the picker must still agree with the view.
+        let rows = ui.get_detail_rows();
+        assert_eq!(rows.row_count(), 3);
+        assert_eq!(rows.row_data(0).unwrap().label.as_str(), "Size");
+        assert_eq!(rows.row_data(0).unwrap().value.as_str(), "6000 × 4000");
+        assert_eq!(rows.row_data(1).unwrap().value.as_str(), "0.500");
+        assert_eq!(rows.row_data(2).unwrap().value.as_str(), "0");
+        assert_eq!(ui.get_classifier_line().as_str(), "");
+    }
+
+    #[test]
+    fn the_subjects_tab_hosts_the_detections_panel_kind_filtered() {
+        let (app, ctl) = install(review());
+        // Frame 1 carries a car and a horse; a motorsport album keeps the
+        // car (and plates/people) and drops the animal.
+        let ui = app.global::<InspectorState>();
+        assert_eq!(ui.get_subjects_count(), 1);
+        assert_eq!(
+            ui.get_empty_message().as_str(),
+            "No vehicles found in this photo"
+        );
+        let dets = app.global::<DetectionsState>();
+        assert_eq!(dets.get_total(), 1);
+        assert_eq!(dets.get_rows().row_count(), 1);
+        assert_eq!(ctl.state().kind, ReviewKind::Motorsport);
+    }
+
+    #[test]
+    fn keeper_stars_and_clear_move_the_frame_and_its_words() {
+        let (app, ctl) = install(review());
+        let ui = app.global::<InspectorState>();
+        ui.invoke_keeper_clicked();
+        assert!(ui.get_keeper_on());
+        assert_eq!(ctl.frame(1).unwrap().picked, 1);
+        ui.invoke_keeper_clicked();
+        assert!(!ui.get_keeper_on());
+        ui.invoke_stars_picked(4);
+        assert_eq!(ui.get_stars(), 4);
+        assert_eq!(ui.get_star_source().as_str(), "By hand");
+        ui.invoke_clear_clicked();
+        assert_eq!(ctl.frame(1).unwrap().manual_stars, None);
+        assert_eq!(ui.get_star_source().as_str(), "Measured");
+    }
+
+    #[test]
+    fn reject_toggles_and_the_burst_box_lists_the_stack() {
+        let (app, ctl) = install(review());
+        let ui = app.global::<InspectorState>();
+        ui.invoke_reject_clicked();
+        assert_eq!(ctl.frame(1).unwrap().rejected, 1);
+        assert!(ui.get_reject_on());
+        assert_eq!(ui.get_reject_text().as_str(), "Undo reject");
+        ui.invoke_reject_clicked();
+        assert_eq!(ctl.frame(1).unwrap().rejected, 0);
+
+        assert!(ui.get_burst_shown());
+        assert_eq!(ui.get_burst_head().as_str(), "5 frames · No keeper");
+        assert!(ui.get_burst_actions_shown());
+        let rows = ui.get_burst_frames();
+        assert_eq!(rows.row_count(), 5);
+        let first = rows.row_data(0).unwrap();
+        assert!(first.current);
+        assert_eq!(first.file.as_str(), "IMG_4200.CR3");
+
+        ui.invoke_burst_keep_clicked();
+        assert_eq!(ctl.frame(1).unwrap().picked, 1);
+        assert_eq!(ctl.frame(2).unwrap().rejected, 1);
+        assert_eq!(ui.get_burst_head().as_str(), "5 frames · 1 keeper");
+
+        ui.invoke_burst_frame_picked(3);
+        assert_eq!(ctl.state().selected, 3);
+        assert!(ui.get_burst_frames().row_data(2).unwrap().current);
+    }
+
+    #[test]
+    fn an_empty_album_shows_the_select_going_nowhere() {
+        let (app, _ctl) = install(Review::default());
+        let ui = app.global::<InspectorState>();
+        assert!(!ui.get_has_frame());
+        assert_eq!(ui.get_empty_text().as_str(), "Select a photo");
+    }
+
+    #[test]
+    fn the_guess_joins_make_model_colour_and_number_or_says_nothing_recognised() {
+        assert_eq!(
+            format_guess(Ok(
+                json!({ "make": "Ford", "model": "Falcon", "colour": "blue", "number": "7" })
+            )),
+            "Ford · Falcon · blue · #7"
+        );
+        assert_eq!(format_guess(Ok(Value::Null)), "Nothing recognised");
+        assert_eq!(format_guess(Ok(json!({}))), "Nothing recognised");
+        assert!(format_guess(Err(anyhow::anyhow!("boom"))).starts_with("Could not ask:"));
+    }
+
+    #[test]
+    fn each_decide_and_tab_control_is_found_by_its_accessible_label() {
+        let (app, _ctl) = install(review());
+        for label in ["Keeper", "Reject", "Photo", "Subjects", "Burst", "Star rating"] {
+            let found =
+                i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, label)
+                    .count();
+            assert!(found >= 1, "{label} must be findable");
+        }
+    }
+}
