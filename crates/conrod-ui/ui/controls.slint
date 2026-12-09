@@ -3790,6 +3790,8 @@ export component Sheet inherits Rectangle {
 export component ConfirmSheet inherits Rectangle {
     in-out property <bool> open: false;
     in property <bool> inline: false;
+    /// The plate's width, as React's `.small-dialog` 440 px is.
+    in property <length> sheet-width: 520px;
     in property <string> title;
     in property <string> text;
     in property <string> confirm-text: @tr("OK");
@@ -3805,6 +3807,7 @@ export component ConfirmSheet inherits Rectangle {
     sheet := Sheet {
         open <=> root.open;
         inline: root.inline;
+        sheet-width: root.sheet-width;
         title: root.title;
         confirm-text: root.confirm-text;
         cancel-text: root.cancel-text;

@@ -1,0 +1,1360 @@
+//! The Library page (`--page library`), split lane L49a.
+//!
+//! `ui/panel/library.slint` draws the screen bar, the alert line, the two
+//! labelled album groups, the 3:2 cover card and the two sheets. This
+//! controller owns what changes: the one status filter, the search, the sort,
+//! the size slider, the groups and each card's whole anatomy — all from the
+//! ported `conrod_view::library` logic — plus the covers from
+//! [`ThumbService`] and the engine calls behind the overflow menu (rename,
+//! rescan, forget) and the queue.
+//!
+//! The albums are the browser mock's four until the shell attaches the real
+//! engine (`attach`), so `--page library --mock` is a stable snapshot. The
+//! left sidebar (Status, TOTALS, WATCH) is L34b's; this module only answers
+//! its `status-filter`.
+//!
+//! The global statistics sheet (L49b) and the Import sheet (L46) are other
+//! lanes: the bar's buttons record `last-action` and raise their state
+//! callbacks, so the shell can open them.
+
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use conrod_view::i18n;
+use conrod_view::library::{
+    self as view, AlbumMenuItem, CardOptions, LibraryContext, ScanLine, StripError, StripWork,
+};
+use conrod_view::types::Job;
+use serde_json::{json, Value};
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
+
+use crate::bridge::EngineApi;
+use crate::color::monitor::MonitorProfile;
+use crate::color::ColorState;
+use crate::images::thumbs::{ThumbEvent, ThumbService, ThumbSettings, VISIBLE};
+use crate::images::Pending;
+use crate::{App, LibraryCardRow, LibraryState, ToastNote};
+
+/// How often the controller looks for landed covers.
+const TICK: Duration = Duration::from_millis(16);
+/// How long a cover waits for its file to appear: the mock album paints its
+/// JPEGs in the background.
+const RETRY: Duration = Duration::from_millis(250);
+/// How many tries a cover gets, a few seconds' worth.
+const TRIES: u32 = 40;
+/// The page's horizontal padding, as `Library.tsx`'s `.lib-zone` has it.
+const ZONE_PAD: f64 = 16.0;
+/// The card grid's gap, `--space-4`.
+const GRID_GAP: f64 = 16.0;
+
+/// One card's data the model does not carry: the view's own placeholder flag
+/// and whether its picture failed.
+struct CardState {
+    row: LibraryCardRow,
+    /// The card is a placeholder whatever the picture does (`card_view`).
+    needs_placeholder: bool,
+    /// The picture failed for good.
+    failed: bool,
+    /// The primary action's id (`unqueue`, `resume`, `identify`, `open`).
+    action: String,
+}
+
+/// One engine command's answer, sent back from its worker thread.
+enum CommandReply {
+    Rename { id: i64, label: String, result: anyhow::Result<()> },
+    Rescan(anyhow::Result<()>),
+    Unqueue { album: String, result: anyhow::Result<()> },
+    Forget { id: i64, result: anyhow::Result<()> },
+}
+
+/// The library page's state, shared by its Slint callbacks and the cover
+/// delivery timer.
+pub struct LibraryCtl {
+    app: slint::Weak<App>,
+    jobs: RefCell<Vec<Job>>,
+    /// The one status filter the shell's sidebar sets.
+    status: RefCell<String>,
+    search: RefCell<String>,
+    /// The index into `view::sort_options`.
+    sort: Cell<usize>,
+    cell: Cell<i64>,
+    width: Cell<f64>,
+    attention_len: Cell<usize>,
+    ready_len: Cell<usize>,
+    empty_page: Cell<bool>,
+    /// The albums stay empty (`--state empty`) even after the engine attaches.
+    empty: Cell<bool>,
+    /// The snapshot state to reapply after an attach (`confirm`, `rename`).
+    overlay: RefCell<Option<String>>,
+    states: RefCell<HashMap<i64, CardState>>,
+    positions: RefCell<HashMap<i64, (bool, usize)>>,
+    attention: RefCell<Rc<VecModel<LibraryCardRow>>>,
+    ready: RefCell<Rc<VecModel<LibraryCardRow>>>,
+    thumbs: Arc<ThumbService>,
+    events: crossbeam_channel::Receiver<ThumbEvent>,
+    images: RefCell<HashMap<i64, slint::Image>>,
+    held: RefCell<HashMap<i64, (Pending, Instant)>>,
+    tries: RefCell<HashMap<i64, u32>>,
+    retry_at: RefCell<HashMap<i64, Instant>>,
+    failed: RefCell<HashSet<i64>>,
+    confirm_job: Cell<i64>,
+    prompt_job: Cell<i64>,
+    toasts: RefCell<Vec<ToastNote>>,
+    engine: RefCell<Option<Arc<dyn EngineApi>>>,
+    /// The workers' answers, drained on the event-loop timer.
+    commands: crossbeam_channel::Sender<CommandReply>,
+    replies: crossbeam_channel::Receiver<CommandReply>,
+    timer: slint::Timer,
+}
+
+impl LibraryCtl {
+    fn new(app: &App) -> Rc<LibraryCtl> {
+        let (sender, events) = crossbeam_channel::unbounded();
+        let (commands, replies) = crossbeam_channel::unbounded();
+        let colors = Arc::new(ColorState::new(MonitorProfile::srgb()));
+        let thumbs = ThumbService::new(ThumbSettings::default(), colors, move |event| {
+            let _ = sender.send(event);
+        });
+        Rc::new(LibraryCtl {
+            app: app.as_weak(),
+            jobs: RefCell::new(Vec::new()),
+            status: RefCell::new("all".into()),
+            search: RefCell::new(String::new()),
+            sort: Cell::new(0),
+            cell: Cell::new(view::DEFAULT_CELL),
+            width: Cell::new(1440.0),
+            attention_len: Cell::new(0),
+            ready_len: Cell::new(0),
+            empty_page: Cell::new(false),
+            empty: Cell::new(false),
+            overlay: RefCell::new(None),
+            states: RefCell::new(HashMap::new()),
+            positions: RefCell::new(HashMap::new()),
+            attention: RefCell::new(Rc::new(VecModel::default())),
+            ready: RefCell::new(Rc::new(VecModel::default())),
+            thumbs,
+            events,
+            images: RefCell::new(HashMap::new()),
+            held: RefCell::new(HashMap::new()),
+            tries: RefCell::new(HashMap::new()),
+            retry_at: RefCell::new(HashMap::new()),
+            failed: RefCell::new(HashSet::new()),
+            confirm_job: Cell::new(-1),
+            prompt_job: Cell::new(-1),
+            toasts: RefCell::new(Vec::new()),
+            engine: RefCell::new(None),
+            commands,
+            replies,
+            timer: slint::Timer::default(),
+        })
+    }
+
+    fn jobs_context(&self) -> LibraryContext {
+        let jobs = self.jobs.borrow();
+        let active = jobs.iter().find(|job| job.status == "scanning").map(|job| job.id);
+        LibraryContext {
+            active_job: active,
+            queue: Vec::new(),
+        }
+    }
+
+    /// The number the page asked for last, or the default window's.
+    fn content_width(&self) -> f64 {
+        (self.width.get() - 2.0 * ZONE_PAD).max(0.0)
+    }
+
+    fn card_width(&self) -> i64 {
+        view::grid_card_width(self.content_width(), self.cell.get(), GRID_GAP)
+    }
+
+    /// The page's size changed: the card width and the narrow layout follow.
+    fn resized(&self, width: f64) {
+        if width <= 0.0 {
+            return;
+        }
+        self.width.set(width);
+        self.publish_size();
+    }
+
+    /// Where the groups and the cards sit in the scrolled column, worked out
+    /// here rather than by nested layouts: a window that starts at one size
+    /// and is given another leaves the scroll content's layout stale.
+    fn publish_geometry(&self, state: &LibraryState) {
+        let card_width = self.card_width().max(1) as f64;
+        let card_h = (card_width * 2.0 / 3.0 + 106.0).round();
+        let columns = self.columns().max(1) as f64;
+        let rows = |n: usize| (n as f64 / columns).ceil();
+        let block = |h: f64, n: usize| -> f64 {
+            if n == 0 {
+                0.0
+            } else {
+                32.0 + h + (rows(n) - 1.0) * GRID_GAP
+            }
+        };
+        let attention = self.attention_len.get();
+        let ready = self.ready_len.get();
+        let attention_h = block(card_h * rows(attention.max(1)), attention);
+        let ready_h = block(card_h * rows(ready.max(1)), ready);
+        let gap = if attention > 0 && ready > 0 {
+            GRID_GAP + 8.0
+        } else {
+            0.0
+        };
+        let attention_y = 16.0;
+        let ready_y = attention_y + attention_h + gap;
+        let content = if self.empty_page.get() || (attention == 0 && ready == 0) {
+            640.0
+        } else {
+            16.0 + attention_h + gap + ready_h + 32.0
+        };
+        state.set_card_height(card_h as f32);
+        state.set_attention_y(attention_y as f32);
+        state.set_ready_y(ready_y as f32);
+        state.set_content_height(content.max(600.0) as f32);
+    }
+
+    fn columns(&self) -> usize {
+        view::grid_columns(self.content_width(), self.cell.get(), GRID_GAP)
+    }
+
+    fn publish_size(&self) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let state = app.global::<LibraryState>();
+        state.set_narrow(self.width.get() < 1000.0);
+        state.set_cramped(self.width.get() < 760.0);
+        state.set_cell(self.cell.get() as i32);
+        state.set_cell_index(view::cell_index(self.cell.get()) as i32);
+        state.set_card_width(self.card_width() as f32);
+        state.set_columns(
+            view::grid_columns(self.content_width(), self.cell.get(), GRID_GAP) as i32,
+        );
+        self.publish_geometry(&state);
+    }
+
+    /// The albums, grouped and filtered, onto the global.
+    fn publish(&self) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let state = app.global::<LibraryState>();
+        let jobs = self.jobs.borrow().clone();
+        let ctx = self.jobs_context();
+        let search = self.search.borrow().clone();
+        let status = self.status.borrow().clone();
+        let sort_options = view::sort_options();
+        let sort = sort_options
+            .get(self.sort.get())
+            .map(|(value, _)| *value)
+            .unwrap_or("newest");
+
+        let visible = view::visible_jobs(&jobs, &search, &status, &ctx);
+        let groups = view::group_albums(&visible, &ctx, sort);
+        let active = ctx
+            .active_job
+            .and_then(|id| jobs.iter().find(|job| job.id == id).cloned());
+        let scanning = active.is_some();
+        let other_unfinished = jobs.iter().any(|job| {
+            Some(job.id) != ctx.active_job
+                && (job.total == 0
+                    || matches!(job.status.as_str(), "stopped" | "incomplete" | "queued"))
+        });
+        let scanning_elsewhere = scanning && other_unfinished;
+        let work = view::strip_work(&StripWork {
+            error: jobs
+                .iter()
+                .find(|job| job.status == "error")
+                .map(|job| StripError {
+                    label: job.label.clone(),
+                    kind: "folder_unreachable".into(),
+                }),
+            scan: active.as_ref().map(|job| ScanLine {
+                label: job.label.clone(),
+                percent: view::pct(job.done, job.total),
+                stage: None,
+                eta: None,
+            }),
+            queue_labels: Vec::new(),
+            elsewhere: scanning_elsewhere,
+        });
+
+        let attention_label = i18n::t("Needs attention", None, None);
+        let ready_label = i18n::t("Ready to review", None, None);
+        let photos: i64 = jobs.iter().map(|job| job.total.max(0)).sum();
+        let count_line = format!(
+            "{} · {}",
+            view::album_count(jobs.len() as i64),
+            photo_count(photos)
+        );
+
+        {
+            let mut states = self.states.borrow_mut();
+            states.retain(|id, _| jobs.iter().any(|job| job.id == *id));
+        }
+        let attention_rows = self.rows_for(&groups.attention, &ctx, scanning_elsewhere, &attention_label);
+        let ready_rows = self.rows_for(&groups.ready, &ctx, scanning_elsewhere, &ready_label);
+
+        let attention_model = Rc::new(VecModel::from(attention_rows.clone()));
+        let ready_model = Rc::new(VecModel::from(ready_rows.clone()));
+        self.attention.replace(attention_model.clone());
+        self.ready.replace(ready_model.clone());
+        {
+            let mut positions = self.positions.borrow_mut();
+            positions.clear();
+            for (at, row) in attention_rows.iter().enumerate() {
+                positions.insert(row.id as i64, (true, at));
+            }
+            for (at, row) in ready_rows.iter().enumerate() {
+                positions.insert(row.id as i64, (false, at));
+            }
+        }
+
+        state.set_has_albums(!jobs.is_empty());
+        state.set_count_line(count_line.into());
+        state.set_alert(if work.tone == "bad" {
+            work.text.clone().into()
+        } else {
+            "".into()
+        });
+        self.attention_len.set(attention_rows.len());
+        self.ready_len.set(ready_rows.len());
+        self.empty_page.set(jobs.is_empty());
+        state.set_attention_title(attention_label.into());
+        state.set_attention_count(attention_rows.len() as i32);
+        state.set_attention(ModelRc::new(attention_model));
+        state.set_ready_title(ready_label.into());
+        state.set_ready_count(ready_rows.len() as i32);
+        state.set_ready(ModelRc::new(ready_model));
+        state.set_no_match(!jobs.is_empty() && visible.is_empty());
+        state.set_sort_labels(model(
+            sort_options
+                .iter()
+                .map(|(_, label)| label.clone().into())
+                .collect(),
+        ));
+        state.set_sort_current(self.sort.get() as i32);
+        state.set_status(status.clone().into());
+
+        let menu = menu_of(&jobs, &ctx);
+        state.set_menu_open_label(menu[0].label.clone().into());
+        state.set_menu_rename_label(menu[1].label.clone().into());
+        state.set_menu_rescan_label(menu[2].label.clone().into());
+        state.set_menu_forget_label(menu[3].label.clone().into());
+
+        self.publish_size();
+        self.request_covers();
+    }
+
+    /// Refresh one group's card states from the jobs and return the rows the
+    /// model draws, in the group's order.
+    fn rows_for(
+        &self,
+        jobs: &[Job],
+        ctx: &LibraryContext,
+        scanning_elsewhere: bool,
+        group_label: &str,
+    ) -> Vec<LibraryCardRow> {
+        let menu_ctx = ctx;
+        let mut states = self.states.borrow_mut();
+        let images = self.images.borrow();
+        let failed = self.failed.borrow();
+        let mut rows = Vec::with_capacity(jobs.len());
+        for job in jobs {
+            let options = CardOptions {
+                active_job: ctx.active_job,
+                queue: ctx.queue.clone(),
+                queue_position: None,
+                percent: None,
+                stage: None,
+                eta: None,
+                scanning_elsewhere,
+            };
+            let card = view::card_view(job, &options);
+            let menu = view::album_menu(job, menu_ctx);
+            let flag = |id: &str| -> bool {
+                menu.iter()
+                    .find(|item| item.id == id)
+                    .map_or(false, |item| item.disabled)
+            };
+            let entry = states.entry(job.id).or_insert_with(|| CardState {
+                row: LibraryCardRow::default(),
+                needs_placeholder: card.placeholder,
+                failed: false,
+                action: card.primary.action.clone(),
+            });
+            entry.needs_placeholder = card.placeholder;
+            entry.action = card.primary.action.clone();
+            entry.row.id = job.id as i32;
+            entry.row.label = job.label.clone().into();
+            entry.row.root_path = job.root.clone().into();
+            entry.row.chip = card.chip.text.clone().into();
+            entry.row.chip_tone = card.chip.tone.clone().into();
+            entry.row.show_chip = card.chip.text != group_label;
+            entry.row.meta = card.meta.clone().into();
+            entry.row.badge = card.badge.clone().unwrap_or_default().into();
+            entry.row.primary = card.primary.label.clone().into();
+            entry.row.hint = card.primary.hint.clone().into();
+            entry.row.has_bar = card.bar;
+            entry.row.percent = card.percent as i32;
+            entry.row.open_disabled = flag("open");
+            entry.row.rescan_disabled = flag("rescan");
+            let (tint_a, tint_b) = cover_tint(job.id);
+            entry.row.tint_a = tint_a;
+            entry.row.tint_b = tint_b;
+            entry.row.cover = images.get(&job.id).cloned().unwrap_or_default();
+            entry.row.placeholder = entry.needs_placeholder
+                || entry.failed
+                || failed.contains(&job.id)
+                || !images.contains_key(&job.id);
+            rows.push(entry.row.clone());
+        }
+        rows
+    }
+
+    /// Ask for the covers of the albums the page is showing, unless the
+    /// picture, a failure or a waiting request already owns the id.
+    fn request_covers(&self) {
+        let Some(engine) = self.engine.borrow().clone() else {
+            return;
+        };
+        let jobs: Vec<i64> = {
+            let positions = self.positions.borrow();
+            positions.keys().copied().collect()
+        };
+        let px = (self.card_width().max(1) as u32 * 2).clamp(320, 1600);
+        for id in jobs {
+            if self.images.borrow().contains_key(&id)
+                || self.failed.borrow().contains(&id)
+                || self.held.borrow().contains_key(&id)
+            {
+                continue;
+            }
+            let path = engine
+                .cover_path(id, true)
+                .or_else(|| engine.cover_path(id, false));
+            let Some(path) = path else {
+                continue;
+            };
+            self.held
+                .borrow_mut()
+                .insert(id, (Pending::new(), Instant::now()));
+            self.thumbs.request(id, path, px, VISIBLE, 0);
+        }
+    }
+
+    /// Take what the decoders have left, and retry the files not written yet.
+    fn drain(&self) {
+        while let Ok(event) = self.events.try_recv() {
+            self.deliver(event);
+        }
+        while let Ok(reply) = self.replies.try_recv() {
+            self.answer(reply);
+        }
+        let now = Instant::now();
+        let due: Vec<i64> = self
+            .retry_at
+            .borrow()
+            .iter()
+            .filter(|(_, at)| **at <= now)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in due {
+            self.retry_at.borrow_mut().remove(&id);
+            if self.states.borrow().contains_key(&id) {
+                self.request_covers();
+            }
+        }
+        // A ticket no event will answer: the service dropped the ask because
+        // the same file was already being decoded. Let it go and ask again.
+        let stuck: Vec<i64> = self
+            .held
+            .borrow()
+            .iter()
+            .filter(|(_, (_, at))| now.duration_since(*at) > Duration::from_secs(3))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in &stuck {
+            self.held.borrow_mut().remove(id);
+        }
+        if !stuck.is_empty() {
+            self.request_covers();
+        }
+    }
+
+    fn deliver(&self, event: ThumbEvent) {
+        match event {
+            ThumbEvent::Ready {
+                id, picture, pending, ..
+            } => {
+                drop(pending);
+                self.held.borrow_mut().remove(&id);
+                self.tries.borrow_mut().remove(&id);
+                let image = picture.to_image();
+                self.images.borrow_mut().insert(id, image.clone());
+                if let Some(state) = self.states.borrow_mut().get_mut(&id) {
+                    state.row.cover = image;
+                    state.row.placeholder =
+                        state.needs_placeholder || self.failed.borrow().contains(&id);
+                }
+                self.refresh_row(id);
+            }
+            ThumbEvent::Failed {
+                id,
+                pending,
+                error,
+                ..
+            } => {
+                drop(pending);
+                let tries = {
+                    let mut tries = self.tries.borrow_mut();
+                    let count = tries.entry(id).or_insert(0);
+                    *count += 1;
+                    *count
+                };
+                if tries < TRIES {
+                    self.retry_at.borrow_mut().insert(id, Instant::now() + RETRY);
+                    self.held.borrow_mut().remove(&id);
+                    return;
+                }
+                self.held.borrow_mut().remove(&id);
+                self.failed.borrow_mut().insert(id);
+                if let Some(state) = self.states.borrow_mut().get_mut(&id) {
+                    state.failed = true;
+                    state.row.placeholder = true;
+                }
+                self.refresh_row(id);
+                eprintln!("Conrod library: album {id}: {error}");
+            }
+        }
+    }
+
+    /// One card's row changed: only that row is set, so the wall does not
+    /// rebuild under a menu.
+    fn refresh_row(&self, id: i64) {
+        let Some((attention, at)) = self.positions.borrow().get(&id).copied() else {
+            return;
+        };
+        let row = {
+            let states = self.states.borrow();
+            let Some(state) = states.get(&id) else {
+                return;
+            };
+            state.row.clone()
+        };
+        let model = if attention {
+            self.attention.borrow().clone()
+        } else {
+            self.ready.borrow().clone()
+        };
+        if at < model.row_count() {
+            model.set_row_data(at, row);
+        }
+    }
+
+    fn toast(&self, text: String, bad: bool) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        self.toasts.borrow_mut().push(ToastNote {
+            text: text.into(),
+            bad,
+        });
+        let notes: Vec<ToastNote> = self.toasts.borrow().clone();
+        app.global::<LibraryState>().set_toasts(model(notes));
+    }
+
+    fn record(&self, action: impl Into<String>) {
+        if let Some(app) = self.app.upgrade() {
+            app.global::<LibraryState>()
+                .set_last_action(action.into().into());
+        }
+    }
+
+    fn find(&self, id: i64) -> Option<Job> {
+        self.jobs
+            .borrow()
+            .iter()
+            .find(|job| job.id == id)
+            .cloned()
+    }
+
+    fn ask_forget(&self, id: i64) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let Some(job) = self.find(id) else {
+            return;
+        };
+        let state = app.global::<LibraryState>();
+        let mut text = i18n::t(
+            "{album}: its results and saved crops go. Your photos and any XMP already written are not touched.",
+            Some(&[("album", job.label.clone())]),
+            None,
+        );
+        let ctx = self.jobs_context();
+        if ctx.active_job == Some(job.id) {
+            text.push_str("\n\n");
+            text.push_str(&i18n::t(
+                "This album is being scanned. Stop the scan first, then forget it.",
+                None,
+                None,
+            ));
+        } else if ctx.queue.contains(&job.id) {
+            text.push_str("\n\n");
+            text.push_str(&i18n::t(
+                "This album is waiting to scan. Forgetting it also takes it out of the queue.",
+                None,
+                None,
+            ));
+        }
+        state.set_confirm_title(i18n::t("Forget this album?", None, None).into());
+        state.set_confirm_text(text.into());
+        state.set_confirm_action(i18n::t("Forget album", None, None).into());
+        state.set_confirm_danger(true);
+        state.set_confirm_open(true);
+        self.confirm_job.set(job.id);
+    }
+
+    fn ask_rename(&self, id: i64) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let Some(job) = self.find(id) else {
+            return;
+        };
+        let state = app.global::<LibraryState>();
+        state.set_prompt_title(i18n::t("Rename album to:", None, None).into());
+        state.set_prompt_label(i18n::t("Album name", None, None).into());
+        state.set_prompt_draft(job.label.clone().into());
+        state.set_prompt_action(i18n::t("Rename", None, None).into());
+        state.set_prompt_open(true);
+        self.prompt_job.set(job.id);
+        state.set_menu_for(-1);
+    }
+
+    fn cancel_prompt(&self) {
+        self.prompt_job.set(-1);
+        if let Some(app) = self.app.upgrade() {
+            app.global::<LibraryState>().set_prompt_open(false);
+        }
+    }
+
+    fn cancel_confirm(&self) {
+        self.confirm_job.set(-1);
+        if let Some(app) = self.app.upgrade() {
+            app.global::<LibraryState>().set_confirm_open(false);
+        }
+    }
+
+    fn set_label(&self, id: i64, label: &str) {
+        if let Some(job) = self.jobs.borrow_mut().iter_mut().find(|job| job.id == id) {
+            job.label = label.to_string();
+        }
+    }
+
+    fn forget_locally(&self, id: i64) {
+        self.jobs.borrow_mut().retain(|job| job.id != id);
+        self.states.borrow_mut().remove(&id);
+        self.images.borrow_mut().remove(&id);
+        self.failed.borrow_mut().remove(&id);
+    }
+
+    /// One engine command on its own thread; its answer lands on the timer.
+    fn call(
+        &self,
+        action: &str,
+        args: Value,
+        reply: impl FnOnce(anyhow::Result<()>) -> CommandReply + Send + 'static,
+    ) -> bool {
+        let Some(engine) = self.engine.borrow().clone() else {
+            return false;
+        };
+        let sender = self.commands.clone();
+        let action = action.to_string();
+        std::thread::Builder::new()
+            .name(format!("conrod-library-{action}"))
+            .spawn(move || {
+                let result = engine.call(&action, args).map(|_| ());
+                let _ = sender.send(reply(result));
+            })
+            .ok();
+        true
+    }
+
+    fn answer(&self, reply: CommandReply) {
+        match reply {
+            CommandReply::Rename { id, label, result } => match result {
+                Ok(()) => {
+                    self.set_label(id, &label);
+                    self.publish();
+                    self.toast(i18n::t("Album renamed.", None, None), false);
+                }
+                Err(error) => self.toast(format!("{error}"), true),
+            },
+            CommandReply::Rescan(result) => match result {
+                Ok(()) => self.toast(
+                    i18n::t("Rescan started. Progress in Activity.", None, None),
+                    false,
+                ),
+                Err(error) => self.toast(format!("{error}"), true),
+            },
+            CommandReply::Unqueue { album, result } => match result {
+                Ok(()) => self.toast(
+                    i18n::t(
+                        "{album} is out of the queue. Start it from its card when you’re ready.",
+                        Some(&[("album", album)]),
+                        None,
+                    ),
+                    false,
+                ),
+                Err(error) => self.toast(format!("{error}"), true),
+            },
+            CommandReply::Forget { id, result } => match result {
+                Ok(()) => {
+                    self.forget_locally(id);
+                    self.publish();
+                    self.toast(
+                        i18n::t("Album forgotten. Your photos are not touched.", None, None),
+                        false,
+                    );
+                }
+                Err(error) => self.toast(format!("{error}"), true),
+            },
+        }
+    }
+
+    fn rename(self: &Rc<Self>, id: i64, label: String) {
+        let Some(job) = self.find(id) else {
+            return;
+        };
+        if label.is_empty() || label == job.label {
+            self.cancel_prompt();
+            return;
+        }
+        self.cancel_prompt();
+        let worker_label = label.clone();
+        let called = self.call("rename_job", json!({ "jobId": id, "label": label }), move |result| {
+            CommandReply::Rename {
+                id,
+                label: worker_label,
+                result,
+            }
+        });
+        if !called {
+            self.set_label(id, &label);
+            self.publish();
+            self.toast(i18n::t("Album renamed.", None, None), false);
+        }
+    }
+
+    fn rescan(self: &Rc<Self>, id: i64) {
+        let called = self.call("rescan", json!({ "jobId": id }), |result| {
+            CommandReply::Rescan(result)
+        });
+        if !called {
+            self.record(format!("rescan:{id}"));
+        }
+    }
+
+    fn unqueue(self: &Rc<Self>, id: i64) {
+        let Some(job) = self.find(id) else {
+            return;
+        };
+        let album = job.label.clone();
+        let worker_album = album.clone();
+        let called = self.call("unqueue", json!({ "jobId": id }), move |result| {
+            CommandReply::Unqueue {
+                album: worker_album,
+                result,
+            }
+        });
+        if called {
+            return;
+        }
+        self.toast(
+            i18n::t(
+                "{album} is out of the queue. Start it from its card when you’re ready.",
+                Some(&[("album", album)]),
+                None,
+            ),
+            false,
+        );
+    }
+
+    fn forget(self: &Rc<Self>) {
+        let id = self.confirm_job.get();
+        self.cancel_confirm();
+        if id < 0 {
+            return;
+        }
+        let called = self.call("delete_job", json!({ "jobId": id }), move |result| {
+            CommandReply::Forget { id, result }
+        });
+        if !called {
+            self.forget_locally(id);
+            self.publish();
+            self.toast(
+                i18n::t("Album forgotten. Your photos are not touched.", None, None),
+                false,
+            );
+        }
+    }
+
+    /// The snapshot's named state: the empty library, a card's menu, the
+    /// Forget confirm or the rename prompt.
+    fn apply_overlay(&self, name: Option<&str>) {
+        let Some(name) = name else {
+            return;
+        };
+        let first = self.first_attention();
+        match name {
+            "confirm" | "forget" => {
+                if let Some(id) = first {
+                    self.ask_forget(id);
+                }
+            }
+            "rename" | "prompt" => {
+                if let Some(id) = first {
+                    self.ask_rename(id);
+                }
+            }
+            "menu" => {
+                if let Some(id) = first {
+                    if let Some(app) = self.app.upgrade() {
+                        app.global::<LibraryState>().set_menu_for(id as i32);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn first_attention(&self) -> Option<i64> {
+        let jobs = self.jobs.borrow().clone();
+        let ctx = self.jobs_context();
+        let visible = view::visible_jobs(&jobs, "", "all", &ctx);
+        let groups = view::group_albums(&visible, &ctx, "newest");
+        groups
+            .attention
+            .first()
+            .or_else(|| groups.ready.first())
+            .map(|job| job.id)
+    }
+
+    /// Fill the page with the browser mock's four albums (or none for
+    /// `--state empty`) and wire the controls.
+    fn seed(&self, state: Option<&str>, sheet: Option<&str>) {
+        let overlay = sheet.or(state);
+        self.overlay.replace(overlay.map(str::to_owned));
+        if state == Some("empty") {
+            self.empty.set(true);
+            self.jobs.replace(Vec::new());
+        } else {
+            self.jobs.replace(fixture_jobs());
+        }
+    }
+
+    fn wire(ctl: &Rc<LibraryCtl>) {
+        if let Some(app) = ctl.app.upgrade() {
+            let state = app.global::<LibraryState>();
+            {
+                let ctl = ctl.clone();
+                state.on_resized(move |width| ctl.resized(width as f64));
+            }
+            {
+                let ctl = ctl.clone();
+                state.on_search_edited(move |words| {
+                    ctl.search.replace(words.to_string());
+                    ctl.publish();
+                });
+            }
+            {
+                let ctl = ctl.clone();
+                state.on_sort_picked(move |index| {
+                    let options = view::sort_options();
+                    let at = (index.max(0) as usize).min(options.len().saturating_sub(1));
+                    ctl.sort.set(at);
+                    ctl.publish();
+                });
+            }
+            {
+                let ctl = ctl.clone();
+                state.on_cell_changed(move |value| {
+                    let at = (value.round() as i64).clamp(0, view::CELL_STEPS.len() as i64 - 1);
+                    let cell = view::CELL_STEPS[at as usize];
+                    if cell == ctl.cell.get() {
+                        return;
+                    }
+                    ctl.cell.set(cell);
+                    ctl.publish_size();
+                    ctl.request_covers();
+                });
+            }
+            {
+                let ctl = ctl.clone();
+                state.on_clear_filters(move || {
+                    ctl.search.replace(String::new());
+                    ctl.status.replace("all".into());
+                    ctl.sort.set(0);
+                    ctl.publish();
+                });
+            }
+            {
+                let ctl = ctl.clone();
+                state.on_status_filter(move |status| {
+                    ctl.status.replace(status.to_string());
+                    ctl.publish();
+                });
+            }
+            {
+                let ctl = ctl.clone();
+                state.on_card_opened(move |id| ctl.record(format!("open:{id}")));
+            }
+            {
+                let ctl = ctl.clone();
+                state.on_primary_picked(move |id| {
+                    let id = id as i64;
+                    let action = ctl
+                        .states
+                        .borrow()
+                        .get(&id)
+                        .map(|state| state.action.clone())
+                        .unwrap_or_default();
+                    match action.as_str() {
+                        "unqueue" => ctl.unqueue(id),
+                        other => ctl.record(format!("{other}:{id}")),
+                    }
+                });
+            }
+            {
+                let ctl = ctl.clone();
+                state.on_menu_picked(move |id, item| {
+                    let id = id as i64;
+                    match item.as_str() {
+                        "open" => ctl.record(format!("open:{id}")),
+                        "rename" => ctl.ask_rename(id),
+                        "rescan" => ctl.rescan(id),
+                        "forget" => ctl.ask_forget(id),
+                        _ => {}
+                    }
+                });
+            }
+            {
+                let ctl = ctl.clone();
+                state.on_rename_submitted(move |words| {
+                    let id = ctl.prompt_job.get();
+                    if id >= 0 {
+                        ctl.rename(id, words.trim().to_string());
+                    }
+                });
+            }
+            {
+                let ctl = ctl.clone();
+                state.on_rename_cancelled(move || ctl.cancel_prompt());
+            }
+            {
+                let ctl = ctl.clone();
+                state.on_forget_confirmed(move || ctl.forget());
+            }
+            {
+                let ctl = ctl.clone();
+                state.on_forget_cancelled(move || ctl.cancel_confirm());
+            }
+            {
+                let ctl = ctl.clone();
+                state.on_toast_dismissed(move |index| {
+                    let mut notes = ctl.toasts.borrow_mut();
+                    let at = index.max(0) as usize;
+                    if at < notes.len() {
+                        notes.remove(at);
+                    }
+                    let left = notes.clone();
+                    drop(notes);
+                    if let Some(app) = ctl.app.upgrade() {
+                        app.global::<LibraryState>().set_toasts(model(left));
+                    }
+                });
+            }
+            {
+                let ctl = ctl.clone();
+                state.on_statistics(move || ctl.record("statistics"));
+            }
+            {
+                let ctl = ctl.clone();
+                state.on_import_photos(move || ctl.record("import"));
+            }
+            {
+                let ctl = ctl.clone();
+                state.on_setup(move || ctl.record("setup"));
+            }
+            let weak = Rc::downgrade(ctl);
+            ctl.timer.start(slint::TimerMode::Repeated, TICK, move || {
+                if let Some(ctl) = weak.upgrade() {
+                    ctl.drain();
+                }
+            });
+        }
+    }
+}
+
+/// Fill the page and return its controller (the tests hold it too).
+pub fn install(app: &App, state: Option<&str>, sheet: Option<&str>) -> Rc<LibraryCtl> {
+    let ctl = LibraryCtl::new(app);
+    LibraryCtl::wire(&ctl);
+    ctl.seed(state, sheet);
+    let size = app
+        .window()
+        .size()
+        .to_logical(app.window().scale_factor());
+    ctl.resized(size.width as f64);
+    ctl.publish();
+    ctl.apply_overlay(ctl.overlay.borrow().as_deref());
+    ctl
+}
+
+/// Attach the running engine: the real album list, the cover files and the
+/// menu's commands. `--state empty` keeps the page empty.
+pub fn attach(ctl: &Rc<LibraryCtl>, engine: Arc<dyn EngineApi>) {
+    if !ctl.empty.get() {
+        if let Ok(Value::Array(items)) = engine.call("jobs", json!({})) {
+            if let Ok(jobs) = serde_json::from_value::<Vec<Job>>(Value::Array(items)) {
+                ctl.jobs.replace(jobs);
+            }
+        }
+    }
+    ctl.engine.replace(Some(engine));
+    ctl.publish();
+    ctl.apply_overlay(ctl.overlay.borrow().as_deref());
+}
+
+fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
+    ModelRc::new(VecModel::from(items))
+}
+
+fn photo_count(n: i64) -> String {
+    i18n::tn(
+        "1 photo",
+        "{n} photos",
+        n as f64,
+        Some(&[("n", i18n::fmt_number(n as f64))]),
+        None,
+    )
+}
+
+/// The browser mock's four albums, as `bridge/mock.rs` seeds them, so the
+/// page has a stable wall before the shell attaches an engine.
+fn fixture_jobs() -> Vec<Job> {
+    let job = |id: i64, label: &str, status: &str, total: i64, done: i64, created_at: f64| Job {
+        id,
+        label: label.into(),
+        root: format!("D:\\Photos\\2026\\{label}"),
+        status: status.into(),
+        total,
+        done,
+        created_at,
+        ..Job::default()
+    };
+    vec![
+        job(1, "Challenge Bathurst", "done", 1284, 1284, 1_789_000_000.0),
+        job(2, "Island Classic", "done", 612, 612, 1_786_000_000.0),
+        job(3, "Hillclimb Sprint Day", "scanning", 120, 62, 1_789_900_000.0),
+        job(4, "Summer Twilight Meet", "stopped", 340, 118, 1_783_000_000.0),
+    ]
+}
+
+/// The four rows every card's overflow carries, for the labels. The state
+/// behind them is `conrod_view::library::album_menu`, asked per card.
+fn menu_of(jobs: &[Job], ctx: &LibraryContext) -> Vec<AlbumMenuItem> {
+    let owned;
+    let job = match jobs.first() {
+        Some(job) => job,
+        None => {
+            owned = Job {
+                status: "done".into(),
+                total: 1,
+                ..Job::default()
+            };
+            &owned
+        }
+    };
+    view::album_menu(job, ctx)
+}
+
+/// The cover tint `format::cover_tint` names, in RGB: two HSL stops, 135°.
+fn cover_tint(id: i64) -> (slint::Color, slint::Color) {
+    let first = (id * 47).rem_euclid(360);
+    let second = (id * 47 + 40).rem_euclid(360);
+    (
+        hsl(first as f64, 0.32, 0.15),
+        hsl(second as f64, 0.38, 0.21),
+    )
+}
+
+fn hsl(hue: f64, saturation: f64, lightness: f64) -> slint::Color {
+    let chroma = (1.0 - (2.0 * lightness - 1.0).abs()) * saturation;
+    let at = (hue / 60.0).rem_euclid(6.0);
+    let x = chroma * (1.0 - (at % 2.0 - 1.0).abs());
+    let (r, g, b) = match at as i32 {
+        0 => (chroma, x, 0.0),
+        1 => (x, chroma, 0.0),
+        2 => (0.0, chroma, x),
+        3 => (0.0, x, chroma),
+        4 => (x, 0.0, chroma),
+        _ => (chroma, 0.0, x),
+    };
+    let m = lightness - chroma / 2.0;
+    let byte = |value: f64| ((value + m).clamp(0.0, 1.0) * 255.0).round() as u8;
+    slint::Color::from_rgb_u8(byte(r), byte(g), byte(b))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::window;
+    use slint::platform::{Key, PointerEventButton, WindowEvent};
+    use slint::{LogicalPosition, LogicalSize, SharedString};
+
+    fn page(state: Option<&str>) -> App {
+        let app = window();
+        app.global::<crate::AppState>().set_page("library".into());
+        install(&app, state, None);
+        settle(&app);
+        app
+    }
+
+    fn settle(app: &App) {
+        app.window().dispatch_event(WindowEvent::PointerMoved {
+            position: LogicalPosition::new(4.0, 44.0),
+        });
+    }
+
+    fn at(app: &App, label: &str) -> Option<(LogicalPosition, LogicalSize)> {
+        settle(app);
+        let found =
+            i_slint_backend_testing::ElementHandle::find_by_accessible_label(app, label).next()?;
+        Some((found.absolute_position(), found.size()))
+    }
+
+    fn count(app: &App, label: &str) -> usize {
+        settle(app);
+        i_slint_backend_testing::ElementHandle::find_by_accessible_label(app, label).count()
+    }
+
+    fn click(app: &App, x: f32, y: f32) {
+        let position = LogicalPosition::new(x, y);
+        for event in [
+            WindowEvent::PointerMoved { position },
+            WindowEvent::PointerPressed {
+                position,
+                button: PointerEventButton::Left,
+            },
+            WindowEvent::PointerReleased {
+                position,
+                button: PointerEventButton::Left,
+            },
+        ] {
+            app.window().dispatch_event(event);
+        }
+    }
+
+    fn click_label(app: &App, label: &str) {
+        let (at, size) = at(app, label).unwrap_or_else(|| panic!("no control named {label}"));
+        click(app, at.x + size.width / 2.0, at.y + size.height / 2.0);
+        settle(app);
+    }
+
+    fn press(app: &App, key: Key) {
+        let text: SharedString = key.into();
+        app.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        app.window()
+            .dispatch_event(WindowEvent::KeyReleased { text });
+    }
+
+    fn type_text(app: &App, words: &str) {
+        for ch in words.chars() {
+            let text: SharedString = ch.to_string().into();
+            app.window()
+                .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+            app.window()
+                .dispatch_event(WindowEvent::KeyReleased { text });
+        }
+        settle(app);
+    }
+
+    #[test]
+    fn the_library_wall_names_the_albums_the_groups_and_every_control() {
+        let app = page(None);
+        for label in [
+            "Challenge Bathurst",
+            "Island Classic",
+            "Hillclimb Sprint Day",
+            "Summer Twilight Meet",
+            "Needs attention · 2",
+            "Ready to review · 2",
+            "Search albums",
+            "Sort albums",
+            "Thumbnail size",
+            "Statistics",
+            "Import photos",
+        ] {
+            assert!(count(&app, label) > 0, "no control named {label}");
+        }
+        assert_eq!(count(&app, "Album options"), 4, "one overflow per album");
+        assert!(count(&app, "Watch scan") > 0, "the scanning card's action");
+        assert!(count(&app, "Add to queue") > 0, "the stopped card's action");
+    }
+
+    #[test]
+    fn every_interactive_control_on_the_page_has_a_name() {
+        use i_slint_backend_testing::{AccessibleRole, ElementRoot};
+        use std::ops::ControlFlow;
+
+        let interactive = [
+            AccessibleRole::Button,
+            AccessibleRole::Checkbox,
+            AccessibleRole::Combobox,
+            AccessibleRole::RadioButton,
+            AccessibleRole::Slider,
+            AccessibleRole::Spinbox,
+            AccessibleRole::Switch,
+            AccessibleRole::Tab,
+            AccessibleRole::TextInput,
+        ];
+        for state in [None, Some("empty"), Some("confirm")] {
+            let app = page(state);
+            let mut counted = 0;
+            let mut unnamed = Vec::new();
+            app.root_element().visit_descendants(|element| {
+                let Some(role) = element.accessible_role() else {
+                    return ControlFlow::<()>::Continue(());
+                };
+                if !interactive.contains(&role) {
+                    return ControlFlow::Continue(());
+                }
+                counted += 1;
+                let named = element
+                    .accessible_label()
+                    .is_some_and(|words| !words.trim().is_empty());
+                if !named {
+                    unnamed.push(role);
+                }
+                ControlFlow::Continue(())
+            });
+            assert!(counted >= 8, "only {counted} controls in state {state:?}");
+            assert!(unnamed.is_empty(), "controls with no name: {unnamed:?}");
+        }
+    }
+
+    #[test]
+    fn a_card_opens_and_its_primary_runs_the_engine_action_for_its_state() {
+        let app = page(None);
+        click_label(&app, "Island Classic");
+        assert_eq!(
+            app.global::<LibraryState>().get_last_action(),
+            SharedString::from("open:2")
+        );
+        click_label(&app, "Watch scan");
+        assert_eq!(
+            app.global::<LibraryState>().get_last_action(),
+            SharedString::from("open:3")
+        );
+    }
+
+    #[test]
+    fn search_narrows_the_wall_to_the_matching_album() {
+        let app = page(None);
+        click_label(&app, "Search albums");
+        type_text(&app, "island");
+        assert!(count(&app, "Island Classic") > 0, "the match stays");
+        assert_eq!(count(&app, "Challenge Bathurst"), 0, "the rest is filtered");
+        assert!(count(&app, "Needs attention · 2") == 0, "an empty group is gone");
+        assert!(count(&app, "Ready to review · 1") > 0, "the group count follows");
+    }
+
+    #[test]
+    fn the_sort_and_the_size_slider_move_by_keyboard() {
+        let app = page(None);
+        click_label(&app, "Sort albums");
+        assert!(count(&app, "Oldest first") > 0, "the sort menu is up");
+        // The press that opened the menu keeps the row's keys for one step;
+        // the next Down moves the menu's highlight, Return takes the row.
+        settle(&app);
+        press(&app, Key::DownArrow);
+        settle(&app);
+        press(&app, Key::DownArrow);
+        press(&app, Key::Return);
+        settle(&app);
+        assert_eq!(app.global::<LibraryState>().get_sort_current(), 1);
+
+        click_label(&app, "Thumbnail size");
+        press(&app, Key::End);
+        settle(&app);
+        assert_eq!(app.global::<LibraryState>().get_cell(), 420);
+        assert_eq!(app.global::<LibraryState>().get_cell_index(), 4);
+    }
+
+    #[test]
+    fn the_overflow_menu_renames_an_album_and_says_so() {
+        let app = page(None);
+        click_label(&app, "Album options");
+        assert!(count(&app, "Rename album") > 0, "the menu is open");
+        click_label(&app, "Rename album");
+        assert!(count(&app, "Rename album to:") > 0, "the prompt sheet is up");
+        assert!(count(&app, "Album name") > 0, "the field is named");
+
+        app.global::<LibraryState>()
+            .set_prompt_draft("Hillclimb Sprint".into());
+        click_label(&app, "Rename");
+        settle(&app);
+        assert!(count(&app, "Hillclimb Sprint") > 0, "the card carries the new name");
+        assert!(count(&app, "Album renamed.") > 0, "the toast says so");
+        assert_eq!(count(&app, "Rename album to:"), 0, "the sheet closed");
+    }
+
+    #[test]
+    fn the_overflow_menu_forgets_an_album_after_the_confirm() {
+        let app = page(None);
+        click_label(&app, "Album options");
+        click_label(&app, "Forget album");
+        assert!(
+            count(&app, "Forget this album?") > 0,
+            "the confirm sheet names the album's fate"
+        );
+        click_label(&app, "Forget album");
+        settle(&app);
+        assert_eq!(count(&app, "Hillclimb Sprint Day"), 0, "the album is gone");
+        assert!(
+            count(&app, "Album forgotten. Your photos are not touched.") > 0,
+            "the toast says what happened"
+        );
+        assert_eq!(count(&app, "Forget this album?"), 0, "the sheet closed");
+    }
+
+    #[test]
+    fn the_empty_library_offers_import_and_set_up() {
+        let app = page(Some("empty"));
+        assert!(count(&app, "No albums yet") > 0);
+        assert_eq!(count(&app, "Search albums"), 0, "no filter without albums");
+        assert!(count(&app, "Set up Conrod") > 0);
+        click_label(&app, "Set up Conrod");
+        assert_eq!(
+            app.global::<LibraryState>().get_last_action(),
+            SharedString::from("setup")
+        );
+    }
+
+    #[test]
+    fn the_confirm_state_opens_the_forget_sheet_over_the_wall() {
+        let app = page(Some("confirm"));
+        assert!(count(&app, "Forget this album?") > 0);
+        assert!(count(&app, "Hillclimb Sprint Day") > 0, "the wall is behind it");
+        press(&app, Key::Escape);
+        settle(&app);
+        assert_eq!(count(&app, "Forget this album?"), 0, "Escape cancels");
+    }
+}

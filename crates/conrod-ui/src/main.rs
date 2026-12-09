@@ -82,6 +82,10 @@ fn run() -> Result<(), String> {
     app.global::<Theme>().set_name(theme.into());
     screens::kit::install(&app, cli.state.as_deref());
     screens::scan::install(&app, cli.state.as_deref());
+    // The Library page (L49a). Its albums are the browser mock's until the
+    // engine thread attaches the real list a few ticks below.
+    let library = (cli.page == "library")
+        .then(|| screens::library::install(&app, cli.state.as_deref(), cli.sheet.as_deref()));
 
     // Frames drawn, for the snapshot's idle test.
     capture::install(&app);
@@ -232,6 +236,7 @@ fn run() -> Result<(), String> {
         let engine_slot = engine_slot.clone();
         let pump = pump.clone();
         let exec = exec.clone();
+        let library = library.clone();
         adopt.start(
             slint::TimerMode::Repeated,
             Duration::from_millis(50),
@@ -265,6 +270,11 @@ fn run() -> Result<(), String> {
                     {
                         *exec.borrow_mut() = Some(bridge::exec::Exec::new(engine.clone()));
                         *pump.borrow_mut() = Some(Pump::start(engine.clone(), &app));
+                        // The Library page's real album list and covers
+                        // (L49a); `--state empty` keeps it empty.
+                        if let Some(ctl) = &library {
+                            screens::library::attach(ctl, engine.clone());
+                        }
                         // The review grid's demo page: the mock album's
                         // frames over the sheet (`--page grid-demo`).
                         if grid_demo {
@@ -391,8 +401,8 @@ impl Cli {
                 "--state" => cli.state = Some(value("--state")?),
                 "--theme" => cli.theme = Some(value("--theme")?),
                 "--snapshot" => cli.snapshot = Some(PathBuf::from(value("--snapshot")?)),
-                "--window-size" => {
-                    let text = value("--window-size")?;
+                "--window-size" | "--size" => {
+                    let text = value(arg.as_str())?;
                     cli.window_size = Some(parse_size(&text)?);
                 }
                 "--press" => cli.press = Some(value("--press")?),
@@ -420,6 +430,7 @@ fn usage() -> &'static str {
   --state NAME           open a page in this state (screens from L11)
   --theme NAME           charcoal, grey or light (theme from L11)
   --window-size WxH      open at this logical size, e.g. 1440x920
+  --size WxH             the same, the Wave 4 lanes' spelling
   --snapshot FILE        write a PNG once the window is idle, then quit
   --sheet NAME           open a sheet before the snapshot (sheets from L13)
   --press KEY            press a key before the snapshot
