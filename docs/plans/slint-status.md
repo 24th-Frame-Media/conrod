@@ -49,12 +49,14 @@ Branch: `feat/slint-ui` · Plan: `docs/plans/slint-port.md` · Orchestrator: Sub
 | L47a-scan | merged | ses_dabc0c9feffe0qKSu9xyR8W2rO | slint/L47a-scan | 4adb5df / merge after 3ccd991 | open: hero/notice actions local, need shell wiring; DeepSeek; L47b flow, L47c workers todo |
 | L48-identify | todo | | | | |
 | L49a-library | merged | ses_dab218f15ffeVM4X357GrBrDFO | slint/L49a-library | 0a760be | open: card actions only record last-action, shell must navigate; L49b stats todo |
+| L49b-stats | running | ses_da4f0c089ffeDZ3uvcX9BmsTJj | slint/L49b-stats | | SubQ #max |
 | L50a-known | merged | ses_da91c9456ffec9FNkAAJTuQJe7 | slint/L50a-known | aa144c4 | open: L51 must host it from Settings > About (show-host-chrome: false); L50b todo |
 | L50b-bench | running | ses_da6ec6584ffeGbMd2vyBW6ozbt | slint/L50b-bench | | DeepSeek |
 | L51a-settings | merged | ses_dabc0da1bffe4Uu9bXTMwZCFuS | slint/L51a-settings | b5a6a97 / 4297879 | hosts AiSettingsView |
 | L51b-settings | merged | ses_da91c7350ffeUtkdGe2AlpfP4J | slint/L51b-settings | ba83501 | creates src/shell/open.rs (L60 must merge it); snapshots no longer auto-open What's new |
 | L52a-ai | merged | ses_dab217c4bffeb1dJ9uIFIqS4DQ | slint/L52a-ai | a92d5de | SubQ; L52b todo |
 | L53a-wizard | merged | ses_dabc0b9baffepg45bCInm7LJ3L | slint/L53a-wizard | e4afc41 / cc7a5d0 | in SHEET:wizard slot; DeepSeek; L53b todo |
+| L53b-lightroom | running | ses_da4f0c099ffet4gbLiZUB2wvsr | slint/L53b-lightroom | | SubQ #max; Lightroom tab only (About is L51) |
 | L60-os | running | ses_da79f1097ffeophxDIZvYuAZB5 | slint/L60-os | | SubQ; single instance, tray, taskbar, drop, open, dialogs |
 | L61-updater | merged (Rust half) | ses_dad0aad80ffe1kgTOZuGKzyXZe | slint/L61-updater | 8c5260c / merge 3a7a3d6 | 24 UI tests, xwin pass; settings UI deferred to L51 |
 | L70-parity | todo | | | | |
@@ -189,3 +191,5 @@ Screens are built standalone (`--page`/`--sheet` demos); these joins are owed:
   (ses_da6421ae9ffeXtNwfcDpOMXkCo) were moved to SubQ in the same worktrees, continuing from their
   uncommitted work: L50b ses_da5231e7fffeEeGviLbASk8KUn, L46b ses_da523bfc3ffeGZMzD42XpyIV0X.
   Routing unchanged when DeepSeek is healthy.
+- 2026-12-09 (user): new SubQ lanes run on the `#max` variant (subq/subq-savant-1.4#max). Running
+  sessions keep their variant; no lane was relaunched just for this.
