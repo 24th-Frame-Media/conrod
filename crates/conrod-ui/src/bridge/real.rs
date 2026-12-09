@@ -44,6 +44,31 @@ impl EngineApi for Real {
         if action == "choose_folder" {
             return Ok(json!(super::api::pick_folder()?));
         }
+        // The Known page's CSV import and export: React's hidden file input
+        // and Blob download, with the engine's own commands behind them.
+        if action == "import_known_file" {
+            let Some(path) = super::api::pick_known_csv()? else {
+                return Ok(Value::Null);
+            };
+            let csv = std::fs::read_to_string(&path)
+                .map_err(|error| anyhow::anyhow!("{}: {error}", path))?;
+            return self
+                .desktop
+                .dispatch("import_known", json!({ "csv": csv }))
+                .map_err(anyhow::Error::msg);
+        }
+        if action == "export_known_file" {
+            let csv = self
+                .desktop
+                .dispatch("export_known", json!({}))
+                .map_err(anyhow::Error::msg)?;
+            let Some(path) = super::api::save_known_csv()? else {
+                return Ok(Value::Null);
+            };
+            std::fs::write(&path, csv.as_str().unwrap_or_default())
+                .map_err(|error| anyhow::anyhow!("{}: {error}", path))?;
+            return Ok(json!(path));
+        }
         self.desktop
             .dispatch(action, args)
             .map_err(anyhow::Error::msg)

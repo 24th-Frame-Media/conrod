@@ -276,10 +276,11 @@ pub fn crumbs(page: Page, album: Option<&str>, photo: Option<&str>) -> Vec<Crumb
             album(true),
             Crumb::here(&t("Identify", None, None)),
         ],
-        Page::Settings => vec![library(), Crumb::here(&Page::Settings.title())],
-        Page::AiSettings => vec![library(), Crumb::here(&Page::Settings.title())],
-        Page::Known => vec![library(), Crumb::here(&Page::Known.title())],
-        Page::Benchmark => vec![library(), Crumb::here(&Page::Benchmark.title())],
+        // Known and Benchmark open from Settings (React), so they share its
+        // one-step trail.
+        Page::Settings | Page::AiSettings | Page::Known | Page::Benchmark => {
+            vec![library(), Crumb::here(&Page::Settings.title())]
+        }
         Page::Splash
         | Page::Shell
         | Page::Library
@@ -549,6 +550,14 @@ mod tests {
         assert_eq!(settings.len(), 2);
         assert_eq!(settings[1].label, "Settings");
         assert!(!settings[1].clickable);
+        // The Known and Benchmark pages are Settings catalogues, so the trail
+        // is Settings' own (L50 doc §4): no extra crumb.
+        for page in [Page::Known, Page::Benchmark] {
+            let trail = crumbs(page, None, None);
+            assert_eq!(trail.len(), 2);
+            assert_eq!(trail[1].label, "Settings");
+            assert!(trail[0].clickable);
+        }
         // React has no Separate page for a review view: the trail is Review's.
         assert_eq!(
             route("loupe").map(|route| route.page),

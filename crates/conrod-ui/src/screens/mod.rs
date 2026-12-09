@@ -7,6 +7,7 @@ pub mod ai_settings;
 pub mod grid_ctl;
 pub mod import;
 pub mod kit;
+pub mod known;
 pub mod loupe_ctl;
 pub mod scan;
 pub mod scan_flow;

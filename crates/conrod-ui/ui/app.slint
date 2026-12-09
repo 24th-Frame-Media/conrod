@@ -38,6 +38,7 @@ import {
     ShootSettingsSheet, ShootSettingsState, PolicyRowView, PolicyGroupView,
 } from "panel/review-sheets/shoot-settings.slint";
 import { ScanPage } from "panel/scan.slint";
+import { KnownPage, KnownState, KnownRow, MergeField } from "panel/known.slint";
 import { AiSettingsView, AiState } from "panel/settings/ai.slint";
 import { ShortcutsSheet } from "panel/shortcuts.slint";
 import { WizardSheet } from "panel/wizard.slint";
@@ -72,6 +73,7 @@ export {
     WizardState, WizardChip, WizardGroup, WizardOption, WizardAsk, WizardRead,
     WizardSize, WizardSummary,
 } from "panel/wizard.slint";
+export { KnownState, KnownRow, MergeField } from "panel/known.slint";
 export { Theme } from "theme.slint";
 export { ChipData, RangeFacet, BarPart, ToastNote } from "controls.slint";
 
@@ -581,14 +583,9 @@ export component App inherits Window {
                     width: 100%;
                     height: 100%;
                     background: Theme.canvas;
-                    EmptyState {
-                        x: 0;
-                        y: 0;
+                    KnownPage {
                         width: 100%;
                         height: 100%;
-                        icon: @image-url("icons/user.svg");
-                        title: @tr("Known vehicles");
-                        text: @tr("The cars Conrod already knows, in a sortable table.");
                     }
                 }
 

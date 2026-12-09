@@ -330,6 +330,7 @@ fn run() -> Result<(), String> {
     let stacks_state = cli.state.clone();
     let shoot_settings_demo = cli.sheet.as_deref() == Some("shoot-settings")
         || cli.page.eq_ignore_ascii_case("shoot-settings");
+    let known_sample = cli.mock;
     {
         let adopted = adopted.clone();
         let weak = app.as_weak();
@@ -396,6 +397,10 @@ fn run() -> Result<(), String> {
                         if ai_settings {
                             screens::ai_settings::install(&app, Some(engine.clone()), ai_state.as_deref());
                         }
+                        // The Known vehicles page's controller: the page is
+                        // reachable from Settings as well as by `--page
+                        // known`, so it is ready for the shell's slot.
+                        screens::known::install(&app, Some(engine.clone()), known_sample);
                         // The Import sheet's demo page (`--page import`,
                         // `--sheet import`): the mock's settings and a folder
                         // typed, so the sheet matches the React baseline.
