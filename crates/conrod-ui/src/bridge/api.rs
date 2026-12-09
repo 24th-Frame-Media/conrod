@@ -622,6 +622,29 @@ pub fn pick_folder() -> anyhow::Result<Option<String>> {
         .map(|path| path.to_string_lossy().into_owned()))
 }
 
+/// The CSV picker behind the Known page's Import CSV. React used a hidden
+/// `<input type="file">`; the native window opens `rfd` on the command pool,
+/// like `choose_folder`.
+pub fn pick_known_csv() -> anyhow::Result<Option<String>> {
+    Ok(rfd::FileDialog::new()
+        .set_title("Import known vehicles")
+        .add_filter("CSV", &["csv"])
+        .pick_file()
+        .map(|path| path.to_string_lossy().into_owned()))
+}
+
+/// The save dialog behind the Known page's Export. React made a Blob URL and
+/// clicked an anchor named `known-vehicles.csv`; the native window asks for a
+/// path and writes the engine's CSV there.
+pub fn save_known_csv() -> anyhow::Result<Option<String>> {
+    Ok(rfd::FileDialog::new()
+        .set_title("Export known vehicles")
+        .set_file_name("known-vehicles.csv")
+        .add_filter("CSV", &["csv"])
+        .save_file()
+        .map(|path| path.to_string_lossy().into_owned()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

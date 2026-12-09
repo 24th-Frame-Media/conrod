@@ -42,6 +42,7 @@ pub mod identify_flow;
 pub mod import_sheet;
 pub mod ingest;
 pub mod inspector;
+pub mod known;
 pub mod layout;
 pub mod library;
 pub mod lightroom;

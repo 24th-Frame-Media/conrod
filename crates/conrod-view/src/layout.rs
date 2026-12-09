@@ -368,7 +368,7 @@ pub fn toggle_all(mode: LayoutMode, resolved: &Layout, away: Option<&[Panel]>) -
 pub fn layout_mode(page: &str, view: &str) -> LayoutMode {
     match page {
         "Library" | "library" => LayoutMode::Library,
-        "Settings" | "settings" => LayoutMode::Settings,
+        "known" | "benchmark" | "Settings" | "settings" => LayoutMode::Settings,
         "Scan" | "scan" | "Identify" | "identify" => LayoutMode::Progress,
         _ => match view {
             "loupe" => LayoutMode::Loupe,
@@ -613,6 +613,10 @@ mod tests {
     fn layout_mode_follows_the_page_and_the_review_view() {
         assert_eq!(layout_mode("Library", "grid"), LayoutMode::Library);
         assert_eq!(layout_mode("Settings", "grid"), LayoutMode::Settings);
+        // The two table pages hang off Settings: the sidebar, and no
+        // inspector or filmstrip (`Known.tsx` is hosted as a catalogue).
+        assert_eq!(layout_mode("known", ""), LayoutMode::Settings);
+        assert_eq!(layout_mode("benchmark", ""), LayoutMode::Settings);
         assert_eq!(layout_mode("Scan", "grid"), LayoutMode::Progress);
         assert_eq!(layout_mode("Identify", "grid"), LayoutMode::Progress);
         assert_eq!(layout_mode("Review", "loupe"), LayoutMode::Loupe);

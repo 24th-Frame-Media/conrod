@@ -34,6 +34,7 @@ import { Breadcrumb, TitleBar, WindowEdges } from "panel/titlebar.slint";
 import { GridState, PhotoGrid } from "panel/photo-grid.slint";
 import { ImportSheet, ImportState } from "panel/import.slint";
 import { ScanPage } from "panel/scan.slint";
+import { KnownPage, KnownState, KnownRow, MergeField } from "panel/known.slint";
 import { AiSettingsView, AiState } from "panel/settings/ai.slint";
 import { ShortcutsSheet } from "panel/shortcuts.slint";
 
@@ -58,6 +59,7 @@ export { ImportState } from "panel/import.slint";
 export { Thumb, ThumbChips, CellRow, GridPlace } from "panel/thumb-cell.slint";
 export { ScanState, ScanFoundRow, ScanStepRow, ScanHoldRow, ScanQueueRow, ScanFailedRow } from "panel/scan.slint";
 export { AiState, AiSizeRow, AiModelRow, AiPackRow, AiUpdateRow, AiServiceRow, AiHelperRow } from "panel/settings/ai.slint";
+export { KnownState, KnownRow, MergeField } from "panel/known.slint";
 export { Theme } from "theme.slint";
 export { ChipData, RangeFacet, BarPart, ToastNote } from "controls.slint";
 
@@ -567,14 +569,9 @@ export component App inherits Window {
                     width: 100%;
                     height: 100%;
                     background: Theme.canvas;
-                    EmptyState {
-                        x: 0;
-                        y: 0;
+                    KnownPage {
                         width: 100%;
                         height: 100%;
-                        icon: @image-url("icons/user.svg");
-                        title: @tr("Known vehicles");
-                        text: @tr("The cars Conrod already knows, in a sortable table.");
                     }
                 }
 
