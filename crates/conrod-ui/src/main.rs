@@ -176,6 +176,9 @@ fn run() -> Result<(), String> {
     }
     screens::scan::install(&app, cli.state.as_deref());
     screens::scan_flow::install(&app, cli.state.as_deref(), exec.clone());
+    // The worker lanes, their recent strip and the worker-count rail: the same
+    // fixture states as the flow, and the live feed once the engine opens.
+    let scan_workers = screens::scan_workers::install(&app, cli.state.as_deref(), exec.clone());
 
     // Frames drawn, for the snapshot's idle test.
     capture::install(&app);
@@ -338,6 +341,7 @@ fn run() -> Result<(), String> {
         let pump = pump.clone();
         let exec = exec.clone();
         let settings = settings.clone();
+        let scan_workers = scan_workers.clone();
         let ai_state = ai_state.clone();
         adopt.start(
             slint::TimerMode::Repeated,
@@ -375,6 +379,10 @@ fn run() -> Result<(), String> {
                         if let Some(exec) = exec.borrow().as_ref() {
                             settings.load(&app, exec);
                         }
+                        // The Scan page's worker lanes: their thumbs come from
+                        // this engine, and its `worker_limits` answer sizes the
+                        // rail.
+                        screens::scan_workers::attach(&app, &scan_workers, engine.clone());
                         // The wizard's controller: its answers, the card it
                         // asks about, and the one save.
                         screens::wizard::install(&app, Some(exec.clone()), wizard_step);

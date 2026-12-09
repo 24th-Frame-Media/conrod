@@ -10,6 +10,7 @@ pub mod kit;
 pub mod loupe_ctl;
 pub mod scan;
 pub mod scan_flow;
+pub mod scan_workers;
 pub mod settings;
 pub mod wizard;
 pub mod stacks_ctl;

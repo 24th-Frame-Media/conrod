@@ -1,0 +1,1851 @@
+//! The Scan page's worker grid, worker-count rail and recent strip, lane L47c.
+//!
+//! It draws the active scan workers (`active_workers`: a finished worker leaves
+//! the grid, a worker past its report window is honestly stalled), each lane's
+//! frame with its detection boxes and autofocus area, the step bar, stars,
+//! verdict and box legend, the grouping / picking barrier, the density switch,
+//! the overflow cue, the "Just finished" frame strip and the worker-count rail.
+//!
+//! Every word and every decision comes from the ported conrod-view modules:
+//! `run_snapshot::active_workers`, `ingest::{lane_state, lane_text, lane_frame,
+//! step_progress, box_legend, verdict_text, stars_text, strip_items}`,
+//! `identify_flow::worker_grid_mode`, `progress_words::waiting_line`, and
+//! `scan::{clamp_workers, WORKER_POOLS}`. This module only turns those models
+//! into Slint rows and sends the pool changes to the engine's `save_settings`.
+//!
+//! Frame thumbnails go through the bridge's `thumb_path` and L30's
+//! `ThumbService`, exactly as the review grid does: a decode that has not landed
+//! keeps React's "Making the thumbnail" plate, and the snapshot's idle test waits
+//! for every decode.
+
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use serde_json::json;
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
+
+use conrod_view::engine_text::engine_text_str;
+use conrod_view::i18n::{fmt_number, t, tn};
+use conrod_view::identify_flow::{worker_grid_mode, GridDensity};
+use conrod_view::ingest::{
+    box_legend, box_role, lane_frame, lane_key, lane_number, lane_state, lane_text, stars_text,
+    step_progress, strip_items, verdict_text,
+};
+use conrod_view::progress_words::waiting_line;
+use conrod_view::run_snapshot::{active_workers, ActiveWorkersOptions, STALL_MS};
+use conrod_view::scan::{clamp_workers, WORKER_POOLS};
+use conrod_view::stage_state::stage_name;
+use conrod_view::surface::concurrency_view;
+use conrod_view::types::{
+    LaneBox, LaneFrame, PipelineWorker, ScanRecentFrame, Settings, WorkerLimit, WorkerLimits,
+};
+
+use crate::bridge::exec::Exec;
+use crate::bridge::EngineApi;
+use crate::images::thumbs::{ThumbEvent, ThumbService, ThumbSettings, VISIBLE};
+use crate::images::Pending;
+use crate::{
+    App, AppState, ScanFlowState, ScanLaneRow, ScanLegendRow, ScanLive, ScanPoolRow, ScanRecentRow,
+    ScanStepSeg, ScanWorkersState, Shell, WorkerLane,
+};
+
+/// The grid's lane budget before the overflow cue asks "Show all".
+const CAP: usize = 8;
+/// How many finished frames the strip keeps, as React's `strip` slice does.
+const STRIP: usize = 12;
+/// The long edge asked of a lane or strip thumbnail.
+const THUMB_PX: u32 = 480;
+/// The fixture clock: the workers' `last_report_at` are relative to it, so the
+/// stalled lane is honestly past the window without inventing an epoch.
+const FIXTURE_NOW: f64 = 20_000.0;
+
+/// The controller: the run's raw lanes and frames, what the engine answers about
+/// its pools, the decoded thumbnails, and the two controls the head owns.
+pub struct Ctl {
+    app: slint::Weak<App>,
+    exec: Rc<RefCell<Option<Exec>>>,
+    engine: RefCell<Option<Arc<dyn EngineApi>>>,
+    thumbs: Arc<ThumbService>,
+    events: crossbeam_channel::Receiver<ThumbEvent>,
+    images: RefCell<HashMap<i64, slint::Image>>,
+    held: RefCell<HashMap<i64, Pending>>,
+    asked: RefCell<HashSet<i64>>,
+    tries: RefCell<HashMap<i64, u32>>,
+    retry_at: RefCell<HashMap<i64, Instant>>,
+    generation: Cell<u64>,
+    workers: RefCell<Vec<PipelineWorker>>,
+    recent: RefCell<Vec<ScanRecentFrame>>,
+    paused: Cell<bool>,
+    run_active: Cell<bool>,
+    phase: RefCell<String>,
+    waiting: RefCell<String>,
+    limits: RefCell<Option<WorkerLimits>>,
+    settings: RefCell<Settings>,
+    follow: Cell<bool>,
+    clock: Cell<Option<f64>>,
+    fingerprint: Cell<u64>,
+    width: Cell<f64>,
+    last_filter: RefCell<String>,
+    timer: slint::Timer,
+}
+
+/// Fill the page's models and wire its controls. `state` is `--state`: the
+/// running fixture (`running`, `running-details`, `holds`) draws the fixture and
+/// stays still; with no state the grid follows `ScanLive`.
+pub fn install(app: &App, state: Option<&str>, exec: Rc<RefCell<Option<Exec>>>) -> Rc<Ctl> {
+    let (sender, events) = crossbeam_channel::unbounded();
+    let colors = Arc::new(crate::color::ColorState::new(
+        crate::color::monitor::MonitorProfile::srgb(),
+    ));
+    let thumbs = ThumbService::new(ThumbSettings::default(), colors, move |event| {
+        let _ = sender.send(event);
+    });
+    let settings = fixture_settings();
+    let limits = fixture_limits();
+    let ctl = Rc::new(Ctl {
+        app: app.as_weak(),
+        exec,
+        engine: RefCell::new(None),
+        thumbs,
+        events,
+        images: RefCell::new(HashMap::new()),
+        held: RefCell::new(HashMap::new()),
+        asked: RefCell::new(HashSet::new()),
+        tries: RefCell::new(HashMap::new()),
+        retry_at: RefCell::new(HashMap::new()),
+        generation: Cell::new(0),
+        workers: RefCell::new(Vec::new()),
+        recent: RefCell::new(Vec::new()),
+        paused: Cell::new(false),
+        run_active: Cell::new(true),
+        phase: RefCell::new("detect".into()),
+        waiting: RefCell::new(String::new()),
+        limits: RefCell::new(Some(limits)),
+        settings: RefCell::new(settings),
+        follow: Cell::new(state.is_none()),
+        clock: Cell::new(Some(FIXTURE_NOW)),
+        fingerprint: Cell::new(0),
+        width: Cell::new(-1.0),
+        last_filter: RefCell::new(String::new()),
+        timer: slint::Timer::default(),
+    });
+    wire(&ctl);
+    ctl.set_run(
+        app,
+        fixture_workers(),
+        fixture_recent(),
+        false,
+        true,
+        "detect".into(),
+        String::new(),
+    );
+    start_timer(&ctl);
+    ctl
+}
+
+/// Attach the opened engine: the worker limits come from its `worker_limits`
+/// answer and the fixture's frames decode through its `thumb_path`.
+pub fn attach(app: &App, ctl: &Rc<Ctl>, engine: Arc<dyn EngineApi>) {
+    *ctl.engine.borrow_mut() = Some(engine.clone());
+    // The command is a settings read: answer it here so the rail is whole when
+    // the page is drawn, rather than on the command pool's next turn.
+    if let Ok(value) = engine.call("worker_limits", json!({})) {
+        if let Ok(limits) = serde_json::from_value::<WorkerLimits>(value) {
+            // The mock engine answers with the same pools the fixture drew; a
+            // real engine replaces them and the rail shows its own caps.
+            if limits.cores > 0 {
+                *ctl.limits.borrow_mut() = Some(limits);
+            }
+        }
+    }
+    // The fixture's frames have ids in the mock album's own range, so the
+    // attach asks for their pictures here; a live run asks in `refresh`.
+    // Only the Scan page draws them: another page's snapshot must not wait on
+    // a lane thumbnail.
+    if on_scan(app) {
+        for id in fixture_image_ids() {
+            ctl.request_thumb(id);
+        }
+    }
+    ctl.refresh(app);
+}
+
+fn fixture_image_ids() -> Vec<i64> {
+    let mut ids: Vec<i64> = fixture_workers()
+        .iter()
+        .filter_map(|worker| worker.current.as_ref().map(|frame| frame.image_id))
+        .collect();
+    ids.extend(fixture_recent().iter().map(|frame| frame.image_id));
+    ids.sort_unstable();
+    ids.dedup();
+    ids
+}
+
+fn start_timer(ctl: &Rc<Ctl>) {
+    let weak = ctl.app.clone();
+    let controller = Rc::downgrade(ctl);
+    ctl.timer.start(
+        slint::TimerMode::Repeated,
+        Duration::from_millis(120),
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let Some(ctl) = controller.upgrade() else {
+                return;
+            };
+            ctl.tick(&app);
+        },
+    );
+}
+
+fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
+    ModelRc::new(VecModel::from(items))
+}
+
+fn translate(text: &str) -> String {
+    t(text, None, None)
+}
+
+fn now_ms() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as f64)
+        .unwrap_or(0.0)
+}
+
+// ---- The fixture -----------------------------------------------------------
+
+/// The resolved settings the rail's seats are drawn against: the same map the
+/// flowchart fixture uses, so both halves of the Details fold agree.
+fn fixture_settings() -> Settings {
+    let mut settings = Settings::new();
+    for key in [
+        "identify_ocr",
+        "read_plates",
+        "read_numbers",
+        "read_text",
+        "identify_decision",
+        "moments_detect",
+        "use_decider",
+        "use_vlm",
+    ] {
+        settings.insert(key.to_string(), json!(true));
+    }
+    settings.insert("identify_vision_workers".to_string(), json!(2));
+    settings.insert("identify_decision_workers".to_string(), json!(1));
+    settings
+}
+
+/// The mock engine's `worker_limits` answer (12 cores, the four pools at their
+/// defaults), so a snapshot is whole before startup finishes.
+fn fixture_limits() -> WorkerLimits {
+    let pool = |current: i64, max: i64, default: i64| WorkerLimit {
+        current: current.clamp(1, max),
+        min: 1,
+        max,
+        default,
+        live: false,
+        hint: None,
+    };
+    WorkerLimits {
+        cores: 12,
+        cull: pool(6, 10, 6),
+        detect: pool(1, 2, 1),
+        identify: pool(3, 4, 3),
+        preview: pool(4, 8, 4),
+        note: "Worker counts apply to the next scan; a running pool cannot be resized.".to_string(),
+    }
+}
+
+fn box_of(cls: &str, conf: f64, box_: [f64; 4]) -> LaneBox {
+    LaneBox {
+        cls: cls.to_string(),
+        conf,
+        box_,
+    }
+}
+
+/// A frame at the fixture's own progress: two cars, or one with a grid
+/// autofocus area, so the boxes and the AF box both reach the lane.
+fn frame_at(
+    image_id: i64,
+    file: &str,
+    step: &str,
+    boxes: Vec<LaneBox>,
+    af: Option<[f64; 4]>,
+    af_kind: Option<&str>,
+    stars: Option<i64>,
+    verdict: Option<&str>,
+) -> LaneFrame {
+    LaneFrame {
+        image_id,
+        file: file.to_string(),
+        thumb_url: Some(format!("/thumbs/{image_id}.jpg")),
+        step: step.to_string(),
+        boxes,
+        af,
+        af_kind: af_kind.map(str::to_string),
+        stars,
+        verdict: verdict.map(str::to_string),
+        panning: None,
+    }
+}
+
+/// Nine active lanes (one past the grid's budget, so the overflow cue is real),
+/// one stalled lane, and one finished lane that must leave the grid.
+fn fixture_workers() -> Vec<PipelineWorker> {
+    let worker = |stage: &str,
+                  index: i64,
+                  state: &str,
+                  waiting_for: Option<&str>,
+                  current: Option<LaneFrame>,
+                  last_report_at: Option<f64>| PipelineWorker {
+        stage: stage.to_string(),
+        worker_index: index,
+        state: state.to_string(),
+        waiting_for: waiting_for.map(str::to_string),
+        file: current.as_ref().map(|frame| frame.file.clone()),
+        step: current.as_ref().map(|frame| frame.step.clone()),
+        ms_in_step: 480.0,
+        lane: Some(index),
+        last_report_at,
+        current,
+    };
+    vec![
+        worker(
+            "detect",
+            0,
+            "busy",
+            None,
+            Some(frame_at(
+                1000,
+                "DSC_1041.CR3",
+                "detect",
+                vec![
+                    box_of("car", 0.94, [0.18, 0.30, 0.55, 0.78]),
+                    box_of("car", 0.61, [0.66, 0.36, 0.92, 0.69]),
+                ],
+                Some([0.22, 0.32, 0.50, 0.66]),
+                Some("point"),
+                None,
+                None,
+            )),
+            Some(FIXTURE_NOW - 600.0),
+        ),
+        worker(
+            "sharpness",
+            1,
+            "busy",
+            None,
+            Some(frame_at(
+                1001,
+                "DSC_1042.CR3",
+                "sharpness",
+                vec![box_of("car", 0.91, [0.30, 0.22, 0.72, 0.76])],
+                Some([0.34, 0.26, 0.66, 0.60]),
+                Some("point"),
+                Some(4),
+                Some("sharp"),
+            )),
+            Some(FIXTURE_NOW - 380.0),
+        ),
+        worker("sharpness", 2, "waiting", Some("detector"), None, None),
+        worker(
+            "faces",
+            3,
+            "busy",
+            None,
+            Some(frame_at(
+                1002,
+                "DSC_1043.CR3",
+                "faces",
+                vec![box_of("face", 0.87, [0.45, 0.30, 0.58, 0.42])],
+                Some([0.38, 0.22, 0.70, 0.58]),
+                Some("grid"),
+                Some(3),
+                Some("soft"),
+            )),
+            Some(FIXTURE_NOW - 900.0),
+        ),
+        worker(
+            "faces",
+            4,
+            "paused",
+            Some("paused"),
+            Some(frame_at(
+                1003,
+                "DSC_1044.CR3",
+                "faces",
+                vec![box_of("car", 0.83, [0.26, 0.34, 0.58, 0.74])],
+                None,
+                None,
+                Some(2),
+                Some("blurred"),
+            )),
+            Some(FIXTURE_NOW - 1_400.0),
+        ),
+        worker("read", 5, "busy", None, None, Some(FIXTURE_NOW - 120.0)),
+        // Past the report window: the lane says its last step, never "live".
+        worker(
+            "read",
+            6,
+            "working",
+            None,
+            Some(frame_at(
+                1004,
+                "DSC_1045.CR3",
+                "read",
+                vec![],
+                None,
+                None,
+                None,
+                None,
+            )),
+            Some(FIXTURE_NOW - STALL_MS - 10_000.0),
+        ),
+        worker(
+            "identify:ocr",
+            7,
+            "busy",
+            None,
+            Some(frame_at(
+                1005,
+                "DSC_1046.CR3",
+                "ocr",
+                vec![box_of("plate", 0.90, [0.28, 0.55, 0.46, 0.63])],
+                Some([0.28, 0.52, 0.48, 0.66]),
+                Some("point"),
+                Some(5),
+                Some("sharp"),
+            )),
+            Some(FIXTURE_NOW - 240.0),
+        ),
+        // Idle: it belongs to the run but has no frame yet, so the cap hides
+        // it first (busy and paused, then waiting, then idle).
+        worker("detect", 8, "idle", None, None, None),
+        // Finished: it leaves the grid (its result is in the strip).
+        worker(
+            "read",
+            9,
+            "done",
+            None,
+            Some(frame_at(
+                1007,
+                "DSC_1048.CR3",
+                "read",
+                vec![],
+                None,
+                None,
+                Some(3),
+                Some("sharp"),
+            )),
+            Some(FIXTURE_NOW - 2_000.0),
+        ),
+    ]
+}
+
+fn fixture_recent() -> Vec<ScanRecentFrame> {
+    let frame = |image_id: i64,
+                 file: &str,
+                 verdict: &str,
+                 stars: Option<i64>,
+                 label: &str,
+                 box_: Option<LaneBox>| ScanRecentFrame {
+        image_id,
+        thumb_url: format!("/thumbs/{image_id}.jpg"),
+        subject: label.to_string(),
+        verdict: verdict.to_string(),
+        panning: None,
+        label: Some(label.to_string()),
+        file: Some(file.to_string()),
+        stars,
+        boxes: box_.into_iter().collect(),
+        af: None,
+        af_kind: None,
+    };
+    vec![
+        frame(
+            1005,
+            "DSC_1046.CR3",
+            "sharp",
+            Some(5),
+            "Hillclimb Sprint Day",
+            Some(box_of("plate", 0.90, [0.28, 0.55, 0.46, 0.63])),
+        ),
+        frame(
+            1004,
+            "DSC_1045.CR3",
+            "sharp",
+            Some(4),
+            "Hillclimb Sprint Day",
+            None,
+        ),
+        frame(1003, "DSC_1044.CR3", "blurred", None, "Not read", None),
+        frame(
+            1002,
+            "DSC_1043.CR3",
+            "soft",
+            Some(3),
+            "Hillclimb Sprint Day",
+            None,
+        ),
+        frame(
+            1001,
+            "DSC_1042.CR3",
+            "sharp",
+            Some(4),
+            "Hillclimb Sprint Day",
+            None,
+        ),
+        frame(
+            1000,
+            "DSC_1041.CR3",
+            "sharp",
+            Some(4),
+            "Hillclimb Sprint Day",
+            None,
+        ),
+    ]
+}
+
+// ---- The rows --------------------------------------------------------------
+
+fn frac_box(box_: &[f64; 4]) -> (f32, f32, f32, f32) {
+    let clamp = |value: f64| value.clamp(0.0, 1.0) as f32;
+    (
+        clamp(box_[0].min(box_[2])),
+        clamp(box_[1].min(box_[3])),
+        clamp(box_[0].max(box_[2])),
+        clamp(box_[1].max(box_[3])),
+    )
+}
+
+fn empty_line(state: &str, text: &str, file: &str) -> String {
+    if state == "idle" {
+        translate("No frame yet")
+    } else if state == "paused" {
+        translate("Paused")
+    } else if state == "waiting" {
+        text.to_string()
+    } else if !file.is_empty() {
+        translate("Preparing the frame…")
+    } else {
+        translate("Waiting for a frame…")
+    }
+}
+
+fn detections_line(count: usize) -> String {
+    if count == 0 {
+        return translate("no detections yet");
+    }
+    tn(
+        "1 detection",
+        "{n} detections",
+        count as f64,
+        Some(&[("n", fmt_number(count as f64))]),
+        None,
+    )
+}
+
+fn stars_aria(stars: Option<i64>) -> String {
+    match stars {
+        Some(stars) => t(
+            "{stars} stars",
+            Some(&[("stars", stars.clamp(0, 5).to_string())]),
+            None,
+        ),
+        None => translate("Not rated yet"),
+    }
+}
+
+fn lane_rows(
+    lanes: &[PipelineWorker],
+    recent: &[ScanRecentFrame],
+    images: &HashMap<i64, slint::Image>,
+    paused: bool,
+) -> Vec<ScanLaneRow> {
+    lanes
+        .iter()
+        .map(|worker| {
+            let lane_state = lane_state(Some(worker), paused);
+            let lane_text = lane_text(Some(worker), paused);
+            let frame = lane_frame(worker, Some(recent));
+            let number = lane_number(worker);
+            let image_id = worker
+                .current
+                .as_ref()
+                .map(|current| current.image_id)
+                .or_else(|| {
+                    let file = worker.file.as_deref()?;
+                    recent
+                        .iter()
+                        .find(|recent| recent.file.as_deref() == Some(file))
+                        .map(|recent| recent.image_id)
+                })
+                .unwrap_or(0);
+            let image = images.get(&image_id).cloned().unwrap_or_default();
+            let has_image = images.contains_key(&image_id) && !frame.thumb_url.is_empty();
+            let boxes: Vec<ScanBoxRowLocal> = frame
+                .boxes
+                .iter()
+                .enumerate()
+                .filter_map(|(index, box_)| {
+                    let (x1, y1, x2, y2) = frac_box(&box_.box_);
+                    if x2 <= x1 || y2 <= y1 {
+                        return None;
+                    }
+                    Some(ScanBoxRowLocal {
+                        x1,
+                        y1,
+                        x2,
+                        y2,
+                        role: box_role(box_, index, &frame.boxes, frame.af)
+                            .unwrap_or("")
+                            .to_string(),
+                    })
+                })
+                .collect();
+            let (af_x1, af_y1, af_x2, af_y2) = match frame.af {
+                Some(af) => {
+                    let (x1, y1, x2, y2) = frac_box(&af);
+                    (x1, y1, x2, y2)
+                }
+                None => (0.0, 0.0, 0.0, 0.0),
+            };
+            let progress = step_progress(frame.step.as_deref(), &worker.stage);
+            let (has_steps, steps, step_label) = match progress {
+                Some(progress) => (
+                    true,
+                    progress
+                        .steps
+                        .iter()
+                        .map(|step| ScanStepSeg {
+                            state: step.state.into(),
+                        })
+                        .collect::<Vec<_>>(),
+                    progress.label,
+                ),
+                None => (false, Vec::new(), String::new()),
+            };
+            let legend = box_legend(&frame.boxes, frame.af)
+                .into_iter()
+                .map(|item| ScanLegendRow {
+                    kind: item.kind.into(),
+                    label: item.label.into(),
+                })
+                .collect::<Vec<_>>();
+            let stage = stage_name(Some(&worker.stage));
+            let worker_label = t("Worker {n}", Some(&[("n", format!("{number:02}"))]), None);
+            let file_part = if frame.file.is_empty() {
+                String::new()
+            } else {
+                format!(", {}", frame.file)
+            };
+            let aria = t(
+                "Worker {n}, {stage}, {state}{file}",
+                Some(&[
+                    ("n", number.to_string()),
+                    ("stage", stage.clone()),
+                    ("state", lane_text.clone()),
+                    ("file", file_part),
+                ]),
+                None,
+            );
+            let verdict = {
+                let text = verdict_text(frame.verdict.as_deref(), frame.panning);
+                if text.is_empty() {
+                    translate("Not measured yet")
+                } else {
+                    text
+                }
+            };
+            ScanLaneRow {
+                key: lane_key(worker).into(),
+                worker_label: worker_label.into(),
+                stage: stage.into(),
+                state: lane_state.into(),
+                text: lane_text.clone().into(),
+                file: frame.file.clone().into(),
+                image: image.clone(),
+                image_id: image_id as i32,
+                has_image,
+                boxes: model(boxes.into_iter().map(|row| row.into()).collect()),
+                has_af: frame.af.is_some(),
+                af_x1,
+                af_y1,
+                af_x2,
+                af_y2,
+                af_kind: frame.af_kind.clone().unwrap_or_default().into(),
+                has_steps,
+                steps: model(steps),
+                step_label: step_label.into(),
+                stars: stars_text(frame.stars.map(|stars| stars as f64)).into(),
+                has_stars: frame.stars.is_some(),
+                stars_aria: stars_aria(frame.stars).into(),
+                verdict: verdict.into(),
+                detections: detections_line(frame.boxes.len()).into(),
+                legend: model(legend),
+                empty: empty_line(lane_state, &lane_text, &frame.file).into(),
+                aria: aria.into(),
+            }
+        })
+        .collect()
+}
+
+/// The row before it becomes a Slint struct, so the box conversion can build it
+/// without naming the generated type early.
+struct ScanBoxRowLocal {
+    x1: f32,
+    y1: f32,
+    x2: f32,
+    y2: f32,
+    role: String,
+}
+
+impl From<ScanBoxRowLocal> for crate::ScanBoxRow {
+    fn from(row: ScanBoxRowLocal) -> Self {
+        crate::ScanBoxRow {
+            x1: row.x1,
+            y1: row.y1,
+            x2: row.x2,
+            y2: row.y2,
+            role: row.role.into(),
+        }
+    }
+}
+
+fn recent_rows(
+    recent: &[ScanRecentFrame],
+    images: &HashMap<i64, slint::Image>,
+) -> Vec<ScanRecentRow> {
+    strip_items(&[], recent, STRIP)
+        .into_iter()
+        .filter_map(|item| item.frame)
+        .map(|frame| {
+            let image = images.get(&frame.image_id).cloned().unwrap_or_default();
+            let verdict = verdict_text(Some(&frame.verdict), frame.panning.unwrap_or(false));
+            let verdict_line = if verdict.is_empty() {
+                translate("Frame")
+            } else {
+                verdict
+            };
+            let aria = [frame.file.clone().unwrap_or_default(), verdict_line.clone()]
+                .into_iter()
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join(" · ");
+            let aria = if aria.is_empty() {
+                translate("Frame")
+            } else {
+                aria
+            };
+            ScanRecentRow {
+                image_id: frame.image_id as i32,
+                image: image.clone(),
+                has_image: images.contains_key(&frame.image_id) && !frame.thumb_url.is_empty(),
+                verdict: verdict_line.into(),
+                label: frame
+                    .label
+                    .clone()
+                    .filter(|label| !label.is_empty())
+                    .unwrap_or_else(|| translate("Not read"))
+                    .into(),
+                stars: stars_text(frame.stars.map(|stars| stars as f64)).into(),
+                file: frame.file.clone().unwrap_or_default().into(),
+                tone: frame.verdict.clone().into(),
+                aria: aria.into(),
+            }
+        })
+        .collect()
+}
+
+// ---- The worker-count rail -------------------------------------------------
+
+fn pool_limit<'a>(limits: &'a WorkerLimits, id: &str) -> &'a WorkerLimit {
+    match id {
+        "detect" => &limits.detect,
+        "preview" => &limits.preview,
+        "identify" => &limits.identify,
+        _ => &limits.cull,
+    }
+}
+
+fn pool_rows(ctl: &Ctl) -> Vec<ScanPoolRow> {
+    let limits = ctl.limits.borrow();
+    let Some(limits) = limits.as_ref() else {
+        return Vec::new();
+    };
+    let settings = ctl.settings.borrow();
+    let concurrency = concurrency_view(None, Some(&settings));
+    // When both models run locally, the identify pool is replaced by the
+    // decision and vision seats, exactly as React's WorkerPanel filters it.
+    let mut rows: Vec<ScanPoolRow> = WORKER_POOLS
+        .iter()
+        .filter(|pool| !(concurrency.visible && pool.id == "identify"))
+        .map(|pool| {
+            let limit = pool_limit(limits, pool.id);
+            let label = translate(pool.label);
+            let hint = limit
+                .hint
+                .as_deref()
+                .filter(|hint| !hint.is_empty())
+                .map(engine_text_str)
+                .unwrap_or_else(|| translate(pool.hint));
+            let fewer = t(
+                "Fewer {pool} workers",
+                Some(&[("pool", label.to_lowercase())]),
+                None,
+            );
+            let more = t(
+                "More {pool} workers",
+                Some(&[("pool", label.to_lowercase())]),
+                None,
+            );
+            ScanPoolRow {
+                id: pool.key.into(),
+                label: label.into(),
+                hint: hint.into(),
+                count: limit.current.to_string().into(),
+                fewer: fewer.into(),
+                more: more.into(),
+                can_less: limit.current > limit.min,
+                can_more: limit.current < limit.max,
+            }
+        })
+        .collect();
+    // The decision and vision seats share the identify cap and are only shown
+    // when both models run locally, as React's WorkerPanel does.
+    if concurrency.visible {
+        let max_identify = limits.identify.max.max(1);
+        for (label, hint, key, current, fallback) in [
+            (
+                "Decision",
+                "Decision model queue",
+                concurrency.seats.decision_key,
+                concurrency.seats.decision,
+                1,
+            ),
+            (
+                "Vision",
+                "Vision model workers",
+                concurrency.seats.vision_key,
+                concurrency.seats.vision,
+                2,
+            ),
+        ] {
+            let limit = WorkerLimit {
+                current: current.clamp(1, max_identify),
+                min: 1,
+                max: max_identify,
+                default: fallback,
+                live: limits.identify.live,
+                hint: None,
+            };
+            let label = translate(label);
+            let fewer = t(
+                "Fewer {pool} workers",
+                Some(&[("pool", label.to_lowercase())]),
+                None,
+            );
+            let more = t(
+                "More {pool} workers",
+                Some(&[("pool", label.to_lowercase())]),
+                None,
+            );
+            rows.push(ScanPoolRow {
+                id: key.into(),
+                label: label.into(),
+                hint: translate(hint).into(),
+                count: limit.current.to_string().into(),
+                fewer: fewer.into(),
+                more: more.into(),
+                can_less: limit.current > 1,
+                can_more: limit.current < max_identify,
+            });
+        }
+    }
+    rows
+}
+
+fn panel_note(ctl: &Ctl) -> String {
+    let limits = ctl.limits.borrow();
+    let Some(limits) = limits.as_ref() else {
+        return String::new();
+    };
+    let later = WORKER_POOLS
+        .iter()
+        .any(|pool| !pool_limit(limits, pool.id).live);
+    let scanning = ctl.run_active.get();
+    let note = if later {
+        if scanning {
+            translate("Applies next scan. This one keeps the pools it started with.")
+        } else {
+            translate("Applies to the next scan.")
+        }
+    } else {
+        translate("Changes apply right away.")
+    };
+    let cores = t(
+        "{n} cores",
+        Some(&[("n", fmt_number(limits.cores as f64))]),
+        None,
+    );
+    format!("{note} {cores}.")
+}
+
+// ---- The state -------------------------------------------------------------
+
+impl Ctl {
+    /// Store one run and redraw every row it feeds.
+    pub(crate) fn set_run(
+        &self,
+        app: &App,
+        workers: Vec<PipelineWorker>,
+        recent: Vec<ScanRecentFrame>,
+        paused: bool,
+        run_active: bool,
+        phase: String,
+        waiting: String,
+    ) {
+        *self.workers.borrow_mut() = workers;
+        *self.recent.borrow_mut() = recent;
+        self.paused.set(paused);
+        self.run_active.set(run_active);
+        *self.phase.borrow_mut() = phase;
+        *self.waiting.borrow_mut() = waiting;
+        self.refresh(app);
+    }
+
+    /// Redraw the rows from the state a test or a screen set directly.
+    #[cfg(test)]
+    pub(crate) fn sync(&self, app: &App) {
+        self.refresh(app);
+    }
+
+    /// The filter the flow sets, the density the head sets, and what is drawn.
+    fn refresh(&self, app: &App) {
+        let scan = app.global::<ScanWorkersState>();
+        let flow = app.global::<ScanFlowState>();
+        let filter = flow.get_filter().to_string();
+        *self.last_filter.borrow_mut() = filter.clone();
+        let density = match scan.get_density().as_str() {
+            "cards" => GridDensity::Cards,
+            "tiles" => GridDensity::Tiles,
+            _ => GridDensity::Auto,
+        };
+        let show_all = scan.get_show_all();
+        let now = self.clock.get().unwrap_or_else(now_ms);
+        let workers = self.workers.borrow();
+        let recent = self.recent.borrow();
+        let active = active_workers(
+            Some(&workers),
+            ActiveWorkersOptions {
+                now,
+                stall_ms: STALL_MS,
+                filter: (!filter.is_empty()).then_some(filter.as_str()),
+                cap: CAP,
+                all: show_all,
+                paused: self.paused.get(),
+                identify: false,
+                run_active: self.run_active.get(),
+            },
+        );
+        let images = self.images.borrow();
+        let rows = lane_rows(&active.lanes, &recent, &images, self.paused.get());
+        let recent_rows = recent_rows(&recent, &images);
+        let tiles = worker_grid_mode(rows.len() as f64, false, density) == "tiles";
+        let (columns, rail_under) = grid_columns(app, tiles);
+        scan.set_tiles(tiles);
+        scan.set_columns(columns);
+        scan.set_rail_under(rail_under);
+        scan.set_lanes(model(rows));
+        scan.set_recent(model(recent_rows.clone()));
+        scan.set_has_recent(!recent_rows.is_empty());
+        scan.set_recent_note(
+            if recent_rows.is_empty() {
+                String::new()
+            } else {
+                translate("newest first")
+            }
+            .into(),
+        );
+        let shown = active.lanes.len();
+        let live = active
+            .lanes
+            .iter()
+            .filter(|worker| lane_state(Some(*worker), self.paused.get()) == "busy")
+            .count();
+        scan.set_shown_count(shown as i32);
+        scan.set_live_count(live as i32);
+        scan.set_counts_text(
+            if live > 0 {
+                format!(
+                    "{} · {} {}",
+                    t("{n} live", Some(&[("n", live.to_string())]), None),
+                    shown,
+                    translate("shown")
+                )
+            } else {
+                format!("{} {}", shown, translate("shown"))
+            }
+            .into(),
+        );
+        scan.set_hidden(active.hidden as i32);
+        let total = shown + active.hidden;
+        scan.set_show_more(show_all || active.hidden > 0);
+        scan.set_has_overflow(active.hidden > 0 && !show_all);
+        let more_label = if show_all {
+            translate("Show the busiest only")
+        } else {
+            tn(
+                "Show all {n} scan worker",
+                "Show all {n} scan workers",
+                total as f64,
+                Some(&[("n", fmt_number(total as f64))]),
+                None,
+            )
+        };
+        scan.set_more_label(more_label.clone().into());
+        scan.set_overflow_aria(more_label.into());
+        scan.set_overflow_label(
+            if active.hidden > 0 {
+                t(
+                    "+{n} more {workers} below",
+                    Some(&[
+                        ("n", active.hidden.to_string()),
+                        (
+                            "workers",
+                            tn(
+                                "worker",
+                                "workers",
+                                active.hidden as f64,
+                                Some(&[("n", fmt_number(active.hidden as f64))]),
+                                None,
+                            ),
+                        ),
+                    ]),
+                    None,
+                )
+            } else {
+                translate("More below")
+            }
+            .into(),
+        );
+        let barrier = active.lanes.is_empty() && filter.is_empty() && {
+            let phase = self.phase.borrow();
+            phase.as_str() == "group" || phase.as_str() == "pick"
+        };
+        scan.set_barrier(barrier);
+        if barrier {
+            let phase = self.phase.borrow().clone();
+            let total_frames = app.global::<ScanLive>().get_total();
+            scan.set_barrier_title(
+                if phase == "group" {
+                    translate("Grouping")
+                } else {
+                    translate("Picking")
+                }
+                .into(),
+            );
+            scan.set_barrier_note(
+                if phase == "group" {
+                    t(
+                        "Matching {count} frames into bursts. This step has no workers to show.",
+                        Some(&[("count", fmt_number(total_frames as f64))]),
+                        None,
+                    )
+                } else {
+                    translate(
+                        "Ranking each burst for a suggested keeper. This step has no workers to show.",
+                    )
+                }
+                .into(),
+            );
+        }
+        scan.set_empty(!barrier && active.lanes.is_empty());
+        scan.set_empty_note(
+            if !filter.is_empty() {
+                translate("No workers on this stage right now.")
+            } else {
+                let waiting = self.waiting.borrow().clone();
+                if waiting.is_empty() {
+                    waiting_line(Some(&self.phase.borrow()), 0.0, 0.0)
+                } else {
+                    waiting
+                }
+            }
+            .into(),
+        );
+        scan.set_pools(model(pool_rows(self)));
+        scan.set_panel_note(panel_note(self).into());
+        let cores = self
+            .limits
+            .borrow()
+            .as_ref()
+            .map(|limits| limits.cores)
+            .unwrap_or(0);
+        scan.set_cores(cores as i32);
+        scan.set_has_limits(cores > 0);
+        drop(images);
+        drop(recent);
+        drop(workers);
+        // Ask for every frame the new rows name, so a lane that arrives decodes
+        // its picture without waiting for the next run.
+        let ids: Vec<i64> = app
+            .global::<ScanWorkersState>()
+            .get_lanes()
+            .iter()
+            .map(|lane| lane.image_id as i64)
+            .chain(
+                app.global::<ScanWorkersState>()
+                    .get_recent()
+                    .iter()
+                    .map(|frame| frame.image_id as i64),
+            )
+            .filter(|id| *id > 0)
+            .collect();
+        if on_scan(app) {
+            for id in ids {
+                self.request_thumb(id);
+            }
+        }
+    }
+
+    /// Ask for a frame's picture unless it has one, failed out, or waits.
+    fn request_thumb(&self, id: i64) {
+        if self.images.borrow().contains_key(&id) || self.held.borrow().contains_key(&id) {
+            return;
+        }
+        let Some(path) = self.thumb_path(id) else {
+            return;
+        };
+        if !self.asked.borrow_mut().insert(id) {
+            return;
+        }
+        self.held.borrow_mut().insert(id, Pending::new());
+        self.thumbs
+            .request(id, path, THUMB_PX, VISIBLE, self.generation.get());
+    }
+
+    fn thumb_path(&self, id: i64) -> Option<PathBuf> {
+        self.engine
+            .borrow()
+            .as_ref()
+            .and_then(|engine| engine.thumb_path(id))
+    }
+
+    /// Take what the decoders left: a landed picture, or a retry in 1.5 s (a
+    /// thumbnail written just after its card arrives may not be on disk yet).
+    fn drain(&self, app: &App) {
+        let mut landed = false;
+        while let Ok(event) = self.events.try_recv() {
+            match event {
+                ThumbEvent::Ready {
+                    id,
+                    generation,
+                    picture,
+                    pending,
+                    ..
+                } => {
+                    drop(pending);
+                    self.held.borrow_mut().remove(&id);
+                    self.tries.borrow_mut().remove(&id);
+                    self.retry_at.borrow_mut().remove(&id);
+                    if generation < self.generation.get() {
+                        continue;
+                    }
+                    self.images.borrow_mut().insert(id, picture.to_image());
+                    landed = true;
+                }
+                ThumbEvent::Failed { id, pending, .. } => {
+                    drop(pending);
+                    self.held.borrow_mut().remove(&id);
+                    let tries = self.tries.borrow().get(&id).copied().unwrap_or(0) + 1;
+                    if tries >= 3 {
+                        self.tries.borrow_mut().insert(id, tries);
+                        continue;
+                    }
+                    self.tries.borrow_mut().insert(id, tries);
+                    self.asked.borrow_mut().remove(&id);
+                    self.retry_at
+                        .borrow_mut()
+                        .insert(id, Instant::now() + Duration::from_millis(1_500));
+                }
+            }
+        }
+        if landed {
+            self.refresh(app);
+        }
+        let now = Instant::now();
+        let due: Vec<i64> = self
+            .retry_at
+            .borrow()
+            .iter()
+            .filter(|(_, at)| **at <= now)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in due {
+            self.retry_at.borrow_mut().remove(&id);
+            self.request_thumb(id);
+        }
+    }
+
+    fn tick(&self, app: &App) {
+        self.drain(app);
+        let width = grid_key(app);
+        if (width - self.width.get()).abs() > 0.5 {
+            self.width.set(width);
+            self.refresh(app);
+            return;
+        }
+        let flow = app.global::<ScanFlowState>();
+        if flow.get_filter() != *self.last_filter.borrow() {
+            self.refresh(app);
+            return;
+        }
+        if !self.follow.get() {
+            return;
+        }
+        let live = app.global::<ScanLive>();
+        let now = now_ms();
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        live.get_job_id().hash(&mut hasher);
+        live.get_state().hash(&mut hasher);
+        live.get_stage().hash(&mut hasher);
+        live.get_done().hash(&mut hasher);
+        live.get_total().hash(&mut hasher);
+        live.get_workers().row_count().hash(&mut hasher);
+        for worker in live.get_workers().iter() {
+            worker.stage.hash(&mut hasher);
+            worker.state.hash(&mut hasher);
+            worker.file.hash(&mut hasher);
+            worker.step.hash(&mut hasher);
+            worker.waiting_for.hash(&mut hasher);
+        }
+        live.get_recent().row_count().hash(&mut hasher);
+        for frame in live.get_recent().iter() {
+            frame.image_id.hash(&mut hasher);
+            frame.verdict.hash(&mut hasher);
+            frame.stars.hash(&mut hasher);
+        }
+        (((now / 1_000.0) as u64) * 31).hash(&mut hasher);
+        let fingerprint = hasher.finish();
+        if fingerprint == self.fingerprint.get() {
+            return;
+        }
+        self.fingerprint.set(fingerprint);
+        let workers = live
+            .get_workers()
+            .iter()
+            .filter(|worker| worker.has_current || !worker.file.is_empty())
+            .map(|worker| from_live_worker(&worker))
+            .collect();
+        let recent = live
+            .get_recent()
+            .iter()
+            .map(|frame| from_live_frame(&frame))
+            .collect();
+        let state = live.get_state().to_string();
+        let run_active = !state.is_empty()
+            && !matches!(
+                state.as_str(),
+                "done" | "done_errors" | "stopped" | "error" | "failed"
+            );
+        let phase = live.get_stage().to_string();
+        let waiting = waiting_line(
+            Some(&phase),
+            live.get_done() as f64,
+            live.get_total() as f64,
+        );
+        let paused = app.global::<crate::ScanState>().get_paused();
+        self.clock.set(None);
+        self.set_run(app, workers, recent, paused, run_active, phase, waiting);
+    }
+}
+
+/// The width key the fold's card columns are measured against: the window, the
+/// sidebar and whether it shows. Rust holds it so the grid asks no layout for
+/// its own width (which would be a binding loop in Slint).
+/// Whether the page that draws the lanes is the one on screen.
+fn on_scan(app: &App) -> bool {
+    app.global::<AppState>().get_page() == "scan"
+}
+
+fn grid_key(app: &App) -> f64 {
+    let shell = app.global::<Shell>();
+    let side = if shell.get_side_live() && !shell.get_side_hidden() {
+        shell.get_side_width() as f64
+    } else {
+        0.0
+    };
+    shell.get_window_width() as f64 * 10_000.0
+        + side
+        + if shell.get_side_hidden() {
+            100_000_000.0
+        } else {
+            0.0
+        }
+}
+
+/// How many cards a row holds and where the rail sits: React's auto-fit of the
+/// lanes area beside the 264 px rail, inside the page column and the fold's
+/// padding; under 1000 px the rail stacks under the lanes, as React does.
+fn grid_columns(app: &App, tiles: bool) -> (i32, bool) {
+    let shell = app.global::<Shell>();
+    let side = if shell.get_side_live() && !shell.get_side_hidden() {
+        shell.get_side_width()
+    } else {
+        0.0
+    };
+    let page = (shell.get_window_width() - side - 56.0).clamp(320.0, 1680.0);
+    let rail_under = page < 1000.0;
+    let content = page - 2.0 * 12.0;
+    let workers = if rail_under {
+        content
+    } else {
+        (content - 264.0 - 16.0).max(280.0)
+    };
+    let least = if tiles { 370.0 } else { 280.0 };
+    (
+        (((workers + 12.0) / (least + 12.0)).floor() as i32).max(1),
+        rail_under,
+    )
+}
+
+fn from_live_worker(worker: &WorkerLane) -> PipelineWorker {
+    PipelineWorker {
+        stage: worker.stage.to_string(),
+        worker_index: worker.worker_index as i64,
+        state: worker.state.to_string(),
+        waiting_for: Some(worker.waiting_for.to_string()).filter(|value| !value.is_empty()),
+        file: Some(worker.file.to_string()).filter(|value| !value.is_empty()),
+        step: Some(worker.step.to_string()).filter(|value| !value.is_empty()),
+        ms_in_step: worker.ms_in_step as f64,
+        lane: Some(worker.lane as i64),
+        last_report_at: (worker.last_report_at > 0.0).then_some(worker.last_report_at as f64),
+        current: worker.has_current.then(|| LaneFrame {
+            image_id: worker.current.image_id as i64,
+            file: worker.current.file.to_string(),
+            thumb_url: Some(worker.current.thumb_url.to_string()).filter(|value| !value.is_empty()),
+            step: worker.current.step.to_string(),
+            boxes: worker
+                .current
+                .boxes
+                .iter()
+                .map(|box_| LaneBox {
+                    cls: box_.cls.to_string(),
+                    conf: box_.conf as f64,
+                    box_: [
+                        box_.x1 as f64,
+                        box_.y1 as f64,
+                        box_.x2 as f64,
+                        box_.y2 as f64,
+                    ],
+                })
+                .collect(),
+            af: worker.current.has_af.then_some([
+                worker.current.af_x1 as f64,
+                worker.current.af_y1 as f64,
+                worker.current.af_x2 as f64,
+                worker.current.af_y2 as f64,
+            ]),
+            af_kind: Some(worker.current.af_kind.to_string()).filter(|value| !value.is_empty()),
+            stars: (worker.current.stars > 0).then_some(worker.current.stars as i64),
+            verdict: Some(worker.current.verdict.to_string()).filter(|value| !value.is_empty()),
+            panning: Some(worker.current.panning),
+        }),
+    }
+}
+
+fn from_live_frame(frame: &crate::RecentFrame) -> ScanRecentFrame {
+    ScanRecentFrame {
+        image_id: frame.image_id as i64,
+        thumb_url: frame.thumb_url.to_string(),
+        subject: frame.subject.to_string(),
+        verdict: frame.verdict.to_string(),
+        panning: Some(frame.panning),
+        label: Some(frame.label.to_string()).filter(|value| !value.is_empty()),
+        file: Some(frame.file.to_string()).filter(|value| !value.is_empty()),
+        stars: (frame.stars > 0).then_some(frame.stars as i64),
+        boxes: frame
+            .boxes
+            .iter()
+            .map(|box_| LaneBox {
+                cls: box_.cls.to_string(),
+                conf: box_.conf as f64,
+                box_: [
+                    box_.x1 as f64,
+                    box_.y1 as f64,
+                    box_.x2 as f64,
+                    box_.y2 as f64,
+                ],
+            })
+            .collect(),
+        af: frame.has_af.then_some([
+            frame.af_x1 as f64,
+            frame.af_y1 as f64,
+            frame.af_x2 as f64,
+            frame.af_y2 as f64,
+        ]),
+        af_kind: Some(frame.af_kind.to_string()).filter(|value| !value.is_empty()),
+    }
+}
+
+fn wire(ctl: &Rc<Ctl>) {
+    let weak = ctl.app.clone();
+    let controller = ctl.clone();
+    if let Some(app) = weak.upgrade() {
+        app.global::<ScanWorkersState>()
+            .on_set_density(move |density| {
+                let Some(app) = weak.upgrade() else { return };
+                app.global::<ScanWorkersState>().set_density(density);
+                controller.refresh(&app);
+            });
+    }
+    let weak = ctl.app.clone();
+    let controller = ctl.clone();
+    if let Some(app) = weak.upgrade() {
+        app.global::<ScanWorkersState>()
+            .on_show_all_now(move |all| {
+                let Some(app) = weak.upgrade() else { return };
+                app.global::<ScanWorkersState>().set_show_all(all);
+                controller.refresh(&app);
+            });
+    }
+    let weak = ctl.app.clone();
+    let controller = ctl.clone();
+    if let Some(app) = weak.upgrade() {
+        app.global::<ScanWorkersState>().on_fewer(move |key| {
+            let Some(app) = weak.upgrade() else { return };
+            controller.step_pool(&app, key.as_str(), -1);
+        });
+    }
+    let weak = ctl.app.clone();
+    let controller = ctl.clone();
+    if let Some(app) = weak.upgrade() {
+        app.global::<ScanWorkersState>().on_more(move |key| {
+            let Some(app) = weak.upgrade() else { return };
+            controller.step_pool(&app, key.as_str(), 1);
+        });
+    }
+}
+
+impl Ctl {
+    /// One press of a pool's − or +: clamp into the pool's own range, show it
+    /// at once (React does the same), then save the one key the pool owns.
+    fn step_pool(&self, app: &App, key: &str, delta: i64) {
+        let next = match key {
+            // The seats are settings keys, not pool caps: clamp them into the
+            // identify pool's range and write the preference back.
+            "identify_decision_workers" | "identify_vision_workers" => {
+                let max = self
+                    .limits
+                    .borrow()
+                    .as_ref()
+                    .map(|limits| limits.identify.max.max(1))
+                    .unwrap_or(4);
+                let fallback = if key == "identify_decision_workers" {
+                    1
+                } else {
+                    2
+                };
+                let current = self
+                    .settings
+                    .borrow()
+                    .get(key)
+                    .and_then(serde_json::Value::as_i64)
+                    .filter(|value| *value > 0)
+                    .unwrap_or(fallback);
+                let next = (current + delta).clamp(1, max);
+                if next == current {
+                    return;
+                }
+                self.settings
+                    .borrow_mut()
+                    .insert(key.to_string(), json!(next));
+                next
+            }
+            _ => {
+                let mut limits = self.limits.borrow_mut();
+                let Some(limits) = limits.as_mut() else {
+                    return;
+                };
+                let Some(limit) = limit_mut(limits, key) else {
+                    return;
+                };
+                let next = clamp_workers((limit.current + delta) as f64, limit);
+                if next == limit.current {
+                    return;
+                }
+                limit.current = next;
+                next
+            }
+        };
+        self.refresh(app);
+        let exec = self.exec.borrow();
+        if let Some(exec) = exec.as_ref() {
+            let args = json!({ key: next });
+            exec.call(app, "save_settings", args, |_app, _reply| {});
+        }
+    }
+}
+
+/// The limit a settings key names.
+fn limit_mut<'a>(limits: &'a mut WorkerLimits, key: &str) -> Option<&'a mut WorkerLimit> {
+    Some(match key {
+        "detect_workers" => &mut limits.detect,
+        "preview_workers" => &mut limits.preview,
+        "analysis_workers" => &mut limits.identify,
+        _ => &mut limits.cull,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use serde_json::Value;
+
+    use slint::platform::{PointerEventButton, WindowEvent};
+    use slint::{LogicalPosition, LogicalSize};
+
+    use crate::bridge::{EngineApi, Snapshots};
+    use crate::testing::window;
+    use crate::{AppState, Shell};
+    use conrod_view::review_types::ReviewPayload;
+
+    #[derive(Default)]
+    struct Recorder {
+        calls: Mutex<Vec<(String, Value)>>,
+    }
+
+    impl EngineApi for Recorder {
+        fn call(&self, action: &str, args: Value) -> anyhow::Result<Value> {
+            self.calls.lock().unwrap().push((action.to_string(), args));
+            Ok(Value::Null)
+        }
+
+        fn thumb_path(&self, _image: i64) -> Option<std::path::PathBuf> {
+            None
+        }
+
+        fn preview_path(&self, _image: i64) -> Option<std::path::PathBuf> {
+            None
+        }
+
+        fn crop_path(&self, _detection: i64) -> Option<std::path::PathBuf> {
+            None
+        }
+
+        fn cover_path(&self, _job: i64, _full: bool) -> Option<std::path::PathBuf> {
+            None
+        }
+
+        fn review(&self, _job: i64) -> anyhow::Result<ReviewPayload> {
+            Ok(ReviewPayload::default())
+        }
+
+        fn snapshots(&self) -> Snapshots {
+            Snapshots::default()
+        }
+    }
+
+    fn page(state: &str) -> (App, Rc<Ctl>, Arc<Recorder>) {
+        let app = window();
+        app.window().set_size(LogicalSize::new(2600.0, 4200.0));
+        app.global::<AppState>().set_page("scan".into());
+        let recorder = Arc::new(Recorder::default());
+        let exec: Rc<RefCell<Option<Exec>>> =
+            Rc::new(RefCell::new(Some(Exec::new(recorder.clone()))));
+        crate::screens::scan::install(&app, Some(state));
+        crate::screens::scan_flow::install(&app, Some(state), exec.clone());
+        let ctl = install(&app, Some(state), exec);
+        settle(&app);
+        (app, ctl, recorder)
+    }
+
+    fn settle(app: &App) {
+        app.window().dispatch_event(WindowEvent::PointerMoved {
+            position: LogicalPosition::new(0.0, 0.0),
+        });
+    }
+
+    fn at(app: &App, label: &str) -> Option<(LogicalPosition, LogicalSize)> {
+        settle(app);
+        let found =
+            i_slint_backend_testing::ElementHandle::find_by_accessible_label(app, label).next()?;
+        Some((found.absolute_position(), found.size()))
+    }
+
+    fn click(app: &App, x: f32, y: f32) {
+        let position = LogicalPosition::new(x, y);
+        for event in [
+            WindowEvent::PointerMoved { position },
+            WindowEvent::PointerPressed {
+                position,
+                button: PointerEventButton::Left,
+            },
+            WindowEvent::PointerReleased {
+                position,
+                button: PointerEventButton::Left,
+            },
+        ] {
+            app.window().dispatch_event(event);
+        }
+    }
+
+    fn click_label(app: &App, label: &str) {
+        let (at, size) = at(app, label).unwrap_or_else(|| panic!("no control named {label}"));
+        click(app, at.x + size.width / 2.0, at.y + size.height / 2.0);
+        settle(app);
+    }
+
+    fn wait_for(recorder: &Arc<Recorder>, action: &str) -> Vec<(String, Value)> {
+        for _ in 0..40 {
+            let calls = recorder.calls.lock().unwrap().clone();
+            if calls.iter().any(|(sent, _)| sent == action) {
+                return calls;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        recorder.calls.lock().unwrap().clone()
+    }
+
+    #[test]
+    fn the_rail_sits_beside_the_grid_on_a_wide_page_and_below_it_on_a_narrow_one() {
+        let app = window();
+        app.window().set_size(LogicalSize::new(1440.0, 1400.0));
+        app.global::<AppState>().set_page("scan".into());
+        let shell = app.global::<Shell>();
+        shell.set_window_width(1440.0);
+        shell.set_side_live(true);
+        shell.set_side_hidden(false);
+        shell.set_side_width(248.0);
+        let exec: Rc<RefCell<Option<Exec>>> = Rc::new(RefCell::new(None));
+        crate::screens::scan::install(&app, Some("running-details"));
+        crate::screens::scan_flow::install(&app, Some("running-details"), exec.clone());
+        let ctl = install(&app, Some("running-details"), exec);
+        ctl.sync(&app);
+        settle(&app);
+        let scan = app.global::<ScanWorkersState>();
+        assert!(
+            !scan.get_rail_under(),
+            "a 1440 page keeps the rail on the right"
+        );
+        assert!(
+            scan.get_columns() >= 2,
+            "two or more cards a row: {}",
+            scan.get_columns()
+        );
+        let lane = scan.get_lanes().row_data(0).unwrap();
+        let (lane_at, lane_size) = at(&app, &lane.aria).expect("the first lane is drawn");
+        assert!(
+            lane_size.width < 800.0,
+            "a lane takes a column: {}",
+            lane_size.width
+        );
+        let (rail_at, _) = at(&app, "Fewer previews workers").expect("the rail's stepper");
+        assert!(
+            rail_at.x > lane_at.x + lane_size.width,
+            "the rail is right of the lanes: rail {}, lane end {}",
+            rail_at.x,
+            lane_at.x + lane_size.width
+        );
+
+        // 900x620: the rail stacks under the lanes, as React does under 1400.
+        app.window().set_size(LogicalSize::new(900.0, 4200.0));
+        app.global::<Shell>().set_window_width(900.0);
+        ctl.sync(&app);
+        settle(&app);
+        assert!(scan.get_rail_under(), "a 900 page stacks the rail");
+        assert_eq!(scan.get_columns(), 1);
+        let (lane_at, lane_size) = at(&app, &lane.aria).expect("the lane is still drawn");
+        let (rail_at, _) = at(&app, "Fewer previews workers").expect("the rail's stepper");
+        assert!(
+            rail_at.y > lane_at.y + lane_size.height - 16.0,
+            "the rail is below the lanes: rail {}, lane end {}",
+            rail_at.y,
+            lane_at.y + lane_size.height
+        );
+    }
+
+    #[test]
+    fn the_grid_draws_only_active_workers() {
+        let (app, ctl, _) = page("running-details");
+        let scan = app.global::<ScanWorkersState>();
+        assert_eq!(
+            scan.get_lanes().row_count(),
+            8,
+            "the ninth active worker is over the budget"
+        );
+        assert_eq!(scan.get_shown_count(), 8);
+        assert_eq!(scan.get_hidden(), 1);
+        // The finished worker (worker 10) left the grid.
+        assert!(
+            !scan
+                .get_lanes()
+                .iter()
+                .any(|lane| lane.aria.contains("Worker 10")),
+            "a done worker is not a live lane"
+        );
+        let states: Vec<String> = scan
+            .get_lanes()
+            .iter()
+            .map(|lane| lane.state.to_string())
+            .collect();
+        assert!(states.iter().any(|state| state == "busy"));
+        assert!(states.iter().any(|state| state == "waiting"));
+        assert!(states.iter().any(|state| state == "paused"));
+        assert!(states.iter().any(|state| state == "stalled"));
+        // Every card is reachable by its own name.
+        let first = scan.get_lanes().row_data(0).unwrap();
+        assert!(at(&app, &first.aria).is_some(), "the first lane is named");
+        assert!(ctl.limits.borrow().is_some());
+    }
+
+    #[test]
+    fn a_stalled_worker_shows_its_last_step_not_busy() {
+        let (app, _, _) = page("running-details");
+        let scan = app.global::<ScanWorkersState>();
+        let stalled = scan
+            .get_lanes()
+            .iter()
+            .find(|lane| lane.state == "stalled")
+            .expect("the fixture has one worker past the report window");
+        assert_eq!(stalled.text, "read", "the last step is shown honestly");
+        assert!(stalled.aria.contains(", read"), "the aria names the step");
+    }
+
+    #[test]
+    fn the_filter_narrows_the_lanes_and_is_cleared_from_the_flow() {
+        let (app, ctl, _) = page("running-details");
+        click_label(&app, "Show only the Detect workers");
+        ctl.sync(&app);
+        let scan = app.global::<ScanWorkersState>();
+        assert_eq!(app.global::<ScanFlowState>().get_filter(), "detect");
+        assert!(scan.get_lanes().row_count() > 0);
+        assert!(
+            scan.get_lanes().iter().all(|lane| lane.stage == "Detect"),
+            "only the Detect lanes are drawn"
+        );
+        click_label(&app, "Clear");
+        ctl.sync(&app);
+        assert_eq!(scan.get_lanes().row_count(), 8);
+    }
+
+    #[test]
+    fn a_filter_with_no_lanes_says_so() {
+        let (app, ctl, _) = page("running-details");
+        app.global::<ScanFlowState>().set_filter("pick".into());
+        ctl.sync(&app);
+        let scan = app.global::<ScanWorkersState>();
+        assert!(scan.get_empty());
+        assert_eq!(scan.get_empty_note(), "No workers on this stage right now.");
+    }
+
+    #[test]
+    fn the_density_switch_sets_cards_tiles_and_auto() {
+        let (app, _, _) = page("running-details");
+        let scan = app.global::<ScanWorkersState>();
+        assert_eq!(scan.get_density(), "auto");
+        assert!(scan.get_tiles(), "four or more lanes draw as tiles");
+        click_label(&app, "Cards");
+        assert_eq!(scan.get_density(), "cards");
+        assert!(!scan.get_tiles());
+        click_label(&app, "Tiles");
+        assert_eq!(scan.get_density(), "tiles");
+        assert!(scan.get_tiles());
+        click_label(&app, "Auto");
+        assert_eq!(scan.get_density(), "auto");
+    }
+
+    #[test]
+    fn the_overflow_cue_shows_every_worker() {
+        let (app, _, _) = page("running-details");
+        let scan = app.global::<ScanWorkersState>();
+        assert!(scan.get_has_overflow());
+        assert_eq!(scan.get_overflow_label(), "+1 more worker below");
+        click_label(&app, "Show all 9 scan workers");
+        assert!(scan.get_show_all());
+        assert_eq!(
+            scan.get_lanes().row_count(),
+            9,
+            "every active worker is drawn"
+        );
+        assert_eq!(scan.get_hidden(), 0);
+        assert!(!scan.get_has_overflow());
+        assert_eq!(scan.get_more_label(), "Show the busiest only");
+        click_label(&app, "Show the busiest only");
+        assert!(!scan.get_show_all());
+        assert_eq!(scan.get_lanes().row_count(), 8);
+    }
+
+    #[test]
+    fn the_worker_rail_steps_a_pool_and_saves_the_one_key() {
+        let (app, _, recorder) = page("running-details");
+        let scan = app.global::<ScanWorkersState>();
+        assert_eq!(
+            scan.get_pools().row_count(),
+            4,
+            "the four scan pools are drawn"
+        );
+        assert!(scan.get_panel_note().contains("12 cores"));
+        assert!(at(&app, "Fewer previews workers").is_some());
+        click_label(&app, "Fewer previews workers");
+        let calls = wait_for(&recorder, "save_settings");
+        let (_, args) = calls
+            .iter()
+            .find(|(action, _)| action == "save_settings")
+            .expect("the pool's − reached the engine");
+        assert_eq!(args["preview_workers"], 3);
+        let previews = scan
+            .get_pools()
+            .iter()
+            .find(|pool| pool.id == "preview_workers")
+            .expect("the previews row");
+        assert_eq!(previews.count, "3", "the row shows the new count at once");
+    }
+
+    #[test]
+    fn the_recent_strip_lists_the_finished_frames_newest_first() {
+        let (app, _, _) = page("running-details");
+        let scan = app.global::<ScanWorkersState>();
+        assert!(scan.get_has_recent());
+        assert_eq!(scan.get_recent().row_count(), 6);
+        assert_eq!(scan.get_recent_note(), "newest first");
+        assert!(at(&app, "Just finished").is_some());
+        let first = scan.get_recent().row_data(0).unwrap();
+        assert_eq!(first.aria, "DSC_1046.CR3 · Sharp");
+        assert!(at(&app, &first.aria).is_some(), "the newest frame is named");
+        assert_eq!(scan.get_recent().row_data(2).unwrap().verdict, "Blurred");
+    }
+
+    #[test]
+    fn the_grouping_barrier_takes_the_grids_place() {
+        let (app, ctl, _) = page("running-details");
+        ctl.set_run(
+            &app,
+            Vec::new(),
+            Vec::new(),
+            false,
+            true,
+            "group".into(),
+            String::new(),
+        );
+        let scan = app.global::<ScanWorkersState>();
+        assert!(scan.get_barrier());
+        assert_eq!(scan.get_barrier_title(), "Grouping");
+        assert!(scan
+            .get_barrier_note()
+            .contains("This step has no workers to show."));
+        assert!(!scan.get_empty());
+        assert!(at(&app, "Grouping").is_some());
+    }
+}
