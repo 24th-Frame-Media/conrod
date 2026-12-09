@@ -1,23 +1,180 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The Import sheet (`--page import`, `--sheet import`), split lane L46a: the
-// frame and the main fields. React's `screens/Import.tsx` is the content and
-// behaviour reference; the look is the kit's Sheet and SheetRow, in the theme's
-// tokens.
+// The Import sheet (`--page import`, `--sheet import`), lanes L46a and L46b.
+// React's `screens/Import.tsx` is the content and behaviour reference; the look
+// is the kit's Sheet and SheetRow, in the theme's tokens.
 //
 // `src/screens/import.rs` keeps the draft (folder, album name, the shoot type
-// and the three switches) and computes every sentence through the ported
-// conrod-view modules: `import_sheet` for the promise, the blocked reason and
-// the button's words, `preset_policy` for the collapsed checklist line,
-// `workflow`/`identify` for the hints. The tree only lays those strings out.
+// and its policy switches, the three switches, and the Advanced block) and
+// computes every sentence through the ported conrod-view modules: `import_sheet`
+// for the promise, the blocked reason and the button's words, `preset_policy`
+// for the collapsed line and the policy card, `grouping_fields` for the stacking
+// body, `workflow`/`identify` for the hints. The tree only lays those strings
+// out.
 //
-// L46b adds the Advanced fold (subfolders, burst gap, grouping, entry list)
-// under these fields; this lane leaves it out on purpose.
+// L46b adds the policy body behind the Change/Hide toggle and the Advanced fold
+// (subfolders, burst gap, grouping, entry list) under the main fields. The
+// stacking body is the Shoot settings sheet's own `GroupingFields`, so the two
+// sheets cannot drift; the policy card repeats that sheet's rows, since L44a
+// builds it inline rather than as a component.
 
 import { Theme } from "../theme.slint";
 import {
-    Button, ButtonKind, Checkbox, Select, Sheet, SheetRow, StrictnessSlider, TextField,
+    Button, ButtonKind, Checkbox, NumberField, Select, Sheet, SheetRow, StrictnessSlider,
+    TextField,
 } from "../controls.slint";
+import { GroupingFields } from "review-sheets/shoot-settings-grouping.slint";
+import { PolicyGroupView, PolicyRowView } from "review-sheets/shoot-settings.slint";
+
+/// React's underlined text button: the policy line's `Change` / `Hide`.
+component LinkToggle inherits Rectangle {
+    in property <string> words;
+    callback clicked();
+    width: link-words.preferred-width;
+    height: 16px;
+    accessible-role: button;
+    accessible-label: root.words;
+    accessible-action-default => { root.clicked(); }
+    property <bool> hot: ta.has-hover || fs.has-focus;
+    link-words := Text {
+        accessible-role: none;
+        width: root.width;
+        height: parent.height;
+        text: root.words;
+        color: Theme.text;
+        font-size: Theme.font-xs;
+        vertical-alignment: center;
+        horizontal-alignment: left;
+        overflow: elide;
+    }
+    Rectangle {
+        y: parent.height - 1px;
+        width: parent.width;
+        height: 1px;
+        background: root.hot ? Theme.text : Theme.text-dim;
+    }
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            fs.focus();
+            root.clicked();
+        }
+    }
+}
+
+/// React's `<summary>` for the Advanced fold: plain words, a pointer, and the
+/// keyboard's own press.
+component FoldSummary inherits Rectangle {
+    in property <string> words;
+    callback clicked();
+    height: Theme.space-5;
+    accessible-role: button;
+    accessible-label: root.words;
+    accessible-action-default => { root.clicked(); }
+    property <bool> hot: ta.has-hover || fs.has-focus;
+    Text {
+        accessible-role: none;
+        width: 100%;
+        height: 100%;
+        text: root.words;
+        color: root.hot ? Theme.text : Theme.text-dim;
+        font-size: Theme.font-sm;
+        vertical-alignment: center;
+    }
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            fs.focus();
+            root.clicked();
+        }
+    }
+}
+
+/// One policy row: the switch, the reason it waits, and the album's own tag.
+/// The same look as the Shoot settings sheet's rows, bound to this sheet.
+component ImportPolicyRow inherits HorizontalLayout {
+    in property <PolicyRowView> data;
+    spacing: Theme.space-2;
+    alignment: start;
+    cross-axis-alignment: center;
+    Checkbox {
+        horizontal-stretch: 1;
+        label: root.data.label;
+        checked: root.data.ticked;
+        enabled: !root.data.blocked;
+        toggled => { ImportState.policy-toggled(root.data.key, !root.data.ticked); }
+    }
+    if root.data.note != "": Text {
+        accessible-role: none;
+        text: root.data.note;
+        color: Theme.text-muted;
+        font-size: Theme.font-xs;
+        vertical-alignment: center;
+    }
+    if root.data.tag != "": Text {
+        accessible-role: none;
+        text: root.data.tag;
+        color: Theme.accent-text;
+        font-size: Theme.font-xs;
+        vertical-alignment: center;
+    }
+}
+
+/// The fold that holds the rows this shoot type cannot use: React's
+/// `.policy-more` summary.
+component PolicyFold inherits Rectangle {
+    in property <string> words;
+    callback clicked();
+    height: 20px;
+    accessible-role: button;
+    accessible-label: root.words;
+    accessible-action-default => { root.clicked(); }
+    property <bool> hot: ta.has-hover || fs.has-focus;
+    Text {
+        accessible-role: none;
+        x: 0;
+        width: self.preferred-width;
+        height: 100%;
+        text: root.words;
+        color: root.hot ? Theme.text : Theme.text-muted;
+        font-size: Theme.font-xs;
+        vertical-alignment: center;
+    }
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            fs.focus();
+            root.clicked();
+        }
+    }
+}
 
 /// Everything the sheet draws and every action it raises.
 export global ImportState {
@@ -35,6 +192,12 @@ export global ImportState {
     in-out property <string> shoot-hint: "";
     /// The collapsed "what this shoot type does" sentence, from the policy.
     in-out property <string> policy-line: "";
+    /// The policy body behind Change/Hide: its title, its headings, and the
+    /// sentence under them.
+    in-out property <bool> policy-open: false;
+    in-out property <string> policy-title: "";
+    in-out property <[PolicyGroupView]> policy-groups: [];
+    in-out property <string> policy-notes: "";
 
     /// Workflow and Read: their words, chosen index and hint.
     in-out property <[string]> workflow-labels: [];
@@ -48,6 +211,28 @@ export global ImportState {
     in-out property <[string]> strictness-labels: [];
     in-out property <int> strictness: 2;
     in-out property <string> strictness-hint: "";
+
+    /// The Advanced fold: closed until the photographer asks for it, then the
+    /// subfolder switch, the burst gap and the stacking body.
+    in-out property <bool> advanced: false;
+    in-out property <bool> subfolders: true;
+    in-out property <float> burst-gap: 1.5;
+    in-out property <bool> grouping-stacks: true;
+    in-out property <int> grouping-sensitivity: 2;
+    in-out property <float> grouping-pause: 0.8;
+    in-out property <bool> grouping-keep-pans: true;
+    in-out property <bool> grouping-merge: true;
+    in-out property <bool> grouping-focus-anchor: true;
+
+    /// The entry list, shown only while the shoot type reads numbers.
+    in-out property <bool> entries-available: false;
+    in-out property <string> entries-label: "";
+
+    /// The body's scroll offset. The demo page's `--state advanced` opens the
+    /// sheet at the end of its body, where the React baseline is scrolled;
+    /// `pin-end` asks the tree to keep driving it there until it takes.
+    in-out property <length> body-y: 0px;
+    in-out property <bool> pin-end: false;
 
     /// What a scan will write, and the one tick that turns the writes on.
     in-out property <string> write-promise: "";
@@ -73,6 +258,22 @@ export global ImportState {
     callback read-picked(int);
     callback strictness-picked(int);
     callback xmp-toggled(bool);
+    /// The policy body's Change/Hide, and a row's own switch or fold.
+    callback policy-opened(bool);
+    callback policy-toggled(string, bool);
+    callback policy-folded(string);
+    /// The Advanced fold, and every field in it.
+    callback advanced-toggled(bool);
+    callback subfolders-toggled(bool);
+    callback burst-gap-changed(float);
+    callback grouping-stacks-toggled(bool);
+    callback grouping-sensitivity-picked(int);
+    callback grouping-pause-changed(float);
+    callback grouping-keep-pans-toggled(bool);
+    callback grouping-merge-toggled(bool);
+    callback grouping-focus-anchor-toggled(bool);
+    /// The entry list's file pick.
+    callback entries-picked();
     /// The primary: the scan's arguments and the choices it remembers.
     callback start();
     callback cancel();
@@ -87,6 +288,8 @@ export component ImportSheet inherits Rectangle {
     width: 100%;
     height: 100%;
     background: transparent;
+    /// How many frames the demo's scroll-to-end has tried.
+    property <int> pins: 0;
 
     sheet := Sheet {
         open <=> ImportState.open;
@@ -98,6 +301,7 @@ export component ImportSheet inherits Rectangle {
         confirm-text: ImportState.action-label;
         can-confirm: ImportState.blocked-reason == "" && !ImportState.busy;
         foot-note: ImportState.foot-note;
+        body-y <=> ImportState.body-y;
         confirmed => { ImportState.start(); }
         cancelled => { ImportState.cancel(); }
         closed => { ImportState.open = false; ImportState.cancel(); }
@@ -209,13 +413,103 @@ export component ImportSheet inherits Rectangle {
             }
             if ImportState.policy-line != "": VerticalLayout {
                 padding-left: 104px;
-                Text {
-                    accessible-role: none;
-                    text: ImportState.policy-line;
-                    color: Theme.text-secondary;
-                    font-size: Theme.font-xs;
-                    wrap: word-wrap;
-                    height: self.preferred-height;
+                spacing: 0px;
+                HorizontalLayout {
+                    spacing: Theme.space-3;
+                    alignment: start;
+                    policy-words := Text {
+                        horizontal-stretch: 1;
+                        text: ImportState.policy-line;
+                        color: Theme.text-dim;
+                        font-size: Theme.font-xs;
+                        wrap: word-wrap;
+                        height: policy-words.preferred-height;
+                    }
+                    LinkToggle {
+                        words: ImportState.policy-open ? @tr("Hide") : @tr("Change");
+                        clicked => { ImportState.policy-opened(!ImportState.policy-open); }
+                    }
+                }
+                // The policy body: "For {type}, Conrod will", the switches this
+                // shoot type offers, and what is not a switch in plain words.
+                if ImportState.policy-open: Rectangle {
+                    background: Theme.surface;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    border-radius: Theme.radius-md;
+                    height: policy-body.preferred-height + 2 * Theme.space-3;
+                    policy-body := VerticalLayout {
+                        x: Theme.space-3;
+                        y: Theme.space-3;
+                        width: parent.width - 2 * Theme.space-3;
+                        spacing: Theme.space-1;
+                        Text {
+                            accessible-role: none;
+                            text: ImportState.policy-title;
+                            color: Theme.text-dim;
+                            font-size: Theme.font-xs;
+                            font-weight: Theme.weight-medium;
+                            wrap: word-wrap;
+                            height: self.preferred-height;
+                        }
+                        for group in ImportState.policy-groups: VerticalLayout {
+                            spacing: 2px;
+                            padding-top: Theme.space-1;
+                            Text {
+                                accessible-role: none;
+                                text: group.title;
+                                color: Theme.text-muted;
+                                font-size: Theme.font-xs;
+                                font-weight: Theme.weight-medium;
+                            }
+                            if group.left.length > 0 || group.right.length > 0: HorizontalLayout {
+                                spacing: Theme.space-4;
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 1px;
+                                    for row in group.left: ImportPolicyRow {
+                                        data: row;
+                                    }
+                                }
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 1px;
+                                    for row in group.right: ImportPolicyRow {
+                                        data: row;
+                                    }
+                                }
+                            }
+                            if group.blocked.length > 0: VerticalLayout {
+                                spacing: 1px;
+                                PolicyFold {
+                                    words: group.more;
+                                    clicked => { ImportState.policy-folded(group.title); }
+                                }
+                                if group.open: VerticalLayout {
+                                    spacing: 1px;
+                                    for row in group.blocked: ImportPolicyRow {
+                                        data: row;
+                                    }
+                                }
+                            }
+                            if group.moments != "": Text {
+                                accessible-role: none;
+                                text: group.moments;
+                                color: Theme.text-muted;
+                                font-size: Theme.font-xs;
+                                wrap: word-wrap;
+                                height: self.preferred-height;
+                            }
+                        }
+                        Text {
+                            accessible-role: none;
+                            text: ImportState.policy-notes;
+                            color: Theme.text-muted;
+                            font-size: Theme.font-xs;
+                            wrap: word-wrap;
+                            height: self.preferred-height;
+                        }
+                    }
                 }
             }
         }
@@ -302,6 +596,117 @@ export component ImportSheet inherits Rectangle {
                     height: self.preferred-height;
                 }
             }
+        }
+
+        // ── Advanced (L46b) ────────────────────────────────────────────
+        // React's `<details>`: closed until asked for, a hairline above it.
+        VerticalLayout {
+            spacing: 0px;
+            padding-top: Theme.space-3;
+            Rectangle {
+                height: 1px;
+                background: Theme.border;
+            }
+            FoldSummary {
+                words: @tr("Advanced");
+                clicked => { ImportState.advanced-toggled(!ImportState.advanced); }
+            }
+            if ImportState.advanced: VerticalLayout {
+                spacing: Theme.space-3;
+                padding-top: Theme.space-3;
+
+                // Whether the scan walks into folders inside the one chosen.
+                Checkbox {
+                    label: @tr("Include subfolders");
+                    checked <=> ImportState.subfolders;
+                    toggled => { ImportState.subfolders-toggled(ImportState.subfolders); }
+                }
+
+                // Burst gap: the seconds inside which photos share a burst.
+                HorizontalLayout {
+                    spacing: Theme.space-4;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 1px;
+                        Text {
+                            accessible-role: none;
+                            text: @tr("Burst gap");
+                            color: Theme.text;
+                            font-size: Theme.font-sm;
+                            font-weight: Theme.weight-medium;
+                        }
+                        Text {
+                            accessible-role: none;
+                            text: @tr("Photos closer together than this share a burst. You can change it later; bursts regroup at once.");
+                            color: Theme.text-muted;
+                            font-size: Theme.font-xs;
+                            wrap: word-wrap;
+                            height: self.preferred-height;
+                        }
+                    }
+                    NumberField {
+                        width: 76px;
+                        label: @tr("Burst gap");
+                        value <=> ImportState.burst-gap;
+                        minimum: 0.1;
+                        maximum: 60;
+                        step: 0.1;
+                        decimals: 1;
+                        suffix: "s";
+                        changed(seconds) => { ImportState.burst-gap-changed(seconds); }
+                    }
+                }
+
+                // The five stacking choices, the Shoot settings sheet's own
+                // component; the import sheet hides its "stacks off" note.
+                GroupingFields {
+                    stacks: ImportState.grouping-stacks;
+                    sensitivity: ImportState.grouping-sensitivity;
+                    pause: ImportState.grouping-pause;
+                    keep-pans: ImportState.grouping-keep-pans;
+                    merge: ImportState.grouping-merge;
+                    focus-anchor: ImportState.grouping-focus-anchor;
+                    shows-note: false;
+                    stacks-toggled(on) => { ImportState.grouping-stacks-toggled(on); }
+                    sensitivity-picked(index) => { ImportState.grouping-sensitivity-picked(index); }
+                    pause-changed(seconds) => { ImportState.grouping-pause-changed(seconds); }
+                    keep-pans-toggled(on) => { ImportState.grouping-keep-pans-toggled(on); }
+                    merge-toggled(on) => { ImportState.grouping-merge-toggled(on); }
+                    focus-anchor-toggled(on) => { ImportState.grouping-focus-anchor-toggled(on); }
+                }
+
+                // The entry list, only while the shoot type reads numbers.
+                if ImportState.entries-available: HorizontalLayout {
+                    spacing: Theme.space-2;
+                    alignment: start;
+                    cross-axis-alignment: center;
+                    Button {
+                        horizontal-stretch: 0;
+                        text: @tr("Entry list (CSV or JSON)…");
+                        kind: ButtonKind.ghost;
+                        clicked => { ImportState.entries-picked(); }
+                    }
+                    Text {
+                        accessible-role: none;
+                        text: ImportState.entries-label;
+                        color: Theme.text-muted;
+                        font-size: Theme.font-xs;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+
+    // The demo page's `--state advanced` holds the sheet at its body's end, as
+    // the React baseline was scrolled. The ScrollPane clamps the offset once
+    // the body's length is known, so a few frames may be needed.
+    Timer {
+        interval: 16ms;
+        running: ImportState.pin-end && pins < 120 && ImportState.body-y > -1px;
+        triggered => {
+            pins += 1;
+            ImportState.body-y = -100000px;
         }
     }
 }

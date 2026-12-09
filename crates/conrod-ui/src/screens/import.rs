@@ -1,34 +1,46 @@
-//! The Import sheet (`--page import`, `--sheet import`), split lane L46a.
+//! The Import sheet (`--page import`, `--sheet import`), split lanes L46a and
+//! L46b.
 //!
 //! The sheet's frame and its main fields: the honest write promise and its one
 //! tick, the folder and the album name that follows it, the shoot type and the
-//! collapsed sentence saying what it does, then the workflow, the scope
-//! identification reads and the strictness slider; the footer holds the reason
+//! collapsed sentence saying what it does (with its policy body behind
+//! Change/Hide), then the workflow, the scope identification reads and the
+//! strictness slider. L46b adds the Advanced fold under them: subfolders, burst
+//! gap, the shared stacking body and the entry list; the footer holds the reason
 //! the primary is unavailable and the two actions.
 //!
 //! Every sentence comes from the ported conrod-view modules, exactly as
 //! `frontend/src/screens/Import.tsx` built it: `import_sheet` owns the button's
 //! words, the blocked reason and the promise, `preset_policy` the collapsed
-//! line, `workflow`/`identify` the hints, `wizard` the shoot-type list (the
-//! presets the backend still offers). This module keeps the draft the sheet
-//! edits and turns it into the `scan` command React sent.
+//! line and the policy card, `grouping_fields` the stacking choices,
+//! `workflow`/`identify` the hints, `wizard` the shoot-type list (the presets
+//! the backend still offers). This module keeps the draft the sheet edits and
+//! turns it into the `scan` command React sent.
 //!
-//! The Advanced fold (subfolders, burst gap, grouping, the entry list) is L46b.
+//! The policy card repeats the Shoot settings sheet's rows (L44a builds it
+//! inline in `shoot-settings.slint`, not as a reusable component), bound to this
+//! sheet's own draft.
 
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
+use conrod_view::grouping_fields::{
+    grouping_of, sensitivity_id, sensitivity_index, GroupingValues,
+};
 use conrod_view::i18n::t;
 use conrod_view::identify::{identify_scope_of, IDENTIFY_SCOPE_OPTIONS};
 use conrod_view::import_sheet::{
     import_action_label, import_blocked_reason, policy_sentence, write_promise, writes_on_import,
     WriteTargets,
 };
-use conrod_view::preset_policy::{default_summary, is_on, Summary};
+use conrod_view::preset_policy::{
+    apply_overrides, default_summary, is_on, needs_label, next_overrides, note_list, Row, Summary,
+};
 use conrod_view::review::filename;
 use conrod_view::settings::{
     strictness_hint, strictness_id, strictness_index, strictness_stops, DEFAULT_STRICTNESS,
@@ -38,7 +50,7 @@ use conrod_view::workflow::{workflow_hint, workflow_mode_of, WORKFLOW_OPTIONS};
 
 use crate::bridge::exec::Exec;
 use crate::bridge::EngineApi;
-use crate::{App, ImportState};
+use crate::{App, ImportState, PolicyGroupView, PolicyRowView};
 
 /// React's `DEFAULT_GAP`: the burst gap the engine gets when nothing is stored.
 const DEFAULT_GAP: f64 = 1.5;
@@ -57,6 +69,18 @@ struct Draft {
     strictness_touched: bool,
     write_xmp: bool,
     burst_gap: f64,
+    /// Whether the scan walks into folders inside the chosen one.
+    recursive: bool,
+    /// The stacking choices, from Settings until the photographer changes one.
+    grouping: GroupingValues,
+    /// The policy card's own switches for this shoot type, as React's
+    /// `overrides`; empty until one is flipped.
+    overrides: Map<String, Value>,
+    /// The one fold above Advanced, and the policy body's Change/Hide.
+    advanced_open: bool,
+    policy_open: bool,
+    /// "{count} entries loaded", once an entry list is read.
+    entries: String,
     /// The engine's settings, for the promise's colour and the shoot list.
     settings: Value,
     /// Whether a scan is running and how many albums wait behind it.
@@ -68,6 +92,16 @@ struct Draft {
 }
 
 impl Draft {
+    /// The summary with this draft's own policy switches applied, the way the
+    /// engine resolves them (React's `usePresetPolicy` without user defaults).
+    fn recompute(&mut self) {
+        self.summary = apply_overrides(
+            &default_summary(Some(&self.shoot)),
+            Some(&Value::Object(self.overrides.clone())),
+            None,
+        );
+    }
+
     fn gap_ok(&self) -> bool {
         self.burst_gap.is_finite() && self.burst_gap > 0.0 && self.burst_gap <= 60.0
     }
@@ -128,6 +162,8 @@ thread_local! {
     /// The one Import sheet a window has, for a command pool reply that lands
     /// on the loop with no `Rc` of its own to use.
     static INSTALLED: RefCell<Option<Rc<ImportCtl>>> = const { RefCell::new(None) };
+    /// Which policy folds the photographer has opened, by the heading's words.
+    static FOLDS: RefCell<BTreeSet<String>> = const { RefCell::new(BTreeSet::new()) };
 }
 
 fn installed() -> Option<Rc<ImportCtl>> {
@@ -141,10 +177,19 @@ struct ImportCtl {
     exec: Option<Exec>,
 }
 
-pub fn install(app: &App, engine: Option<Arc<dyn EngineApi>>, sample: bool) {
+pub fn install(app: &App, engine: Option<Arc<dyn EngineApi>>, sample: bool, state: Option<&str>) {
     let ctl = ImportCtl::new(app, engine);
     if sample {
         ctl.seed_sample_folder();
+    }
+    // `--state advanced` is the React baseline with the Advanced block open and
+    // the body scrolled to its end.
+    if state == Some("advanced") {
+        let mut draft = ctl.draft.borrow_mut();
+        draft.advanced_open = true;
+        drop(draft);
+        let state = app.global::<ImportState>();
+        state.set_pin_end(true);
     }
     INSTALLED.with(|slot| *slot.borrow_mut() = Some(ctl.clone()));
     ImportCtl::wire(&ctl);
@@ -167,9 +212,7 @@ impl ImportCtl {
             .and_then(|boot| boot.get("status"))
             .cloned()
             .unwrap_or_else(|| json!({}));
-        let scanning = status
-            .get("activeJob")
-            .is_some_and(|job| !job.is_null());
+        let scanning = status.get("activeJob").is_some_and(|job| !job.is_null());
         let queue = status
             .get("queue")
             .and_then(Value::as_array)
@@ -197,11 +240,12 @@ impl ImportCtl {
             .and_then(Value::as_str)
             .map(str::to_owned)
             .unwrap_or_else(|| "mix".to_string());
-        let workflow = workflow_static(
-            workflow_mode_of(settings.get("workflow_mode").and_then(Value::as_str)),
-        );
-        let scope =
-            scope_static(identify_scope_of(settings.get("identify_scope").and_then(Value::as_str)));
+        let workflow = workflow_static(workflow_mode_of(
+            settings.get("workflow_mode").and_then(Value::as_str),
+        ));
+        let scope = scope_static(identify_scope_of(
+            settings.get("identify_scope").and_then(Value::as_str),
+        ));
         let strictness = match stored_strictness.as_deref() {
             Some(value) => strictness_id(strictness_index(Some(value)) as i64),
             None => DEFAULT_STRICTNESS,
@@ -220,6 +264,12 @@ impl ImportCtl {
                 strictness_touched: false,
                 write_xmp: writes_on_import(Some(&settings)),
                 burst_gap: stored_gap,
+                recursive: true,
+                grouping: grouping_of(Some(&settings)),
+                overrides: Map::new(),
+                advanced_open: false,
+                policy_open: false,
+                entries: String::new(),
                 settings,
                 scanning,
                 queue,
@@ -275,6 +325,17 @@ impl ImportCtl {
         state.set_shoot_current(at.unwrap_or(0));
         state.set_shoot_hint(shoot_type_hint(&draft.shoot).into());
         state.set_policy_line(policy_sentence(Some(&draft.summary)).into());
+        state.set_policy_open(draft.policy_open);
+        state.set_policy_title(
+            t(
+                "For {type}, Conrod will",
+                Some(&[("type", t(&draft.summary.label, None, None).to_lowercase())]),
+                None,
+            )
+            .into(),
+        );
+        state.set_policy_groups(model(policy_groups(&draft)));
+        state.set_policy_notes(note_list(&draft.summary).join(" · ").into());
 
         state.set_workflow_labels(model(
             WORKFLOW_OPTIONS
@@ -308,6 +369,20 @@ impl ImportCtl {
 
         state.set_write_xmp(draft.write_xmp);
         state.set_write_promise(write_promise(Some(&draft.targets())).into());
+
+        // The Advanced block: the fold, its three fields, and the entry list
+        // only while the shoot type reads numbers.
+        state.set_advanced(draft.advanced_open);
+        state.set_subfolders(draft.recursive);
+        state.set_burst_gap(draft.burst_gap as f32);
+        state.set_grouping_stacks(draft.grouping.stacks);
+        state.set_grouping_sensitivity(sensitivity_index(Some(draft.grouping.sensitivity)));
+        state.set_grouping_pause(draft.grouping.pause as f32);
+        state.set_grouping_keep_pans(draft.grouping.keep_pans);
+        state.set_grouping_merge(draft.grouping.merge);
+        state.set_grouping_focus_anchor(draft.grouping.focus_anchor);
+        state.set_entries_available(is_on(&draft.summary, "numbers"));
+        state.set_entries_label(draft.entries.clone().into());
 
         state.set_blocked_reason(draft.blocked().unwrap_or_default().into());
         state.set_foot_note(draft.foot_note().into());
@@ -352,7 +427,10 @@ impl ImportCtl {
                 };
                 let mut draft = ctl.draft.borrow_mut();
                 draft.shoot = id.to_string();
-                draft.summary = default_summary(Some(&draft.shoot));
+                // React's `changeProfile`: a new shoot type starts from its own
+                // policy, the photographer's switches cleared.
+                draft.overrides.clear();
+                draft.recompute();
                 drop(draft);
                 ctl.sync();
             });
@@ -391,6 +469,111 @@ impl ImportCtl {
                 ctl.draft.borrow_mut().write_xmp = on;
                 ctl.sync();
             });
+        }
+        {
+            let ctl = ctl.clone();
+            state.on_policy_opened(move |open| {
+                ctl.draft.borrow_mut().policy_open = open;
+                ctl.sync();
+            });
+        }
+        {
+            let ctl = ctl.clone();
+            state.on_policy_toggled(move |key, on| {
+                let mut draft = ctl.draft.borrow_mut();
+                let Some(row) = draft.summary.row(key.as_str()).cloned() else {
+                    return;
+                };
+                let before = Value::Object(draft.overrides.clone());
+                draft.overrides = next_overrides(Some(&before), &row, on);
+                draft.recompute();
+                drop(draft);
+                ctl.sync();
+            });
+        }
+        {
+            let ctl = ctl.clone();
+            state.on_policy_folded(move |title| {
+                let words = title.to_string();
+                FOLDS.with(|folds| {
+                    let mut folds = folds.borrow_mut();
+                    if !folds.remove(&words) {
+                        folds.insert(words);
+                    }
+                });
+                ctl.sync();
+            });
+        }
+        {
+            let ctl = ctl.clone();
+            state.on_advanced_toggled(move |open| {
+                ctl.draft.borrow_mut().advanced_open = open;
+                ctl.sync();
+            });
+        }
+        {
+            let ctl = ctl.clone();
+            state.on_subfolders_toggled(move |on| {
+                ctl.draft.borrow_mut().recursive = on;
+                ctl.sync();
+            });
+        }
+        {
+            let ctl = ctl.clone();
+            state.on_burst_gap_changed(move |seconds| {
+                // The field's `float` is single precision; the gap is kept to
+                // the tenth of a second the field steps by.
+                ctl.draft.borrow_mut().burst_gap =
+                    (f64::from(seconds).clamp(0.1, 60.0) * 10.0).round() / 10.0;
+                ctl.sync();
+            });
+        }
+        {
+            let ctl = ctl.clone();
+            state.on_grouping_stacks_toggled(move |on| {
+                ctl.draft.borrow_mut().grouping.stacks = on;
+                ctl.sync();
+            });
+        }
+        {
+            let ctl = ctl.clone();
+            state.on_grouping_sensitivity_picked(move |index| {
+                ctl.draft.borrow_mut().grouping.sensitivity = sensitivity_id(index as i64);
+                ctl.sync();
+            });
+        }
+        {
+            let ctl = ctl.clone();
+            state.on_grouping_pause_changed(move |seconds| {
+                ctl.draft.borrow_mut().grouping.pause =
+                    (f64::from(seconds).clamp(0.0, 10.0) * 100.0).round() / 100.0;
+                ctl.sync();
+            });
+        }
+        {
+            let ctl = ctl.clone();
+            state.on_grouping_keep_pans_toggled(move |on| {
+                ctl.draft.borrow_mut().grouping.keep_pans = on;
+                ctl.sync();
+            });
+        }
+        {
+            let ctl = ctl.clone();
+            state.on_grouping_merge_toggled(move |on| {
+                ctl.draft.borrow_mut().grouping.merge = on;
+                ctl.sync();
+            });
+        }
+        {
+            let ctl = ctl.clone();
+            state.on_grouping_focus_anchor_toggled(move |on| {
+                ctl.draft.borrow_mut().grouping.focus_anchor = on;
+                ctl.sync();
+            });
+        }
+        {
+            let ctl = ctl.clone();
+            state.on_entries_picked(move || ImportCtl::pick_entries(&ctl));
         }
         {
             let ctl = ctl.clone();
@@ -459,6 +642,26 @@ impl ImportCtl {
         });
     }
 
+    /// `Entry list (CSV or JSON)…`: the bridge's file picker reads the file and
+    /// the engine's `import_entries` counts it. The reply lands on the loop,
+    /// where the one controller for this window is reachable again.
+    fn pick_entries(ctl: &Rc<ImportCtl>) {
+        let (Some(exec), Some(app)) = (&ctl.exec, ctl.app.upgrade()) else {
+            return;
+        };
+        exec.call(&app, "import_entries_file", json!({}), |_app, reply| {
+            let Ok(value) = reply else { return };
+            // A cancelled dialog answers null; leave the last count alone.
+            let Some(words) = entry_count_words(&value) else {
+                return;
+            };
+            if let Some(ctl) = installed() {
+                ctl.draft.borrow_mut().entries = words;
+                ctl.sync();
+            }
+        });
+    }
+
     /// `Import …`: the scan's arguments and the choices it remembers, exactly
     /// as `startScan` sent them; then the sheet closes.
     fn start(&self) {
@@ -472,15 +675,22 @@ impl ImportCtl {
         } else {
             draft.album.trim().to_string()
         };
+        let grouping = &draft.grouping;
         let mut args = json!({
             "root": draft.folder.trim(),
             "label": label,
             "profile": draft.shoot,
-            "recursive": true,
+            "recursive": draft.recursive,
             "stage": "all",
-            "overrides": {},
+            "overrides": Value::Object(draft.overrides.clone()),
             "scanProfile": draft.shoot,
             "burstGap": draft.burst_gap,
+            "groupingStacks": grouping.stacks,
+            "groupingSensitivity": grouping.sensitivity,
+            "groupingPause": grouping.pause,
+            "groupingKeepPans": grouping.keep_pans,
+            "groupingFocusAnchor": grouping.focus_anchor,
+            "groupingMerge": grouping.merge,
             "workflowMode": draft.workflow,
             "identifyScope": draft.scope,
             "writeRating": draft.write_xmp,
@@ -494,7 +704,9 @@ impl ImportCtl {
         }
         drop(draft);
         self.sync();
-        let Some(app) = self.app.upgrade() else { return };
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
         app.global::<ImportState>().set_last_command("scan".into());
         if let Some(exec) = &self.exec {
             exec.call(&app, "scan", args, |app, _reply| {
@@ -511,10 +723,132 @@ fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
     ModelRc::new(VecModel::from(items))
 }
 
+/// The entry list's reply as the line beside its button: "{count} entries
+/// loaded", or nothing when the dialog was cancelled.
+fn entry_count_words(reply: &Value) -> Option<String> {
+    let count = reply.get("count").and_then(Value::as_i64)?;
+    Some(t(
+        "{count} entries loaded",
+        Some(&[("count", count.to_string())]),
+        None,
+    ))
+}
+
 /// A wedding or a bird shoot has no numbers or plates, so the workflow hint
 /// says what Conrod can actually see (React's `carShoot`).
 fn car_shoot(summary: &Summary) -> bool {
     is_on(summary, "vehicles")
+}
+
+/// The policy card's three headings, with each row's own reason and tag, and
+/// the rows this shoot type cannot use folded away. The same shape the Shoot
+/// settings sheet builds (L44a); this sheet has no album user defaults, so a
+/// tag only appears on a switch the photographer flipped here.
+fn policy_groups(draft: &Draft) -> Vec<PolicyGroupView> {
+    let summary = &draft.summary;
+    let folds = FOLDS.with(|folds| folds.borrow().clone());
+    let row_view = |row: &Row| PolicyRowView {
+        key: row.key.clone().into(),
+        label: t(&row.label, None, None).into(),
+        ticked: row.on,
+        blocked: row.blocked,
+        note: if row.blocked {
+            t(&needs_label(summary, row), None, None)
+        } else {
+            String::new()
+        }
+        .into(),
+        tag: if row.overridden && !row.blocked {
+            t(
+                if row.default {
+                    "off for this album"
+                } else {
+                    "on for this album"
+                },
+                None,
+                None,
+            )
+        } else {
+            String::new()
+        }
+        .into(),
+    };
+    let list = |title: &str, rows: Vec<&Row>| -> PolicyGroupView {
+        let mut usable = Vec::new();
+        let mut blocked = Vec::new();
+        for row in rows {
+            if row.blocked {
+                blocked.push(row_view(row));
+            } else {
+                usable.push(row_view(row));
+            }
+        }
+        // A two-column grid that fills row by row: a pair shares a line.
+        let mut left = Vec::new();
+        let mut right = Vec::new();
+        for (at, row) in usable.into_iter().enumerate() {
+            if at % 2 == 0 {
+                left.push(row);
+            } else {
+                right.push(row);
+            }
+        }
+        let words = t(title, None, None);
+        PolicyGroupView {
+            title: words.clone().into(),
+            left: model(left),
+            right: model(right),
+            more: if blocked.is_empty() {
+                SharedString::default()
+            } else {
+                t(
+                    "More ({count})",
+                    Some(&[("count", blocked.len().to_string())]),
+                    None,
+                )
+                .into()
+            },
+            open: folds.contains(words.as_str()),
+            blocked: model(blocked),
+            moments: SharedString::default(),
+        }
+    };
+
+    let mut groups = vec![
+        list("Look for", summary.detects.iter().collect()),
+        list("Read", summary.reads.iter().collect()),
+    ];
+    if !summary.moments.vocabulary.is_empty() {
+        let mut left = Vec::new();
+        let mut right = Vec::new();
+        for (at, row) in [&summary.moments.detect, &summary.moments.rank]
+            .into_iter()
+            .enumerate()
+        {
+            if at % 2 == 0 {
+                left.push(row_view(row));
+            } else {
+                right.push(row_view(row));
+            }
+        }
+        groups.push(PolicyGroupView {
+            title: t("Moments", None, None).into(),
+            left: model(left),
+            right: model(right),
+            blocked: model(Vec::<PolicyRowView>::new()),
+            more: SharedString::default(),
+            open: false,
+            moments: summary
+                .moments
+                .vocabulary
+                .iter()
+                .map(|moment| t(&moment.label, None, None))
+                .collect::<Vec<_>>()
+                .join(" · ")
+                .into(),
+        });
+    }
+    groups
 }
 
 fn index_of_workflow(mode: &str) -> i32 {
@@ -563,19 +897,28 @@ fn sample_folder() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bridge::Snapshots;
     use crate::testing::window;
     use crate::AppState;
     use slint::platform::{Key, PointerEventButton, WindowEvent};
-    use slint::{LogicalPosition, LogicalSize};
+    use slint::{LogicalPosition, LogicalSize, Model};
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
 
-    fn page(sample: bool) -> App {
+    fn page(sample: bool, state: Option<&str>) -> App {
         let app = window();
-        app.window()
-            .set_size(LogicalSize::new(1440.0, 920.0));
+        app.window().set_size(LogicalSize::new(1440.0, 920.0));
         app.global::<AppState>().set_page("import".into());
-        install(&app, None, sample);
+        install(&app, None, sample, state);
         settle(&app);
         app
+    }
+
+    /// A window tall enough that the whole sheet, Advanced block open, fits
+    /// without scrolling: the clicks below land where they are drawn.
+    fn tall(app: &App) {
+        app.window().set_size(LogicalSize::new(1440.0, 1800.0));
+        settle(app);
     }
 
     fn settle(app: &App) {
@@ -624,9 +967,8 @@ mod tests {
     fn type_words(app: &App, words: &str) {
         for ch in words.chars() {
             let text: SharedString = ch.to_string().into();
-            app.window().dispatch_event(WindowEvent::KeyPressed {
-                text: text.clone(),
-            });
+            app.window()
+                .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
             app.window()
                 .dispatch_event(WindowEvent::KeyReleased { text });
         }
@@ -635,9 +977,8 @@ mod tests {
 
     fn key(app: &App, key: Key) {
         let text: SharedString = key.into();
-        app.window().dispatch_event(WindowEvent::KeyPressed {
-            text: text.clone(),
-        });
+        app.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
         app.window()
             .dispatch_event(WindowEvent::KeyReleased { text });
         settle(app);
@@ -668,7 +1009,7 @@ mod tests {
 
     #[test]
     fn every_control_on_the_sheet_is_named() {
-        let app = page(true);
+        let app = page(true, None);
         for label in [
             "Folder",
             "Album name",
@@ -689,7 +1030,7 @@ mod tests {
 
     #[test]
     fn the_album_name_follows_the_folder_until_the_photographer_names_it() {
-        let app = page(true);
+        let app = page(true, None);
         let state = app.global::<ImportState>();
         assert!(state.get_folder().ends_with("Sydney Dragway"));
         assert_eq!(state.get_album(), "Sydney Dragway");
@@ -707,7 +1048,7 @@ mod tests {
 
     #[test]
     fn a_new_folder_i_choose_becomes_the_root_and_its_name() {
-        let app = page(true);
+        let app = page(true, None);
         // Browse without an engine leaves the draft alone; with the mock it
         // answers the command with a folder of its own.
         let state = app.global::<ImportState>();
@@ -722,24 +1063,33 @@ mod tests {
     #[test]
     fn the_shoot_type_rewrites_the_collapsed_sentence_and_its_hint() {
         use slint::Model;
-        let app = page(true);
+        let app = page(true, None);
         let state = app.global::<ImportState>();
         let options = state.get_shoot_options();
         let labels = state.get_shoot_labels();
         let at = (0..options.row_count())
             .find(|index| options.row_data(*index).as_deref() == Some("wedding"))
             .expect("the wedding preset is offered");
-        assert!(labels.row_data(at).unwrap().starts_with("Events & sport · "));
+        assert!(labels
+            .row_data(at)
+            .unwrap()
+            .starts_with("Events & sport · "));
         state.invoke_shoot_picked(at as i32);
         assert_eq!(state.get_shoot_hint(), "Couple, guests, expressions");
         let sentence = state.get_policy_line();
-        assert!(sentence.starts_with("For Weddings, Conrod will "), "{sentence}");
-        assert!(!sentence.to_lowercase().contains("race number"), "{sentence}");
+        assert!(
+            sentence.starts_with("For Weddings, Conrod will "),
+            "{sentence}"
+        );
+        assert!(
+            !sentence.to_lowercase().contains("race number"),
+            "{sentence}"
+        );
     }
 
     #[test]
     fn the_workflow_and_read_choices_print_their_own_hints() {
-        let app = page(true);
+        let app = page(true, None);
         let state = app.global::<ImportState>();
         assert_eq!(state.get_workflow(), 0);
         assert_eq!(
@@ -771,7 +1121,7 @@ mod tests {
 
     #[test]
     fn the_strictness_slider_prints_the_reason_for_the_stop_that_is_on() {
-        let app = page(true);
+        let app = page(true, None);
         let state = app.global::<ImportState>();
         // The mock's settings say moderate, the usual choice.
         assert_eq!(state.get_strictness(), 2);
@@ -789,7 +1139,7 @@ mod tests {
 
     #[test]
     fn the_one_tick_switches_the_write_promise_between_writing_and_not() {
-        let app = page(true);
+        let app = page(true, None);
         let state = app.global::<ImportState>();
         assert!(state.get_write_xmp());
         assert!(state
@@ -807,7 +1157,7 @@ mod tests {
 
     #[test]
     fn a_sheet_with_no_folder_says_why_the_primary_cannot_be_pressed() {
-        let app = page(false);
+        let app = page(false, None);
         let state = app.global::<ImportState>();
         assert_eq!(state.get_folder(), "");
         assert_eq!(state.get_album(), "");
@@ -824,7 +1174,7 @@ mod tests {
 
     #[test]
     fn the_primary_sends_the_scan_and_closes_the_sheet() {
-        let app = page(true);
+        let app = page(true, None);
         let state = app.global::<ImportState>();
         click_element(&app, &import_button(&app));
         assert_eq!(state.get_last_command(), "scan");
@@ -833,7 +1183,7 @@ mod tests {
 
     #[test]
     fn cancel_and_escape_close_the_sheet_without_importing() {
-        let app = page(true);
+        let app = page(true, None);
         let state = app.global::<ImportState>();
         click_label(&app, "Cancel");
         assert!(!state.get_open());
@@ -842,5 +1192,236 @@ mod tests {
         settle(&app);
         key(&app, Key::Escape);
         assert!(!state.get_open());
+    }
+
+    /// A stand-in engine that records every command and answers the Import
+    /// sheet's own two reads: the settings, and the entry list's count.
+    #[derive(Default)]
+    struct Stub {
+        calls: Mutex<Vec<(String, Value)>>,
+        entries: i64,
+    }
+
+    impl EngineApi for Stub {
+        fn call(&self, action: &str, args: Value) -> anyhow::Result<Value> {
+            self.calls.lock().unwrap().push((action.to_string(), args));
+            match action {
+                "bootstrap" => Ok(json!({
+                    "settings": { "scan_profile": "motorsport", "burst_gap": 1.5 },
+                    "status": { "activeJob": null, "queue": [] },
+                })),
+                "import_entries_file" => Ok(json!({ "count": self.entries })),
+                _ => Ok(Value::Null),
+            }
+        }
+
+        fn thumb_path(&self, _image: i64) -> Option<std::path::PathBuf> {
+            None
+        }
+
+        fn preview_path(&self, _image: i64) -> Option<std::path::PathBuf> {
+            None
+        }
+
+        fn crop_path(&self, _detection: i64) -> Option<std::path::PathBuf> {
+            None
+        }
+
+        fn cover_path(&self, _job: i64, _full: bool) -> Option<std::path::PathBuf> {
+            None
+        }
+
+        fn review(&self, _job: i64) -> anyhow::Result<conrod_view::review_types::ReviewPayload> {
+            Ok(conrod_view::review_types::ReviewPayload::default())
+        }
+
+        fn snapshots(&self) -> Snapshots {
+            Snapshots::default()
+        }
+    }
+
+    fn page_engine(state: Option<&str>) -> (App, Arc<Stub>) {
+        let app = window();
+        app.window().set_size(LogicalSize::new(1440.0, 920.0));
+        app.global::<AppState>().set_page("import".into());
+        let stub = Arc::new(Stub {
+            calls: Mutex::default(),
+            entries: 12,
+        });
+        install(&app, Some(stub.clone()), true, state);
+        settle(&app);
+        (app, stub)
+    }
+
+    /// Wait for a command to reach the stub's pool, then hand back every call.
+    fn wait_for(stub: &Arc<Stub>, action: &str) -> Vec<(String, Value)> {
+        let limit = Instant::now() + Duration::from_secs(5);
+        loop {
+            let calls = stub.calls.lock().unwrap().clone();
+            if calls.iter().any(|(name, _)| name == action) {
+                return calls;
+            }
+            if Instant::now() > limit {
+                panic!("no {action} reached the engine: {calls:?}");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn the_advanced_block_is_closed_until_asked_for_and_is_named_when_open() {
+        let app = page(true, None);
+        tall(&app);
+        let state = app.global::<ImportState>();
+        assert!(!state.get_advanced());
+        assert!(at(&app, "Advanced").is_some(), "the fold's summary");
+        assert!(at(&app, "Include subfolders").is_none());
+
+        click_label(&app, "Advanced");
+        assert!(state.get_advanced());
+        for label in [
+            "Include subfolders",
+            "Burst gap",
+            "Stack photos",
+            "Sensitivity",
+            "Pause",
+            "Keep pans together",
+            "Join look-alike bursts",
+            "Anchor on the focus area",
+            "Entry list (CSV or JSON)…",
+        ] {
+            assert!(at(&app, label).is_some(), "no control named {label}");
+        }
+    }
+
+    #[test]
+    fn the_advanced_fields_edit_the_draft() {
+        let app = page(true, None);
+        tall(&app);
+        let state = app.global::<ImportState>();
+        state.invoke_advanced_toggled(true);
+        settle(&app);
+
+        assert!(state.get_subfolders());
+        click_label(&app, "Include subfolders");
+        assert!(!state.get_subfolders());
+
+        assert_eq!(state.get_burst_gap(), 1.5);
+        state.invoke_burst_gap_changed(2.0);
+        assert_eq!(state.get_burst_gap(), 2.0);
+
+        assert!(state.get_grouping_stacks());
+        click_label(&app, "Stack photos");
+        assert!(!state.get_grouping_stacks());
+        state.invoke_grouping_stacks_toggled(true);
+        state.invoke_grouping_sensitivity_picked(3);
+        assert_eq!(state.get_grouping_sensitivity(), 3);
+        state.invoke_grouping_pause_changed(1.5);
+        assert_eq!(state.get_grouping_pause(), 1.5);
+        click_label(&app, "Keep pans together");
+        assert!(!state.get_grouping_keep_pans());
+    }
+
+    #[test]
+    fn the_advanced_state_opens_the_fold_for_the_baseline() {
+        let app = page(true, Some("advanced"));
+        let state = app.global::<ImportState>();
+        assert!(state.get_advanced());
+        assert!(state.get_pin_end());
+        // The fold's own body is in the tree, scrolled by the sheet's timer in
+        // the running window (the headless test backend runs no timers).
+        for label in ["Include subfolders", "Burst gap", "Stack photos"] {
+            assert!(at(&app, label).is_some(), "no control named {label}");
+        }
+    }
+
+    #[test]
+    fn the_policy_body_switches_what_the_shoot_type_does() {
+        let app = page(true, None);
+        tall(&app);
+        let state = app.global::<ImportState>();
+        assert!(!state.get_policy_open());
+        assert!(state.get_policy_line().contains("read race numbers"));
+
+        click_label(&app, "Change");
+        assert!(state.get_policy_open());
+        assert!(state.get_policy_groups().row_count() > 0);
+        assert_eq!(state.get_policy_title(), "For mixed, Conrod will");
+
+        // Race numbers on: the entry list is offered.
+        assert!(state.get_entries_available());
+        click_label(&app, "Race numbers");
+        assert!(!state.get_policy_line().contains("race numbers"));
+        assert!(!state.get_entries_available(), "no numbers, no entry list");
+
+        // The row that flipped says it is this album's own choice.
+        let groups = state.get_policy_groups();
+        let mut tag = String::new();
+        for at in 0..groups.row_count() {
+            let group = groups.row_data(at).unwrap();
+            for rows in [group.left, group.right] {
+                for at in 0..rows.row_count() {
+                    let row = rows.row_data(at).unwrap();
+                    if row.key.as_str() == "numbers" {
+                        tag = row.tag.to_string();
+                    }
+                }
+            }
+        }
+        assert_eq!(tag, "off for this album");
+
+        click_label(&app, "Hide");
+        assert!(!state.get_policy_open());
+    }
+
+    #[test]
+    fn the_entry_list_button_asks_the_bridge_and_reads_the_count() {
+        assert_eq!(
+            entry_count_words(&json!({ "count": 12 })).as_deref(),
+            Some("12 entries loaded")
+        );
+        assert_eq!(entry_count_words(&Value::Null), None);
+
+        let (app, stub) = page_engine(None);
+        tall(&app);
+        let state = app.global::<ImportState>();
+        state.invoke_advanced_toggled(true);
+        settle(&app);
+        assert_eq!(state.get_entries_label(), "");
+
+        click_label(&app, "Entry list (CSV or JSON)…");
+        wait_for(&stub, "import_entries_file");
+    }
+
+    #[test]
+    fn the_scan_carries_every_choice_the_advanced_block_makes() {
+        let (app, stub) = page_engine(None);
+        let state = app.global::<ImportState>();
+        state.invoke_advanced_toggled(true);
+        state.invoke_subfolders_toggled(false);
+        state.invoke_burst_gap_changed(2.0);
+        state.invoke_grouping_stacks_toggled(false);
+        state.invoke_grouping_sensitivity_picked(3);
+        state.invoke_grouping_pause_changed(1.5);
+        state.invoke_grouping_keep_pans_toggled(false);
+        state.invoke_grouping_merge_toggled(false);
+        state.invoke_grouping_focus_anchor_toggled(false);
+        settle(&app);
+
+        click_element(&app, &import_button(&app));
+        let calls = wait_for(&stub, "scan");
+        let (_, args) = calls
+            .iter()
+            .find(|(name, _)| name == "scan")
+            .expect("the scan");
+        assert_eq!(args["recursive"], json!(false));
+        assert_eq!(args["burstGap"], json!(2.0));
+        assert_eq!(args["groupingStacks"], json!(false));
+        assert_eq!(args["groupingSensitivity"], json!("eager"));
+        assert_eq!(args["groupingPause"], json!(1.5));
+        assert_eq!(args["groupingKeepPans"], json!(false));
+        assert_eq!(args["groupingMerge"], json!(false));
+        assert_eq!(args["groupingFocusAnchor"], json!(false));
+        assert_eq!(args["stage"], json!("all"));
     }
 }
