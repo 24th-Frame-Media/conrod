@@ -34,7 +34,7 @@ Branch: `feat/slint-ui` · Plan: `docs/plans/slint-port.md` · Orchestrator: Sub
 | G2-bridge | merged | ses_dac05c6e6ffeewDTIs7j8JcD2p | slint/G2-bridge | 66f8794 / 53395ff | 91 commands bridged + inventory test; docs/plans/bridge-inventory.md; added Desktop::thumb_path/crop_path (read-only) in conrod-engine | SubQ; all call()/invoke() commands + asset paths |
 | G3-baselines | merged | ses_dac05a771ffe0761emQKXLrhh6 | slint/G3-baselines | a48e613 / 9637ae5 | DeepSeek; import sheet, scan notices |
 | L35-hotkeys | merged | ses_daa02e97bffeq2Qy20PO4XUuJM | slint/L35-hotkeys | 10c0884 | DeepSeek; gap: hotkeys were out of L34b's scope |
-| L40-review-top | todo | | | | |
+| L40a-review-top | running | ses_da7bf99e1ffeIDpo7nfUdIRaDY | slint/L40a-review-top | | DeepSeek; L40b decide strip + filter sections todo |
 | L41-review-body | todo | | | | |
 | L42-inspector | todo | | | | |
 | L43-detections | todo | | | | |
