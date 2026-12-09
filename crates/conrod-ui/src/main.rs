@@ -331,6 +331,14 @@ fn run() -> Result<(), String> {
     let shoot_settings_demo = cli.sheet.as_deref() == Some("shoot-settings")
         || cli.page.eq_ignore_ascii_case("shoot-settings");
     let known_sample = cli.mock;
+    // The Benchmark page's own demo and truth record: `--mock` seeds a whole
+    // page, and the record React kept in localStorage is read from the prefs.
+    let benchmark_sample = cli.mock;
+    let benchmark_truth = shell
+        .borrow()
+        .prefs
+        .get(conrod_view::benchmark::TRUTH_KEY)
+        .map(str::to_string);
     {
         let adopted = adopted.clone();
         let weak = app.as_weak();
@@ -341,6 +349,7 @@ fn run() -> Result<(), String> {
         let exec = exec.clone();
         let settings = settings.clone();
         let ai_state = ai_state.clone();
+        let benchmark_truth = benchmark_truth.clone();
         adopt.start(
             slint::TimerMode::Repeated,
             Duration::from_millis(50),
@@ -401,6 +410,15 @@ fn run() -> Result<(), String> {
                         // reachable from Settings as well as by `--page
                         // known`, so it is ready for the shell's slot.
                         screens::known::install(&app, Some(engine.clone()), known_sample);
+                        // The Benchmark page's controller: reachable from
+                        // Settings' Advanced fold as well as `--page
+                        // benchmark`, and ready for the shell's slot.
+                        screens::benchmark::install(
+                            &app,
+                            Some(engine.clone()),
+                            benchmark_sample,
+                            benchmark_truth.clone(),
+                        );
                         // The Import sheet's demo page (`--page import`,
                         // `--sheet import`): the mock's settings and a folder
                         // typed, so the sheet matches the React baseline.
@@ -449,6 +467,14 @@ fn run() -> Result<(), String> {
                     return;
                 };
                 let mut state = shell.borrow_mut();
+                // The truth record the Benchmark page publishes, as React kept
+                // `conrod.bench.truth` in localStorage (L50 doc §7).
+                let truth = app.global::<BenchmarkState>().get_truth_json();
+                if !truth.is_empty() {
+                    state
+                        .prefs
+                        .set(conrod_view::benchmark::TRUTH_KEY, truth.to_string());
+                }
                 let (vw, vh) = window_box(&app);
                 if (vw - state.width).abs() > 0.5 || (vh - state.height).abs() > 0.5 {
                     state.width = vw;

@@ -4,6 +4,7 @@
 //! modules.
 
 pub mod ai_settings;
+pub mod benchmark;
 pub mod grid_ctl;
 pub mod import;
 pub mod kit;
