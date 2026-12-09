@@ -1,0 +1,1055 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// The Review page's top area, split lane L40a: the toolbar React draws in
+// `Review.tsx:1059-1132` — the view switch (Grid, Loupe, Compare), the album
+// title and its sub line, the pipeline stepper, the search, the group and
+// order pickers, the thumbnail size, the primary action and the Shoot menu —
+// with every anchored menu behind them (`MenuDropdown.tsx:1-202`).
+//
+// `src/screens/review_top.rs` computes every word through the ported
+// conrod-view modules (`workflow` for the stepper, `identify` for the counts,
+// `rerun` for a stage rerun, `apply` for the note, `side_filters`/`facets` for
+// the pickers, `preset_policy` for the shoot type) and owns the menu rows.
+// This tree lays them out and reports the clicks; it decides nothing alone.
+//
+// The decide strip and the filter sections below this bar are L40b: the
+// bounded body region at the foot of this component is their slot, and it
+// stays empty (no stand-in content).
+//
+// Menus: React places its popover against the viewport and clamps it to the
+// window (`anchoredMenu.mjs`, which the plan says is not ported). Slint's
+// native `Menu` cannot carry a hint line, a badge, a header, a note or a
+// danger row, so this file draws the popover itself, anchored under its
+// trigger and clamped to the page's edges the way that script clamps to the
+// viewport. `open-menu` names the one that is up ("" for none); an outside
+// press or Escape closes it, as `MenuDropdown.tsx:82-99` does. The native
+// `${package}` port of `anchoredMenu.mjs` is still a G1 follow-up.
+
+import { Theme } from "../theme.slint";
+import {
+    Button, ButtonKind, Icon, ScrollPane, Segmented, Select, Slider, Spinner,
+    SplitButton, TextField, TipArea,
+} from "../controls.slint";
+
+/// One segment of the pipeline stepper: the stage's word and what it is at
+/// (`done`, `active`, `open`).
+export struct ReviewStepSeg {
+    label: string,
+    state: string,
+}
+
+/// One row of an anchored menu. `kind` is `item` (an action), `check` or
+/// `radio` (a ticked choice), `header`, `note` or `divider`; `id` is what the
+/// controller receives when it is pressed.
+export struct ReviewMenuRow {
+    kind: string,
+    label: string,
+    hint: string,
+    badge: string,
+    checked: bool,
+    enabled: bool,
+    danger: bool,
+    id: string,
+}
+
+/// Everything L40a draws, filled by `src/screens/review_top.rs`.
+export global ReviewTopState {
+    /// The title block: the album's label and root, and the shoot type.
+    in-out property <string> album: "";
+    in-out property <string> album-tip: "";
+    in-out property <string> shoot-type: "";
+    in-out property <string> shoot-tip: "";
+    /// " · Bursts reviewed: 12 of 128", or empty when the bar is too narrow.
+    in-out property <string> reviewed: "";
+    /// " · 3 selected", or empty.
+    in-out property <string> selection: "";
+
+    /// The stepper: its segments, or the one stage a rerun is running.
+    in-out property <[ReviewStepSeg]> steps;
+    in-out property <bool> running: false;
+    in-out property <string> running-label: "";
+    in-out property <string> new-to-read: "";
+    /// React's apply note, the pill's tooltip and the menu's first line.
+    in-out property <string> apply-line: "";
+
+    /// The search field's words.
+    in-out property <string> search: "";
+
+    /// Grouping and order: the ids the engine stores and the words the
+    /// pickers show (React's `rv.setGrouping` and `patchFilters({sort})`).
+    in-out property <string> group: "bursts";
+    in-out property <string> order: "frame";
+    in-out property <[string]> group-options;
+    in-out property <[string]> group-labels;
+    in-out property <[string]> order-options;
+    in-out property <[string]> order-labels;
+    in-out property <int> group-index: 0;
+    in-out property <int> order-index: 0;
+
+    /// Cell size, React's `cellIndex(cell)` over `CELL_STEPS` (0-4).
+    in-out property <float> cell: 2;
+
+    /// The primary split button: its words, its hint, and whether it is the
+    /// quiet Export state (`primary={label === 'Export'}`).
+    in-out property <string> primary: "";
+    in-out property <string> primary-tip: "";
+    in-out property <bool> primary-enabled: true;
+    in-out property <bool> primary-export: false;
+
+    /// The four menus' rows.
+    in-out property <[ReviewMenuRow]> step-items;
+    in-out property <[ReviewMenuRow]> action-items;
+    in-out property <[ReviewMenuRow]> manage-items;
+    in-out property <[ReviewMenuRow]> view-items;
+
+    /// A reset asked in the Shoot menu: the confirmation React showed in a
+    /// `Confirm` dialog, drawn in the menu it came from (L60 owns the native
+    /// confirm sheet). Empty when nothing is waiting.
+    in-out property <string> confirm-kind: "";
+    in-out property <string> confirm-title: "";
+    in-out property <string> confirm-action: "";
+    in-out property <string> confirm-body: "";
+    /// A word to type before the confirmation may run: React's Reset album
+    /// asks for "RESET" (`Review.tsx:172-203`). Empty when nothing is asked.
+    in-out property <string> confirm-gate: "";
+    in-out property <string> confirm-draft: "";
+    in-out property <bool> confirm-ready: false;
+    /// React's `window.prompt` rename, as a field in the same menu.
+    in-out property <bool> renaming: false;
+    in-out property <string> rename-draft: "";
+
+    /// Review's view, the shell's `review-view`.
+    in-out property <string> view: "grid";
+    /// Which menu is up: "", "steps", "view", "actions" or "manage".
+    in-out property <string> open-menu: "";
+    /// The last command this bar asked for, for a test and the dev slot.
+    in-out property <string> last-action: "";
+
+    callback search-edited(string);
+    callback grouping-picked(string);
+    callback sort-picked(string);
+    callback cell-changed(int);
+    callback primary-clicked();
+    /// A menu row was pressed: its id.
+    callback menu-picked(string);
+    /// A checkbox or radio row was flipped: its id and its new state.
+    callback menu-toggled(string, bool);
+    callback shoot-clicked();
+    callback view-picked(string);
+    callback rename-edited(string);
+    /// The word typed into the confirmation's gate.
+    callback confirm-typed(string);
+    /// A menu closed without a choice.
+    callback closed();
+}
+
+/// One trigger of the bar: a ghost word and a caret, 28 px tall.
+component BarMenuTrigger inherits Rectangle {
+    in property <string> words;
+    in property <string> tip;
+    in property <bool> live: false;
+    callback clicked();
+    height: Theme.control-height;
+    border-radius: Theme.radius-sm;
+    background: ta.pressed ? Theme.pressed : ta.has-hover || root.live ? Theme.hover : transparent;
+    min-width: row.preferred-width;
+    preferred-width: row.preferred-width;
+    accessible-role: button;
+    accessible-label: root.words;
+    accessible-description: root.tip;
+    accessible-action-default => { root.clicked(); }
+    row := HorizontalLayout {
+        padding-left: Theme.space-3;
+        padding-right: Theme.space-2;
+        spacing: Theme.space-2;
+        alignment: center;
+        Text {
+            accessible-role: none;
+            text: root.words;
+            color: root.live ? Theme.text : Theme.text-secondary;
+            font-size: Theme.font-sm;
+            font-weight: Theme.weight-medium;
+            vertical-alignment: center;
+        }
+        Icon {
+            source: @image-url("../icons/chevron-down.svg");
+            icon-size: 12px;
+            tint: root.live ? Theme.text : Theme.text-secondary;
+            y: (parent.height - self.height) / 2;
+        }
+    }
+    ta := TipArea {
+        words: root.tip;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+/// The pipeline stepper (`Review.tsx:1077-1100`): a ghost pill of the album's
+/// stages, each with a tick, a spinner or an open dot, then the segment that
+/// says how many subjects are new to read. A press opens its menu.
+component StepsPill inherits Rectangle {
+    in property <[ReviewStepSeg]> steps;
+    in property <bool> running: false;
+    in property <string> running-label: "";
+    in property <string> new-to-read: "";
+    in property <string> tip;
+    in property <bool> live: false;
+    callback clicked();
+    height: Theme.control-height;
+    border-radius: Theme.control-height / 2;
+    background: ta.pressed ? Theme.pressed : ta.has-hover || root.live ? Theme.hover : Theme.raised;
+    border-width: 1px;
+    border-color: Theme.border;
+    min-width: row.preferred-width;
+    preferred-width: row.preferred-width;
+    accessible-role: button;
+    accessible-label: @tr("Processing pipeline");
+    accessible-description: root.tip;
+    accessible-action-default => { root.clicked(); }
+    row := HorizontalLayout {
+        padding-left: Theme.space-3;
+        padding-right: Theme.space-2;
+        spacing: Theme.space-2;
+        alignment: center;
+        if root.running: HorizontalLayout {
+            spacing: 5px;
+            Spinner { size: 12px; }
+            Text {
+                accessible-role: none;
+                text: root.running-label + "…";
+                color: Theme.text;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+            }
+        }
+        for seg[i] in root.steps: HorizontalLayout {
+            visible: !root.running;
+            spacing: 5px;
+            // React puts a middot before every segment but the first.
+            if i > 0: Text {
+                accessible-role: none;
+                text: "·";
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+            }
+            if seg.state == "done": Icon {
+                source: @image-url("../icons/check.svg");
+                icon-size: 12px;
+                tint: Theme.text;
+                y: (parent.height - self.height) / 2;
+            }
+            if seg.state == "active": Spinner { size: 12px; }
+            if seg.state == "open": Rectangle {
+                width: 10px;
+                height: 10px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 5px;
+                border-width: 1.5px;
+                border-color: Theme.text-muted;
+                background: transparent;
+            }
+            Text {
+                accessible-role: none;
+                text: seg.label;
+                color: seg.state == "active" ? Theme.text
+                    : seg.state == "done" ? Theme.text-secondary
+                    : Theme.text-muted;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+            }
+        }
+        if !root.running && root.new-to-read != "": Text {
+            accessible-role: none;
+            text: root.new-to-read;
+            color: Theme.text;
+            font-size: Theme.font-xs;
+            font-weight: Theme.weight-medium;
+            vertical-alignment: center;
+        }
+        Icon {
+            source: @image-url("../icons/chevron-down.svg");
+            icon-size: 12px;
+            tint: Theme.text-secondary;
+            y: (parent.height - self.height) / 2;
+        }
+    }
+    ta := TipArea {
+        words: root.tip;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+/// The parts of one menu row: the plate, the tick, the words, the hint and
+/// the badge. The role lives on the wrapper beside it, because Slint wants
+/// `accessible-role` to be a constant (`MenuRowButton`, `MenuRowCheck`,
+/// `MenuRowRadio`, or a plain row with no role at all).
+component MenuRowBody inherits Rectangle {
+    in property <ReviewMenuRow> data;
+    in property <bool> hovered: false;
+    in property <bool> pressed: false;
+    out property <length> wanted: root.data.kind == "divider" ? 9px
+        : root.data.kind == "header" ? 26px
+        : root.data.kind == "note" ? note-text.preferred-height + 16px
+        : root.data.hint == "" ? 32px : 46px;
+    width: 100%;
+    height: root.wanted;
+    border-radius: Theme.radius-sm;
+    background: (root.data.kind == "item" || root.data.kind == "check" || root.data.kind == "radio") && root.data.enabled && root.pressed ? Theme.pressed
+        : (root.data.kind == "item" || root.data.kind == "check" || root.data.kind == "radio") && root.data.enabled && root.hovered ? Theme.hover
+        : transparent;
+    // The mark of a ticked choice sits where React's checkbox does.
+    property <length> words-left: root.data.kind == "check" || root.data.kind == "radio" ? 36px : Theme.space-3;
+
+    if root.data.kind == "divider": Rectangle {
+        y: 4px;
+        width: 100%;
+        height: 1px;
+        background: Theme.border;
+    }
+    if root.data.kind == "header": Text {
+        accessible-role: none;
+        x: Theme.space-3;
+        y: 4px;
+        width: parent.width - 2 * Theme.space-3;
+        height: 20px;
+        text: root.data.label;
+        color: Theme.text-muted;
+        font-size: Theme.font-xs;
+        font-weight: Theme.weight-medium;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    // A note wraps and its row is as tall as it needs. Kept instantiated (and
+    // hidden) so the row's height can read its preferred height.
+    note-text := Text {
+        visible: root.data.kind == "note";
+        accessible-role: none;
+        x: Theme.space-3;
+        y: Theme.space-2;
+        width: max(0px, parent.width - 2 * Theme.space-3);
+        height: note-text.preferred-height;
+        text: root.data.label;
+        color: Theme.text-muted;
+        font-size: Theme.font-xs;
+        wrap: word-wrap;
+    }
+    // The tick of a ticked choice.
+    if root.data.kind == "check" || root.data.kind == "radio": Rectangle {
+        x: Theme.space-3;
+        y: (parent.height - self.height) / 2;
+        width: 16px;
+        height: 16px;
+        border-radius: root.data.kind == "radio" ? 8px : 3px;
+        border-width: root.data.checked ? 0px : 1px;
+        border-color: Theme.border-strong;
+        background: !root.data.enabled ? (root.data.checked ? Theme.border-strong : Theme.base)
+            : root.data.checked ? Theme.accent
+            : root.hovered ? Theme.hover : Theme.base;
+        if root.data.checked && root.data.kind == "check": Icon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            icon-size: 12px;
+            source: @image-url("../icons/check.svg");
+            tint: Theme.on-accent;
+        }
+        if root.data.checked && root.data.kind == "radio": Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: 6px;
+            height: 6px;
+            border-radius: 3px;
+            background: Theme.on-accent;
+        }
+    }
+    if root.data.kind != "divider" && root.data.kind != "header": Text {
+        accessible-role: none;
+        x: root.words-left;
+        y: Theme.space-2;
+        width: max(0px, parent.width - root.words-left - root.badge-w);
+        height: 17px;
+        text: root.data.label;
+        color: !root.data.enabled ? Theme.text-muted
+            : root.data.danger ? Theme.warn-red
+            : Theme.text;
+        font-size: Theme.font-sm;
+        font-weight: Theme.weight-medium;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.data.kind != "divider" && root.data.kind != "header" && root.data.hint != "": Text {
+        accessible-role: none;
+        x: root.words-left;
+        y: 25px;
+        width: max(0px, parent.width - root.words-left - root.badge-w);
+        height: 14px;
+        text: root.data.hint;
+        color: Theme.text-dim;
+        font-size: Theme.font-xs;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    property <length> badge-w: badge-plate.visible ? badge-plate.width + Theme.space-2 : 0px;
+    badge-plate := Rectangle {
+        visible: root.data.badge != "";
+        x: parent.width - self.width - Theme.space-3;
+        y: root.data.hint == "" ? (parent.height - self.height) / 2 : Theme.space-2 + 1px;
+        width: badge-text.preferred-width + 2 * Theme.space-2;
+        height: 18px;
+        border-radius: Theme.radius-sm;
+        background: Theme.raised;
+        badge-text := Text {
+            accessible-role: none;
+            x: Theme.space-2;
+            y: 0;
+            width: self.preferred-width;
+            height: 100%;
+            text: root.data.badge;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+        }
+    }
+}
+
+/// An action row: pressing it runs the row's command.
+component MenuRowButton inherits Rectangle {
+    in property <ReviewMenuRow> data;
+    callback picked(string);
+    width: 100%;
+    height: body.wanted;
+    accessible-role: button;
+    accessible-label: root.data.label;
+    accessible-description: root.data.hint;
+    accessible-enabled: root.data.enabled;
+    accessible-action-default => {
+        if (root.data.enabled) { root.picked(root.data.id); }
+    };
+    body := MenuRowBody {
+        data: root.data;
+        hovered: area.has-hover;
+        pressed: area.pressed;
+    }
+    area := TouchArea {
+        enabled: root.data.enabled;
+        mouse-cursor: root.data.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { root.picked(root.data.id); }
+    }
+}
+
+/// A checkbox row: a menu setting that flips where it stands.
+component MenuRowCheck inherits Rectangle {
+    in property <ReviewMenuRow> data;
+    callback toggled(string, bool);
+    width: 100%;
+    height: body.wanted;
+    accessible-role: checkbox;
+    accessible-label: root.data.label;
+    accessible-description: root.data.hint;
+    accessible-enabled: root.data.enabled;
+    accessible-checkable: true;
+    accessible-checked: root.data.checked;
+    accessible-action-default => {
+        if (root.data.enabled) { root.toggled(root.data.id, !root.data.checked); }
+    };
+    body := MenuRowBody {
+        data: root.data;
+        hovered: area.has-hover;
+        pressed: area.pressed;
+    }
+    area := TouchArea {
+        enabled: root.data.enabled;
+        mouse-cursor: root.data.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { root.toggled(root.data.id, !root.data.checked); }
+    }
+}
+
+/// A radio row: one choice of the menu's group.
+component MenuRowRadio inherits Rectangle {
+    in property <ReviewMenuRow> data;
+    callback toggled(string, bool);
+    width: 100%;
+    height: body.wanted;
+    accessible-role: radio-button;
+    accessible-label: root.data.label;
+    accessible-description: root.data.hint;
+    accessible-enabled: root.data.enabled;
+    accessible-checkable: true;
+    accessible-checked: root.data.checked;
+    accessible-action-default => {
+        if (root.data.enabled) { root.toggled(root.data.id, !root.data.checked); }
+    };
+    body := MenuRowBody {
+        data: root.data;
+        hovered: area.has-hover;
+        pressed: area.pressed;
+    }
+    area := TouchArea {
+        enabled: root.data.enabled;
+        clicked => { root.toggled(root.data.id, !root.data.checked); }
+    }
+}
+
+/// A header, a note or a divider: words, never a press.
+component MenuRowPlain inherits Rectangle {
+    in property <ReviewMenuRow> data;
+    width: 100%;
+    height: body.wanted;
+    body := MenuRowBody { data: root.data; }
+}
+
+/// The rows of one menu, scrolling when the window is too short to hold them
+/// (React places its popover against the viewport; Slint's menus do not
+/// scroll, so this one does).
+component MenuList inherits ScrollPane {
+    in property <[ReviewMenuRow]> rows;
+    out property <length> wanted: list.preferred-height;
+    callback picked(string);
+    callback toggled(string, bool);
+    content := Rectangle {
+        width: parent.width;
+        height: list.preferred-height;
+        background: transparent;
+        list := VerticalLayout {
+            width: 100%;
+            spacing: 2px;
+            // One cell per row: only its matching kind is instantiated, and a
+            // hidden child takes no room, so the rows keep the model's order.
+            for entry in root.rows: VerticalLayout {
+                width: 100%;
+                if entry.kind == "item": MenuRowButton {
+                    data: entry;
+                    picked(id) => { root.picked(id); }
+                }
+                if entry.kind == "check": MenuRowCheck {
+                    data: entry;
+                    toggled(id, on) => { root.toggled(id, on); }
+                }
+                if entry.kind == "radio": MenuRowRadio {
+                    data: entry;
+                    toggled(id, on) => { root.toggled(id, on); }
+                }
+                if entry.kind == "header" || entry.kind == "note" || entry.kind == "divider": MenuRowPlain {
+                    data: entry;
+                }
+            }
+        }
+    }
+}
+
+/// The Review toolbar, and the menus it opens.
+export component ReviewTop inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: Theme.canvas;
+
+    // React's container queries on `.review`: the two selects replace the View
+    // menu at 1400 px of page, and the reviewed count and the size slider give
+    // way below 1500 px (`screens.css:153-154,169-170`).
+    property <bool> wide: root.width >= 1400px;
+    property <bool> roomy: root.width >= 1500px;
+
+    /// A panel's left edge: under its trigger, clamped to the page's sides the
+    /// way `placeAnchoredMenu` clamps to the viewport's.
+    pure function panel-x(anchor: length, panel: length, from-right: bool) -> length {
+        return clamp(from-right ? anchor - panel : anchor, 8px, max(8px, root.width - panel - 8px));
+    }
+    pure function panel-y(wanted: length) -> length {
+        return clamp(bar.height + 6px, 8px, max(8px, root.height - wanted - 8px));
+    }
+    pure function panel-h(wanted: length, y: length) -> length {
+        return min(wanted, max(48px, root.height - y - 8px));
+    }
+    function open-id(id: string, up: bool) {
+        ReviewTopState.open-menu = up ? id : "";
+        if (up) {
+            menu-keys.focus();
+        } else {
+            ReviewTopState.closed();
+        }
+    }
+    function close-menus() {
+        ReviewTopState.open-menu = "";
+        ReviewTopState.confirm-kind = "";
+        ReviewTopState.renaming = false;
+        ReviewTopState.closed();
+    }
+
+    // Pinned to the component's own box, so the title's width (which reads
+    // the page's width for React's container queries) cannot size the parent.
+    VerticalLayout {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        // React's `.mode-tabs` sit at the top of the sidebar
+        // (`ReviewSidebar.tsx:29-35`); the sidebar's own top slot is L34b's, so
+        // the same three tabs ride at the top of the page until it lands. They
+        // keep their own row, as in the sidebar, so the toolbar below stays one
+        // 48 px bar the way React's does at the default window.
+        tabs := HorizontalLayout {
+            padding-left: Theme.space-4;
+            padding-right: Theme.space-4;
+            padding-top: Theme.space-1;
+            alignment: start;
+            Segmented {
+                width: 168px;
+                label: @tr("View");
+                options: ["grid", "loupe", "compare"];
+                labels: [@tr("Grid"), @tr("Loupe"), @tr("Compare")];
+                tips: [@tr("Grid (G)"), @tr("Loupe (E)"), @tr("Compare (C)")];
+                current <=> ReviewTopState.view;
+                selected(option) => { ReviewTopState.view-picked(option); }
+            }
+        }
+
+        bar := FlexboxLayout {
+            padding-left: Theme.space-4;
+            padding-right: Theme.space-4;
+            padding-top: Theme.space-1;
+            padding-bottom: Theme.space-1;
+            spacing: Theme.space-2;
+            alignment: start;
+            flex-wrap: wrap;
+
+            // The title block: the album's name over the shoot type and the
+            // two counters (`Review.tsx:1060-1076`).
+            title-block := Rectangle {
+                width: root.roomy ? 320px : 160px;
+                height: 34px;
+                background: transparent;
+                album-name := Text {
+                    x: 0;
+                    y: 0;
+                    width: parent.width;
+                    height: 18px;
+                    text: ReviewTopState.album;
+                    color: Theme.text;
+                    font-size: Theme.font-md;
+                    font-weight: Theme.weight-semibold;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    accessible-role: text;
+                    accessible-label: ReviewTopState.album;
+                }
+                album-tip := TipArea {
+                    x: 0;
+                    y: 0;
+                    width: parent.width;
+                    height: 18px;
+                    words: ReviewTopState.album-tip;
+                    enabled: ReviewTopState.album-tip != "";
+                }
+                HorizontalLayout {
+                    x: 0;
+                    y: 18px;
+                    width: parent.width;
+                    height: 16px;
+                    spacing: 0px;
+                    alignment: start;
+                    if ReviewTopState.shoot-type != "": Rectangle {
+                        width: shoot-link.preferred-width;
+                        height: 16px;
+                        background: transparent;
+                        accessible-role: button;
+                        accessible-label: ReviewTopState.shoot-type;
+                        accessible-description: ReviewTopState.shoot-tip;
+                        accessible-action-default => { ReviewTopState.shoot-clicked(); }
+                        shoot-link := Text {
+                            accessible-role: none;
+                            width: self.preferred-width;
+                            height: 100%;
+                            text: ReviewTopState.shoot-type;
+                            color: shoot-area.has-hover ? Theme.text : Theme.text-secondary;
+                            font-size: Theme.font-xs;
+                            vertical-alignment: center;
+                        }
+                        shoot-area := TipArea {
+                            words: ReviewTopState.shoot-tip;
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { ReviewTopState.shoot-clicked(); }
+                        }
+                    }
+                    // React hides the burst counter under 1500 px of page
+                    // (`screens.css:169-170`).
+                    if ReviewTopState.reviewed != "" && root.roomy: Text {
+                        accessible-role: none;
+                        width: self.preferred-width;
+                        height: 100%;
+                        text: ReviewTopState.reviewed;
+                        color: Theme.text-muted;
+                        font-size: Theme.font-xs;
+                        vertical-alignment: center;
+                    }
+                    if ReviewTopState.selection != "": Text {
+                        accessible-role: none;
+                        width: self.preferred-width;
+                        height: 100%;
+                        text: ReviewTopState.selection;
+                        color: Theme.text;
+                        font-size: Theme.font-xs;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            // The stepper and its menu.
+            steps-btn := StepsPill {
+                steps: ReviewTopState.steps;
+                running: ReviewTopState.running;
+                running-label: ReviewTopState.running-label;
+                new-to-read: ReviewTopState.new-to-read;
+                tip: ReviewTopState.apply-line;
+                live: ReviewTopState.open-menu == "steps";
+                clicked => {
+                    root.open-id("steps", ReviewTopState.open-menu != "steps");
+                }
+            }
+
+            // The spacer: React's `.spacer`, which takes what is left of its
+            // line so the controls after it sit at the right.
+            Rectangle {
+                horizontal-stretch: 1;
+                min-width: Theme.space-2;
+                height: 1px;
+                background: transparent;
+            }
+
+            TextField {
+                width: 184px;
+                text <=> ReviewTopState.search;
+                label: @tr("Search photos");
+                placeholder-text: @tr("Search");
+                edited(text) => { ReviewTopState.search-edited(text); }
+            }
+
+            // At 1400 px of page the two selects show; below, one View menu
+            // holds the same choices.
+            if root.wide: Select {
+                width: 150px;
+                label: @tr("Group");
+                options: ReviewTopState.group-options;
+                labels: ReviewTopState.group-labels;
+                current <=> ReviewTopState.group-index;
+                picked(index) => {
+                    ReviewTopState.grouping-picked(ReviewTopState.group-options[index]);
+                }
+            }
+            if root.wide: Select {
+                width: 170px;
+                label: @tr("Order");
+                options: ReviewTopState.order-options;
+                labels: ReviewTopState.order-labels;
+                current <=> ReviewTopState.order-index;
+                picked(index) => {
+                    ReviewTopState.sort-picked(ReviewTopState.order-options[index]);
+                }
+            }
+            // Kept instantiated (and hidden) so its panel can anchor to it.
+            view-btn := BarMenuTrigger {
+                visible: !root.wide;
+                words: @tr("View");
+                tip: @tr("Group and order the photos");
+                live: ReviewTopState.open-menu == "view";
+                clicked => {
+                    root.open-id("view", ReviewTopState.open-menu != "view");
+                }
+            }
+
+            // The thumbnail size: React's images icon beside a 0-4 range.
+            if root.roomy: HorizontalLayout {
+                spacing: Theme.space-2;
+                alignment: center;
+                Icon {
+                    source: @image-url("../icons/images.svg");
+                    icon-size: 14px;
+                    tint: Theme.text-muted;
+                    y: (parent.height - self.height) / 2;
+                }
+                size-slider := Slider {
+                    width: 96px;
+                    label: @tr("Thumbnail size");
+                    label-width: 0px;
+                    value-width: 0px;
+                    text: "";
+                    minimum: 0;
+                    maximum: 4;
+                    step: 1;
+                    value <=> ReviewTopState.cell;
+                    changed(value) => { ReviewTopState.cell-changed(round(value)); }
+                }
+            }
+
+            // The primary split: what the album needs next, and the rest of
+            // its actions behind the caret.
+            primary-btn := SplitButton {
+                width: 176px;
+                text: ReviewTopState.primary;
+                tip: ReviewTopState.primary-tip;
+                kind: ReviewTopState.primary-export ? ButtonKind.ghost : ButtonKind.primary;
+                enabled: ReviewTopState.primary-enabled;
+                clicked => { ReviewTopState.primary-clicked(); }
+                menu => {
+                    root.open-id("actions", ReviewTopState.open-menu != "actions");
+                }
+            }
+
+            shoot-btn := BarMenuTrigger {
+                words: @tr("Shoot");
+                tip: @tr("Shoot settings, culling options, resets and statistics");
+                live: ReviewTopState.open-menu == "manage";
+                clicked => {
+                    root.open-id("manage", ReviewTopState.open-menu != "manage");
+                }
+            }
+        }
+
+        // React's `border-bottom: 1px solid var(--line-soft)`.
+        Rectangle {
+            height: 1px;
+            background: Theme.border;
+        }
+
+        // L40b: the decide strip and the filter sections. Their slot, kept
+        // empty for that lane; the grid body under them is L41's.
+        body := Rectangle {
+            vertical-stretch: 1;
+            background: Theme.canvas;
+        }
+    }
+
+    // ── The menus ──────────────────────────────────────────────────────
+    // Escape closes the menu and is swallowed, so it cannot also leave a
+    // view. The scope is always here (a conditional one cannot take the keys
+    // the instant it is created); it is focused when a menu opens.
+    menu-keys := FocusScope {
+        x: 0;
+        y: 0;
+        width: 0px;
+        height: 0px;
+        key-pressed(e) => {
+            if (e.text == Key.Escape) {
+                root.close-menus();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    // A press outside closes the menu, as React's `mousedown` listener does.
+    if ReviewTopState.open-menu != "": Rectangle {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        background: transparent;
+        outside := TouchArea {
+            width: 100%;
+            height: 100%;
+            clicked => { root.close-menus(); }
+        }
+    }
+
+    // The stepper's menu: left-aligned under the pill (React's align="left").
+    if ReviewTopState.open-menu == "steps": Rectangle {
+        width: 320px;
+        property <length> wanted: steps-list.wanted + 2 * Theme.space-1;
+        x: root.panel-x(steps-btn.x, self.width, false);
+        y: root.panel-y(self.wanted);
+        height: root.panel-h(self.wanted, self.y);
+        background: Theme.raised;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        border-radius: Theme.radius-md;
+        steps-list := MenuList {
+            x: Theme.space-1;
+            y: Theme.space-1;
+            width: parent.width - 2 * Theme.space-1;
+            height: parent.height - 2 * Theme.space-1;
+            rows: ReviewTopState.step-items;
+            picked(id) => {
+                ReviewTopState.open-menu = "";
+                ReviewTopState.menu-picked(id);
+            }
+            toggled(id, on) => { ReviewTopState.menu-toggled(id, on); }
+        }
+    }
+
+    // The View menu: grouped and ordered by radio, right-aligned under it.
+    if ReviewTopState.open-menu == "view": Rectangle {
+        width: 280px;
+        property <length> wanted: view-list.wanted + 2 * Theme.space-1;
+        x: root.panel-x(view-btn.x + view-btn.width, self.width, true);
+        y: root.panel-y(self.wanted);
+        height: root.panel-h(self.wanted, self.y);
+        background: Theme.raised;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        border-radius: Theme.radius-md;
+        view-list := MenuList {
+            x: Theme.space-1;
+            y: Theme.space-1;
+            width: parent.width - 2 * Theme.space-1;
+            height: parent.height - 2 * Theme.space-1;
+            rows: ReviewTopState.view-items;
+            picked(id) => {
+                ReviewTopState.open-menu = "";
+                ReviewTopState.menu-picked(id);
+            }
+            toggled(id, on) => { ReviewTopState.menu-toggled(id, on); }
+        }
+    }
+
+    // The primary action's menu, right-aligned under its caret.
+    if ReviewTopState.open-menu == "actions": Rectangle {
+        width: 340px;
+        property <length> wanted: actions-list.wanted + 2 * Theme.space-1;
+        x: root.panel-x(primary-btn.x + primary-btn.width, self.width, true);
+        y: root.panel-y(self.wanted);
+        height: root.panel-h(self.wanted, self.y);
+        background: Theme.raised;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        border-radius: Theme.radius-md;
+        actions-list := MenuList {
+            x: Theme.space-1;
+            y: Theme.space-1;
+            width: parent.width - 2 * Theme.space-1;
+            height: parent.height - 2 * Theme.space-1;
+            rows: ReviewTopState.action-items;
+            picked(id) => {
+                ReviewTopState.open-menu = "";
+                ReviewTopState.menu-picked(id);
+            }
+            toggled(id, on) => { ReviewTopState.menu-toggled(id, on); }
+        }
+    }
+
+    // The Shoot menu, right-aligned under its trigger. A reset or a rename
+    // replaces its rows in place, so the confirmation is the one React showed
+    // from `window.confirm` / `window.prompt` / its Reset album dialog (L60
+    // owns their native sheets).
+    if ReviewTopState.open-menu == "manage": Rectangle {
+        width: 340px;
+        property <length> wanted: ReviewTopState.confirm-kind != ""
+            ? manage-confirm.preferred-height + 2 * Theme.space-3
+            : ReviewTopState.renaming
+            ? manage-rename.preferred-height + 2 * Theme.space-3
+            : manage-rows.wanted + 2 * Theme.space-1;
+        x: root.panel-x(shoot-btn.x + shoot-btn.width, self.width, true);
+        y: root.panel-y(self.wanted);
+        height: root.panel-h(self.wanted, self.y);
+        background: Theme.raised;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        border-radius: Theme.radius-md;
+
+        manage-rows := MenuList {
+            visible: ReviewTopState.confirm-kind == "" && !ReviewTopState.renaming;
+            x: Theme.space-1;
+            y: Theme.space-1;
+            width: parent.width - 2 * Theme.space-1;
+            height: parent.height - 2 * Theme.space-1;
+            rows: ReviewTopState.manage-items;
+            picked(id) => {
+                // A reset or a rename stays in the menu: its confirmation is
+                // drawn in this same plate, as React's dialog was over it.
+                let stays = id == "confirm" || id == "cancel" || id == "rename-go"
+                    || id == "rename-cancel" || id == "rename"
+                    || id == "reset_ratings" || id == "reset_identifications"
+                    || id == "reset_detections" || id == "reset_album";
+                if (!stays) { ReviewTopState.open-menu = ""; }
+                ReviewTopState.menu-picked(id);
+            }
+            toggled(id, on) => { ReviewTopState.menu-toggled(id, on); }
+        }
+
+        manage-confirm := VerticalLayout {
+            visible: ReviewTopState.confirm-kind != "";
+            x: Theme.space-3;
+            y: Theme.space-3;
+            width: parent.width - 2 * Theme.space-3;
+            spacing: Theme.space-2;
+            Text {
+                accessible-role: none;
+                text: ReviewTopState.confirm-title;
+                color: Theme.text;
+                font-size: Theme.font-md;
+                font-weight: Theme.weight-medium;
+                wrap: word-wrap;
+            }
+            Text {
+                accessible-role: none;
+                text: ReviewTopState.confirm-body;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+            }
+            if ReviewTopState.confirm-gate != "": TextField {
+                text <=> ReviewTopState.confirm-draft;
+                label: @tr("Type RESET to confirm");
+                placeholder-text: ReviewTopState.confirm-gate;
+                edited(text) => { ReviewTopState.confirm-typed(text); }
+            }
+            HorizontalLayout {
+                alignment: end;
+                spacing: Theme.space-2;
+                Button {
+                    width: 96px;
+                    text: @tr("Cancel");
+                    kind: ButtonKind.secondary;
+                    clicked => { ReviewTopState.menu-picked("cancel"); }
+                }
+                Button {
+                    width: 136px;
+                    text: ReviewTopState.confirm-action;
+                    kind: ButtonKind.danger;
+                    enabled: ReviewTopState.confirm-ready;
+                    clicked => { ReviewTopState.menu-picked("confirm"); }
+                }
+            }
+        }
+
+        manage-rename := VerticalLayout {
+            visible: ReviewTopState.renaming;
+            x: Theme.space-3;
+            y: Theme.space-3;
+            width: parent.width - 2 * Theme.space-3;
+            spacing: Theme.space-2;
+            Text {
+                accessible-role: none;
+                text: @tr("Rename album to:");
+                color: Theme.text;
+                font-size: Theme.font-md;
+                font-weight: Theme.weight-medium;
+            }
+            TextField {
+                text <=> ReviewTopState.rename-draft;
+                label: @tr("Rename album to:");
+                edited(text) => { ReviewTopState.rename-edited(text); }
+                accepted(text) => {
+                    ReviewTopState.rename-edited(text);
+                    ReviewTopState.menu-picked("rename-go");
+                }
+            }
+            HorizontalLayout {
+                alignment: end;
+                spacing: Theme.space-2;
+                Button {
+                    width: 80px;
+                    text: @tr("Cancel");
+                    kind: ButtonKind.secondary;
+                    clicked => { ReviewTopState.menu-picked("rename-cancel"); }
+                }
+                Button {
+                    width: 80px;
+                    text: @tr("Rename");
+                    kind: ButtonKind.primary;
+                    clicked => { ReviewTopState.menu-picked("rename-go"); }
+                }
+            }
+        }
+    }
+}

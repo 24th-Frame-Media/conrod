@@ -42,6 +42,7 @@ import { ScanPage } from "panel/scan.slint";
 import { KnownPage, KnownState, KnownRow, MergeField } from "panel/known.slint";
 import { IdentifyPage } from "panel/identify.slint";
 import { BenchmarkPage, BenchmarkState, BenchItemRow, BenchModel, BenchGroup, BenchAnswer, BenchResult } from "panel/benchmark.slint";
+import { ReviewTop, ReviewTopState } from "panel/review-top.slint";
 import { AiSettingsView, AiState } from "panel/settings/ai.slint";
 import { ShortcutsSheet } from "panel/shortcuts.slint";
 import { WizardSheet } from "panel/wizard.slint";
@@ -87,6 +88,7 @@ export {
     IdentifyState, IdentifyFoundRow, IdentifyStepRow, IdentifyHoldRow,
     IdentifyFieldRow, IdentifyLaneRow, IdentifyStripRow,
 } from "panel/identify.slint";
+export { ReviewTopState, ReviewMenuRow, ReviewStepSeg } from "panel/review-top.slint";
 export { ScanFlowState, ScanFlowNode } from "panel/scan-flow.slint";
 export {
     ScanWorkersState, ScanLaneRow, ScanBoxRow, ScanStepSeg, ScanLegendRow,
@@ -530,20 +532,17 @@ export component App inherits Window {
                 }
 
                 // PAGE:review — React's grid view; Loupe and Compare are its
-                // other two views, below.
+                // other two views, below. L40a's bar (and the menus it opens)
+                // rides at the top; the decide strip and the filter sections
+                // under it are L40b, the grid body L41's.
                 Rectangle {
                     visible: AppState.page == "review" && Shell.review-view == "grid";
                     width: 100%;
                     height: 100%;
                     background: Theme.canvas;
-                    EmptyState {
-                        x: 0;
-                        y: 0;
+                    ReviewTop {
                         width: 100%;
                         height: 100%;
-                        icon: @image-url("icons/layout-grid.svg");
-                        title: @tr("Review");
-                        text: @tr("The grid or the stacks, with the filter bar above them.");
                     }
                 }
 

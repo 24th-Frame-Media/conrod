@@ -416,6 +416,8 @@ fn run() -> Result<(), String> {
     let stacks_state = cli.state.clone();
     let detections_demo = cli.page == "detections";
     let detections_state = cli.state.clone();
+    // The Review page's bar (L40a) is mounted by the shell's PAGE:review slot.
+    let review_page = page == "review";
     let shoot_settings_demo = cli.sheet.as_deref() == Some("shoot-settings")
         || cli.page.eq_ignore_ascii_case("shoot-settings");
     let known_sample = cli.mock;
@@ -495,6 +497,11 @@ fn run() -> Result<(), String> {
                         // frames over the sheet (`--page grid-demo`).
                         if grid_demo {
                             screens::grid_ctl::install(&app, Some(engine.clone()));
+                        }
+                        // The Review bar and stepper (L40a): the album's
+                        // title, steps, counts and the four menus over it.
+                        if review_page {
+                            screens::review_top::install(&app, Some(engine.clone()));
                         }
                         // The stack grid's demo page: the mock album as
                         // bursts, with the drawer (`--page stacks-demo`).
