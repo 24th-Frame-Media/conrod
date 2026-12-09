@@ -205,3 +205,6 @@ Screens are built standalone (`--page`/`--sheet` demos); these joins are owed:
   well-scoped lanes may go to `openrouter/meta/muse-ember-1.1:free` or `opencode-go/muse-ember-1.1-free`
   (probe both for speed), DeepSeek stays the fallback and the default when Muse is unavailable, SubQ
   keeps the long/reading lanes. Routing per lane is recorded in the table.
+- 2026-12-10 (user): SubQ lanes feel slow. Rule: new well-scoped lanes go to Muse Ember or DeepSeek,
+  SubQ only for reading/analysis or genuinely long tasks; and hold new lanes while 8 are running (the
+  shared build lock serialises them, so more lanes = each slower). Running SubQ lanes finish as-is.
