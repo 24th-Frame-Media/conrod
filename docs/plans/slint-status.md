@@ -42,8 +42,9 @@ Branch: `feat/slint-ui` · Plan: `docs/plans/slint-port.md` · Orchestrator: Sub
 | L42-inspector | todo | | | | |
 | L43-detections | running | ses_da6ec6579ffegSHJWHGO1R3OlT | slint/L43-detections | | SubQ |
 | L44a-shoot | merged | ses_da91c5ea3ffedu6G4zTRonKNm0 | slint/L44a-shoot | f890958 | GroupingFields shared; WorkflowSettings (identify order block, Settings-only) still unbuilt -> L52b; DeepSeek; owns WorkflowSettings; L44b todo |
-| L45-loupe-compare | todo | | | | |
+| L45-loupe-compare | running | ses_da6421aefffezv3Ijl4S5IbDty | slint/L45-loupe-compare | | SubQ |
 | L46a-import | merged | ses_dab21a1d6ffe6cgssrXYPpEIpE | slint/L46a-import | 1919363 | DeepSeek; L46b advanced todo |
+| L46b-import | running | ses_da6421ae9ffeXtNwfcDpOMXkCo | slint/L46b-import | | DeepSeek; advanced block, grouping, entry list |
 | L47b-flow | merged | ses_da91ca77dffe3Ha0vPnpQq4Cbk | slint/L47b-flow | 25fb3fc / fc08c59 | open: live ScanLive refresh; DeepSeek; L47c workers todo |
 | L47a-scan | merged | ses_dabc0c9feffe0qKSu9xyR8W2rO | slint/L47a-scan | 4adb5df / merge after 3ccd991 | open: hero/notice actions local, need shell wiring; DeepSeek; L47b flow, L47c workers todo |
 | L48-identify | todo | | | | |
