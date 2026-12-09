@@ -30,7 +30,9 @@ if [[ ${cmd[0]:-} == cargo ]]; then
   extra=()
   for manifest in "$wt"/crates/*/Cargo.toml; do
     name=$(sed -n 's/^name *= *"\(.*\)"/\1/p' "$manifest" | head -1)
-    [[ -n $name ]] && extra+=(--config "profile.dev.package.$name.codegen-units=$units")
+    # opt-level 0 for our own crates: much faster to compile; dependencies keep their
+    # optimised profile. Tests run a little slower, builds finish a lot sooner.
+    [[ -n $name ]] && extra+=(--config "profile.dev.package.$name.codegen-units=$units" --config "profile.dev.package.$name.opt-level=0")
   done
   # `cargo xwin <sub>` takes the flags after the subcommand; plain cargo takes them first.
   if [[ ${cmd[1]:-} == xwin ]]; then
