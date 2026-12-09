@@ -24,8 +24,7 @@ pub static FAILED: AtomicBool = AtomicBool::new(false);
 
 /// Count the frames the backend draws, for the idle test.
 pub fn install(app: &App) {
-    use slint::winit_030::WinitWindowAccessor;
-    app.window().on_winit_window_event(|_window, event| {
+    crate::shell_events::listen(app, |_window, event| {
         use slint::winit_030::winit::event::WindowEvent;
         if matches!(event, WindowEvent::RedrawRequested) {
             RENDERED.fetch_add(1, Ordering::Relaxed);

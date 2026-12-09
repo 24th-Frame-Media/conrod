@@ -294,3 +294,75 @@ latest.json unmoved:       yes / no
 With Windows HDR ("Use HDR") ON for the laptop display, start the Slint app and check stderr for
 `passthrough (advanced colour/HDR on)`; turn HDR off and confirm the line goes back to the WCS
 profile or `sRGB passthrough`. Photos must not look washed out or double-converted in either mode.
+
+## OS integration (L60-os)
+
+Single instance, the tray, the taskbar button and folder drop. Run the Slint build from step 2
+(or the installed release) in PowerShell 7, with a real album open, and fill the table at the end.
+
+### 7a. Single instance
+
+1. Start Conrod normally and leave it open. Start `Conrod.exe` a second time (double-click the
+   shortcut, or `Start-Process .\target\release\Conrod.exe`).
+2. Pass: the second process is gone within a second, no second window or error dialog appears,
+   and the first window comes to the front.
+3. Repeat with the first window **minimised**, then **hidden** (close it with
+   `close_to_tray` on, or use the tray's Open/left click first): the second launch restores it
+   every time.
+4. Separate instances per data folder: `$env:CONROD_HOME = "$env:TEMP\conrod-other";
+   .\target\release\Conrod.exe --mock` opens its own window beside the first (the key is the
+   data root). Same for `--dev` while the release app runs. Close the extra window.
+5. A snapshot run while Conrod is open must say so, not exit silently:
+   `.\target\release\Conrod.exe --snapshot "$env:TEMP\x.png"` prints
+   `another Conrod is already using <root>: the snapshot was not taken` and exits non-zero.
+
+### 7b. Tray: tooltip during a scan
+
+1. With the app running, the notification area (overflow arrow included) shows the Conrod icon.
+   Hover it: tooltip `Conrod · Ready` (`Conrod [DEV] · Ready` for `--dev`).
+2. Start a scan on a folder of at least a few hundred photos. Hover the icon while it runs: the
+   tooltip reads `Conrod · Running: Culling photos · N%` and N rises.
+3. Pause the scan: `Conrod · Paused: Culling photos · N%`. Resume: `Running` again.
+4. Let it finish: back to `Conrod · Ready`. Make one scan fail: `Conrod · Error`.
+5. Left-click the icon while the window is hidden: the window shows and is focused.
+   Right-click: the menu has **Open Conrod** and **Quit**. Quit stops a running scan (no
+   "stop the scan?" prompt from the tray) and closes the app; it does not linger in Task Manager.
+
+### 7c. Taskbar progress
+
+1. Start a scan with the window visible: the taskbar button shows a green progress bar at the
+   same percent as the scan notice.
+2. Pause: the bar turns yellow (`TBPF_PAUSED`). Resume: green.
+3. Finish: the bar disappears and the button flashes three times.
+4. Minimise the window during a scan: the bar stays on the button. Restore: same state.
+5. A model download alone (Settings → AI) leaves the button without a bar: only `Culling`,
+   `Identifying` and `Writing` tasks get one.
+
+### 7d. Folder drop
+
+1. Drag a folder over the window (do not release): the drop overlay covers the window:
+   a dashed frame 8 px in from the edges, the drop icon, **Drop a folder to scan it** and
+   *Photos, or a folder of them*.
+2. Drag it back out: the overlay goes.
+3. Drop the folder: the overlay goes, the Import sheet opens with that folder in **Folder**, the
+   album name following it, and the toast
+   `Ready to import <folder name>. Check the options and press Import.`
+4. Drop a single photo file instead: the Import sheet opens on the folder that holds it.
+5. Drop while any sheet is open (Settings, Export): the sheet closes and the Import sheet opens
+   on the folder.
+
+### 7e. What to paste back
+
+```
+Single instance:           focus __ restore-from-minimised __ restore-from-hidden __
+Second window per root:    yes / no (CONROD_HOME, --dev)
+Snapshot while running:    error text "______" exit code __
+Tray:                      icon __ tooltip ready __ running __ paused __ error __
+Tray click:                shows __ focuses __
+Tray menu:                 Open __ Quit __ (stops a scan __)
+Taskbar:                   normal __ paused __ clears __ flash __
+Drop overlay on hover:     yes / no (screenshot)
+Drop folder -> import:     folder __ album follows __ toast __
+Drop photo -> its folder:  yes / no
+Drop over a sheet:         sheet closes, import opens __
+```

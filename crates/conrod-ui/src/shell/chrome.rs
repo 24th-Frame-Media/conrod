@@ -92,9 +92,8 @@ pub fn install(app: &App) {
     // going through the button: read the state back after every resize so the
     // middle button's icon follows it.
     {
-        use slint::winit_030::WinitWindowAccessor;
         let weak = app.as_weak();
-        app.window().on_winit_window_event(move |_window, event| {
+        crate::shell_events::listen(app, move |_window, event| {
             use slint::winit_030::winit::event::WindowEvent;
             if matches!(event, WindowEvent::Resized(_)) {
                 if let Some(app) = weak.upgrade() {
@@ -141,8 +140,8 @@ fn resize(app: &App, direction: i32) {
 }
 
 /// Close the window and end the run, the same end the title bar's Close button
-/// and Alt+F4 take.
-fn quit(app: &App) {
+/// and Alt+F4 take. The tray's Quit is the same end.
+pub(crate) fn quit(app: &App) {
     let _ = app.hide();
     let _ = slint::quit_event_loop();
 }

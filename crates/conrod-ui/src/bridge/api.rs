@@ -614,12 +614,10 @@ impl Api {
 
 /// The folder picker behind `choose_folder`. The window reaches it as the one
 /// `choose_folder` action, so a screen can ask for a folder from the command
-/// pool, and `--mock` can answer without opening a dialog.
+/// pool, and `--mock` can answer without opening a dialog. The dialog itself
+/// is the shell's (`src/shell/dialogs.rs`), shared with the file pickers.
 pub fn pick_folder() -> anyhow::Result<Option<String>> {
-    Ok(rfd::FileDialog::new()
-        .set_title("Choose a photo folder")
-        .pick_folder()
-        .map(|path| path.to_string_lossy().into_owned()))
+    Ok(crate::dialogs::pick_folder().map(|path| path.to_string_lossy().into_owned()))
 }
 
 #[cfg(test)]
