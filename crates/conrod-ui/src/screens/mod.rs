@@ -5,6 +5,7 @@
 
 pub mod ai_settings;
 pub mod grid_ctl;
+pub mod identify;
 pub mod import;
 pub mod kit;
 pub mod loupe_ctl;

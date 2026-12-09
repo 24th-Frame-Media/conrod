@@ -1,0 +1,1122 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// The Identify page, split lane L48a: the hero (eyebrow, album, sentence, the
+// vision-off reason, the shared-card note, the state and its actions, the
+// overall bar and the run's counts), the step strip, the stage holds, the
+// identify summary, the recent strip and the grid of identify worker lanes.
+//
+// React is the content reference (`Identify.tsx` -> `Ingest.tsx`, mode
+// `identify`; `IdentifyParts.tsx` for one lane) and the look follows the shared
+// tokens in `theme.slint`. The controller in `src/screens/identify.rs` fills
+// every string from the ported conrod-view logic; this file only lays them out.
+// The Details fold (flowchart, one lane's detail, Decider lane, the concurrency
+// seats) belongs to the handoff with L47c / L48b and is not drawn here.
+
+import { Theme } from "../theme.slint";
+import {
+    Button, ButtonKind, EmptyState, Icon, ProgressBar, ScrollPane, Segmented,
+} from "../controls.slint";
+
+/// One figure of the header's count line.
+export struct IdentifyFoundRow {
+    label: string,
+    value: string,
+    zero: bool,
+}
+
+/// One numbered step of the run.
+export struct IdentifyStepRow {
+    number: string,
+    name: string,
+    state: string,
+    off: bool,
+}
+
+/// A parked or skipped stage and the way back.
+export struct IdentifyHoldRow {
+    kind: string,
+    text: string,
+    note: string,
+    action: string,
+    stage: string,
+}
+
+/// One structured field under a lane's number.
+export struct IdentifyFieldRow {
+    label: string,
+    value: string,
+    pending: bool,
+    muted: bool,
+}
+
+/// One identify worker's HUD card.
+export struct IdentifyLaneRow {
+    worker: int,
+    label: string,
+    live: bool,
+    has-item: bool,
+    /// The item's detection id, so a decoded picture finds its card.
+    detection-id: int,
+    stage: string,
+    source: string,
+    confidence: string,
+    confidence-tone: string,
+    number: string,
+    title: string,
+    detail: string,
+    file: string,
+    has-image: bool,
+    image: image,
+    /// The file the picture comes from, so the page can ask again until it lands.
+    picture-path: string,
+    empty: string,
+    fields: [IdentifyFieldRow],
+    actions: [string],
+    failures: string,
+    vision-action: string,
+    vision-action-id: string,
+    clickable: bool,
+    tile: bool,
+}
+
+/// One card of the recent strip.
+export struct IdentifyStripRow {
+    id: int,
+    number: string,
+    make: string,
+    confidence: string,
+    tone: string,
+    has-image: bool,
+    image: image,
+    /// The file the picture comes from, so the page can ask again until it lands.
+    picture-path: string,
+    selected: bool,
+}
+
+/// Everything L48a draws. The controller fills it from the identify snapshot,
+/// the decider feed and the ported view modules; the Slint tree only lays it
+/// out.
+export global IdentifyState {
+    /// "live" for the running (or finished) page, "idle" for no run at all.
+    in-out property <string> mode: "live";
+
+    /// The hero.
+    in-out property <string> album;
+    in-out property <string> eyebrow: "Identify";
+    in-out property <string> sentence;
+    in-out property <string> vision-note;
+    in-out property <string> shared-note;
+    in-out property <string> state-word;
+    /// The phase the page last drew (`vision`, `peaks`, …), so Pause and
+    /// Resume can reword the state without a new snapshot.
+    in-out property <string> phase-id;
+    /// "running" | "done" | "stopped" | "error" | "starting".
+    in-out property <string> state-tone: "running";
+    in-out property <bool> paused: false;
+    in-out property <bool> stopping: false;
+    in-out property <bool> live: true;
+    in-out property <int> percent: 0;
+    in-out property <float> fraction: 0.0;
+    in-out property <string> progress-label: "Identification progress";
+
+    /// The Skip stage control and its confirm.
+    in-out property <string> skip-stage: "";
+    in-out property <string> skip-label: "";
+    in-out property <string> skip-note: "";
+    in-out property <bool> skip-asking: false;
+
+    /// The run's counts, steps and holds.
+    in-out property <[IdentifyFoundRow]> found;
+    in-out property <[IdentifyStepRow]> steps;
+    in-out property <[IdentifyHoldRow]> holds;
+
+    /// The summary a finished, stopped or failed run gets.
+    in-out property <bool> has-summary: false;
+    in-out property <string> summary-tone: "done";
+    in-out property <string> summary-title;
+    in-out property <string> summary-note;
+    in-out property <bool> can-continue: false;
+    in-out property <string> continue-label: "";
+
+    /// The worker grid.
+    in-out property <[IdentifyLaneRow]> lanes;
+    in-out property <string> lanes-empty;
+    in-out property <string> workers-badge;
+    in-out property <string> density: "auto";
+    in-out property <string> filter: "";
+    in-out property <string> filter-label: "";
+    in-out property <string> filter-text: "";
+    in-out property <bool> has-more: false;
+    in-out property <bool> show-all: false;
+    in-out property <string> overflow-label: "";
+
+    /// The recent strip.
+    in-out property <[IdentifyStripRow]> strip;
+    in-out property <string> strip-title;
+    in-out property <string> strip-empty-note;
+    in-out property <bool> strip-newest: true;
+
+    /// The idle page.
+    in-out property <string> idle-title: "No identification is running";
+    in-out property <string> idle-note;
+    in-out property <string> idle-action: "Back to review";
+
+    /// What the last control did, for a test and for the host's handoff.
+    in-out property <string> last-action: "";
+
+    callback pause();
+    callback resume();
+    callback stop();
+    callback skip-toggle();
+    callback skip-confirm();
+    callback skip-cancel();
+    callback continue-run();
+    callback review();
+    callback set-density(string);
+    callback overflow-clicked();
+    callback clear-filter();
+    callback vision-action(string);
+    callback open-lane(int);
+    callback idle-action-clicked();
+}
+
+// ── small shared pieces ───────────────────────────────────────────────
+
+// A status dot, as React's `id-state i` draws it.
+component Dot inherits Rectangle {
+    in property <string> tone: "running";
+    width: 7px;
+    height: 7px;
+    border-radius: 4px;
+    background: root.tone == "done" ? Theme.ok-green
+        : root.tone == "stopped" ? Theme.warn-yellow
+        : root.tone == "error" ? Theme.warn-red
+        : root.tone == "starting" ? Theme.text-muted
+        : Theme.accent;
+}
+
+// A tag under a lane's result: the action the model saw.
+component Tag inherits Rectangle {
+    in property <string> words;
+    height: 20px;
+    border-radius: Theme.radius-sm;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: Theme.surface;
+    Text {
+        x: Theme.space-2;
+        width: parent.width - 2 * Theme.space-2;
+        height: 100%;
+        text: root.words;
+        color: Theme.text-secondary;
+        font-size: Theme.font-xs;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+// One L of the viewfinder's corner marks: a top or bottom line and a left or
+// right line.
+component CornerMark inherits Rectangle {
+    in property <bool> right: false;
+    in property <bool> bottom: false;
+    width: 16px;
+    height: 16px;
+    background: transparent;
+    Rectangle {
+        x: 0;
+        y: root.bottom ? parent.height - 1px : 0;
+        width: parent.width;
+        height: 1px;
+        background: #ffffff80;
+    }
+    Rectangle {
+        x: root.right ? parent.width - 1px : 0;
+        y: 0;
+        width: 1px;
+        height: parent.height;
+        background: #ffffff80;
+    }
+}
+
+// The viewfinder: a dark stage with corner marks, the subject picture, or the
+// words for why it is empty.
+component Viewfinder inherits Rectangle {
+    in property <IdentifyLaneRow> entry;
+    height: min(max(self.width * 9 / 16, 62px), root.entry.tile ? 102px : 200px);
+    border-radius: Theme.radius-md;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: #0a0b0c;
+    clip: true;
+
+    if root.entry.has-image: Image {
+        width: 100%;
+        height: 100%;
+        source: root.entry.image;
+        image-fit: contain;
+    }
+    if !root.entry.has-image: Text {
+        width: parent.width - 2 * Theme.space-4;
+        x: Theme.space-4;
+        y: (parent.height - self.height) / 2;
+        text: root.entry.empty;
+        color: Theme.text-muted;
+        font-size: Theme.font-sm;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+    // The four corner marks of React's `id-corner`.
+    CornerMark { x: 10px; y: 10px; }
+    CornerMark { x: parent.width - 26px; y: 10px; right: true; }
+    CornerMark { x: 10px; y: parent.height - 26px; bottom: true; }
+    CornerMark { x: parent.width - 26px; y: parent.height - 26px; right: true; bottom: true; }
+}
+
+// One structured field: its label above its value, a pending read or `None`.
+component FieldCell inherits Rectangle {
+    in property <IdentifyFieldRow> field;
+    height: 40px;
+    border-radius: Theme.radius-sm;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: Theme.surface;
+    VerticalLayout {
+        x: Theme.space-2;
+        y: Theme.space-1;
+        width: parent.width - 2 * Theme.space-2;
+        height: parent.height - 2 * Theme.space-1;
+        spacing: 1px;
+        Text {
+            text: root.field.label;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            overflow: elide;
+        }
+        Text {
+            text: root.field.value;
+            color: root.field.muted ? Theme.text-dim
+                : root.field.pending ? Theme.text-muted
+                : Theme.text;
+            font-size: Theme.font-xs;
+            font-weight: root.field.pending || root.field.muted ? Theme.weight-regular : Theme.weight-medium;
+            overflow: elide;
+        }
+    }
+}
+
+// The four fields, two rows of two.
+component LaneFields inherits VerticalLayout {
+    in property <IdentifyLaneRow> entry;
+    spacing: Theme.space-2;
+    HorizontalLayout {
+        spacing: Theme.space-2;
+        FieldCell { field: root.entry.fields[0]; horizontal-stretch: 1; }
+        FieldCell { field: root.entry.fields[1]; horizontal-stretch: 1; }
+    }
+    HorizontalLayout {
+        spacing: Theme.space-2;
+        FieldCell { field: root.entry.fields[2]; horizontal-stretch: 1; }
+        FieldCell { field: root.entry.fields[3]; horizontal-stretch: 1; }
+    }
+}
+
+// The number, the model's words and the confidence, one row.
+component LaneResult inherits HorizontalLayout {
+    in property <IdentifyLaneRow> entry;
+    spacing: Theme.space-2;
+    cross-axis-alignment: center;
+    Text {
+        text: root.entry.number;
+        color: Theme.text;
+        font-size: root.entry.tile ? 18px : Theme.font-xl;
+        font-weight: Theme.weight-semibold;
+    }
+    VerticalLayout {
+        horizontal-stretch: 1;
+        spacing: 1px;
+        Text {
+            text: root.entry.title;
+            color: Theme.text;
+            font-size: Theme.font-sm;
+            font-weight: Theme.weight-medium;
+            overflow: elide;
+        }
+        Text {
+            text: root.entry.detail;
+            color: Theme.text-dim;
+            font-size: Theme.font-xs;
+            overflow: elide;
+        }
+    }
+    Text {
+        text: root.entry.confidence;
+        color: root.entry.confidence-tone == "good" ? Theme.ok-green
+            : root.entry.confidence-tone == "warn" ? Theme.warn-yellow
+            : root.entry.confidence-tone == "bad" ? Theme.warn-red
+            : Theme.text-muted;
+        font-size: Theme.font-xs;
+        vertical-alignment: center;
+    }
+}
+
+// ── one worker lane ──────────────────────────────────────────────────
+
+component IdentifyLaneCard inherits Rectangle {
+    in property <IdentifyLaneRow> entry;
+    // A fixed card height keeps the flex grid's width free: a height derived
+    // from the content would loop through the card's own width.
+    height: root.entry.tile ? 320px : 440px;
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: root.entry.live ? Theme.border-strong : Theme.border;
+    background: Theme.base;
+    accessible-role: button;
+    accessible-label: root.entry.label;
+    accessible-enabled: root.entry.clickable;
+    accessible-action-default => {
+        if (root.entry.clickable) { IdentifyState.open-lane(root.entry.worker); }
+    };
+
+    // The card's own hand: anywhere the content does not already take the
+    // press (the buttons inside sit above it) opens the lane, as React's
+    // clickable card does.
+    TouchArea {
+        width: 100%;
+        height: 100%;
+        mouse-cursor: root.entry.clickable ? MouseCursor.pointer : MouseCursor.default;
+        clicked => {
+            if (root.entry.clickable) { IdentifyState.open-lane(root.entry.worker); }
+        }
+    }
+
+    body := VerticalLayout {
+        x: Theme.space-3;
+        y: Theme.space-3;
+        width: parent.width - 2 * Theme.space-3;
+        height: parent.height - 2 * Theme.space-3;
+        spacing: Theme.space-2;
+
+        // The head: the worker's name, its stage, where the number came from,
+        // and the live dot.
+        HorizontalLayout {
+            spacing: Theme.space-2;
+            cross-axis-alignment: center;
+            Text {
+                text: root.entry.label;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+            }
+            Text {
+                text: root.entry.stage;
+                color: root.entry.stage == "idle" ? Theme.text-muted : Theme.text-secondary;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+            }
+            if root.entry.source != "": Rectangle {
+                height: 18px;
+                border-radius: Theme.radius-sm;
+                border-width: 1px;
+                border-color: Theme.border;
+                Text {
+                    x: Theme.space-1;
+                    width: parent.width - 2 * Theme.space-1;
+                    height: 100%;
+                    text: root.entry.source;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    vertical-alignment: center;
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            if root.entry.live: Dot {}
+        }
+
+        if root.entry.tile: HorizontalLayout {
+            spacing: Theme.space-3;
+            VerticalLayout {
+                width: 152px;
+                spacing: Theme.space-2;
+                Viewfinder { entry: root.entry; }
+                if root.entry.file != "": Text {
+                    text: root.entry.file;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    overflow: elide;
+                }
+                LaneResult { entry: root.entry; }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: Theme.space-2;
+                LaneFields { entry: root.entry; }
+                if root.entry.actions.length > 0: FlexboxLayout {
+                    spacing: Theme.space-1;
+                    for action in root.entry.actions: Tag { words: action; }
+                }
+                if root.entry.failures != "": Text {
+                    text: root.entry.failures;
+                    color: Theme.warn-red;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                }
+                if root.entry.vision-action != "": Button {
+                    text: root.entry.vision-action;
+                    kind: ButtonKind.ghost;
+                    clicked => { IdentifyState.vision-action(root.entry.vision-action-id); }
+                }
+            }
+        }
+        if !root.entry.tile: VerticalLayout {
+            spacing: Theme.space-2;
+            Viewfinder { entry: root.entry; }
+            if root.entry.file != "": Text {
+                text: root.entry.file;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                overflow: elide;
+            }
+            LaneResult { entry: root.entry; }
+            LaneFields { entry: root.entry; }
+            if root.entry.actions.length > 0: HorizontalLayout {
+                spacing: Theme.space-2;
+                Text {
+                    text: @tr("Action");
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    vertical-alignment: center;
+                }
+                FlexboxLayout {
+                    horizontal-stretch: 1;
+                    spacing: Theme.space-1;
+                    for action in root.entry.actions: Tag { words: action; }
+                }
+            }
+            if root.entry.failures != "": Text {
+                text: root.entry.failures;
+                color: Theme.warn-red;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+            }
+            if root.entry.vision-action != "": Button {
+                text: root.entry.vision-action;
+                kind: ButtonKind.ghost;
+                clicked => { IdentifyState.vision-action(root.entry.vision-action-id); }
+            }
+        }
+    }
+}
+
+// ── hero ─────────────────────────────────────────────────────────────
+
+component HeroCard inherits Rectangle {
+    height: body.preferred-height + 34px;
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: Theme.surface;
+
+    body := VerticalLayout {
+        x: 20px;
+        y: 18px;
+        width: parent.width - 40px;
+        height: parent.height - 34px;
+        spacing: 14px;
+
+        HorizontalLayout {
+            spacing: 24px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 3px;
+                Text {
+                    text: IdentifyState.eyebrow;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-sm;
+                }
+                Text {
+                    text: IdentifyState.album;
+                    color: Theme.text;
+                    font-size: Theme.font-xl;
+                    font-weight: Theme.weight-semibold;
+                    overflow: elide;
+                }
+                if IdentifyState.sentence != "": Text {
+                    text: IdentifyState.sentence;
+                    color: Theme.text;
+                    font-size: 16px;
+                    wrap: word-wrap;
+                }
+                if IdentifyState.vision-note != "": Text {
+                    text: IdentifyState.vision-note;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-sm;
+                    wrap: word-wrap;
+                }
+                if IdentifyState.shared-note != "": HorizontalLayout {
+                    spacing: 8px;
+                    cross-axis-alignment: start;
+                    Icon {
+                        source: @image-url("../icons/eye.svg");
+                        tint: Theme.text-muted;
+                        icon-size: 13px;
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: IdentifyState.shared-note;
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-sm;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+            VerticalLayout {
+                alignment: end;
+                spacing: 10px;
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 7px;
+                    cross-axis-alignment: center;
+                    Dot { tone: IdentifyState.state-tone; }
+                    Text {
+                        text: IdentifyState.state-word;
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-sm;
+                        vertical-alignment: center;
+                    }
+                }
+                HorizontalLayout {
+                    spacing: Theme.space-2;
+                    alignment: end;
+                    if IdentifyState.live: Button {
+                        text: IdentifyState.paused ? @tr("Resume") : @tr("Pause");
+                        tip: IdentifyState.paused
+                            ? @tr("Continue where it stopped.")
+                            : @tr("Pause after the photos in hand.");
+                        clicked => {
+                            if (IdentifyState.paused) { IdentifyState.resume(); }
+                            else { IdentifyState.pause(); }
+                        }
+                    }
+                    if IdentifyState.live && IdentifyState.skip-stage != "": Button {
+                        text: IdentifyState.skip-label;
+                        tip: @tr("Skip this step for this album. It stays skipped on later runs until you undo it.");
+                        clicked => { IdentifyState.skip-toggle(); }
+                    }
+                    if IdentifyState.live: Button {
+                        text: IdentifyState.stopping ? @tr("Stopping…") : @tr("Stop reading");
+                        kind: ButtonKind.danger;
+                        enabled: !IdentifyState.stopping;
+                        clicked => { IdentifyState.stop(); }
+                    }
+                }
+            }
+        }
+
+        // The Skip confirm, under the actions, as React's inline alertdialog.
+        if IdentifyState.skip-asking: Rectangle {
+            height: 70px;
+            border-radius: Theme.radius-md;
+            border-width: 1px;
+            border-color: Theme.border-strong;
+            background: Theme.raised;
+            HorizontalLayout {
+                x: Theme.space-3;
+                y: Theme.space-2;
+                width: parent.width - 2 * Theme.space-3;
+                height: parent.height - 2 * Theme.space-2;
+                spacing: Theme.space-3;
+                Text {
+                    horizontal-stretch: 1;
+                    text: IdentifyState.skip-note;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-sm;
+                    wrap: word-wrap;
+                    vertical-alignment: center;
+                }
+                HorizontalLayout {
+                    spacing: Theme.space-2;
+                    alignment: end;
+                    Button {
+                        text: @tr("Cancel");
+                        kind: ButtonKind.ghost;
+                        clicked => { IdentifyState.skip-cancel(); }
+                    }
+                    Button {
+                        text: IdentifyState.skip-label;
+                        kind: ButtonKind.primary;
+                        clicked => { IdentifyState.skip-confirm(); }
+                    }
+                }
+            }
+        }
+
+        // The one bar, with the percent at its right edge.
+        HorizontalLayout {
+            spacing: 14px;
+            cross-axis-alignment: center;
+            Text {
+                text: @tr("Overall");
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+            }
+            ProgressBar {
+                horizontal-stretch: 1;
+                label: IdentifyState.progress-label;
+                value: IdentifyState.fraction;
+                bar-height: 10px;
+                tint: Theme.accent;
+            }
+            Text {
+                text: IdentifyState.percent + "%";
+                width: 44px;
+                color: Theme.text-secondary;
+                font-size: Theme.font-md;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+            }
+        }
+
+        // The counts the run already has, one quiet line under a hairline.
+        if IdentifyState.found.length > 0: Rectangle {
+            height: 1px;
+            background: Theme.border;
+        }
+        if IdentifyState.found.length > 0: HorizontalLayout {
+            width: 100%;
+            spacing: 24px;
+            alignment: start;
+            cross-axis-alignment: end;
+            Text {
+                height: 24px;
+                text: @tr("Found so far");
+                color: Theme.text-muted;
+                font-size: Theme.font-sm;
+                vertical-alignment: bottom;
+            }
+            for item in IdentifyState.found: HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                cross-axis-alignment: end;
+                Text {
+                    height: 24px;
+                    text: item.label;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-sm;
+                    vertical-alignment: bottom;
+                }
+                Text {
+                    height: 24px;
+                    text: item.value;
+                    color: item.zero ? Theme.text-muted : Theme.text;
+                    font-size: Theme.font-xl;
+                    font-weight: Theme.weight-medium;
+                    vertical-alignment: bottom;
+                }
+            }
+        }
+    }
+}
+
+// ── step strip, holds and summary ────────────────────────────────────
+
+component StepStrip inherits HorizontalLayout {
+    spacing: 4px;
+    for step in IdentifyState.steps: Rectangle {
+        horizontal-stretch: 1;
+        min-width: 46px;
+        height: 58px;
+        background: transparent;
+        opacity: step.off ? 0.55 : 1;
+        Rectangle {
+            width: 100%;
+            height: 3px;
+            background: step.state == "done" ? Theme.ok-green.mix(transparent, 0.45)
+                : step.state == "active" ? Theme.accent
+                : step.state == "failed" ? Theme.warn-red
+                : Theme.border-strong;
+        }
+        VerticalLayout {
+            y: 9px;
+            width: 100%;
+            spacing: 3px;
+            Text {
+                height: 12px;
+                text: step.number;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+            }
+            Text {
+                height: 30px;
+                text: step.name;
+                color: step.state == "active" ? Theme.text
+                    : step.state == "failed" ? Theme.warn-red
+                    : Theme.text-secondary;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+component HoldsRow inherits FlexboxLayout {
+    spacing: Theme.space-2;
+    for hold in IdentifyState.holds: Rectangle {
+        height: 36px;
+        border-radius: Theme.radius-sm;
+        border-width: 1px;
+        border-color: hold.kind == "paused" ? Theme.warn-yellow.mix(transparent, 0.55)
+            : Theme.border-strong;
+        background: Theme.surface;
+        HorizontalLayout {
+            padding-left: Theme.space-3;
+            padding-right: Theme.space-1;
+            spacing: Theme.space-2;
+            alignment: center;
+            Text {
+                text: hold.text;
+                color: Theme.text-secondary;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+            }
+            if hold.note != "": Text {
+                text: hold.note;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+            }
+            Button {
+                text: hold.action;
+                kind: ButtonKind.ghost;
+            }
+        }
+    }
+}
+
+component SummaryCard inherits Rectangle {
+    height: body.preferred-height + 2 * Theme.space-4;
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: IdentifyState.summary-tone == "error"
+        ? Theme.warn-red.mix(transparent, 0.55)
+        : IdentifyState.summary-tone == "stopped"
+        ? Theme.warn-yellow.mix(transparent, 0.55)
+        : Theme.border;
+    background: Theme.raised;
+
+    body := HorizontalLayout {
+        x: Theme.space-5;
+        y: Theme.space-4;
+        width: parent.width - 2 * Theme.space-5;
+        height: parent.height - 2 * Theme.space-4;
+        spacing: Theme.space-4;
+        cross-axis-alignment: center;
+        // The round mark: a tick for a finished run, a cross otherwise.
+        Rectangle {
+            width: 36px;
+            height: 36px;
+            border-radius: 18px;
+            border-width: 1px;
+            border-color: IdentifyState.summary-tone == "done"
+                ? Theme.ok-green.mix(transparent, 0.65)
+                : IdentifyState.summary-tone == "stopped"
+                ? Theme.warn-yellow.mix(transparent, 0.65)
+                : Theme.warn-red.mix(transparent, 0.65);
+            Icon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                icon-size: 20px;
+                source: IdentifyState.summary-tone == "done"
+                    ? @image-url("../icons/check.svg")
+                    : @image-url("../icons/x.svg");
+                tint: IdentifyState.summary-tone == "done" ? Theme.ok-green
+                    : IdentifyState.summary-tone == "stopped" ? Theme.warn-yellow
+                    : Theme.warn-red;
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 2px;
+            Text {
+                text: IdentifyState.summary-title;
+                color: Theme.text;
+                font-size: 16px;
+                font-weight: Theme.weight-medium;
+                wrap: word-wrap;
+            }
+            if IdentifyState.summary-note != "": Text {
+                text: IdentifyState.summary-note;
+                color: Theme.text-secondary;
+                font-size: Theme.font-sm;
+                wrap: word-wrap;
+            }
+        }
+        HorizontalLayout {
+            spacing: Theme.space-2;
+            alignment: end;
+            if IdentifyState.can-continue: Button {
+                text: IdentifyState.continue-label;
+                kind: ButtonKind.primary;
+                clicked => { IdentifyState.continue-run(); }
+            }
+            Button {
+                text: @tr("Back to review");
+                kind: ButtonKind.ghost;
+                clicked => { IdentifyState.review(); }
+            }
+        }
+    }
+}
+
+// ── workers ─────────────────────────────────────────────────────────
+
+component WorkersPanel inherits VerticalLayout {
+    spacing: Theme.space-3;
+
+    HorizontalLayout {
+        spacing: Theme.space-3;
+        cross-axis-alignment: center;
+        Text {
+            text: @tr("Workers");
+            color: Theme.text;
+            font-size: Theme.font-md;
+            font-weight: Theme.weight-semibold;
+            vertical-alignment: center;
+        }
+        if IdentifyState.workers-badge != "": Rectangle {
+            height: 20px;
+            border-radius: Theme.radius-sm;
+            border-width: 1px;
+            border-color: Theme.border;
+            background: Theme.surface;
+            Text {
+                x: Theme.space-2;
+                width: parent.width - 2 * Theme.space-2;
+                height: 100%;
+                text: IdentifyState.workers-badge;
+                color: Theme.text-dim;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+            }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        Segmented {
+            options: ["auto", "cards", "tiles"];
+            labels: [@tr("Auto"), @tr("Cards"), @tr("Tiles")];
+            current <=> IdentifyState.density;
+            label: @tr("Worker layout");
+            selected(choice) => { IdentifyState.set-density(choice); }
+        }
+    }
+
+    if IdentifyState.filter != "": HorizontalLayout {
+        spacing: Theme.space-2;
+        cross-axis-alignment: center;
+        Rectangle {
+            height: 24px;
+            border-radius: Theme.radius-sm;
+            border-width: 1px;
+            border-color: Theme.border;
+            background: Theme.surface;
+            Text {
+                x: Theme.space-2;
+                width: parent.width - 2 * Theme.space-2;
+                height: 100%;
+                text: IdentifyState.filter-text;
+                color: Theme.text-secondary;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+            }
+        }
+        Button {
+            text: @tr("Clear");
+            kind: ButtonKind.ghost;
+            clicked => { IdentifyState.clear-filter(); }
+        }
+    }
+
+    if IdentifyState.lanes.length > 0: FlexboxLayout {
+        spacing: Theme.space-3;
+        for lane in IdentifyState.lanes: IdentifyLaneCard {
+            entry: lane;
+            min-width: 320px;
+            preferred-width: lane.tile ? 470px : 360px;
+            horizontal-stretch: 1;
+        }
+    }
+    if IdentifyState.lanes.length == 0: Text {
+        text: IdentifyState.lanes-empty;
+        color: Theme.text-muted;
+        font-size: Theme.font-xs;
+        wrap: word-wrap;
+    }
+    if IdentifyState.has-more: HorizontalLayout {
+        alignment: center;
+        Button {
+            text: IdentifyState.overflow-label;
+            kind: ButtonKind.secondary;
+            clicked => { IdentifyState.overflow-clicked(); }
+        }
+    }
+}
+
+// ── recent strip ────────────────────────────────────────────────────
+
+component StripCard inherits Rectangle {
+    in property <IdentifyStripRow> entry;
+    width: 132px;
+    height: 156px;
+    border-radius: Theme.radius-md;
+    border-width: 1px;
+    border-color: root.entry.selected ? Theme.accent : Theme.border;
+    background: Theme.surface;
+
+    VerticalLayout {
+        x: Theme.space-2;
+        y: Theme.space-2;
+        width: parent.width - 2 * Theme.space-2;
+        height: parent.height - 2 * Theme.space-2;
+        spacing: Theme.space-1;
+        Rectangle {
+            height: 80px;
+            border-radius: Theme.radius-sm;
+            background: #08080a;
+            clip: true;
+            if root.entry.has-image: Image {
+                width: 100%;
+                height: 100%;
+                source: root.entry.image;
+                image-fit: cover;
+            }
+            if !root.entry.has-image: Text {
+                width: 100%;
+                y: (parent.height - self.height) / 2;
+                text: @tr("Making the thumbnail");
+                color: Theme.text-muted;
+                font-size: 10px;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+        }
+        Text {
+            text: root.entry.number;
+            color: Theme.text;
+            font-size: Theme.font-sm;
+            font-weight: Theme.weight-semibold;
+            overflow: elide;
+        }
+        Text {
+            text: root.entry.make;
+            color: Theme.text-dim;
+            font-size: Theme.font-xs;
+            overflow: elide;
+        }
+        Text {
+            text: root.entry.confidence;
+            color: root.entry.tone == "good" ? Theme.ok-green
+                : root.entry.tone == "warn" ? Theme.warn-yellow
+                : root.entry.tone == "bad" ? Theme.warn-red
+                : Theme.text-muted;
+            font-size: Theme.font-xs;
+            overflow: elide;
+        }
+    }
+}
+
+component RecentStrip inherits VerticalLayout {
+    spacing: Theme.space-2;
+    HorizontalLayout {
+        spacing: Theme.space-3;
+        Text {
+            horizontal-stretch: 1;
+            text: IdentifyState.strip-title;
+            color: Theme.text;
+            font-size: Theme.font-md;
+            font-weight: Theme.weight-semibold;
+        }
+        if IdentifyState.strip.length > 0 && IdentifyState.strip-newest: Text {
+            text: @tr("newest first");
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+        }
+    }
+    if IdentifyState.strip.length > 0: Flickable {
+        width: 100%;
+        height: 164px;
+        content-width: max(self.width, IdentifyState.strip.length * 140px);
+        content-height: self.height;
+        interactive: true;
+        for card[i] in IdentifyState.strip: StripCard {
+            x: i * 140px;
+            y: 0;
+            entry: card;
+        }
+    }
+    if IdentifyState.strip.length == 0: Text {
+        text: IdentifyState.strip-empty-note;
+        color: Theme.text-muted;
+        font-size: Theme.font-xs;
+        wrap: word-wrap;
+    }
+}
+
+// ── the page ────────────────────────────────────────────────────────
+
+component LivePage inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: Theme.canvas;
+    ScrollPane {
+        width: 100%;
+        height: 100%;
+        column := Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: 0;
+            width: min(parent.width - 56px, 1440px);
+            height: max(stack.preferred-height, parent.height);
+            background: transparent;
+            stack := VerticalLayout {
+                x: 0;
+                y: 0;
+                width: 100%;
+                padding-top: 24px;
+                padding-bottom: 24px;
+                spacing: 14px;
+                HeroCard {}
+                StepStrip {}
+                if IdentifyState.holds.length > 0: HoldsRow {}
+                if IdentifyState.has-summary: SummaryCard {}
+                WorkersPanel {}
+                RecentStrip {}
+            }
+        }
+    }
+}
+
+component IdlePage inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: Theme.canvas;
+    EmptyState {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        icon: @image-url("../icons/eye.svg");
+        title: IdentifyState.idle-title;
+        text: IdentifyState.idle-note;
+        action-text: IdentifyState.idle-action;
+        action => { IdentifyState.idle-action-clicked(); }
+    }
+}
+
+export component IdentifyPage inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: Theme.canvas;
+    if IdentifyState.mode == "idle": IdlePage {}
+    if IdentifyState.mode != "idle": LivePage {}
+}
