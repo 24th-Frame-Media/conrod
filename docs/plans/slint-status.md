@@ -201,3 +201,7 @@ Screens are built standalone (`--page`/`--sheet` demos); these joins are owed:
   faster. Both are available now: `openrouter/meta/muse-ember-1.1:free` and
   `opencode-go/muse-ember-1.1-free` (also `opencode/muse-ember-1.1-free`). To decide, the next vision
   review runs the same image+question through OpenRouter and OpenCode Go and keeps the faster one.
+- 2026-12-10 (user): Muse Ember is also a good WORKER, probably better than DeepSeek. From now on new
+  well-scoped lanes may go to `openrouter/meta/muse-ember-1.1:free` or `opencode-go/muse-ember-1.1-free`
+  (probe both for speed), DeepSeek stays the fallback and the default when Muse is unavailable, SubQ
+  keeps the long/reading lanes. Routing per lane is recorded in the table.
