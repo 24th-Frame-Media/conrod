@@ -20,7 +20,7 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::bridge::exec::Exec;
 use crate::prefs::Prefs;
-use crate::screens::settings_extra;
+use crate::screens::{lightroom, settings_extra};
 use crate::{App, AppState, SettingsCardData, SettingsNavRow, SettingsRowData, SettingsState};
 
 /// One option of the shoot-type picker: the engine id and the words shown.
@@ -101,6 +101,11 @@ pub fn install(
                 let mut ctl = ctl.lock().unwrap_or_else(|e| e.into_inner());
                 ctl.pick(&id);
                 ctl.push(&app);
+                let lightroom_open = ctl.active == "lightroom";
+                drop(ctl);
+                if lightroom_open {
+                    lightroom::load(&app);
+                }
             }
         });
     }
@@ -271,7 +276,9 @@ pub fn install(
         });
     }
 
-    // The Maintenance, About and Advanced bodies (L51b).
+    // The Maintenance, About and Advanced bodies (L51b), and the Lightroom
+    // plug-in card (L53b).
+    lightroom::install(app, exec.clone());
     settings_extra::install(app, exec.clone(), prefs);
 
     SettingsScreen { ctl }
@@ -292,6 +299,8 @@ impl SettingsScreen {
             // count and the cache reading come from the same answer; the
             // follow-up calls find the command pool through the controller.
             settings_extra::load(app, &value, &ctl.draft, &ctl.saved);
+            // The Lightroom plug-in's state on disk, now that the engine is open.
+            lightroom::load(app);
         });
     }
 }

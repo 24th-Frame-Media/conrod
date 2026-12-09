@@ -893,6 +893,7 @@ pub(crate) fn toast(app: &App, text: &str, bad: bool) {
     shell.set_toasts(model(notes));
 }
 
+
 /// Start-up's hand-over: splash until the engine is ready, then the wizard on
 /// a first run, then Library.
 fn land(app: &App, state: &mut ShellState, settled: bool) {
