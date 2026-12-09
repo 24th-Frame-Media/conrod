@@ -40,6 +40,11 @@ if [[ ${cmd[0]:-} == cargo ]]; then
   else
     cmd=(cargo "${extra[@]}" "${cmd[@]:1}")
   fi
+  # Rust builds are background work: lowest CPU priority, idle disk priority, so the
+  # machine stays responsive for everything else.
+  low=(nice -n 19)
+  command -v ionice >/dev/null && low+=(ionice -c 3)
+  cmd=("${low[@]}" "${cmd[@]}")
 fi
 
 exec nix develop "$wt" -c bash -c '
