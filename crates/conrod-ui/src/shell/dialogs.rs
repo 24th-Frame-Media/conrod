@@ -161,3 +161,83 @@ pub fn confirm(
     app.set_confirm_danger(danger);
     app.set_confirm_open(true);
 }
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use super::*;
+
+    #[test]
+    fn the_prompt_answers_once_with_the_field_and_closes() {
+        let app = crate::testing::window();
+        install(&app);
+        let answers = Rc::new(RefCell::new(Vec::new()));
+        let got = answers.clone();
+        prompt(
+            &app,
+            "Rename album",
+            "Album name",
+            "Bathurst",
+            "Rename",
+            move |accepted, text| got.borrow_mut().push((accepted, text)),
+        );
+        assert!(app.get_prompt_open());
+        assert_eq!(app.get_prompt_value(), "Bathurst");
+        assert_eq!(app.get_prompt_confirm_text(), "Rename");
+        app.invoke_prompt_answered("Bathurst Thursday".into());
+        assert_eq!(
+            *answers.borrow(),
+            vec![(true, "Bathurst Thursday".to_string())]
+        );
+        assert!(!app.get_prompt_open(), "the sheet closes on its answer");
+        assert!(!app.global::<crate::Keys>().get_typing());
+        // The sheet's own close after an answer asks again; the slot is empty.
+        app.invoke_prompt_dismissed();
+        assert_eq!(answers.borrow().len(), 1);
+    }
+
+    #[test]
+    fn a_dismissed_prompt_is_a_no_with_no_words() {
+        let app = crate::testing::window();
+        install(&app);
+        let answers = Rc::new(RefCell::new(Vec::new()));
+        let got = answers.clone();
+        prompt(&app, "Rename album", "Album name", "old", "Rename", move |accepted, text| {
+            got.borrow_mut().push((accepted, text));
+        });
+        app.invoke_prompt_dismissed();
+        assert_eq!(*answers.borrow(), vec![(false, String::new())]);
+        assert!(!app.get_prompt_open());
+    }
+
+    #[test]
+    fn the_confirm_answers_its_choice_and_closes() {
+        let app = crate::testing::window();
+        install(&app);
+        let answers = Rc::new(RefCell::new(Vec::new()));
+        let got = answers.clone();
+        confirm(
+            &app,
+            "Remove the Conrod Bridge",
+            "Remove the Conrod Bridge from Lightroom Classic?",
+            "Remove",
+            true,
+            move |go| got.borrow_mut().push(go),
+        );
+        assert!(app.get_confirm_open());
+        assert!(app.get_confirm_danger());
+        app.invoke_confirm_answered(true);
+        assert_eq!(*answers.borrow(), vec![true]);
+        assert!(!app.get_confirm_open());
+        app.invoke_confirm_dismissed();
+        assert_eq!(answers.borrow().len(), 1);
+    }
+
+    #[test]
+    fn the_filters_name_their_extensions() {
+        assert_eq!(CSV.extensions, ["csv"]);
+        assert_eq!(CSV_JSON.extensions, ["csv", "json"]);
+    }
+}

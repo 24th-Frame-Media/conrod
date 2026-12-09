@@ -72,7 +72,8 @@ pub fn open_command(desktop: Desktop) -> &'static [&'static str] {
     }
 }
 
-/// The command that shows a file in its folder when `opener::reveal` cannot.
+/// The command that shows a file in its folder: Explorer selects it on
+/// Windows, Finder reveals it on macOS, and Linux opens the folder.
 pub fn reveal_command(desktop: Desktop) -> &'static [&'static str] {
     match desktop {
         Desktop::Windows => &["explorer.exe", "/select,"],

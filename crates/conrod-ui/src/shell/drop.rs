@@ -107,4 +107,15 @@ mod tests {
         app.set_drop_over(false);
         assert_eq!(found(&app), 0, "and gone when the drop leaves");
     }
+
+    /// A dropped photo reaches the Import sheet as its folder.
+    #[test]
+    fn a_dropped_photo_opens_the_import_sheet_on_its_folder() {
+        let app = crate::testing::window();
+        accept(&app, Path::new("/shoots/day/DSC_0001.NEF"));
+        let import = app.global::<crate::ImportState>();
+        assert!(import.get_open(), "the sheet opens");
+        assert_eq!(import.get_folder(), "/shoots/day");
+        assert_eq!(import.get_album(), "day", "the album name follows the folder");
+    }
 }
