@@ -1,0 +1,875 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// The Library page, split lane L49a: the screen bar, the alert line, the two
+// labelled album groups, the 3:2 cover card with its status chip, overflow
+// menu, badge, progress bar and one primary action, the empty and no-match
+// states, and the Forget confirm / rename prompt sheets.
+//
+// React is the content reference (`frontend/src/screens/Library.tsx`, the
+// `JobCard` at 39-138 and the page at 142-288) and the look follows the tokens
+// in `theme.slint`. Every decision — the groups, a card's whole anatomy, the
+// menu and its disabled rows — comes from `conrod_view::library`; the
+// controller in `src/screens/library.rs` fills this file's model.
+//
+// The left sidebar (Status, TOTALS, WATCH) belongs to the shell, lane L34b;
+// this file is the page body alone. The global statistics sheet is L49b, so
+// the Statistics button only raises its callback here.
+
+import { Theme } from "../theme.slint";
+import {
+    Button, ButtonKind, ConfirmSheet, EmptyState, Icon, ScrollPane,
+    Select, Sheet, Slider, TextField, TipArea, ToastHost, ToastNote,
+} from "../controls.slint";
+
+/// One album card, as `conrod_view::library::card_view` describes it plus the
+/// cover the image service fills in.
+export struct LibraryCardRow {
+    id: int,
+    label: string,
+    /// The album's folder; the name's tip, as React's `title={job.root}`.
+    root-path: string,
+    chip: string,
+    /// "ready" | "busy" | "warn" | "bad".
+    chip-tone: string,
+    /// False when the chip repeats the group's label (React hides it then).
+    show-chip: bool,
+    meta: string,
+    badge: string,
+    primary: string,
+    hint: string,
+    has-bar: bool,
+    percent: int,
+    placeholder: bool,
+    cover: image,
+    tint-a: color,
+    tint-b: color,
+    open-disabled: bool,
+    rescan-disabled: bool,
+}
+
+/// Everything the page draws. The controller fills it from the ported library
+/// view; the Slint tree only lays it out.
+export global LibraryState {
+    /// Albums exist: the search, sort and size controls show (React shows them
+    /// only with albums).
+    in-out property <bool> has-albums: false;
+    /// "4 albums · 2,356 photos".
+    in-out property <string> count-line;
+    /// A bad work line (`strip_work` tone bad), shown under the bar.
+    in-out property <string> alert;
+    /// The one status filter, set by the shell's sidebar (L34b) through
+    /// `status-filter`.
+    in-out property <string> status: "all";
+    in-out property <string> search;
+    in-out property <[string]> sort-labels;
+    in-out property <int> sort-current: 0;
+    /// The card grid's cell, one of `conrod_view::library::CELL_STEPS`.
+    in-out property <int> cell: 340;
+    in-out property <int> cell-index: 3;
+    /// One column's width, `grid_card_width` at the page's content width.
+    in-out property <length> card-width: 340px;
+    /// How many whole columns fit, `grid_columns` at the same width.
+    in-out property <int> columns: 4;
+    /// One card's whole height at that width (3:2 cover, name, meta, action).
+    in-out property <length> card-height: 332px;
+    /// Where each group's heading starts in the scrolled column.
+    in-out property <length> attention-y: 16px;
+    in-out property <length> ready-y: 16px;
+    /// The scrolled column's height: the groups plus the zone's padding.
+    in-out property <length> content-height: 600px;
+    /// Window under 1000 px: the size slider steps aside, as React's media
+    /// query does.
+    in-out property <bool> narrow: false;
+    /// Window under 760 px: the bar wraps to two rows instead of overflowing.
+    in-out property <bool> cramped: false;
+
+    in-out property <[LibraryCardRow]> attention;
+    in-out property <string> attention-title: "Needs attention";
+    in-out property <int> attention-count: 0;
+    in-out property <[LibraryCardRow]> ready;
+    in-out property <string> ready-title: "Ready to review";
+    in-out property <int> ready-count: 0;
+    /// Albums exist but the search/status filter leaves none.
+    in-out property <bool> no-match: false;
+
+    /// The card whose overflow menu is open, -1 for none: one menu at a time.
+    in-out property <int> menu-for: -1;
+    /// The menu's rows, from `conrod_view::library::album_menu`.
+    in-out property <string> menu-open-label: "Open review";
+    in-out property <string> menu-rename-label: "Rename album";
+    in-out property <string> menu-rescan-label: "Scan again";
+    in-out property <string> menu-forget-label: "Forget album";
+
+    in-out property <bool> confirm-open: false;
+    in-out property <string> confirm-title;
+    in-out property <string> confirm-text;
+    in-out property <string> confirm-action;
+    in-out property <bool> confirm-danger: true;
+
+    in-out property <bool> prompt-open: false;
+    in-out property <string> prompt-title;
+    in-out property <string> prompt-label;
+    in-out property <string> prompt-draft;
+    in-out property <string> prompt-action;
+
+    in-out property <[ToastNote]> toasts;
+    /// The page's last navigation/action, for the shell and the tests ("open:3",
+    /// "import", "statistics", "setup").
+    in-out property <string> last-action;
+
+    /// The page's own size changed: the card width follows it.
+    callback resized(length);
+    callback search-edited(string);
+    callback sort-picked(int);
+    callback cell-changed(float);
+    callback clear-filters();
+    /// The shell's sidebar selects a status. The page filters by it.
+    callback status-filter(string);
+    callback card-opened(int);
+    callback primary-picked(int);
+    callback menu-picked(int, string);
+    callback rename-submitted(string);
+    callback rename-cancelled();
+    callback forget-confirmed();
+    callback forget-cancelled();
+    callback toast-dismissed(int);
+    /// L49b's sheet opens from here; the shell forwards the callback.
+    callback statistics();
+    /// L46's Import sheet opens from here.
+    callback import-photos();
+    /// The setup wizard (the empty state offers it).
+    callback setup();
+}
+
+/// The dark plate a status chip and the overflow sit on: both live over a
+/// photograph, so they stay dark in all three themes as React's overlay
+/// variables do.
+export global LibraryOverlay {
+    out property <color> plate: #141415eb;
+    out property <color> line: #ffffff24;
+    out property <color> ink: #b9b9be;
+}
+
+// A status chip over the cover: a dot in the bucket's colour and the words.
+component StatusChip inherits Rectangle {
+    in property <string> text;
+    in property <string> tone: "ready";
+    /// The cover's width; React caps the chip at `calc(100% - 58px)`.
+    in property <length> room: 300px;
+    height: 24px;
+    width: max(0px, min(words.preferred-width + 34px, root.room - 58px));
+    border-radius: Theme.radius-sm;
+    background: LibraryOverlay.plate;
+    border-width: 1px;
+    border-color: LibraryOverlay.line;
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 6px;
+        alignment: center;
+        Rectangle {
+            width: 6px;
+            height: 6px;
+            border-radius: 3px;
+            background: root.tone == "ready" ? Theme.ok-green
+                : root.tone == "busy" ? Theme.accent
+                : root.tone == "warn" ? Theme.warn-yellow
+                : root.tone == "bad" ? Theme.warn-red
+                : Theme.text-muted;
+        }
+        words := Text {
+            accessible-role: none;
+            text: root.text;
+            color: LibraryOverlay.ink;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+// The `...` button at the cover's top right: React's dark 28 px plate.
+component OverflowButton inherits Rectangle {
+    in property <bool> open: false;
+    callback clicked();
+    width: 28px;
+    height: 28px;
+    border-radius: Theme.radius-sm;
+    background: ta.pressed ? #101014ee : ta.has-hover ? #101014e0 : #101014c7;
+    border-width: 1px;
+    border-color: ta.has-hover || root.open ? Theme.border-strong : LibraryOverlay.line;
+    accessible-role: button;
+    accessible-label: @tr("Album options");
+    accessible-expanded: root.open;
+    accessible-action-default => { root.clicked(); }
+    Icon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        source: @image-url("../icons/ellipsis.svg");
+        tint: root.open ? Theme.text-strong : #f2f2f2;
+        icon-size: 16px;
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// One row of the overflow menu.
+component AlbumMenuItem inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    in property <bool> danger: false;
+    callback picked();
+    height: 32px;
+    preferred-height: 32px;
+    border-radius: Theme.radius-sm;
+    background: root.enabled && ta.has-hover ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if (root.enabled) { root.picked(); }
+    }
+    Text {
+        accessible-role: none;
+        x: Theme.space-3;
+        width: parent.width - 2 * Theme.space-3;
+        height: 100%;
+        text: root.text;
+        color: !root.enabled ? Theme.text-muted
+            : root.danger ? Theme.warn-red
+            : Theme.text-secondary;
+        font-size: Theme.font-sm;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { root.picked(); }
+    }
+}
+
+// The card's link-like primary action (`Open review ›`).
+component CardAction inherits Rectangle {
+    in property <string> text;
+    in property <string> hint;
+    callback clicked();
+    height: 26px;
+    preferred-height: 26px;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-description: root.hint;
+    accessible-action-default => { root.clicked(); }
+    Text {
+        accessible-role: none;
+        x: 2px;
+        width: parent.width - 4px;
+        height: 100%;
+        text: root.text + " ›";
+        color: ta.has-hover || fs.has-focus ? Theme.text : Theme.text-secondary;
+        font-size: Theme.font-sm;
+        font-weight: Theme.weight-medium;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    ta := TipArea {
+        words: root.hint;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            fs.focus();
+            root.clicked();
+        }
+    }
+}
+
+// One album card: cover (tint, picture, chip, overflow, badge, progress bar),
+// name, meta line, one primary action and its hint.
+component AlbumCard inherits Rectangle {
+    in property <LibraryCardRow> card;
+    in property <length> card-width: 340px;
+    callback opened(int);
+    callback primary(int);
+    callback menu(int, string);
+    width: root.card-width;
+    property <length> cover-h: root.card-width * 2 / 3;
+    // Every card in a row is the same height, as a CSS grid row is.
+    height: LibraryState.card-height;
+    preferred-height: LibraryState.card-height;
+    // React's `.lib-card:focus-visible` outline: the keyboard's ring around the
+    // whole card.
+    border-width: fs.has-focus ? 2px : 0px;
+    border-color: Theme.accent;
+    border-radius: Theme.radius-md;
+    background: transparent;
+    property <bool> menu-open: LibraryState.menu-for == root.card.id;
+
+    // The card's own press and keys sit behind the body, so the primary
+    // action, the overflow and the menu rows take their own presses first.
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return) {
+                root.opened(root.card.id);
+                return accept;
+            }
+            return reject;
+        }
+    }
+    ta := TipArea {
+        width: 100%;
+        height: 100%;
+        words: root.card.root-path;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            fs.focus();
+            root.opened(root.card.id);
+        }
+    }
+
+    shot := Rectangle {
+        y: 0;
+        width: 100%;
+        height: root.cover-h;
+        border-radius: Theme.radius-md;
+        border-width: 1px;
+        border-color: Theme.border;
+        clip: true;
+        background: @linear-gradient(135deg, root.card.tint-a 0%, root.card.tint-b 100%);
+
+        if root.card.cover.width > 0 && !root.card.placeholder: Image {
+            width: 100%;
+            height: 100%;
+            source: root.card.cover;
+            image-fit: cover;
+        }
+        if root.card.placeholder: VerticalLayout {
+            width: 100%;
+            height: 100%;
+            alignment: center;
+            spacing: Theme.space-3;
+            Icon {
+                source: @image-url("../icons/folder.svg");
+                icon-size: 30px;
+                tint: Theme.text-muted;
+            }
+            Text {
+                text: @tr("No preview yet");
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                horizontal-alignment: center;
+            }
+        }
+        if root.card.show-chip: StatusChip {
+            x: 10px;
+            y: 10px;
+            text: root.card.chip;
+            tone: root.card.chip-tone;
+            room: shot.width;
+        }
+        OverflowButton {
+            x: parent.width - self.width - 10px;
+            y: 10px;
+            open: root.menu-open;
+            clicked => {
+                LibraryState.menu-for = root.menu-open ? -1 : root.card.id;
+            }
+        }
+        if root.card.badge != "": Rectangle {
+            x: 10px;
+            y: parent.height - self.height - 10px;
+            height: 22px;
+            width: badge-words.preferred-width + 16px;
+            border-radius: Theme.radius-sm;
+            background: #0000009e;
+            badge-words := Text {
+                x: 8px;
+                width: parent.width - 16px;
+                height: 100%;
+                text: root.card.badge;
+                color: #f2f2f2;
+                font-size: Theme.font-xs;
+                font-weight: Theme.weight-medium;
+                vertical-alignment: center;
+            }
+        }
+        if root.card.has-bar: Rectangle {
+            y: parent.height - 3px;
+            width: 100%;
+            height: 3px;
+            background: #00000059;
+            Rectangle {
+                width: parent.width * clamp(root.card.percent, 0, 100) / 100;
+                height: 100%;
+                background: Theme.ok-green;
+            }
+        }
+    }
+
+    Text {
+        accessible-role: none;
+        y: root.cover-h + 10px;
+        width: 100%;
+        height: 18px;
+        text: root.card.label;
+        color: Theme.text;
+        font-size: Theme.font-md;
+        font-weight: Theme.weight-medium;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Text {
+        accessible-role: none;
+        y: root.cover-h + 30px;
+        width: 100%;
+        height: 18px;
+        text: root.card.meta;
+        color: Theme.text-muted;
+        font-size: Theme.font-xs;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    CardAction {
+        y: root.cover-h + 52px;
+        width: 100%;
+        text: root.card.primary;
+        hint: root.card.hint;
+        clicked => { root.primary(root.card.id); }
+    }
+    if root.card.hint != "": Text {
+        accessible-role: none;
+        y: root.cover-h + 82px;
+        width: 100%;
+        height: self.preferred-height;
+        text: root.card.hint;
+        color: Theme.text-muted;
+        font-size: Theme.font-xs;
+        wrap: word-wrap;
+    }
+
+    // The menu, below the overflow, clear of the card body so the cover's clip
+    // never takes it.
+    if root.menu-open: Rectangle {
+        x: max(0px, parent.width - self.width - 10px);
+        y: shot.height + 6px;
+        width: 168px;
+        height: menu-column.preferred-height + 8px;
+        background: Theme.surface;
+        border-radius: Theme.radius-md;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        drop-shadow-blur: 24px;
+        drop-shadow-color: #00000080;
+        menu-column := VerticalLayout {
+            x: 4px;
+            y: 4px;
+            width: parent.width - 8px;
+            spacing: 2px;
+            AlbumMenuItem {
+                text: LibraryState.menu-open-label;
+                enabled: !root.card.open-disabled;
+                picked => {
+                    LibraryState.menu-for = -1;
+                    root.menu(root.card.id, "open");
+                }
+            }
+            AlbumMenuItem {
+                text: LibraryState.menu-rename-label;
+                picked => {
+                    LibraryState.menu-for = -1;
+                    root.menu(root.card.id, "rename");
+                }
+            }
+            AlbumMenuItem {
+                text: LibraryState.menu-rescan-label;
+                enabled: !root.card.rescan-disabled;
+                picked => {
+                    LibraryState.menu-for = -1;
+                    root.menu(root.card.id, "rescan");
+                }
+            }
+            AlbumMenuItem {
+                text: LibraryState.menu-forget-label;
+                danger: true;
+                picked => {
+                    LibraryState.menu-for = -1;
+                    root.menu(root.card.id, "forget");
+                }
+            }
+        }
+    }
+
+    accessible-role: button;
+    accessible-label: root.card.label;
+    accessible-action-default => { root.opened(root.card.id); }
+}
+
+// One group's wall of cards, as many equal columns as the controller measured.
+// The cards are placed by hand: a Flexbox row was squeezing the 3:2 cover to
+// its own line height when the window was not at its preferred size.
+component CardWall inherits Rectangle {
+    in property <[LibraryCardRow]> cards;
+    callback opened(int);
+    callback primary(int);
+    callback menu(int, string);
+    property <int> cols: max(1, LibraryState.columns);
+    property <length> row-h: LibraryState.card-height;
+    property <int> rows: max(1, Math.floor((root.cards.length + root.cols - 1) / root.cols));
+    height: root.rows * root.row-h + (root.rows - 1) * Theme.space-4;
+    preferred-height: root.rows * root.row-h + (root.rows - 1) * Theme.space-4;
+    for card[i] in root.cards: AlbumCard {
+        x: Math.mod(i, root.cols) * (LibraryState.card-width + Theme.space-4);
+        y: Math.floor(i / root.cols) * (root.row-h + Theme.space-4);
+        card: card;
+        card-width: LibraryState.card-width;
+        opened(id) => { root.opened(id); }
+        primary(id) => { root.primary(id); }
+        menu(id, item) => { root.menu(id, item); }
+    }
+}
+
+// The label over one group's wall: `Needs attention · 2`.
+component GroupHeading inherits HorizontalLayout {
+    in property <string> title;
+    in property <int> count;
+    height: 20px;
+    preferred-height: 20px;
+    spacing: 6px;
+    alignment: start;
+    accessible-role: groupbox;
+    accessible-label: root.title + " · " + root.count;
+    Text {
+        accessible-role: none;
+        text: root.title;
+        color: Theme.text;
+        font-size: Theme.font-md;
+        font-weight: Theme.weight-medium;
+    }
+    Text {
+        accessible-role: none;
+        text: "· " + root.count;
+        color: Theme.text-muted;
+        font-size: Theme.font-md;
+        font-weight: Theme.weight-medium;
+    }
+}
+
+// The 48 px bar at the top of a centre screen: albums and their count on the
+// left, search, sort, size, Statistics and Import photos at the right.
+component ScreenBar inherits Rectangle {
+    height: LibraryState.cramped ? 84px : 48px;
+    preferred-height: LibraryState.cramped ? 84px : 48px;
+    background: Theme.canvas;
+    Rectangle {
+        y: parent.height - 1px;
+        width: 100%;
+        height: 1px;
+        background: Theme.border;
+    }
+    bar := FlexboxLayout {
+        x: Theme.space-4;
+        y: Theme.space-2;
+        width: parent.width - 2 * Theme.space-4;
+        height: parent.height - 2 * Theme.space-2;
+        flex-wrap: wrap;
+        alignment: space-between;
+        cross-axis-alignment: center;
+        spacing: Theme.space-2;
+
+        VerticalLayout {
+            spacing: 1px;
+            alignment: center;
+            Text {
+                accessible-role: none;
+                text: @tr("Albums");
+                color: Theme.text;
+                font-size: Theme.font-md;
+                font-weight: Theme.weight-semibold;
+            }
+            Text {
+                accessible-role: none;
+                text: LibraryState.count-line;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                overflow: elide;
+            }
+        }
+
+        HorizontalLayout {
+            spacing: Theme.space-2;
+            alignment: center;
+            if LibraryState.has-albums: TextField {
+                width: LibraryState.narrow ? 170px : 220px;
+                label: @tr("Search albums");
+                placeholder-text: @tr("Search albums");
+                text <=> LibraryState.search;
+                edited(words) => { LibraryState.search-edited(words); }
+            }
+            if LibraryState.has-albums: Select {
+                width: 128px;
+                label: @tr("Sort albums");
+                options: LibraryState.sort-labels;
+                labels: LibraryState.sort-labels;
+                current <=> LibraryState.sort-current;
+                picked(index) => { LibraryState.sort-picked(index); }
+            }
+            if LibraryState.has-albums && !LibraryState.narrow: HorizontalLayout {
+                spacing: 6px;
+                alignment: center;
+                Icon {
+                    source: @image-url("../icons/images.svg");
+                    icon-size: 14px;
+                    tint: Theme.text-muted;
+                }
+                Slider {
+                    width: 96px;
+                    label: @tr("Thumbnail size");
+                    label-width: 0px;
+                    value-width: 0px;
+                    minimum: 0;
+                    maximum: 4;
+                    step: 1;
+                    value: LibraryState.cell-index;
+                    changed(value) => { LibraryState.cell-changed(value); }
+                }
+            }
+            Button {
+                text: @tr("Statistics");
+                kind: ButtonKind.ghost;
+                tip: @tr("Totals across every album");
+                clicked => { LibraryState.statistics(); }
+            }
+            Button {
+                text: @tr("Import photos");
+                icon: @image-url("../icons/plus.svg");
+                kind: ButtonKind.primary;
+                clicked => { LibraryState.import-photos(); }
+            }
+        }
+    }
+}
+
+// `No albums yet`: the folder, the words, Import photos and Set up Conrod.
+component EmptyLibrary inherits Rectangle {
+    width: 100%;
+    height: empty-body.preferred-height + 128px;
+    preferred-height: empty-body.preferred-height + 128px;
+    accessible-role: groupbox;
+    accessible-label: @tr("No albums yet");
+    empty-body := VerticalLayout {
+        x: 0;
+        y: 64px;
+        width: 100%;
+        alignment: start;
+        cross-axis-alignment: center;
+        spacing: Theme.space-3;
+        Rectangle {
+            width: 56px;
+            height: 56px;
+            border-radius: 14px;
+            background: Theme.surface;
+            border-width: 1px;
+            border-color: Theme.border;
+            Icon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                source: @image-url("../icons/folder.svg");
+                icon-size: 26px;
+                tint: Theme.text-secondary;
+            }
+        }
+        Text {
+            accessible-role: none;
+            text: @tr("No albums yet");
+            color: Theme.text;
+            font-size: Theme.font-lg;
+            font-weight: Theme.weight-medium;
+            horizontal-alignment: center;
+        }
+        Text {
+            accessible-role: none;
+            width: min(360px, parent.width);
+            height: self.preferred-height;
+            text: @tr("Drop a folder with photos anywhere on this window, or press Import photos. Conrod measures sharpness, groups bursts and suggests keepers.");
+            color: Theme.text-secondary;
+            font-size: Theme.font-md;
+            wrap: word-wrap;
+            horizontal-alignment: center;
+        }
+        HorizontalLayout {
+            alignment: center;
+            spacing: Theme.space-2;
+            padding-top: Theme.space-2;
+            Button {
+                text: @tr("Import photos");
+                icon: @image-url("../icons/plus.svg");
+                kind: ButtonKind.primary;
+                clicked => { LibraryState.import-photos(); }
+            }
+            Button {
+                text: @tr("Set up Conrod");
+                kind: ButtonKind.ghost;
+                clicked => { LibraryState.setup(); }
+            }
+        }
+    }
+}
+
+// The rename prompt: React's `window.prompt`, as a sheet with the album's
+// current name in a field.
+component RenameSheet inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: transparent;
+    sheet := Sheet {
+        open: LibraryState.prompt-open;
+        title: LibraryState.prompt-title;
+        confirm-text: LibraryState.prompt-action;
+        cancel-text: @tr("Cancel");
+        show-close: false;
+        can-confirm: LibraryState.prompt-draft != "";
+        confirmed => { LibraryState.rename-submitted(LibraryState.prompt-draft); }
+        cancelled => { LibraryState.rename-cancelled(); }
+        closed => { LibraryState.rename-cancelled(); }
+        TextField {
+            width: 100%;
+            label: LibraryState.prompt-label;
+            text <=> LibraryState.prompt-draft;
+        }
+    }
+}
+
+// The page body: header, alert line, the wall, and the two sheets.
+export component LibraryPage inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: Theme.canvas;
+    changed width => { LibraryState.resized(self.width); }
+
+    VerticalLayout {
+        width: 100%;
+        height: 100%;
+        spacing: 0px;
+        ScreenBar {}
+        if LibraryState.alert != "": Rectangle {
+            height: 30px;
+            preferred-height: 30px;
+            background: Theme.surface;
+            border-width: 1px;
+            border-color: transparent;
+            Rectangle {
+                y: parent.height - 1px;
+                width: 100%;
+                height: 1px;
+                background: Theme.border;
+            }
+            Text {
+                accessible-role: none;
+                x: Theme.space-4;
+                width: parent.width - 2 * Theme.space-4;
+                height: 100%;
+                text: LibraryState.alert;
+                color: Theme.warn-red;
+                font-size: Theme.font-sm;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+        body := Rectangle {
+            vertical-stretch: 1;
+            min-height: 0px;
+            background: Theme.canvas;
+            if !LibraryState.has-albums: EmptyLibrary {
+                x: 0;
+                y: 0;
+                width: 100%;
+            }
+            if LibraryState.has-albums && LibraryState.no-match: EmptyState {
+                x: Theme.space-4;
+                y: Theme.space-4;
+                width: parent.width - 2 * Theme.space-4;
+                icon: @image-url("../icons/images.svg");
+                title: @tr("No albums match these filters");
+                action-text: @tr("Clear filters");
+                action => { LibraryState.clear-filters(); }
+            }
+            if LibraryState.has-albums && !LibraryState.no-match: ScrollPane {
+                width: 100%;
+                height: 100%;
+                content-width: self.visible-width;
+                content-height: LibraryState.content-height;
+                column := Rectangle {
+                    width: parent.width;
+                    height: LibraryState.content-height;
+                    background: transparent;
+                    if LibraryState.attention-count > 0: GroupHeading {
+                        x: Theme.space-4;
+                        y: LibraryState.attention-y;
+                        width: parent.width - 2 * Theme.space-4;
+                        title: LibraryState.attention-title;
+                        count: LibraryState.attention-count;
+                    }
+                    if LibraryState.attention-count > 0: CardWall {
+                        x: Theme.space-4;
+                        y: LibraryState.attention-y + 32px;
+                        cards: LibraryState.attention;
+                        opened(id) => { LibraryState.card-opened(id); }
+                        primary(id) => { LibraryState.primary-picked(id); }
+                        menu(id, item) => { LibraryState.menu-picked(id, item); }
+                    }
+                    if LibraryState.ready-count > 0: GroupHeading {
+                        x: Theme.space-4;
+                        y: LibraryState.ready-y;
+                        width: parent.width - 2 * Theme.space-4;
+                        title: LibraryState.ready-title;
+                        count: LibraryState.ready-count;
+                    }
+                    if LibraryState.ready-count > 0: CardWall {
+                        x: Theme.space-4;
+                        y: LibraryState.ready-y + 32px;
+                        cards: LibraryState.ready;
+                        opened(id) => { LibraryState.card-opened(id); }
+                        primary(id) => { LibraryState.primary-picked(id); }
+                        menu(id, item) => { LibraryState.menu-picked(id, item); }
+                    }
+                }
+            }
+        }
+    }
+
+    // Toasts stay inside the page until the shell owns a window-wide host.
+    ToastHost {
+        notes: LibraryState.toasts;
+        dismissed(index) => { LibraryState.toast-dismissed(index); }
+    }
+
+    ConfirmSheet {
+        open: LibraryState.confirm-open;
+        sheet-width: 440px;
+        title: LibraryState.confirm-title;
+        text: LibraryState.confirm-text;
+        confirm-text: LibraryState.confirm-action;
+        cancel-text: @tr("Cancel");
+        danger: LibraryState.confirm-danger;
+        answered(ok) => {
+            LibraryState.confirm-open = false;
+            if (ok) { LibraryState.forget-confirmed(); }
+            else { LibraryState.forget-cancelled(); }
+        }
+        closed => {
+            LibraryState.confirm-open = false;
+            LibraryState.forget-cancelled();
+        }
+    }
+
+    RenameSheet {}
+}

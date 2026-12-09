@@ -42,6 +42,7 @@ import { KnownPage, KnownState, KnownRow, MergeField } from "panel/known.slint";
 import { AiSettingsView, AiState } from "panel/settings/ai.slint";
 import { ShortcutsSheet } from "panel/shortcuts.slint";
 import { WizardSheet } from "panel/wizard.slint";
+import { LibraryCardRow, LibraryPage, LibraryState } from "panel/library.slint";
 
 // Every global and struct the Rust side names must be exported from the
 // window, not just the file that defines it.
@@ -74,6 +75,7 @@ export {
     WizardSize, WizardSummary,
 } from "panel/wizard.slint";
 export { KnownState, KnownRow, MergeField } from "panel/known.slint";
+export { LibraryState, LibraryCardRow } from "panel/library.slint";
 export { Theme } from "theme.slint";
 export { ChipData, RangeFacet, BarPart, ToastNote } from "controls.slint";
 
@@ -819,6 +821,13 @@ export component App inherits Window {
     StackGrid {
         visible: AppState.page == "stacks-demo";
         active: AppState.page == "stacks-demo";
+        y: 40px;
+        height: parent.height - 40px;
+    }
+
+    // The Library page (L49a): the album wall. Its sidebar is the shell's.
+    LibraryPage {
+        visible: AppState.page == "library";
         y: 40px;
         height: parent.height - 40px;
     }

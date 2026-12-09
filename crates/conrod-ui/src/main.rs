@@ -170,6 +170,10 @@ fn run() -> Result<(), String> {
     }
     screens::scan::install(&app, cli.state.as_deref());
     screens::scan_flow::install(&app, cli.state.as_deref(), exec.clone());
+    // The Library page (L49a). Its albums are the browser mock's until the
+    // engine thread attaches the real list a few ticks below.
+    let library = (cli.page == "library")
+        .then(|| screens::library::install(&app, cli.state.as_deref(), cli.sheet.as_deref()));
 
     // Frames drawn, for the snapshot's idle test.
     capture::install(&app);
@@ -341,6 +345,7 @@ fn run() -> Result<(), String> {
         let exec = exec.clone();
         let settings = settings.clone();
         let ai_state = ai_state.clone();
+        let library = library.clone();
         adopt.start(
             slint::TimerMode::Repeated,
             Duration::from_millis(50),
@@ -380,6 +385,11 @@ fn run() -> Result<(), String> {
                         // The wizard's controller: its answers, the card it
                         // asks about, and the one save.
                         screens::wizard::install(&app, Some(exec.clone()), wizard_step);
+                        // The Library page's real album list and covers
+                        // (L49a); `--state empty` keeps it empty.
+                        if let Some(ctl) = &library {
+                            screens::library::attach(ctl, engine.clone());
+                        }
                         // The review grid's demo page: the mock album's
                         // frames over the sheet (`--page grid-demo`).
                         if grid_demo {
@@ -1629,7 +1639,7 @@ impl Cli {
                 "--theme" => cli.theme = Some(value("--theme")?),
                 "--snapshot" => cli.snapshot = Some(PathBuf::from(value("--snapshot")?)),
                 "--window-size" | "--size" => {
-                    let text = value("--window-size")?;
+                    let text = value(arg.as_str())?;
                     cli.window_size = Some(parse_size(&text)?);
                 }
                 "--press" => cli.press = Some(value("--press")?),

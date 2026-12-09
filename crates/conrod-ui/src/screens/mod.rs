@@ -9,6 +9,7 @@ pub mod import;
 pub mod kit;
 pub mod known;
 pub mod loupe_ctl;
+pub mod library;
 pub mod scan;
 pub mod scan_flow;
 pub mod settings;
