@@ -65,11 +65,21 @@ semver.workspace = true
 
 [target."cfg(windows)".dependencies]
 # `color/monitor.rs` reads the monitor profile through WCS and asks
-# DisplayConfig whether Windows drives the monitor in advanced colour (HDR).
+# DisplayConfig whether Windows drives the monitor in advanced colour (HDR);
+# the shell drives the taskbar button (ITaskbarList3), the tray and the single
+# instance's named mutex and pipe.
 windows = { workspace = true, features = [
     "Win32_Devices_Display",
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_IO",
+    "Win32_System_Pipes",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
 ] }
 
 [build-dependencies]

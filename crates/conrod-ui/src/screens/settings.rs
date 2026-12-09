@@ -249,7 +249,7 @@ pub fn install(
                 .dev_path
                 .clone();
             if !path.is_empty() {
-                let _ = opener::open(path);
+                let _ = crate::open::open_path(&path);
             }
         });
     }

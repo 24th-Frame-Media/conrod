@@ -871,4 +871,156 @@ export component App inherits Window {
             return reject;
         }
     }
+
+    // ── OS integration (L60) ─────────────────────────────────────────
+    // The drop overlay React draws while a folder hovers the window, and the
+    // sheets that stand in for `window.prompt` / `window.confirm`. The host
+    // (`src/shell/{drop,dialogs}.rs`) is the only writer of these; the tray is
+    // the top-level component below.
+
+    /// A folder or photo is hovering: the drop overlay shows.
+    in-out property <bool> drop-over: false;
+
+    /// The prompt sheet: a title, a label, the words, and the answer.
+    in-out property <bool> prompt-open: false;
+    in-out property <string> prompt-title;
+    in-out property <string> prompt-label;
+    in-out property <string> prompt-value;
+    in-out property <string> prompt-confirm-text: @tr("OK");
+    callback prompt-answered(string);
+    callback prompt-dismissed();
+
+    /// The general confirm sheet; the updater's own is above.
+    in-out property <bool> confirm-open: false;
+    in-out property <string> confirm-title;
+    in-out property <string> confirm-text;
+    in-out property <string> confirm-confirm-text: @tr("OK");
+    in-out property <bool> confirm-danger: false;
+    callback confirm-answered(bool);
+    callback confirm-dismissed();
+
+    // The prompt: the kit Sheet with a label and one field, React's
+    // `window.prompt`. Enter in the field answers too.
+    prompt-sheet := Sheet {
+        open <=> root.prompt-open;
+        title: root.prompt-title;
+        confirm-text: root.prompt-confirm-text;
+        confirmed => { root.prompt-answered(root.prompt-value); }
+        cancelled => { root.prompt-dismissed(); }
+        closed => { root.prompt-dismissed(); }
+        VerticalLayout {
+            spacing: Theme.space-2;
+            Text {
+                accessible-role: none;
+                text: root.prompt-label;
+                color: Theme.text-secondary;
+                font-size: Theme.font-sm;
+                wrap: word-wrap;
+                height: self.preferred-height;
+            }
+            Rectangle {
+                height: Theme.control-height;
+                border-radius: Theme.radius-sm;
+                background: Theme.base;
+                border-width: prompt-input.has-focus ? 2px : 1px;
+                border-color: prompt-input.has-focus ? Theme.focus-ring : Theme.border-strong;
+                prompt-input := TextInput {
+                    x: Theme.space-2;
+                    y: (parent.height - self.height) / 2;
+                    width: max(0px, parent.width - 2 * Theme.space-2);
+                    height: Theme.control-height - 6px;
+                    text <=> root.prompt-value;
+                    single-line: true;
+                    vertical-alignment: center;
+                    font-size: Theme.font-sm;
+                    color: Theme.text;
+                    accepted => { root.prompt-answered(root.prompt-value); }
+                }
+            }
+        }
+    }
+    changed prompt-open => {
+        if (root.prompt-open) { prompt-input.focus(); }
+    }
+
+    // The general confirm sheet (React's `window.confirm`); the updater's own
+    // is above, with its fixed words.
+    ConfirmSheet {
+        open <=> root.confirm-open;
+        title: root.confirm-title;
+        text: root.confirm-text;
+        confirm-text: root.confirm-confirm-text;
+        danger: root.confirm-danger;
+        answered(go) => { root.confirm-answered(go); }
+        closed => { root.confirm-dismissed(); }
+    }
+
+    // The drop overlay React draws (`.drop-overlay`): an inset frame with the
+    // icon and two lines, over everything. Nothing in it is interactive.
+    // Slint's Rectangle has a solid border only, where React dashes it.
+    if root.drop-over: Rectangle {
+        x: Theme.space-2;
+        y: Theme.space-2;
+        width: parent.width - 2 * Theme.space-2;
+        height: parent.height - 2 * Theme.space-2;
+        background: #0f0f10e0;
+        border-radius: Theme.radius-lg;
+        border-width: 2px;
+        border-color: Theme.border-strong;
+        accessible-role: groupbox;
+        accessible-label: @tr("Drop a folder to scan it");
+        VerticalLayout {
+            alignment: center;
+            cross-axis-alignment: center;
+            spacing: Theme.space-2;
+            Icon {
+                source: @image-url("icons/arrow-down-to-line.svg");
+                icon-size: 34px;
+                tint: Theme.text;
+            }
+            Text {
+                accessible-role: none;
+                text: @tr("Drop a folder to scan it");
+                color: Theme.text;
+                font-size: 18px;
+                font-weight: Theme.weight-medium;
+                horizontal-alignment: center;
+            }
+            Text {
+                accessible-role: none;
+                text: @tr("Photos, or a folder of them");
+                color: Theme.text-dim;
+                font-size: Theme.font-sm;
+                horizontal-alignment: center;
+            }
+        }
+    }
 }
+
+/// The notification-area icon (L60): its menu (open the window, quit) and its
+/// tooltip. A `SystemTrayIcon` is a top-level component with no window of its
+/// own, so `src/shell/tray.rs` builds it beside the window and drives its
+/// words.
+export component Tray inherits SystemTrayIcon {
+    icon: @image-url("../../conrod-app/icons/conrod.png");
+    title: "Conrod";
+    /// The hover text; `src/shell/tray.rs` keeps it current with the task.
+    in property <string> tip: "Conrod";
+    tooltip: root.tip;
+    in property <string> open-label: @tr("Open Conrod");
+    in property <string> quit-label: @tr("Quit");
+    callback show-requested();
+    callback quit-requested();
+    clicked => { root.show-requested(); }
+    Menu {
+        MenuItem {
+            title: root.open-label;
+            activated => { root.show-requested(); }
+        }
+        MenuItem {
+            title: root.quit-label;
+            activated => { root.quit-requested(); }
+        }
+    }
+}
+

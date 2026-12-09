@@ -614,22 +614,17 @@ impl Api {
 
 /// The folder picker behind `choose_folder`. The window reaches it as the one
 /// `choose_folder` action, so a screen can ask for a folder from the command
-/// pool, and `--mock` can answer without opening a dialog.
+/// pool, and `--mock` can answer without opening a dialog. The dialog itself
+/// is the shell's (`src/shell/dialogs.rs`), shared with the file pickers.
 pub fn pick_folder() -> anyhow::Result<Option<String>> {
-    Ok(rfd::FileDialog::new()
-        .set_title("Choose a photo folder")
-        .pick_folder()
-        .map(|path| path.to_string_lossy().into_owned()))
+    Ok(crate::dialogs::pick_folder().map(|path| path.to_string_lossy().into_owned()))
 }
 
 /// The CSV picker behind the Known page's Import CSV. React used a hidden
-/// `<input type="file">`; the native window opens `rfd` on the command pool,
-/// like `choose_folder`.
+/// `<input type="file">`; the native window opens the shell's file dialog on
+/// the command pool, like `choose_folder`.
 pub fn pick_known_csv() -> anyhow::Result<Option<String>> {
-    Ok(rfd::FileDialog::new()
-        .set_title("Import known vehicles")
-        .add_filter("CSV", &["csv"])
-        .pick_file()
+    Ok(crate::dialogs::pick_file("Import known vehicles", &[crate::dialogs::CSV])
         .map(|path| path.to_string_lossy().into_owned()))
 }
 
@@ -637,12 +632,12 @@ pub fn pick_known_csv() -> anyhow::Result<Option<String>> {
 /// clicked an anchor named `known-vehicles.csv`; the native window asks for a
 /// path and writes the engine's CSV there.
 pub fn save_known_csv() -> anyhow::Result<Option<String>> {
-    Ok(rfd::FileDialog::new()
-        .set_title("Export known vehicles")
-        .set_file_name("known-vehicles.csv")
-        .add_filter("CSV", &["csv"])
-        .save_file()
-        .map(|path| path.to_string_lossy().into_owned()))
+    Ok(crate::dialogs::save_file(
+        "Export known vehicles",
+        "known-vehicles.csv",
+        &[crate::dialogs::CSV],
+    )
+    .map(|path| path.to_string_lossy().into_owned()))
 }
 
 #[cfg(test)]

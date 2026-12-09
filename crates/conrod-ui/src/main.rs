@@ -27,8 +27,20 @@ mod prefs;
 mod screens;
 #[path = "shell/chrome.rs"]
 mod chrome;
+#[path = "shell/dialogs.rs"]
+mod dialogs;
+#[path = "shell/drop.rs"]
+mod drop;
 #[path = "shell/open.rs"]
 mod open;
+#[path = "shell/resources.rs"]
+mod resources;
+#[path = "shell/single_instance.rs"]
+mod single_instance;
+#[path = "shell/taskbar.rs"]
+mod taskbar;
+#[path = "shell/tray.rs"]
+mod tray;
 #[cfg(test)]
 mod testing;
 mod update;
@@ -81,7 +93,21 @@ fn run() -> Result<(), String> {
         unsafe { std::env::set_var("CONROD_HOME", &root) };
     }
     let root = conrod_core::settings::data_root();
-    let _claim = claim(&root)?;
+    // One window per data folder: a second launch asks the first to focus and
+    // leaves (Tauri's single-instance plugin, kept by hand). A snapshot run
+    // says so instead of exiting with no PNG.
+    let instance = match single_instance::claim(&root)? {
+        single_instance::Claim::First(instance) => instance,
+        single_instance::Claim::Second => {
+            if cli.snapshot.is_some() {
+                return Err(format!(
+                    "another Conrod is already using {}: the snapshot was not taken",
+                    root.display()
+                ));
+            }
+            return Ok(());
+        }
+    };
 
     // The shell's own choices, and the page the command line asked for. A
     // named `--page` is obeyed and stays put; with none, start-up lands the
@@ -97,6 +123,11 @@ fn run() -> Result<(), String> {
     )));
 
     let app = App::new().map_err(|error| format!("building the window: {error}"))?;
+    // The window exists: a second launch's focus request can now be answered,
+    // and the OS pieces below can reach their Slint properties.
+    instance.listen(&app);
+    dialogs::install(&app);
+    drop::install(&app);
     // A sheet is a page here, so `--sheet import` and `--page import` both open
     // the Import sheet over the window; the shell will raise it over any page.
     let page = if cli.sheet.as_deref() == Some("import") {
@@ -198,6 +229,23 @@ fn run() -> Result<(), String> {
     // breadcrumbs and the theme toggle. After `show` so the winit window exists
     // and the first maximize state is the real one.
     chrome::install(&app);
+    // The OS pieces that need the window: the notification-area icon, the
+    // taskbar button, and the drop overlay's demo state. Kept for the run. A
+    // snapshot writes one PNG and leaves, so it takes no tray icon in the
+    // photographer's panel and no taskbar button.
+    let _tray = if cli.snapshot.is_none() {
+        tray::install(&app)
+    } else {
+        None
+    };
+    let _taskbar = if cli.snapshot.is_none() {
+        Some(taskbar::install(&app))
+    } else {
+        None
+    };
+    if cli.drop_overlay {
+        app.set_drop_over(true);
+    }
 
     // The root key scope takes the window's keys now that the window is up;
     // a page that owns keys focuses its own scope over it (the demos do).
@@ -240,6 +288,11 @@ fn run() -> Result<(), String> {
                 }
                 match Desktop::open(root) {
                     Ok(desktop) => {
+                        // The bundled bridge plug-in: `resources/` beside the
+                        // executable (the Tauri resource dir is gone).
+                        conrod_engine::lightroom::set_plugin_source(
+                            resources::lightroom_plugin_dir(),
+                        );
                         conrod_engine::lightroom::sync_on_start(&desktop);
                         conrod_engine::operations::enable_auto_apply();
                         // Once a day, off the start-up path: newer builds of
@@ -794,7 +847,7 @@ fn close_sheets(app: &App) {
 
 /// One note at the window's foot: a repeated message replaces itself, and at
 /// most three wait there.
-fn toast(app: &App, text: &str, bad: bool) {
+pub(crate) fn toast(app: &App, text: &str, bad: bool) {
     let shell = app.global::<Shell>();
     let mut notes: Vec<ToastNote> = shell
         .get_toasts()
@@ -1579,28 +1632,6 @@ struct RawEntry {
     sections: Vec<RawSection>,
 }
 
-/// One window per data directory, the rule `conrod-app` enforced through
-/// Tauri's single-instance plugin.
-fn claim(root: &std::path::Path) -> Result<std::fs::File, String> {
-    std::fs::create_dir_all(root)
-        .map_err(|error| format!("creating {}: {error}", root.display()))?;
-    let path = root.join("conrod-ui.lock");
-    let file = std::fs::OpenOptions::new()
-        .create(true)
-        .read(true)
-        .write(true)
-        .truncate(false)
-        .open(&path)
-        .map_err(|error| format!("opening {}: {error}", path.display()))?;
-    match file.try_lock() {
-        Ok(()) => Ok(file),
-        Err(_) => Err(format!(
-            "another Conrod is already using {}",
-            root.display()
-        )),
-    }
-}
-
 /// What the command line asks for.
 ///
 /// The flags mirror Phase 1 §1A item 3 and greycard's capture set, so the
@@ -1626,6 +1657,8 @@ struct Cli {
     sheet: Option<String>,
     /// The wizard screen `--page wizard` opens on.
     step: Option<usize>,
+    /// Hold the file-drop overlay open for a snapshot.
+    drop_overlay: bool,
     help: bool,
 }
 
@@ -1675,6 +1708,7 @@ impl Cli {
                     );
                 }
                 "--zoom" => cli.zoom = Some(value("--zoom")?),
+                "--drop-overlay" => cli.drop_overlay = true,
                 "--help" | "-h" => cli.help = true,
                 other => return Err(format!("unknown argument {other}\n{}", usage())),
             }
@@ -1707,7 +1741,8 @@ fn usage() -> &'static str {
   --step N               the wizard screen to open on, 0 to 4 (L53a)
   --zoom NAME            the loupe demo's zoom: fit, 1:1, 2:1, or a number
   --press KEY            press a key before the snapshot
-  --keys \"...\"           send these keys before the snapshot"
+  --keys \"...\"           send these keys before the snapshot
+  --drop-overlay         hold the file-drop overlay open for the snapshot"
 }
 
 /// `WxH` in logical pixels, each 200 to 16384.

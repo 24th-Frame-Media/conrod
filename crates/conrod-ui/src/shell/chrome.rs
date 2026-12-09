@@ -139,8 +139,8 @@ fn resize(app: &App, direction: i32) {
 }
 
 /// Close the window and end the run, the same end the title bar's Close button
-/// and Alt+F4 take.
-fn quit(app: &App) {
+/// and Alt+F4 take. The tray's Quit is the same end.
+pub(crate) fn quit(app: &App) {
     let _ = app.hide();
     let _ = slint::quit_event_loop();
 }

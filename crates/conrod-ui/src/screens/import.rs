@@ -152,6 +152,25 @@ pub fn install(app: &App, engine: Option<Arc<dyn EngineApi>>, sample: bool) {
     app.global::<ImportState>().set_open(true);
 }
 
+/// A folder dropped on the window (the shell's `src/shell/drop.rs`): the
+/// sheet opens on it, and the album name follows it exactly as if it had
+/// been typed into the folder field. Before the sheet's controller is
+/// installed (it is, only on the import demo today) the fields are set
+/// directly.
+pub fn drop_folder(app: &App, folder: &str) {
+    match installed() {
+        Some(ctl) => ctl.edit_folder(folder),
+        None => {
+            let state = app.global::<ImportState>();
+            state.set_folder(folder.into());
+            if state.get_album().is_empty() {
+                state.set_album(filename(folder).into());
+            }
+        }
+    }
+    app.global::<ImportState>().set_open(true);
+}
+
 impl ImportCtl {
     fn new(app: &App, engine: Option<Arc<dyn EngineApi>>) -> Rc<ImportCtl> {
         let boot = engine
