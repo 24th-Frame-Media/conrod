@@ -1011,3 +1011,20 @@ pub struct KnownVehicle {
 
 /// A detection's parsed attributes: a free-form JSON object.
 pub type Attributes = serde_json::Map<String, serde_json::Value>;
+
+/// The editable subject attributes, in the inspector's order: the fields of
+/// the detections drawer's grid and the columns of the known-vehicle table
+/// (`ATTRIBUTE_KEYS` in `frontend/src/lib/types.ts:419`). One list for every
+/// screen that edits them.
+pub const ATTRIBUTE_KEYS: [&str; 10] = [
+    "plate",
+    "race_number",
+    "make",
+    "model",
+    "colour",
+    "team",
+    "driver",
+    "country",
+    "plate_state",
+    "body_type",
+];

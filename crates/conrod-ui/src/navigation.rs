@@ -43,6 +43,9 @@ pub enum Page {
     AiSettings,
     /// The Import sheet's demo (`--page import`, `--sheet import`).
     Import,
+    /// The detections panel's QA page (`--page detections`): the Review
+    /// inspector's Subjects tab alone, until L42 hosts it.
+    Detections,
 }
 
 /// A page and, for a Review route, which of its views shows.
@@ -66,7 +69,7 @@ impl Page {
         Page::Settings,
     ];
 
-    pub const ALL: [Page; 15] = [
+    pub const ALL: [Page; 16] = [
         Page::Splash,
         Page::Shell,
         Page::Library,
@@ -82,6 +85,7 @@ impl Page {
         Page::LoupeDemo,
         Page::AiSettings,
         Page::Import,
+        Page::Detections,
     ];
 
     pub fn id(self) -> &'static str {
@@ -101,6 +105,7 @@ impl Page {
             Page::LoupeDemo => "loupe-demo",
             Page::AiSettings => "ai-settings",
             Page::Import => "import",
+            Page::Detections => "detections",
         }
     }
 
@@ -132,6 +137,7 @@ impl Page {
             Page::LoupeDemo => tx("Loupe").to_string(),
             Page::AiSettings => tx("Settings").to_string(),
             Page::Import => tx("Import photos").to_string(),
+            Page::Detections => tx("Detections").to_string(),
         }
     }
 
@@ -288,7 +294,8 @@ pub fn crumbs(page: Page, album: Option<&str>, photo: Option<&str>) -> Vec<Crumb
         | Page::StacksDemo
         | Page::GridDemo
         | Page::LoupeDemo
-        | Page::Import => {
+        | Page::Import
+        | Page::Detections => {
             vec![Crumb::here(&Page::Library.title())]
         }
     }
