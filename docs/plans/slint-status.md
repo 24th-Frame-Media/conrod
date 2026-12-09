@@ -40,7 +40,7 @@ Branch: `feat/slint-ui` · Plan: `docs/plans/slint-port.md` · Orchestrator: Sub
 | L48a-identify | running | ses_da81703f9ffeGq1JKGfcGJ6Oqe | slint/L48a-identify | | SubQ; hero + lanes; detail cards owned by L47c |
 | L41-review-body | todo | | | | |
 | L42-inspector | todo | | | | |
-| L43-detections | todo | | | | |
+| L43-detections | running | ses_da6ec6579ffegSHJWHGO1R3OlT | slint/L43-detections | | SubQ |
 | L44a-shoot | merged | ses_da91c5ea3ffedu6G4zTRonKNm0 | slint/L44a-shoot | f890958 | GroupingFields shared; WorkflowSettings (identify order block, Settings-only) still unbuilt -> L52b; DeepSeek; owns WorkflowSettings; L44b todo |
 | L45-loupe-compare | todo | | | | |
 | L46a-import | merged | ses_dab21a1d6ffe6cgssrXYPpEIpE | slint/L46a-import | 1919363 | DeepSeek; L46b advanced todo |
