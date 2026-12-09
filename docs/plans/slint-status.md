@@ -214,3 +214,7 @@ Screens are built standalone (`--page`/`--sheet` demos); these joins are owed:
 - 2026-12-10 (user): swap running lanes to Muse Ember via follow-ups. Rule: when a lane reports, its
   NEXT round is sent with model: muse-ember (same sessionID, same worktree, context intact) instead
   of its old model; only mid-run can't be swapped (a follow-up joins the current run).
+- 2026-12-10 (user): alternate Muse Ember between providers to spread the tokens-per-minute limits.
+  Rule: assign `openrouter/meta/muse-ember-1.1:free` and `opencode-go/muse-ember-1.1-free`
+  round-robin across lanes (the 7 running lanes were all sent opencode-go, so the next ones start on
+  OpenRouter, then alternate).
