@@ -193,3 +193,6 @@ Screens are built standalone (`--page`/`--sheet` demos); these joins are owed:
   Routing unchanged when DeepSeek is healthy.
 - 2026-12-09 (user): new SubQ lanes run on the `#max` variant (subq/subq-savant-1.4#max). Running
   sessions keep their variant; no lane was relaunched just for this.
+- 2026-12-09 (user): vision/screenshot reviews now use Muse Ember 1.1 Free
+  (`opencode-go/muse-ember-1.1-free`; `opencode/muse-ember-1.1-free` is the same model on the other
+  provider). Supersedes Sonnet 5.5 for ALL visual viewing. Earlier SubQ-vision note is history.
