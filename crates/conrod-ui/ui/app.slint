@@ -43,6 +43,10 @@ import { KnownPage, KnownState, KnownRow, MergeField } from "panel/known.slint";
 import { IdentifyPage } from "panel/identify.slint";
 import { BenchmarkPage, BenchmarkState, BenchItemRow, BenchModel, BenchGroup, BenchAnswer, BenchResult } from "panel/benchmark.slint";
 import { ReviewTop, ReviewTopState } from "panel/review-top.slint";
+import {
+    FacetRow, FacetSection, FilterChip, ReviewBody, ReviewBodyState,
+    ReviewFilters,
+} from "panel/review-body.slint";
 import { AiSettingsView, AiState } from "panel/settings/ai.slint";
 import { ShortcutsSheet } from "panel/shortcuts.slint";
 import { WizardSheet } from "panel/wizard.slint";
@@ -101,6 +105,9 @@ export {
     IdentifyFieldRow, IdentifyLaneRow, IdentifyStripRow,
 } from "panel/identify.slint";
 export { ReviewTopState, ReviewMenuRow, ReviewStepSeg } from "panel/review-top.slint";
+export {
+    FacetRow, FacetSection, FilterChip, ReviewBodyState,
+} from "panel/review-body.slint";
 export {
     IdentifyDetailState, DetailFactRow, DetailChipRow, DetailTraceRow,
     DetailDetectionRow, DetailBoxRow, DeciderBarRow, DeciderMomentRow,
@@ -504,9 +511,18 @@ export component App inherits Window {
                     }
                 }
 
-                // The screen's filter slot, then the footer pinned low.
-                Rectangle {
+                // The screen's filter slot (Review's facets, L41), then the
+                // footer pinned low.
+                if AppState.page == "review": Rectangle {
                     vertical-stretch: 1;
+                    background: transparent;
+                    ReviewFilters {
+                        width: 100%;
+                        height: 100%;
+                    }
+                }
+                Rectangle {
+                    vertical-stretch: AppState.page == "review" ? 0 : 1;
                     background: transparent;
                 }
                 SideRow {
@@ -572,6 +588,11 @@ export component App inherits Window {
                     ReviewTop {
                         width: 100%;
                         height: 100%;
+                        ReviewBody {
+                            active: AppState.page == "review" && Shell.review-view == "grid";
+                            width: 100%;
+                            height: 100%;
+                        }
                     }
                 }
 

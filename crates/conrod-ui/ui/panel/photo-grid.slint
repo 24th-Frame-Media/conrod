@@ -66,6 +66,9 @@ export global GridState {
     callback toggle-selecting();
     /// Ctrl+A: every frame in the current filter, in multi-select.
     callback select-all();
+    /// The picked rows changed (a click, Ctrl+A, S): the row numbers the
+    /// multi-select set holds, sorted.
+    callback selection-changed([int]);
 
     /// Where row `i` sits at layout `shape`.
     pure callback place(int, int) -> GridPlace;
@@ -77,9 +80,13 @@ export global GridState {
 
 export component PhotoGrid inherits Rectangle {
     background: Theme.sheet;
+    /// Take the keys when made (the demo page's grid). A grid embedded in
+    /// another page (Review's flat view) leaves them with the shell's root
+    /// scope, which forwards the arrows, and takes them on a click.
+    in property <bool> grab-keys: true;
 
     init => {
-        keys.focus();
+        if (root.grab-keys) { keys.focus(); }
         GridState.resized(self.width, self.height);
     }
     changed width => { GridState.resized(self.width, self.height); }

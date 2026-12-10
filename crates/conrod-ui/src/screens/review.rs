@@ -1,0 +1,2279 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The Review page body (`--page review`), lane L41: React's `useReview`
+//! model and decision loop, the decide strip and the sidebar filters.
+//!
+//! What this owns, ported from `frontend/src/state/useReview.ts` and
+//! `frontend/src/screens/Review.tsx:279-657,1133-1400`:
+//!
+//! - the album payload with its derived facts, keeper set and facets;
+//! - the one filtered frame list (`review::visible_frames`) every consumer
+//!   reads: the grid, the stacks, the counts and the keyboard steps;
+//! - the current frame and the multi-select set, with its scope reset and
+//!   pruning (`selection`), the anchor and the Shift range;
+//! - optimistic marks: the payload is patched locally first, then written
+//!   through the serial save queue (`cull_queue`), one engine call at a time,
+//!   and the undo history (`undo`) keeps one step per press or batch;
+//! - the bulk bar's `markBatch`: parallel writes, failures put back;
+//! - the auto-advance after P and X, the stack-wide keep/cull, the next
+//!   burst and next undecided jumps;
+//! - the shell's forwarded hotkeys (`Shell.hotkey`): undo, redo, next-burst,
+//!   next-undecided, stack-keep, stack-cull, stars and clear.
+//!
+//! The grids are L31/L32's controllers, mounted over the same payload: the
+//! flat photo grid for `Individual photos`, the stack grid for the three
+//! stack groupings. This controller feeds them the filtered rows and follows
+//! their selection back, so the decide strip always shows the frame the grid
+//! is on.
+//!
+//! `ui/panel/review-body.slint` draws what this fills; it decides nothing.
+
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use std::sync::Arc;
+
+use conrod_view::bulk;
+use conrod_view::cull_queue::CullQueue;
+use conrod_view::decisions::{self, KeepId};
+use conrod_view::facets;
+use conrod_view::i18n::{t, tn};
+use conrod_view::review::{self, Facet, FacetItem, Filters, ReviewFrameFacts, Sort, View};
+use conrod_view::selection;
+use conrod_view::side_filters;
+use conrod_view::stacks::{self, Stack};
+use conrod_view::types::{Frame, Review};
+use conrod_view::undo::{
+    self, at_limit, capture, record_batch, BatchOptions, MarkValues, Touched, UndoChange, UndoEntry,
+    UNDO_LIMIT,
+};
+use serde_json::{json, Value};
+use slint::{ComponentHandle, Model as SlintModel, ModelRc, VecModel};
+
+use crate::bridge::api::Api;
+use crate::bridge::EngineApi;
+use crate::models::rows::{self, Row};
+use crate::screens::{grid_ctl, stacks_ctl};
+use crate::{
+    App, FacetRow, FacetSection, FilterChip, GridState, ReviewBodyState, ReviewTopState, Shell,
+    StacksState, Status,
+};
+
+/// How often the album is re-read while the page is open, as React's engine
+/// poll does (4 s once the album is the active one).
+const REFRESH: std::time::Duration = std::time::Duration::from_secs(4);
+
+// ---- values ---------------------------------------------------------------
+
+fn touched(values: &MarkValues) -> Touched {
+    Touched {
+        stars: values.stars.is_some(),
+        rejected: values.rejected.is_some(),
+        picked: values.picked.is_some(),
+    }
+}
+
+/// The JSON `mark` sends: only the keys the change touches, as React spreads
+/// them (an absent key is `undefined` and drops out of the call).
+fn engine_values(values: &MarkValues) -> Value {
+    let mut out = serde_json::Map::new();
+    if let Some(stars) = values.stars {
+        out.insert("stars".into(), json!(stars));
+    }
+    if let Some(rejected) = values.rejected {
+        out.insert("rejected".into(), json!(rejected));
+    }
+    if let Some(picked) = values.picked {
+        out.insert("picked".into(), json!(picked));
+    }
+    Value::Object(out)
+}
+
+fn from_decisions(values: &decisions::MarkValues) -> MarkValues {
+    MarkValues {
+        stars: values.stars,
+        rejected: values.rejected,
+        picked: values.picked,
+    }
+}
+
+/// The mark values for one decide-strip action.
+fn strip_values(frame: Option<&Frame>, action: &str) -> MarkValues {
+    match action {
+        "keep" => from_decisions(&decisions::apply_decision(frame, "keep")),
+        "cull" => from_decisions(&decisions::apply_decision(frame, "cull")),
+        "clear" => MarkValues {
+            stars: None,
+            rejected: Some(false),
+            picked: Some(false),
+        },
+        other => match other.strip_prefix("star:") {
+            Some(stars) => MarkValues {
+                stars: Some(stars.parse().unwrap_or(0)),
+                ..MarkValues::default()
+            },
+            None => MarkValues::default(),
+        },
+    }
+}
+
+fn facet_items<'a>(facets: &'a review::Facets, kind: &str) -> &'a [FacetItem] {
+    match kind {
+        "number" => &facets.number,
+        "plate" => &facets.plate,
+        "make" => &facets.make,
+        "team" => &facets.team,
+        "person" => &facets.person,
+        "subject" => &facets.subject,
+        "moment" => &facets.moment,
+        _ => &[],
+    }
+}
+
+fn facet_title(kind: &str) -> &'static str {
+    match kind {
+        "number" => "Numbers",
+        "plate" => "Plates",
+        "make" => "Makes",
+        "team" => "Teams",
+        "person" => "People",
+        "subject" => "Subjects",
+        "moment" => "Moments",
+        _ => "",
+    }
+}
+
+fn facet_empty(kind: &str) -> &'static str {
+    match kind {
+        "number" => "No race numbers read yet",
+        "plate" => "No plates read yet",
+        "make" => "No makes read yet",
+        "team" => "No teams read yet",
+        "person" => "No people found yet. Turn on people for this album",
+        "subject" => "No subjects found yet",
+        "moment" => "No moments spotted yet",
+        _ => "",
+    }
+}
+
+// ---- the model ------------------------------------------------------------
+
+/// One decision to apply: the values, and which keys it touched. A touched
+/// key set to `None` clears that value (React's `'stars' in values`), which
+/// `undo::MarkValues` alone cannot say.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Change {
+    id: i64,
+    values: MarkValues,
+    touched: Touched,
+}
+
+impl Change {
+    /// A change as a press makes it: every set key is touched.
+    fn plain(id: i64, values: MarkValues) -> Change {
+        Change {
+            id,
+            touched: touched(&values),
+            values,
+        }
+    }
+
+    /// A change replayed from the history: the keys the original change
+    /// touched are all applied, a `None` value included.
+    fn replay(id: i64, values: MarkValues, after: &MarkValues) -> Change {
+        Change {
+            id,
+            touched: touched(after),
+            values,
+        }
+    }
+
+    /// The JSON `mark` sends: a touched key goes even when it is null.
+    fn send(&self) -> Value {
+        let mut out = serde_json::Map::new();
+        if self.touched.stars {
+            out.insert("stars".into(), json!(self.values.stars));
+        }
+        if self.touched.rejected {
+            out.insert("rejected".into(), json!(self.values.rejected));
+        }
+        if self.touched.picked {
+            out.insert("picked".into(), json!(self.values.picked));
+        }
+        Value::Object(out)
+    }
+}
+
+/// React's `useReview` state and its pure transitions.
+struct Model {
+    album: i64,
+    review: Review,
+    facts: HashMap<i64, ReviewFrameFacts>,
+    keepers: HashSet<i64>,
+    facets: review::Facets,
+    filters: Filters,
+    grouping: String,
+    expanded: Option<i64>,
+    selected: Option<i64>,
+    picked: Vec<i64>,
+    picking: bool,
+    anchor: Option<i64>,
+    past: Vec<UndoEntry>,
+    future: Vec<UndoEntry>,
+    queue: CullQueue,
+    undo_limit_hit: u64,
+    warned_limit: bool,
+    loading: bool,
+    /// Frames this burst of presses already decided, as React's `settled`.
+    settled: HashSet<i64>,
+    /// The scope string a pick set belongs to; a change clears the set.
+    pick_scope: String,
+    group_seq: u64,
+    /// The rows of the whole album, by frame id, for the grids.
+    rows: HashMap<i64, Row>,
+    /// The frame ids the flat grid shows, in its row order.
+    row_ids: Vec<i64>,
+}
+
+impl Model {
+    fn new(album: i64, review: Review, grouping: &str, sort: &str) -> Model {
+        let filters = Filters {
+            sort: Sort::parse(sort),
+            ..Filters::default()
+        };
+        let mut model = Model {
+            album,
+            review,
+            facts: HashMap::new(),
+            keepers: HashSet::new(),
+            facets: review::Facets::default(),
+            filters,
+            grouping: grouping.to_string(),
+            expanded: None,
+            selected: None,
+            picked: Vec::new(),
+            picking: false,
+            anchor: None,
+            past: Vec::new(),
+            future: Vec::new(),
+            queue: CullQueue::new(),
+            undo_limit_hit: 0,
+            warned_limit: false,
+            loading: false,
+            settled: HashSet::new(),
+            pick_scope: String::new(),
+            group_seq: 0,
+            rows: HashMap::new(),
+            row_ids: Vec::new(),
+        };
+        model.rebuild();
+        model.selected = model.visible().first().map(|frame| frame.id);
+        model
+    }
+
+    /// Everything derived from the payload, as React's `useMemo`s do.
+    fn rebuild(&mut self) {
+        self.facts = review::build_facts(&self.review);
+        self.facets = review::build_facets(&self.review.frames, &self.facts);
+        self.keepers = stacks::keeper_ids(&self.review.frames, &self.facts);
+        self.rows = rows::from_review(&self.review)
+            .into_iter()
+            .map(|row| (row.id, row))
+            .collect();
+    }
+
+    /// The frames the toolbar leaves, in display order: the one filtered model.
+    fn visible(&self) -> Vec<Frame> {
+        review::visible_frames(
+            &self.review.frames,
+            &self.facts,
+            &self.filters,
+            Some(&self.keepers),
+            None,
+        )
+    }
+
+    /// The visible frames with `filters.view` held at All, for the Show counts.
+    fn counted(&self) -> Vec<Frame> {
+        let filters = Filters {
+            view: View::All,
+            ..self.filters.clone()
+        };
+        review::visible_frames(
+            &self.review.frames,
+            &self.facts,
+            &filters,
+            Some(&self.keepers),
+            None,
+        )
+    }
+
+    fn visible_with(&self, patch: impl Fn(&mut Filters)) -> Vec<Frame> {
+        let mut filters = self.filters.clone();
+        patch(&mut filters);
+        review::visible_frames(
+            &self.review.frames,
+            &self.facts,
+            &filters,
+            Some(&self.keepers),
+            None,
+        )
+    }
+
+    /// The stacks the current grouping shows over the visible frames.
+    fn stacks(&self) -> Vec<Stack> {
+        let frames = self.visible();
+        let all = &self.review.frames;
+        match self.grouping.as_str() {
+            "dupes" => stacks::build_stacks(&frames, &self.facts, &self.keepers, all, true),
+            "vehicles" => {
+                let seen: HashSet<i64> = frames.iter().map(|frame| frame.id).collect();
+                let order: HashMap<i64, usize> =
+                    frames.iter().enumerate().map(|(at, f)| (f.id, at)).collect();
+                let mut groups = review::vehicle_groups(&self.review, &seen, false);
+                groups.sort_by_key(|group| {
+                    group
+                        .frames
+                        .first()
+                        .map(|frame| order.get(&frame.id).copied().unwrap_or(usize::MAX))
+                        .unwrap_or(usize::MAX)
+                });
+                groups
+                    .iter()
+                    .map(|group| {
+                        stacks::make_stack(
+                            format!("v:{}", group.key),
+                            &group.frames,
+                            &self.facts,
+                            &self.keepers,
+                            Some(group.total),
+                        )
+                    })
+                    .collect()
+            }
+            _ => stacks::build_stacks(&frames, &self.facts, &self.keepers, all, false),
+        }
+    }
+
+    /// The stacks the loupe and compare walk: the burst stacks even when the
+    /// grid is flat, or the shown stacks under a dupe/vehicle grouping.
+    fn nav_stacks(&self) -> Vec<Stack> {
+        if self.grouping == "dupes" || self.grouping == "vehicles" {
+            return self.stacks();
+        }
+        stacks::build_stacks(
+            &self.visible(),
+            &self.facts,
+            &self.keepers,
+            &self.review.frames,
+            false,
+        )
+    }
+
+    fn stacked(&self) -> bool {
+        self.grouping != "flat"
+    }
+
+    fn stack_of(&self, id: i64) -> Option<Stack> {
+        self.stacks()
+            .into_iter()
+            .find(|stack| stack.frames.iter().any(|frame| frame.id == id))
+    }
+
+    /// The whole group behind a frame for a bulk decision; the filter may
+    /// hide frames, but a stack action settles the burst.
+    fn stack_frames_of(&self, frame: &Frame) -> Vec<Frame> {
+        match self.grouping.as_str() {
+            "dupes" => self
+                .review
+                .frames
+                .iter()
+                .filter(|other| {
+                    stacks::group_key_of(other, true) == stacks::group_key_of(frame, true)
+                })
+                .cloned()
+                .collect(),
+            "vehicles" => self
+                .stack_of(frame.id)
+                .map(|stack| stack.frames)
+                .unwrap_or_else(|| vec![frame.clone()]),
+            _ => self
+                .review
+                .frames
+                .iter()
+                .filter(|other| {
+                    stacks::group_key_of(other, false) == stacks::group_key_of(frame, false)
+                })
+                .cloned()
+                .collect(),
+        }
+    }
+
+    fn frame(&self, id: i64) -> Option<&Frame> {
+        self.review.frames.iter().find(|frame| frame.id == id)
+    }
+
+    fn fact(&self, id: i64) -> Option<&ReviewFrameFacts> {
+        self.facts.get(&id)
+    }
+
+    /// React's `patchReview`: one frame's local values after a mark.
+    fn patch(&mut self, change: &Change) {
+        let values = &change.values;
+        for det in &mut self.review.detections {
+            if det.image_id != change.id {
+                continue;
+            }
+            if change.touched.stars {
+                det.stars = values.stars;
+            }
+            if change.touched.rejected {
+                let rejected = values.rejected.unwrap_or(false);
+                det.rejected = if rejected { 1 } else { 0 };
+                if !rejected {
+                    det.cull_reason = None;
+                }
+            }
+        }
+        for frame in &mut self.review.frames {
+            if frame.id != change.id {
+                continue;
+            }
+            if change.touched.stars {
+                frame.manual_stars = values.stars;
+            }
+            if change.touched.rejected {
+                let rejected = values.rejected.unwrap_or(false);
+                frame.rejected = if rejected { 1 } else { 0 };
+                if rejected {
+                    frame.picked = 0;
+                }
+            }
+            if change.touched.picked {
+                let picked = values.picked.unwrap_or(false);
+                frame.picked = if picked { 1 } else { 0 };
+                if picked {
+                    frame.rejected = 0;
+                }
+            }
+        }
+    }
+
+    /// The undo entry one change makes: what to restore and what it set.
+    fn entry(&self, change: &Change) -> UndoChange {
+        UndoChange {
+            id: change.id,
+            restore: capture(self.frame(change.id), change.touched),
+            after: change.values.clone(),
+        }
+    }
+
+    /// Record one batch as a single undo step, and drop the redo side.
+    fn record(&mut self, entries: Vec<UndoChange>, name: &str) {
+        if entries.is_empty() {
+            return;
+        }
+        if at_limit(&self.past, UNDO_LIMIT) && !self.warned_limit {
+            self.undo_limit_hit += 1;
+            self.warned_limit = true;
+        }
+        self.group_seq += 1;
+        let options = BatchOptions {
+            id: Some(entries[0].id),
+            group: Some(format!("{name}-{}", self.group_seq)),
+        };
+        self.past = record_batch(std::mem::take(&mut self.past), entries, options, UNDO_LIMIT);
+        self.future.clear();
+    }
+
+    /// A filter, grouping or album change clears the multi-select, as React's
+    /// `pickScope` effect does.
+    fn new_scope(&mut self) {
+        let scope = format!(
+            "{}|{}|{}|{}|{}|{}|{}|{}",
+            self.album,
+            self.filters.search,
+            self.filters.min_stars,
+            self.filters.view.id(),
+            self.filters.sort.id(),
+            self.filters
+                .facet
+                .as_ref()
+                .map(|facet| format!("{}:{}", facet.kind, facet.value))
+                .unwrap_or_default(),
+            self.filters.label.clone().unwrap_or_default(),
+            self.grouping
+        );
+        if scope != self.pick_scope {
+            self.pick_scope = scope;
+            self.picked = selection::clear_selection();
+            self.picking = false;
+            self.anchor = None;
+        }
+    }
+
+    /// Drop picked frames the filter no longer shows.
+    fn prune(&mut self, shown: &[Frame]) {
+        let ids: Vec<i64> = shown.iter().map(|frame| frame.id).collect();
+        if let Some(next) = selection::prune_selection(&self.picked, &ids) {
+            self.picked = next;
+        }
+    }
+}
+
+// ---- the controller -------------------------------------------------------
+
+/// The Review body's controller.
+pub struct ReviewCtl {
+    app: slint::Weak<App>,
+    api: Api,
+    engine: Arc<dyn EngineApi>,
+    album: i64,
+    model: RefCell<Model>,
+    grid: RefCell<Option<Rc<grid_ctl::GridCtl>>>,
+    stacks: RefCell<Option<Rc<stacks_ctl::StacksCtl>>>,
+    /// The album's job row and the engine's settings, for the shoot type.
+    job: Value,
+    settings: Value,
+    timer: slint::Timer,
+}
+
+/// A Slint model's items, read one by one.
+fn model_items<T: Clone>(model: &ModelRc<T>) -> Vec<T> {
+    (0..model.row_count())
+        .filter_map(|at| model.row_data(at))
+        .collect()
+}
+
+impl ReviewCtl {
+    fn app(&self) -> Option<App> {
+        self.app.upgrade()
+    }
+
+    /// Whether the grid can take a press: not loading, a frame visible.
+    fn can_act(&self) -> bool {
+        let model = self.model.borrow();
+        conrod_view::grid_guard::can_use_grid(Some(
+            conrod_view::grid_guard::GridGuardInput {
+                loading: model.loading,
+                frames: Some(&model.visible()),
+            },
+        ))
+    }
+
+    fn current(&self) -> Option<i64> {
+        self.model.borrow().selected
+    }
+
+    fn auto_advance(&self) -> bool {
+        self.app()
+            .map(|app| app.global::<ReviewBodyState>().get_auto_advance())
+            .unwrap_or(true)
+    }
+
+    /// Re-read the album from the engine, keeping the session's selection,
+    /// picked frames and history.
+    fn refresh(&self) {
+        let Ok(payload) = self.engine.review(self.album) else {
+            return;
+        };
+        {
+            let mut model = self.model.borrow_mut();
+            model.review = payload;
+            model.rebuild();
+            let shown = model.visible();
+            if model.selected.is_none_or(|id| !shown.iter().any(|f| f.id == id)) {
+                model.selected = shown.first().map(|frame| frame.id);
+            }
+            model.prune(&shown);
+            model.new_scope();
+        }
+        self.sync_grid();
+        self.publish();
+    }
+
+    /// Write one decision through the serial queue, then drain it: the queue
+    /// keeps press order and a failed write is reported, not swallowed. A
+    /// change that clears a value (an undo of a star) is sent directly after
+    /// the queue, because the queue only carries plain values.
+    fn save(&self, changes: &[Change]) {
+        let mut direct = Vec::new();
+        {
+            let mut model = self.model.borrow_mut();
+            for change in changes {
+                if change.touched == touched(&change.values) {
+                    model.queue.enqueue(change.id, change.values.clone());
+                } else {
+                    direct.push(change.clone());
+                }
+            }
+        }
+        let mut failed: Option<String> = None;
+        {
+            let mut model = self.model.borrow_mut();
+            let api = &self.api;
+            model.queue.drain_with(
+                |id, values| api.mark(id, engine_values(&values)).map(|_| ()),
+                |error| failed = Some(error.to_string()),
+            );
+        }
+        for change in direct {
+            if let Err(error) = self.api.mark(change.id, change.send()) {
+                failed = Some(error.to_string());
+            }
+        }
+        if let Some(error) = failed {
+            if let Some(app) = self.app() {
+                crate::toast(&app, &error, true);
+            }
+            self.refresh();
+        }
+    }
+
+    /// Apply a change list locally at once, then store it: the grid and the
+    /// cursor are truthful immediately.
+    fn apply_many(&self, changes: Vec<Change>) {
+        if changes.is_empty() {
+            return;
+        }
+        {
+            let mut model = self.model.borrow_mut();
+            for change in &changes {
+                model.patch(change);
+            }
+            model.rebuild();
+        }
+        self.save(&changes);
+        self.sync_grid();
+        self.publish();
+    }
+
+    /// One undo step for any number of frames.
+    fn mark_many(&self, changes: Vec<Change>) {
+        if changes.is_empty() || self.model.borrow().loading {
+            return;
+        }
+        let hit = self.model.borrow().undo_limit_hit;
+        {
+            let mut model = self.model.borrow_mut();
+            let entries: Vec<UndoChange> = changes.iter().map(|change| model.entry(change)).collect();
+            model.record(entries, "batch");
+        }
+        self.warn_limit(hit);
+        self.apply_many(changes);
+    }
+
+    /// Say once that the oldest decisions stopped being undoable, as React's
+    /// `undoLimitHit` effect does.
+    fn warn_limit(&self, before: u64) {
+        let after = self.model.borrow().undo_limit_hit;
+        if after > before {
+            if let Some(app) = self.app() {
+                crate::toast(
+                    &app,
+                    &t(
+                        "Undo limit reached. The oldest decisions can no longer be undone.",
+                        None,
+                        None,
+                    ),
+                    false,
+                );
+            }
+        }
+    }
+
+    /// A bulk edit: optimistic, one mark per frame, failures put back.
+    fn mark_batch(&self, changes: Vec<Change>) -> Vec<i64> {
+        if changes.is_empty() || self.model.borrow().loading {
+            return Vec::new();
+        }
+        let hit = self.model.borrow().undo_limit_hit;
+        let entries: Vec<UndoChange> = {
+            let mut model = self.model.borrow_mut();
+            let entries: Vec<UndoChange> = changes.iter().map(|change| model.entry(change)).collect();
+            model.record(entries.clone(), "bulk");
+            for change in &changes {
+                model.patch(change);
+            }
+            model.rebuild();
+            entries
+        };
+        self.warn_limit(hit);
+        let mut failed = Vec::new();
+        for change in &changes {
+            if self.api.mark(change.id, change.send()).is_err() {
+                failed.push(change.id);
+            }
+        }
+        if !failed.is_empty() {
+            let restore: HashMap<i64, UndoChange> = entries
+                .iter()
+                .map(|entry| (entry.id, entry.clone()))
+                .collect();
+            let mut model = self.model.borrow_mut();
+            for id in &failed {
+                if let Some(entry) = restore.get(id) {
+                    model.patch(&Change::replay(entry.id, entry.restore.clone(), &entry.after));
+                }
+            }
+            // Nothing landed: do not leave an undo step that would do nothing.
+            if failed.len() == changes.len() {
+                model.past.pop();
+            }
+            model.rebuild();
+        }
+        self.sync_grid();
+        self.publish();
+        failed
+    }
+
+    /// Undo one decision; returns the frame the view goes back to.
+    fn undo(&self) -> Option<i64> {
+        let step = {
+            let mut model = self.model.borrow_mut();
+            let step =
+                undo::undo(std::mem::take(&mut model.past), std::mem::take(&mut model.future))?;
+            model.past = step.past.clone();
+            model.future = step.future.clone();
+            step
+        };
+        let changes: Vec<Change> = step
+            .entry
+            .changes
+            .iter()
+            .map(|change| Change::replay(change.id, change.restore.clone(), &change.after))
+            .collect();
+        self.apply_many(changes);
+        Some(step.entry.id)
+    }
+
+    fn redo(&self) -> Option<i64> {
+        let step = {
+            let mut model = self.model.borrow_mut();
+            let step =
+                undo::redo(std::mem::take(&mut model.past), std::mem::take(&mut model.future))?;
+            model.past = step.past.clone();
+            model.future = step.future.clone();
+            step
+        };
+        let changes: Vec<Change> = step
+            .entry
+            .changes
+            .iter()
+            .map(|change| Change::replay(change.id, change.after.clone(), &change.after))
+            .collect();
+        self.apply_many(changes);
+        Some(step.entry.id)
+    }
+
+    /// React's `decide`: mark, then say what happened.
+    fn decide(&self, change: Change) {
+        let id = change.id;
+        if !self.can_act() {
+            return;
+        }
+        let values = change.values.clone();
+        let was_culled = self
+            .model
+            .borrow()
+            .fact(id)
+            .map(|fact| fact.cull.is_some())
+            .unwrap_or(false);
+        let name = self.name_of(id);
+        self.mark_many(vec![change]);
+        let Some(app) = self.app() else { return };
+        if values.picked == Some(true) {
+            crate::toast(
+                &app,
+                &t("Kept · {photo}", Some(&[("photo", name)]), None),
+                false,
+            );
+        } else if values.rejected == Some(true) {
+            crate::toast(
+                &app,
+                &t("Rejected · {photo}", Some(&[("photo", name)]), None),
+                false,
+            );
+        } else if values.rejected == Some(false) && was_culled {
+            crate::toast(
+                &app,
+                &t("Restored · {photo}", Some(&[("photo", name)]), None),
+                false,
+            );
+        }
+    }
+
+    fn name_of(&self, id: i64) -> String {
+        self.model
+            .borrow()
+            .frame(id)
+            .map(|frame| review::filename(&frame.path).to_string())
+            .unwrap_or_else(|| "photo".to_string())
+    }
+
+    /// Move the cursor and both grids.
+    fn go_to(&self, id: Option<i64>, keep_strip: bool) {
+        let Some(id) = id else { return };
+        {
+            let mut model = self.model.borrow_mut();
+            if model.frame(id).is_none() {
+                return;
+            }
+            model.selected = Some(id);
+            if keep_strip && model.stacked() {
+                model.expanded = Some(id);
+            }
+        }
+        if self.model.borrow().stacked() {
+            if let Some(stacks) = self.stacks.borrow().as_ref() {
+                stacks.select_id(id);
+            }
+        } else if let Some(grid) = self.grid.borrow().as_ref() {
+            let row = self
+                .model
+                .borrow()
+                .row_ids
+                .iter()
+                .position(|row| *row == id)
+                .map(|at| at as i32);
+            if let Some(row) = row {
+                grid.select_row(row);
+            }
+        }
+        self.publish();
+    }
+
+    fn jump_stack(&self, delta: i64) {
+        if !self.can_act() {
+            return;
+        }
+        let next = {
+            let model = self.model.borrow();
+            stacks::step_stack(&model.nav_stacks(), model.selected, delta)
+        };
+        if let Some(next) = next {
+            self.go_to(Some(next), false);
+        }
+    }
+
+    fn jump_undecided(&self) {
+        if !self.can_act() {
+            return;
+        }
+        let next = {
+            let model = self.model.borrow();
+            let frames = model.visible();
+            let undecided = |frame: &Frame| {
+                stacks::decision_of(frame, model.fact(frame.id)) == "undecided"
+            };
+            if !model.stacked() {
+                let base = model.selected;
+                base.and_then(|id| stacks::next_undecided(&frames, id, undecided, 1, true))
+                    .or_else(|| {
+                        frames
+                            .iter()
+                            .find(|frame| undecided(frame))
+                            .map(|frame| frame.id)
+                    })
+            } else {
+                let stack_list = model.nav_stacks();
+                let leads: Vec<Frame> = stack_list.iter().map(|stack| stack.lead.clone()).collect();
+                let by_lead: HashMap<i64, Stack> =
+                    stack_list.iter().map(|stack| (stack.lead.id, stack.clone())).collect();
+                let stack_undecided = |frame: &Frame| {
+                    by_lead.get(&frame.id).is_some_and(|stack| {
+                        !stack.frames.iter().any(|f| f.picked != 0)
+                            && stack.frames.iter().any(|f| undecided(f))
+                    })
+                };
+                let current = model.selected.and_then(|id| {
+                    stack_list
+                        .iter()
+                        .find(|stack| stack.frames.iter().any(|f| f.id == id))
+                        .map(|stack| stack.lead.id)
+                });
+                match current {
+                    Some(id) => stacks::next_undecided(&leads, id, stack_undecided, 1, true),
+                    None => leads
+                        .iter()
+                        .find(|frame| stack_undecided(frame))
+                        .map(|frame| frame.id),
+                }
+            }
+        };
+        if let Some(next) = next {
+            self.go_to(Some(next), true);
+        }
+    }
+
+    /// Where the cursor goes after P/X: X to the next undecided frame of the
+    /// burst (then the next burst), P to the next burst.
+    fn advance_from(&self, id: i64, values: &MarkValues) -> Option<i64> {
+        let model = self.model.borrow();
+        if !model.stacked() {
+            return stacks::step_flat(&model.visible(), Some(id), 1);
+        }
+        let stack = model.stack_of(id)?;
+        if values.rejected == Some(true) {
+            let within = stacks::next_undecided(
+                &stack.frames,
+                id,
+                |frame| {
+                    frame.id != id
+                        && !model.settled.contains(&frame.id)
+                        && stacks::decision_of(frame, model.fact(frame.id)) == "undecided"
+                },
+                1,
+                false,
+            );
+            if within.is_some() {
+                return within;
+            }
+        }
+        let next = stacks::step_stack(&model.nav_stacks(), Some(id), 1);
+        if next == Some(id) {
+            None
+        } else {
+            next
+        }
+    }
+
+    /// P / X on the current frame, with React's auto-advance.
+    fn mark_current(&self, values: MarkValues) {
+        let mask = touched(&values);
+        self.mark_current_masked(values, mask);
+    }
+
+    /// A press whose touched keys are known: a clear touches a key even when
+    /// its value is null.
+    fn mark_current_masked(&self, values: MarkValues, mask: Touched) {
+        if !self.can_act() {
+            return;
+        }
+        let Some(target) = self.current() else { return };
+        self.model.borrow_mut().settled.insert(target);
+        let next = if self.auto_advance()
+            && (values.picked == Some(true) || values.rejected == Some(true))
+        {
+            self.advance_from(target, &values)
+        } else {
+            None
+        };
+        self.decide(Change {
+            id: target,
+            values,
+            touched: mask,
+        });
+        if let Some(next) = next {
+            self.go_to(Some(next), true);
+        }
+    }
+
+    /// The decide strip: keeper, reject, stars, clear, select or details.
+    fn strip(&self, action: &str) {
+        match action {
+            "select" => {
+                if self.model.borrow().stacked() {
+                    if let Some(app) = self.app() {
+                        crate::toast(
+                            &app,
+                            &t(
+                                "Switch Group to Individual photos to select several photos.",
+                                None,
+                                None,
+                            ),
+                            false,
+                        );
+                    }
+                    return;
+                }
+                let on = {
+                    let mut model = self.model.borrow_mut();
+                    model.picking = !model.picking;
+                    model.picking
+                };
+                if let Some(app) = self.app() {
+                    app.global::<GridState>().set_selecting(on);
+                }
+                self.publish();
+            }
+            "details" => {
+                if let Some(app) = self.app() {
+                    app.global::<Shell>().invoke_toggle_panel("insp".into());
+                    self.publish();
+                }
+            }
+            other => {
+                let frame = self
+                    .current()
+                    .and_then(|id| self.model.borrow().frame(id).cloned());
+                let values = match other {
+                    "keep" => {
+                        if frame.as_ref().is_some_and(|frame| frame.picked != 0) {
+                            MarkValues {
+                                picked: Some(false),
+                                ..MarkValues::default()
+                            }
+                        } else {
+                            strip_values(frame.as_ref(), "keep")
+                        }
+                    }
+                    "cull" => {
+                        let excluded = frame.as_ref().is_some_and(|frame| {
+                            frame.rejected != 0
+                                || self
+                                    .model
+                                    .borrow()
+                                    .fact(frame.id)
+                                    .is_some_and(|fact| fact.cull.is_some())
+                        });
+                        MarkValues {
+                            rejected: Some(!excluded),
+                            ..MarkValues::default()
+                        }
+                    }
+                    stars => strip_values(frame.as_ref(), stars),
+                };
+                if other == "clear" {
+                    // A clear touches the stars too: the engine's rating
+                    // comes back, so the value goes even though it is null.
+                    self.mark_current_masked(values, Touched::ALL);
+                } else {
+                    self.mark_current(values);
+                }
+            }
+        }
+    }
+
+    /// The bulk bar: one batch over every picked frame.
+    fn bulk_apply(&self, action: &str) {
+        if action == "clear-selection" {
+            let mut model = self.model.borrow_mut();
+            model.picked.clear();
+            model.anchor = None;
+            model.picking = false;
+            drop(model);
+            if let Some(app) = self.app() {
+                app.global::<GridState>().set_selecting(false);
+            }
+            self.publish();
+            return;
+        }
+        if !self.can_act() {
+            return;
+        }
+        let values = strip_values(None, action);
+        let ids: Vec<i64> = {
+            let model = self.model.borrow();
+            let shown: HashSet<i64> = model.visible().iter().map(|f| f.id).collect();
+            model
+                .picked
+                .iter()
+                .copied()
+                .filter(|id| shown.contains(id))
+                .collect()
+        };
+        if ids.is_empty() {
+            return;
+        }
+        let changes: Vec<Change> = if action == "clear" {
+            ids.iter()
+                .map(|id| Change {
+                    id: *id,
+                    values: values.clone(),
+                    touched: Touched::ALL,
+                })
+                .collect()
+        } else {
+            bulk::bulk_changes(&ids, &values)
+                .into_iter()
+                .map(|change| Change::plain(change.id, change.values))
+                .collect()
+        };
+        let failed = self.mark_batch(changes);
+        let Some(app) = self.app() else { return };
+        if !failed.is_empty() {
+            crate::toast(
+                &app,
+                &tn(
+                    "1 photo could not be marked and was put back",
+                    "{n} photos could not be marked and were put back",
+                    failed.len() as f64,
+                    Some(&[("n", failed.len().to_string())]),
+                    None,
+                ),
+                true,
+            );
+        } else {
+            crate::toast(
+                &app,
+                &tn(
+                    "1 photo updated",
+                    "{n} photos updated",
+                    ids.len() as f64,
+                    Some(&[("n", ids.len().to_string())]),
+                    None,
+                ),
+                false,
+            );
+        }
+    }
+
+    /// B / Shift+B: one stack decision as one undo step, then the next stack
+    /// that still has undecided frames.
+    fn stack_action(&self, keep: bool) {
+        if !self.can_act() {
+            return;
+        }
+        let Some(target) = self.current() else { return };
+        let (changes, next) = {
+            let model = self.model.borrow();
+            let Some(frame) = model.frame(target) else {
+                return;
+            };
+            let members = model.stack_frames_of(frame);
+            let changes = decisions::stack_decision(
+                &members,
+                if keep { KeepId::Frame(target) } else { KeepId::Cull },
+            );
+            let settled: HashSet<i64> = changes.iter().map(|change| change.id).collect();
+            let current_lead = model.stack_of(target).map(|stack| stack.lead.id);
+            let nav = model.nav_stacks();
+            let by_lead: HashMap<i64, Stack> =
+                nav.iter().map(|stack| (stack.lead.id, stack.clone())).collect();
+            let holds = |lead: &Frame| {
+                by_lead.get(&lead.id).is_some_and(|stack| {
+                    stack.frames.iter().any(|frame| {
+                        !settled.contains(&frame.id)
+                            && stacks::decision_of(frame, model.fact(frame.id)) == "undecided"
+                    })
+                })
+            };
+            let leads: Vec<Frame> = nav.iter().map(|stack| stack.lead.clone()).collect();
+            let next = current_lead
+                .and_then(|lead| stacks::next_undecided(&leads, lead, holds, 1, true))
+                .filter(|next| Some(*next) != current_lead);
+            let changes: Vec<Change> = changes
+                .into_iter()
+                .map(|change| Change::plain(change.id, from_decisions(&change.values)))
+                .collect();
+            (changes, next)
+        };
+        self.mark_many(changes);
+        if let Some(next) = next {
+            self.go_to(Some(next), true);
+        }
+    }
+
+    /// The shell forwarded a Review verb (undo, next burst, a stack action,
+    /// stars): answer it here, where the frames are.
+    fn hotkey(&self, name: &str, arg: i32) {
+        match name {
+            "undo" => {
+                if let Some(id) = self.undo() {
+                    self.after_history(id, "Undone · {photo}");
+                }
+            }
+            "redo" => {
+                if let Some(id) = self.redo() {
+                    self.after_history(id, "Redone · {photo}");
+                }
+            }
+            "next-burst" => self.jump_stack(arg as i64),
+            "next-undecided" => self.jump_undecided(),
+            "stack-keep" => self.stack_action(true),
+            "stack-cull" => self.stack_action(false),
+            "stars" => self.mark_current(MarkValues {
+                stars: Some(arg as i64),
+                ..MarkValues::default()
+            }),
+            "clear" => self.mark_current_masked(strip_values(None, "clear"), Touched::ALL),
+            _ => {}
+        }
+    }
+
+    fn after_history(&self, id: i64, words: &str) {
+        let name = self.name_of(id);
+        if let Some(app) = self.app() {
+            crate::toast(&app, &t(words, Some(&[("photo", name)]), None), false);
+        }
+        self.go_to(Some(id), false);
+    }
+
+    // ---- the grids ---------------------------------------------------
+
+    /// Push the filtered model into the grids and remember the flat row order.
+    fn sync_grid(&self) {
+        let (rows, stacked, selected, filtered) = {
+            let mut model = self.model.borrow_mut();
+            let visible = model.visible();
+            model.prune(&visible);
+            let ids: Vec<i64> = visible.iter().map(|frame| frame.id).collect();
+            let rows: Vec<Row> = visible
+                .iter()
+                .filter_map(|frame| model.rows.get(&frame.id).cloned())
+                .collect();
+            let mut filtered = model.review.clone();
+            filtered.frames = visible.clone();
+            model.row_ids = ids;
+            (rows, model.stacked(), model.selected, filtered)
+        };
+        if stacked {
+            if let Some(stacks) = self.stacks.borrow().as_ref() {
+                stacks.reload(filtered);
+                if let Some(id) = selected {
+                    stacks.select_id(id);
+                }
+            }
+        } else if let Some(grid) = self.grid.borrow().as_ref() {
+            grid.set_rows(rows, selected);
+        }
+    }
+
+    // ---- what the tree draws ----------------------------------------
+
+    fn publish(&self) {
+        let Some(app) = self.app() else { return };
+        let model = self.model.borrow();
+        let visible = model.visible();
+        let stacked = model.stacked();
+        let frame = model
+            .selected
+            .and_then(|id| model.review.frames.iter().find(|frame| frame.id == id));
+        let body = app.global::<ReviewBodyState>();
+
+        // The decide strip.
+        body.set_has_frame(frame.is_some());
+        body.set_frame_name(
+            frame
+                .map(|frame| review::filename(&frame.path).to_string())
+                .unwrap_or_default()
+                .into(),
+        );
+        body.set_frame_path(
+            frame
+                .map(|frame| frame.path.clone())
+                .unwrap_or_default()
+                .into(),
+        );
+        body.set_frame_picked(frame.is_some_and(|frame| frame.picked != 0));
+        body.set_frame_rejected(frame.is_some_and(|frame| {
+            frame.rejected != 0
+                || model
+                    .fact(frame.id)
+                    .is_some_and(|fact| fact.cull.is_some())
+        }));
+        body.set_frame_stars(frame.map(review::frame_stars).unwrap_or(0) as i32);
+        body.set_stacked(stacked);
+        body.set_picking(model.picking);
+        body.set_select_tip(
+            if stacked {
+                t(
+                    "Switch Group to Individual photos to select several photos.",
+                    None,
+                    None,
+                )
+            } else {
+                t("Select several photos for a bulk edit (S)", None, None)
+            }
+            .into(),
+        );
+        let shell = app.global::<Shell>();
+        body.set_inspector_live(shell.get_insp_live());
+        body.set_inspector_open(shell.get_insp_live() && !shell.get_insp_hidden());
+
+        // The bulk bar and the toolbar's selection counter.
+        body.set_picked_count(model.picked.len() as i32);
+        body.set_picked_label(selection::selection_count_label(model.picked.len()).into());
+        app.global::<ReviewTopState>().set_selection(
+            if model.picked.is_empty() {
+                String::new()
+            } else {
+                format!(" · {}", selection::selection_count_label(model.picked.len()))
+            }
+            .into(),
+        );
+
+        // The banners: the scan and identify state of this album.
+        let job = app.global::<Status>();
+        let operations: Vec<String> = model_items(&job.get_operations())
+            .into_iter()
+            .map(|key| key.to_string())
+            .collect();
+        let scan_task = model_items(&job.get_tasks())
+            .into_iter()
+            .find(|task| {
+                (task.state == "running" || task.state == "paused")
+                    && task.label.starts_with("Scanning")
+            });
+        let identify_task = model_items(&job.get_tasks())
+            .into_iter()
+            .find(|task| {
+                (task.state == "running" || task.state == "paused")
+                    && (task.label.starts_with("Identifying")
+                        || task.label.starts_with("Reading"))
+            });
+        let scanning = scan_task.is_some()
+            || operations
+                .iter()
+                .any(|key| key == &format!("Scanning:{}", model.album));
+        body.set_scanning(scanning);
+        {
+            let percent = scan_task.as_ref().map(|task| {
+                if task.total > 0 {
+                    (task.done as f64 * 100.0 / task.total as f64).round() as i64
+                } else {
+                    0
+                }
+            });
+            let title = match percent {
+                Some(percent) if percent > 0 => t(
+                    "Scan in progress · {percent}% of this step",
+                    Some(&[("percent", percent.to_string())]),
+                    None,
+                ),
+                _ => t("Scan in progress", None, None),
+            };
+            body.set_scan_title(title.into());
+            body.set_scan_text(
+                t(
+                    "Review is showing the frames already measured. Verdicts on finished bursts can still change; more frames arrive as the scan runs.",
+                    None,
+                    None,
+                )
+                .into(),
+            );
+        }
+        body.set_identifying(identify_task.is_some());
+        if let Some(task) = &identify_task {
+            let percent = if task.total > 0 {
+                (task.done as f64 * 100.0 / task.total as f64).round() as i64
+            } else {
+                0
+            };
+            body.set_identify_title(t("Reading this album", None, None).into());
+            body.set_identify_percent(
+                if task.total > 0 {
+                    format!("{percent}%")
+                } else {
+                    String::new()
+                }
+                .into(),
+            );
+            body.set_identify_file(task.detail.clone().into());
+            body.set_identify_count(
+                if task.total > 0 {
+                    format!("({} of {})", task.done, task.total)
+                } else {
+                    String::new()
+                }
+                .into(),
+            );
+            body.set_identify_models(String::new().into());
+            body.set_identify_bar(percent as i32);
+        }
+
+        // The grid host: loading and the empty / failed state.
+        body.set_loading(model.loading);
+        let failed = review::all_frames_failed(&model.review.frames);
+        let filtered = model.filters.search != ""
+            || model.filters.facet.is_some()
+            || model.filters.view != View::All
+            || model.filters.min_stars > 0
+            || model.filters.label.is_some();
+        let (title, text, action) = if failed {
+            let failed_frames = review::failed_frames(&model.review.frames);
+            (
+                t("No photos could be read", None, None),
+                t(
+                    "{count} files could not be read",
+                    Some(&[("count", failed_frames.len().to_string())]),
+                    None,
+                ),
+                true,
+            )
+        } else if visible.is_empty() && !model.loading {
+            if filtered && !model.review.frames.is_empty() {
+                (
+                    t("Nothing matches these filters", None, None),
+                    String::new(),
+                    true,
+                )
+            } else if model.review.frames.is_empty() {
+                (t("No photos yet", None, None), String::new(), false)
+            } else {
+                (String::new(), String::new(), false)
+            }
+        } else {
+            (String::new(), String::new(), false)
+        };
+        body.set_empty_title(title.into());
+        body.set_empty_text(text.into());
+        body.set_empty_action(action);
+        body.set_empty_action_text(
+            if failed {
+                t("Open library", None, None)
+            } else {
+                t("Clear filters", None, None)
+            }
+            .into(),
+        );
+
+        // The hint.
+        body.set_hint(
+            t(
+                "P keep · X reject · 1–5 stars · Tab next burst · ? all keys",
+                None,
+                None,
+            )
+            .into(),
+        );
+
+        // The sidebar filters.
+        let vehicle = !model.facets.number.is_empty()
+            || !model.facets.plate.is_empty()
+            || !model.facets.make.is_empty();
+        let counted = model.counted();
+        let parts = decisions::decision_counts(
+            &counted,
+            Some(&model.keepers),
+            None::<&HashMap<i64, decisions::DecisionFact>>,
+        );
+        let show = side_filters::show_options(vehicle, Some(model.filters.view.id()));
+        let mut show_chips = Vec::new();
+        for option in &show {
+            let count = match option.id {
+                "all" => counted.len() as i64,
+                "keepers" => parts.keepers,
+                "undecided" => parts.undecided,
+                "rejected" => parts.rejected,
+                "top3" => model.visible_with(|f| f.view = View::Top3).len() as i64,
+                "needsLook" => model.visible_with(|f| f.view = View::NeedsLook).len() as i64,
+                _ => 0,
+            };
+            show_chips.push(FilterChip {
+                id: option.id.into(),
+                label: t(option.label, None, None).into(),
+                count: count as i32,
+                on: model.filters.view.id() == option.id,
+                hint: t(option.hint, None, None).into(),
+                dot: "".into(),
+                star: false,
+            });
+        }
+        body.set_show_options(ModelRc::new(VecModel::from(show_chips)));
+        let stars: Vec<FilterChip> = side_filters::STAR_STEPS
+            .iter()
+            .map(|n| FilterChip {
+                id: n.to_string().into(),
+                label: t(&side_filters::star_label(*n), None, None).into(),
+                count: model.visible_with(|f| f.min_stars = *n).len() as i32,
+                on: model.filters.min_stars == *n,
+                hint: if *n == 5 {
+                    t("Five stars", None, None)
+                } else if *n == 0 {
+                    t("Any rating", None, None)
+                } else {
+                    t(
+                        "{stars} stars or more",
+                        Some(&[("stars", n.to_string())]),
+                        None,
+                    )
+                }
+                .into(),
+                dot: "".into(),
+                star: *n > 0,
+            })
+            .collect();
+        body.set_star_options(ModelRc::new(VecModel::from(stars)));
+        let labels: Vec<FilterChip> = side_filters::LABELS
+            .iter()
+            .map(|label| {
+                let count = model
+                    .visible_with(|f| f.label = None)
+                    .iter()
+                    .filter(|frame| {
+                        side_filters::frame_label(
+                            frame.catalog_label.as_deref(),
+                            model.keepers.contains(&frame.id),
+                            None,
+                        ) == Some(*label)
+                    })
+                    .count() as i32;
+                FilterChip {
+                    id: (*label).into(),
+                    label: t(&side_filters::label_name(label), None, None).into(),
+                    count,
+                    on: model.filters.label.as_deref() == Some(*label),
+                    hint: if count == 0 {
+                        t(
+                            "No photo carries the {label} label yet",
+                            Some(&[("label", t(&side_filters::label_name(label), None, None))]),
+                            None,
+                        )
+                    } else {
+                        String::new()
+                    }
+                    .into(),
+                    dot: (*label).into(),
+                    star: false,
+                }
+            })
+            .collect();
+        body.set_label_options(ModelRc::new(VecModel::from(labels)));
+
+        // The facets: one section per kind this shoot reads and the album has.
+        let preset = self.shoot_preset();
+        let overrides = self.album_overrides();
+        let allowed = facets::facets_for(&preset, &overrides);
+        let mut source: HashMap<&str, Vec<()>> = HashMap::new();
+        for kind in facets::FACET_KINDS {
+            source.insert(kind, vec![(); facet_items(&model.facets, kind).len()]);
+        }
+        let kinds = facets::tabs_with_data(&preset, &source, &overrides);
+        let active = model
+            .filters
+            .facet
+            .as_ref()
+            .filter(|facet| allowed.contains(&facet.kind.as_str()));
+        let mut sections = Vec::new();
+        for (at, kind) in kinds.iter().enumerate() {
+            let here = active.filter(|facet| facet.kind == *kind);
+            let items = facet_items(&model.facets, kind);
+            let rows: Vec<FacetRow> = items
+                .iter()
+                .enumerate()
+                .map(|(index, item)| FacetRow {
+                    value: item.value.clone().into(),
+                    label: if *kind == "person" {
+                        if item.who.is_empty() {
+                            t(
+                                "Person {n}",
+                                Some(&[("n", (index + 1).to_string())]),
+                                None,
+                            )
+                        } else {
+                            item.who.clone()
+                        }
+                    } else {
+                        side_filters::facet_text(kind, &item.value)
+                    }
+                    .into(),
+                    who: if *kind == "person" {
+                        String::new()
+                    } else {
+                        item.who.clone()
+                    }
+                    .into(),
+                    note: item.note.clone().unwrap_or_default().into(),
+                    count: item.count as i32,
+                    on: here.is_some_and(|facet| facet.value == item.value),
+                    unsure: item.unsure,
+                })
+                .collect();
+            sections.push(FacetSection {
+                kind: (*kind).into(),
+                title: t(facet_title(kind), None, None).into(),
+                empty: t(facet_empty(kind), None, None).into(),
+                clear: here.is_some(),
+                collapsed: !(kinds.len() < 3 || at == 0),
+                rows: ModelRc::new(VecModel::from(rows)),
+            });
+        }
+        body.set_facet_sections(ModelRc::new(VecModel::from(sections)));
+    }
+
+    /// The album's shoot preset, as the toolbar resolves it.
+    fn shoot_preset(&self) -> String {
+        let own = self
+            .job
+            .get("settings_json")
+            .and_then(Value::as_str)
+            .and_then(|text| serde_json::from_str::<Value>(text).ok())
+            .and_then(|value| {
+                value
+                    .get("scan_profile")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            });
+        own.or_else(|| {
+            self.settings
+                .get("scan_profile")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| "motorsport".to_string())
+    }
+
+    /// The album's own feature overrides, from its settings JSON.
+    fn album_overrides(&self) -> conrod_core::profile::Overrides {
+        let map = self
+            .job
+            .get("settings_json")
+            .and_then(Value::as_str)
+            .and_then(|text| serde_json::from_str::<Value>(text).ok())
+            .and_then(|value| value.get("overrides").and_then(Value::as_object).cloned())
+            .unwrap_or_default();
+        conrod_core::profile::Overrides::from_map(&map)
+    }
+}
+
+// ---- install --------------------------------------------------------------
+
+/// Install the Review body on `--page review`: the album's model, the decide
+/// strip, the filters, and the two grids over the same payload. `state` is
+/// the command line's `--state`: "flat" opens the photo grid, "expanded" the
+/// first burst's drawer.
+pub fn install(app: &App, engine: Option<Arc<dyn EngineApi>>, state: Option<&str>) {
+    let Some(engine) = engine else {
+        return;
+    };
+    let api = Api::new(engine.clone());
+    let job = api
+        .jobs()
+        .ok()
+        .as_ref()
+        .and_then(Value::as_array)
+        .and_then(|jobs| jobs.first().cloned())
+        .unwrap_or(Value::Null);
+    let album = job.get("id").and_then(Value::as_i64).unwrap_or(-1);
+    if album < 0 {
+        return;
+    }
+    let settings = api
+        .bootstrap()
+        .ok()
+        .and_then(|value| value.get("settings").cloned())
+        .unwrap_or(Value::Null);
+    let review = engine.review(album).unwrap_or_default();
+    let grouping = if state == Some("flat") { "flat" } else { "bursts" };
+    let ctl = Rc::new(ReviewCtl {
+        app: app.as_weak(),
+        api,
+        engine: engine.clone(),
+        album,
+        model: RefCell::new(Model::new(album, review, grouping, "frame")),
+        grid: RefCell::new(None),
+        stacks: RefCell::new(None),
+        job,
+        settings,
+        timer: slint::Timer::default(),
+    });
+    ctl.api.filling(album).ok();
+    mount(&ctl, engine, state);
+    wire(&ctl);
+    ctl.publish();
+    start_refresh(&ctl);
+}
+
+/// Mount the two grid controllers over the album.
+fn mount(ctl: &Rc<ReviewCtl>, engine: Arc<dyn EngineApi>, state: Option<&str>) {
+    let Some(app) = ctl.app() else { return };
+    let (rows, review) = {
+        let mut model = ctl.model.borrow_mut();
+        // The flat grid's row order, before either grid exists.
+        let visible = model.visible();
+        model.row_ids = visible.iter().map(|frame| frame.id).collect();
+        model.prune(&visible);
+        let rows: Vec<Row> = visible
+            .iter()
+            .filter_map(|frame| model.rows.get(&frame.id).cloned())
+            .collect();
+        (rows, model.review.clone())
+    };
+    let grid = grid_ctl::install_rows(&app, rows, Some(engine.clone()));
+    let stacks = stacks_ctl::install_review(
+        &app,
+        review,
+        Some(engine),
+        if state == Some("expanded") {
+            Some("expanded")
+        } else {
+            None
+        },
+    );
+    *ctl.grid.borrow_mut() = Some(grid);
+    *ctl.stacks.borrow_mut() = Some(stacks);
+    // The stack grid leads: the decide strip follows the frame it is on.
+    let lead = app.global::<StacksState>().get_selected_id();
+    if lead >= 0 {
+        ctl.model.borrow_mut().selected = Some(lead as i64);
+    }
+}
+
+fn start_refresh(ctl: &Rc<ReviewCtl>) {
+    let weak = Rc::downgrade(ctl);
+    ctl.timer
+        .start(slint::TimerMode::Repeated, REFRESH, move || {
+            if let Some(ctl) = weak.upgrade() {
+                ctl.refresh();
+            }
+        });
+}
+
+fn wire(ctl: &Rc<ReviewCtl>) {
+    let Some(app) = ctl.app() else { return };
+
+    // The shell's forwarded Review verbs.
+    {
+        let ctl = ctl.clone();
+        app.global::<Shell>().on_hotkey(move |name, arg| {
+            ctl.hotkey(&name.to_string(), arg);
+        });
+    }
+    // The toolbar's four consumers: search, group, order and cell size.
+    {
+        let ctl = ctl.clone();
+        app.global::<ReviewTopState>()
+            .on_filters_changed(move |search, group, order, cell| {
+                {
+                    let mut model = ctl.model.borrow_mut();
+                    model.filters.search = search.to_string();
+                    model.grouping = group.to_string();
+                    model.filters.sort = Sort::parse(&order);
+                    model.new_scope();
+                }
+                if let Some(grid) = ctl.grid.borrow().as_ref() {
+                    let steps = conrod_view::grid::STEPS;
+                    let at = (cell as usize).min(steps.len().saturating_sub(1));
+                    grid.set_cell(steps[at]);
+                }
+                ctl.sync_grid();
+                ctl.publish();
+            });
+    }
+    // The flat grid's clicks and picks feed the multi-select: the grid keeps
+    // its own selection and announces the picked rows after every change.
+    {
+        let ctl = ctl.clone();
+        app.global::<GridState>()
+            .on_selection_changed(move |rows| {
+                let ids = ctl.model.borrow().row_ids.clone();
+                let picked: Vec<i64> = model_items(&rows)
+                    .iter()
+                    .filter_map(|row| ids.get(*row as usize).copied())
+                    .collect();
+                {
+                    let mut model = ctl.model.borrow_mut();
+                    model.picked = picked;
+                    model.picking = !model.picked.is_empty();
+                }
+                ctl.publish();
+            });
+    }
+    // The stack grid's selection is the decide strip's current frame.
+    {
+        let ctl = ctl.clone();
+        app.global::<StacksState>()
+            .on_selected_changed(move |id| {
+                ctl.model.borrow_mut().selected = Some(id as i64);
+                ctl.publish();
+            });
+    }
+    let body = app.global::<ReviewBodyState>();
+    {
+        let ctl = ctl.clone();
+        body.on_decide(move |action| ctl.strip(&action));
+    }
+    {
+        let ctl = ctl.clone();
+        body.on_bulk(move |action| ctl.bulk_apply(&action));
+    }
+    {
+        let ctl = ctl.clone();
+        body.on_filter_picked(move |section, id| {
+            {
+                let mut model = ctl.model.borrow_mut();
+                match section.as_str() {
+                    "show" => model.filters.view = View::parse(&id),
+                    "stars" => model.filters.min_stars = id.parse().unwrap_or(0),
+                    "label" => {
+                        let id = id.to_string();
+                        model.filters.label = if model.filters.label.as_deref() == Some(&id) {
+                            None
+                        } else {
+                            Some(id)
+                        };
+                    }
+                    _ => {}
+                }
+                model.new_scope();
+            }
+            ctl.sync_grid();
+            ctl.publish();
+        });
+    }
+    {
+        let ctl = ctl.clone();
+        body.on_facet_picked(move |kind, value| {
+            {
+                let mut model = ctl.model.borrow_mut();
+                let kind = kind.to_string();
+                let value = value.to_string();
+                let same = model
+                    .filters
+                    .facet
+                    .as_ref()
+                    .is_some_and(|facet| facet.kind == kind && facet.value == value);
+                model.filters.facet = if same {
+                    None
+                } else {
+                    Some(Facet { kind, value })
+                };
+                model.new_scope();
+            }
+            ctl.sync_grid();
+            ctl.publish();
+        });
+    }
+    {
+        let ctl = ctl.clone();
+        body.on_facet_cleared(move |_kind| {
+            {
+                let mut model = ctl.model.borrow_mut();
+                model.filters.facet = None;
+                model.new_scope();
+            }
+            ctl.sync_grid();
+            ctl.publish();
+        });
+    }
+    {
+        let ctl = ctl.clone();
+        body.on_banner_action(move |action| {
+            let Some(app) = ctl.app() else { return };
+            match action.as_str() {
+                "watch-scan" => {
+                    app.global::<Shell>().invoke_set_page("scan".into());
+                }
+                "skip-identify" => {
+                    ctl.api.skip_identify(ctl.album).ok();
+                    ctl.refresh();
+                }
+                _ => {}
+            }
+        });
+    }
+    {
+        let ctl = ctl.clone();
+        body.on_empty_act(move || {
+            let Some(app) = ctl.app() else { return };
+            let failed = review::all_frames_failed(&ctl.model.borrow().review.frames);
+            if failed {
+                app.global::<Shell>().invoke_set_page("library".into());
+            } else {
+                {
+                    let mut model = ctl.model.borrow_mut();
+                    model.filters = Filters::default();
+                    model.new_scope();
+                }
+                ctl.sync_grid();
+                ctl.publish();
+            }
+        });
+    }
+}
+
+/// Install the body for a test over a given engine and album row.
+#[cfg(test)]
+pub fn install_for_test(app: &App, engine: Arc<dyn EngineApi>, album: i64) -> Rc<ReviewCtl> {
+    let api = Api::new(engine.clone());
+    let review = engine.review(album).unwrap_or_default();
+    let ctl = Rc::new(ReviewCtl {
+        app: app.as_weak(),
+        api,
+        engine: engine.clone(),
+        album,
+        model: RefCell::new(Model::new(album, review, "bursts", "frame")),
+        grid: RefCell::new(None),
+        stacks: RefCell::new(None),
+        job: Value::Null,
+        settings: Value::Null,
+        timer: slint::Timer::default(),
+    });
+    mount(&ctl, engine, None);
+    wire(&ctl);
+    ctl.publish();
+    ctl
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::sync::Mutex;
+
+    use conrod_view::review_types::ReviewDetection;
+    use slint::platform::{PointerEventButton, WindowEvent};
+    use slint::{LogicalPosition, LogicalSize};
+
+    use crate::bridge::Snapshots;
+    use crate::testing::window;
+    use crate::AppState;
+
+    fn frame(id: i64, burst: i64, rating: f64) -> Frame {
+        Frame {
+            id,
+            path: format!("/photos/IMG_{id:04}.CR3"),
+            status: "done".into(),
+            width: Some(6000),
+            height: Some(4000),
+            rating: Some(rating),
+            burst_key: Some(burst),
+            ..Frame::default()
+        }
+    }
+
+    fn detection(id: i64, image_id: i64, stars: Option<i64>) -> ReviewDetection {
+        ReviewDetection {
+            id,
+            image_id,
+            cls: Some("car".into()),
+            number: Some("103F".into()),
+            region_type: Some("vehicle".into()),
+            stars,
+            ..ReviewDetection::default()
+        }
+    }
+
+    /// Two bursts of three, then a lone frame; the second burst is soft.
+    fn review() -> Review {
+        Review {
+            frames: vec![
+                frame(1, 1, 0.9),
+                frame(2, 1, 0.8),
+                frame(3, 1, 0.7),
+                frame(4, 2, 0.5),
+                frame(5, 2, 0.4),
+                frame(6, 2, 0.3),
+                frame(7, 7, 0.9),
+            ],
+            detections: vec![
+                detection(101, 1, None),
+                detection(102, 2, None),
+                detection(103, 3, None),
+                detection(104, 4, None),
+                detection(105, 5, None),
+                detection(106, 6, None),
+                detection(107, 7, None),
+            ],
+            taste_head: false,
+        }
+    }
+
+    /// An engine that answers the album payload and takes marks into it, so a
+    /// refresh sees what was stored; `fail` ids are refused once.
+    struct Recorder {
+        review: Mutex<Review>,
+        calls: Mutex<Vec<(String, Value)>>,
+        fail: Mutex<Vec<i64>>,
+    }
+
+    impl Recorder {
+        fn new(review: Review) -> Arc<Recorder> {
+            Arc::new(Recorder {
+                review: Mutex::new(review),
+                calls: Mutex::new(Vec::new()),
+                fail: Mutex::new(Vec::new()),
+            })
+        }
+
+        fn marks(&self) -> Vec<(i64, Value)> {
+            self.calls
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .iter()
+                .filter(|(action, _)| action == "mark")
+                .map(|(_, args)| {
+                    (
+                        args.get("imageId").and_then(Value::as_i64).unwrap_or(0),
+                        args.clone(),
+                    )
+                })
+                .collect()
+        }
+    }
+
+    impl EngineApi for Recorder {
+        fn call(&self, action: &str, args: Value) -> anyhow::Result<Value> {
+            self.calls
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push((action.to_string(), args.clone()));
+            if action == "mark" {
+                let id = args.get("imageId").and_then(Value::as_i64).unwrap_or(0);
+                if self
+                    .fail
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .contains(&id)
+                {
+                    return Err(anyhow::anyhow!("engine busy"));
+                }
+                let mut review = self.review.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(frame) = review.frames.iter_mut().find(|frame| frame.id == id) {
+                    if let Some(stars) = args.get("stars").and_then(Value::as_i64) {
+                        frame.manual_stars = Some(stars);
+                    }
+                    if let Some(rejected) = args.get("rejected").and_then(Value::as_bool) {
+                        frame.rejected = if rejected { 1 } else { 0 };
+                        if rejected {
+                            frame.picked = 0;
+                        }
+                    }
+                    if let Some(picked) = args.get("picked").and_then(Value::as_bool) {
+                        frame.picked = if picked { 1 } else { 0 };
+                        if picked {
+                            frame.rejected = 0;
+                        }
+                    }
+                }
+            }
+            Ok(json!({}))
+        }
+        fn thumb_path(&self, _image: i64) -> Option<PathBuf> {
+            None
+        }
+        fn preview_path(&self, _image: i64) -> Option<PathBuf> {
+            None
+        }
+        fn crop_path(&self, _detection: i64) -> Option<PathBuf> {
+            None
+        }
+        fn cover_path(&self, _job: i64, _full: bool) -> Option<PathBuf> {
+            None
+        }
+        fn review(&self, _job: i64) -> anyhow::Result<Review> {
+            Ok(self.review.lock().unwrap_or_else(|e| e.into_inner()).clone())
+        }
+        fn snapshots(&self) -> Snapshots {
+            Snapshots::default()
+        }
+    }
+
+    fn page(engine: Arc<Recorder>) -> (App, Rc<ReviewCtl>) {
+        let app = window();
+        app.window().set_size(LogicalSize::new(1440.0, 920.0));
+        app.global::<AppState>().set_page("review".into());
+        app.global::<Shell>().set_review_view("grid".into());
+        // The shell's sidebar is where Review's filters live; a bare window
+        // has it off until the host turns it on for the page.
+        app.global::<Shell>().set_side_live(true);
+        app.global::<Shell>().set_insp_live(true);
+        let ctl = install_for_test(&app, engine, 1);
+        settle(&app);
+        (app, ctl)
+    }
+
+    fn settle(app: &App) {
+        app.window().dispatch_event(WindowEvent::PointerMoved {
+            position: LogicalPosition::new(0.0, 0.0),
+        });
+    }
+
+    fn at(app: &App, label: &str) -> Option<(LogicalPosition, LogicalSize)> {
+        settle(app);
+        let found =
+            i_slint_backend_testing::ElementHandle::find_by_accessible_label(app, label).next()?;
+        Some((found.absolute_position(), found.size()))
+    }
+
+    fn click(app: &App, x: f32, y: f32) {
+        let position = LogicalPosition::new(x, y);
+        for event in [
+            WindowEvent::PointerMoved { position },
+            WindowEvent::PointerPressed {
+                position,
+                button: PointerEventButton::Left,
+            },
+            WindowEvent::PointerReleased {
+                position,
+                button: PointerEventButton::Left,
+            },
+        ] {
+            app.window().dispatch_event(event);
+        }
+    }
+
+    fn click_label(app: &App, label: &str) {
+        let (at, size) = at(app, label).unwrap_or_else(|| panic!("no control named {label}"));
+        click(app, at.x + size.width / 2.0, at.y + size.height / 2.0);
+        settle(app);
+    }
+
+    #[test]
+    fn every_control_of_the_strip_and_the_filters_is_found_by_its_accessible_label() {
+        let (app, _) = page(Recorder::new(review()));
+        for label in [
+            "Keeper",
+            "Reject",
+            "Select",
+            "Show",
+            "Stars",
+            "Colour label",
+        ] {
+            assert!(
+                i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, label)
+                    .count()
+                    >= 1,
+                "the body carries a control named {label}"
+            );
+        }
+        // The facet sections the album reads.
+        assert!(
+            i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, "Numbers")
+                .count()
+                >= 1
+        );
+    }
+
+    #[test]
+    fn the_keeper_button_picks_the_frame_optimistically_and_stores_it_once() {
+        let engine = Recorder::new(review());
+        let (app, ctl) = page(engine.clone());
+        // No auto-advance: the strip must stay on the frame it decided.
+        app.global::<ReviewBodyState>().set_auto_advance(false);
+        click_label(&app, "Keeper");
+        let model = ctl.model.borrow();
+        let frame = model.frame(1).unwrap();
+        assert_eq!(frame.picked, 1);
+        drop(model);
+        let marks = engine.marks();
+        assert_eq!(marks.len(), 1);
+        assert_eq!(marks[0].0, 1);
+        assert_eq!(marks[0].1.get("picked"), Some(&json!(true)));
+        assert_eq!(app.global::<ReviewBodyState>().get_frame_picked(), true);
+    }
+
+    #[test]
+    fn a_mark_is_one_undo_step_and_undo_puts_the_frame_back() {
+        let engine = Recorder::new(review());
+        let (_app, ctl) = page(engine.clone());
+        ctl.mark_current(MarkValues {
+            rejected: Some(true),
+            ..MarkValues::default()
+        });
+        assert_eq!(ctl.model.borrow().frame(1).unwrap().rejected, 1);
+        let back = ctl.undo().expect("one step to undo");
+        assert_eq!(back, 1);
+        assert_eq!(ctl.model.borrow().frame(1).unwrap().rejected, 0);
+        // The restore is stored too: the engine sees the frame put back.
+        let last = engine.marks().last().cloned().unwrap();
+        assert_eq!(last.1.get("rejected"), Some(&json!(false)));
+    }
+
+    #[test]
+    fn a_stack_action_keeps_one_frame_and_culls_the_rest_as_one_undo_step() {
+        let (_app, ctl) = page(Recorder::new(review()));
+        ctl.go_to(Some(2), false);
+        ctl.stack_action(true);
+        {
+            let model = ctl.model.borrow();
+            assert_eq!(model.frame(1).unwrap().rejected, 1);
+            assert_eq!(model.frame(2).unwrap().picked, 1);
+            assert_eq!(model.frame(3).unwrap().rejected, 1);
+            // The burst's frames were one step, not three.
+            assert_eq!(model.past.len(), 1);
+            assert_eq!(model.past[0].changes.len(), 3);
+        }
+        ctl.undo();
+        assert_eq!(ctl.model.borrow().frame(1).unwrap().rejected, 0);
+    }
+
+    #[test]
+    fn the_bulk_bar_marks_every_picked_frame_and_puts_a_failed_one_back() {
+        let engine = Recorder::new(review());
+        let (app, ctl) = page(engine.clone());
+        {
+            let mut model = ctl.model.borrow_mut();
+            model.grouping = "flat".into();
+            model.picked = vec![1, 2, 4];
+        }
+        *engine.fail.lock().unwrap() = vec![2];
+        ctl.bulk_apply("cull");
+        {
+            let model = ctl.model.borrow();
+            assert_eq!(model.frame(1).unwrap().rejected, 1);
+            // The refused frame is restored, not left optimistically culled.
+            assert_eq!(model.frame(2).unwrap().rejected, 0);
+            assert_eq!(model.frame(4).unwrap().rejected, 1);
+            // One batch is one undo step, and only for the ones that stayed.
+            assert_eq!(model.past.len(), 1);
+        }
+        let _ = app;
+    }
+
+    #[test]
+    fn a_filter_narrows_the_visible_frames_and_clears_the_pick_set() {
+        let (app, ctl) = page(Recorder::new(review()));
+        {
+            let mut model = ctl.model.borrow_mut();
+            model.picked = vec![1, 2];
+            model.filters.view = View::Rejected;
+        }
+        ctl.publish();
+        {
+            let mut model = ctl.model.borrow_mut();
+            model.new_scope();
+            let shown = model.visible();
+            assert!(shown.len() < 7);
+            assert!(model.picked.is_empty());
+        }
+        let _ = app;
+    }
+
+    #[test]
+    fn the_shells_verbs_star_the_frame_and_next_undecided_moves_the_cursor() {
+        let (app, ctl) = page(Recorder::new(review()));
+        app.global::<Shell>().invoke_hotkey("stars".into(), 4);
+        assert_eq!(ctl.model.borrow().frame(1).unwrap().manual_stars, Some(4));
+        app.global::<Shell>().invoke_hotkey("undo".into(), 0);
+        assert_eq!(ctl.model.borrow().frame(1).unwrap().manual_stars, None);
+        app.global::<Shell>().invoke_hotkey("redo".into(), 0);
+        assert_eq!(ctl.model.borrow().frame(1).unwrap().manual_stars, Some(4));
+
+        let before = ctl.current();
+        app.global::<Shell>().invoke_hotkey("next-burst".into(), 1);
+        assert_ne!(ctl.current(), before);
+    }
+
+    #[test]
+    fn at_the_undo_limit_the_oldest_decision_gives_a_word_rather_than_going_quiet() {
+        let (app, ctl) = page(Recorder::new(review()));
+        {
+            let mut model = ctl.model.borrow_mut();
+            model.past = (0..500)
+                .map(|id| UndoEntry {
+                    id,
+                    group: None,
+                    changes: Vec::new(),
+                })
+                .collect();
+        }
+        ctl.mark_current(MarkValues {
+            stars: Some(2),
+            ..MarkValues::default()
+        });
+        assert_eq!(ctl.model.borrow().undo_limit_hit, 1);
+        let toasts = app.global::<Shell>().get_toasts();
+        let texts: Vec<String> = (0..toasts.row_count())
+            .filter_map(|at| toasts.row_data(at))
+            .map(|note| note.text.to_string())
+            .collect();
+        assert!(
+            texts.iter().any(|text| text.contains("Undo limit reached")),
+            "the limit is said once: {texts:?}"
+        );
+    }
+
+    #[test]
+    fn the_toolbars_search_reaches_the_one_filtered_model() {
+        let (app, ctl) = page(Recorder::new(review()));
+        app.global::<ReviewTopState>()
+            .invoke_filters_changed("IMG_0004".into(), "bursts".into(), "frame".into(), 2);
+        let model = ctl.model.borrow();
+        assert_eq!(model.filters.search, "IMG_0004");
+        assert_eq!(model.visible().len(), 1);
+        assert_eq!(model.visible()[0].id, 4);
+    }
+}

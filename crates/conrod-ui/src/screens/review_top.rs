@@ -55,7 +55,9 @@ use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
 use crate::bridge::api::Api;
 use crate::bridge::EngineApi;
-use crate::{App, ReviewMenuRow, ReviewStepSeg, ReviewTopState, Shell, Status};
+use crate::{
+    App, ReviewBodyState, ReviewMenuRow, ReviewStepSeg, ReviewTopState, Shell, Status,
+};
 
 /// What the primary split button does when its main half is pressed. React
 /// picks one of the five by the album's state (`Review.tsx:838-864`).
@@ -924,6 +926,18 @@ impl ReviewCtl {
             .set_last_action(action.to_string().into());
     }
 
+    /// Tell the Review body (L41) that a toolbar consumer changed: the search,
+    /// the grouping, the order or the cell size.
+    fn notify_filters(&self, app: &App) {
+        let state = self.state();
+        app.global::<ReviewTopState>().invoke_filters_changed(
+            state.search.clone().into(),
+            state.grouping.clone().into(),
+            state.sort.clone().into(),
+            state.cell as i32,
+        );
+    }
+
     /// Fill every property the bar reads, and the four menus' rows.
     fn push(&self) {
         let Some(app) = self.app.upgrade() else {
@@ -1368,10 +1382,12 @@ impl ReviewCtl {
                 "toggle_auto_advance" => {
                     self.state().auto_advance = on;
                     self.push();
+                    app.global::<ReviewBodyState>().set_auto_advance(on);
                 }
                 "toggle_cross_stacks" => {
                     self.state().cross_stacks = on;
                     self.push();
+                    app.global::<ReviewBodyState>().set_cross_stacks(on);
                 }
                 _ => self.pick(app, id),
             }
@@ -1457,28 +1473,44 @@ fn wire(ctl: &Rc<ReviewCtl>) {
     let ui = app.global::<ReviewTopState>();
     {
         let ctl = ctl.clone();
+        let weak = ctl.app.clone();
         ui.on_search_edited(move |text| {
             ctl.state().search = text.to_string();
+            if let Some(app) = weak.upgrade() {
+                ctl.notify_filters(&app);
+            }
         });
     }
     {
         let ctl = ctl.clone();
+        let weak = ctl.app.clone();
         ui.on_grouping_picked(move |id| {
             ctl.state().grouping = id.to_string();
             ctl.push();
+            if let Some(app) = weak.upgrade() {
+                ctl.notify_filters(&app);
+            }
         });
     }
     {
         let ctl = ctl.clone();
+        let weak = ctl.app.clone();
         ui.on_sort_picked(move |id| {
             ctl.state().sort = id.to_string();
             ctl.push();
+            if let Some(app) = weak.upgrade() {
+                ctl.notify_filters(&app);
+            }
         });
     }
     {
         let ctl = ctl.clone();
+        let weak = ctl.app.clone();
         ui.on_cell_changed(move |index| {
             ctl.state().cell = index.clamp(0, 4) as usize;
+            if let Some(app) = weak.upgrade() {
+                ctl.notify_filters(&app);
+            }
         });
     }
     {

@@ -430,6 +430,7 @@ fn run() -> Result<(), String> {
     // would hide.
     let inspector_state = cli.state.clone();
     let inspector_force = cli.mock || cli.state.is_some();
+    let review_state = cli.state.clone();
     let shoot_settings_demo = cli.sheet.as_deref() == Some("shoot-settings")
         || cli.page.eq_ignore_ascii_case("shoot-settings");
     let known_sample = cli.mock;
@@ -524,6 +525,11 @@ fn run() -> Result<(), String> {
                         // title, steps, counts and the four menus over it.
                         if review_page {
                             screens::review_top::install(&app, Some(engine.clone()));
+                            screens::review::install(
+                                &app,
+                                Some(engine.clone()),
+                                review_state.as_deref(),
+                            );
                         }
                         // The Review inspector (L42): head, decide, stars,
                         // the Photo/Subjects/Burst tabs over the same album.

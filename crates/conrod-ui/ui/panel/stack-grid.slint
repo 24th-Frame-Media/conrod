@@ -103,6 +103,10 @@ export global StacksState {
 
     /// A card was clicked: its stack index.
     callback card-toggled(int);
+    /// The frame the grid is on: its id, -1 for none.
+    in-out property <int> selected-id: -1;
+    /// The grid moved to another frame: its id.
+    callback selected-changed(int);
     /// The singleton's keep/cull pill: frame id and keep.
     callback decided(int, bool);
     /// The suggested keeper: frame id.

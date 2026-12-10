@@ -129,6 +129,9 @@ export global ReviewTopState {
     callback grouping-picked(string);
     callback sort-picked(string);
     callback cell-changed(int);
+    /// The four toolbar consumers changed: search, group, order and cell
+    /// index. The Review body (L41) owns the model behind them.
+    callback filters-changed(string, string, string, int);
     callback primary-clicked();
     /// A menu row was pressed: its id.
     callback menu-picked(string);
@@ -812,11 +815,12 @@ export component ReviewTop inherits Rectangle {
             background: Theme.border;
         }
 
-        // L40b: the decide strip and the filter sections. Their slot, kept
-        // empty for that lane; the grid body under them is L41's.
+        // L40b/L41: the decide strip, the filters and the grid body under
+        // the bar. `@children` is where the page's body lane lands.
         body := Rectangle {
             vertical-stretch: 1;
             background: Theme.canvas;
+            @children
         }
     }
 

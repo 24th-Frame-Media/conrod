@@ -23,6 +23,7 @@ pub mod library;
 pub mod lightroom;
 pub mod lightroom_import;
 pub mod review_sheets;
+pub mod review;
 pub mod review_top;
 pub mod scan;
 pub mod scan_flow;
