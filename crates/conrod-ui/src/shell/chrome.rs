@@ -150,11 +150,9 @@ mod tests {
     #[test]
     fn the_title_bar_and_its_window_controls_are_found_by_accessible_label() {
         let app = crate::testing::window();
-        let bar = i_slint_backend_testing::ElementHandle::find_by_accessible_label(
-            &app,
-            "You are here",
-        )
-        .count();
+        let bar =
+            i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, "You are here")
+                .count();
         assert_eq!(bar, 1, "the title bar carries its accessible label");
         let controls = i_slint_backend_testing::ElementHandle::find_by_accessible_label(
             &app,

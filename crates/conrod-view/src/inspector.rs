@@ -498,7 +498,10 @@ mod tests {
             ReviewKind::MotorsportPeople
         );
         assert_eq!(review_kind("event", true, true, true), ReviewKind::Mixed);
-        assert_eq!(ReviewKind::parse("motorsport+people").id(), "motorsport+people");
+        assert_eq!(
+            ReviewKind::parse("motorsport+people").id(),
+            "motorsport+people"
+        );
         assert_eq!(ReviewKind::parse("nonsense"), ReviewKind::Mixed);
     }
 
@@ -513,12 +516,12 @@ mod tests {
         ];
         let kept = |kind: ReviewKind| {
             let filtered = filter_by_kind(&dets, kind);
-            filtered
-                .iter()
-                .map(|d| d.cls.clone())
-                .collect::<Vec<_>>()
+            filtered.iter().map(|d| d.cls.clone()).collect::<Vec<_>>()
         };
-        assert_eq!(kept(ReviewKind::Portrait), vec![Some("person".to_string()), Some("eye".to_string())]);
+        assert_eq!(
+            kept(ReviewKind::Portrait),
+            vec![Some("person".to_string()), Some("eye".to_string())]
+        );
         assert_eq!(
             kept(ReviewKind::Motorsport),
             vec![
@@ -553,7 +556,10 @@ mod tests {
             classifier_line(Some(&with)).as_deref(),
             Some("Classifier: Ford Falcon FG")
         );
-        assert_eq!(classifier_line(Some(&facts(None, None, None, None, None))), None);
+        assert_eq!(
+            classifier_line(Some(&facts(None, None, None, None, None))),
+            None
+        );
         assert_eq!(classifier_line(None), None);
     }
 
@@ -582,10 +588,7 @@ mod tests {
         assert!(!rows.iter().any(|row| row.label == "Camera"));
         let rows = detail_rows(Some(&frame), &[frame.clone(), frame.clone()]);
         assert_eq!(rows[2].value, "0");
-        let bare = detail_rows(
-            Some(&Frame::default()),
-            &[],
-        );
+        let bare = detail_rows(Some(&Frame::default()), &[]);
         assert_eq!(bare[0].value, "None");
         assert_eq!(bare[1].value, "None");
         assert_eq!(bare[2].value, "None");

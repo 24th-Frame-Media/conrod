@@ -23,8 +23,8 @@ use std::sync::Arc;
 use conrod_view::i18n::{fmt_number, t};
 use conrod_view::shot::{format_aperture, format_shutter};
 use conrod_view::shot_stats::{
-    af_parts, bucket_rows, camera_rows, exposure_chips, exposure_tiles, lens_rows,
-    quality_parts, shoot_mini_stats, shoot_tiles, GearRow, StatsTile,
+    af_parts, bucket_rows, camera_rows, exposure_chips, exposure_tiles, lens_rows, quality_parts,
+    shoot_mini_stats, shoot_tiles, GearRow, StatsTile,
 };
 use conrod_view::types::ShootStats;
 use serde_json::json;
@@ -193,11 +193,7 @@ fn sync_lede(app: &App, album: &str) {
         if album.is_empty() {
             t("This shoot", None, None)
         } else {
-            t(
-                "For “{album}”",
-                Some(&[("album", album.to_string())]),
-                None,
-            )
+            t("For “{album}”", Some(&[("album", album.to_string())]), None)
         }
         .into(),
     );
@@ -227,9 +223,7 @@ fn gear_rows(items: Vec<GearRow>) -> Vec<GearRowView> {
         .collect()
 }
 
-fn buckets(
-    rows: Vec<conrod_view::shot_stats::BucketRow>,
-) -> Vec<BucketRowView> {
+fn buckets(rows: Vec<conrod_view::shot_stats::BucketRow>) -> Vec<BucketRowView> {
     rows.into_iter()
         .map(|row| BucketRowView {
             label: row.label.into(),
@@ -259,8 +253,18 @@ fn fill(app: &App, stats: &ShootStats) {
     };
     let exposure = tiles(exposure_tiles(Some(stats)));
     let frames = stats.frames.map(|frames| frames as f64);
-    let f_stops = buckets(bucket_rows(&stats.f_numbers, format_aperture, frames, BUCKETS));
-    let shutters = buckets(bucket_rows(&stats.shutters, format_shutter, frames, BUCKETS));
+    let f_stops = buckets(bucket_rows(
+        &stats.f_numbers,
+        format_aperture,
+        frames,
+        BUCKETS,
+    ));
+    let shutters = buckets(bucket_rows(
+        &stats.shutters,
+        format_shutter,
+        frames,
+        BUCKETS,
+    ));
     let chips = exposure_chips(Some(stats));
     let quality = quality_parts(Some(stats));
     let mini = shoot_mini_stats(Some(stats));
@@ -269,8 +273,9 @@ fn fill(app: &App, stats: &ShootStats) {
     let has_gear = !cameras.is_empty() || !lenses.rows.is_empty();
     let has_exposure =
         !exposure.is_empty() || !f_stops.is_empty() || !shutters.is_empty() || !chips.is_empty();
-    let has_quality =
-        !quality.is_empty() || !mini.is_empty() || af.as_ref().is_some_and(|af| !af.items.is_empty());
+    let has_quality = !quality.is_empty()
+        || !mini.is_empty()
+        || af.as_ref().is_some_and(|af| !af.items.is_empty());
     let has_data = !hero.is_empty() || has_gear || has_exposure || has_quality;
 
     state.set_has_data(has_data);
@@ -435,7 +440,10 @@ mod tests {
         let ctl = install(&app);
         attach(&ctl, mock());
         let state = app.global::<ShootStatsState>();
-        assert!(!state.get_loading(), "a closed sheet reads nothing on attach");
+        assert!(
+            !state.get_loading(),
+            "a closed sheet reads nothing on attach"
+        );
 
         app.global::<Shell>().set_sheet_shoot_stats(true);
         ctl.load();

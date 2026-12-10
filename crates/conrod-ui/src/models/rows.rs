@@ -56,7 +56,14 @@ pub fn from_review(review: &Review) -> Vec<Row> {
                 .copied()
                 .filter(|frame| !rejected(frame, &facts))
                 .collect();
-            if !live.is_empty() && live.iter().map(|f| review::frame_stars(f)).max().unwrap_or(0) < KEEPER_STARS {
+            if !live.is_empty()
+                && live
+                    .iter()
+                    .map(|f| review::frame_stars(f))
+                    .max()
+                    .unwrap_or(0)
+                    < KEEPER_STARS
+            {
                 soft.extend(group.iter().map(|frame| frame.id));
             }
         }
@@ -92,16 +99,17 @@ fn keepers_of(group: &[&ReviewFrame], facts: &HashMap<i64, ReviewFrameFacts>) ->
     }
     group
         .iter()
-        .filter(|frame| {
-            frame.rejected == 0 && facts.get(&frame.id).is_some_and(|facts| facts.pick)
-        })
+        .filter(|frame| frame.rejected == 0 && facts.get(&frame.id).is_some_and(|facts| facts.pick))
         .map(|frame| frame.id)
         .collect()
 }
 
 /// A frame is set aside by a hand reject or the engine's cull.
 fn rejected(frame: &ReviewFrame, facts: &HashMap<i64, ReviewFrameFacts>) -> bool {
-    frame.rejected != 0 || facts.get(&frame.id).is_some_and(|facts| facts.cull.is_some())
+    frame.rejected != 0
+        || facts
+            .get(&frame.id)
+            .is_some_and(|facts| facts.cull.is_some())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -155,7 +163,10 @@ fn row(
             ranks.get(&frame.id).copied().unwrap_or(0) as i32
         },
         panning: fact.is_some_and(|f| f.panned),
-        sharp_end: fact.and_then(|f| f.sharp_end.clone()).unwrap_or_default().into(),
+        sharp_end: fact
+            .and_then(|f| f.sharp_end.clone())
+            .unwrap_or_default()
+            .into(),
         soft: soft_frame,
         af_miss,
         set_kind: frame.set_kind.clone().unwrap_or_default().into(),
@@ -178,10 +189,7 @@ fn row(
 
 /// The car facts under a frame, as `FrameChips` shows them.
 fn chips_of(facts: &ReviewFrameFacts) -> ThumbChips {
-    let swatch = facts
-        .colour_css
-        .as_deref()
-        .and_then(parse_css_colour);
+    let swatch = facts.colour_css.as_deref().and_then(parse_css_colour);
     ThumbChips {
         plate: facts.plate.clone().unwrap_or_default().into(),
         number: facts.number.clone().unwrap_or_default().into(),
@@ -207,7 +215,12 @@ fn parse_css_colour(text: &str) -> Option<slint::Color> {
             Some(slint::Color::from_rgb_u8(part(0)?, part(1)?, part(2)?))
         }
         6 => Some(slint::Color::from_rgb_u8(byte(0)?, byte(2)?, byte(4)?)),
-        8 => Some(slint::Color::from_argb_u8(byte(6)?, byte(0)?, byte(2)?, byte(4)?)),
+        8 => Some(slint::Color::from_argb_u8(
+            byte(6)?,
+            byte(0)?,
+            byte(2)?,
+            byte(4)?,
+        )),
         _ => None,
     }
 }
@@ -258,7 +271,10 @@ mod tests {
         assert_eq!(keeper.thumb.verdict, "good");
         assert_eq!(keeper.aspect, 4000.0 / 6000.0);
         assert_eq!(keeper.thumb.name, "frame-1.CR3");
-        assert_eq!(keeper.thumb_path.as_deref(), Some(std::path::Path::new("/thumbs/1.jpg")));
+        assert_eq!(
+            keeper.thumb_path.as_deref(),
+            Some(std::path::Path::new("/thumbs/1.jpg"))
+        );
     }
 
     #[test]
@@ -323,13 +339,22 @@ mod tests {
         assert_eq!(chips.team.as_str(), "Falcon");
         assert_eq!(chips.colour.as_str(), "Red");
         assert!(chips.has_swatch);
-        assert_eq!(chips.colour_swatch, slint::Color::from_rgb_u8(0xcc, 0x22, 0x22));
+        assert_eq!(
+            chips.colour_swatch,
+            slint::Color::from_rgb_u8(0xcc, 0x22, 0x22)
+        );
     }
 
     #[test]
     fn a_css_colour_is_read_in_its_three_forms_and_refused_otherwise() {
-        assert_eq!(parse_css_colour("#abc"), Some(slint::Color::from_rgb_u8(0xaa, 0xbb, 0xcc)));
-        assert_eq!(parse_css_colour("#112233"), Some(slint::Color::from_rgb_u8(0x11, 0x22, 0x33)));
+        assert_eq!(
+            parse_css_colour("#abc"),
+            Some(slint::Color::from_rgb_u8(0xaa, 0xbb, 0xcc))
+        );
+        assert_eq!(
+            parse_css_colour("#112233"),
+            Some(slint::Color::from_rgb_u8(0x11, 0x22, 0x33))
+        );
         assert_eq!(
             parse_css_colour("#11223380"),
             Some(slint::Color::from_argb_u8(0x80, 0x11, 0x22, 0x33))

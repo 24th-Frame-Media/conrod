@@ -173,10 +173,7 @@ pub fn search_rows<'a>(rows: &'a [KnownVehicle], search: &str) -> Vec<&'a KnownV
 /// The row an added plate already names, case-insensitively
 /// (`Known.tsx:196`). Adding over it opens the merge dialog instead of
 /// overwriting.
-pub fn existing_for_plate<'a>(
-    rows: &'a [KnownVehicle],
-    plate: &str,
-) -> Option<&'a KnownVehicle> {
+pub fn existing_for_plate<'a>(rows: &'a [KnownVehicle], plate: &str) -> Option<&'a KnownVehicle> {
     let plate = normalise_plate(plate);
     rows.iter().find(|row| row.plate.to_uppercase() == plate)
 }
@@ -288,7 +285,11 @@ pub fn saved_toast(plate: &str) -> String {
 
 /// `{plate} removed` (`Known.tsx:188`).
 pub fn removed_toast(plate: &str) -> String {
-    t("{plate} removed", Some(&[("plate", plate.to_string())]), None)
+    t(
+        "{plate} removed",
+        Some(&[("plate", plate.to_string())]),
+        None,
+    )
 }
 
 /// `Updated plate to {plate}` (`Known.tsx:223`).
@@ -453,11 +454,7 @@ pub fn merge_subtitle(a_plate: &str, b_plate: &str) -> String {
 
 /// A merged field's placeholder (`Known.tsx:138`).
 pub fn merge_placeholder(key: &str) -> String {
-    t(
-        "Merged {field}",
-        Some(&[("field", field_label(key))]),
-        None,
-    )
+    t("Merged {field}", Some(&[("field", field_label(key))]), None)
 }
 
 /// The dialog's primary words (`Known.tsx:150`): the plate upper-cased, or
@@ -525,7 +522,10 @@ mod tests {
     #[test]
     fn adding_an_existing_plate_finds_the_row() {
         let rows = rows();
-        assert_eq!(existing_for_plate(&rows, " apx88 ").map(|r| r.plate.as_str()), Some("APX88"));
+        assert_eq!(
+            existing_for_plate(&rows, " apx88 ").map(|r| r.plate.as_str()),
+            Some("APX88")
+        );
         assert!(existing_for_plate(&rows, "NEW1").is_none());
     }
 
@@ -572,7 +572,10 @@ mod tests {
     /// that car's trimmed value; B is inactive when both cars agree.
     #[test]
     fn the_choice_buttons_mark_the_value_they_hold() {
-        assert_eq!(choice_marks("Ford", "Ford Performance", "Ford"), (true, false));
+        assert_eq!(
+            choice_marks("Ford", "Ford Performance", "Ford"),
+            (true, false)
+        );
         assert_eq!(
             choice_marks("Ford", "Ford Performance", "Ford Performance"),
             (false, true)
@@ -701,7 +704,10 @@ mod tests {
     fn the_count_and_the_remove_all_confirm_carry_the_numbers() {
         assert_eq!(count_sentence(6, 6), "6 of 6 vehicles");
         assert_eq!(count_sentence(1, 1), "1 of 1 vehicle");
-        assert_eq!(count_parts(3, 6), ("3".to_string(), "of 6 vehicles".to_string()));
+        assert_eq!(
+            count_parts(3, 6),
+            ("3".to_string(), "of 6 vehicles".to_string())
+        );
         assert_eq!(count_title(1), "1 known vehicle");
         assert_eq!(count_title(6), "6 known vehicles");
         assert_eq!(remove_all_title(), "Remove all known vehicles?");

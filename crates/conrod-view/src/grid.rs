@@ -870,10 +870,7 @@ mod tests {
         // At the top, a 500 tall sheet shows rows 0 to 2.
         assert_eq!(visible(0.0, 500.0, cell, cols, count, 0.0), Some((0, 10)));
         // Half a row down still shows the first row's top edge.
-        assert_eq!(
-            visible(100.0, pitch, cell, cols, count, 0.0),
-            Some((0, 7))
-        );
+        assert_eq!(visible(100.0, pitch, cell, cols, count, 0.0), Some((0, 7)));
         // Scrolled past the first row exactly: the second row alone,
         // with the third's top edge.
         assert_eq!(
@@ -1356,10 +1353,7 @@ mod tests {
         let l = Layout::new(cell, 4, 12, &[], aspect);
         assert_eq!(l.line(0), Some((0.0, 120.0)));
         assert_eq!(l.line(1), Some((row_pitch(120.0), cell)));
-        assert_eq!(
-            l.line(2),
-            Some((row_pitch(120.0) + row_pitch(cell), 120.0))
-        );
+        assert_eq!(l.line(2), Some((row_pitch(120.0) + row_pitch(cell), 120.0)));
         // Every frame of the row is at its top.
         for i in 4..8 {
             assert_eq!(l.place(i).unwrap().y, row_pitch(120.0), "{i}");

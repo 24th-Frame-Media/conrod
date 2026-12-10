@@ -1672,9 +1672,7 @@ pub(crate) fn identify_stage(
                                 // the fine-tuned pair when it is installed, and
                                 // fall back to the road head rather than skip.
                                 let mut race_pair = false;
-                                let pair = if vision_settings
-                                    .scan_profile
-                                    .starts_with("motorsport")
+                                let pair = if vision_settings.scan_profile.starts_with("motorsport")
                                 {
                                     match (
                                         conrod_core::models::find(

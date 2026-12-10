@@ -82,8 +82,8 @@ mod platform {
     use std::rc::Rc;
 
     use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    use slint::ComponentHandle;
     use slint::winit_030::WinitWindowAccessor;
+    use slint::ComponentHandle;
     use windows::Win32::Foundation::HWND;
     use windows::Win32::System::Com::{
         CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
@@ -92,7 +92,7 @@ mod platform {
         ITaskbarList3, TaskbarList, TBPF_NOPROGRESS, TBPF_NORMAL, TBPF_PAUSED,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        FlashWindowEx, FLASHWINFO, FLASHWINFO_FLAGS, FLASHW_TRAY, FLASHW_TIMERNOFG,
+        FlashWindowEx, FLASHWINFO, FLASHWINFO_FLAGS, FLASHW_TIMERNOFG, FLASHW_TRAY,
     };
 
     use super::{progress, ProgressState};
@@ -259,7 +259,13 @@ mod tests {
 
     #[test]
     fn idle_and_unrelated_work_leave_no_bar() {
-        assert_eq!(progress(&[]), TaskProgress { state: ProgressState::None, percent: 0 });
+        assert_eq!(
+            progress(&[]),
+            TaskProgress {
+                state: ProgressState::None,
+                percent: 0
+            }
+        );
         // A model download is not a scan: Tauri followed only these three.
         let other = [task("Downloading model", TaskState::Running, 5, 10)];
         assert_eq!(progress(&other).state, ProgressState::None);

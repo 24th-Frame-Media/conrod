@@ -67,10 +67,20 @@ struct CardState {
 
 /// One engine command's answer, sent back from its worker thread.
 enum CommandReply {
-    Rename { id: i64, label: String, result: anyhow::Result<()> },
+    Rename {
+        id: i64,
+        label: String,
+        result: anyhow::Result<()>,
+    },
     Rescan(anyhow::Result<()>),
-    Unqueue { album: String, result: anyhow::Result<()> },
-    Forget { id: i64, result: anyhow::Result<()> },
+    Unqueue {
+        album: String,
+        result: anyhow::Result<()>,
+    },
+    Forget {
+        id: i64,
+        result: anyhow::Result<()>,
+    },
 }
 
 /// The library page's state, shared by its Slint callbacks and the cover
@@ -301,7 +311,12 @@ impl LibraryCtl {
             let mut states = self.states.borrow_mut();
             states.retain(|id, _| jobs.iter().any(|job| job.id == *id));
         }
-        let attention_rows = self.rows_for(&groups.attention, &ctx, scanning_elsewhere, &attention_label);
+        let attention_rows = self.rows_for(
+            &groups.attention,
+            &ctx,
+            scanning_elsewhere,
+            &attention_label,
+        );
         let ready_rows = self.rows_for(&groups.ready, &ctx, scanning_elsewhere, &ready_label);
 
         let attention_model = Rc::new(VecModel::from(attention_rows.clone()));
@@ -504,7 +519,10 @@ impl LibraryCtl {
     fn deliver(&self, event: ThumbEvent) {
         match event {
             ThumbEvent::Ready {
-                id, picture, pending, ..
+                id,
+                picture,
+                pending,
+                ..
             } => {
                 drop(pending);
                 self.held.borrow_mut().remove(&id);
@@ -519,10 +537,7 @@ impl LibraryCtl {
                 self.refresh_row(id);
             }
             ThumbEvent::Failed {
-                id,
-                pending,
-                error,
-                ..
+                id, pending, error, ..
             } => {
                 drop(pending);
                 let tries = {
@@ -532,7 +547,9 @@ impl LibraryCtl {
                     *count
                 };
                 if tries < TRIES {
-                    self.retry_at.borrow_mut().insert(id, Instant::now() + RETRY);
+                    self.retry_at
+                        .borrow_mut()
+                        .insert(id, Instant::now() + RETRY);
                     self.held.borrow_mut().remove(&id);
                     return;
                 }
@@ -587,11 +604,7 @@ impl LibraryCtl {
     }
 
     fn find(&self, id: i64) -> Option<Job> {
-        self.jobs
-            .borrow()
-            .iter()
-            .find(|job| job.id == id)
-            .cloned()
+        self.jobs.borrow().iter().find(|job| job.id == id).cloned()
     }
 
     fn ask_forget(self: &Rc<Self>, id: i64) {
@@ -765,13 +778,15 @@ impl LibraryCtl {
         }
         self.cancel_prompt();
         let worker_label = label.clone();
-        let called = self.call("rename_job", json!({ "jobId": id, "label": label }), move |result| {
-            CommandReply::Rename {
+        let called = self.call(
+            "rename_job",
+            json!({ "jobId": id, "label": label }),
+            move |result| CommandReply::Rename {
                 id,
                 label: worker_label,
                 result,
-            }
-        });
+            },
+        );
         if !called {
             self.set_label(id, &label);
             self.publish();
@@ -1046,10 +1061,7 @@ pub fn install(app: &App, state: Option<&str>, sheet: Option<&str>) -> Rc<Librar
     let ctl = LibraryCtl::new(app);
     LibraryCtl::wire(&ctl);
     ctl.seed(state, sheet);
-    let size = app
-        .window()
-        .size()
-        .to_logical(app.window().scale_factor());
+    let size = app.window().size().to_logical(app.window().scale_factor());
     ctl.resized(size.width as f64);
     ctl.publish();
     ctl.apply_overlay(ctl.overlay.borrow().as_deref());
@@ -1074,12 +1086,8 @@ pub fn attach(ctl: &Rc<LibraryCtl>, engine: Arc<dyn EngineApi>) {
             ctl.active_job.replace(Some(active));
         }
         if let Some(queue) = status.get("queue").and_then(Value::as_array) {
-            ctl.queue.replace(
-                queue
-                    .iter()
-                    .filter_map(Value::as_i64)
-                    .collect::<Vec<i64>>(),
-            );
+            ctl.queue
+                .replace(queue.iter().filter_map(Value::as_i64).collect::<Vec<i64>>());
         }
     }
     ctl.engine.replace(Some(engine));
@@ -1117,8 +1125,22 @@ fn fixture_jobs() -> Vec<Job> {
     vec![
         job(1, "Challenge Bathurst", "done", 1284, 1284, 1_789_000_000.0),
         job(2, "Island Classic", "done", 612, 612, 1_786_000_000.0),
-        job(3, "Hillclimb Sprint Day", "scanning", 120, 62, 1_789_900_000.0),
-        job(4, "Summer Twilight Meet", "stopped", 340, 118, 1_783_000_000.0),
+        job(
+            3,
+            "Hillclimb Sprint Day",
+            "scanning",
+            120,
+            62,
+            1_789_900_000.0,
+        ),
+        job(
+            4,
+            "Summer Twilight Meet",
+            "stopped",
+            340,
+            118,
+            1_783_000_000.0,
+        ),
     ]
 }
 
@@ -1268,7 +1290,11 @@ mod tests {
         // No scan is running (the engine's active slot is empty), so the
         // stopped album offers to resume, as React's baseline does.
         assert!(count(&app, "Resume scan") > 0, "the stopped card's action");
-        assert_eq!(count(&app, "Add to queue"), 0, "nothing is queued behind a scan");
+        assert_eq!(
+            count(&app, "Add to queue"),
+            0,
+            "nothing is queued behind a scan"
+        );
         assert_eq!(
             count(&app, "Starts when the current scan finishes."),
             0,
@@ -1339,8 +1365,14 @@ mod tests {
         type_text(&app, "island");
         assert!(count(&app, "Island Classic") > 0, "the match stays");
         assert_eq!(count(&app, "Challenge Bathurst"), 0, "the rest is filtered");
-        assert!(count(&app, "Needs attention · 2") == 0, "an empty group is gone");
-        assert!(count(&app, "Ready to review · 1") > 0, "the group count follows");
+        assert!(
+            count(&app, "Needs attention · 2") == 0,
+            "an empty group is gone"
+        );
+        assert!(
+            count(&app, "Ready to review · 1") > 0,
+            "the group count follows"
+        );
     }
 
     #[test]
@@ -1371,13 +1403,19 @@ mod tests {
         click_label(&app, "Album options");
         assert!(count(&app, "Rename album") > 0, "the menu is open");
         click_label(&app, "Rename album");
-        assert!(count(&app, "Rename album to:") > 0, "the prompt sheet is up");
+        assert!(
+            count(&app, "Rename album to:") > 0,
+            "the prompt sheet is up"
+        );
         assert!(count(&app, "Album name") > 0, "the field is named");
 
         app.set_prompt_value("Hillclimb Sprint".into());
         click_label(&app, "Rename");
         settle(&app);
-        assert!(count(&app, "Hillclimb Sprint") > 0, "the card carries the new name");
+        assert!(
+            count(&app, "Hillclimb Sprint") > 0,
+            "the card carries the new name"
+        );
         assert!(count(&app, "Album renamed.") > 0, "the toast says so");
         assert_eq!(count(&app, "Rename album to:"), 0, "the sheet closed");
     }
@@ -1450,7 +1488,10 @@ mod tests {
     fn the_confirm_state_opens_the_forget_sheet_over_the_wall() {
         let app = page(Some("confirm"));
         assert!(count(&app, "Forget this album?") > 0);
-        assert!(count(&app, "Hillclimb Sprint Day") > 0, "the wall is behind it");
+        assert!(
+            count(&app, "Hillclimb Sprint Day") > 0,
+            "the wall is behind it"
+        );
         press(&app, Key::Escape);
         settle(&app);
         assert_eq!(count(&app, "Forget this album?"), 0, "Escape cancels");

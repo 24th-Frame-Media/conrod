@@ -44,8 +44,8 @@ use conrod_view::side_filters;
 use conrod_view::stacks::{self, Stack};
 use conrod_view::types::{Frame, Review};
 use conrod_view::undo::{
-    self, at_limit, capture, record_batch, BatchOptions, MarkValues, Touched, UndoChange, UndoEntry,
-    UNDO_LIMIT,
+    self, at_limit, capture, record_batch, BatchOptions, MarkValues, Touched, UndoChange,
+    UndoEntry, UNDO_LIMIT,
 };
 use serde_json::{json, Value};
 use slint::{ComponentHandle, Model as SlintModel, ModelRc, SharedString, VecModel};
@@ -328,8 +328,11 @@ impl Model {
             "dupes" => stacks::build_stacks(&frames, &self.facts, &self.keepers, all, true),
             "vehicles" => {
                 let seen: HashSet<i64> = frames.iter().map(|frame| frame.id).collect();
-                let order: HashMap<i64, usize> =
-                    frames.iter().enumerate().map(|(at, f)| (f.id, at)).collect();
+                let order: HashMap<i64, usize> = frames
+                    .iter()
+                    .enumerate()
+                    .map(|(at, f)| (f.id, at))
+                    .collect();
                 let mut groups = review::vehicle_groups(&self.review, &seen, false);
                 groups.sort_by_key(|group| {
                     group
@@ -553,12 +556,10 @@ impl ReviewCtl {
     /// Whether the grid can take a press: not loading, a frame visible.
     fn can_act(&self) -> bool {
         let model = self.model.borrow();
-        conrod_view::grid_guard::can_use_grid(Some(
-            conrod_view::grid_guard::GridGuardInput {
-                loading: model.loading,
-                frames: Some(&model.visible()),
-            },
-        ))
+        conrod_view::grid_guard::can_use_grid(Some(conrod_view::grid_guard::GridGuardInput {
+            loading: model.loading,
+            frames: Some(&model.visible()),
+        }))
     }
 
     fn current(&self) -> Option<i64> {
@@ -582,7 +583,10 @@ impl ReviewCtl {
             model.review = payload;
             model.rebuild();
             let shown = model.visible();
-            if model.selected.is_none_or(|id| !shown.iter().any(|f| f.id == id)) {
+            if model
+                .selected
+                .is_none_or(|id| !shown.iter().any(|f| f.id == id))
+            {
                 model.selected = shown.first().map(|frame| frame.id);
             }
             model.prune(&shown);
@@ -656,7 +660,8 @@ impl ReviewCtl {
         let hit = self.model.borrow().undo_limit_hit;
         {
             let mut model = self.model.borrow_mut();
-            let entries: Vec<UndoChange> = changes.iter().map(|change| model.entry(change)).collect();
+            let entries: Vec<UndoChange> =
+                changes.iter().map(|change| model.entry(change)).collect();
             model.record(entries, "batch");
         }
         self.warn_limit(hit);
@@ -690,7 +695,8 @@ impl ReviewCtl {
         let hit = self.model.borrow().undo_limit_hit;
         let entries: Vec<UndoChange> = {
             let mut model = self.model.borrow_mut();
-            let entries: Vec<UndoChange> = changes.iter().map(|change| model.entry(change)).collect();
+            let entries: Vec<UndoChange> =
+                changes.iter().map(|change| model.entry(change)).collect();
             model.record(entries.clone(), "bulk");
             for change in &changes {
                 model.patch(change);
@@ -713,7 +719,11 @@ impl ReviewCtl {
             let mut model = self.model.borrow_mut();
             for id in &failed {
                 if let Some(entry) = restore.get(id) {
-                    model.patch(&Change::replay(entry.id, entry.restore.clone(), &entry.after));
+                    model.patch(&Change::replay(
+                        entry.id,
+                        entry.restore.clone(),
+                        &entry.after,
+                    ));
                 }
             }
             // Nothing landed: do not leave an undo step that would do nothing.
@@ -731,8 +741,10 @@ impl ReviewCtl {
     fn undo(&self) -> Option<i64> {
         let step = {
             let mut model = self.model.borrow_mut();
-            let step =
-                undo::undo(std::mem::take(&mut model.past), std::mem::take(&mut model.future))?;
+            let step = undo::undo(
+                std::mem::take(&mut model.past),
+                std::mem::take(&mut model.future),
+            )?;
             model.past = step.past.clone();
             model.future = step.future.clone();
             step
@@ -750,8 +762,10 @@ impl ReviewCtl {
     fn redo(&self) -> Option<i64> {
         let step = {
             let mut model = self.model.borrow_mut();
-            let step =
-                undo::redo(std::mem::take(&mut model.past), std::mem::take(&mut model.future))?;
+            let step = undo::redo(
+                std::mem::take(&mut model.past),
+                std::mem::take(&mut model.future),
+            )?;
             model.past = step.past.clone();
             model.future = step.future.clone();
             step
@@ -863,9 +877,8 @@ impl ReviewCtl {
         let next = {
             let model = self.model.borrow();
             let frames = model.visible();
-            let undecided = |frame: &Frame| {
-                stacks::decision_of(frame, model.fact(frame.id)) == "undecided"
-            };
+            let undecided =
+                |frame: &Frame| stacks::decision_of(frame, model.fact(frame.id)) == "undecided";
             if !model.stacked() {
                 let base = model.selected;
                 base.and_then(|id| stacks::next_undecided(&frames, id, undecided, 1, true))
@@ -878,8 +891,10 @@ impl ReviewCtl {
             } else {
                 let stack_list = model.nav_stacks();
                 let leads: Vec<Frame> = stack_list.iter().map(|stack| stack.lead.clone()).collect();
-                let by_lead: HashMap<i64, Stack> =
-                    stack_list.iter().map(|stack| (stack.lead.id, stack.clone())).collect();
+                let by_lead: HashMap<i64, Stack> = stack_list
+                    .iter()
+                    .map(|stack| (stack.lead.id, stack.clone()))
+                    .collect();
                 let stack_undecided = |frame: &Frame| {
                     by_lead.get(&frame.id).is_some_and(|stack| {
                         !stack.frames.iter().any(|f| f.picked != 0)
@@ -1134,13 +1149,19 @@ impl ReviewCtl {
             let members = model.stack_frames_of(frame);
             let changes = decisions::stack_decision(
                 &members,
-                if keep { KeepId::Frame(target) } else { KeepId::Cull },
+                if keep {
+                    KeepId::Frame(target)
+                } else {
+                    KeepId::Cull
+                },
             );
             let settled: HashSet<i64> = changes.iter().map(|change| change.id).collect();
             let current_lead = model.stack_of(target).map(|stack| stack.lead.id);
             let nav = model.nav_stacks();
-            let by_lead: HashMap<i64, Stack> =
-                nav.iter().map(|stack| (stack.lead.id, stack.clone())).collect();
+            let by_lead: HashMap<i64, Stack> = nav
+                .iter()
+                .map(|stack| (stack.lead.id, stack.clone()))
+                .collect();
             let holds = |lead: &Frame| {
                 by_lead.get(&lead.id).is_some_and(|stack| {
                     stack.frames.iter().any(|frame| {
@@ -1258,10 +1279,7 @@ impl ReviewCtl {
         );
         body.set_frame_picked(frame.is_some_and(|frame| frame.picked != 0));
         body.set_frame_rejected(frame.is_some_and(|frame| {
-            frame.rejected != 0
-                || model
-                    .fact(frame.id)
-                    .is_some_and(|fact| fact.cull.is_some())
+            frame.rejected != 0 || model.fact(frame.id).is_some_and(|fact| fact.cull.is_some())
         }));
         body.set_frame_stars(frame.map(review::frame_stars).unwrap_or(0) as i32);
         body.set_stacked(stacked);
@@ -1289,7 +1307,10 @@ impl ReviewCtl {
             if model.picked.is_empty() {
                 String::new()
             } else {
-                format!(" · {}", selection::selection_count_label(model.picked.len()))
+                format!(
+                    " · {}",
+                    selection::selection_count_label(model.picked.len())
+                )
             }
             .into(),
         );
@@ -1300,19 +1321,14 @@ impl ReviewCtl {
             .into_iter()
             .map(|key| key.to_string())
             .collect();
-        let scan_task = model_items(&job.get_tasks())
-            .into_iter()
-            .find(|task| {
-                (task.state == "running" || task.state == "paused")
-                    && task.label.starts_with("Scanning")
-            });
-        let identify_task = model_items(&job.get_tasks())
-            .into_iter()
-            .find(|task| {
-                (task.state == "running" || task.state == "paused")
-                    && (task.label.starts_with("Identifying")
-                        || task.label.starts_with("Reading"))
-            });
+        let scan_task = model_items(&job.get_tasks()).into_iter().find(|task| {
+            (task.state == "running" || task.state == "paused")
+                && task.label.starts_with("Scanning")
+        });
+        let identify_task = model_items(&job.get_tasks()).into_iter().find(|task| {
+            (task.state == "running" || task.state == "paused")
+                && (task.label.starts_with("Identifying") || task.label.starts_with("Reading"))
+        });
         let scanning = scan_task.is_some()
             || operations
                 .iter()
@@ -1571,11 +1587,7 @@ impl ReviewCtl {
                     value: item.value.clone().into(),
                     label: if *kind == "person" {
                         if item.who.is_empty() {
-                            t(
-                                "Person {n}",
-                                Some(&[("n", (index + 1).to_string())]),
-                                None,
-                            )
+                            t("Person {n}", Some(&[("n", (index + 1).to_string())]), None)
                         } else {
                             item.who.clone()
                         }
@@ -1670,7 +1682,11 @@ pub fn install(app: &App, engine: Option<Arc<dyn EngineApi>>, state: Option<&str
         .and_then(|value| value.get("settings").cloned())
         .unwrap_or(Value::Null);
     let review = engine.review(album).unwrap_or_default();
-    let grouping = if state == Some("flat") { "flat" } else { "bursts" };
+    let grouping = if state == Some("flat") {
+        "flat"
+    } else {
+        "bursts"
+    };
     let ctl = Rc::new(ReviewCtl {
         app: app.as_weak(),
         api,
@@ -1792,29 +1808,27 @@ fn wire(ctl: &Rc<ReviewCtl>) {
     // its own selection and announces the picked rows after every change.
     {
         let ctl = ctl.clone();
-        app.global::<GridState>()
-            .on_selection_changed(move |rows| {
-                let ids = ctl.model.borrow().row_ids.clone();
-                let picked: Vec<i64> = model_items(&rows)
-                    .iter()
-                    .filter_map(|row| ids.get(*row as usize).copied())
-                    .collect();
-                {
-                    let mut model = ctl.model.borrow_mut();
-                    model.picked = picked;
-                    model.picking = !model.picked.is_empty();
-                }
-                ctl.publish();
-            });
+        app.global::<GridState>().on_selection_changed(move |rows| {
+            let ids = ctl.model.borrow().row_ids.clone();
+            let picked: Vec<i64> = model_items(&rows)
+                .iter()
+                .filter_map(|row| ids.get(*row as usize).copied())
+                .collect();
+            {
+                let mut model = ctl.model.borrow_mut();
+                model.picked = picked;
+                model.picking = !model.picked.is_empty();
+            }
+            ctl.publish();
+        });
     }
     // The stack grid's selection is the decide strip's current frame.
     {
         let ctl = ctl.clone();
-        app.global::<StacksState>()
-            .on_selected_changed(move |id| {
-                ctl.model.borrow_mut().selected = Some(id as i64);
-                ctl.publish();
-            });
+        app.global::<StacksState>().on_selected_changed(move |id| {
+            ctl.model.borrow_mut().selected = Some(id as i64);
+            ctl.publish();
+        });
     }
     let body = app.global::<ReviewBodyState>();
     {
@@ -2090,7 +2104,11 @@ mod tests {
             None
         }
         fn review(&self, _job: i64) -> anyhow::Result<Review> {
-            Ok(self.review.lock().unwrap_or_else(|e| e.into_inner()).clone())
+            Ok(self
+                .review
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone())
         }
         fn snapshots(&self) -> Snapshots {
             Snapshots::default()
@@ -2315,8 +2333,12 @@ mod tests {
     #[test]
     fn the_toolbars_search_reaches_the_one_filtered_model() {
         let (app, ctl) = page(Recorder::new(review()));
-        app.global::<ReviewTopState>()
-            .invoke_filters_changed("IMG_0004".into(), "bursts".into(), "frame".into(), 2);
+        app.global::<ReviewTopState>().invoke_filters_changed(
+            "IMG_0004".into(),
+            "bursts".into(),
+            "frame".into(),
+            2,
+        );
         let model = ctl.model.borrow();
         assert_eq!(model.filters.search, "IMG_0004");
         assert_eq!(model.visible().len(), 1);

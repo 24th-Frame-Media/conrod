@@ -428,7 +428,10 @@ mod tests {
                 // The splash is the overlay over Library, held up by main.
                 "splash" => {
                     assert_eq!(route.page, Page::Library);
-                    assert!(window.contains("up: Shell.splash"), "the splash has its slot");
+                    assert!(
+                        window.contains("up: Shell.splash"),
+                        "the splash has its slot"
+                    );
                 }
                 // The wizard is a sheet over Library, opened by main.
                 "wizard" => {
@@ -573,10 +576,7 @@ mod tests {
             assert!(trail[0].clickable);
         }
         // React has no Separate page for a review view: the trail is Review's.
-        assert_eq!(
-            route("loupe").map(|route| route.page),
-            Some(Page::Review)
-        );
+        assert_eq!(route("loupe").map(|route| route.page), Some(Page::Review));
     }
 
     #[test]
@@ -591,7 +591,10 @@ mod tests {
 
     #[test]
     fn a_finished_scan_opens_review_from_its_own_scan_screen_and_offers_a_toast_elsewhere() {
-        assert_eq!(after_scan(Page::Scan, Some(7), Some(7), "done"), AfterScan::Open);
+        assert_eq!(
+            after_scan(Page::Scan, Some(7), Some(7), "done"),
+            AfterScan::Open
+        );
         assert_eq!(
             after_scan(Page::Scan, Some(7), Some(7), "done_errors"),
             AfterScan::Open

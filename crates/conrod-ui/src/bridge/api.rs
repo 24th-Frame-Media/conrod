@@ -624,8 +624,10 @@ pub fn pick_folder() -> anyhow::Result<Option<String>> {
 /// `<input type="file">`; the native window opens the shell's file dialog on
 /// the command pool, like `choose_folder`.
 pub fn pick_known_csv() -> anyhow::Result<Option<String>> {
-    Ok(crate::dialogs::pick_file("Import known vehicles", &[crate::dialogs::CSV])
-        .map(|path| path.to_string_lossy().into_owned()))
+    Ok(
+        crate::dialogs::pick_file("Import known vehicles", &[crate::dialogs::CSV])
+            .map(|path| path.to_string_lossy().into_owned()),
+    )
 }
 
 /// The picker behind the Import sheet's `Entry list (CSV or JSON)…`. React used
@@ -776,24 +778,21 @@ mod tests {
         ("identify", |api| api.identify(1, None, false)),
         ("identified", |api| api.identified(1)),
         ("skip_identify", |api| api.skip_identify(1)),
-        (
-            "provider_models",
-            |api| api.provider_models("ollama", None, None),
-        ),
-        (
-            "decision_models",
-            |api| api.decision_models("ollama", "", "", ""),
-        ),
+        ("provider_models", |api| {
+            api.provider_models("ollama", None, None)
+        }),
+        ("decision_models", |api| {
+            api.decision_models("ollama", "", "", "")
+        }),
         ("openrouter_check", |api| api.open_router_check("")),
         ("openCodeCheck", |api| api.open_code_check("")),
         ("write", |api| api.write(1, false)),
         ("cancel_operation", |api| api.cancel_operation("key")),
         ("install_models", |api| api.install_models(None)),
         ("remove_pack", |api| api.remove_pack("vehicles")),
-        (
-            "remove_model_size",
-            |api| api.remove_model_size("spotter", "best"),
-        ),
+        ("remove_model_size", |api| {
+            api.remove_model_size("spotter", "best")
+        }),
         ("check_model_updates", Api::check_model_updates),
         ("install_model_update", |api| api.install_model_update("id")),
         ("models_status", Api::models_status),
@@ -823,25 +822,24 @@ mod tests {
         ("taste_rank", |api| api.taste_rank(1, false)),
         ("group", |api| api.group(1)),
         ("regroup", |api| api.regroup(1)),
-        ("rerun_stage", |api| api.rerun_stage(1, "detect", false, None)),
+        ("rerun_stage", |api| {
+            api.rerun_stage(1, "detect", false, None)
+        }),
         ("stage_pause", |api| api.stage_pause(1, "read", None)),
         ("stage_skip", |api| api.stage_skip(1, "read")),
         ("stage_rerun", |api| api.stage_rerun(1, "read")),
-        (
-            "accept_type_suggestion",
-            |api| api.accept_type_suggestion(1, "motorsport"),
-        ),
+        ("accept_type_suggestion", |api| {
+            api.accept_type_suggestion(1, "motorsport")
+        }),
         ("bulk_edit", |api| api.bulk_edit(&[1], json!({}))),
         ("rename_job", |api| api.rename_job(1, "label")),
-        (
-            "update_job_settings",
-            |api| api.update_job_settings(1, json!({})),
-        ),
+        ("update_job_settings", |api| {
+            api.update_job_settings(1, json!({}))
+        }),
         ("set_include_people", |api| api.set_include_people(1, true)),
-        (
-            "preset_policy",
-            |api| api.preset_policy("motorsport", json!({}), None),
-        ),
+        ("preset_policy", |api| {
+            api.preset_policy("motorsport", json!({}), None)
+        }),
         ("set_feature", |api| api.set_feature(1, "feature", None)),
         ("summary", |api| api.summary(1)),
         ("shoot_stats", |api| api.shoot_stats(1)),
@@ -868,7 +866,9 @@ mod tests {
         ("lightroom_plugin_status", Api::lightroom_plugin_status),
         ("install_lightroom_plugin", Api::install_lightroom_plugin),
         ("remove_lightroom_plugin", Api::remove_lightroom_plugin),
-        ("choose_folder", |api| api.choose_folder().map(|path| json!(path))),
+        ("choose_folder", |api| {
+            api.choose_folder().map(|path| json!(path))
+        }),
     ];
 
     /// The surface is complete and every action has exactly one bridge fn:

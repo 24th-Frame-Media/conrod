@@ -217,13 +217,23 @@ impl Head {
                     .iter()
                     .map(|row| {
                         row.as_array()
-                            .map(|r| r.iter().filter_map(|v| v.as_f64()).map(|v| v as f32).collect())
+                            .map(|r| {
+                                r.iter()
+                                    .filter_map(|v| v.as_f64())
+                                    .map(|v| v as f32)
+                                    .collect()
+                            })
                             .unwrap_or_default()
                     })
                     .collect();
                 let bias: Vec<f32> = h["bias"]
                     .as_array()
-                    .map(|b| b.iter().filter_map(|v| v.as_f64()).map(|v| v as f32).collect())
+                    .map(|b| {
+                        b.iter()
+                            .filter_map(|v| v.as_f64())
+                            .map(|v| v as f32)
+                            .collect()
+                    })
                     .unwrap_or_else(|| vec![0.0; makes.len()]);
                 let class_make: Vec<usize> = h["class_make"]
                     .as_array()
@@ -234,7 +244,12 @@ impl Head {
                 if makes.is_empty() || class_make.len() != classes.len() {
                     return Err("hierarchy does not cover the classes".into());
                 }
-                Some(Hierarchy { makes, weights, bias, class_make })
+                Some(Hierarchy {
+                    makes,
+                    weights,
+                    bias,
+                    class_make,
+                })
             }
             _ => None,
         };
@@ -340,10 +355,7 @@ impl Head {
         let (temperature, threshold) = self.calibration(domain);
         let raw = softmax(&logits, 1.0);
         let calibrated = softmax(&logits, temperature);
-        let (top, &raw_conf) = raw
-            .iter()
-            .enumerate()
-            .max_by(|a, b| a.1.total_cmp(b.1))?;
+        let (top, &raw_conf) = raw.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1))?;
         let (top_cal, &confidence) = calibrated
             .iter()
             .enumerate()
@@ -425,7 +437,10 @@ impl Prototypes {
             return Err("prototypes are empty".into());
         }
         let mut vectors = Vec::new();
-        for row in doc["vectors"].as_array().ok_or("prototypes have no vectors")? {
+        for row in doc["vectors"]
+            .as_array()
+            .ok_or("prototypes have no vectors")?
+        {
             let class = row["class"].as_u64().ok_or("prototype without a class")? as usize;
             if class >= classes.len() {
                 return Err("prototype class is out of range".into());
@@ -449,7 +464,13 @@ impl Prototypes {
         let temperature = doc["temperature"].as_f64().unwrap_or(0.05) as f32;
         let threshold = doc["threshold"].as_f64().unwrap_or(0.7) as f32;
         let min_similarity = doc["min_similarity"].as_f64().unwrap_or(0.5) as f32;
-        Ok(Prototypes { classes, vectors, temperature, threshold, min_similarity })
+        Ok(Prototypes {
+            classes,
+            vectors,
+            temperature,
+            threshold,
+            min_similarity,
+        })
     }
 
     pub fn len(&self) -> usize {
@@ -491,7 +512,10 @@ impl Prototypes {
                 best[*class] = dot;
             }
         }
-        let scores: Vec<f32> = best.iter().map(|v| if v.is_finite() { *v } else { 0.0 }).collect();
+        let scores: Vec<f32> = best
+            .iter()
+            .map(|v| if v.is_finite() { *v } else { 0.0 })
+            .collect();
         let raw = softmax(&scores, 1.0);
         let calibrated = softmax(&scores, self.temperature);
         let (top, &raw_conf) = raw.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1))?;
@@ -747,7 +771,10 @@ mod tests {
         flat["hierarchy"] = serde_json::json!({});
         let flat = Head::parse(&flat.to_string()).unwrap();
         let p = flat.classify_in(&e, "").expect("an answer");
-        assert_eq!(p.class_id, "a2", "a flat head can only use the class logits");
+        assert_eq!(
+            p.class_id, "a2",
+            "a flat head can only use the class logits"
+        );
     }
 
     #[test]
@@ -761,7 +788,11 @@ mod tests {
         let head = Head::parse(&doc.to_string()).unwrap();
         assert_eq!(head.calibration("motorsport"), (0.5, 0.9));
         assert_eq!(head.calibration("meet"), (0.7, 0.5));
-        assert_eq!(head.calibration("road"), (1.0, 0.6), "unfitted domain keeps the head default");
+        assert_eq!(
+            head.calibration("road"),
+            (1.0, 0.6),
+            "unfitted domain keeps the head default"
+        );
         // The same embedding answers in one domain and abstains in another:
         // that is the point of calibrating a race album differently.
         let mut e = vec![0.0f32; 4];
@@ -814,7 +845,10 @@ mod tests {
         let mut solo = Prototypes::parse(&doc.to_string()).unwrap();
         solo.classes.truncate(1);
         solo.vectors.retain(|(c, _)| *c == 0);
-        assert!(solo.classify(&[0.0, 0.0, 0.0, 1.0]).is_none(), "the cosine floor holds");
+        assert!(
+            solo.classify(&[0.0, 0.0, 0.0, 1.0]).is_none(),
+            "the cosine floor holds"
+        );
         assert!(solo.classify(&[1.0, 0.0, 0.0, 0.0]).is_some());
     }
 
@@ -826,7 +860,11 @@ mod tests {
         let fit = fit_letterbox(&wide, 32, 32);
         assert_eq!((fit.width, fit.height), (32, 32));
         let at = |x: usize, y: usize| &fit.data[(y * 32 + x) * 3..(y * 32 + x) * 3 + 3];
-        assert_eq!(at(16, 16), &[200, 200, 200], "the crop fills the middle band");
+        assert_eq!(
+            at(16, 16),
+            &[200, 200, 200],
+            "the crop fills the middle band"
+        );
         assert_eq!(at(16, 1), &[114, 114, 114], "the top bar is padding");
         assert_eq!(at(16, 30), &[114, 114, 114], "the bottom bar is padding");
         // The head's own default keeps the road head's squash.
@@ -867,10 +905,16 @@ mod tests {
     fn a_head_without_width_and_height_falls_back_to_edge() {
         let mut doc: Value = serde_json::from_str(&head_json(2, 4)).unwrap();
         doc["preprocess"] = serde_json::json!({ "edge": 448 });
-        assert_eq!(Head::parse(&doc.to_string()).unwrap().input_size(), (448, 448));
+        assert_eq!(
+            Head::parse(&doc.to_string()).unwrap().input_size(),
+            (448, 448)
+        );
         // One axis named, the other still follows the old key.
         doc["preprocess"] = serde_json::json!({ "edge": 224, "width": 448 });
-        assert_eq!(Head::parse(&doc.to_string()).unwrap().input_size(), (448, 224));
+        assert_eq!(
+            Head::parse(&doc.to_string()).unwrap().input_size(),
+            (448, 224)
+        );
     }
 
     #[test]
@@ -905,7 +949,8 @@ mod tests {
     #[test]
     fn a_wide_squash_head_stretches_to_its_own_shape() {
         let mut doc: Value = serde_json::from_str(&head_json(2, 4)).unwrap();
-        doc["preprocess"] = serde_json::json!({ "width": 448, "height": 224, "geometry": "squash" });
+        doc["preprocess"] =
+            serde_json::json!({ "width": 448, "height": 224, "geometry": "squash" });
         let head = Head::parse(&doc.to_string()).unwrap();
         assert_eq!(head.fit, Fit::Squash);
         let image = synthetic_image();
@@ -948,4 +993,3 @@ mod tests {
         assert!((warm.iter().sum::<f32>() - 1.0).abs() < 1e-6);
     }
 }
-

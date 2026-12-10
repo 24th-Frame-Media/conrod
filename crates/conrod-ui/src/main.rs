@@ -17,32 +17,32 @@ slint::include_modules!();
 
 mod bridge;
 mod capture;
+#[path = "shell/chrome.rs"]
+mod chrome;
 mod color;
+#[path = "shell/dialogs.rs"]
+mod dialogs;
+#[path = "shell/drop.rs"]
+mod drop;
 mod hotkeys;
 mod idle;
 mod images;
 mod models;
 mod navigation;
-mod prefs;
-mod screens;
-#[path = "shell/chrome.rs"]
-mod chrome;
-#[path = "shell/dialogs.rs"]
-mod dialogs;
-#[path = "shell/drop.rs"]
-mod drop;
 #[path = "shell/open.rs"]
 mod open;
+mod prefs;
 #[path = "shell/resources.rs"]
 mod resources;
+mod screens;
 #[path = "shell/single_instance.rs"]
 mod single_instance;
 #[path = "shell/taskbar.rs"]
 mod taskbar;
-#[path = "shell/tray.rs"]
-mod tray;
 #[cfg(test)]
 mod testing;
+#[path = "shell/tray.rs"]
+mod tray;
 mod update;
 mod window_events;
 
@@ -112,8 +112,8 @@ fn run() -> Result<(), String> {
     // The shell's own choices, and the page the command line asked for. A
     // named `--page` is obeyed and stays put; with none, start-up lands the
     // window on Library (or the wizard) by itself.
-    let route = navigation::route(&cli.page)
-        .ok_or_else(|| format!("--page {}: no such page", cli.page))?;
+    let route =
+        navigation::route(&cli.page).ok_or_else(|| format!("--page {}: no such page", cli.page))?;
     // `--page ai-settings` is the Settings page's AI models tab (React has
     // no page of its own for the card): the shell, the settings nav and the
     // save bar come with it, and the tab preset below opens Photo reading.
@@ -196,14 +196,11 @@ fn run() -> Result<(), String> {
     } else {
         None
     };
-    let settings_tab = cli
-        .tab
-        .as_deref()
-        .or(if ai_settings_page {
-            Some("photo-reading")
-        } else {
-            None
-        });
+    let settings_tab = cli.tab.as_deref().or(if ai_settings_page {
+        Some("photo-reading")
+    } else {
+        None
+    });
     let settings = screens::settings::install(
         &app,
         settings_tab,
@@ -219,8 +216,8 @@ fn run() -> Result<(), String> {
     // frame (the engine-adopt timer below installs it again with its pool,
     // and the answers are still empty then); the pool cell it holds fills in
     // when the engine opens, so its save finds it.
-    let wizard_demo = cli.sheet.as_deref() == Some("wizard")
-        || cli.page.eq_ignore_ascii_case("wizard");
+    let wizard_demo =
+        cli.sheet.as_deref() == Some("wizard") || cli.page.eq_ignore_ascii_case("wizard");
     if wizard_demo {
         screens::wizard::install(&app, Some(exec.clone()), cli.step.unwrap_or(0));
         open_sheet(&app, "wizard");
@@ -240,10 +237,7 @@ fn run() -> Result<(), String> {
     let mut compare: Option<screens::compare_ctl::Services> = None;
     if cli.page == "compare-demo" || cli.page == "compare" {
         compare = Some(screens::compare_ctl::install(
-            &app,
-            cli.frames,
-            cli.panes,
-            &root,
+            &app, cli.frames, cli.panes, &root,
         ));
     }
     screens::scan::install(&app, cli.state.as_deref());
@@ -598,7 +592,11 @@ fn run() -> Result<(), String> {
                         // The AI card (L52a) is installed on every run (L36a):
                         // Settings > Photo reading hosts it, and its edits
                         // mirror into that page's draft.
-                        screens::ai_settings::install(&app, Some(engine.clone()), ai_state.as_deref());
+                        screens::ai_settings::install(
+                            &app,
+                            Some(engine.clone()),
+                            ai_state.as_deref(),
+                        );
                         // The Known vehicles page's controller: the page is
                         // reachable from Settings as well as by `--page
                         // known`, so it is ready for the shell's slot.
@@ -682,13 +680,11 @@ fn run() -> Result<(), String> {
                     let albums = app.global::<Shell>().get_album_count();
                     if albums >= 0 {
                         let seen = state.prefs.get(WHATS_NEW_SEEN).map(str::to_string);
-                        state.wizard_needed = Some(
-                            conrod_view::wizard::should_auto_open_wizard(
-                                None,
-                                albums as i64,
-                                seen.as_deref(),
-                            ),
-                        );
+                        state.wizard_needed = Some(conrod_view::wizard::should_auto_open_wizard(
+                            None,
+                            albums as i64,
+                            seen.as_deref(),
+                        ));
                     }
                 }
                 land(&app, &mut state, adopted.get());
@@ -1151,7 +1147,6 @@ pub(crate) fn toast(app: &App, text: &str, bad: bool) {
     shell.set_toasts(model(notes));
 }
 
-
 /// Start-up's hand-over: splash until the engine is ready, then the wizard on
 /// a first run, then Library.
 fn land(app: &App, state: &mut ShellState, settled: bool) {
@@ -1251,9 +1246,7 @@ fn install_dev_status(app: &App, root: &Path, dev: bool) {
         commit: Some(""),
     });
     app.global::<Shell>().set_dev_home(info.home.clone().into());
-    app.set_dev_text(
-        conrod_view::dev_info::build_label(&info.version, &info.commit).into(),
-    );
+    app.set_dev_text(conrod_view::dev_info::build_label(&info.version, &info.commit).into());
 }
 
 /// Where each of a page's clickable crumbs goes: the same places React's
@@ -1334,9 +1327,8 @@ fn install_whats_new(app: &App, shell: &Rc<RefCell<ShellState>>, snapshot: bool)
     let seen = shell.borrow().prefs.get(WHATS_NEW_SEEN).map(str::to_string);
     let raw = whats_new_entries();
     let mut ordered = raw.clone();
-    ordered.sort_by(|a, b| {
-        conrod_view::whats_new::compare_versions(&b.version, &a.version).cmp(&0)
-    });
+    ordered
+        .sort_by(|a, b| conrod_view::whats_new::compare_versions(&b.version, &a.version).cmp(&0));
     let mut fresh = Vec::new();
     let mut earlier = Vec::new();
     for (index, entry) in ordered.iter().enumerate() {
@@ -1407,8 +1399,7 @@ fn install_shell(app: &App, shell: Rc<RefCell<ShellState>>) {
                 return;
             };
             let mut state = state.borrow_mut();
-            let Some(Some(page)) = state.crumb_targets.get(index.max(0) as usize).copied()
-            else {
+            let Some(Some(page)) = state.crumb_targets.get(index.max(0) as usize).copied() else {
                 return;
             };
             set_page(&app, &mut state, page);
@@ -1651,7 +1642,6 @@ fn install_shell(app: &App, shell: Rc<RefCell<ShellState>>) {
         });
     }
 
-
     {
         let weak = app.as_weak();
         app.global::<Shell>().on_dismiss_toast(move |index| {
@@ -1718,7 +1708,7 @@ fn commit_patch(state: &mut ShellState, patch: Stored) {
         stored.strip_h = Some(value);
     }
     let mode = state.mode;
-                    state.prefs.store_layout(mode, &stored);
+    state.prefs.store_layout(mode, &stored);
 }
 
 /// Flip one panel through the same patch a pane edge's chevron sends, and
@@ -1734,9 +1724,8 @@ fn toggle_every_panel(app: &App, state: &mut ShellState) {
     if state.page == Page::Shell {
         // The QA shell shows all three whatever the mode says.
         let shell = app.global::<Shell>();
-        let hidden = !(shell.get_side_hidden()
-            && shell.get_insp_hidden()
-            && shell.get_strip_hidden());
+        let hidden =
+            !(shell.get_side_hidden() && shell.get_insp_hidden() && shell.get_strip_hidden());
         shell.set_side_hidden(hidden);
         shell.set_insp_hidden(hidden);
         shell.set_strip_hidden(hidden);
@@ -1835,7 +1824,8 @@ fn install_hotkeys(app: &App, shell: Rc<RefCell<ShellState>>) {
                     .invoke_hotkey("next-burst".into(), delta);
             }
             hotkeys::Action::NextUndecided => {
-                app.global::<Shell>().invoke_hotkey("next-undecided".into(), 0);
+                app.global::<Shell>()
+                    .invoke_hotkey("next-undecided".into(), 0);
             }
             hotkeys::Action::Undo => {
                 app.global::<Shell>().invoke_hotkey("undo".into(), 0);
@@ -1850,8 +1840,8 @@ fn install_hotkeys(app: &App, shell: Rc<RefCell<ShellState>>) {
 
 /// Escape: the top sheet first, then the loupe/compare back to the grid.
 fn close_overlays(app: &App, state: &mut ShellState) {
-    let open_sheet = !app.global::<Shell>().get_sheet().is_empty()
-        || app.global::<WhatsNewState>().get_open();
+    let open_sheet =
+        !app.global::<Shell>().get_sheet().is_empty() || app.global::<WhatsNewState>().get_open();
     if open_sheet {
         close_sheets(app);
         return;
@@ -2133,10 +2123,9 @@ mod tests {
     fn shell_window() -> App {
         let app = testing::window();
         app.window().set_size(LogicalSize::new(1440.0, 920.0));
-        let prefs = Prefs::load(std::env::temp_dir().join(format!(
-            "conrod-l36a-{}.json",
-            std::process::id()
-        )));
+        let prefs = Prefs::load(
+            std::env::temp_dir().join(format!("conrod-l36a-{}.json", std::process::id())),
+        );
         let state = Rc::new(RefCell::new(ShellState::new(
             Page::Library,
             "grid",
@@ -2217,10 +2206,16 @@ mod tests {
         toast(&app, "Album renamed.", false);
         let notes = app.global::<Shell>().get_toasts();
         assert_eq!(notes.row_count(), 1);
-        assert_eq!(notes.row_data(0).map(|note| note.text.to_string()), Some("Album renamed.".into()));
+        assert_eq!(
+            notes.row_data(0).map(|note| note.text.to_string()),
+            Some("Album renamed.".into())
+        );
         assert!(
-            i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, "Album renamed.")
-                .count()
+            i_slint_backend_testing::ElementHandle::find_by_accessible_label(
+                &app,
+                "Album renamed."
+            )
+            .count()
                 > 0,
             "the shell host draws the note"
         );
@@ -2252,7 +2247,9 @@ mod tests {
             "PhotoGrid {",
             "AiSettingsView {",
         ] {
-            let at = window.find(marker).unwrap_or_else(|| panic!("missing {marker}"));
+            let at = window
+                .find(marker)
+                .unwrap_or_else(|| panic!("missing {marker}"));
             assert!(at < sheet_layer, "{marker} is drawn after the sheet layer");
         }
         for marker in [
@@ -2268,7 +2265,9 @@ mod tests {
             "// SHEET:shortcuts",
             "// SHEET:confirm",
         ] {
-            let at = window.find(marker).unwrap_or_else(|| panic!("missing {marker}"));
+            let at = window
+                .find(marker)
+                .unwrap_or_else(|| panic!("missing {marker}"));
             assert!(at > sheet_layer, "{marker} is drawn before the sheet layer");
         }
         // One component per slot: no page is also mounted outside its slot.

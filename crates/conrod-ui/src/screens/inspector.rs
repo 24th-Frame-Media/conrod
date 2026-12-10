@@ -345,12 +345,7 @@ impl InspectorCtl {
     fn decide(&self, id: i64, patch: &Value) {
         {
             let mut state = self.state.borrow_mut();
-            if let Some(frame) = state
-                .review
-                .frames
-                .iter_mut()
-                .find(|frame| frame.id == id)
-            {
+            if let Some(frame) = state.review.frames.iter_mut().find(|frame| frame.id == id) {
                 if let Some(picked) = patch.get("picked").and_then(Value::as_bool) {
                     frame.picked = i64::from(picked);
                 }
@@ -487,19 +482,11 @@ impl InspectorCtl {
             .find(|frame| frame.id == state.selected)
             .cloned()
         else {
-            let scanning = state
-                .job
-                .get("status")
-                .and_then(Value::as_str)
-                == Some("scanning");
+            let scanning = state.job.get("status").and_then(Value::as_str) == Some("scanning");
             ui.set_has_frame(false);
             ui.set_empty_text(
                 if scanning {
-                    t(
-                        "Results appear here while the scan runs",
-                        None,
-                        None,
-                    )
+                    t("Results appear here while the scan runs", None, None)
                 } else {
                     t("Select a photo", None, None)
                 }
@@ -509,13 +496,16 @@ impl InspectorCtl {
         };
         let facts = state.facts.get(&frame.id);
         let file = review::filename(&frame.path).to_string();
-        let (stack_index, stack) = self.stack_at(frame.id).unwrap_or((0, Stack {
-            key: String::new(),
-            frames: Vec::new(),
-            keepers: Vec::new(),
-            lead: frame.clone(),
-            total: 0,
-        }));
+        let (stack_index, stack) = self.stack_at(frame.id).unwrap_or((
+            0,
+            Stack {
+                key: String::new(),
+                frames: Vec::new(),
+                keepers: Vec::new(),
+                lead: frame.clone(),
+                total: 0,
+            },
+        ));
         let index = stack
             .frames
             .iter()
@@ -583,7 +573,12 @@ impl InspectorCtl {
         );
         ui.set_stars(review::frame_stars(&frame) as i32);
         ui.set_star_source(star_source(Some(&frame)).into());
-        ui.set_why(facts.and_then(|facts| facts.why.clone()).unwrap_or_default().into());
+        ui.set_why(
+            facts
+                .and_then(|facts| facts.why.clone())
+                .unwrap_or_default()
+                .into(),
+        );
 
         ui.set_subjects_count(shown.len() as i32);
 
@@ -618,8 +613,7 @@ impl InspectorCtl {
                 .and_then(|value| value.as_f64());
             let seen = moments_of(frame.moments.as_deref(), vocabulary, threshold);
             let judged = !seen.backend.is_empty();
-            none_found =
-                judged && seen.sure.is_empty() && seen.maybe.is_empty() && !seen.peak;
+            none_found = judged && seen.sure.is_empty() && seen.maybe.is_empty() && !seen.peak;
             unjudged = !judged;
             for moment in &seen.sure {
                 moment_tags.push(InspectorTag {
@@ -779,7 +773,9 @@ impl InspectorCtl {
                 rows.push(InspectorBurstFrame {
                     id: other.id as i32,
                     file: review::filename(&other.path).to_string().into(),
-                    stars: "★".repeat(review::frame_stars(other).max(0) as usize).into(),
+                    stars: "★"
+                        .repeat(review::frame_stars(other).max(0) as usize)
+                        .into(),
                     keeper: state.keepers.contains(&other.id),
                     keeper_picked: other.picked != 0,
                     current: other.id == frame.id,
@@ -792,7 +788,12 @@ impl InspectorCtl {
                             .unwrap_or(&[]),
                     ),
                     tip: other.path.clone().into(),
-                    image: self.images.borrow().get(&other.id).cloned().unwrap_or_default(),
+                    image: self
+                        .images
+                        .borrow()
+                        .get(&other.id)
+                        .cloned()
+                        .unwrap_or_default(),
                 });
             }
             *self.burst_ids.borrow_mut() = ids.clone();
@@ -816,7 +817,11 @@ impl InspectorCtl {
         self.frame(id)
             .and_then(|frame| frame.thumb_path)
             .map(PathBuf::from)
-            .or_else(|| self.engine.as_ref().and_then(|engine| engine.thumb_path(id)))
+            .or_else(|| {
+                self.engine
+                    .as_ref()
+                    .and_then(|engine| engine.thumb_path(id))
+            })
     }
 
     fn request_thumb(&self, id: i64) {
@@ -830,8 +835,13 @@ impl InspectorCtl {
             return;
         }
         self.held.borrow_mut().insert(id, Pending::new());
-        self.thumbs
-            .request(id, path, conrod_view::grid::render_size(THUMB_PX), MARGIN, 0);
+        self.thumbs.request(
+            id,
+            path,
+            conrod_view::grid::render_size(THUMB_PX),
+            MARGIN,
+            0,
+        );
     }
 
     fn drain(&self) {
@@ -866,7 +876,10 @@ impl InspectorCtl {
     fn deliver(&self, event: ThumbEvent) {
         match event {
             ThumbEvent::Ready {
-                id, picture, pending, ..
+                id,
+                picture,
+                pending,
+                ..
             } => {
                 drop(pending);
                 self.held.borrow_mut().remove(&id);
@@ -885,9 +898,7 @@ impl InspectorCtl {
                 }
                 self.images.borrow_mut().insert(id, picture.to_image());
             }
-            ThumbEvent::Failed {
-                id, pending, ..
-            } => {
+            ThumbEvent::Failed { id, pending, .. } => {
                 let tries = {
                     let mut tries = self.tries.borrow_mut();
                     let count = tries.entry(id).or_insert(0);
@@ -1003,7 +1014,15 @@ pub fn install(
         .and_then(|value| value.get("settings").cloned())
         .unwrap_or(Value::Null);
     let review = engine.review(0).unwrap_or_default();
-    let ctl = install_over(app, job, settings, review, Some(engine), state, force_visible);
+    let ctl = install_over(
+        app,
+        job,
+        settings,
+        review,
+        Some(engine),
+        state,
+        force_visible,
+    );
     if force_visible {
         let shell = app.global::<Shell>();
         shell.set_insp_live(true);
@@ -1072,7 +1091,10 @@ mod tests {
     /// One burst of five (frame 1 on show, keeper-less) plus a stranger.
     fn review() -> Review {
         Review {
-            frames: (1..=5).map(|id| frame(id, 0, 0)).chain([frame(9, 3, 0)]).collect(),
+            frames: (1..=5)
+                .map(|id| frame(id, 0, 0))
+                .chain([frame(9, 3, 0)])
+                .collect(),
             detections: vec![
                 det(501, 1, "car", Some("17")),
                 det(502, 1, "horse", None),
@@ -1106,7 +1128,10 @@ mod tests {
         let ui = app.global::<InspectorState>();
         assert!(ui.get_has_frame());
         assert_eq!(ui.get_title().as_str(), "#17 Ford Mustang GT");
-        assert_eq!(ui.get_detail().as_str(), "Trackside Motorsport · red · TSM501");
+        assert_eq!(
+            ui.get_detail().as_str(),
+            "Trackside Motorsport · red · TSM501"
+        );
         assert!(ui
             .get_file_line()
             .as_str()
@@ -1211,7 +1236,14 @@ mod tests {
     #[test]
     fn each_decide_and_tab_control_is_found_by_its_accessible_label() {
         let (app, _ctl) = install(review());
-        for label in ["Keeper", "Reject", "Photo", "Subjects", "Burst", "Star rating"] {
+        for label in [
+            "Keeper",
+            "Reject",
+            "Photo",
+            "Subjects",
+            "Burst",
+            "Star rating",
+        ] {
             let found =
                 i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, label)
                     .count();

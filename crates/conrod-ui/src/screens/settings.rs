@@ -311,20 +311,27 @@ impl SettingsScreen {
     /// The mock's seed already matches, so a snapshot is stable either way.
     pub fn load(&self, app: &App, exec: &Exec) {
         let ctl = self.ctl.clone();
-        exec.call(app, "bootstrap", Value::Object(Map::new()), move |app, result| {
-            let Ok(value) = result else { return };
-            let Some(settings) = value.get("settings") else { return };
-            let mut ctl = ctl.lock().unwrap_or_else(|e| e.into_inner());
-            ctl.adopt(settings);
-            ctl.push(app);
-            crate::screens::ai_settings::adopt_settings(app, settings);
-            // The update card's install kind and library numbers, the known
-            // count and the cache reading come from the same answer; the
-            // follow-up calls find the command pool through the controller.
-            settings_extra::load(app, &value, &ctl.draft, &ctl.saved);
-            // The Lightroom plug-in's state on disk, now that the engine is open.
-            lightroom::load(app);
-        });
+        exec.call(
+            app,
+            "bootstrap",
+            Value::Object(Map::new()),
+            move |app, result| {
+                let Ok(value) = result else { return };
+                let Some(settings) = value.get("settings") else {
+                    return;
+                };
+                let mut ctl = ctl.lock().unwrap_or_else(|e| e.into_inner());
+                ctl.adopt(settings);
+                ctl.push(app);
+                crate::screens::ai_settings::adopt_settings(app, settings);
+                // The update card's install kind and library numbers, the known
+                // count and the cache reading come from the same answer; the
+                // follow-up calls find the command pool through the controller.
+                settings_extra::load(app, &value, &ctl.draft, &ctl.saved);
+                // The Lightroom plug-in's state on disk, now that the engine is open.
+                lightroom::load(app);
+            },
+        );
     }
 }
 
@@ -364,7 +371,8 @@ impl Controller {
 
     /// A typed string: numbers stay numbers, as React's `setValue` keeps them.
     fn set_text(&mut self, key: &str, words: &str) {
-        let number = catalog::field_of(key).map(|field| field.kind) == Some(catalog::FieldKind::Number);
+        let number =
+            catalog::field_of(key).map(|field| field.kind) == Some(catalog::FieldKind::Number);
         let value = if number {
             words
                 .trim()
@@ -519,10 +527,12 @@ impl Controller {
         let text = word(&value);
         let (options, labels, index): (Vec<SharedString>, Vec<SharedString>, i32) =
             if field.kind == catalog::FieldKind::Profile {
-                let options: Vec<SharedString> =
-                    self.presets.iter().map(|p| p.id.into()).collect();
-                let labels: Vec<SharedString> =
-                    self.presets.iter().map(|p| p.label.clone().into()).collect();
+                let options: Vec<SharedString> = self.presets.iter().map(|p| p.id.into()).collect();
+                let labels: Vec<SharedString> = self
+                    .presets
+                    .iter()
+                    .map(|p| p.label.clone().into())
+                    .collect();
                 let at = self.presets.iter().position(|p| p.id == text);
                 (options, labels, at.map_or(0, |at| at as i32))
             } else {
@@ -721,8 +731,7 @@ mod tests {
         let app = window();
         // The testing backend's own font metrics are not the real ones: give
         // the page room so no row is ever cut and the labels stay findable.
-        app.window()
-            .set_size(LogicalSize::new(1440.0, 2400.0));
+        app.window().set_size(LogicalSize::new(1440.0, 2400.0));
         app.global::<crate::AppState>().set_page("settings".into());
         let exec = Rc::new(RefCell::new(None));
         let prefs = crate::prefs::Prefs::load(
@@ -767,7 +776,11 @@ mod tests {
             AccessibleRole::Tab,
         ];
         ElementHandle::find_by_accessible_label(app, label)
-            .find(|element| element.accessible_role().is_some_and(|role| interactive.contains(&role)))
+            .find(|element| {
+                element
+                    .accessible_role()
+                    .is_some_and(|role| interactive.contains(&role))
+            })
             .map(|element| (element.absolute_position(), element.size()))
     }
 
@@ -844,7 +857,10 @@ mod tests {
             }
             ControlFlow::Continue(())
         });
-        assert!(counted >= 15, "only {counted} interactive controls on the page");
+        assert!(
+            counted >= 15,
+            "only {counted} interactive controls on the page"
+        );
         assert!(unnamed.is_empty(), "controls with no name: {unnamed:#?}");
         // Every family of control the page uses is built, not just named.
         for role in ["Button", "Switch", "Tab", "TextInput"] {
@@ -1003,7 +1019,11 @@ mod tests {
         state.invoke_pick_section("files".into());
         assert_eq!(
             titles(&app),
-            ["What Conrod writes", "Overwrite existing metadata", "Desktop"]
+            [
+                "What Conrod writes",
+                "Overwrite existing metadata",
+                "Desktop"
+            ]
         );
         state.invoke_pick_section("lightroom".into());
         assert_eq!(
@@ -1014,7 +1034,10 @@ mod tests {
         let photo = titles(&app);
         assert!(photo.contains(&"Known vehicles and names".to_string()));
         assert!(photo.contains(&"Vision limits".to_string()));
-        assert!(!photo.contains(&"Photo helpers".to_string()), "the AI card is L52's");
+        assert!(
+            !photo.contains(&"Photo helpers".to_string()),
+            "the AI card is L52's"
+        );
     }
 
     #[test]

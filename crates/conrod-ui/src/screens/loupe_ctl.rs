@@ -73,14 +73,14 @@ pub(crate) struct Zoom {
 /// instead, so Fit never enlarges (the plan's rule, and `effective`'s).
 fn fit(stage: (f64, f64), natural: (f64, f64)) -> ((f64, f64), f64) {
     let fitted = fit_scale_and_size(stage.0, stage.1, natural.0, natural.1);
-    let shrink = if natural.0 > 0.0 && natural.1 > 0.0 && fitted.image_w > 0.0 && fitted.image_h > 0.0
-    {
-        (natural.0 / fitted.image_w)
-            .min(natural.1 / fitted.image_h)
-            .min(1.0)
-    } else {
-        1.0
-    };
+    let shrink =
+        if natural.0 > 0.0 && natural.1 > 0.0 && fitted.image_w > 0.0 && fitted.image_h > 0.0 {
+            (natural.0 / fitted.image_w)
+                .min(natural.1 / fitted.image_h)
+                .min(1.0)
+        } else {
+            1.0
+        };
     let image = (fitted.image_w * shrink, fitted.image_h * shrink);
     let scale1to1 = if image.0 > 0.0 {
         (natural.0 / image.0).max(1.0)
@@ -133,7 +133,10 @@ impl Zoom {
 
     /// The picture's place in the stage: x, y, width, height.
     pub(crate) fn rect(&self) -> (f64, f64, f64, f64) {
-        let (w, h) = (self.image.0 * self.view.scale, self.image.1 * self.view.scale);
+        let (w, h) = (
+            self.image.0 * self.view.scale,
+            self.image.1 * self.view.scale,
+        );
         (
             self.stage.0 / 2.0 - w / 2.0 + self.view.x,
             self.stage.1 / 2.0 - h / 2.0 + self.view.y,
@@ -183,10 +186,7 @@ impl Zoom {
             return;
         }
         let (offset_x, offset_y) = match at {
-            Some((x, y)) => (
-                Some(x - self.stage.0 / 2.0),
-                Some(y - self.stage.1 / 2.0),
-            ),
+            Some((x, y)) => (Some(x - self.stage.0 / 2.0), Some(y - self.stage.1 / 2.0)),
             None => (None, None),
         };
         self.view = zoom::zoom_to_point(ZoomToPoint {
@@ -390,11 +390,23 @@ pub(crate) fn boxes_for(row: &FrameRow) -> Vec<BoxSpec> {
     };
     [
         (
-            det(1, "car", Some("1234"), None, [1050.0, 700.0, 1950.0, 1200.0]),
+            det(
+                1,
+                "car",
+                Some("1234"),
+                None,
+                [1050.0, 700.0, 1950.0, 1200.0],
+            ),
             "car 1234",
         ),
         (
-            det(2, "plate", None, Some("AB-12-CD"), [1260.0, 1000.0, 1650.0, 1160.0]),
+            det(
+                2,
+                "plate",
+                None,
+                Some("AB-12-CD"),
+                [1260.0, 1000.0, 1650.0, 1160.0],
+            ),
             "plate AB-12-CD",
         ),
         (
@@ -617,7 +629,12 @@ fn show_frame_words(app: &App, shared: &Shared) {
     state.set_rejected(row.culled);
     state.set_caption(row.name.clone().into());
     state.set_position(
-        format!("Frame {} of {} · burst 1 of 1", inner.selected + 1, inner.frames.len()).into(),
+        format!(
+            "Frame {} of {} · burst 1 of 1",
+            inner.selected + 1,
+            inner.frames.len()
+        )
+        .into(),
     );
 }
 
@@ -634,11 +651,9 @@ fn open_frame(app: &App, shared: &Shared, index: usize, preview: &Arc<PreviewSer
         inner.zoom.rephoto((row.width, row.height));
         inner.boxes = boxes_for(&row);
         inner.af = af_for(&row);
-        inner.strip_x = -inner.strip.reveal(
-            -inner.strip_x,
-            inner.strip_view,
-            index as i32,
-        );
+        inner.strip_x = -inner
+            .strip
+            .reveal(-inner.strip_x, inner.strip_view, index as i32);
         let neighbours: Vec<i64> = [index.wrapping_sub(1), index + 1]
             .into_iter()
             .filter_map(|at| inner.frames.get(at).map(|row| row.id))
@@ -729,9 +744,7 @@ pub fn install(app: &App, frames: Option<usize>, zoom_preset: Option<&str>) -> S
     let count = frames.unwrap_or(12).clamp(3, MOST_FRAMES);
     // The loupe's own folder: the mock engine paints `conrod-mock/images`
     // for the other demo pages, and two painters of one JPEG would race.
-    let dir = std::env::temp_dir()
-        .join("conrod-mock")
-        .join("loupe");
+    let dir = std::env::temp_dir().join("conrod-mock").join("loupe");
     // No background pass: the demo paints just its frames, now, so a decode
     // never races a half-written JPEG.
     let library = Library::new(dir, FIRST_ID, 0);
@@ -1004,26 +1017,27 @@ pub fn install(app: &App, frames: Option<usize>, zoom_preset: Option<&str>) -> S
     {
         let weak = app.as_weak();
         let shared = shared.clone();
-        app.global::<LoupeState>().on_stage_sized(move |width, height| {
-            let Some(app) = weak.upgrade() else { return };
-            let (width, height) = (width.max(1.0), height.max(1.0));
-            {
-                let mut inner = lock(&shared);
-                inner.zoom.resize((width as f64, height as f64));
-                let most = strip_most(height, inner.strip_height);
-                if !inner.sized {
-                    inner.sized = true;
-                    inner.strip_height = strip_default(width);
+        app.global::<LoupeState>()
+            .on_stage_sized(move |width, height| {
+                let Some(app) = weak.upgrade() else { return };
+                let (width, height) = (width.max(1.0), height.max(1.0));
+                {
+                    let mut inner = lock(&shared);
+                    inner.zoom.resize((width as f64, height as f64));
+                    let most = strip_most(height, inner.strip_height);
+                    if !inner.sized {
+                        inner.sized = true;
+                        inner.strip_height = strip_default(width);
+                    }
+                    inner.strip_height = inner.strip_height.clamp(88.0, most);
+                    inner.strip_photo = (inner.strip_height - STRIP_CHROME).max(40.0);
+                    relayout(&mut inner, true);
                 }
-                inner.strip_height = inner.strip_height.clamp(88.0, most);
-                inner.strip_photo = (inner.strip_height - STRIP_CHROME).max(40.0);
-                relayout(&mut inner, true);
-            }
-            maybe_preset(&app, &shared);
-            app.global::<LoupeState>()
-                .set_strip_height(lock(&shared).strip_height);
-            apply(&app, &shared);
-        });
+                maybe_preset(&app, &shared);
+                app.global::<LoupeState>()
+                    .set_strip_height(lock(&shared).strip_height);
+                apply(&app, &shared);
+            });
     }
     // A drag on the filmstrip's top edge: taller dragging up, held between
     // 88 and a quarter of the window.
@@ -1084,43 +1098,44 @@ pub fn install(app: &App, frames: Option<usize>, zoom_preset: Option<&str>) -> S
     {
         let weak = app.as_weak();
         let shared = shared.clone();
-        app.global::<LoupeState>().on_strip_view_changed(move |width| {
-            let Some(app) = weak.upgrade() else { return };
-            {
-                let mut inner = lock(&shared);
-                inner.strip_view = width;
-                relayout(&mut inner, false);
-            }
-            apply(&app, &shared);
-        });
+        app.global::<LoupeState>()
+            .on_strip_view_changed(move |width| {
+                let Some(app) = weak.upgrade() else { return };
+                {
+                    let mut inner = lock(&shared);
+                    inner.strip_view = width;
+                    relayout(&mut inner, false);
+                }
+                apply(&app, &shared);
+            });
     }
 
     // The strip's arithmetic, answered from `conrod_view::strip`.
     {
         let shared = shared.clone();
-        app.global::<LoupeState>().on_strip_place(move |row, _shape| {
-            let inner = lock(&shared);
-            match (inner.strip.place(row), inner.strip.photo(row)) {
-                (Some((x, width)), Some((inset, photo))) => StripPlace {
-                    x,
-                    width,
-                    inset,
-                    photo,
-                },
-                _ => StripPlace {
-                    x: 0.0,
-                    width: 0.0,
-                    inset: 0.0,
-                    photo: 0.0,
-                },
-            }
-        });
+        app.global::<LoupeState>()
+            .on_strip_place(move |row, _shape| {
+                let inner = lock(&shared);
+                match (inner.strip.place(row), inner.strip.photo(row)) {
+                    (Some((x, width)), Some((inset, photo))) => StripPlace {
+                        x,
+                        width,
+                        inset,
+                        photo,
+                    },
+                    _ => StripPlace {
+                        x: 0.0,
+                        width: 0.0,
+                        inset: 0.0,
+                        photo: 0.0,
+                    },
+                }
+            });
     }
     {
         let shared = shared.clone();
-        app.global::<LoupeState>().on_strip_length(move |_shape| {
-            lock(&shared).strip.length()
-        });
+        app.global::<LoupeState>()
+            .on_strip_length(move |_shape| lock(&shared).strip.length());
     }
 
     // The filmstrip's thumbnails, decoded off the event loop and set into
@@ -1145,10 +1160,7 @@ pub fn install(app: &App, frames: Option<usize>, zoom_preset: Option<&str>) -> S
                 });
             }
             ThumbEvent::Failed {
-                id,
-                error,
-                pending,
-                ..
+                id, error, pending, ..
             } => {
                 eprintln!("Conrod filmstrip: frame {id}: {error}");
                 pending.done();
@@ -1164,7 +1176,11 @@ pub fn install(app: &App, frames: Option<usize>, zoom_preset: Option<&str>) -> S
                 row.id,
                 row.thumb.clone(),
                 px,
-                if i == inner.selected { VISIBLE } else { PREFETCH },
+                if i == inner.selected {
+                    VISIBLE
+                } else {
+                    PREFETCH
+                },
                 0,
             );
         }
@@ -1237,8 +1253,10 @@ mod tests {
 
         let press = |text: &str| {
             let text: SharedString = text.into();
-            app.window().dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
-            app.window().dispatch_event(WindowEvent::KeyReleased { text });
+            app.window()
+                .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+            app.window()
+                .dispatch_event(WindowEvent::KeyReleased { text });
         };
         press("l");
         assert_eq!(labels.get(), 1, "L toggles the labels");

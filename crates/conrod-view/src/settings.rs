@@ -1154,10 +1154,7 @@ pub const STRICTNESS_HINTS: [(&str, &str); 4] = [
         "moderate",
         "Suits long lenses and heat haze. The usual choice.",
     ),
-    (
-        "lenient",
-        "Only clearly blurred frames count as soft.",
-    ),
+    ("lenient", "Only clearly blurred frames count as soft."),
 ];
 
 /// The four stops a slider offers, in order: the strictest first.

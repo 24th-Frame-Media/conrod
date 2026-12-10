@@ -599,7 +599,11 @@ mod tests {
         );
         // A stored switch wins; the album's own choice is never overwritten.
         assert_eq!(
-            seed_overrides("motorsport", Some(&json!({ "moments_detect": true })), Some(false)),
+            seed_overrides(
+                "motorsport",
+                Some(&json!({ "moments_detect": true })),
+                Some(false)
+            ),
             map(json!({ "moments_detect": true }))
         );
         // A shoot with no moments vocabulary has nothing to switch off.
@@ -639,11 +643,19 @@ mod tests {
         );
         // The photographer's defaults count too, and the album's switch wins.
         assert_eq!(
-            kinds("event-shows", json!({ "vehicles": true }), json!({ "vehicles": false })),
+            kinds(
+                "event-shows",
+                json!({ "vehicles": true }),
+                json!({ "vehicles": false })
+            ),
             "vehicles"
         );
         assert_eq!(
-            kinds("event-shows", json!({ "vehicles": false }), json!({ "vehicles": true })),
+            kinds(
+                "event-shows",
+                json!({ "vehicles": false }),
+                json!({ "vehicles": true })
+            ),
             "subjects"
         );
         let wedding = default_summary(Some("wedding"));

@@ -290,8 +290,11 @@ fn fill(app: &App, stats: &GlobalStats) {
     let af = af_parts(Some(&view));
 
     let has_gear = !cameras.is_empty() || !lenses.rows.is_empty();
-    let has_exposure = !exposure.is_empty() || !f_stops.is_empty() || !shutters.is_empty() || !chips.is_empty();
-    let has_quality = !quality.is_empty() || !mini.is_empty() || af.as_ref().is_some_and(|af| !af.items.is_empty());
+    let has_exposure =
+        !exposure.is_empty() || !f_stops.is_empty() || !shutters.is_empty() || !chips.is_empty();
+    let has_quality = !quality.is_empty()
+        || !mini.is_empty()
+        || af.as_ref().is_some_and(|af| !af.items.is_empty());
     let has_data = !hero.is_empty() || has_gear || has_exposure || has_quality;
 
     state.set_empty(empty);
@@ -449,7 +452,10 @@ mod tests {
         let ctl = install(&app);
         attach(&ctl, mock());
         let state = app.global::<GlobalStatsState>();
-        assert!(!state.get_loading(), "a closed sheet reads nothing on attach");
+        assert!(
+            !state.get_loading(),
+            "a closed sheet reads nothing on attach"
+        );
 
         app.global::<Shell>().set_sheet_global_stats(true);
         ctl.load();
@@ -486,7 +492,10 @@ mod tests {
         assert!(state.get_has_data(), "the totals still draw");
         assert_eq!(state.get_cameras().row_count(), 0);
         assert_eq!(state.get_exposure().row_count(), 0);
-        assert!(state.get_quality().row_count() > 0, "quality is not gated on complete albums");
+        assert!(
+            state.get_quality().row_count() > 0,
+            "quality is not gated on complete albums"
+        );
     }
 
     #[test]

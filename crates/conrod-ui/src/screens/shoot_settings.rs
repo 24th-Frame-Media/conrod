@@ -299,9 +299,7 @@ impl ShootCtl {
         state.set_moments(draft.moments as f32);
         state.set_identify_ocr(draft.ocr);
         state.set_vision(draft.vision.unwrap_or_else(|| draft.settings_vision()));
-        state.set_vision_hint(
-            album_vision_hint(draft.vision, Some(&draft.globals_map())).into(),
-        );
+        state.set_vision_hint(album_vision_hint(draft.vision, Some(&draft.globals_map())).into());
         let words = draft.subject_words();
         state.set_read_action(draft.read_action);
         state.set_action_hint(words.fields.action.into());
@@ -364,11 +362,8 @@ impl ShootCtl {
                 let Some(row) = draft.summary.row(key.as_str()).cloned() else {
                     return;
                 };
-                draft.overrides = next_overrides(
-                    Some(&Value::Object(draft.overrides.clone())),
-                    &row,
-                    on,
-                );
+                draft.overrides =
+                    next_overrides(Some(&Value::Object(draft.overrides.clone())), &row, on);
                 draft.recompute();
                 drop(draft);
                 ctl.sync();
@@ -407,8 +402,7 @@ impl ShootCtl {
             state.on_moments_changed(move |confidence| {
                 // The slider's `float` is single precision; the album's setting
                 // keeps the two-to-three decimals a confidence has.
-                ctl.draft.borrow_mut().moments =
-                    (f64::from(confidence) * 1000.0).round() / 1000.0;
+                ctl.draft.borrow_mut().moments = (f64::from(confidence) * 1000.0).round() / 1000.0;
                 ctl.sync();
             });
         }
@@ -1037,8 +1031,7 @@ mod tests {
         let options = state.get_shoot_options();
         (0..options.row_count())
             .find(|index| options.row_data(*index).as_deref() == Some(id))
-            .unwrap_or_else(|| panic!("{id} is not offered"))
-            as i32
+            .unwrap_or_else(|| panic!("{id} is not offered")) as i32
     }
 
     #[test]
@@ -1095,7 +1088,9 @@ mod tests {
         // Race numbers are on for a motorsport shoot, and the notes are the
         // shoot's own.
         assert!(row(&group(&app, "Read"), "numbers").ticked);
-        assert!(state.get_policy_notes().contains("Panning blur is forgiven"));
+        assert!(state
+            .get_policy_notes()
+            .contains("Panning blur is forgiven"));
         assert!(state.get_policy_notes().contains("Blur check: critical"));
         // The moments vocabulary is the track's, not a wedding's.
         let moments = group(&app, "Moments").moments.to_string();
@@ -1161,7 +1156,11 @@ mod tests {
         assert_eq!(read.blocked.row_count(), 1);
         assert_eq!(row(&read, "names").note, "needs Faces & eyes");
         assert!(row(&read, "numbers").ticked);
-        assert_eq!(row(&read, "numbers").tag, "", "back at the type's own policy");
+        assert_eq!(
+            row(&read, "numbers").tag,
+            "",
+            "back at the type's own policy"
+        );
         // A row the album switched off says so.
         state.invoke_policy_toggled("numbers".into(), false);
         let read = group(&app, "Read");
@@ -1283,7 +1282,9 @@ mod tests {
         assert_eq!(state.get_save_error(), "");
         assert!(!app.global::<Shell>().get_sheet_shoot_settings());
         // The album's settings now hold what the sheet said.
-        let jobs = engine.call("jobs", json!({})).expect("the mock answers jobs");
+        let jobs = engine
+            .call("jobs", json!({}))
+            .expect("the mock answers jobs");
         let job = jobs
             .as_array()
             .and_then(|jobs| jobs.iter().find(|job| job["id"] == json!(1)))
@@ -1321,7 +1322,10 @@ mod tests {
             "Regroup stacks could not be saved: the library is open in another window. Already saved: Shoot settings."
         );
         assert!(!state.get_saving());
-        assert!(app.global::<Shell>().get_sheet_shoot_settings(), "still open");
+        assert!(
+            app.global::<Shell>().get_sheet_shoot_settings(),
+            "still open"
+        );
     }
 
     #[test]
@@ -1376,10 +1380,7 @@ mod tests {
             self.inner.cover_path(job, full)
         }
 
-        fn review(
-            &self,
-            job: i64,
-        ) -> anyhow::Result<conrod_view::review_types::ReviewPayload> {
+        fn review(&self, job: i64) -> anyhow::Result<conrod_view::review_types::ReviewPayload> {
             self.inner.review(job)
         }
 

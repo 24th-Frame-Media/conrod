@@ -200,10 +200,7 @@ pub fn install(
                 });
             }
             ThumbEvent::Failed {
-                id,
-                error,
-                pending,
-                ..
+                id, error, pending, ..
             } => {
                 let _ = slint::invoke_from_event_loop(move || {
                     eprintln!("Conrod benchmark: thumbnail: {error}");
@@ -281,10 +278,7 @@ impl BenchCtl {
                 BenchItemRow {
                     image_id: item.image_id as i32,
                     path: item.path.clone().into(),
-                    thumb: images
-                        .get(&item.image_id)
-                        .cloned()
-                        .unwrap_or_default(),
+                    thumb: images.get(&item.image_id).cloned().unwrap_or_default(),
                     sharp: item.sharp,
                     make: truth.make.into(),
                     model: truth.model.into(),
@@ -450,19 +444,24 @@ impl BenchCtl {
             .map(|(at, service)| (at, service.id.clone(), service.host.clone()))
             .collect();
         for (at, _id, host) in services {
-            exec.call(&app, "ollama_models", json!({ "host": host }), move |_app, reply| {
-                let Some(ctl) = installed() else {
-                    return;
-                };
-                let names = reply
-                    .ok()
-                    .map(|value| bench::vision_models(&value))
-                    .unwrap_or_default();
-                if let Some(slot) = ctl.page.borrow_mut().models.get_mut(at) {
-                    *slot = names;
-                }
-                ctl.sync();
-            });
+            exec.call(
+                &app,
+                "ollama_models",
+                json!({ "host": host }),
+                move |_app, reply| {
+                    let Some(ctl) = installed() else {
+                        return;
+                    };
+                    let names = reply
+                        .ok()
+                        .map(|value| bench::vision_models(&value))
+                        .unwrap_or_default();
+                    if let Some(slot) = ctl.page.borrow_mut().models.get_mut(at) {
+                        *slot = names;
+                    }
+                    ctl.sync();
+                },
+            );
         }
     }
 
@@ -674,10 +673,7 @@ impl BenchCtl {
             };
             item.path.clone()
         };
-        self.page
-            .borrow_mut()
-            .truth
-            .set_field(&path, field, words);
+        self.page.borrow_mut().truth.set_field(&path, field, words);
         self.sync();
     }
 
@@ -773,12 +769,7 @@ impl BenchCtl {
         else {
             return;
         };
-        let thumb = self
-            .images
-            .borrow()
-            .get(&id)
-            .cloned()
-            .unwrap_or_default();
+        let thumb = self.images.borrow().get(&id).cloned().unwrap_or_default();
         let epoch = self.zoom_epoch.get() + 1;
         self.zoom_epoch.set(epoch);
         {
@@ -894,9 +885,7 @@ fn sample_items() -> Vec<BenchItem> {
     .into_iter()
     .map(|(id, name)| BenchItem {
         image_id: id,
-        path: format!(
-            "/home/photographer/Pictures/2026/10/Challenge Bathurst/{name}"
-        ),
+        path: format!("/home/photographer/Pictures/2026/10/Challenge Bathurst/{name}"),
         thumb: String::new(),
         sharp: true,
     })
@@ -1109,9 +1098,27 @@ mod tests {
         // the run is still offered; unticking matters only with none left.
         click_label(&app, "glm-5.3-flash");
         assert!(state.get_run_enabled(), "the Ollama model is still ticked");
-        assert!(!state.get_groups().row_data(0).unwrap().models.row_data(0).unwrap().checked);
+        assert!(
+            !state
+                .get_groups()
+                .row_data(0)
+                .unwrap()
+                .models
+                .row_data(0)
+                .unwrap()
+                .checked
+        );
         click_label(&app, "glm-5.3-flash");
-        assert!(state.get_groups().row_data(0).unwrap().models.row_data(0).unwrap().checked);
+        assert!(
+            state
+                .get_groups()
+                .row_data(0)
+                .unwrap()
+                .models
+                .row_data(0)
+                .unwrap()
+                .checked
+        );
         assert!(state.get_run_enabled());
     }
 

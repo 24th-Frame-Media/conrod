@@ -3783,7 +3783,11 @@ impl Desktop {
 
     /// The cached thumbnail of one frame, for the window's thumbnail service.
     pub fn thumb_path(&self, image: i64) -> Option<PathBuf> {
-        cached_path(&self.reader, "SELECT thumb_path FROM images WHERE id=?", image)
+        cached_path(
+            &self.reader,
+            "SELECT thumb_path FROM images WHERE id=?",
+            image,
+        )
     }
 
     /// The cached subject crop of one detection, for the window's crop service.

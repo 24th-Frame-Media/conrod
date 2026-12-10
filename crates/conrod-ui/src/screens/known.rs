@@ -21,9 +21,7 @@ use serde_json::{json, Value};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use conrod_view::i18n::t;
-use conrod_view::known::{
-    self as catalog, field_label, KnownVehicle, MergePlan,
-};
+use conrod_view::known::{self as catalog, field_label, KnownVehicle, MergePlan};
 
 use crate::bridge::exec::Exec;
 use crate::bridge::EngineApi;
@@ -151,7 +149,11 @@ impl KnownCtl {
             if page.selected.is_empty() {
                 String::new()
             } else {
-                format!("{}{})", t("Clear selection (", None, None), page.selected.len())
+                format!(
+                    "{}{})",
+                    t("Clear selection (", None, None),
+                    page.selected.len()
+                )
             }
             .into(),
         );
@@ -177,9 +179,8 @@ impl KnownCtl {
 
         state.set_merge_open(page.merge.is_some());
         if let Some(draft) = &page.merge {
-            state.set_merge_subtitle(
-                catalog::merge_subtitle(&draft.a.plate, &draft.b.plate).into(),
-            );
+            state
+                .set_merge_subtitle(catalog::merge_subtitle(&draft.a.plate, &draft.b.plate).into());
             state.set_merge_fields(model(merge_fields(draft)));
             state.set_merge_confirm(
                 catalog::merge_button(&draft.merged.plate, page.submitting).into(),
@@ -209,18 +210,13 @@ impl KnownCtl {
     /// Sort the optimistic rows the way the engine orders them (`ORDER BY
     /// plate`, and the mock's own sort), so a reload does not jump.
     fn sort(rows: &mut [KnownVehicle]) {
-        rows.sort_by(|left, right| {
-            left.plate
-                .to_uppercase()
-                .cmp(&right.plate.to_uppercase())
-        });
+        rows.sort_by(|left, right| left.plate.to_uppercase().cmp(&right.plate.to_uppercase()));
     }
 
     /// Drop the selection and the banner when their plates are gone.
     fn prune(page: &mut Page) {
         page.selected.retain(|plate| {
-            page
-                .rows
+            page.rows
                 .iter()
                 .any(|row| catalog::same_plate(&row.plate, plate))
         });
@@ -423,8 +419,10 @@ impl KnownCtl {
                 !catalog::same_plate(&row.plate, &a.plate)
                     && !catalog::same_plate(&row.plate, &b.plate)
             });
-            page.rows
-                .push(KnownVehicle { plate: target.clone(), ..merged.clone() });
+            page.rows.push(KnownVehicle {
+                plate: target.clone(),
+                ..merged.clone()
+            });
             Self::sort(&mut page.rows);
             page.submitting = true;
             page.selected.clear();
@@ -434,19 +432,18 @@ impl KnownCtl {
         self.merge_save(&app, merged, deletes, words);
     }
 
-    fn merge_save(
-        &self,
-        app: &App,
-        merged: KnownVehicle,
-        deletes: Vec<String>,
-        words: String,
-    ) {
+    fn merge_save(&self, app: &App, merged: KnownVehicle, deletes: Vec<String>, words: String) {
         if let Some(exec) = &self.exec {
-            exec.call(app, "save_known", merged.to_json(None), move |app, _reply| {
-                if let Some(ctl) = installed() {
-                    ctl.merge_delete(&app, deletes.clone(), 0, words.clone());
-                }
-            });
+            exec.call(
+                app,
+                "save_known",
+                merged.to_json(None),
+                move |app, _reply| {
+                    if let Some(ctl) = installed() {
+                        ctl.merge_delete(&app, deletes.clone(), 0, words.clone());
+                    }
+                },
+            );
             return;
         }
         self.finish_merge(app, &words);
@@ -689,7 +686,10 @@ impl KnownCtl {
         {
             let ctl = ctl.clone();
             state.on_draft_edited(move |key, words| {
-                ctl.page.borrow_mut().draft.set(key.as_str(), words.as_str());
+                ctl.page
+                    .borrow_mut()
+                    .draft
+                    .set(key.as_str(), words.as_str());
                 if let Some(app) = ctl.app.upgrade() {
                     app.global::<KnownState>()
                         .set_can_add(!ctl.page.borrow().draft.plate.trim().is_empty());
@@ -702,9 +702,7 @@ impl KnownCtl {
         }
         {
             let ctl = ctl.clone();
-            state.on_cell_committed(move |plate, key, words| {
-                ctl.commit_cell(&plate, &key, &words)
-            });
+            state.on_cell_committed(move |plate, key, words| ctl.commit_cell(&plate, &key, &words));
         }
         {
             let ctl = ctl.clone();
@@ -730,12 +728,16 @@ impl KnownCtl {
             state.on_merge_field_edited(move |key, words| {
                 {
                     let mut page = ctl.page.borrow_mut();
-                    let Some(draft) = page.merge.as_mut() else { return };
+                    let Some(draft) = page.merge.as_mut() else {
+                        return;
+                    };
                     draft.merged.set(key.as_str(), words.as_str());
                 }
                 if let Some(app) = ctl.app.upgrade() {
                     let page = ctl.page.borrow();
-                    let Some(draft) = page.merge.as_ref() else { return };
+                    let Some(draft) = page.merge.as_ref() else {
+                        return;
+                    };
                     let state = app.global::<KnownState>();
                     state.set_merge_confirm(
                         catalog::merge_button(&draft.merged.plate, page.submitting).into(),
@@ -1032,10 +1034,7 @@ mod tests {
         // under APX88's plate.
         assert_eq!(merged.make.as_str(), "Ford");
         assert_eq!(merged.model.as_str(), "Mustang GT");
-        assert_eq!(
-            last_toast(&app),
-            "Merged TSM17 and APX88 into APX88"
-        );
+        assert_eq!(last_toast(&app), "Merged TSM17 and APX88 into APX88");
     }
 
     /// `Known.tsx:191-207`: a new plate is saved and the form closes; a plate
@@ -1122,17 +1121,14 @@ mod tests {
         let state = app.global::<KnownState>();
         click_label(&app, "Remove all");
         assert!(state.get_confirm_open());
-        assert_eq!(
-            state.get_confirm_title(),
-            "Remove all known vehicles?"
-        );
+        assert_eq!(state.get_confirm_title(), "Remove all known vehicles?");
         assert_eq!(state.get_confirm_action(), "Remove 6 vehicles");
         assert!(state
             .get_confirm_text()
             .starts_with("This clears the reusable vehicle registry."));
-        assert!(state
-            .get_confirm_text()
-            .contains("This cannot be undone. You can rebuild the registry from your albums later."));
+        assert!(state.get_confirm_text().contains(
+            "This cannot be undone. You can rebuild the registry from your albums later."
+        ));
 
         click_label(&app, "Remove 6 vehicles");
         assert!(!state.get_confirm_open());
@@ -1151,9 +1147,10 @@ mod tests {
         assert_eq!(state.get_total(), 0);
         assert!(at(&app, "No known vehicles yet").is_some());
         assert_eq!(state.get_count_title(), "0 known vehicles");
-        let remove = i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, "Remove all")
-            .next()
-            .expect("the remove-all button");
+        let remove =
+            i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, "Remove all")
+                .next()
+                .expect("the remove-all button");
         assert_eq!(remove.accessible_enabled(), Some(false));
     }
 

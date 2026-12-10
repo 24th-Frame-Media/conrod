@@ -272,8 +272,11 @@ impl ExportCtl {
             return;
         };
         let dry_run = app.global::<ExportState>().get_dry_run();
-        app.global::<ExportState>()
-            .set_last_command(if dry_run { "write:dry".into() } else { "write".into() });
+        app.global::<ExportState>().set_last_command(if dry_run {
+            "write:dry".into()
+        } else {
+            "write".into()
+        });
         if let Some(exec) = self.exec.borrow().as_ref() {
             exec.call(
                 &app,
@@ -366,7 +369,10 @@ mod tests {
         assert!(line.contains("rejected"), "{line}");
         assert!(line.contains("undecided"), "{line}");
         let rule = app.global::<ExportState>().get_rule_line().to_string();
-        assert!(rule.contains("Keepers get their stars and a Pick."), "{rule}");
+        assert!(
+            rule.contains("Keepers get their stars and a Pick."),
+            "{rule}"
+        );
         assert_eq!(
             app.global::<ExportState>().get_lede(),
             SharedString::from(

@@ -13,8 +13,8 @@
 
 use std::path::{Path, PathBuf};
 
-use slint::ComponentHandle;
 use slint::winit_030::winit::event::WindowEvent;
+use slint::ComponentHandle;
 
 use crate::App;
 
@@ -85,7 +85,10 @@ mod tests {
             dir
         );
         // A bare file name has no parent to give.
-        assert_eq!(folder_for(Path::new("DSC_0001.NEF"), |_| false), Path::new("DSC_0001.NEF"));
+        assert_eq!(
+            folder_for(Path::new("DSC_0001.NEF"), |_| false),
+            Path::new("DSC_0001.NEF")
+        );
     }
 
     /// The overlay is a root property, so the headless backend can drive it:
@@ -116,6 +119,10 @@ mod tests {
         let import = app.global::<crate::ImportState>();
         assert!(import.get_open(), "the sheet opens");
         assert_eq!(import.get_folder(), "/shoots/day");
-        assert_eq!(import.get_album(), "day", "the album name follows the folder");
+        assert_eq!(
+            import.get_album(),
+            "day",
+            "the album name follows the folder"
+        );
     }
 }

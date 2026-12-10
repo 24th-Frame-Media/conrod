@@ -21,15 +21,13 @@ use std::rc::Rc;
 use serde_json::{json, Value};
 use slint::{ComponentHandle, ModelRc, VecModel};
 
-use conrod_view::decider::{
-    bar_tone, decider_active, decider_word, ms_words, percent,
-};
+use conrod_view::decider::{bar_tone, decider_active, decider_word, ms_words, percent};
 use conrod_view::engine_text::engine_text_str;
 use conrod_view::entry_check::vehicle_name;
 use conrod_view::i18n::{fmt_number, t, tn};
 use conrod_view::identify_flow::{
-    action_label, confidence_percent, confidence_tone, display_item, display_path, file_name,
-    hash, pretty_reply, source_label,
+    action_label, confidence_percent, confidence_tone, display_item, display_path, file_name, hash,
+    pretty_reply, source_label,
 };
 use conrod_view::ingest::{box_role, main_vehicle, role_label, stars_text, verdict_text};
 use conrod_view::subjects::VEHICLES;
@@ -143,7 +141,11 @@ pub fn install(app: &App, exec: Rc<RefCell<Option<Exec>>>, fixture: bool) {
     CTL.with(|slot| {
         *slot.borrow_mut() = Some(Ctl {
             exec,
-            settings: if fixture { fixture_settings() } else { Settings::new() },
+            settings: if fixture {
+                fixture_settings()
+            } else {
+                Settings::new()
+            },
             vram: fixture.then(fixture_vram),
             pick: Pick::None,
             images: HashMap::new(),
@@ -186,7 +188,12 @@ pub fn install(app: &App, exec: Rc<RefCell<Option<Exec>>>, fixture: bool) {
             if let Some(exec) = exec {
                 let exec = exec.borrow();
                 if let Some(exec) = exec.as_ref() {
-                    exec.call(&app, "save_settings", json!({ key: value }), |_app, _reply| {});
+                    exec.call(
+                        &app,
+                        "save_settings",
+                        json!({ key: value }),
+                        |_app, _reply| {},
+                    );
                 }
             }
         });
@@ -441,7 +448,9 @@ fn vision_off_reason(live: &IdentifyLive) -> Option<&'static str> {
 }
 
 fn fill_subject(app: &App, live: &IdentifyLive) {
-    let Some(pick) = with_ctl(|ctl| ctl.pick) else { return };
+    let Some(pick) = with_ctl(|ctl| ctl.pick) else {
+        return;
+    };
     let state = app.global::<IdentifyDetailState>();
     let id = match pick {
         Pick::Subject(id) => id,
@@ -466,7 +475,11 @@ fn fill_subject(app: &App, live: &IdentifyLive) {
     );
     let file = caption(item.as_ref());
     state.set_file(file.into());
-    state.set_picture_id(item.as_ref().map(|item| item.detection_id as i32).unwrap_or(0));
+    state.set_picture_id(
+        item.as_ref()
+            .map(|item| item.detection_id as i32)
+            .unwrap_or(0),
+    );
     state.set_picture_path(
         item.as_ref()
             .map(|item| display_path(Some(item)))
@@ -487,7 +500,9 @@ fn fill_subject(app: &App, live: &IdentifyLive) {
         .into(),
     );
     state.set_live(
-        item.as_ref().map(|item| item.stage != "done").unwrap_or(false)
+        item.as_ref()
+            .map(|item| item.stage != "done")
+            .unwrap_or(false)
             && live.state == "running",
     );
     state.set_number(hash(item.as_ref().and_then(|item| item.number.as_deref())).into());
@@ -595,10 +610,7 @@ fn fill_subject(app: &App, live: &IdentifyLive) {
         None => translate("Waiting…"),
     };
     state.set_prompt_empty(prompt_empty.into());
-    state.set_reply(
-        pretty_reply(item.as_ref().and_then(|item| item.reply.as_ref()))
-            .into(),
-    );
+    state.set_reply(pretty_reply(item.as_ref().and_then(|item| item.reply.as_ref())).into());
     state.set_reply_empty(
         (if item.is_some() {
             translate("OCR and entry list only")
@@ -655,9 +667,13 @@ fn fill_subject(app: &App, live: &IdentifyLive) {
         .unwrap_or_default();
     state.set_trace(model(trace));
     state.set_trace_empty(translate("No trace yet").into());
-    let action = vision_off
-        .and_then(|reason| vision_lane_words(Some(reason)).action);
-    state.set_vision_action(action.map(|action| translate(action.label)).unwrap_or_default().into());
+    let action = vision_off.and_then(|reason| vision_lane_words(Some(reason)).action);
+    state.set_vision_action(
+        action
+            .map(|action| translate(action.label))
+            .unwrap_or_default()
+            .into(),
+    );
     state.set_vision_action_id(
         action
             .map(|action| action.id.to_string())
@@ -722,7 +738,10 @@ fn fill_decider(app: &App, decider: Option<&DeciderLive>, paused: bool) {
     let shown_thumb = current
         .and_then(|current| current.thumb.clone())
         .filter(|thumb| !thumb.is_empty())
-        .or_else(|| last.and_then(|last| last.thumb.clone()).filter(|thumb| !thumb.is_empty()))
+        .or_else(|| {
+            last.and_then(|last| last.thumb.clone())
+                .filter(|thumb| !thumb.is_empty())
+        })
         .unwrap_or_default();
     state.set_decider_picture_path(shown_thumb.into());
     state.set_decider_empty(
@@ -746,9 +765,11 @@ fn fill_decider(app: &App, decider: Option<&DeciderLive>, paused: bool) {
     state.set_decider_row_word(decider_word(&live.state).into());
     state.set_decider_row_rate(
         (match live.avg_ms {
-            Some(ms) if ms > 0.0 => {
-                t("{time} / frame", Some(&[("time", ms_words(Some(ms)))]), None)
-            }
+            Some(ms) if ms > 0.0 => t(
+                "{time} / frame",
+                Some(&[("time", ms_words(Some(ms)))]),
+                None,
+            ),
             _ => translate("no frame yet"),
         })
         .into(),
@@ -783,7 +804,9 @@ fn fill_decider(app: &App, decider: Option<&DeciderLive>, paused: bool) {
     }
     state.set_decider_gpu(gpu.into());
 
-    let asking = current.map(|current| current.asking.clone()).unwrap_or_default();
+    let asking = current
+        .map(|current| current.asking.clone())
+        .unwrap_or_default();
     let says = last.map(|last| last.says.clone()).unwrap_or_default();
     let answered: Vec<String> = says.iter().map(|said| said.id.clone()).collect();
     let pending: Vec<_> = asking
@@ -873,8 +896,7 @@ fn fill_decider(app: &App, decider: Option<&DeciderLive>, paused: bool) {
 }
 
 fn fill_concurrency(app: &App) {
-    let Some((settings, vram)) = with_ctl(|ctl| (ctl.settings.clone(), ctl.vram.clone()))
-    else {
+    let Some((settings, vram)) = with_ctl(|ctl| (ctl.settings.clone(), ctl.vram.clone())) else {
         return;
     };
     let view = concurrency_view(vram.as_ref(), Some(&settings));

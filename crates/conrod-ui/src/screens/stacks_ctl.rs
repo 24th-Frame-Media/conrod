@@ -120,7 +120,10 @@ impl StacksCtl {
         let suggestions = stacks::suggestion_sizes(&frames, &facts);
         let soft = stacks::soft_bursts(&frames, &facts);
         let ranks = review::burst_rank_map(&frames, &keepers);
-        let selected = burst_stacks.first().map(|stack| stack.lead.id).unwrap_or(-1);
+        let selected = burst_stacks
+            .first()
+            .map(|stack| stack.lead.id)
+            .unwrap_or(-1);
         let expanded = if state == Some("expanded") {
             burst_stacks
                 .iter()
@@ -187,7 +190,9 @@ impl StacksCtl {
         state.set_strip_notes(ModelRc::new(ctl.notes.clone()));
         state.on_bar_length(|height, far| conrod_view::grid::bar_length(height, far));
         state.on_bar_offset(|height, far, at| conrod_view::grid::bar_offset(height, far, at));
-        state.on_bar_drag(|height, far, from, by| conrod_view::grid::bar_drag(height, far, from, by));
+        state.on_bar_drag(|height, far, from, by| {
+            conrod_view::grid::bar_drag(height, far, from, by)
+        });
         {
             let ctl = ctl.clone();
             state.on_resized(move |width, height| ctl.resized(width, height));
@@ -273,7 +278,11 @@ impl StacksCtl {
         state.set_card_height(self.card_height(card_width));
         let open = self.expanded_stack().is_some();
         state.set_expanded_shown(open);
-        state.set_expanded_top(if open { layout.expanded_top as f32 } else { 0.0 });
+        state.set_expanded_top(if open {
+            layout.expanded_top as f32
+        } else {
+            0.0
+        });
         state.set_strip_item_width(card_width - LAYER_INSET);
     }
 
@@ -294,7 +303,10 @@ impl StacksCtl {
         let card_width = (width - GAP * (cols.saturating_sub(1)) as f32) / cols as f32;
         let row_h = self.card_height(card_width);
         let count = self.stacks.borrow().len();
-        let expanded_index = self.expanded_stack().map(|index| index as i64).unwrap_or(-1);
+        let expanded_index = self
+            .expanded_stack()
+            .map(|index| index as i64)
+            .unwrap_or(-1);
         let expanded_h = self.expanded_height.get();
         let key: LayoutKey = (
             width.to_bits(),
@@ -387,13 +399,24 @@ impl StacksCtl {
     ) -> StackCardData {
         let single = stacks::is_singleton(stack);
         let lead = self.rows.borrow().get(&stack.lead.id).cloned();
-        let mut thumb = lead.as_ref().map(|row| row.thumb.clone()).unwrap_or_default();
+        let mut thumb = lead
+            .as_ref()
+            .map(|row| row.thumb.clone())
+            .unwrap_or_default();
         // A picture already decoded: the cache is the truth across rebuilds.
         if let Some(image) = self.images.borrow().get(&stack.lead.id) {
             thumb.image = image.clone();
         }
-        let culled = stack.frames.iter().filter(|frame| self.culled(frame)).count();
-        let live: Vec<&ReviewFrame> = stack.frames.iter().filter(|frame| !self.culled(frame)).collect();
+        let culled = stack
+            .frames
+            .iter()
+            .filter(|frame| self.culled(frame))
+            .count();
+        let live: Vec<&ReviewFrame> = stack
+            .frames
+            .iter()
+            .filter(|frame| !self.culled(frame))
+            .collect();
         let pool: Vec<&ReviewFrame> = if live.is_empty() {
             stack.frames.iter().collect()
         } else {
@@ -404,7 +427,10 @@ impl StacksCtl {
             .map(|frame| review::frame_stars(frame))
             .max()
             .unwrap_or(0);
-        let all_culled = stack.frames.iter().all(|frame| frame.rejected != 0 || self.culled(frame));
+        let all_culled = stack
+            .frames
+            .iter()
+            .all(|frame| frame.rejected != 0 || self.culled(frame));
         let decided = stack
             .frames
             .iter()
@@ -418,7 +444,12 @@ impl StacksCtl {
         } else {
             "mixed"
         };
-        let suggestion = self.suggestions.borrow().get(&stack.lead.id).copied().unwrap_or(0);
+        let suggestion = self
+            .suggestions
+            .borrow()
+            .get(&stack.lead.id)
+            .copied()
+            .unwrap_or(0);
         let soft = if stack.keepers.is_empty() {
             stack
                 .lead
@@ -477,10 +508,7 @@ impl StacksCtl {
             } else {
                 format!("{}", stack.frames.len()).into()
             },
-            suggested: !single
-                && thumb.suggested
-                && suggestion > 0
-                && stack.lead.picked == 0,
+            suggested: !single && thumb.suggested && suggestion > 0 && stack.lead.picked == 0,
             suggestion: suggestion as i32,
             soft: soft.is_some(),
             soft_best: soft.map(|soft| soft.best as i32).unwrap_or(0),
@@ -489,7 +517,10 @@ impl StacksCtl {
             tone: tone.into(),
             state: state.into(),
             selected: self.selected.get() == stack.lead.id
-                || stack.frames.iter().any(|frame| frame.id == self.selected.get()),
+                || stack
+                    .frames
+                    .iter()
+                    .any(|frame| frame.id == self.selected.get()),
             open: self.expanded.borrow().as_deref() == Some(stack.key.as_str()),
             flash: false,
         }
@@ -561,11 +592,12 @@ impl StacksCtl {
             return;
         };
         let state = app.global::<StacksState>();
-        let open = self
-            .expanded
-            .borrow()
-            .as_ref()
-            .and_then(|key| self.stacks.borrow().iter().position(|stack| &stack.key == key));
+        let open = self.expanded.borrow().as_ref().and_then(|key| {
+            self.stacks
+                .borrow()
+                .iter()
+                .position(|stack| &stack.key == key)
+        });
         let Some(index) = open else {
             self.strip.set_vec(Vec::new());
             self.notes.set_vec(Vec::new());
@@ -627,7 +659,10 @@ impl StacksCtl {
         self.strip_ids.borrow_mut().clone_from(&ids);
         self.strip.set_vec(frames);
         self.notes.set_vec(notes);
-        let selected = ids.iter().position(|id| *id == self.selected.get()).unwrap_or(0);
+        let selected = ids
+            .iter()
+            .position(|id| *id == self.selected.get())
+            .unwrap_or(0);
         state.set_strip_selected(selected as i32);
         for id in &ids {
             self.request_thumb(*id, self.card_width(layout) - LAYER_INSET, MARGIN);
@@ -640,7 +675,12 @@ impl StacksCtl {
         if self.images.borrow().contains_key(&id) || self.held.borrow().contains_key(&id) {
             return;
         }
-        let Some(path) = self.rows.borrow().get(&id).and_then(|row| row.thumb_path.clone()) else {
+        let Some(path) = self
+            .rows
+            .borrow()
+            .get(&id)
+            .and_then(|row| row.thumb_path.clone())
+        else {
             return;
         };
         if !self.asked.borrow_mut().insert(id) {
@@ -713,7 +753,12 @@ impl StacksCtl {
                         self.cards.set_row_data(at, card);
                     }
                 }
-                if let Some(at) = self.strip_ids.borrow().iter().position(|frame| *frame == id) {
+                if let Some(at) = self
+                    .strip_ids
+                    .borrow()
+                    .iter()
+                    .position(|frame| *frame == id)
+                {
                     if let Some(mut frame) = self.strip.row_data(at) {
                         frame.image = image;
                         self.strip.set_row_data(at, frame);
@@ -798,9 +843,15 @@ impl StacksCtl {
         self.selected.set(id);
         if let Some(app) = self.app.upgrade() {
             app.global::<StacksState>().set_selected_id(id as i32);
-            app.global::<StacksState>().invoke_selected_changed(id as i32);
+            app.global::<StacksState>()
+                .invoke_selected_changed(id as i32);
         }
-        if let Some(at) = self.strip_ids.borrow().iter().position(|frame| *frame == id) {
+        if let Some(at) = self
+            .strip_ids
+            .borrow()
+            .iter()
+            .position(|frame| *frame == id)
+        {
             if let Some(app) = self.app.upgrade() {
                 app.global::<StacksState>().set_strip_selected(at as i32);
             }
@@ -840,7 +891,11 @@ impl StacksCtl {
             .frames
             .iter()
             .any(|frame| frame.id == self.selected.get());
-        let target = if here { self.selected.get() } else { stack.lead.id };
+        let target = if here {
+            self.selected.get()
+        } else {
+            stack.lead.id
+        };
         self.select(target);
         if stacks::is_singleton(stack) {
             *self.expanded.borrow_mut() = None;
@@ -870,7 +925,8 @@ impl StacksCtl {
                 PAD as f64,
                 0.0,
             ) {
-                self.scroll.set((next as f32).clamp(0.0, self.max_scroll.get()));
+                self.scroll
+                    .set((next as f32).clamp(0.0, self.max_scroll.get()));
             }
         }
         let max = (layout.height() as f32 - self.height.get()).max(0.0);
@@ -900,16 +956,22 @@ impl StacksCtl {
             return;
         }
         let nav = self.nav.borrow().clone();
-        let Some(index) = stacks
-            .iter()
-            .position(|stack| stack.frames.iter().any(|frame| frame.id == self.selected.get()))
-        else {
+        let Some(index) = stacks.iter().position(|stack| {
+            stack
+                .frames
+                .iter()
+                .any(|frame| frame.id == self.selected.get())
+        }) else {
             self.select(stacks[0].lead.id);
             return;
         };
         let stack = &stacks[index];
         let open = self.expanded.borrow().as_deref() == Some(stack.key.as_str());
-        let direction = if delta > 0 { Direction::Forward } else { Direction::Back };
+        let direction = if delta > 0 {
+            Direction::Forward
+        } else {
+            Direction::Back
+        };
         // A collapsed card is the stack's cover: → enters it at its first frame.
         if !open && delta > 0 && self.selected.get() == stack.lead.id && stack.frames.len() > 1 {
             self.select(stack.frames[0].id);
@@ -958,15 +1020,15 @@ impl StacksCtl {
 
     fn enter(&self) {
         let stacks = self.stacks.borrow().clone();
-        let Some(stack) = stacks
-            .iter()
-            .find(|stack| stack.frames.iter().any(|frame| frame.id == self.selected.get()))
-        else {
+        let Some(stack) = stacks.iter().find(|stack| {
+            stack
+                .frames
+                .iter()
+                .any(|frame| frame.id == self.selected.get())
+        }) else {
             return;
         };
-        if stack.frames.len() > 1
-            && self.expanded.borrow().as_deref() != Some(stack.key.as_str())
-        {
+        if stack.frames.len() > 1 && self.expanded.borrow().as_deref() != Some(stack.key.as_str()) {
             *self.expanded.borrow_mut() = Some(stack.key.clone());
             self.after_expand();
         }
@@ -986,12 +1048,12 @@ impl StacksCtl {
     /// The drawer's two bulk buttons: keep the focused frame and cull the rest,
     /// or cull every frame of the stack.
     fn stack_action(&self, keep: bool) {
-        let Some(index) = self
-            .expanded
-            .borrow()
-            .as_ref()
-            .and_then(|key| self.stacks.borrow().iter().position(|stack| &stack.key == key))
-        else {
+        let Some(index) = self.expanded.borrow().as_ref().and_then(|key| {
+            self.stacks
+                .borrow()
+                .iter()
+                .position(|stack| &stack.key == key)
+        }) else {
             return;
         };
         let stack = self.stacks.borrow()[index].clone();
@@ -1005,7 +1067,12 @@ impl StacksCtl {
 
     /// A decision pill on a card or the drawer's strip.
     fn decide(&self, id: i64, keep: bool) {
-        let frame = self.frames.borrow().iter().find(|frame| frame.id == id).cloned();
+        let frame = self
+            .frames
+            .borrow()
+            .iter()
+            .find(|frame| frame.id == id)
+            .cloned();
         let Some(frame) = frame else {
             return;
         };
@@ -1141,11 +1208,12 @@ impl StacksCtl {
         self.rows.replace(by_id);
         self.asked.borrow_mut().clear();
         self.rebuild();
-        let shown = self
-            .stacks
-            .borrow()
-            .iter()
-            .any(|stack| stack.frames.iter().any(|frame| frame.id == self.selected.get()));
+        let shown = self.stacks.borrow().iter().any(|stack| {
+            stack
+                .frames
+                .iter()
+                .any(|frame| frame.id == self.selected.get())
+        });
         if !shown {
             if let Some(lead) = self.stacks.borrow().first().map(|stack| stack.lead.id) {
                 self.select(lead);
@@ -1172,7 +1240,16 @@ fn build_all(
 fn nav_of(stacks: &[Stack]) -> Vec<NavStack> {
     stacks
         .iter()
-        .map(|stack| NavStack::new(&stack.key, &stack.frames.iter().map(|frame| frame.id).collect::<Vec<_>>()))
+        .map(|stack| {
+            NavStack::new(
+                &stack.key,
+                &stack
+                    .frames
+                    .iter()
+                    .map(|frame| frame.id)
+                    .collect::<Vec<_>>(),
+            )
+        })
         .collect()
 }
 
@@ -1247,15 +1324,18 @@ mod tests {
 
     fn grid() -> (App, Rc<StacksCtl>) {
         let app = window();
-        app.global::<crate::AppState>().set_page("stacks-demo".into());
+        app.global::<crate::AppState>()
+            .set_page("stacks-demo".into());
         let ctl = install_review(&app, review(), None, None);
         (app, ctl)
     }
 
     fn press(app: &App, key: Key) {
         let text: SharedString = key.into();
-        app.window().dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
-        app.window().dispatch_event(WindowEvent::KeyReleased { text });
+        app.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        app.window()
+            .dispatch_event(WindowEvent::KeyReleased { text });
     }
 
     fn press_shifted(app: &App, key: Key) {
@@ -1291,7 +1371,10 @@ mod tests {
         let layout = ctl.layout();
         assert_eq!(layout.expanded_row, 0);
         assert!((layout.expanded_top - top).abs() < 0.5);
-        assert!(layout.row_top(1) >= top + ctl.expanded_height.get() as f64, "row 1 moved down");
+        assert!(
+            layout.row_top(1) >= top + ctl.expanded_height.get() as f64,
+            "row 1 moved down"
+        );
     }
 
     #[test]
@@ -1311,14 +1394,21 @@ mod tests {
         let (app, ctl) = grid();
         ctl.select(1);
         press(&app, Key::RightArrow); // enter at frame 1 (the lead is 1 here)
-        // The stack's frames are 1..4 in name order; walk to its last.
+                                      // The stack's frames are 1..4 in name order; walk to its last.
         for _ in 0..4 {
             press(&app, Key::RightArrow);
         }
         let stacks = ctl.stacks.borrow().clone();
         let next = stacks[1].frames[0].id;
-        assert_eq!(ctl.selected.get(), next, "crossed to the next stack's first frame");
-        assert_eq!(ctl.expanded.borrow().as_deref(), Some(stacks[1].key.as_str()));
+        assert_eq!(
+            ctl.selected.get(),
+            next,
+            "crossed to the next stack's first frame"
+        );
+        assert_eq!(
+            ctl.expanded.borrow().as_deref(),
+            Some(stacks[1].key.as_str())
+        );
         // A held key repeats inside the stack: no second crossing.
         app.window().dispatch_event(WindowEvent::KeyPressed {
             text: Key::RightArrow.into(),
@@ -1329,7 +1419,8 @@ mod tests {
     #[test]
     fn left_from_the_first_frame_closes_onto_the_cover_and_the_next_left_crosses() {
         let app = window();
-        app.global::<crate::AppState>().set_page("stacks-demo".into());
+        app.global::<crate::AppState>()
+            .set_page("stacks-demo".into());
         let review = Review {
             frames: vec![
                 frame(21, 10, 0.9),
@@ -1404,7 +1495,11 @@ mod tests {
         ctl.pick(suggested);
         let frames = ctl.frames.borrow();
         assert_eq!(
-            frames.iter().find(|frame| frame.id == suggested).unwrap().picked,
+            frames
+                .iter()
+                .find(|frame| frame.id == suggested)
+                .unwrap()
+                .picked,
             1
         );
     }
@@ -1413,16 +1508,29 @@ mod tests {
     fn a_scroll_moves_the_window_and_the_band_reads_it() {
         // Enough bursts that the grid is taller than the window.
         let app = window();
-        app.global::<crate::AppState>().set_page("stacks-demo".into());
+        app.global::<crate::AppState>()
+            .set_page("stacks-demo".into());
         let frames: Vec<ReviewFrame> = (1..=400)
             .map(|i| frame(i, (i - 1) / 4, 0.5 + (i % 4) as f64 / 10.0))
             .collect();
-        let ctl = install_review(&app, Review { frames, ..Review::default() }, None, None);
+        let ctl = install_review(
+            &app,
+            Review {
+                frames,
+                ..Review::default()
+            },
+            None,
+            None,
+        );
         assert_eq!(ctl.scroll.get(), 0.0);
         ctl.scroll_by(300.0);
         assert!(ctl.scroll.get() > 0.0);
         assert_eq!(
-            ctl.app.upgrade().unwrap().global::<StacksState>().get_scroll(),
+            ctl.app
+                .upgrade()
+                .unwrap()
+                .global::<StacksState>()
+                .get_scroll(),
             ctl.scroll.get()
         );
     }
@@ -1465,7 +1573,8 @@ mod tests {
     #[test]
     fn an_empty_album_draws_no_cards() {
         let app = window();
-        app.global::<crate::AppState>().set_page("stacks-demo".into());
+        app.global::<crate::AppState>()
+            .set_page("stacks-demo".into());
         let ctl = install_review(&app, Review::default(), None, None);
         assert_eq!(ctl.stacks.borrow().len(), 0);
         assert_eq!(ctl.cards.row_count(), 0);
@@ -1478,9 +1587,17 @@ mod tests {
         let x = card.x + 10.0;
         let y = card.y + 10.0 + 40.0;
         for event in [
-            WindowEvent::PointerMoved { position: LogicalPosition::new(x, y) },
-            WindowEvent::PointerPressed { position: LogicalPosition::new(x, y), button: PointerEventButton::Left },
-            WindowEvent::PointerReleased { position: LogicalPosition::new(x, y), button: PointerEventButton::Left },
+            WindowEvent::PointerMoved {
+                position: LogicalPosition::new(x, y),
+            },
+            WindowEvent::PointerPressed {
+                position: LogicalPosition::new(x, y),
+                button: PointerEventButton::Left,
+            },
+            WindowEvent::PointerReleased {
+                position: LogicalPosition::new(x, y),
+                button: PointerEventButton::Left,
+            },
         ] {
             app.window().dispatch_event(event);
         }

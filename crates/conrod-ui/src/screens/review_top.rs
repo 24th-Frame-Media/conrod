@@ -55,9 +55,7 @@ use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
 use crate::bridge::api::Api;
 use crate::bridge::EngineApi;
-use crate::{
-    App, ReviewBodyState, ReviewMenuRow, ReviewStepSeg, ReviewTopState, Shell, Status,
-};
+use crate::{App, ReviewBodyState, ReviewMenuRow, ReviewStepSeg, ReviewTopState, Shell, Status};
 
 /// What the primary split button does when its main half is pressed. React
 /// picks one of the five by the album's state (`Review.tsx:838-864`).

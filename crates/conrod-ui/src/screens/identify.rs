@@ -57,8 +57,8 @@ use super::identify_detail;
 use crate::bridge::exec::Exec;
 use crate::{
     App, AppState, DeciderLive as DeciderFeed, IdentifyDetailState, IdentifyFieldRow,
-    IdentifyFoundRow, IdentifyHoldRow, IdentifyLaneRow, IdentifyLive as IdentifyFeed, IdentifyState,
-    IdentifyStepRow, IdentifyStripRow, Shell, Status,
+    IdentifyFoundRow, IdentifyHoldRow, IdentifyLaneRow, IdentifyLive as IdentifyFeed,
+    IdentifyState, IdentifyStepRow, IdentifyStripRow, Shell, Status,
 };
 
 const LANE_PX: u32 = 640;
@@ -333,8 +333,14 @@ impl Fixture {
                             label: "yes".into(),
                             p: 0.91,
                             bars: vec![
-                                DeciderBar { label: "yes".into(), probability: 0.91 },
-                                DeciderBar { label: "no".into(), probability: 0.09 },
+                                DeciderBar {
+                                    label: "yes".into(),
+                                    probability: 0.91,
+                                },
+                                DeciderBar {
+                                    label: "no".into(),
+                                    probability: 0.09,
+                                },
                             ],
                         },
                         DeciderSaid {
@@ -344,8 +350,14 @@ impl Fixture {
                             label: "sharp".into(),
                             p: 0.72,
                             bars: vec![
-                                DeciderBar { label: "sharp".into(), probability: 0.72 },
-                                DeciderBar { label: "pan".into(), probability: 0.28 },
+                                DeciderBar {
+                                    label: "sharp".into(),
+                                    probability: 0.72,
+                                },
+                                DeciderBar {
+                                    label: "pan".into(),
+                                    probability: 0.28,
+                                },
                             ],
                         },
                     ],
@@ -766,7 +778,9 @@ fn request_existing(id: i64, path: &str, px: u32) {
         .map(|rest| format!("thumb-{rest}"));
     match thumb_name.and_then(|thumb_name| {
         let sibling = path_buf.with_file_name(thumb_name);
-        sibling.exists().then(|| sibling.to_string_lossy().into_owned())
+        sibling
+            .exists()
+            .then(|| sibling.to_string_lossy().into_owned())
     }) {
         Some(sibling) => request(id, &sibling, px),
         None => request(id, path, px),
@@ -2102,12 +2116,20 @@ mod tests {
         assert_eq!(detail.get_number(), "#911");
         assert!(detail.get_trace().row_count() > 0);
         assert!(!detail.get_prompt().is_empty());
-        assert!(detail.get_reply().contains("Porsche"), "{}", detail.get_reply());
+        assert!(
+            detail.get_reply().contains("Porsche"),
+            "{}",
+            detail.get_reply()
+        );
         assert!(detail.get_chips().row_count() > 0);
         // The decider lane reads the global feed's shape.
         assert!(detail.get_decider_visible());
         assert_eq!(detail.get_decider_frames(), "18");
-        assert_eq!(detail.get_decider_moments().row_count(), 2, "two answered questions");
+        assert_eq!(
+            detail.get_decider_moments().row_count(),
+            2,
+            "two answered questions"
+        );
         // Both models local: the seat fields show.
         assert!(detail.get_concurrency_visible());
         assert!(!detail.get_concurrency_warning());
@@ -2166,10 +2188,7 @@ mod tests {
 
     impl crate::bridge::EngineApi for Recorder {
         fn call(&self, action: &str, args: Value) -> anyhow::Result<Value> {
-            self.calls
-                .lock()
-                .unwrap()
-                .push((action.to_string(), args));
+            self.calls.lock().unwrap().push((action.to_string(), args));
             Ok(Value::Null)
         }
 

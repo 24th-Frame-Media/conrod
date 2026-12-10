@@ -48,7 +48,9 @@ fn resolve_with(
     if let Some(dir) = env.filter(|dir| is_dir(dir)) {
         return dir;
     }
-    let bundled = resource_dir.join("lightroom-plugin").join("ConrodBridge.lrplugin");
+    let bundled = resource_dir
+        .join("lightroom-plugin")
+        .join("ConrodBridge.lrplugin");
     if is_dir(&bundled) {
         return bundled;
     }
@@ -62,26 +64,38 @@ mod tests {
     #[test]
     fn the_environment_names_the_plugin_first() {
         let env = PathBuf::from("/opt/plugin");
-        let got = resolve_with(Some(env.clone()), Path::new("/app/resources"), Path::new("/dev"), |path| {
-            path == env
-        });
+        let got = resolve_with(
+            Some(env.clone()),
+            Path::new("/app/resources"),
+            Path::new("/dev"),
+            |path| path == env,
+        );
         assert_eq!(got, env);
     }
 
     #[test]
     fn the_installer_resources_come_before_the_checkout() {
         let resources = Path::new("/app/resources");
-        let bundled = resources.join("lightroom-plugin").join("ConrodBridge.lrplugin");
+        let bundled = resources
+            .join("lightroom-plugin")
+            .join("ConrodBridge.lrplugin");
         let got = resolve_with(None, resources, Path::new("/dev"), |path| path == bundled);
         assert_eq!(got, bundled);
     }
 
     #[test]
     fn a_missing_folder_falls_back_to_the_checkout() {
-        let got = resolve_with(None, Path::new("/app/resources"), Path::new("/dev"), |_| false);
+        let got = resolve_with(None, Path::new("/app/resources"), Path::new("/dev"), |_| {
+            false
+        });
         assert_eq!(got, Path::new("/dev"));
         // An environment path that is not a folder is skipped, not used.
-        let got = resolve_with(Some(PathBuf::from("/gone")), Path::new("/app/resources"), Path::new("/dev"), |_| false);
+        let got = resolve_with(
+            Some(PathBuf::from("/gone")),
+            Path::new("/app/resources"),
+            Path::new("/dev"),
+            |_| false,
+        );
         assert_eq!(got, Path::new("/dev"));
     }
 }

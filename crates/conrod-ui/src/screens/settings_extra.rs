@@ -16,7 +16,7 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use conrod_view::i18n::{fmt_number, t, LOCALES, AUTO, STORAGE_KEY};
+use conrod_view::i18n::{fmt_number, t, AUTO, LOCALES, STORAGE_KEY};
 use conrod_view::settings::{self as catalog, move_identify_stage, normalize_identify_order};
 use conrod_view::updates::updates_view;
 use serde_json::{json, Map, Value};
@@ -268,7 +268,9 @@ fn health(app: &App) {
         app.global::<MaintenanceState>().set_working(true);
         exec.call(app, "health", json!({}), |app, result| {
             app.global::<MaintenanceState>().set_working(false);
-            let Ok(Value::Array(rows)) = result else { return };
+            let Ok(Value::Array(rows)) = result else {
+                return;
+            };
             let rows: Vec<HealthRow> = rows
                 .iter()
                 .map(|row| {
@@ -408,7 +410,10 @@ fn clear_cache(app: &App, what: &str) {
                                 "Removed {files} files · freed {size}",
                                 Some(&[
                                     ("files", fmt_number(removed as f64)),
-                                    ("size", format!("{:.1} MB", freed as f64 / (1024.0 * 1024.0))),
+                                    (
+                                        "size",
+                                        format!("{:.1} MB", freed as f64 / (1024.0 * 1024.0)),
+                                    ),
                                 ]),
                                 None,
                             ),
@@ -451,7 +456,6 @@ fn reset_library(app: &App) {
         });
     });
 }
-
 
 // ── about ────────────────────────────────────────────────────────
 
@@ -500,7 +504,10 @@ fn wire_about(app: &App, ctl: &Rc<RefCell<Extra>>) {
         state.on_language_picked(move |index| {
             let Some(app) = weak.upgrade() else { return };
             let options = app.global::<AboutState>().get_language_options();
-            let Some(code) = options.iter().nth(index.max(0) as usize).map(|code| code.to_string())
+            let Some(code) = options
+                .iter()
+                .nth(index.max(0) as usize)
+                .map(|code| code.to_string())
             else {
                 return;
             };
@@ -591,12 +598,7 @@ fn fill_library(app: &App, jobs: &[Value], settings: &Map<String, Value>) {
 
 /// Read what the engine knows when it opens: the install kind (Flatpak or
 /// the signed updater), the library numbers, known vehicles and the cache.
-pub fn load(
-    app: &App,
-    bootstrap: &Value,
-    draft: &Map<String, Value>,
-    saved: &Map<String, Value>,
-) {
+pub fn load(app: &App, bootstrap: &Value, draft: &Map<String, Value>, saved: &Map<String, Value>) {
     let kind = bootstrap.get("install_kind").and_then(Value::as_str);
     app.global::<AboutState>()
         .set_flatpak(updates_view(kind) == updates_view(Some("flatpak")));
@@ -623,7 +625,8 @@ pub fn load(
     with_exec(|exec| {
         exec.call(app, "known", json!({}), |app, result| {
             if let Ok(Value::Array(rows)) = result {
-                app.global::<AboutState>().set_known_count(rows.len() as i32);
+                app.global::<AboutState>()
+                    .set_known_count(rows.len() as i32);
             }
         });
         exec.call(app, "cache_info", json!({}), |app, result| {
@@ -718,9 +721,7 @@ fn wire_advanced(app: &App, ctl: &Rc<RefCell<Extra>>) {
         let weak = app.as_weak();
         state.on_preset_picked(move |id| {
             let Some(app) = weak.upgrade() else { return };
-            let Some((_, _, order)) = PRESETS
-                .iter()
-                .find(|(preset, _, _)| id.as_str() == *preset)
+            let Some((_, _, order)) = PRESETS.iter().find(|(preset, _, _)| id.as_str() == *preset)
             else {
                 return;
             };
@@ -896,10 +897,16 @@ pub fn sync(app: &App, draft: &Map<String, Value>, saved: &Map<String, Value>) {
         })
         .collect();
     state.set_preset_options(model(
-        PRESETS.iter().map(|(id, _, _)| SharedString::from(*id)).collect(),
+        PRESETS
+            .iter()
+            .map(|(id, _, _)| SharedString::from(*id))
+            .collect(),
     ));
     state.set_preset_labels(model(
-        PRESETS.iter().map(|(_, label, _)| SharedString::from(one(label))).collect(),
+        PRESETS
+            .iter()
+            .map(|(_, label, _)| SharedString::from(one(label)))
+            .collect(),
     ));
     state.set_preset_current(
         PRESETS
@@ -1076,7 +1083,11 @@ mod tests {
             AccessibleRole::Tab,
         ];
         ElementHandle::find_by_accessible_label(app, label)
-            .find(|element| element.accessible_role().is_some_and(|role| interactive.contains(&role)))
+            .find(|element| {
+                element
+                    .accessible_role()
+                    .is_some_and(|role| interactive.contains(&role))
+            })
             .map(|element| (element.absolute_position(), element.size()))
     }
 
@@ -1220,16 +1231,19 @@ mod tests {
         // The Display theme is the live palette and a pick moves it.
         let theme = app.global::<crate::Theme>();
         theme.set_name("charcoal".into());
-        app.global::<AdvancedState>().invoke_theme_picked("light".into());
+        app.global::<AdvancedState>()
+            .invoke_theme_picked("light".into());
         assert_eq!(theme.get_name(), "light");
         // About has its update card's controls.
-        app.global::<SettingsState>().invoke_pick_section("about".into());
+        app.global::<SettingsState>()
+            .invoke_pick_section("about".into());
         settle(&app);
         for label in ["Check for updates", "What's new", "Releases", "Language"] {
             assert!(at_control(&app, label).is_some(), "About shows {label}");
         }
         assert_every_control_is_named(&app);
-        app.global::<SettingsState>().invoke_pick_section("advanced".into());
+        app.global::<SettingsState>()
+            .invoke_pick_section("advanced".into());
         settle(&app);
         assert_every_control_is_named(&app);
     }
@@ -1328,11 +1342,16 @@ mod tests {
                 { "id": 2, "total": 20 },
             ],
         });
-        let draft = map(json!({ "identify_parallel": true, "identify_order": ["vision", "ocr", "decision"] }));
+        let draft = map(
+            json!({ "identify_parallel": true, "identify_order": ["vision", "ocr", "decision"] }),
+        );
         let saved = map(json!({ "identify_parallel": false }));
         load(&app, &bootstrap, &draft, &saved);
         let about = app.global::<AboutState>();
-        assert!(about.get_flatpak(), "a Flatpak explains its own update path");
+        assert!(
+            about.get_flatpak(),
+            "a Flatpak explains its own update path"
+        );
         assert_eq!(about.get_album_count(), "2");
         assert_eq!(about.get_photo_count(), "120");
         let overrides = about.get_overrides();
@@ -1344,14 +1363,19 @@ mod tests {
         // The serial card warns; the parallel draft is shown and dirty.
         let advanced = app.global::<AdvancedState>();
         assert!(advanced.get_hardware_warn());
-        assert!(advanced.get_hardware_note().contains("one local model at a time"));
+        assert!(advanced
+            .get_hardware_note()
+            .contains("one local model at a time"));
         assert!(advanced.get_parallel());
         assert!(advanced.get_order_dirty());
         assert_eq!(advanced.get_preview_kind(), "Hybrid parallel");
         assert_eq!(
-            advanced.get_preview_pills().iter().map(|pill| pill.to_string()).collect::<Vec<_>>(),
+            advanced
+                .get_preview_pills()
+                .iter()
+                .map(|pill| pill.to_string())
+                .collect::<Vec<_>>(),
             ["OCR (CPU)", "Vision → Decider (GPU)"]
         );
     }
 }
-

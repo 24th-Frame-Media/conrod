@@ -104,8 +104,7 @@ fn refresh(app: &App) {
         exec.call(app, "lightroom_plugin_status", json!({}), |app, result| {
             match result {
                 Ok(value) => {
-                    let status: Option<LightroomPluginStatus> =
-                        serde_json::from_value(value).ok();
+                    let status: Option<LightroomPluginStatus> = serde_json::from_value(value).ok();
                     fill(app, status.as_ref());
                 }
                 Err(error) => {
@@ -160,11 +159,7 @@ fn install_plugin(app: &App) {
                         .invoke_toggled("lightroom_bridge".into(), true);
                     refresh(app);
                 }
-                Err(error) => crate::toast(
-                    app,
-                    &lightroom_error(&error.to_string()),
-                    true,
-                ),
+                Err(error) => crate::toast(app, &lightroom_error(&error.to_string()), true),
             }
         });
     });
@@ -190,11 +185,7 @@ fn remove_plugin(app: &App) {
                         .invoke_toggled("lightroom_bridge".into(), false);
                     refresh(app);
                 }
-                Err(error) => crate::toast(
-                    app,
-                    &lightroom_error(&error.to_string()),
-                    true,
-                ),
+                Err(error) => crate::toast(app, &lightroom_error(&error.to_string()), true),
             }
         });
     });
@@ -280,8 +271,7 @@ mod tests {
     }
 
     fn click_on(app: &crate::App, label: &str) {
-        let (at, size) = at_control(app, label)
-            .unwrap_or_else(|| panic!("{label} is on the page"));
+        let (at, size) = at_control(app, label).unwrap_or_else(|| panic!("{label} is on the page"));
         click(app, at.x + size.width / 2.0, at.y + size.height / 2.0);
     }
 
@@ -303,7 +293,10 @@ mod tests {
         // The plug-in card: the row's action, and the checking line while the
         // bridge has not answered (the mock answers null, as mock.ts does).
         assert!(at_control(&app, "Install plug-in").is_some());
-        assert_eq!(app.global::<LightroomState>().get_status_line(), "Checking…");
+        assert_eq!(
+            app.global::<LightroomState>().get_status_line(),
+            "Checking…"
+        );
         assert_eq!(app.global::<LightroomState>().get_bundle_line(), "");
     }
 
@@ -327,7 +320,10 @@ mod tests {
         assert!(!state.get_installed());
         assert!(!state.get_bundled());
         assert_eq!(state.get_status_line(), "Not installed");
-        assert_eq!(state.get_bundle_line(), "This build does not carry the plug-in.");
+        assert_eq!(
+            state.get_bundle_line(),
+            "This build does not carry the plug-in."
+        );
 
         // No answer yet: the checking line, and Install stays usable.
         fill(&app, None);
@@ -343,7 +339,10 @@ mod tests {
         settle(&app);
         click_on(&app, "Remove plug-in");
         let state = app.global::<LightroomState>();
-        assert!(app.get_confirm_open(), "Remove asks on the shell's confirm sheet");
+        assert!(
+            app.get_confirm_open(),
+            "Remove asks on the shell's confirm sheet"
+        );
         click_on(&app, "Cancel");
         assert!(!app.get_confirm_open(), "Cancel closes the confirm");
         assert!(state.get_installed(), "nothing was removed");

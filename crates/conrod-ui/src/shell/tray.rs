@@ -154,12 +154,10 @@ pub fn focus(app: &App) {
             let RawWindowHandle::Win32(win32) = handle.as_raw() else {
                 return;
             };
-            let hwnd =
-                windows::Win32::Foundation::HWND(win32.hwnd.get() as *mut core::ffi::c_void);
+            let hwnd = windows::Win32::Foundation::HWND(win32.hwnd.get() as *mut core::ffi::c_void);
             // SAFETY: the HWND is the live window's, from winit.
             unsafe {
-                let _ =
-                    windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(hwnd);
+                let _ = windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(hwnd);
             }
         });
     }
@@ -246,13 +244,19 @@ mod tests {
             task("Culling photos", TaskState::Running, 12, 48),
             task("Old job", TaskState::Done, 10, 10),
         ];
-        assert_eq!(tooltip("Conrod", &tasks), "Conrod · Running: Culling photos · 25%");
+        assert_eq!(
+            tooltip("Conrod", &tasks),
+            "Conrod · Running: Culling photos · 25%"
+        );
     }
 
     #[test]
     fn a_paused_task_says_paused_and_an_unknown_total_has_no_percent() {
         let paused = [task("Identifying", TaskState::Paused, 3, 9)];
-        assert_eq!(tooltip("Conrod", &paused), "Conrod · Paused: Identifying · 33%");
+        assert_eq!(
+            tooltip("Conrod", &paused),
+            "Conrod · Paused: Identifying · 33%"
+        );
         let open = [task("Writing metadata", TaskState::Running, 3, 0)];
         assert_eq!(
             tooltip("Conrod", &open),
@@ -270,7 +274,10 @@ mod tests {
             task("Old", TaskState::Failed, 0, 0),
             task("Culling photos", TaskState::Running, 1, 4),
         ];
-        assert_eq!(tooltip("Conrod", &both), "Conrod · Running: Culling photos · 25%");
+        assert_eq!(
+            tooltip("Conrod", &both),
+            "Conrod · Running: Culling photos · 25%"
+        );
     }
 
     #[test]

@@ -274,7 +274,10 @@ mod tests {
         assert!(store.show(12, 8));
         let cells = Cells::new(store.clone());
         let cell = cells.row_data(19 % 8).unwrap();
-        assert_eq!((cell.row, cell.thumb.stars, cell.thumb.chosen), (19, 3, true));
+        assert_eq!(
+            (cell.row, cell.thumb.stars, cell.thumb.chosen),
+            (19, 3, true)
+        );
         // A row that carries no label reaches its cell with none.
         let plain = cells.row_data(12 % 8).unwrap();
         assert_eq!((plain.thumb.stars, plain.thumb.chosen), (0, false));

@@ -137,9 +137,7 @@ pub fn pause_of(value: Option<f64>) -> f64 {
 }
 
 fn flag(raw: &Map<String, Value>, key: &str, fallback: bool) -> bool {
-    raw.get(key)
-        .and_then(Value::as_bool)
-        .unwrap_or(fallback)
+    raw.get(key).and_then(Value::as_bool).unwrap_or(fallback)
 }
 
 /// The five grouping choices from a settings blob (an album's, the defaults, or
@@ -151,9 +149,7 @@ pub fn grouping_of(settings: Option<&Value>) -> GroupingValues {
     };
     GroupingValues {
         stacks: flag(raw, "grouping_stacks", true),
-        sensitivity: sensitivity_of(
-            raw.get("grouping_sensitivity").and_then(Value::as_str),
-        ),
+        sensitivity: sensitivity_of(raw.get("grouping_sensitivity").and_then(Value::as_str)),
         pause: pause_of(raw.get("grouping_pause").and_then(Value::as_f64)),
         keep_pans: flag(raw, "grouping_keep_pans", true),
         merge: flag(raw, "grouping_merge", true),
@@ -171,11 +167,11 @@ pub fn grouping_patch(values: &GroupingValues) -> Map<String, Value> {
         Value::String(values.sensitivity.to_string()),
     );
     patch.insert("grouping_pause".to_string(), Value::from(values.pause));
-    patch.insert("grouping_keep_pans".to_string(), Value::Bool(values.keep_pans));
     patch.insert(
-        "grouping_merge".to_string(),
-        Value::Bool(values.merge),
+        "grouping_keep_pans".to_string(),
+        Value::Bool(values.keep_pans),
     );
+    patch.insert("grouping_merge".to_string(), Value::Bool(values.merge));
     patch.insert(
         "grouping_focus_anchor".to_string(),
         Value::Bool(values.focus_anchor),
@@ -190,7 +186,12 @@ mod tests {
 
     #[test]
     fn nothing_stored_gives_the_usual_five_choices() {
-        for empty in [None, Some(&json!(null)), Some(&json!("x")), Some(&json!([]))] {
+        for empty in [
+            None,
+            Some(&json!(null)),
+            Some(&json!("x")),
+            Some(&json!([])),
+        ] {
             assert_eq!(grouping_of(empty), GroupingValues::default());
         }
         let defaults = grouping_of(None);

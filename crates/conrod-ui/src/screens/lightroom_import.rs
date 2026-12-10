@@ -17,8 +17,8 @@ use std::sync::Arc;
 
 use conrod_view::i18n::{t, tn};
 use conrod_view::lightroom::{
-    lightroom_error, lightroom_import_line, lightroom_import_percent, package_line,
-    pending_line, pending_packages, PendingPackage,
+    lightroom_error, lightroom_import_line, lightroom_import_percent, package_line, pending_line,
+    pending_packages, PendingPackage,
 };
 use conrod_view::types::LightroomImport;
 use serde_json::json;
@@ -222,9 +222,7 @@ impl LightroomImportCtl {
                     Err(error) => {
                         ctl.packages.borrow_mut().clear();
                         fill_packages(&state, &[]);
-                        state.set_pending_error(
-                            lightroom_error(&format!("{error}")).into(),
-                        );
+                        state.set_pending_error(lightroom_error(&format!("{error}")).into());
                     }
                 }
                 ctl.sync_footer(&state);
@@ -295,7 +293,9 @@ impl LightroomImportCtl {
                     Ok(result) => {
                         state.set_result_line(lightroom_import_line(Some(&result)).into());
                         state.set_result_percent(
-                            lightroom_import_percent(Some(&result)).unwrap_or_default().into(),
+                            lightroom_import_percent(Some(&result))
+                                .unwrap_or_default()
+                                .into(),
                         );
                         state.set_has_result(true);
                     }
@@ -338,9 +338,7 @@ impl LightroomImportCtl {
             .into(),
         );
         state.set_can_import(!busy && waiting > 0);
-        state.set_catalog_ready(
-            !busy && !state.get_catalog_text().trim().is_empty(),
-        );
+        state.set_catalog_ready(!busy && !state.get_catalog_text().trim().is_empty());
     }
 }
 
@@ -459,7 +457,10 @@ mod tests {
             state.get_pending_note(),
             "2 packages waiting; Conrod moves each one to done after it reads it."
         );
-        assert_eq!(state.get_pending_pre(), "2 packages waiting; Conrod moves each one to");
+        assert_eq!(
+            state.get_pending_pre(),
+            "2 packages waiting; Conrod moves each one to"
+        );
         assert_eq!(state.get_pending_bold(), "done");
         assert_eq!(state.get_pending_post(), "after it reads it.");
         // The empty bridge says where to send packages from.
@@ -504,8 +505,16 @@ mod tests {
         )
         .expect("the mock's payload is the LightroomImport shape");
         state.set_result_line(lightroom_import_line(Some(&result)).into());
-        state.set_result_percent(lightroom_import_percent(Some(&result)).unwrap_or_default().into());
-        assert!(state.get_result_line().contains("matched"), "{}", state.get_result_line());
+        state.set_result_percent(
+            lightroom_import_percent(Some(&result))
+                .unwrap_or_default()
+                .into(),
+        );
+        assert!(
+            state.get_result_line().contains("matched"),
+            "{}",
+            state.get_result_line()
+        );
         assert!(state.get_result_percent().ends_with("% matched your picks"));
     }
 

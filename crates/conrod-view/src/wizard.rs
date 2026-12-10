@@ -364,7 +364,11 @@ pub struct ShootTypeOption {
 fn general_label(group: &Group) -> String {
     match group.general_title {
         Some(title) => t(title, None, None),
-        None => t("{group} · general", Some(&[("group", t(group.title, None, None))]), None),
+        None => t(
+            "{group} · general",
+            Some(&[("group", t(group.title, None, None))]),
+            None,
+        ),
     }
 }
 
@@ -1073,8 +1077,14 @@ mod tests {
 
     #[test]
     fn a_chosen_shoot_type_shows_its_own_words_and_hint_and_a_general_one_its_groups() {
-        assert_eq!(shoot_type_label("motorsport-track"), "Motorsport · Track days");
-        assert_eq!(shoot_type_hint("motorsport-track"), "Road cars on a circuit");
+        assert_eq!(
+            shoot_type_label("motorsport-track"),
+            "Motorsport · Track days"
+        );
+        assert_eq!(
+            shoot_type_hint("motorsport-track"),
+            "Road cars on a circuit"
+        );
         assert_eq!(shoot_type_label("heavy-vehicle"), "Heavy vehicles");
         assert_eq!(
             shoot_type_hint("heavy-vehicle"),

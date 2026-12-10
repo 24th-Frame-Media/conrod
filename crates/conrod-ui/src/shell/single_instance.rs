@@ -108,7 +108,8 @@ pub struct Instance {
 
 /// Claim the data folder, or hand the launch to the instance that has it.
 pub fn claim(root: &Path) -> Result<Claim, String> {
-    std::fs::create_dir_all(root).map_err(|error| format!("creating {}: {error}", root.display()))?;
+    std::fs::create_dir_all(root)
+        .map_err(|error| format!("creating {}: {error}", root.display()))?;
     let key = key(&normalized(root));
     #[cfg(unix)]
     {
@@ -231,9 +232,7 @@ mod win32 {
     use std::time::Duration;
 
     use windows::core::HSTRING;
-    use windows::Win32::Foundation::{
-        CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE,
-    };
+    use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE};
     use windows::Win32::Storage::FileSystem::{
         CreateFileW, ReadFile, WriteFile, FILE_ATTRIBUTE_NORMAL, FILE_GENERIC_WRITE,
         FILE_SHARE_NONE, OPEN_EXISTING,
@@ -306,7 +305,12 @@ mod win32 {
         let mut written = 0;
         // SAFETY: the handle is open for writing and the message is static.
         unsafe {
-            let _ = WriteFile(pipe, Some(message(Request::Focus)), Some(&mut written), None);
+            let _ = WriteFile(
+                pipe,
+                Some(message(Request::Focus)),
+                Some(&mut written),
+                None,
+            );
             let _ = CloseHandle(pipe);
         }
     }
@@ -374,7 +378,10 @@ mod tests {
 
     #[test]
     fn the_socket_lives_in_the_data_folder() {
-        assert_eq!(socket_path(Path::new("/data")), Path::new("/data/conrod-ui.sock"));
+        assert_eq!(
+            socket_path(Path::new("/data")),
+            Path::new("/data/conrod-ui.sock")
+        );
     }
 
     #[test]

@@ -111,7 +111,10 @@ pub enum Action {
     /// Tab / Shift+Tab.
     NextBurst(i32),
     /// → / J and ← / K; `repeat` says the key is held.
-    StepFrame { delta: i32, repeat: bool },
+    StepFrame {
+        delta: i32,
+        repeat: bool,
+    },
     /// ↓ / ↑.
     StepBurst(i32),
     Mark(Mark),
@@ -187,19 +190,18 @@ pub fn action(press: &Press, scope: &Scope) -> Option<Action> {
     if command && key == "i" && !press.shift {
         return Some(Action::OpenImport);
     }
-    if command
-        && key == "a"
-        && is_review(scope.page)
-        && !press.shift
-        && !scope.sheet_open
-    {
+    if command && key == "a" && is_review(scope.page) && !press.shift && !scope.sheet_open {
         return Some(Action::SelectAll);
     }
     if command && key == "z" {
         if !is_review(scope.page) {
             return None;
         }
-        return Some(if press.shift { Action::Redo } else { Action::Undo });
+        return Some(if press.shift {
+            Action::Redo
+        } else {
+            Action::Undo
+        });
     }
     if command {
         return None;
@@ -376,7 +378,14 @@ mod tests {
             None
         );
         assert_eq!(
-            action(&Press { control: true, shift: true, ..press("a") }, &review()),
+            action(
+                &Press {
+                    control: true,
+                    shift: true,
+                    ..press("a")
+                },
+                &review()
+            ),
             None
         );
     }
@@ -385,7 +394,14 @@ mod tests {
     fn ctrl_z_undoes_ctrl_shift_z_redoes_only_in_review() {
         assert_eq!(action(&command("z"), &review()), Some(Action::Undo));
         assert_eq!(
-            action(&Press { control: true, shift: true, ..press("z") }, &review()),
+            action(
+                &Press {
+                    control: true,
+                    shift: true,
+                    ..press("z")
+                },
+                &review()
+            ),
             Some(Action::Redo)
         );
         assert_eq!(action(&command("z"), &scope("Library")), None);
@@ -414,27 +430,43 @@ mod tests {
 
     #[test]
     fn question_toggles_the_shortcuts_sheet() {
-        assert_eq!(action(&press("?"), &scope("Library")), Some(Action::ToggleHelp));
-        assert_eq!(action(&press("?"), &review()), Some(Action::ToggleHelp));
-        // Typed from a keyboard where Shift+/ spells "?", not Ctrl+?.
         assert_eq!(
-            action(&shifted("?"), &review()),
+            action(&press("?"), &scope("Library")),
             Some(Action::ToggleHelp)
         );
+        assert_eq!(action(&press("?"), &review()), Some(Action::ToggleHelp));
+        // Typed from a keyboard where Shift+/ spells "?", not Ctrl+?.
+        assert_eq!(action(&shifted("?"), &review()), Some(Action::ToggleHelp));
     }
 
     #[test]
     fn plus_and_minus_step_the_cells_only_where_a_grid_takes_them() {
-        assert_eq!(action(&press("+"), &scope("Library")), Some(Action::StepSize(1)));
-        assert_eq!(action(&press("="), &scope("Library")), Some(Action::StepSize(1)));
-        assert_eq!(action(&press("-"), &scope("Library")), Some(Action::StepSize(-1)));
-        assert_eq!(action(&press("_"), &scope("Library")), Some(Action::StepSize(-1)));
+        assert_eq!(
+            action(&press("+"), &scope("Library")),
+            Some(Action::StepSize(1))
+        );
+        assert_eq!(
+            action(&press("="), &scope("Library")),
+            Some(Action::StepSize(1))
+        );
+        assert_eq!(
+            action(&press("-"), &scope("Library")),
+            Some(Action::StepSize(-1))
+        );
+        assert_eq!(
+            action(&press("_"), &scope("Library")),
+            Some(Action::StepSize(-1))
+        );
         assert_eq!(action(&press("+"), &review()), Some(Action::StepSize(1)));
         let loupe = Scope {
             view: "loupe",
             ..review()
         };
-        assert_eq!(action(&press("+"), &loupe), None, "the loupe keeps + for zoom");
+        assert_eq!(
+            action(&press("+"), &loupe),
+            None,
+            "the loupe keeps + for zoom"
+        );
         assert_eq!(action(&press("+"), &scope("Scan")), None);
         assert_eq!(
             action(
@@ -544,8 +576,14 @@ mod tests {
 
     #[test]
     fn down_and_up_step_bursts() {
-        assert_eq!(action(&press("arrowdown"), &review()), Some(Action::StepBurst(1)));
-        assert_eq!(action(&press("arrowup"), &review()), Some(Action::StepBurst(-1)));
+        assert_eq!(
+            action(&press("arrowdown"), &review()),
+            Some(Action::StepBurst(1))
+        );
+        assert_eq!(
+            action(&press("arrowup"), &review()),
+            Some(Action::StepBurst(-1))
+        );
         assert_eq!(action(&press("arrowdown"), &scope("Scan")), None);
     }
 
@@ -570,19 +608,32 @@ mod tests {
 
     #[test]
     fn x_and_delete_cull_and_p_keeps() {
-        assert_eq!(action(&press("x"), &review()), Some(Action::Mark(Mark::Cull)));
+        assert_eq!(
+            action(&press("x"), &review()),
+            Some(Action::Mark(Mark::Cull))
+        );
         assert_eq!(
             action(&press("delete"), &review()),
             Some(Action::Mark(Mark::Cull))
         );
-        assert_eq!(action(&press("p"), &review()), Some(Action::Mark(Mark::Keep)));
-        assert_eq!(action(&press("X"), &review()), Some(Action::Mark(Mark::Cull)), "shifted X is still cull");
+        assert_eq!(
+            action(&press("p"), &review()),
+            Some(Action::Mark(Mark::Keep))
+        );
+        assert_eq!(
+            action(&press("X"), &review()),
+            Some(Action::Mark(Mark::Cull)),
+            "shifted X is still cull"
+        );
         assert_eq!(action(&press("x"), &scope("Library")), None);
     }
 
     #[test]
     fn u_clears_and_b_or_shift_b_act_on_the_stack() {
-        assert_eq!(action(&press("u"), &review()), Some(Action::Mark(Mark::Clear)));
+        assert_eq!(
+            action(&press("u"), &review()),
+            Some(Action::Mark(Mark::Clear))
+        );
         assert_eq!(
             action(&press("b"), &review()),
             Some(Action::Mark(Mark::KeepStack))
@@ -595,7 +646,10 @@ mod tests {
 
     #[test]
     fn s_toggles_selection_and_n_jumps_to_the_next_undecided_frame() {
-        assert_eq!(action(&press("s"), &review()), Some(Action::ToggleSelection));
+        assert_eq!(
+            action(&press("s"), &review()),
+            Some(Action::ToggleSelection)
+        );
         assert_eq!(action(&press("n"), &review()), Some(Action::NextUndecided));
         assert_eq!(action(&press("s"), &scope("Library")), None);
     }
@@ -632,9 +686,18 @@ mod tests {
 
     #[test]
     fn g_e_c_choose_the_review_view_in_review_only() {
-        assert_eq!(action(&press("g"), &review()), Some(Action::SetView(View::Grid)));
-        assert_eq!(action(&press("e"), &review()), Some(Action::SetView(View::Loupe)));
-        assert_eq!(action(&press("c"), &review()), Some(Action::SetView(View::Compare)));
+        assert_eq!(
+            action(&press("g"), &review()),
+            Some(Action::SetView(View::Grid))
+        );
+        assert_eq!(
+            action(&press("e"), &review()),
+            Some(Action::SetView(View::Loupe))
+        );
+        assert_eq!(
+            action(&press("c"), &review()),
+            Some(Action::SetView(View::Compare))
+        );
         for page in ["Library", "Scan", "Settings"] {
             assert_eq!(action(&press("g"), &scope(page)), None);
         }
@@ -708,7 +771,11 @@ mod tests {
             ("o", CompareKey::Boxes),
             ("f", CompareKey::CycleBox),
         ] {
-            assert_eq!(action(&press(key), &compare()), Some(Action::Compare(wanted)), "{key}");
+            assert_eq!(
+                action(&press(key), &compare()),
+                Some(Action::Compare(wanted)),
+                "{key}"
+            );
         }
         // The demo page has the same surface.
         let demo = Scope {
@@ -722,7 +789,16 @@ mod tests {
         );
         // The grid and the loupe keep their own keys.
         assert_eq!(action(&press("z"), &review()), None);
-        assert_eq!(action(&press("l"), &Scope { view: "loupe", ..review() }), None);
+        assert_eq!(
+            action(
+                &press("l"),
+                &Scope {
+                    view: "loupe",
+                    ..review()
+                }
+            ),
+            None
+        );
         assert_eq!(
             action(
                 &press("f"),
@@ -796,10 +872,8 @@ mod window_tests {
     }
 
     fn fixture(name: &str, page: Page, view: &'static str) -> Fixture {
-        let dir = std::env::temp_dir().join(format!(
-            "conrod-hotkeys-{}-{name}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("conrod-hotkeys-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("a test directory");
         let app = window();
@@ -867,13 +941,21 @@ mod window_tests {
         key(app, Key::F7);
         assert!(app.global::<Shell>().get_side_hidden());
         assert_eq!(
-            fix.state.borrow().prefs.layout(LayoutMode::Grid).side_hidden,
+            fix.state
+                .borrow()
+                .prefs
+                .layout(LayoutMode::Grid)
+                .side_hidden,
             Some(true)
         );
         key(app, Key::F7);
         assert!(!app.global::<Shell>().get_side_hidden());
         assert_eq!(
-            fix.state.borrow().prefs.layout(LayoutMode::Grid).side_hidden,
+            fix.state
+                .borrow()
+                .prefs
+                .layout(LayoutMode::Grid)
+                .side_hidden,
             Some(false)
         );
     }
@@ -887,7 +969,11 @@ mod window_tests {
         key(app, Key::F8);
         assert!(!app.global::<Shell>().get_insp_hidden());
         assert_eq!(
-            fix.state.borrow().prefs.layout(LayoutMode::Grid).insp_hidden,
+            fix.state
+                .borrow()
+                .prefs
+                .layout(LayoutMode::Grid)
+                .insp_hidden,
             Some(false)
         );
         key(app, Key::F8);
@@ -902,7 +988,11 @@ mod window_tests {
         key(app, Key::F6);
         assert!(app.global::<Shell>().get_strip_hidden());
         assert_eq!(
-            fix.state.borrow().prefs.layout(LayoutMode::Loupe).strip_hidden,
+            fix.state
+                .borrow()
+                .prefs
+                .layout(LayoutMode::Loupe)
+                .strip_hidden,
             Some(true)
         );
         key(app, Key::F6);
@@ -984,11 +1074,7 @@ mod window_tests {
         .expect("the kit's search field");
         let at = field.absolute_position();
         let size = field.size();
-        click(
-            app,
-            at.x + size.width / 2.0,
-            at.y + size.height / 2.0,
-        );
+        click(app, at.x + size.width / 2.0, at.y + size.height / 2.0);
         assert!(
             app.global::<Keys>().get_typing(),
             "the focused text field owns the keyboard"

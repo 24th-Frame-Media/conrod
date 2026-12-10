@@ -1158,13 +1158,21 @@ mod tests {
             "a head trained on this PC has no download to offer"
         );
         assert_eq!(row("vehicle-classifier")["ready"], false);
-        std::fs::write(home.dir.join("models").join(models::VEHICLE_RACE_TOWER), b"x").unwrap();
+        std::fs::write(
+            home.dir.join("models").join(models::VEHICLE_RACE_TOWER),
+            b"x",
+        )
+        .unwrap();
         assert_eq!(
             row("vehicle-classifier-race")["ready"],
             false,
             "the tower alone is not the pair"
         );
-        std::fs::write(home.dir.join("models").join(models::VEHICLE_RACE_HEAD), b"x").unwrap();
+        std::fs::write(
+            home.dir.join("models").join(models::VEHICLE_RACE_HEAD),
+            b"x",
+        )
+        .unwrap();
         assert_eq!(row("vehicle-classifier-race")["ready"], true);
         assert_eq!(
             row("vehicle-classifier")["ready"],

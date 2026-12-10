@@ -26,31 +26,30 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use conrod_view::ai_card::{
     active_pack_id, add_desc, add_service, brief_reason, builtin_row_id, builtin_row_states,
     builtin_vision_enabled, cards_from_draft, choice_line, choice_state, cost_line,
-    decision_candidates,
-    decision_flag, decision_meta, decision_services, download_all_ids, download_all_label,
-    download_progress, helper_view, is_picked, local_judge_enabled, local_model_needs,
-    model_line, moments_status, needs_line, online_choice, pack_actions, pack_needs_line,
-    pack_reads, pack_state, packs_busy, patch_service, pc_choice, plain_size, pool_count,
-    reader_options, reader_packs, remove_service, serving_for, set_builtin_vision,
-    set_sharing, sharing_value, simple_controls, summary_text, vision_candidates,
-    vision_services, vram_notice, vram_words, BuiltinRowState, Card, CardOptions, DraftCard,
-    HelperFacts, Install as HelperInstall, LiveModel, OnlineHelper, PackInstall, PcChoiceOptions,
-    PcState, PoolContext, Serving, ServingContext, ServicePatch, VramFacts, VramWarn, ADD_ORDER,
-    HELPERS, PACK_AUTO, PACK_SECTION, SHARING, SHARING_HINT, BUILTIN, SERVICE_TYPES,
+    decision_candidates, decision_flag, decision_meta, decision_services, download_all_ids,
+    download_all_label, download_progress, helper_view, is_picked, local_judge_enabled,
+    local_model_needs, model_line, moments_status, needs_line, online_choice, pack_actions,
+    pack_needs_line, pack_reads, pack_state, packs_busy, patch_service, pc_choice, plain_size,
+    pool_count, reader_options, reader_packs, remove_service, serving_for, set_builtin_vision,
+    set_sharing, sharing_value, simple_controls, summary_text, vision_candidates, vision_services,
+    vram_notice, vram_words, BuiltinRowState, Card, CardOptions, DraftCard, HelperFacts,
+    Install as HelperInstall, LiveModel, OnlineHelper, PackInstall, PcChoiceOptions, PcState,
+    PoolContext, ServicePatch, Serving, ServingContext, VramFacts, VramWarn, ADD_ORDER, BUILTIN,
+    HELPERS, PACK_AUTO, PACK_SECTION, SERVICE_TYPES, SHARING, SHARING_HINT,
 };
-use conrod_view::surface::concurrency_view;
 use conrod_view::decider::size_words;
 use conrod_view::engine_text::engine_text_str;
 use conrod_view::i18n::t;
 use conrod_view::model_size::{
-    auto_row, largest_need, recommend_for_card, set_size, simple_size_options, size_choice,
-    size_download_ids, size_option, size_row, size_state_word, size_to_install,
-    other_size_to_remove, SizeRowOptions, SIZES,
+    auto_row, largest_need, other_size_to_remove, recommend_for_card, set_size,
+    simple_size_options, size_choice, size_download_ids, size_option, size_row, size_state_word,
+    size_to_install, SizeRowOptions, SIZES,
 };
 use conrod_view::model_updates::updates_view;
+use conrod_view::surface::concurrency_view;
 use conrod_view::types::{
-    IdentifyVram, InstallInfo, ModelInfo, ModelSizeModel, ModelSizes,
-    ModelUpdates, ModelsStatus, Settings,
+    IdentifyVram, InstallInfo, ModelInfo, ModelSizeModel, ModelSizes, ModelUpdates, ModelsStatus,
+    Settings,
 };
 use serde_json::{json, Value};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
@@ -224,13 +223,10 @@ impl Session {
     fn pc_running(&self) -> bool {
         let card = "conrod-spotter-2b";
         self.downloading.as_deref() == Some(card)
-            || (self
-                .install
-                .as_ref()
-                .is_some_and(|install| {
-                    install.id == self.install_id(card)
-                        && install.error.as_deref().unwrap_or("").is_empty()
-                }))
+            || (self.install.as_ref().is_some_and(|install| {
+                install.id == self.install_id(card)
+                    && install.error.as_deref().unwrap_or("").is_empty()
+            }))
     }
 
     fn pc_progress(&self) -> Option<conrod_view::ai_card::DownloadProgress> {
@@ -308,7 +304,10 @@ impl Session {
         }
         let busy = self.install_active()
             || !self.queue.is_empty()
-            || self.updates.as_ref().is_some_and(|updates| updates.checking)
+            || self
+                .updates
+                .as_ref()
+                .is_some_and(|updates| updates.checking)
             || self.downloading.is_some()
             || self.pack_dl.is_some()
             || self.size_dl.is_some()
@@ -407,8 +406,13 @@ pub fn install(app: &App, engine: Option<Arc<dyn EngineApi>>, state: Option<&str
         advanced: matches!(
             state,
             Some(
-                "advanced" | "advanced-add" | "advanced-popup" | "qa-services"
-                    | "qa-services-add" | "qa-services-popup" | "qa-services-local"
+                "advanced"
+                    | "advanced-add"
+                    | "advanced-popup"
+                    | "qa-services"
+                    | "qa-services-add"
+                    | "qa-services-popup"
+                    | "qa-services-local"
             )
         ),
         add_menu: matches!(state, Some("advanced-add" | "qa-services-add")),
@@ -474,11 +478,7 @@ fn wire(ctl: &Rc<Ctl>) {
     {
         let ctl = ctl.clone();
         state.on_pc_download(move || {
-            let ids = ctl
-                .session
-                .borrow()
-                .pc_download_ids()
-                .unwrap_or_default();
+            let ids = ctl.session.borrow().pc_download_ids().unwrap_or_default();
             if ids.is_empty() {
                 return;
             }
@@ -507,13 +507,23 @@ fn wire(ctl: &Rc<Ctl>) {
         state.on_size_action(move |card, size| {
             let card = card.to_string();
             let size = size.to_string();
-            let model = if card == "spotter" { "spotter" } else { "decider" };
+            let model = if card == "spotter" {
+                "spotter"
+            } else {
+                "decider"
+            };
             let option = ctl
                 .session
                 .borrow()
                 .sizes
                 .as_ref()
-                .map(|sizes| if model == "spotter" { &sizes.spotter } else { &sizes.decider })
+                .map(|sizes| {
+                    if model == "spotter" {
+                        &sizes.spotter
+                    } else {
+                        &sizes.decider
+                    }
+                })
                 .and_then(|model| size_option(Some(model), &size))
                 .cloned();
             let ids = size_download_ids(model, option.as_ref());
@@ -534,7 +544,11 @@ fn wire(ctl: &Rc<Ctl>) {
     {
         let ctl = ctl.clone();
         state.on_size_remove(move |card, size| {
-            let model = if card == "spotter" { "spotter" } else { "decider" };
+            let model = if card == "spotter" {
+                "spotter"
+            } else {
+                "decider"
+            };
             run_command(
                 &ctl,
                 "remove_model_size",
@@ -727,10 +741,14 @@ fn wire(ctl: &Rc<Ctl>) {
         let ctl = ctl.clone();
         state.on_service_key_edited(move |key, words| {
             let before = presence_key(&ctl.session.borrow());
-            patch_service_card(&ctl, key.as_str(), ServicePatch {
-                api_key: Some(words.as_str()),
-                ..ServicePatch::default()
-            });
+            patch_service_card(
+                &ctl,
+                key.as_str(),
+                ServicePatch {
+                    api_key: Some(words.as_str()),
+                    ..ServicePatch::default()
+                },
+            );
             // A key appearing (or clearing) changes what the engine will
             // list, as React's list key does; a keystroke within one does not.
             if presence_key(&ctl.session.borrow()) != before {
@@ -741,10 +759,14 @@ fn wire(ctl: &Rc<Ctl>) {
     {
         let ctl = ctl.clone();
         state.on_service_host_edited(move |key, words| {
-            patch_service_card(&ctl, key.as_str(), ServicePatch {
-                host: Some(words.as_str()),
-                ..ServicePatch::default()
-            });
+            patch_service_card(
+                &ctl,
+                key.as_str(),
+                ServicePatch {
+                    host: Some(words.as_str()),
+                    ..ServicePatch::default()
+                },
+            );
         });
     }
     {
@@ -771,9 +793,15 @@ fn wire(ctl: &Rc<Ctl>) {
             };
             let Some(picked) = picked else { return };
             let patch = if role.as_str() == "vision" {
-                ServicePatch { vision_sel: Some(picked.as_str()), ..ServicePatch::default() }
+                ServicePatch {
+                    vision_sel: Some(picked.as_str()),
+                    ..ServicePatch::default()
+                }
             } else {
-                ServicePatch { decision_sel: Some(picked.as_str()), ..ServicePatch::default() }
+                ServicePatch {
+                    decision_sel: Some(picked.as_str()),
+                    ..ServicePatch::default()
+                }
             };
             patch_service_card(&ctl, key.as_str(), patch);
         });
@@ -787,9 +815,15 @@ fn wire(ctl: &Rc<Ctl>) {
                 words.to_string()
             };
             let patch = if role.as_str() == "vision" {
-                ServicePatch { vision_sel: Some(value.as_str()), ..ServicePatch::default() }
+                ServicePatch {
+                    vision_sel: Some(value.as_str()),
+                    ..ServicePatch::default()
+                }
             } else {
-                ServicePatch { decision_sel: Some(value.as_str()), ..ServicePatch::default() }
+                ServicePatch {
+                    decision_sel: Some(value.as_str()),
+                    ..ServicePatch::default()
+                }
             };
             patch_service_card(&ctl, key.as_str(), patch);
         });
@@ -797,19 +831,27 @@ fn wire(ctl: &Rc<Ctl>) {
     {
         let ctl = ctl.clone();
         state.on_service_enabled(move |key, on| {
-            patch_service_card(&ctl, key.as_str(), ServicePatch {
-                enabled: Some(on),
-                ..ServicePatch::default()
-            });
+            patch_service_card(
+                &ctl,
+                key.as_str(),
+                ServicePatch {
+                    enabled: Some(on),
+                    ..ServicePatch::default()
+                },
+            );
         });
     }
     {
         let ctl = ctl.clone();
         state.on_service_thinking(move |key, on| {
-            patch_service_card(&ctl, key.as_str(), ServicePatch {
-                reasoning: Some(on),
-                ..ServicePatch::default()
-            });
+            patch_service_card(
+                &ctl,
+                key.as_str(),
+                ServicePatch {
+                    reasoning: Some(on),
+                    ..ServicePatch::default()
+                },
+            );
         });
     }
     {
@@ -920,7 +962,11 @@ impl Session {
         let card = "conrod-spotter-2b";
         if let Some(sizes) = &self.sizes {
             let choice = size_choice(Some(&self.draft));
-            let size = size_to_install(choice, Some(&sizes.spotter), sizes.free_bytes.map(|b| b as f64))?;
+            let size = size_to_install(
+                choice,
+                Some(&sizes.spotter),
+                sizes.free_bytes.map(|b| b as f64),
+            )?;
             let ids = size_download_ids("spotter", size_option(Some(&sizes.spotter), size));
             if !ids.is_empty() {
                 return Some(ids);
@@ -936,7 +982,11 @@ impl Session {
         }
         if let Some(sizes) = &self.sizes {
             let choice = size_choice(Some(&self.draft));
-            if let Some(size) = size_to_install(choice, Some(&sizes.spotter), sizes.free_bytes.map(|b| b as f64)) {
+            if let Some(size) = size_to_install(
+                choice,
+                Some(&sizes.spotter),
+                sizes.free_bytes.map(|b| b as f64),
+            ) {
                 let ids = size_download_ids("spotter", size_option(Some(&sizes.spotter), size));
                 if !ids.is_empty() {
                     return ids;
@@ -954,7 +1004,14 @@ impl Session {
 fn presence_key(session: &Session) -> String {
     cards_from_draft(&session.draft)
         .iter()
-        .map(|card| format!("{}|{}|{}", card.key, card.service_type, card.api_key.is_empty()))
+        .map(|card| {
+            format!(
+                "{}|{}|{}",
+                card.key,
+                card.service_type,
+                card.api_key.is_empty()
+            )
+        })
         .collect::<Vec<_>>()
         .join(";")
 }
@@ -998,11 +1055,7 @@ fn parse_live_models(value: &Value) -> Vec<LiveModel> {
     let Some(rows) = value.get("models").and_then(Value::as_array) else {
         return Vec::new();
     };
-    let text = |row: &Value, key: &str| {
-        row.get(key)
-            .and_then(Value::as_str)
-            .map(str::to_string)
-    };
+    let text = |row: &Value, key: &str| row.get(key).and_then(Value::as_str).map(str::to_string);
     let flag = |row: &Value, key: &str| row.get(key).and_then(Value::as_bool);
     rows.iter()
         .map(|row| LiveModel {
@@ -1045,21 +1098,26 @@ fn fetch_card(ctl: &Rc<Ctl>, card: &DraftCard) {
     let key = card.key.clone();
     if card.service_type == "ollama" {
         let host = card.host.clone();
-        exec.call(&app, "ollama_models", json!({ "host": host }), move |_app, result| {
-            with_ctl(|ctl| {
-                if let Ok(value) = result {
-                    let live = parse_live_models(&value);
-                    ctl.session.borrow_mut().model_lists.insert(
-                        key,
-                        CardModels {
-                            live,
-                            ..CardModels::default()
-                        },
-                    );
-                }
-                ctl.show();
-            });
-        });
+        exec.call(
+            &app,
+            "ollama_models",
+            json!({ "host": host }),
+            move |_app, result| {
+                with_ctl(|ctl| {
+                    if let Ok(value) = result {
+                        let live = parse_live_models(&value);
+                        ctl.session.borrow_mut().model_lists.insert(
+                            key,
+                            CardModels {
+                                live,
+                                ..CardModels::default()
+                            },
+                        );
+                    }
+                    ctl.show();
+                });
+            },
+        );
         return;
     }
     let ty = card.service_type.clone();
@@ -1147,9 +1205,7 @@ fn apply_test_outcome(
     } else {
         session.testing.insert(key.to_string(), "fail".into());
         session.tested.insert(key.to_string(), false);
-        session
-            .test_error
-            .insert(key.to_string(), outcome.reason);
+        session.test_error.insert(key.to_string(), outcome.reason);
     }
 }
 
@@ -1195,9 +1251,7 @@ fn test_service(ctl: &Rc<Ctl>, key: &str) {
         with_ctl(|ctl| {
             let outcome = match &result {
                 Ok(value) => conrod_view::ai_card::check_outcome(Some(value), None),
-                Err(error) => {
-                    conrod_view::ai_card::check_outcome(None, Some(&error.to_string()))
-                }
+                Err(error) => conrod_view::ai_card::check_outcome(None, Some(&error.to_string())),
             };
             let ready = outcome.ready;
             apply_test_outcome(&mut ctl.session.borrow_mut(), &key_owned, outcome);
@@ -1576,10 +1630,16 @@ fn full_cards(session: &Session) -> Vec<Card> {
 /// the lists the engine answered with.
 fn fill_services(state: &AiState, session: &Session) {
     state.set_sharing_options(model(
-        SHARING.iter().map(|option| option.id.to_string().into()).collect(),
+        SHARING
+            .iter()
+            .map(|option| option.id.to_string().into())
+            .collect(),
     ));
     state.set_sharing_labels(model(
-        SHARING.iter().map(|option| one(option.name).into()).collect(),
+        SHARING
+            .iter()
+            .map(|option| one(option.name).into())
+            .collect(),
     ));
     state.set_sharing_current(sharing_value(&session.draft).into());
     state.set_sharing_hint(one(SHARING_HINT).into());
@@ -1595,8 +1655,7 @@ fn fill_services(state: &AiState, session: &Session) {
                 service_type: (*id).into(),
                 name: def.map(|def| one(def.name)).unwrap_or_default().into(),
                 desc: one(add_desc(id)).into(),
-                added: *id != "ollama"
-                    && draft_cards.iter().any(|card| card.service_type == *id),
+                added: *id != "ollama" && draft_cards.iter().any(|card| card.service_type == *id),
             }
         })
         .collect();
@@ -1610,10 +1669,7 @@ fn fill_services(state: &AiState, session: &Session) {
         let title = if card.service_type == "ollama" {
             t(
                 "{service} · {host}",
-                Some(&[
-                    ("service", one(def.name)),
-                    ("host", host_short(&card.host)),
-                ]),
+                Some(&[("service", one(def.name)), ("host", host_short(&card.host))]),
                 None,
             )
         } else {
@@ -1709,14 +1765,18 @@ fn fill_services(state: &AiState, session: &Session) {
             has_decisions: def.decisions,
             vision_mode: vision.mode.into(),
             vision_options: model(vision.ids.iter().map(|id| id.clone().into()).collect()),
-            vision_labels: model(vision.labels.iter().map(|label| label.clone().into()).collect()),
+            vision_labels: model(
+                vision
+                    .labels
+                    .iter()
+                    .map(|label| label.clone().into())
+                    .collect(),
+            ),
             vision_current: vision.current,
             vision_free_text: vision.free_text.into(),
             vision_pick_label: t("{role} model", Some(&[("role", one("Vision"))]), None).into(),
             decision_mode: decision.mode.into(),
-            decision_options: model(
-                decision.ids.iter().map(|id| id.clone().into()).collect(),
-            ),
+            decision_options: model(decision.ids.iter().map(|id| id.clone().into()).collect()),
             decision_labels: model(
                 decision
                     .labels
@@ -1726,12 +1786,8 @@ fn fill_services(state: &AiState, session: &Session) {
             ),
             decision_current: decision.current,
             decision_free_text: decision.free_text.into(),
-            decision_pick_label: t(
-                "{role} model",
-                Some(&[("role", one("Decisions"))]),
-                None,
-            )
-            .into(),
+            decision_pick_label: t("{role} model", Some(&[("role", one("Decisions"))]), None)
+                .into(),
             decision_meta: decision.meta.into(),
         });
     }
@@ -1825,7 +1881,11 @@ fn fill_plain(state: &AiState, session: &Session, cards: &[Card]) {
 
     let pc_spot = session.sizes.as_ref().and_then(|sizes| {
         let choice = size_choice(Some(&session.draft));
-        let size = size_to_install(choice, Some(&sizes.spotter), sizes.free_bytes.map(|b| b as f64))?;
+        let size = size_to_install(
+            choice,
+            Some(&sizes.spotter),
+            sizes.free_bytes.map(|b| b as f64),
+        )?;
         size_option(Some(&sizes.spotter), size)
     });
     let pc_needs = match pc_spot {
@@ -1835,7 +1895,9 @@ fn fill_plain(state: &AiState, session: &Session, cards: &[Card]) {
         ),
         None => local_model_needs(
             "conrod-spotter-2b",
-            pc_engine_row.and_then(|row| serde_json::to_value(row).ok()).as_ref(),
+            pc_engine_row
+                .and_then(|row| serde_json::to_value(row).ok())
+                .as_ref(),
         ),
     };
     let pc_size = if pc_needs.0 > 0.0 {
@@ -1844,7 +1906,10 @@ fn fill_plain(state: &AiState, session: &Session, cards: &[Card]) {
         None
     };
 
-    let models = session.sizes.as_ref().map(|sizes| vec![Some(&sizes.spotter), Some(&sizes.decider)]);
+    let models = session
+        .sizes
+        .as_ref()
+        .map(|sizes| vec![Some(&sizes.spotter), Some(&sizes.decider)]);
     let choices = session.sizes.as_ref().map(|sizes| {
         simple_size_options(
             &[Some(&sizes.spotter), Some(&sizes.decider)],
@@ -1855,7 +1920,10 @@ fn fill_plain(state: &AiState, session: &Session, cards: &[Card]) {
     let chosen_size = session.sizes.as_ref().and_then(|sizes| {
         let word = size_choice(Some(&session.draft));
         if word == "auto" {
-            recommend_for_card(sizes.free_bytes.map(|b| b as f64), &[Some(&sizes.spotter), Some(&sizes.decider)])
+            recommend_for_card(
+                sizes.free_bytes.map(|b| b as f64),
+                &[Some(&sizes.spotter), Some(&sizes.decider)],
+            )
         } else {
             Some(word)
         }
@@ -1863,7 +1931,11 @@ fn fill_plain(state: &AiState, session: &Session, cards: &[Card]) {
     let both_vram = chosen_size
         .and_then(|size| models.as_ref().map(|models| largest_need(models, size)))
         .unwrap_or(0.0);
-    let vram_word = if both_vram > 0.0 { vram_words(both_vram) } else { String::new() };
+    let vram_word = if both_vram > 0.0 {
+        vram_words(both_vram)
+    } else {
+        String::new()
+    };
 
     let progress_word = pc_prog
         .as_ref()
@@ -1880,7 +1952,11 @@ fn fill_plain(state: &AiState, session: &Session, cards: &[Card]) {
         failed: failed.as_deref(),
         size: pc_size.as_deref(),
         progress: progress_word.as_deref(),
-        vram: if vram_word.is_empty() { None } else { Some(vram_word.as_str()) },
+        vram: if vram_word.is_empty() {
+            None
+        } else {
+            Some(vram_word.as_str())
+        },
         both: true,
     });
 
@@ -2006,7 +2082,11 @@ fn fill_builtin(state: &AiState, session: &Session) {
         state.set_moment_note(
             format!(
                 "{}{}",
-                with("Moments are judged by {helper}", "helper", moments.label.clone()),
+                with(
+                    "Moments are judged by {helper}",
+                    "helper",
+                    moments.label.clone()
+                ),
                 one(". The download below is only for this PC's local model.")
             )
             .into(),
@@ -2027,13 +2107,21 @@ fn model_row(
 
     let size_target = size_model.map(|model| {
         if choice == "auto" {
-            recommend_for_card(session.sizes.as_ref().and_then(|s| s.free_bytes).map(|b| b as f64), &[Some(model)])
-                .unwrap_or("small")
+            recommend_for_card(
+                session
+                    .sizes
+                    .as_ref()
+                    .and_then(|s| s.free_bytes)
+                    .map(|b| b as f64),
+                &[Some(model)],
+            )
+            .unwrap_or("small")
         } else {
             choice
         }
     });
-    let sized = size_target.and_then(|target| size_model.and_then(|model| size_option(Some(model), target)));
+    let sized = size_target
+        .and_then(|target| size_model.and_then(|model| size_option(Some(model), target)));
     let decisions = card_id == "conrod-decider-local";
     let on_disk = if decisions {
         state.downloaded || sized.is_some_and(|option| option.installed)
@@ -2041,9 +2129,7 @@ fn model_row(
         state.downloaded
     };
     let in_use = if decisions {
-        state.on
-            && (size_model.is_none()
-                || sized.is_some_and(|option| option.installed))
+        state.on && (size_model.is_none() || sized.is_some_and(|option| option.installed))
     } else {
         state.on && state.downloaded
     };
@@ -2109,7 +2195,11 @@ fn model_row(
         action = "na";
         action_label = one("Not out yet");
     } else if missing && !running {
-        action = if failed.is_some() { "retry" } else { "download" };
+        action = if failed.is_some() {
+            "retry"
+        } else {
+            "download"
+        };
         action_label = if session
             .identify_vram
             .as_ref()
@@ -2262,7 +2352,12 @@ fn fill_packs(state: &AiState, session: &Session) {
     state.set_has_packs(!rows.is_empty());
     state.set_pack_title(one(PACK_SECTION.title).into());
     state.set_pack_sub(one(PACK_SECTION.sub).into());
-    state.set_reader_hint(one("Applies to every album. An album's shoot type still decides unless you pick one here.").into());
+    state.set_reader_hint(
+        one(
+            "Applies to every album. An album's shoot type still decides unless you pick one here.",
+        )
+        .into(),
+    );
     state.set_pack_licence(one("Each under its own licence.").into());
 
     let options = reader_options(&values);
@@ -2273,10 +2368,27 @@ fn fill_packs(state: &AiState, session: &Session) {
         .unwrap_or(PACK_AUTO)
         .trim()
         .to_string();
-    let word = if word.is_empty() { PACK_AUTO.to_string() } else { word };
-    let current = options.iter().position(|option| option.id == word).unwrap_or(0);
-    state.set_reader_options(model(options.iter().map(|option| option.id.clone().into()).collect()));
-    state.set_reader_labels(model(options.iter().map(|option| option.name.clone().into()).collect()));
+    let word = if word.is_empty() {
+        PACK_AUTO.to_string()
+    } else {
+        word
+    };
+    let current = options
+        .iter()
+        .position(|option| option.id == word)
+        .unwrap_or(0);
+    state.set_reader_options(model(
+        options
+            .iter()
+            .map(|option| option.id.clone().into())
+            .collect(),
+    ));
+    state.set_reader_labels(model(
+        options
+            .iter()
+            .map(|option| option.name.clone().into())
+            .collect(),
+    ));
     state.set_reader_current(current as i32);
 
     let active = active_pack_id(&session.draft, &values);
@@ -2297,7 +2409,12 @@ fn fill_packs(state: &AiState, session: &Session) {
                 .or_else(|| row.get("name").and_then(Value::as_str))
                 .unwrap_or("")
                 .to_string();
-            let view = pack_state(Some(row), pack_install.as_ref(), &session.queue, active.as_deref());
+            let view = pack_state(
+                Some(row),
+                pack_install.as_ref(),
+                &session.queue,
+                active.as_deref(),
+            );
             let actions = pack_actions(Some(row), view.state, busy);
             let known = row.get("published").and_then(Value::as_bool) != Some(false)
                 && row.get("available").and_then(Value::as_bool) != Some(false);
@@ -2324,17 +2441,16 @@ fn fill_packs(state: &AiState, session: &Session) {
             let confirm = session.confirm_del.as_deref() == Some(key.as_str());
             AiPackRow {
                 id: key.into(),
-                name: row
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .into(),
+                name: row.get("name").and_then(Value::as_str).unwrap_or("").into(),
                 state: view.state.into(),
                 word: view.word.into(),
                 reads: pack_reads(Some(row)).into(),
                 meta: if known {
-                    pack_needs_line(Some(row), row.get("downloaded").and_then(Value::as_bool) == Some(true))
-                        .into()
+                    pack_needs_line(
+                        Some(row),
+                        row.get("downloaded").and_then(Value::as_bool) == Some(true),
+                    )
+                    .into()
                 } else {
                     Default::default()
                 },
@@ -2373,7 +2489,8 @@ fn fill_updates(state: &AiState, session: &Session) {
         .rows
         .iter()
         .map(|row| {
-            let installing = row.state == "installing" || pending.as_deref() == Some(row.id.as_str());
+            let installing =
+                row.state == "installing" || pending.as_deref() == Some(row.id.as_str());
             let variant = row.update.kind == "new_variant";
             let action_label = if installing {
                 match row.pct {
@@ -2501,8 +2618,17 @@ fn fill_helpers(state: &AiState, session: &Session, cards: &[Card]) {
                 tone: view.tone.into(),
                 reason: view.reason.into(),
                 note: view.note,
-                action_kind: view.action.as_ref().map(|action| action.kind).unwrap_or("").into(),
-                action_label: view.action.map(|action| action.label).unwrap_or_default().into(),
+                action_kind: view
+                    .action
+                    .as_ref()
+                    .map(|action| action.kind)
+                    .unwrap_or("")
+                    .into(),
+                action_label: view
+                    .action
+                    .map(|action| action.label)
+                    .unwrap_or_default()
+                    .into(),
                 model_head: model_head.into(),
                 model_empty: model_empty.into(),
                 model_more_label: model_more_label.into(),
@@ -2535,7 +2661,13 @@ fn helper_model_line(
             return (head, String::new(), String::new(), 0, Vec::new());
         }
         if status.ready {
-            return (one("Conrod Decider"), String::new(), String::new(), 0, Vec::new());
+            return (
+                one("Conrod Decider"),
+                String::new(),
+                String::new(),
+                0,
+                Vec::new(),
+            );
         }
         return (
             String::new(),
@@ -2557,7 +2689,13 @@ fn helper_model_line(
             };
             (head, String::new(), more, rest, line.all)
         }
-        None => (String::new(), one("no model yet"), String::new(), 0, Vec::new()),
+        None => (
+            String::new(),
+            one("no model yet"),
+            String::new(),
+            0,
+            Vec::new(),
+        ),
     }
 }
 
@@ -2584,7 +2722,11 @@ fn helper_facts(session: &Session, cards: &[Card], id: &str, on: bool) -> Helper
         .as_ref()
         .and_then(|sizes| {
             let choice = size_choice(Some(&session.draft));
-            let size = size_to_install(choice, Some(&sizes.spotter), sizes.free_bytes.map(|b| b as f64))?;
+            let size = size_to_install(
+                choice,
+                Some(&sizes.spotter),
+                sizes.free_bytes.map(|b| b as f64),
+            )?;
             size_option(Some(&sizes.spotter), size)
         })
         .map(|option| plain_size(option.missing_bytes.max(0) as f64));
@@ -2719,10 +2861,19 @@ fn serving_context(session: &Session, cards: &[Card]) -> ServingContext {
         bundled.entry(key.to_string()).or_default().push(serving);
     };
     for (key, models) in [
-        ("cars-people", vec![("detector", "Vehicle detector (YOLO)"), ("person", "Person detector")]),
+        (
+            "cars-people",
+            vec![
+                ("detector", "Vehicle detector (YOLO)"),
+                ("person", "Person detector"),
+            ],
+        ),
         ("faces", vec![("face", "Face + eye model")]),
         ("plates", vec![("plate", "Plate reader (OCR)")]),
-        ("race-numbers", vec![("text", "Text reader (OCR)"), ("plate", "Number OCR")]),
+        (
+            "race-numbers",
+            vec![("text", "Text reader (OCR)"), ("plate", "Number OCR")],
+        ),
     ] {
         for (needle, fallback) in models {
             let row = find(needle);
@@ -2759,7 +2910,11 @@ fn serving_context(session: &Session, cards: &[Card]) -> ServingContext {
             ready: true,
         },
     );
-    if let Some(quality) = session.rows.iter().find(|row| row.id.as_deref() == Some("quality")) {
+    if let Some(quality) = session
+        .rows
+        .iter()
+        .find(|row| row.id.as_deref() == Some("quality"))
+    {
         push(
             "sharpness",
             Serving {
@@ -2806,7 +2961,9 @@ mod tests {
     fn loaded() -> Session {
         let engine = mock();
         let boot = engine.call("bootstrap", json!({})).expect("bootstrap");
-        let status = engine.call("models_status", json!({})).expect("models_status");
+        let status = engine
+            .call("models_status", json!({}))
+            .expect("models_status");
         let status: ModelsStatus = serde_json::from_value(status).expect("models_status shape");
         let mut session = Session {
             draft: serde_json::from_value(boot["settings"].clone()).expect("settings"),
@@ -2828,13 +2985,20 @@ mod tests {
         app.global::<AiState>().set_advanced_open(false);
 
         for label in ["Download", "Reader", "Advanced", "Finds cars & people"] {
-            let found = i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, label)
-                .count();
+            let found =
+                i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, label)
+                    .count();
             assert!(found > 0, "the plain card carries {label:?}");
         }
         let state = app.global::<AiState>();
-        assert!(!state.get_state_line().is_empty(), "the state line is filled");
-        assert!(!state.get_pc_status().is_empty(), "the PC card has its status");
+        assert!(
+            !state.get_state_line().is_empty(),
+            "the state line is filled"
+        );
+        assert!(
+            !state.get_pc_status().is_empty(),
+            "the PC card has its status"
+        );
         assert_eq!(state.get_helpers().row_count(), 7, "seven photo helpers");
     }
 
@@ -2964,7 +3128,10 @@ mod tests {
             }
         });
         session.downloading = Some("conrod-spotter-2b".into());
-        assert!(session.after_status(), "the row is on disk now, so polling can end");
+        assert!(
+            session.after_status(),
+            "the row is on disk now, so polling can end"
+        );
         assert!(session.downloading.is_none());
     }
 
@@ -2976,11 +3143,17 @@ mod tests {
         let state = app.global::<AiState>();
         state.invoke_helper_switch("plates".into(), false);
         with_ctl(|ctl| {
-            assert_eq!(ctl.session.borrow().draft.get("read_plates"), Some(&json!(false)));
+            assert_eq!(
+                ctl.session.borrow().draft.get("read_plates"),
+                Some(&json!(false))
+            );
         });
         state.invoke_helper_switch("plates".into(), true);
         with_ctl(|ctl| {
-            assert_eq!(ctl.session.borrow().draft.get("read_plates"), Some(&json!(true)));
+            assert_eq!(
+                ctl.session.borrow().draft.get("read_plates"),
+                Some(&json!(true))
+            );
         });
     }
 
@@ -3183,7 +3356,10 @@ mod tests {
         );
         let moments = row("moments");
         assert!(
-            moments.model_head.as_str().contains("jev-1.13 via OpenCode"),
+            moments
+                .model_head
+                .as_str()
+                .contains("jev-1.13 via OpenCode"),
             "moments names its cloud judge: {}",
             moments.model_head
         );

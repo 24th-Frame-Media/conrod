@@ -154,13 +154,7 @@ impl GridCtl {
         {
             let ctl = ctl.clone();
             state.on_arrow(move |dx, dy, extend| {
-                let to = grid::step(
-                    ctl.focused.get(),
-                    dx,
-                    dy,
-                    ctl.columns.get(),
-                    ctl.count(),
-                );
+                let to = grid::step(ctl.focused.get(), dx, dy, ctl.columns.get(), ctl.count());
                 ctl.move_to(to, extend);
             });
         }
@@ -176,7 +170,13 @@ impl GridCtl {
             state.on_page(move |dir, extend| {
                 let ctl2 = ctl.clone();
                 let step = ctl2.page_rows();
-                let to = grid::step(ctl.focused.get(), 0, dir * step, ctl.columns.get(), ctl.count());
+                let to = grid::step(
+                    ctl.focused.get(),
+                    0,
+                    dir * step,
+                    ctl.columns.get(),
+                    ctl.count(),
+                );
                 ctl.move_to(to, extend);
             });
         }
@@ -245,7 +245,9 @@ impl GridCtl {
         if pitch <= 0.0 {
             return 1;
         }
-        ((self.height.get() - 2.0 * grid::PAD) / pitch).floor().max(1.0) as i32
+        ((self.height.get() - 2.0 * grid::PAD) / pitch)
+            .floor()
+            .max(1.0) as i32
     }
 
     /// The layout at the current cell size, columns and shapes: the one
@@ -324,7 +326,8 @@ impl GridCtl {
         if self.width.get() <= 0.0 || self.height.get() <= 0.0 {
             return;
         }
-        self.columns.set(grid::columns(self.width.get(), self.cell.get()));
+        self.columns
+            .set(grid::columns(self.width.get(), self.cell.get()));
         let layout = self.layout();
         let max = layout.max_scroll(self.height.get(), 0.0);
         self.max_scroll.set(max);
@@ -499,7 +502,9 @@ impl GridCtl {
                     *count
                 };
                 if tries < TRIES {
-                    self.retry_at.borrow_mut().insert(id, Instant::now() + RETRY);
+                    self.retry_at
+                        .borrow_mut()
+                        .insert(id, Instant::now() + RETRY);
                     return;
                 }
                 self.held.borrow_mut().remove(&id);
@@ -724,7 +729,11 @@ impl GridCtl {
         self.focused.set(at);
         self.anchor.set(at);
         self.chosen.borrow_mut().clear();
-        self.set_chosen(if self.count() > 0 { vec![at] } else { Vec::new() });
+        self.set_chosen(if self.count() > 0 {
+            vec![at]
+        } else {
+            Vec::new()
+        });
         self.renumber();
         self.refresh();
     }
@@ -806,22 +815,14 @@ pub fn install(app: &App, engine: Option<Arc<dyn EngineApi>>) {
     install_rows(app, rows, engine);
 }
 
-
 /// Install the grid over `rows` and return its controller (the tests hold
 /// it to see the scroll's generation and the window).
-pub fn install_rows(
-    app: &App,
-    rows: Vec<Row>,
-    engine: Option<Arc<dyn EngineApi>>,
-) -> Rc<GridCtl> {
+pub fn install_rows(app: &App, rows: Vec<Row>, engine: Option<Arc<dyn EngineApi>>) -> Rc<GridCtl> {
     let ctl = GridCtl::new(app, rows, engine);
     GridCtl::wire(&ctl);
     app.global::<GridState>()
         .set_cells(ModelRc::new(Cells::new(ctl.store.clone())));
-    let size = app
-        .window()
-        .size()
-        .to_logical(app.window().scale_factor());
+    let size = app.window().size().to_logical(app.window().scale_factor());
     ctl.resized(size.width, size.height);
     ctl
 }

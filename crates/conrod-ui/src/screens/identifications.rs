@@ -21,8 +21,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use conrod_view::identified::{counts_of, read_of, summary_of};
 use conrod_view::i18n::{fmt_number, t, tn};
+use conrod_view::identified::{counts_of, read_of, summary_of};
 use conrod_view::types::{Identified, IdentifiedRow};
 use serde_json::json;
 use slint::ComponentHandle;
@@ -99,31 +99,34 @@ pub struct IdentificationsCtl {
 /// engine arrives with [`attach`].
 pub fn install(app: &App) -> Rc<IdentificationsCtl> {
     let colors = Arc::new(ColorState::new(MonitorProfile::srgb()));
-    let thumbs = ThumbService::new(ThumbSettings::default(), colors, move |event| {
-        match event {
-            ThumbEvent::Ready { id, picture, pending, .. } => {
-                let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(ctl) = installed() {
-                        ctl.images.borrow_mut().insert(id, picture.to_image());
-                        ctl.tries.borrow_mut().remove(&id);
-                        ctl.retry_at.borrow_mut().remove(&id);
-                        if let Some(ticket) = ctl.held.borrow_mut().remove(&id) {
-                            ticket.done();
-                        }
-                        ctl.sync_rows();
+    let thumbs = ThumbService::new(ThumbSettings::default(), colors, move |event| match event {
+        ThumbEvent::Ready {
+            id,
+            picture,
+            pending,
+            ..
+        } => {
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ctl) = installed() {
+                    ctl.images.borrow_mut().insert(id, picture.to_image());
+                    ctl.tries.borrow_mut().remove(&id);
+                    ctl.retry_at.borrow_mut().remove(&id);
+                    if let Some(ticket) = ctl.held.borrow_mut().remove(&id) {
+                        ticket.done();
                     }
+                    ctl.sync_rows();
+                }
+                pending.done();
+            });
+        }
+        ThumbEvent::Failed { id, pending, .. } => {
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ctl) = installed() {
+                    ctl.thumb_failed(id, pending);
+                } else {
                     pending.done();
-                });
-            }
-            ThumbEvent::Failed { id, pending, .. } => {
-                let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(ctl) = installed() {
-                        ctl.thumb_failed(id, pending);
-                    } else {
-                        pending.done();
-                    }
-                });
-            }
+                }
+            });
         }
     });
     let ctl = Rc::new(IdentificationsCtl {
@@ -226,19 +229,20 @@ impl IdentificationsCtl {
     /// through its installed slot, as the pool's replies do.
     fn arm_timers(&self) {
         let weak = self.app.clone();
-        self.poller.start(slint::TimerMode::Repeated, POLL, move || {
-            let Some(app) = weak.upgrade() else {
-                return;
-            };
-            if !app.global::<Shell>().get_sheet_identifications() {
-                return;
-            }
-            if let Some(ctl) = installed() {
-                if ctl.identifying.get() {
-                    ctl.load();
+        self.poller
+            .start(slint::TimerMode::Repeated, POLL, move || {
+                let Some(app) = weak.upgrade() else {
+                    return;
+                };
+                if !app.global::<Shell>().get_sheet_identifications() {
+                    return;
                 }
-            }
-        });
+                if let Some(ctl) = installed() {
+                    if ctl.identifying.get() {
+                        ctl.load();
+                    }
+                }
+            });
     }
 
     /// The lede: what was read, plus the still-identifying tail.
@@ -318,15 +322,12 @@ impl IdentificationsCtl {
                         *ctl.data.borrow_mut() = Some(data);
                         ctl.sync_rows();
                         ctl.request_missing();
-                        ctl.retrier.start(
-                            slint::TimerMode::Repeated,
-                            RETRY,
-                            move || {
+                        ctl.retrier
+                            .start(slint::TimerMode::Repeated, RETRY, move || {
                                 if let Some(ctl) = installed() {
                                     ctl.retry_missing();
                                 }
-                            },
-                        );
+                            });
                     }
                 }
                 let _ = app;
@@ -440,7 +441,10 @@ impl IdentificationsCtl {
         let held = self.held.borrow();
         let failed = self.failed.borrow();
         for row in visible_rows(&data, self.only_new.get()) {
-            if images.contains_key(&row.id) || held.contains_key(&row.id) || failed.contains(&row.id) {
+            if images.contains_key(&row.id)
+                || held.contains_key(&row.id)
+                || failed.contains(&row.id)
+            {
                 continue;
             }
             self.request_row(&row);
@@ -605,17 +609,18 @@ impl IdentificationsCtl {
                 .into_iter()
                 .map(|row| {
                     let read = read_of(&row);
-                    let file = file_name(&row.frame_path)
-                        .unwrap_or_else(|| t("Photo {id}", Some(&[("id", row.image_id.to_string())]), None));
+                    let file = file_name(&row.frame_path).unwrap_or_else(|| {
+                        t(
+                            "Photo {id}",
+                            Some(&[("id", row.image_id.to_string())]),
+                            None,
+                        )
+                    });
                     IdentifiedRowView {
                         id: row.id as i32,
                         image_id: row.image_id as i32,
-                        pick_label: t(
-                            "Select {photo}",
-                            Some(&[("photo", file.clone())]),
-                            None,
-                        )
-                        .into(),
+                        pick_label: t("Select {photo}", Some(&[("photo", file.clone())]), None)
+                            .into(),
                         summary: summary_of(&row).into(),
                         confidence: if read.confidence > 0.0 {
                             format!("{}%", (read.confidence * 100.0).round() as i64)
@@ -728,7 +733,11 @@ mod tests {
         let state = app.global::<IdentificationsState>();
         assert!(state.get_rows().row_count() > 0, "the read rows draw");
         let first = state.get_rows().row_data(0).expect("a first row");
-        assert!(at(&app, &first.pick_label).is_some(), "no pick box named {}", first.pick_label);
+        assert!(
+            at(&app, &first.pick_label).is_some(),
+            "no pick box named {}",
+            first.pick_label
+        );
         assert!(at(&app, "Open the photo").is_some(), "no thumbnail button");
         assert!(at(&app, "Accept").is_some(), "no per-row Accept");
     }
@@ -741,7 +750,10 @@ mod tests {
         assert!(line.contains("to review"), "{line}");
         assert!(line.contains("accepted"), "{line}");
         assert!(line.contains("read"), "{line}");
-        assert!(state.get_lede().to_string().contains("Challenge Bathurst") || state.get_lede().is_empty());
+        assert!(
+            state.get_lede().to_string().contains("Challenge Bathurst")
+                || state.get_lede().is_empty()
+        );
     }
 
     #[test]
@@ -763,14 +775,20 @@ mod tests {
             .filter_map(|i| state.get_rows().row_data(i))
             .map(|row| row.id)
             .collect();
-        assert!(!filtered.contains(&(first_id as i32)), "the accepted row is filtered out");
+        assert!(
+            !filtered.contains(&(first_id as i32)),
+            "the accepted row is filtered out"
+        );
         ctl.needs_look_toggled();
         settle(&app);
         let shown: Vec<i32> = (0..state.get_rows().row_count())
             .filter_map(|i| state.get_rows().row_data(i))
             .map(|row| row.id)
             .collect();
-        assert!(shown.contains(&(first_id as i32)), "all rows show with the filter off");
+        assert!(
+            shown.contains(&(first_id as i32)),
+            "all rows show with the filter off"
+        );
         assert!(!state.get_only_new());
     }
 
@@ -780,12 +798,18 @@ mod tests {
         let ctl = installed().unwrap();
         let state = app.global::<IdentificationsState>();
         assert!(!state.get_can_accept());
-        assert_eq!(state.get_accept_label(), SharedString::from("Accept selected"));
+        assert_eq!(
+            state.get_accept_label(),
+            SharedString::from("Accept selected")
+        );
         let first = state.get_rows().row_data(0).expect("a first row");
         ctl.row_toggled(first.id);
         settle(&app);
         assert!(state.get_can_accept());
-        assert_eq!(state.get_accept_label(), SharedString::from("Accept 1 selected"));
+        assert_eq!(
+            state.get_accept_label(),
+            SharedString::from("Accept 1 selected")
+        );
         ctl.row_toggled(first.id);
         assert!(!state.get_can_accept());
     }

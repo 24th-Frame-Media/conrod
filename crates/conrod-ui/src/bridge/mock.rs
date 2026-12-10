@@ -3737,6 +3737,9 @@ mod tests {
         assert!(mock.preview_path(1000).unwrap().ends_with("view-1000.jpg"));
         // Detection 5000 is frame 1000's car; its crop is painted per frame.
         assert!(mock.crop_path(5000).unwrap().ends_with("crop-1000.jpg"));
-        assert!(mock.cover_path(1, false).unwrap().ends_with("thumb-1000.jpg"));
+        assert!(mock
+            .cover_path(1, false)
+            .unwrap()
+            .ends_with("thumb-1000.jpg"));
     }
 }

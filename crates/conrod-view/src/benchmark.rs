@@ -39,10 +39,7 @@ impl BenchItem {
                 .unwrap_or_default(),
             path: text(value, "path"),
             thumb: text(value, "thumb"),
-            sharp: value
-                .get("sharp")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
+            sharp: value.get("sharp").and_then(Value::as_bool).unwrap_or(false),
         }
     }
 }
@@ -79,7 +76,10 @@ impl Truth {
     pub fn to_json(&self) -> Value {
         let mut map = Map::new();
         for field in FIELDS {
-            map.insert(field.to_string(), Value::String(self.get(field).to_string()));
+            map.insert(
+                field.to_string(),
+                Value::String(self.get(field).to_string()),
+            );
         }
         Value::Object(map)
     }
@@ -110,7 +110,9 @@ impl Truth {
     /// Whether any field has words once trimmed: React's `hasTruth` test for
     /// one image (`Benchmark.tsx:134`).
     pub fn is_filled(&self) -> bool {
-        FIELDS.iter().any(|field| !self.get(field).trim().is_empty())
+        FIELDS
+            .iter()
+            .any(|field| !self.get(field).trim().is_empty())
     }
 }
 
@@ -178,9 +180,7 @@ impl TruthStore {
 
     /// Whether any picked image has any truth (`Benchmark.tsx:134`).
     pub fn has_truth(&self, items: &[BenchItem]) -> bool {
-        items
-            .iter()
-            .any(|item| self.get(&item.path).is_filled())
+        items.iter().any(|item| self.get(&item.path).is_filled())
     }
 }
 
@@ -218,7 +218,12 @@ pub fn enabled_services(settings: &Value) -> Vec<VlmService> {
         return Vec::new();
     };
     list.iter()
-        .filter(|entry| entry.get("enabled").and_then(Value::as_bool).unwrap_or(false))
+        .filter(|entry| {
+            entry
+                .get("enabled")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+        })
         .map(|entry| VlmService {
             id: text(entry, "id"),
             provider: text(entry, "provider"),
@@ -256,7 +261,12 @@ pub fn vision_models(reply: &Value) -> Vec<String> {
         .map(|models| {
             models
                 .iter()
-                .filter(|model| model.get("vision").and_then(Value::as_bool).unwrap_or(false))
+                .filter(|model| {
+                    model
+                        .get("vision")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false)
+                })
                 .map(|model| text(model, "name"))
                 .collect()
         })
@@ -320,21 +330,14 @@ pub fn fill_blanks(current: &Truth, got: &Truth) -> Truth {
 pub fn unused_pick(candidates: &[BenchItem], items: &[BenchItem]) -> Option<BenchItem> {
     candidates
         .iter()
-        .find(|candidate| {
-            !items
-                .iter()
-                .any(|item| item.image_id == candidate.image_id)
-        })
+        .find(|candidate| !items.iter().any(|item| item.image_id == candidate.image_id))
         .cloned()
 }
 
 /// The file's name, React's `path.split(/[\\/]/).pop()`
 /// (`Benchmark.tsx:242`).
 pub fn file_name(path: &str) -> String {
-    path.rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(path)
-        .to_string()
+    path.rsplit(['/', '\\']).next().unwrap_or(path).to_string()
 }
 
 /// One answer for one image (`Benchmark.tsx:11`): the four fields, or the
@@ -423,9 +426,7 @@ pub fn score_text(score: f64) -> String {
 /// `secs * 4` is exact.
 pub fn secs_text(secs: f64) -> String {
     let quarters = secs * 4.0;
-    let exact_tie = secs >= 0.0
-        && quarters.fract() == 0.0
-        && (quarters as i64) % 2 != 0;
+    let exact_tie = secs >= 0.0 && quarters.fract() == 0.0 && (quarters as i64) % 2 != 0;
     if exact_tie {
         format!("{:.1}", (secs * 10.0 + 0.5).floor() / 10.0)
     } else {
@@ -656,7 +657,12 @@ mod tests {
         assert!(store.has_truth(&items));
 
         let selected = [ModelSpec::new("vlm", "qwen2.5vl:7b")];
-        assert!(can_run(selected.len(), items.len(), store.has_truth(&items), false));
+        assert!(can_run(
+            selected.len(),
+            items.len(),
+            store.has_truth(&items),
+            false
+        ));
         assert!(!can_run(0, 1, true, false));
         assert!(!can_run(1, 0, true, false));
         assert!(!can_run(1, 1, false, false));
@@ -816,7 +822,10 @@ mod tests {
                      "truth": { "make": "Ford", "model": "", "colour": "", "number": "" } }])
         );
         let models = run_models(&[ModelSpec::new("vlm-a", "qwen2.5vl:7b")]);
-        assert_eq!(models, json!([{ "service_id": "vlm-a", "model": "qwen2.5vl:7b" }]));
+        assert_eq!(
+            models,
+            json!([{ "service_id": "vlm-a", "model": "qwen2.5vl:7b" }])
+        );
     }
 
     /// `Benchmark.tsx:12-15,140-153`: a run's reply is the table's rows, with
@@ -855,7 +864,10 @@ mod tests {
         assert_eq!(run_label(false), "Run benchmark");
         assert_eq!(run_label(true), "Running…");
         assert_eq!(progress_text(""), "Starting…");
-        assert_eq!(progress_text("Reading IMG_4200.CR3"), "Reading IMG_4200.CR3");
+        assert_eq!(
+            progress_text("Reading IMG_4200.CR3"),
+            "Reading IMG_4200.CR3"
+        );
         assert!((progress_fraction(3, 6) - 0.5).abs() < f32::EPSILON);
         assert!((progress_fraction(3, 0) - 1.0).abs() < f32::EPSILON);
         assert!((progress_fraction(0, 0) - 0.0).abs() < f32::EPSILON);
@@ -863,13 +875,7 @@ mod tests {
         assert!((progress_fraction(-2, 6) - 0.0).abs() < f32::EPSILON);
         assert_eq!(no_other_photo_toast(), "No other photo found, try again");
         assert_eq!(complete_toast(), "Benchmark complete");
-        assert_eq!(
-            no_vision_models(),
-            "No vision models found on this server"
-        );
-        assert_eq!(
-            no_vision_providers(),
-            "No vision providers enabled above"
-        );
+        assert_eq!(no_vision_models(), "No vision models found on this server");
+        assert_eq!(no_vision_providers(), "No vision providers enabled above");
     }
 }

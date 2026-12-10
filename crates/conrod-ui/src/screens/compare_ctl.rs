@@ -354,14 +354,10 @@ fn open_pane(app: &App, shared: &Shared, previews: &[Arc<PreviewService>], index
     let neighbours: Vec<i64> = {
         let inner = lock(shared);
         match inner.panes.get(index).and_then(|pane| pane.frame) {
-            Some(frame) => [
-                frame.wrapping_sub(1),
-                frame + 1,
-                frame + 2,
-            ]
-            .into_iter()
-            .filter_map(|at| inner.frames.get(at).map(|row| row.id))
-            .collect(),
+            Some(frame) => [frame.wrapping_sub(1), frame + 1, frame + 2]
+                .into_iter()
+                .filter_map(|at| inner.frames.get(at).map(|row| row.id))
+                .collect(),
             None => Vec::new(),
         }
     };
@@ -422,7 +418,9 @@ fn rebuild(app: &App, shared: &Shared, previews: &[Arc<PreviewService>]) {
     let fresh: Vec<usize> = {
         let inner = lock(shared);
         (0..inner.panes.len())
-            .filter(|index| inner.panes[*index].shown.is_none() && inner.panes[*index].frame.is_some())
+            .filter(|index| {
+                inner.panes[*index].shown.is_none() && inner.panes[*index].frame.is_some()
+            })
             .collect()
     };
     for index in fresh {
@@ -589,17 +587,18 @@ pub fn install(
     {
         let weak = app.as_weak();
         let shared = shared.clone();
-        app.global::<CompareState>().on_pane_pan(move |index, dx, dy| {
-            let Some(app) = weak.upgrade() else { return };
-            let mut inner = lock(&shared);
-            if let Some(pane) = inner.panes.get_mut(index as usize) {
-                pane.animate = false;
-                pane.zoom.pan(dx as f64, dy as f64);
-            }
-            adopt(&mut inner, index as usize);
-            drop(inner);
-            apply(&app, &shared);
-        });
+        app.global::<CompareState>()
+            .on_pane_pan(move |index, dx, dy| {
+                let Some(app) = weak.upgrade() else { return };
+                let mut inner = lock(&shared);
+                if let Some(pane) = inner.panes.get_mut(index as usize) {
+                    pane.animate = false;
+                    pane.zoom.pan(dx as f64, dy as f64);
+                }
+                adopt(&mut inner, index as usize);
+                drop(inner);
+                apply(&app, &shared);
+            });
     }
     {
         let weak = app.as_weak();
@@ -738,20 +737,18 @@ pub fn install(
     {
         let weak = app.as_weak();
         let shared = shared.clone();
-        app.global::<CompareState>().on_mark_stars(move |index, stars| {
-            let Some(app) = weak.upgrade() else { return };
-            {
-                let mut inner = lock(&shared);
-                let frame = inner
-                    .panes
-                    .get(index as usize)
-                    .and_then(|pane| pane.frame);
-                if let Some(frame) = frame {
-                    inner.frames[frame].stars = stars;
+        app.global::<CompareState>()
+            .on_mark_stars(move |index, stars| {
+                let Some(app) = weak.upgrade() else { return };
+                {
+                    let mut inner = lock(&shared);
+                    let frame = inner.panes.get(index as usize).and_then(|pane| pane.frame);
+                    if let Some(frame) = frame {
+                        inner.frames[frame].stars = stars;
+                    }
                 }
-            }
-            apply(&app, &shared);
-        });
+                apply(&app, &shared);
+            });
     }
     // The panes' stages report their sizes: the zoom's stage, per pane.
     {
@@ -763,7 +760,8 @@ pub fn install(
                 {
                     let mut inner = lock(&shared);
                     if let Some(pane) = inner.panes.get_mut(index as usize) {
-                        pane.zoom.resize((width.max(1.0) as f64, height.max(1.0) as f64));
+                        pane.zoom
+                            .resize((width.max(1.0) as f64, height.max(1.0) as f64));
                     }
                 }
                 apply(&app, &shared);
@@ -890,7 +888,13 @@ mod tests {
     fn a_four_up_walks_the_burst_and_never_repeats_a_frame() {
         let mut state = inner(4, 6);
         refresh(&mut state);
-        let frames = |state: &Inner| state.panes.iter().map(|pane| pane.frame).collect::<Vec<_>>();
+        let frames = |state: &Inner| {
+            state
+                .panes
+                .iter()
+                .map(|pane| pane.frame)
+                .collect::<Vec<_>>()
+        };
         assert_eq!(frames(&state), [Some(0), Some(1), Some(2), Some(3)]);
         // The right pane steps on: the panes follow it, wrapping the burst.
         state.right = Some(5);

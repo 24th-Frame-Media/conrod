@@ -141,9 +141,8 @@ mod tests {
     /// `top` drawn at `alpha` over `under`, as the renderer composites a
     /// pill's translucent plate on the picture beneath it.
     fn over(top: Rgb, alpha: f64, under: Rgb) -> Rgb {
-        let mix = |a: u8, b: u8| {
-            (f64::from(a) * alpha + f64::from(b) * (1.0 - alpha)).round() as u8
-        };
+        let mix =
+            |a: u8, b: u8| (f64::from(a) * alpha + f64::from(b) * (1.0 - alpha)).round() as u8;
         Rgb::new(
             mix(top.r, under.r),
             mix(top.g, under.g),
@@ -179,12 +178,7 @@ mod tests {
             |p| p.raised,
             4.5,
         ),
-        (
-            "a hint in a sheet",
-            |p| p.text_muted,
-            |p| p.sheet,
-            4.5,
-        ),
+        ("a hint in a sheet", |p| p.text_muted, |p| p.sheet, 4.5),
         (
             "a zero chip's label on its plate",
             |p| p.text_dim,

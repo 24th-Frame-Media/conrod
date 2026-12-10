@@ -85,9 +85,7 @@ pub fn panels_of(mode: LayoutMode) -> &'static [Panel] {
     match mode {
         LayoutMode::Library => &[Panel::Side],
         LayoutMode::Grid => &[Panel::Side, Panel::Insp],
-        LayoutMode::Loupe | LayoutMode::Compare => {
-            &[Panel::Side, Panel::Insp, Panel::Strip]
-        }
+        LayoutMode::Loupe | LayoutMode::Compare => &[Panel::Side, Panel::Insp, Panel::Strip],
         LayoutMode::Settings | LayoutMode::Progress => &[Panel::Side],
     }
 }
@@ -238,8 +236,7 @@ pub fn parse_layout(raw: Option<&str>) -> Stored {
     let Some(raw) = raw.filter(|text| !text.is_empty()) else {
         return Stored::default();
     };
-    let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(raw)
-    else {
+    let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(raw) else {
         return Stored::default();
     };
     let boolean = |key: &str| map.get(key).and_then(serde_json::Value::as_bool);
@@ -450,7 +447,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn defaults_follow_the_window_the_sidebar_is_away_in_the_loupe_the_inspector_is_an_overlay_at_1366() {
+    fn defaults_follow_the_window_the_sidebar_is_away_in_the_loupe_the_inspector_is_an_overlay_at_1366(
+    ) {
         let grid = defaults_for(LayoutMode::Grid, 1920.0, 1080.0);
         assert_eq!(
             (grid.side_hidden, grid.insp_hidden, grid.side_w, grid.insp_w),

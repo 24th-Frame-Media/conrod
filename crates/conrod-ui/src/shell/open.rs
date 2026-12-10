@@ -139,7 +139,10 @@ mod tests {
 
     #[test]
     fn a_scheme_is_a_link_and_everything_else_is_a_path() {
-        assert_eq!(classify("https://github.com/24th-Frame-Media/conrod"), Target::Url);
+        assert_eq!(
+            classify("https://github.com/24th-Frame-Media/conrod"),
+            Target::Url
+        );
         assert_eq!(classify("http://localhost:8080/x"), Target::Url);
         assert_eq!(classify("mailto:hello@example.com"), Target::Url);
         assert_eq!(classify("/home/kapsikkum/.conrod"), Target::Path);
@@ -156,7 +159,10 @@ mod tests {
 
     #[test]
     fn each_desktop_reveals_with_its_own_command() {
-        assert_eq!(reveal_command(Desktop::Windows), ["explorer.exe", "/select,"]);
+        assert_eq!(
+            reveal_command(Desktop::Windows),
+            ["explorer.exe", "/select,"]
+        );
         assert_eq!(reveal_command(Desktop::MacOs), ["open", "-R"]);
         assert_eq!(reveal_command(Desktop::Linux), ["xdg-open"]);
     }

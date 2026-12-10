@@ -204,9 +204,16 @@ mod tests {
         install(&app);
         let answers = Rc::new(RefCell::new(Vec::new()));
         let got = answers.clone();
-        prompt(&app, "Rename album", "Album name", "old", "Rename", move |accepted, text| {
-            got.borrow_mut().push((accepted, text));
-        });
+        prompt(
+            &app,
+            "Rename album",
+            "Album name",
+            "old",
+            "Rename",
+            move |accepted, text| {
+                got.borrow_mut().push((accepted, text));
+            },
+        );
         app.invoke_prompt_dismissed();
         assert_eq!(*answers.borrow(), vec![(false, String::new())]);
         assert!(!app.get_prompt_open());

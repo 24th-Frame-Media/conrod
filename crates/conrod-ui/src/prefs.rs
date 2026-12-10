@@ -277,10 +277,8 @@ mod tests {
 
     impl TempFile {
         fn new(name: &str) -> TempFile {
-            let dir = std::env::temp_dir().join(format!(
-                "conrod-prefs-{}-{name}",
-                std::process::id()
-            ));
+            let dir =
+                std::env::temp_dir().join(format!("conrod-prefs-{}-{name}", std::process::id()));
             let _ = fs::remove_dir_all(&dir);
             fs::create_dir_all(&dir).expect("a test directory");
             TempFile(dir.join("ui-prefs.json"))

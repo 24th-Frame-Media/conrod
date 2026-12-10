@@ -110,12 +110,7 @@ impl EngineApi for Real {
         self.desktop
             .dispatch("cover", json!({ "jobId": job, "full": full }))
             .ok()
-            .and_then(|cover| {
-                cover
-                    .get("path")
-                    .and_then(Value::as_str)
-                    .map(PathBuf::from)
-            })
+            .and_then(|cover| cover.get("path").and_then(Value::as_str).map(PathBuf::from))
     }
 
     fn review(&self, job: i64) -> anyhow::Result<ReviewPayload> {

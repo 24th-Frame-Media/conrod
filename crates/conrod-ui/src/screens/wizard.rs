@@ -29,8 +29,8 @@ use conrod_view::types::{
     DeciderStatus, GpuInfo, ModelInfo, ModelSizeOption, ModelSizes, Settings,
 };
 use conrod_view::wizard::{
-    answers_from_profile, build_profile, choice_title, list_words, order_selected,
-    prefilled_reads, profile_of, read_label, reader_applies, shoot_type_options, summary_lines,
+    answers_from_profile, build_profile, choice_title, list_words, order_selected, prefilled_reads,
+    profile_of, read_label, reader_applies, shoot_type_options, summary_lines,
     wizard_language_options, wizard_presets, wizard_screen_title, Group, WizardAnswers,
     PEOPLE_ANSWERS, PEOPLE_PRESETS, WIZARD_GROUPS, WIZARD_STEPS,
 };
@@ -74,7 +74,12 @@ thread_local! {
 /// wizard still needs the ids alone, in its group order.
 pub fn enabled_presets(settings: Option<&Settings>) -> Vec<&'static str> {
     let as_value = settings.map(|settings| {
-        Value::Object(settings.iter().map(|(key, value)| (key.clone(), value.clone())).collect())
+        Value::Object(
+            settings
+                .iter()
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect(),
+        )
     });
     let offered = shoot_type_options(as_value.as_ref());
     wizard_presets()
@@ -301,7 +306,10 @@ impl Wizard {
             .unwrap_or(false);
         let want_decider = self.use_decider.unwrap_or_else(|| {
             if installed {
-                self.status.as_ref().map(|status| status.enabled).unwrap_or(false)
+                self.status
+                    .as_ref()
+                    .map(|status| status.enabled)
+                    .unwrap_or(false)
             } else {
                 false
             }
@@ -362,8 +370,11 @@ impl Wizard {
                 vision_available && vision_fits
             }
         });
-        let install_decider =
-            self.status.is_some() && !installed && want_decider && decider_fits && decider_available;
+        let install_decider = self.status.is_some()
+            && !installed
+            && want_decider
+            && decider_fits
+            && decider_available;
         let size_choices = if self.sizes.is_some() {
             wizard_size_options(&models, free, chosen)
         } else {
@@ -601,10 +612,7 @@ impl Wizard {
                 };
                 let legend = t(
                     "At {type}",
-                    Some(&[(
-                        "type",
-                        t(choice_title(id), None, None).to_lowercase(),
-                    )]),
+                    Some(&[("type", t(choice_title(id), None, None).to_lowercase())]),
                     None,
                 ) + &t(", who is in your pictures?", None, None);
                 WizardAsk {
@@ -707,7 +715,10 @@ impl Wizard {
             gpu.map(|gpu| {
                 t(
                     "{used} video memory, {free} free",
-                    Some(&[("used", gb(gpu.total as f64)), ("free", gb(gpu.free as f64))]),
+                    Some(&[
+                        ("used", gb(gpu.total as f64)),
+                        ("free", gb(gpu.free as f64)),
+                    ]),
                     None,
                 )
             })
@@ -806,7 +817,12 @@ impl Wizard {
             }),
         };
         state.set_vision_needs(
-            needs_line("conrod-spotter-2b", Some(&vision_line), facts.vision_installed).into(),
+            needs_line(
+                "conrod-spotter-2b",
+                Some(&vision_line),
+                facts.vision_installed,
+            )
+            .into(),
         );
 
         // The moment judge.
@@ -1014,7 +1030,11 @@ fn ask_hardware(app: &App) {
         let sizes: Option<ModelSizes> = reply
             .get("sizes")
             .and_then(|sizes| serde_json::from_value(sizes.clone()).ok());
-        let row = |id: &str| rows.iter().find(|row| row.id.as_deref() == Some(id)).cloned();
+        let row = |id: &str| {
+            rows.iter()
+                .find(|row| row.id.as_deref() == Some(id))
+                .cloned()
+        };
         let (vision, decider) = (row("builtin-vision"), row("decider"));
         WIZARD.with(|slot| {
             if let Some(wizard) = slot.borrow_mut().as_mut() {
@@ -1550,10 +1570,7 @@ mod tests {
             "Track days",
             "Mixed",
         ] {
-            assert!(
-                at(&app, label).is_some(),
-                "{label} is on the first screen"
-            );
+            assert!(at(&app, label).is_some(), "{label} is on the first screen");
         }
     }
 
@@ -1664,20 +1681,22 @@ mod tests {
         use crate::bridge::{mock::Mock, EngineApi};
 
         let mock = Mock::new(None, "wizard");
-        let settings: Settings = serde_json::from_value(
-            mock.call("bootstrap", json!({})).unwrap()["settings"].clone(),
-        )
-        .expect("the mock's settings");
-        let status: DeciderStatus = serde_json::from_value(
-            mock.call("decider_status", json!({})).unwrap(),
-        )
-        .expect("the mock's card");
+        let settings: Settings =
+            serde_json::from_value(mock.call("bootstrap", json!({})).unwrap()["settings"].clone())
+                .expect("the mock's settings");
+        let status: DeciderStatus =
+            serde_json::from_value(mock.call("decider_status", json!({})).unwrap())
+                .expect("the mock's card");
         let models = mock.call("models_status", json!({})).unwrap();
         let rows: Vec<ModelInfo> =
             serde_json::from_value(models["rows"].clone()).expect("the mock's rows");
         let sizes: ModelSizes =
             serde_json::from_value(models["sizes"].clone()).expect("the mock's sizes");
-        let row = |id: &str| rows.iter().find(|row| row.id.as_deref() == Some(id)).cloned();
+        let row = |id: &str| {
+            rows.iter()
+                .find(|row| row.id.as_deref() == Some(id))
+                .cloned()
+        };
 
         let app = window();
         app.global::<crate::Shell>().set_sheet_wizard(true);
@@ -1693,7 +1712,10 @@ mod tests {
         render(&app);
         settle(&app);
 
-        assert!(!app.global::<WizardState>().get_checking(), "the card answered");
+        assert!(
+            !app.global::<WizardState>().get_checking(),
+            "the card answered"
+        );
         for label in [
             "NVIDIA GeForce RTX 3070 Ti Laptop GPU",
             "Model size",
@@ -1734,5 +1756,3 @@ mod tests {
         );
     }
 }
-
-
