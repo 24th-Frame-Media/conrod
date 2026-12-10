@@ -20,12 +20,12 @@ cargo-packager's template and changes only the lines listed below.
 
 | Side | File |
 |---|---|
-| Tauri | `tauri-apps/tauri`, `crates/tauri-bundler/src/bundle/windows/nsis/installer.nsi`, tag `tauri-v2.12.7` (the `tauri` crate in `Cargo.lock`; the template ships in the CLI, `@tauri-apps/cli` 2.12.6 in `frontend/package-lock.json` — the template is identical between those two patch releases) |
+| Tauri | `tauri-apps/tauri`, `crates/tauri-bundler/src/bundle/windows/nsis/installer.nsi`, tag `tauri-v2.12.7` (versions recorded when this diff was made: the `tauri` crate 2.12.7 and `@tauri-apps/cli` 2.12.6, whose templates are identical between those two patch releases) |
 | cargo-packager | `crabnebula-dev/cargo-packager`, `crates/packager/src/package/nsis/installer.nsi`, tag `@crabnebula/packager-v0.11.8` |
 | Patched copy | `packaging/windows/installer.nsi` |
 
-The app's identity comes from `crates/conrod-app/tauri.conf.json` and is copied
-verbatim into `[package.metadata.packager]`: product name `Conrod`, identifier
+The app's identity came from the old app's `tauri.conf.json` and is recorded
+verbatim in `[package.metadata.packager]` (`crates/conrod-ui/Cargo.toml`): product name `Conrod`, identifier
 `com.kapsikkum.conrod`, publisher `kapsikkum`, the same icon and licence, the
 same two resources, `nsis installMode currentUser`.
 
@@ -67,16 +67,16 @@ Tauri's uninstaller offers a "delete app data" checkbox (unchecked by default) a
 
 ## Signing and the manifest
 
-- **Signature.** `cargo packager signer sign <file>` writes `<file>.sig` containing the base64 of a minisign signature box, exactly what `tauri signer sign` writes. Both updaters verify it against the same public key (`dW50cnVzdGVk…` in `tauri.conf.json`, copied to `PUBKEY` in `crates/conrod-ui/src/update/mod.rs`). The release workflow signs with the existing `TAURI_SIGNING_PRIVATE_KEY` / `_PASSWORD` secrets.
-- **Manifest.** `scripts/latest-json.mjs` writes one platform object under both `windows-x86_64-nsis` (Tauri reads the installer suffix) and `windows-x86_64` (cargo-packager reads the plain target). Tauri ignores unknown fields, so both clients read the same file.
-- **`format` is required by the new client.** `cargo-packager-updater` 0.2.3 deserialises `format` as a **mandatory** field of each platform entry (`missing field \`format\`` when absent — `crates/conrod-ui/src/update/check.rs` tests this). Old manifests therefore fail to parse in the Slint client until the next release rewrites `latest.json` / `beta.json`; Tauri clients are unaffected. `scripts/latest-json.mjs` adds `"format": "nsis"` to both entries, and `.github/workflows/check.yml` runs the script and asserts the field for both keys.
+- **Signature.** `cargo packager signer sign <file>` writes `<file>.sig` containing the base64 of a minisign signature box, exactly what `tauri signer sign` writes. Both updaters verify it against the same public key (the key the old app compiled in, now `PUBKEY` in `crates/conrod-ui/src/update/mod.rs`). The release workflow signs with the existing `TAURI_SIGNING_PRIVATE_KEY` / `_PASSWORD` secrets.
+- **Manifest.** `scripts/latest-json.py` writes one platform object under both `windows-x86_64-nsis` (Tauri reads the installer suffix) and `windows-x86_64` (cargo-packager reads the plain target). Tauri ignores unknown fields, so both clients read the same file.
+- **`format` is required by the new client.** `cargo-packager-updater` 0.2.3 deserialises `format` as a **mandatory** field of each platform entry (`missing field \`format\`` when absent — `crates/conrod-ui/src/update/check.rs` tests this). Old manifests therefore fail to parse in the Slint client until the next release rewrites `latest.json` / `beta.json`; Tauri clients are unaffected. `scripts/latest-json.py` adds `"format": "nsis"` to both entries, and `.github/workflows/check.yml` runs the script and asserts the field for both keys.
 
 ## What the package contains
 
 | Path next to `Conrod.exe` | Where it comes from |
 |---|---|
 | `Conrod.exe` | `target/release/Conrod.exe` (`[[bin]]` in `crates/conrod-ui/Cargo.toml`) |
-| `resources/` | `crates/conrod-app/resources` — the pinned ExifTool (and models, when bundled), filled by `scripts/fetch-release-assets.ps1`, as Tauri's `bundle.resources` did |
+| `resources/` | `crates/conrod-ui/resources` — the pinned ExifTool (and models, when bundled), filled by `scripts/fetch-release-assets.ps1`, as the old bundle's resources did |
 | `lightroom-plugin/ConrodBridge.lrplugin/` | `lightroom-plugin/ConrodBridge.lrplugin` — the same resource mapping Tauri's config had |
 | `*.dll` | the Visual C++ runtime, staged out of the Visual Studio x64 redistributable by `release.yml` |
 | `portable` | portable zip only: the marker that makes the updater offer a download link instead of an install |

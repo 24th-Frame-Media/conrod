@@ -1273,6 +1273,7 @@ fn settings_match_snapshot() {
             m.remove(key); // Rust-only: the moment services and their policy
         }
         m.remove("use_quality_score"); // Rust-only
+        m.remove("use_vehicle_classifier"); // Rust-only: the local DINOv2 head reads make/model
         m.remove("use_decider"); // Rust-only: opt-in decision model
         m.remove("decider_quant"); // Rust-only
                                    // Rust-only: identify seats when both models run locally.

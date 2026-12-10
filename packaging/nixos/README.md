@@ -55,8 +55,7 @@ other program modules are imported. Deploy as usual
 
 ## Updating
 
-`nix flake update conrod` in the fleet config picks up a new commit. When
-`frontend/package-lock.json` changes, update `npmDepsHash` in `nix/package.nix`
-(`nix run nixpkgs#prefetch-npm-deps -- frontend/package-lock.json`). When the
-`ort` crate version changes, update the ONNX Runtime archive hash there from
-`build/download/dist.tsv` in the crate's source.
+`nix flake update conrod` in the fleet config picks up a new commit. There is
+no frontend build to hash. When the `ort` crate version changes, update the
+ONNX Runtime archive hash in `nix/package.nix` from `build/download/dist.tsv`
+in the crate's source.

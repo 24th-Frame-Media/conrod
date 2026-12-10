@@ -25,7 +25,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_flatpak_is_updated_by_flatpak_not_the_tauri_updater() {
+    fn a_flatpak_is_updated_by_flatpak_not_the_in_app_updater() {
         assert_eq!(updates_view(Some("flatpak")), "flatpak");
     }
 

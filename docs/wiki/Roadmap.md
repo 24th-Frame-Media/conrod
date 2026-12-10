@@ -52,4 +52,4 @@ A top-down detector for drone shots, a wildlife detector beyond COCO's classes, 
 
 ## How to read the plan documents
 
-Files under `docs/plans/` describe designs, including alternatives that were not chosen. They are not user documentation. When a plan ships, its behaviour is described here and in the API reference.
+Design plans for the Slint port lived under `docs/plans/` during the port and were removed at cutover; earlier versions remain in git history. They were never user documentation. When a plan ships, its behaviour is described here and in the API reference.

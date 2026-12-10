@@ -62,7 +62,7 @@ SOFTWARE.
 
 ---
 
-`brand-mark.svg` is not a Lucide icon: it is Conrod's own mark, copied from
-`crates/conrod-app/icons/conrod-mark.svg`, licensed AGPL-3.0-only with the
+`brand-mark.svg` is not a Lucide icon: it is Conrod's own mark (the canonical
+copy is `crates/conrod-ui/icons/conrod-mark.svg`), licensed AGPL-3.0-only with the
 rest of this repository. `spinner-arc.svg` is drawn for Conrod in Lucide's
 conventions, so it is this repository's to license too.

@@ -1,6 +1,7 @@
 # Native command API
 
-Tauri: `invoke('command', {action, args})`. The CLI uses the same API:
+The Slint window dispatches through its bridge (`crates/conrod-ui/src/bridge/`), calling the same
+`command` actions with the same `{action, args}` shape. The CLI uses the same API:
 `conrod-cli command ACTION '{"jobId":1}'`. Actions are snake_case; arguments are
 camelCase except settings and known-vehicle records, which keep Python field names.
 Missing or null `args` becomes `{}`. IDs must be positive. Errors reject with a readable string.
@@ -133,9 +134,9 @@ next scan or identify run does and never regroup on their own.
 
 ## Events and previews
 
-Tauri emits `status` when the TaskHub revision changes. The frontend refreshes albums and
+The engine emits `status` when the TaskHub revision changes. The window refreshes albums and
 review on changes, throttles scan refreshes to four seconds and has a five-second fallback.
-Preview/crop paths are exposed through Tauri's scoped asset protocol. A native folder picker
+Preview/crop paths are ordinary filesystem paths the window reads directly. A native folder picker
 replaces the Python web folder-browsing routes. Index-only albums extract thumbnails when
 opened without running detection. Full previews are generated when viewed.
 
@@ -173,6 +174,6 @@ Set CONROD_HOME to an isolated directory for tests. Never exercise writing on or
 Watch uses the saved native scan stage; older albums default to cull. Index-only watches
 stay index-only. Disabling watch removes its saved configuration.
 
-App updates are not engine commands. The frontend calls `tauri-plugin-updater`, which reads a
-signed `latest.json` (stable builds) or `beta.json` (pre-release builds) from the `updater`
-GitHub release and installs the signed installer in place. See RELEASING.md.
+App updates are not engine commands. The window's updater (`crates/conrod-ui/src/update/`) reads a
+signed `latest.json` (stable channel) or `beta.json` (beta channel) from the `updater` GitHub release
+and installs the signed installer in place. See RELEASING.md.

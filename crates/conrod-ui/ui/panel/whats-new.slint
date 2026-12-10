@@ -4,8 +4,8 @@
 // first, then everything older behind one fold. Release-note bodies stay in
 // English on purpose: they are historical release records.
 //
-// `src/main.rs` fills the two models from the same `whatsNew.json` the React
-// app shipped, so the sheet says what the build actually contains.
+// `src/main.rs` fills the two models from `data/whats-new.json` (written by
+// scripts/release-notes.py), so the sheet says what the build contains.
 
 import { Theme } from "../theme.slint";
 import { Button, ButtonKind, Sheet } from "../controls.slint";

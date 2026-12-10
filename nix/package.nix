@@ -1,11 +1,12 @@
 # Conrod, built from source. callPackage-able:
 #   pkgs.callPackage ./nix/package.nix { }
 #
-# The Nix sandbox has no network, so the two things cargo/npm would download are
-# fixed-output fetches: the frontend's npm tree, and the ONNX Runtime build that
-# `ort` normally downloads (static libonnxruntime.a plus libwebgpu_dawn.so, the
-# WebGPU provider that runs the models on any Vulkan GPU). nixpkgs' onnxruntime
-# is not used: it has no WebGPU provider.
+# The Nix sandbox has no network, so the one thing cargo would download — the
+# ONNX Runtime build that `ort` normally downloads (static libonnxruntime.a
+# plus libwebgpu_dawn.so, the WebGPU provider that runs the models on any
+# Vulkan GPU) — is a fixed-output fetch. nixpkgs' onnxruntime is not used: it
+# has no WebGPU provider. The Slint window's X/Wayland libraries are ordinary
+# buildInputs below; there is no frontend build and no Node.
 #
 # The llama.cpp runtime (the decision model and the built-in vision model run in
 # it) is the pinned official Ubuntu Vulkan build, patched with autoPatchelfHook:
@@ -22,7 +23,6 @@
   lib,
   stdenv,
   rustPlatform,
-  buildNpmPackage,
   fetchurl,
   runCommand,
   autoPatchelfHook,
@@ -31,19 +31,19 @@
   imagemagick,
   xz,
   openssl,
-  webkitgtk_4_1,
-  gtk3,
-  libsoup_3,
-  glib,
-  glib-networking,
-  cairo,
-  pango,
-  gdk-pixbuf,
-  atk,
-  harfbuzz,
-  librsvg,
-  libayatana-appindicator,
-  xdotool,
+  fontconfig,
+  freetype,
+  lcms2,
+  libxkbcommon,
+  wayland,
+  libGL,
+  libx11,
+  libxcursor,
+  libxi,
+  libxrandr,
+  libxext,
+  libxrender,
+  libxcb,
   vulkan-loader,
   exiftool,
   libarchive,
@@ -53,18 +53,6 @@
 }:
 let
   workspace = (builtins.fromTOML (builtins.readFile ../Cargo.toml)).workspace.package;
-
-  frontend = buildNpmPackage {
-    pname = "conrod-frontend";
-    inherit (workspace) version;
-    src = lib.cleanSource ../frontend;
-    npmDepsHash = "sha256-nXlUZAAxHqBa3dFihHWbCyriO/xkqHLYMrS5VZp1CGk=";
-    installPhase = ''
-      runHook preInstall
-      cp -r dist $out
-      runHook postInstall
-    '';
-  };
 
   # ort-sys 2.0.0-rc.13's pinned build for x86_64-linux with WebGPU (the hash is
   # of this archive: build/download/dist.tsv in the crate). Unpacked where ort
@@ -127,7 +115,6 @@ rustPlatform.buildRustPackage {
       !(builtins.elem base [
         "dist"
         "target"
-        "node_modules"
         ".git"
         ".bench"
       ])
@@ -137,7 +124,7 @@ rustPlatform.buildRustPackage {
   cargoLock.lockFile = ../Cargo.lock;
   cargoBuildFlags = [
     "-p"
-    "conrod-app"
+    "conrod-ui"
     "-p"
     "conrod-cli"
   ];
@@ -150,27 +137,27 @@ rustPlatform.buildRustPackage {
     imagemagick
     patchelf
   ];
+  # The Slint window's link-time libraries (the same list flake.nix's dev
+  # shell carries; see docs/dev/slint-env.md).
   buildInputs = [
     openssl
-    webkitgtk_4_1
-    gtk3
-    libsoup_3
-    glib
-    glib-networking
-    cairo
-    pango
-    gdk-pixbuf
-    atk
-    harfbuzz
-    librsvg
-    libayatana-appindicator
-    xdotool
+    fontconfig
+    freetype
+    lcms2
+    libxkbcommon
+    wayland
+    libGL
+    libx11
+    libxcursor
+    libxi
+    libxrandr
+    libxext
+    libxrender
+    libxcb
     vulkan-loader
   ];
 
   preBuild = ''
-    mkdir -p frontend
-    cp -r ${frontend} frontend/dist
     export ORT_CACHE_DIR=${ort}
   '';
 
@@ -185,7 +172,7 @@ rustPlatform.buildRustPackage {
     install -Dm644 packaging/conrod.desktop $out/share/applications/conrod.desktop
     for s in 64 128 256 512; do
       mkdir -p $out/share/icons/hicolor/''${s}x$s/apps
-      magick crates/conrod-app/icons/conrod.png -resize ''${s}x$s $out/share/icons/hicolor/''${s}x$s/apps/conrod.png
+      magick crates/conrod-ui/icons/conrod.png -resize ''${s}x$s $out/share/icons/hicolor/''${s}x$s/apps/conrod.png
     done
   '';
 
@@ -198,7 +185,6 @@ rustPlatform.buildRustPackage {
       --prefix LD_LIBRARY_PATH : ${
         lib.makeLibraryPath [
           vulkan-loader
-          libayatana-appindicator
         ]
       }
     )

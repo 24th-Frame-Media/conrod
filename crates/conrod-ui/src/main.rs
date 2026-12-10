@@ -1781,13 +1781,11 @@ fn entry_row(entry: RawEntry) -> WhatsNewEntry {
     }
 }
 
-/// One release in the `whatsNew.json` the release script writes. The file is
-/// embedded until the cutover moves it out of `frontend/` (L71).
+/// One release in the `whatsNew.json` the release script writes; it lives in
+/// `crates/conrod-ui/data/` and is embedded at compile time.
 fn whats_new_entries() -> Vec<RawEntry> {
-    serde_json::from_str::<Vec<RawEntry>>(include_str!(
-        "../../../frontend/src/lib/whatsNew.json"
-    ))
-    .unwrap_or_default()
+    serde_json::from_str::<Vec<RawEntry>>(include_str!("../data/whatsNew.json"))
+        .unwrap_or_default()
 }
 
 #[derive(Debug, Clone, Deserialize)]

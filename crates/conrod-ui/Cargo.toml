@@ -22,7 +22,7 @@ publisher = "kapsikkum"
 description = "Cull, review and keyword your photographs"
 category = "Photography"
 copyright = "Copyright (C) kapsikkum. AGPL-3.0-only."
-icons = ["../conrod-app/icons/conrod.ico"]
+icons = ["icons/conrod.ico"]
 licenseFile = "../../LICENSE"
 # The one binary. `path` is a name in cargo's release directory, as
 # `[[bin]]` above spells it.
@@ -32,7 +32,7 @@ formats = ["nsis"]
 # Visual C++ runtime) are staged into the release directory by the release
 # workflow; the glob ships whatever is staged.
 resources = [
-    { src = "../conrod-app/resources", target = "resources" },
+    { src = "resources", target = "resources" },
     { src = "../../lightroom-plugin/ConrodBridge.lrplugin", target = "lightroom-plugin/ConrodBridge.lrplugin" },
     "../../target/release/*.dll",
 ]
@@ -40,7 +40,7 @@ resources = [
 [package.metadata.packager.nsis]
 installMode = "currentUser"
 displayLanguageSelector = false
-installerIcon = "../conrod-app/icons/conrod.ico"
+installerIcon = "icons/conrod.ico"
 template = "../../packaging/windows/installer.nsi"
 
 [dependencies]
