@@ -32,7 +32,7 @@ fn main() {
 /// rather than failing.
 #[cfg(windows)]
 fn windows_resource() {
-    let icon = "../conrod-app/icons/conrod.ico";
+    let icon = "icons/conrod.ico";
     println!("cargo:rerun-if-changed={icon}");
     println!("cargo:rerun-if-changed=build.rs");
     winresource::WindowsResource::new()

@@ -1,0 +1,496 @@
+[
+  {
+    "version": "1.0.7",
+    "date": "2026-12-06",
+    "highlights": "The built-in Conrod Decider now judges moments out of the box, so its maybes and sure moments appear in Review.",
+    "sections": [
+      {
+        "title": "Improved",
+        "items": [
+          "The built-in Conrod Decider now judges moments whenever it is switched on, even when no moments service has been added. Its calibrated maybes and sure moments appear in Review. A moments service you choose yourself still wins."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "1.0.6",
+    "date": "2026-12-06",
+    "highlights": "One frame in focus on the scan screen, sharper culling for blurred and obstructed frames, and honest moments.",
+    "sections": [
+      {
+        "title": "New",
+        "items": [
+          "The scan screen keeps one frame in focus with a compact live queue, so readers arriving or finishing no longer move the page."
+        ]
+      },
+      {
+        "title": "Improved",
+        "items": [
+          "A photo with a sharp fence, barrier or foreground detail no longer reads sharp when the car behind it is soft. The frame says what is in front and stays as a three-star record instead of being culled.",
+          "A photo with no detected subject is now rated on the camera's focus area, not on the sharpest detail anywhere in the frame. Blurred frames stop earning a perfect score from a crisp background.",
+          "The built-in photo reader reads vehicles, not moments. Any action it names is kept as a moment, and the inspector says whether moments were judged with none found or never judged at all. A moments helper gives reliable moments."
+        ]
+      },
+      {
+        "title": "Fixed",
+        "items": [
+          "A frame whose result could not be saved is now listed as a failed photo instead of making the whole album read as unfinished.",
+          "The scan-complete message names the step that actually failed, not the next file read.",
+          "Review counts ignore unreadable and not-yet-read frames, and the empty state says whether filters or the scan are responsible.",
+          "Settings no longer show a phantom unsaved change after reordering, a failed model update check no longer sticks on Checking, and every count uses the app language.",
+          "Escape closes only the open menu, and the app badge and title bar prefer a running scan over a paused stage.",
+          "A caption is now written even when a frame has no keywords."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "1.0.5",
+    "date": "2026-12-06",
+    "highlights": "A desktop without a tray now says so, and an album whose photos cannot be read lists every file and reason.",
+    "sections": [
+      {
+        "title": "Fixed",
+        "items": [
+          "A desktop with no tray icon now says so in Settings and quits cleanly when you close the window, with no panic in the log.",
+          "An album where none of the photos could be read now lists every file and its reason, instead of claiming a filter matched nothing."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "1.0.4",
+    "date": "2026-12-06",
+    "highlights": "A calmer first run: the built-in reader starts alone, the sidebar tells the truth, and the review toolbar fits every language and window.",
+    "sections": [
+      {
+        "title": "Improved",
+        "items": [
+          "A new install starts on the built-in reader. No separate Ollama service is enabled or loaded behind your back.",
+          "While Conrod reads an album, the sidebar count follows the same stage and numbers as the progress page.",
+          "The review toolbar folds and wraps, so the album name and every control stay usable in all seven languages and on a narrow window.",
+          "A language switch updates the frame notes at once, without reopening the album.",
+          "The Select button explains that it needs Individual photos when the grid is grouped into burst stacks, instead of doing nothing."
+        ]
+      },
+      {
+        "title": "Fixed",
+        "items": [
+          "A finished run no longer shows a red Failed badge because one reader prompt was trimmed. The note stays in the event log.",
+          "An unreadable photo or a failed write stays with its album and no longer paints the whole app red after the album is removed.",
+          "Race numbers compare without leading zeros, so a read of #02 and a read of #2 match one entry.",
+          "Compare says no other frame is in this view when a filter hides the rest of the burst.",
+          "The photo cards in the reading view and the start-up Ready line are translated in every language.",
+          "The model update card says a smaller build uses less video memory, without 4-bit or 8-bit jargon."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "1.0.3",
+    "date": "2026-12-06",
+    "highlights": "A full real-shoot pass: bulk marking, entry-list teams, a stop that resumes where it stopped, and every screen in seven languages.",
+    "sections": [
+      {
+        "title": "New",
+        "items": [
+          "Review has multi-select: drag a row or shift-click, then mark keepers, rejects, stars and labels across several photos at once.",
+          "Compare one, two or four photos with a shared zoom and keeper marks. A short burst says why a pane is empty instead of showing the same frame twice.",
+          "Linux builds are available as a Flatpak, signed and updated from Conrod's own repository.",
+          "The AI card offers Automatic, Best quality and Smaller and faster, says how much video memory each needs, and checks for new model builds once a day."
+        ]
+      },
+      {
+        "title": "Improved",
+        "items": [
+          "The review counts are exact: keepers, undecided, rejected, star buckets and entry-list matches agree with the photos you can see.",
+          "Every identified car is checked against the imported entry list, and its team, drivers and race number appear on the detection card.",
+          "Identify can be stopped and resumed: it continues at the stage it stopped, reads only what is still unread, and says what it will do next.",
+          "All seven languages are complete, including the rerun menu, entry-list badges, plurals and moment words. Switching language changes the whole screen in one step.",
+          "The loupe has a visible Grid button, previews load with an honest spinner, and the filmstrip is sized from its own height."
+        ]
+      },
+      {
+        "title": "Fixed",
+        "items": [
+          "The scan progress bar and the time left now come from the same numbers, so they stop disagreeing.",
+          "Older albums whose entry list was saved empty now use the global entry list, so their cars are matched again.",
+          "Resume identify on the Library now opens the reading screen and starts, instead of a dead end.",
+          "A run that judged moments but read no new cars counts frames, not an empty vehicle total.",
+          "The detection tab is named Subjects, so a frame with only people no longer says Cars."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "1.0.2",
+    "date": "2026-12-05",
+    "highlights": "Much faster scans from slow hard drives with live progress, one Conrod Decider model, and a steady sidebar.",
+    "sections": [
+      {
+        "title": "Improved",
+        "items": [
+          "The decision model is now Conrod Decider only, the one we trained for this job: one download of about 3 GB, no precision menu to puzzle over. Settings and the setup wizard say how much video memory the Spotter and the Decider each need, in plain words.",
+          "Scanning from a slow hard drive is much quicker and steadier. Conrod reads about a fifth of the data per photo (about 4 MB instead of 17 MB for a Canon CR3), reads from a hard drive or a network share one photo at a time, and reuses what it already read instead of opening each photo again."
+        ]
+      },
+      {
+        "title": "Fixed",
+        "items": [
+          "The sidebar is the same width on every screen and every window size, until you drag it yourself."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "1.0.1",
+    "date": "2026-12-05",
+    "highlights": "Tidier Library with a single album, and the built-in AI models shown by their real names.",
+    "sections": [
+      {
+        "title": "Fixed",
+        "items": [
+          "A single album no longer stretches across the whole window, and an album whose cover cannot be read shows the folder mark instead of an empty card.",
+          "Settings shows the built-in models by name, Conrod Spotter and Conrod Decider, instead of internal file names."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "1.0.0",
+    "date": "2026-12-05",
+    "highlights": "A new Conrod: one shell with a sidebar, a full-size photo and a filmstrip, blue keepers, and two trained AI models that read and judge your photos on this PC.",
+    "sections": [
+      {
+        "title": "New",
+        "items": [
+          "Scanning and identifying share one live screen, with the frames Conrod is reading.",
+          "A new con-rod mark for the app and its downloads.",
+          "Moments have their own questions for each shoot type, and ranking only lifts when the moment is clear.",
+          "OpenRouter is available as a vision provider, so a cloud model can read your cars, and its key has a test button that does not use up a request.",
+          "Settings has one AI models page that lists every model in plain words, says where each one runs and whether it is ready, with a switch for each. The decision model can run on your graphics card or through OpenRouter, with a key test, and OpenRouter can also read cars for you.",
+          "Conrod installs and updates the Lightroom Classic plug-in for you from Settings, with its own status line.",
+          "Review says which car a frame is about and why it was kept or set aside, queued albums show in the scan screen and activity popover, and the export sheet explains what happens to undecided frames.",
+          "New scans group photos shot together into bursts before any photo is read, so a stopped album still shows sensible stacks.",
+          "Bursts appear as finished units rather than the whole album flipping at once, and the time-left estimate now covers every remaining step.",
+          "Moments can run through an online helper, with a fallback if one is busy.",
+          "The AI services page is rebuilt: add the services you use, pick each model, and see what each photo costs.",
+          "Each AI service in Settings has its own thinking switch, so one service can reason before it answers while another replies straight away.",
+          "Open any album and see what Conrod is doing with it — the work screen is always there: scanning, waiting its turn, stopped, or finished with its summary.",
+          "A new layout: albums and filters in a left sidebar, the photo large in the middle, details on the right and a filmstrip underneath. Every panel folds away and is remembered.",
+          "Keepers are blue, matching the Blue label your photos get in Lightroom.",
+          "Two AI models that run on this PC: one reads the photo (cars, bikes, trucks and buses, plates, race numbers and captions), one judges moments and shoot types. Both download from inside Conrod.",
+          "Compare one, two or four photos at once, with a shared zoom and a keeper mark.",
+          "Settings is one tidy list. AI models, culling, imports, Lightroom and maintenance each have one place.",
+          "A simpler import: what will happen is one line, with the switches behind Change, and Cancel and Import always in reach."
+        ]
+      },
+      {
+        "title": "Improved",
+        "items": [
+          "Hardening: image paths and provider calls are confined, keys travel in a header, and the app talks only to hosts it should.",
+          "The con-rod mark is sharper and reads at small sizes.",
+          "A failed scan stays in view, Review opens while a scan runs, and the readiness badge says one thing.",
+          "Scanning shows one sentence with the count and the time left for the whole album.",
+          "The car and person detector is faster and finds distant cars more reliably.",
+          "A cloud moments service now lists its decision models to pick from instead of asking you to type one, and every cloud model shows its price so you can estimate what a shoot costs.",
+          "On a graphics card that can hold only one of the two reading models, Conrod finishes every photo with the decision model before the vision model loads, instead of running out of video memory. If your card holds both, they stay loaded together and the album's own worker counts decide how much runs at once.",
+          "Scanning and identifying show one plain sentence with the count and time left; the technical detail is in Details if you want it.",
+          "Conrod warns before you turn on a model this computer cannot hold in its video memory.",
+          "Shoot types each explain themselves, and a wrong or old shoot type no longer gets rewritten.",
+          "The camera's focus point decides the subject when the detector misses it.",
+          "Look-alike bursts a few seconds apart are joined into one.",
+          "Hardening: damaged RAW files, retried requests and interrupted writes no longer leave a scan stuck."
+        ]
+      },
+      {
+        "title": "Fixed",
+        "items": [
+          "A sharp frame the detector found no car in is kept and marked as kept for its sharp focus, instead of being shown as culled.",
+          "On motorsport shoots a car the detector labels a truck or bus is still treated as a car and never dropped.",
+          "A car close enough to fill the frame is found even when the detector is unsure, and a sharp car that touches the edge is kept instead of being culled.",
+          "Only the car the camera focused on counts now. Other cars in the picture are shown dimmed as background cars and never change the rating, the pick or what gets identified.",
+          "Conrod now applies its suggested stars and picks to your photos and to Lightroom automatically when an album finishes.",
+          "A car detail you corrected by hand is no longer overwritten when Conrod tidies the album.",
+          "An album sitting alone in a group no longer stretches into one giant card.",
+          "Car reading no longer trips over the moments job's own entry: a settings file that picked the built-in reader as a vision service is cleaned on load, and the two AI service lists can no longer mix.",
+          "The moments job says who is actually doing the work: when a cloud service like OpenCode JEV judges your photos, the AI services card and the live DECIDER step name that service and its model, instead of claiming the local decision model is not installed.",
+          "Conrod refuses to send your key to anything but a secure or local address. A service on your own machine or network keeps working; a plain-http address on the internet is turned away with a note saying which setting to change, and the Ollama model list shows that note instead of an answer.",
+          "The Test button tells the truth: it checks the key or host with the real service, and when the service refuses it says plainly why it is not ready instead of claiming it is ready.",
+          "After the last car is read, Conrod says what it is still doing — comparing your bursts, with a count — instead of sitting silently at a full bar.",
+          "Editing a car by hand no longer splits it off from its frames: regrouping still groups it with the right car.",
+          "A car you fill in by hand is treated as read: Identify no longer offers it again or counts it among the new cars.",
+          "Settings are saved safely, and an unreadable settings file is kept aside and reported instead of being replaced with the defaults.",
+          "Download now actually installs the missing model and waits until that model appears before offering its switch, instead of pretending a short timer finished the job.",
+          "The built-in model rows read the real list of models on your PC and the decision-model setting, so a model that is installed and active shows its switch on instead of a Download button.",
+          "Choosing None - skip for a model now leaves it out of the pool and its estimated cost, instead of still counting and charging for it.",
+          "Your own picks can't be overwritten any more. If you pick, star or reject a frame in Review while Conrod is still writing metadata for that album, your choice stays and that frame is left out of that write instead of being marked as a reject.",
+          "Model downloads check free disk space before they start and say plainly when there is not enough. A download that fails or is interrupted keeps its reason and its partial file so the next try resumes, and a model with no published source yet reads not available yet instead of offering a Download that cannot work.",
+          "A stopped scan picks up where it left off: identification continues with the subjects nobody has read and the frames nobody has decided, and the live screen shows only that remaining work.",
+          "A stopped scan picks up where it left off: the identification screen offers Continue, and the decision model's step shows only the frames still left.",
+          "A rodeo shoot is judged on the rider and the bull, not on cars: the live identification strip and the ingest screen now name the subjects that shoot actually reads, and say they are judging moments when there is nothing to read. No lane claims vehicles for a shoot with none.",
+          "A bull, a horse or any other animal in the photo is listed under Animals in the viewer instead of being counted as a vehicle.",
+          "The live scan header counts only the steps that are actually running: an album with OCR, Decision and Vision switched off no longer says it is on stage 8 of 6 while it groups and picks.",
+          "Plates are read again on meet albums, and race numbers keep their class letters (C151, 103F)."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "1.0.0-beta.8",
+    "date": "2026-11-19",
+    "highlights": "A much smarter cull: sharpness measured on the subject itself, better pans and bursts, top-three picks, undo, a light theme and live identification.",
+    "points": [
+      "Sharper picks: Conrod now judges sharpness on the car, not the background.",
+      "Panned shots are kept, and bursts split where the action changes.",
+      "See the best three frames of every burst, and filter to them.",
+      "Undo your last keep, reject or star rating.",
+      "A light theme, and cars named live while Conrod works."
+    ],
+    "sections": [
+      {
+        "title": "New",
+        "items": [
+          "Culling roadmap (pick, compare, filmstrip, dupes, eyes, people, NIMA).",
+          "Gradient-ratio edge blur estimator and labelled experiment.",
+          "Subject sharpness from native-resolution edge blur, mapped onto the star scale.",
+          "Split bursts into moments by subject framing; keeper prefers the prominent uncut subject among equally sharp frames.",
+          "Per-album blur strictness (strict/moderate/lenient), moderate by default.",
+          "Per-album race entry list (CSV/JSON) with lookup, candidates and settings field.",
+          "Tight vehicle-reading prompt (visible text only, racing hints, plate validation) and design-only models kept as suggestions.",
+          "Race entry list fills team, drivers, car and sponsor spellings from the read number.",
+          "Panning = sharp subject over a coherently streaked background (85% of real pans, 5.6% false on static).",
+          "Review marks each burst's top three candidates and can filter to them.",
+          "Unslop polish (graphite chrome, amber china-pencil keeper mark, line icons, sentence case) and per-shoot facet tabs.",
+          "Framing features from detection boxes (K4).",
+          "Exposure measure for blown highlights and crushed shadows.",
+          "Sport subjects -- the ball in play, and the rider on the animal.",
+          "Per-album burst gap with one default, one-time migration, worker caps and the scan-progress payload.",
+          "Instant regroup with counts, one-shot scan and the pipeline snapshot.",
+          "Emit one scan-progress event from the status thread.",
+          "Expression reads eye open, smile and head pose from MediaPipe landmarks.",
+          "One-sheet import and transparent scan screen with pipeline flowchart, worker lanes, live thumbnails and summary.",
+          "Album-scoped sheet choices, real stage queues and a weighted overall.",
+          "Wire the keeper signals into the scan, the sets and the rank.",
+          "Export sheet with album counts, dry run and Lightroom instructions; Review shows a loading state instead of an empty album.",
+          "Ctrl+Z / Ctrl+Shift+Z undo and redo the last culling decision, moving back to the frame it changed.",
+          "Settings overhaul - culling first, per-album chips, search, dirty footer, known vehicles as a catalog.",
+          "Learned taste sort from DINOv2 embeddings, never a keeper pick.",
+          "A deliberate light theme with a header toggle.",
+          "Identifications sheet (what was read, accept one by one), sheets render through a portal and only close on a backdrop press, pan is a flag beside sharp/soft.",
+          "OpenCode (Console/Go) provider with model list; research note on keeper and motorsport models.",
+          "Pans are rated on the picture - capped by the sharp share of the frame, so most pans land at three stars.",
+          "Suggested keepers are green and one click to accept.",
+          "A burst with nothing above two stars has no keeper, and the grid says so.",
+          "Hide duplicate copies of a shot; a rated subject beats a frame the detector missed.",
+          "Critical strictness for track work; a pan's frame stars read the picture; a missed frame is rated on the whole frame.",
+          "Group a burst by its pictures, and rate a missed frame where the camera focused.",
+          "Composition labels - placement, balance, symmetry, leading lines and background clutter.",
+          "Tunable stacking, the camera's focus area in the payload, and a blurred subject the background cannot vouch for.",
+          "Keep/cull pills, stack decisions, composition labels, the AF box and cross-stack arrows.",
+          "Measure a subject inside the camera's focus box on a re-score.",
+          "An album can cull, identify, or both.",
+          "Choose cull, identify or both, and follow it in the pipeline.",
+          "Store lens, ISO and file size and add shoot_stats.",
+          "A shoot statistics card and shot details in the viewer.",
+          "Identify the effective keeper by default and open shoot statistics in their own dialog.",
+          "Add library-wide statistics and fix the keeper-index freeze.",
+          "Add the live identification flow and OpenCode Go support.",
+          "One live page per worker, action reads and a richer viewer.",
+          "A connecting-rod C for the mark and app icon."
+        ]
+      },
+      {
+        "title": "Improved",
+        "items": [
+          "Time-windowed near-duplicate search, parallel hashing, one burst gap default.",
+          "Compact the review payload and make it testable."
+        ]
+      },
+      {
+        "title": "Fixed",
+        "items": [
+          "Keep opt-in NIMA out of install-everything.",
+          "Detect birds and other animals as subjects in every preset.",
+          "Rate subject-less frames on their in-focus area so detail shots are not blurred.",
+          "Continuous top of the blur-to-rating map; sharper subject breaks rating ties.",
+          "A frame whose framing changed stands alone instead of merging into the previous moment.",
+          "App vehicle reading matches the benchmark: no repeat penalty on first ask, entry-list numbers trusted, 8k Ollama context.",
+          "Top-3 ranks skip rejected frames and NaN ratings, shared rank badge on grid and filmstrip, keyboard blur-strictness control.",
+          "Portrait picks use the softer eye and never a shut face, subject-less frames take directional edge blur, profile-aware readiness.",
+          "Filters apply inside burst stacks, selection never jumps, burst keyboard model, P sets the keeper, per-album view prefs, virtualised stacks, album-only settings.",
+          "Post-merge.",
+          "Rank framing after size and give exposure and smiles margins.",
+          "Let the blendshape mesh only confirm a closed eye, never invent one.",
+          "Preset blur default reaches the app, deliver-most culls real blur, dark_ok in the preset policy; add wiring review.",
+          "Bottleneck becomes an hourglass in the card corner, steadier time-left estimate (median agreement, smoothed readout), blind-run pick export.",
+          "Name COCO animals (cow, horse, bird, ...) instead of calling every one a vehicle.",
+          "Lead room from the pan axis, and a total keeper order.",
+          "Keep six-letter personalised plates the bench already reads.",
+          "Rows with a number or plate come first, and a livery with no number shows its words.",
+          "A pan is one moment however far the car travels, and a pan that only keeps part of the car sharp is capped by its weakest quarter.",
+          "A subject-less frame with pan streaks is judged like a pan, with a diagnostic example.",
+          "Re-read pixels and rate subject-less frames, so a re-score actually replaces a stale pan rating.",
+          "A pan is rated by its cap, not by its sharpest detail; the scan and a re-score agree.",
+          "A pan stays one moment through the frames the detector missed.",
+          "A pan no longer swallows a static moment framed elsewhere.",
+          "The Close button sits at the top right of the side panel.",
+          "Read focus points only for the frames the detector missed.",
+          "The crop's tile score must not overrule the edge census.",
+          "The camera's focus area may only lower a subject's score.",
+          "A frame whose own crop reads soft does not keep the burst.",
+          "One toolbar row with controls the same height.",
+          "A featureless patch is unmeasured, not perfectly sharp.",
+          "Keep the model's number confidence and read the official window number.",
+          "Let a driver name on the car correct a misread number."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "1.0.0-beta.7",
+    "date": "2026-09-25",
+    "highlights": "Use several vision servers at once, compare vision models on your own photos, and cull shoots with people in them.",
+    "sections": [
+      {
+        "title": "New",
+        "items": [
+          "VLM servers, benchmark, people split, updater fixes."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "1.0.0-beta.6",
+    "date": "2026-09-25",
+    "highlights": "Safer update and metadata handling, and one version number across the app.",
+    "sections": [
+      {
+        "title": "Fixed",
+        "items": [
+          "Audit fixes, single-source version, release script."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "1.0.0-beta.5",
+    "date": "2026-09-24",
+    "highlights": "Lightroom-style zoom and pan, and a redesigned Settings screen with update status.",
+    "sections": [
+      {
+        "title": "New",
+        "items": [
+          "Decode full-resolution preview and zoom directly to subject.",
+          "Overhaul zoom and pan with Lightroom photographic inspection controls.",
+          "Resilient update check with atom fallback, settings makeover, and ollama model discovery.",
+          "Add right-hand stats, version, and updater sidebar dashboard."
+        ]
+      },
+      {
+        "title": "Fixed",
+        "items": [
+          "Add category tabs to settings and fix dropdown text clipping."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "1.0.0-beta.4",
+    "date": "2026-09-24",
+    "highlights": "A main button that always offers the next step, shoot settings, and a rebuilt Review table.",
+    "sections": [
+      {
+        "title": "New",
+        "items": [
+          "Add ML-eligible filtering, EXIF subsecond extraction, and bulk edit support.",
+          "Overhaul Review and Known Vehicles UI with DetectionsTable and vehicle merge.",
+          "Split primary action button, shoot settings, resizable inspector, and release v1.0.0-beta.4."
+        ]
+      },
+      {
+        "title": "Fixed",
+        "items": [
+          "Fix panned shutter burst grouping across angle changes and unculled album threshold.",
+          "Eliminate hallucinated race numbers from plates, calendar years, and VLM guesses."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "1.0.0-beta.3",
+    "date": "2026-09-21",
+    "highlights": "A shorter path from import to a finished cull.",
+    "sections": []
+  },
+  {
+    "version": "1.0.0-beta.2",
+    "date": "2026-09-20",
+    "highlights": "A clearer view of a scan while it runs.",
+    "sections": [
+      {
+        "title": "New",
+        "items": [
+          "Improve scan monitoring and review."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "1.0.0-beta.1",
+    "date": "2026-09-20",
+    "highlights": "Conrod is now a native Windows app. The Python version is retired; your library and settings carry over.",
+    "sections": [
+      {
+        "title": "New",
+        "items": [
+          "A native app with an installer and a portable zip: no Python to install, and it starts much faster.",
+          "Everything is rebuilt natively: reading RAW files, finding cars, rating sharpness, grouping bursts, reading plates and race numbers, and writing XMP files for Lightroom.",
+          "Updates arrive through the app itself."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "0.8.0",
+    "date": "2026-09-06",
+    "highlights": "Faster capture-time reading, and vision work can spread over several machines.",
+    "sections": []
+  },
+  {
+    "version": "0.7.0",
+    "date": "2026-09-05",
+    "highlights": "Big shoots open in seconds; thumbnails and details fill in behind.",
+    "sections": []
+  },
+  {
+    "version": "0.6.4",
+    "date": "2026-09-05",
+    "highlights": "Updates install even when last time's folder will not go away.",
+    "sections": []
+  },
+  {
+    "version": "0.6.3",
+    "date": "2026-09-05",
+    "highlights": "A watched folder no longer keeps scanning after you delete its album.",
+    "sections": []
+  },
+  {
+    "version": "0.6.2",
+    "date": "2026-09-05",
+    "highlights": "Frames with no vehicle in them are measured again too.",
+    "sections": []
+  },
+  {
+    "version": "0.6.1",
+    "date": "2026-09-05",
+    "highlights": "Each car is learned once, not once per frame.",
+    "sections": []
+  },
+  {
+    "version": "0.6.0",
+    "date": "2026-09-05",
+    "highlights": "Conrod remembers the plates it has already read.",
+    "sections": []
+  }
+]

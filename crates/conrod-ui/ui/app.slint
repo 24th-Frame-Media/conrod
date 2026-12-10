@@ -386,7 +386,7 @@ component EmptyStage inherits Rectangle {
 
 export component App inherits Window {
     title: AppState.title;
-    icon: @image-url("../../conrod-app/icons/conrod.png");
+    icon: @image-url("../icons/conrod.png");
     // The window has no OS frame: the title strip, the window buttons and the
     // resize border in `panel/titlebar.slint` are its chrome.
     no-frame: true;
@@ -1047,7 +1047,7 @@ export component App inherits Window {
 /// own, so `src/shell/tray.rs` builds it beside the window and drives its
 /// words.
 export component Tray inherits SystemTrayIcon {
-    icon: @image-url("../../conrod-app/icons/conrod.png");
+    icon: @image-url("../icons/conrod.png");
     title: "Conrod";
     /// The hover text; `src/shell/tray.rs` keeps it current with the task.
     in property <string> tip: "Conrod";
