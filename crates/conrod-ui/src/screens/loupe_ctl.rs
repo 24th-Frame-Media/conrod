@@ -356,7 +356,9 @@ pub(crate) fn rows(library: &Library, count: usize) -> Vec<FrameRow> {
                 stars: ((i * 3) % 6) as i32,
                 kept: i % 4 == 1,
                 picked: i % 8 == 1,
-                culled: i % 4 == 2,
+                // The demo opens on a rejected frame, as the viewer
+                // baseline does, so its decision pill shows at once.
+                culled: i % 4 == 2 || i == 0,
                 rank: if i % 5 == 0 { (i % 3) as i32 + 1 } else { 0 },
             }
         })
@@ -789,6 +791,9 @@ pub fn install(app: &App, frames: Option<usize>, zoom_preset: Option<&str>) -> S
     state.set_boxes(ModelRc::new(VecModel::from(Vec::<LoupeBox>::new())));
     state.set_strip_photo(70.0);
     state.set_strip_height(120.0);
+    // The stage can always go back to a grid from here: the Grid pill
+    // and G, as on the integrated review loupe.
+    state.set_closable(true);
     state.set_strip_head(strip_head(count, keepers).into());
     state.set_strip_next("".into());
 

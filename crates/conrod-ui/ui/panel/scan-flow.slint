@@ -152,14 +152,15 @@ component FlowCard inherits Rectangle {
     property <bool> filterable: root.node.filter != "" && !root.node.off;
 
     width: root.narrow ? 142px : 154px;
-    // The body's preferred height leaves out its conditional rows (the meta
-    // line and the button rows drew half below the border), so the card is
-    // at least the sum of the rows it can carry, each at its own height.
+    // The body's preferred height leaves out its conditional rows in
+    // some layouts (the meta line and the button rows drew half below
+    // the border), so the card is at least the sum of the rows it can
+    // carry. The suggestion's allowance is its block's own height.
     property <length> rows-height: 104px
         + (root.node.meta != "" ? 22px : 0px)
         + (root.node.off ? 88px : 0px)
         + (root.node.show-controls ? 84px : 0px)
-        + (root.node.has-suggestion ? 196px : 0px);
+        + (root.node.has-suggestion ? suggest-box.preferred-height : 0px);
     height: max(body.preferred-height + 2 * Theme.space-3, root.rows-height);
     border-radius: Theme.radius-md;
     border-width: 1px;
@@ -181,22 +182,9 @@ component FlowCard inherits Rectangle {
     clip: true;
     // A plain stage filters the worker lanes; a sub-node says what the group
     // of controls is for. Both are named through the overlays at the end.
-    if root.filterable: Rectangle {
-        width: 100%;
-        height: 100%;
-        background: transparent;
-        accessible-role: AccessibleRole.button;
-        accessible-label: root.selected ? root.node.filter-title-clear : root.node.filter-title-show;
-        accessible-action-default => {
-            ScanFlowState.set-filter(root.selected ? "" : root.node.filter);
-        };
-        TouchArea {
-            mouse-cursor: pointer;
-            clicked => {
-                ScanFlowState.set-filter(root.selected ? "" : root.node.filter);
-            }
-        }
-    }
+    // The filter overlay sits over the body (after it, below): the
+    // body's tip areas would otherwise take the press at the card's
+    // centre, and a plain stage has no buttons of its own to block.
     if !root.filterable && root.node.show-controls: Rectangle {
         width: 100%;
         height: 100%;
@@ -209,10 +197,12 @@ component FlowCard inherits Rectangle {
         x: Theme.space-3;
         y: Theme.space-3;
         width: parent.width - 2 * Theme.space-3;
-        // Fill the card the estimate above sizes: at its own preferred
-        // height the layout squeezed the conditional rows into the space
-        // the undercounted preferred height left them.
+        // Fill the card, packed from the top (`alignment: start`): the
+        // slack left by the tallest card in the row stays under the
+        // last row, so the controls sit under their meta line instead
+        // of sinking to the card foot.
         height: parent.height - 2 * Theme.space-3;
+        alignment: start;
         spacing: 3px;
         // The number on the left, the six-word status on the right, exactly
         // the row React's `.id-node-top` draws.
@@ -348,12 +338,16 @@ component FlowCard inherits Rectangle {
         // The shoot-type suggestion, on the Decision node only. React tints
         // it 8% accent into the surface; a mostly-accent wash swallowed the
         // confidence line's own colour.
-        if root.node.has-suggestion: Rectangle {
+        // Always instantiated (but for its height) so the card's floor
+        // above can size itself from this block's own preferred height.
+        suggest-box := Rectangle {
+            visible: root.node.has-suggestion;
             border-radius: Theme.radius-sm;
             border-width: 1px;
             border-color: Theme.accent.mix(transparent, 0.4);
             background: Theme.accent.mix(Theme.surface, 0.08);
-            height: suggest-body.preferred-height + 2 * Theme.space-2;
+            clip: true;
+            height: root.node.has-suggestion ? suggest-body.preferred-height + 2 * Theme.space-2 : 0px;
             suggest-body := VerticalLayout {
                 x: Theme.space-2;
                 y: Theme.space-2;
@@ -401,6 +395,22 @@ component FlowCard inherits Rectangle {
         // preferred height, and Run again drew half below the card border
         // (on the Decision card, with the suggestion after them, it fit).
         Rectangle { height: 2px; background: transparent; }
+    }
+    if root.filterable: Rectangle {
+        width: 100%;
+        height: 100%;
+        background: transparent;
+        accessible-role: AccessibleRole.button;
+        accessible-label: root.selected ? root.node.filter-title-clear : root.node.filter-title-show;
+        accessible-action-default => {
+            ScanFlowState.set-filter(root.selected ? "" : root.node.filter);
+        };
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                ScanFlowState.set-filter(root.selected ? "" : root.node.filter);
+            }
+        }
     }
 }
 

@@ -48,6 +48,16 @@ export struct DetailBoxRow {
     role: string,
 }
 
+/// One numbered node of the identify flowchart row.
+export struct IdentifyFlowRow {
+    number: string,
+    label: string,
+    sub: string,
+    /// "done" | "active" | "pending" | "failed" | "skipped".
+    state: string,
+    off: bool,
+}
+
 /// One option bar under a decider answer.
 export struct DeciderBarRow {
     label: string,
@@ -133,6 +143,10 @@ export global IdentifyDetailState {
     in-out property <string> detections-empty;
     in-out property <string> autofocus;
     in-out property <[DetailBoxRow]> boxes;
+
+    // ── the flowchart row ──
+    /// The identify flow's nodes, as `identify_nodes` words them.
+    in-out property <[IdentifyFlowRow]> flow-nodes;
 
     // ── the decision model's lane ──
     in-out property <bool> decider-visible: false;
@@ -229,9 +243,13 @@ component DetailStage inherits Rectangle {
     clip: true;
 
     if root.has-image: Rectangle {
-        // The upright frame, contained in the stage at its own 3:2 shape.
+        // The upright frame at its own 3:2 shape. A lane's compact stage
+        // is covered (the frame spans the stage width and the stage
+        // clips it top and bottom, as React's worker previews do); a
+        // subject's full page contains the whole frame.
         frame := Rectangle {
-            property <length> fit: min(parent.width, parent.height * 3 / 2);
+            property <length> fit: root.compact ? parent.width
+                : min(parent.width, parent.height * 3 / 2);
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
             width: self.fit;
@@ -924,6 +942,81 @@ export component FrameDetailCard inherits Rectangle {
                 }
             }
         }
+    }
+}
+
+// ── the flowchart row ───────────────────────────────────────────────
+
+// One node of the identify flowchart: its number, the state dot, its
+// name and its one muted sub line, as React's flow nodes draw.
+component IdentifyFlowCard inherits Rectangle {
+    in property <IdentifyFlowRow> node;
+    horizontal-stretch: 1;
+    height: 86px;
+    border-radius: Theme.radius-md;
+    border-width: 1px;
+    border-color: root.node.off ? Theme.border
+        : root.node.state == "failed" ? Theme.warn-red.mix(transparent, 0.55)
+        : Theme.border;
+    background: root.node.state == "active" ? Theme.raised : Theme.surface;
+    opacity: root.node.off ? 0.62 : 1;
+    clip: true;
+    VerticalLayout {
+        x: Theme.space-3;
+        y: Theme.space-2;
+        width: parent.width - 2 * Theme.space-3;
+        alignment: start;
+        spacing: Theme.space-1;
+        HorizontalLayout {
+            spacing: Theme.space-1;
+            Text {
+                horizontal-stretch: 1;
+                text: root.node.number;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+            }
+            if root.node.state == "done" || root.node.state == "active" || root.node.state == "failed": Rectangle {
+                width: 8px;
+                height: 8px;
+                border-radius: 4px;
+                background: root.node.state == "failed" ? Theme.warn-red
+                    : root.node.state == "done" ? Theme.ok-green
+                    : Theme.accent;
+            }
+        }
+        Text {
+            text: root.node.label;
+            color: Theme.text;
+            font-size: Theme.font-xs;
+            font-weight: Theme.weight-medium;
+            overflow: elide;
+        }
+        Text {
+            width: 100%;
+            text: root.node.sub;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            overflow: elide;
+        }
+    }
+}
+
+/// The identify flowchart row at the head of the Details fold: every
+/// node in the run's order, linked by a chevron.
+export component IdentifyFlowRowView inherits HorizontalLayout {
+    visible: IdentifyDetailState.flow-nodes.length > 0;
+    spacing: Theme.space-1;
+    for node[i] in IdentifyDetailState.flow-nodes: HorizontalLayout {
+        horizontal-stretch: 1;
+        spacing: Theme.space-1;
+        if i > 0: Text {
+            width: 10px;
+            text: "›";
+            color: Theme.text-muted;
+            font-size: Theme.font-sm;
+            vertical-alignment: center;
+        }
+        IdentifyFlowCard { node: node; }
     }
 }
 

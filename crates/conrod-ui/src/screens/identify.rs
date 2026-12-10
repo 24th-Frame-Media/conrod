@@ -1507,10 +1507,13 @@ fn apply(
         .map(|car| {
             let answered = !car.number.as_deref().unwrap_or("").is_empty();
             let entry = entry_words(&car);
-            let confidence = if let Some(entry) = entry.clone() {
-                entry
-            } else if let Some(pct) = confidence_percent(car.number_conf) {
+            // The strip card's right-hand value is the read's confidence,
+            // as React's recent cards draw it; the source words stand in
+            // only where no confidence was read.
+            let confidence = if let Some(pct) = confidence_percent(car.number_conf) {
                 format!("{pct}%")
+            } else if let Some(entry) = entry.clone() {
+                entry
             } else if answered {
                 translate("not sure")
             } else if live.state == "running" {

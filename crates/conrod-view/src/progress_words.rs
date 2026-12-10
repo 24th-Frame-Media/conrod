@@ -144,7 +144,20 @@ pub fn step_strip_states(steps: &[PhotoStep], current_id: Option<&str>) -> Vec<P
         Some("done") => return set_all("done"),
         Some("starting") | None => return set_all("pending"),
         Some(current) => {
-            let Some(at) = list.iter().position(|step| step.id == current) else {
+            // The identify header names the engine's sub-stages
+            // (`identify:vision` …) while the identify flow's nodes carry
+            // their own ids (`vision`, `decider`, `read`): the strip
+            // follows the header, so the name is resolved to the node.
+            let node_id = match current {
+                "identify:ocr" | "ocr" => "read",
+                "identify:decision" | "decider" | "moments" | "peaks" => "decider",
+                "identify:vision" | "vision" => "vision",
+                other => other,
+            };
+            let Some(at) = list
+                .iter()
+                .position(|step| step.id == current || step.id == node_id)
+            else {
                 return list.to_vec();
             };
             list.iter()
@@ -479,6 +492,34 @@ mod tests {
             ["active", "active", "active", "pending", "pending"],
             "an unknown id leaves the engine states alone"
         );
+    }
+
+    #[test]
+    fn the_identify_strip_follows_the_header_sub_stage_names() {
+        // The identify flow's node ids, in order (load … result): the
+        // header's `identify:vision` lights the Vision node and marks
+        // everything before it done, never the Decider before it.
+        let steps: Vec<PhotoStep> = ["load", "crop", "read", "decider", "vision", "entry list", "result"]
+            .iter()
+            .map(|id| PhotoStep {
+                id: id.to_string(),
+                name: id.to_string(),
+                state: "pending".into(),
+                off: false,
+            })
+            .collect();
+        let states = |current: &str| -> Vec<String> {
+            step_strip_states(&steps, Some(current))
+                .into_iter()
+                .map(|s| s.state)
+                .collect()
+        };
+        assert_eq!(
+            states("identify:vision"),
+            ["done", "done", "done", "done", "active", "pending", "pending"]
+        );
+        assert_eq!(states("identify:decision")[3], "active");
+        assert_eq!(states("identify:ocr")[2], "active");
     }
 
     #[test]

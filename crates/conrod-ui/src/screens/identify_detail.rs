@@ -422,9 +422,36 @@ pub(crate) fn decider_picture_landed(app: &App, image: slint::Image) {
 /// Redraw the Details from one identify snapshot and this album's decider
 /// feed. `identify::apply` calls it at the end of every redraw.
 pub fn fill(app: &App, live: &IdentifyLive, decider: Option<&DeciderLive>, paused: bool) {
+    fill_flow(app, live, decider);
     fill_subject(app, live);
     fill_decider(app, decider, paused);
     fill_concurrency(app);
+}
+
+/// The flowchart row at the head of the Details fold: the identify-only
+/// nodes (`ingest::identify_nodes`) in the run's order, each with its
+/// number, name, one sub line and its state word.
+fn fill_flow(app: &App, live: &IdentifyLive, decider: Option<&DeciderLive>) {
+    let nodes = conrod_view::ingest::identify_nodes(
+        Some(live),
+        live.model.as_deref().unwrap_or(""),
+        decider,
+        None,
+        &VEHICLES,
+        None,
+    );
+    let rows: Vec<crate::IdentifyFlowRow> = nodes
+        .into_iter()
+        .map(|node| crate::IdentifyFlowRow {
+            number: node.number.into(),
+            label: node.label.into(),
+            sub: node.sub.into(),
+            state: node.state.into(),
+            off: node.off,
+        })
+        .collect();
+    app.global::<IdentifyDetailState>()
+        .set_flow_nodes(model(rows));
 }
 
 fn caption(item: Option<&IdentifyItem>) -> String {
