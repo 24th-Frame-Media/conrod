@@ -53,6 +53,18 @@ import {
     GlobalStatsSheet, GlobalStatsState, StatsTileView, GearRowView, BucketRowView,
     QualitySegView, MiniStatView,
 } from "panel/global-stats.slint";
+import {
+    LightroomImportSheet, LightroomImportState, PendingPackageView,
+} from "panel/review-sheets/lightroom-import.slint";
+import {
+    ShootStatsSheet, ShootStatsState,
+} from "panel/review-sheets/shoot-stats.slint";
+import {
+    ExportSheet, ExportState,
+} from "panel/review-sheets/export.slint";
+import {
+    IdentificationsSheet, IdentificationsState, IdentifiedRowView,
+} from "panel/review-sheets/identifications.slint";
 
 // Every global and struct the Rust side names must be exported from the
 // window, not just the file that defines it.
@@ -111,6 +123,14 @@ export { BenchmarkState, BenchItemRow, BenchModel, BenchGroup, BenchAnswer, Benc
 export {
     GlobalStatsState, StatsTileView, GearRowView, BucketRowView, QualitySegView, MiniStatView,
 } from "panel/global-stats.slint";
+export {
+    LightroomImportState, PendingPackageView,
+} from "panel/review-sheets/lightroom-import.slint";
+export { ShootStatsState } from "panel/review-sheets/shoot-stats.slint";
+export { ExportState } from "panel/review-sheets/export.slint";
+export {
+    IdentificationsState, IdentifiedRowView,
+} from "panel/review-sheets/identifications.slint";
 export { Theme } from "theme.slint";
 export { ChipData, RangeFacet, BarPart, ToastNote } from "controls.slint";
 export {
@@ -726,10 +746,8 @@ export component App inherits Window {
     }
 
     // SHEET:export
-    Sheet {
+    ExportSheet {
         open <=> Shell.sheet-export;
-        title: @tr("Export");
-        sheet-width: 560px;
         closed => { Shell.sheet = ""; }
     }
 
@@ -740,10 +758,8 @@ export component App inherits Window {
     }
 
     // SHEET:shoot-stats
-    Sheet {
+    ShootStatsSheet {
         open <=> Shell.sheet-shoot-stats;
-        title: @tr("Shoot statistics");
-        sheet-width: 640px;
         closed => { Shell.sheet = ""; }
     }
 
@@ -751,18 +767,14 @@ export component App inherits Window {
     // drawn after the sheet layer, and this sheet opens over it.
 
     // SHEET:identifications
-    Sheet {
+    IdentificationsSheet {
         open <=> Shell.sheet-identifications;
-        title: @tr("Identifications");
-        sheet-width: 720px;
         closed => { Shell.sheet = ""; }
     }
 
     // SHEET:lightroom-import
-    Sheet {
+    LightroomImportSheet {
         open <=> Shell.sheet-lightroom-import;
-        title: @tr("Lightroom import");
-        sheet-width: 560px;
         closed => { Shell.sheet = ""; }
     }
 
