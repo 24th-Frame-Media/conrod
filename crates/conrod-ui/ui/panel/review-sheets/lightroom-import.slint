@@ -31,6 +31,16 @@ export global LightroomImportState {
     in-out property <[PendingPackageView]> packages: [];
     /// With packages: what Conrod does with each one.
     in-out property <string> pending-note: "";
+    /// The note in three pieces, the middle (<b>done</b>) bold: Slint Text
+    /// has no inline styles, so the sheet lays the pieces in a flex row.
+    in-out property <string> pending-pre: "";
+    in-out property <string> pending-bold: "";
+    in-out property <string> pending-post: "";
+    /// The empty bridge's sentence in three pieces, the menu path bold
+    /// (`LightroomImport.tsx:99`).
+    in-out property <string> empty-pre: "";
+    in-out property <string> empty-bold: "";
+    in-out property <string> empty-post: "";
     /// The bridge could not be read; the engine's words.
     in-out property <string> pending-error: "";
 
@@ -126,13 +136,28 @@ export component LightroomImportSheet inherits Rectangle {
                 color: Theme.text-muted;
                 font-size: Theme.font-xs;
             }
-            if !LightroomImportState.packages-loading && LightroomImportState.packages.length == 0: Text {
-                accessible-role: none;
-                text: LightroomImportState.packages-empty-line;
-                color: Theme.text-muted;
-                font-size: Theme.font-xs;
-                wrap: word-wrap;
-                height: self.preferred-height;
+            if !LightroomImportState.packages-loading && LightroomImportState.packages.length == 0: FlexboxLayout {
+                spacing: Theme.space-1;
+                flex-wrap: wrap;
+                Text {
+                    accessible-role: none;
+                    text: LightroomImportState.empty-pre;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                }
+                Text {
+                    accessible-role: none;
+                    text: LightroomImportState.empty-bold;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    font-weight: Theme.weight-semibold;
+                }
+                Text {
+                    accessible-role: none;
+                    text: LightroomImportState.empty-post;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                }
             }
             if LightroomImportState.packages.length > 0: VerticalLayout {
                 spacing: Theme.space-2;
@@ -172,13 +197,28 @@ export component LightroomImportSheet inherits Rectangle {
                     }
                 }
             }
-            if !LightroomImportState.packages-loading && LightroomImportState.pending-note != "": Text {
-                accessible-role: none;
-                text: LightroomImportState.pending-note;
-                color: Theme.text-muted;
-                font-size: Theme.font-xs;
-                wrap: word-wrap;
-                height: self.preferred-height;
+            if !LightroomImportState.packages-loading && LightroomImportState.pending-note != "": FlexboxLayout {
+                spacing: Theme.space-1;
+                flex-wrap: wrap;
+                Text {
+                    accessible-role: none;
+                    text: LightroomImportState.pending-pre;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                }
+                Text {
+                    accessible-role: none;
+                    text: LightroomImportState.pending-bold;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    font-weight: Theme.weight-semibold;
+                }
+                Text {
+                    accessible-role: none;
+                    text: LightroomImportState.pending-post;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                }
             }
             if LightroomImportState.pending-error != "": Text {
                 accessible-role: none;

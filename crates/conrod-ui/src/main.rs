@@ -1122,6 +1122,7 @@ fn album_rows(reply: Option<&serde_json::Value>) -> Vec<AlbumRow> {
                     id: id as i32,
                     label: label.into(),
                     total: total as i32,
+                    total_label: conrod_view::i18n::fmt_number(total as f64).into(),
                     status: status.into(),
                 },
             ))

@@ -232,9 +232,11 @@ component CameraRow inherits Rectangle {
 }
 
 // A lens row: the name, the Most used pill, the count and a share bar.
+// The tighter padding is deliberate: this sheet runs long, and the rows it
+// clips at the fold are the exposure buckets below them.
 component LensRow inherits Rectangle {
     in property <GearRowView> entry;
-    height: lens-body.preferred-height + 2 * Theme.space-2;
+    height: lens-body.preferred-height + 2 * Theme.space-1;
     background: Theme.surface;
     border-width: 1px;
     border-color: Theme.border;
@@ -242,7 +244,7 @@ component LensRow inherits Rectangle {
 
     lens-body := VerticalLayout {
         x: Theme.space-3;
-        y: Theme.space-2;
+        y: Theme.space-1;
         width: parent.width - 2 * Theme.space-3;
         spacing: Theme.space-2;
         HorizontalLayout {
@@ -259,16 +261,17 @@ component LensRow inherits Rectangle {
                 width: pill.preferred-width + 2 * Theme.space-2;
                 height: 18px;
                 border-radius: Theme.radius-sm;
-                background: Theme.accent-muted;
+                // React's grey pill, not an amber outline.
+                background: transparent;
                 border-width: 1px;
-                border-color: Theme.accent;
+                border-color: Theme.border;
                 pill := Text {
                     x: Theme.space-2;
                     width: parent.width - 2 * Theme.space-2;
                     height: 100%;
                     vertical-alignment: center;
                     text: @tr("Most used");
-                    color: Theme.accent-text;
+                    color: Theme.text-muted;
                     font-size: Theme.font-xs;
                     font-weight: Theme.weight-medium;
                 }
@@ -438,7 +441,7 @@ export component GlobalStatsSheet inherits Rectangle {
         }
 
         if GlobalStatsState.has-data: VerticalLayout {
-            spacing: Theme.space-3;
+            spacing: Theme.space-2;
 
             // Hero tiles: frames, time shooting, hit rate, keepers.
             if GlobalStatsState.tiles.length > 0: HorizontalLayout {

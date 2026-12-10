@@ -96,8 +96,8 @@ component PickBox inherits Rectangle {
         height: 16px;
         border-radius: 3px;
         background: !root.enabled
-            ? (root.checked ? Theme.border-strong : Theme.base)
-            : root.checked ? Theme.accent : Theme.base;
+            ? (root.checked ? Theme.border-strong : Theme.raised)
+            : root.checked ? Theme.accent : Theme.raised;
         border-width: fs.has-focus ? 2px : 1px;
         border-color: fs.has-focus ? Theme.focus-ring
             : root.checked ? Theme.accent : Theme.border-strong;
@@ -180,8 +180,11 @@ component IdentifiedRow inherits Rectangle {
                 clicked => { IdentificationsState.thumb-clicked(root.data.image-id); }
             }
         }
+        // Fixed against the row's width, not stretch: a stretch column took
+        // its preferred width per row, so a short summary pulled the
+        // confidence, state and Accept columns left with it.
         VerticalLayout {
-            horizontal-stretch: 1;
+            width: parent.width - 318px;
             spacing: 1px;
             Text {
                 accessible-role: none;
@@ -209,7 +212,7 @@ component IdentifiedRow inherits Rectangle {
             horizontal-alignment: right;
         }
         Rectangle {
-            width: state-words.preferred-width + 2 * Theme.space-2;
+            width: 66px;
             height: 20px;
             border-radius: Theme.radius-sm;
             border-width: 1px;
@@ -228,6 +231,7 @@ component IdentifiedRow inherits Rectangle {
         Button {
             text: @tr("Accept");
             kind: ButtonKind.secondary;
+            min-width: 76px;
             enabled: !IdentificationsState.busy && !root.data.reviewed;
             clicked => { IdentificationsState.row-accepted(root.data.id); }
         }
@@ -291,9 +295,12 @@ export component IdentificationsSheet inherits Rectangle {
                 enabled: !IdentificationsState.busy;
                 clicked => { IdentificationsState.refreshed(); }
             }
+            // Primary only while it can act: disabled, a primary reads as a
+            // dead dark pill where React's disabled primary stays a light
+            // one. The state still reports disabled either way.
             Button {
                 text: IdentificationsState.accept-label;
-                kind: ButtonKind.primary;
+                kind: IdentificationsState.can-accept ? ButtonKind.primary : ButtonKind.secondary;
                 enabled: IdentificationsState.can-accept;
                 clicked => { IdentificationsState.accept-picked(); }
             }

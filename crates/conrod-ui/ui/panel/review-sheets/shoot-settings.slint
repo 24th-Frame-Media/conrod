@@ -169,9 +169,11 @@ component PolicyRow inherits HorizontalLayout {
 }
 
 /// A fold's summary: plain words at the left, a pointer and the keys on it.
-/// React's `<summary>` in `.policy-more`.
+/// React's `<summary>` in `.policy-more`, marker included: ▸ folded,
+/// ▾ open.
 component FoldToggle inherits Rectangle {
     in property <string> words;
+    in property <bool> open: false;
     callback clicked();
     height: 20px;
     accessible-role: button;
@@ -183,7 +185,7 @@ component FoldToggle inherits Rectangle {
         x: 0;
         width: self.preferred-width;
         height: 100%;
-        text: root.words;
+        text: (root.open ? "▾ " : "▸ ") + root.words;
         color: root.hot ? Theme.text : Theme.text-muted;
         font-size: Theme.font-xs;
         vertical-alignment: center;
@@ -291,7 +293,10 @@ export component ShootSettingsSheet inherits Rectangle {
         stepped(dir) => { ShootSettingsState.stepped(dir); }
 
         VerticalLayout {
-            spacing: Theme.space-4;
+            // Tighter than the kit's sheet rhythm: the sheet's long tail
+            // (steps, action, stacking) sits below the fold, and a looser
+            // rhythm left the Identify heading half-clipped at the fold.
+            spacing: Theme.space-3;
             // The lede: what this sheet customises, in one sentence.
             Text {
                 accessible-role: none;
@@ -381,6 +386,7 @@ export component ShootSettingsSheet inherits Rectangle {
                                 spacing: 1px;
                                 FoldToggle {
                                     words: group.more;
+                                    open: group.open;
                                     clicked => { ShootSettingsState.policy-folded(group.title); }
                                 }
                                 if group.open: VerticalLayout {

@@ -157,7 +157,7 @@ component CatalogBar inherits Rectangle {
         spacing: Theme.space-3;
         Button {
             text: "← " + @tr("Back to settings");
-            kind: ButtonKind.ghost;
+            kind: ButtonKind.secondary;
             clicked => { KnownState.back(); }
         }
         Rectangle { horizontal-stretch: 1; }
@@ -328,7 +328,8 @@ component RowCheck inherits Rectangle {
     width: 16px;
     height: 16px;
     border-radius: 3px;
-    background: root.checked ? Theme.accent : Theme.base;
+    // Unchecked reads as React's grey square, not a hole in the row.
+    background: root.checked ? Theme.accent : Theme.raised;
     border-width: fs.has-focus ? 2px : 1px;
     border-color: fs.has-focus ? Theme.focus-ring
         : root.checked ? Theme.accent : Theme.border-strong;
@@ -475,11 +476,17 @@ component KnownTableRow inherits Rectangle {
     Columns {
         width: 100%;
         height: 100%;
-        RowCheck {
+        // The 28 px column holds the 16 px box centred: setting the box's
+        // own width to the column stretched it into an empty rect.
+        Rectangle {
             width: 28px;
-            label: @tr("Select") + " " + root.data.plate;
-            checked: root.data.selected;
-            toggled => { root.select(); }
+            height: 16px;
+            RowCheck {
+                x: (parent.width - self.width) / 2;
+                label: @tr("Select") + " " + root.data.plate;
+                checked: root.data.selected;
+                toggled => { root.select(); }
+            }
         }
         Cell {
             width: 105px;
@@ -542,7 +549,7 @@ component KnownTableRow inherits Rectangle {
             }
             if !KnownState.merging: Button {
                 text: @tr("Merge");
-                kind: ButtonKind.ghost;
+                kind: ButtonKind.secondary;
                 tip: @tr("Merge with another vehicle");
                 clicked => { root.merge-start(); }
             }
@@ -925,9 +932,12 @@ export component KnownPage inherits Rectangle {
                 }
             }
 
-            // The registry. Rows stay on screen while the search narrows them,
-            // and the table keeps React's minimum width, scrolling sideways at
-            // the minimum window (`Known.tsx:405-486`).
+            // The registry. Rows stay on screen while the search narrows them.
+            // The table's floor is the columns' own sum (the fixed nine plus
+            // the Team column's 112 px minimum, about 1020 px), so at the
+            // default window width every column, Merge and its × included,
+            // is on screen; narrower windows scroll sideways
+            // (`Known.tsx:405-486`).
             if KnownState.total > 0: Rectangle {
                 vertical-stretch: 1;
                 min-height: 200px;
@@ -939,7 +949,7 @@ export component KnownPage inherits Rectangle {
                     width: 100%;
                     height: 100%;
                     table := VerticalLayout {
-                        width: max(1200px, wrap.visible-width);
+                        width: max(1020px, wrap.visible-width);
                         spacing: 0px;
                         KnownHead { width: parent.width; }
                         for row in KnownState.rows: KnownTableRow {

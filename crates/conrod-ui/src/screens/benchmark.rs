@@ -137,19 +137,36 @@ pub fn install(
                 enabled: true,
             }];
         }
+        // The demo's finished run scores two models, so the Models card
+        // lists both of them: without the Ollama server the results table
+        // named a model no group offered. Its models arrive through
+        // `ollama_models` like a real server's, qwen2.5vl:7b included.
+        if !services.iter().any(|service| service.provider == "ollama") {
+            services.push(VlmService {
+                id: "vlm-ollama".into(),
+                provider: "ollama".into(),
+                model: "qwen2.5vl:7b".into(),
+                host: "http://127.0.0.1:11434".into(),
+                enabled: true,
+            });
+        }
         let all = sample_items();
         items = all.iter().take(3).cloned().collect();
         // The demo is deterministic: the sample truth, never a stored record.
         truth = sample_truth(&items);
+        // Every group starts ticked on its first model (an Ollama group's
+        // first model is the one its configured name resolves to once the
+        // server answers), so the ticked models are the run's two rows.
         selected = services
-            .first()
-            .and_then(|service| {
-                bench::initial_models(service)
-                    .into_iter()
-                    .next()
-                    .map(|model| ModelSpec::new(service.id.clone(), model))
+            .iter()
+            .flat_map(|service| {
+                let first = if service.provider == "ollama" {
+                    (!service.model.is_empty()).then(|| service.model.clone())
+                } else {
+                    bench::initial_models(service).into_iter().next()
+                };
+                first.map(|model| ModelSpec::new(service.id.clone(), model))
             })
-            .into_iter()
             .collect();
         rows = sample_rows(&items);
     }
@@ -1047,11 +1064,17 @@ mod tests {
         assert_eq!(first.number.as_str(), "17");
         assert!(!first.asking);
 
-        assert_eq!(state.get_groups().row_count(), 1);
+        // Both models the demo run scored are listed: the cloud group and
+        // the Ollama server (its models arrive via `ollama_models`; with no
+        // engine here the group is still empty).
+        assert_eq!(state.get_groups().row_count(), 2);
         let group = state.get_groups().row_data(0).unwrap();
         assert_eq!(group.title.as_str(), "opencode · glm-5.3-flash");
         assert_eq!(group.models.row_count(), 1);
         assert!(group.models.row_data(0).unwrap().checked);
+        let local = state.get_groups().row_data(1).unwrap();
+        assert_eq!(local.title.as_str(), "ollama · 127.0.0.1:11434");
+        assert_eq!(local.models.row_count(), 0);
 
         assert_eq!(state.get_results().row_count(), 2);
         let row = state.get_results().row_data(0).unwrap();
@@ -1082,10 +1105,13 @@ mod tests {
         state.invoke_truth_edited(0, "make".into(), "Ford".into());
         assert!(state.get_run_enabled());
 
+        // Untick the cloud model: the demo's Ollama model stays ticked, so
+        // the run is still offered; unticking matters only with none left.
         click_label(&app, "glm-5.3-flash");
-        assert!(!state.get_run_enabled());
+        assert!(state.get_run_enabled(), "the Ollama model is still ticked");
         assert!(!state.get_groups().row_data(0).unwrap().models.row_data(0).unwrap().checked);
         click_label(&app, "glm-5.3-flash");
+        assert!(state.get_groups().row_data(0).unwrap().models.row_data(0).unwrap().checked);
         assert!(state.get_run_enabled());
     }
 

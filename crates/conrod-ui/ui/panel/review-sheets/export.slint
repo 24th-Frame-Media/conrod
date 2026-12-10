@@ -214,14 +214,45 @@ export component ExportSheet inherits Rectangle {
             }
         }
 
-        // How Lightroom Classic reads the sidecars back.
-        Text {
-            accessible-role: none;
-            text: @tr("Lightroom Classic: Import → Add on the folder for new photos, or Metadata → Read Metadata from Files for ones already imported.");
-            color: Theme.text-muted;
-            font-size: Theme.font-xs;
-            wrap: word-wrap;
-            height: self.preferred-height;
+        // How Lightroom Classic reads the sidecars back. The menu paths are
+        // bold, as React's `<b>`s are (`ExportSheet.tsx:98`): segments in a
+        // wrapping flex row, one Text each, since Slint Text has no inline
+        // styles.
+        FlexboxLayout {
+            spacing: Theme.space-1;
+            flex-wrap: wrap;
+            Text {
+                accessible-role: none;
+                text: @tr("Lightroom Classic:");
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+            }
+            Text {
+                accessible-role: none;
+                text: @tr("Import → Add");
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                font-weight: Theme.weight-semibold;
+            }
+            Text {
+                accessible-role: none;
+                text: @tr("on the folder for new photos, or");
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+            }
+            Text {
+                accessible-role: none;
+                text: @tr("Metadata → Read Metadata from Files");
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                font-weight: Theme.weight-semibold;
+            }
+            Text {
+                accessible-role: none;
+                text: @tr("for ones already imported.");
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+            }
         }
 
         // ── Lightroom: the bridge send ────────────────────────────────
@@ -300,13 +331,25 @@ export component ExportSheet inherits Rectangle {
                     words: ExportState.send-error;
                 }
             }
-            Text {
-                accessible-role: none;
-                text: @tr("The Conrod Bridge plugin applies them the next time Lightroom is open: Library → Plug-in Extras → Apply verdicts from Conrod.");
-                color: Theme.text-muted;
-                font-size: Theme.font-xs;
-                wrap: word-wrap;
-                height: self.preferred-height;
+            // The menu path is bold (`ExportSheet.tsx:118`), period plain.
+            FlexboxLayout {
+                spacing: Theme.space-1;
+                flex-wrap: wrap;
+                Text {
+                    accessible-role: none;
+                    text: @tr("The Conrod Bridge plugin applies them the next time Lightroom is open:");
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                }
+                // The period rides on the bold segment: a separate segment
+                // would take the flex gap and read as "Conrod .".
+                Text {
+                    accessible-role: none;
+                    text: @tr("Library → Plug-in Extras → Apply verdicts from Conrod.");
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    font-weight: Theme.weight-semibold;
+                }
             }
         }
     }

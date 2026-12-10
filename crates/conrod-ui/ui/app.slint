@@ -145,6 +145,9 @@ export struct AlbumRow {
     id: int,
     label: string,
     total: int,
+    /// `total` with the reader's thousand separators ("1,284"): Slint has
+    /// no number formatting, so the host pre-formats it.
+    total-label: string,
     /// The engine's status word (`scanning`, `queued`, `done`, …), for the
     /// row's dot, bucketed the way `Sidebar.tsx` buckets it.
     status: string,
@@ -498,7 +501,7 @@ export component App inherits Window {
                     for album in Shell.albums: SideRow {
                         dot: album.status;
                         label: album.label;
-                        note: "" + album.total;
+                        note: album.total-label;
                         active: root.in-album && Shell.job == album.id;
                         clicked => { Shell.open-job(album.id); }
                     }

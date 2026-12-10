@@ -155,7 +155,7 @@ component CatalogBar inherits Rectangle {
         spacing: Theme.space-3;
         Button {
             text: "← " + @tr("Back to settings");
-            kind: ButtonKind.ghost;
+            kind: ButtonKind.secondary;
             clicked => { BenchmarkState.back(); }
         }
         Rectangle { horizontal-stretch: 1; }
@@ -165,6 +165,50 @@ component CatalogBar inherits Rectangle {
         width: 100%;
         height: 1px;
         background: Theme.border;
+    }
+}
+
+/// The Settings host's save bar under the page, as the Known page draws it:
+/// a standalone `--page benchmark` still sits in Settings, save bar and all
+/// (`Settings.tsx:402-414`).
+component HostSaveBar inherits Rectangle {
+    height: 52px;
+    background: Theme.canvas;
+    Rectangle {
+        y: 0;
+        width: 100%;
+        height: 1px;
+        background: Theme.border;
+    }
+    HorizontalLayout {
+        padding-left: Theme.space-6;
+        padding-right: Theme.space-6;
+        spacing: Theme.space-3;
+        cross-axis-alignment: center;
+        Rectangle {
+            width: 7px;
+            height: 7px;
+            border-radius: 4px;
+            background: Theme.border-strong;
+        }
+        Text {
+            text: @tr("All changes saved");
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+        }
+        Rectangle { horizontal-stretch: 1; }
+        Button {
+            text: @tr("Discard");
+            kind: ButtonKind.ghost;
+            enabled: false;
+        }
+        Button {
+            text: @tr("Save changes");
+            kind: ButtonKind.primary;
+            enabled: false;
+            min-width: 132px;
+        }
     }
 }
 
@@ -191,15 +235,15 @@ component PageHead inherits VerticalLayout {
 /// The intro card (`Benchmark.tsx:164-171`): the paragraph and the one
 /// primary button.
 component IntroCard inherits Rectangle {
-    height: body.preferred-height + 2 * Theme.space-5;
+    height: body.preferred-height + 2 * Theme.space-4;
     background: Theme.surface;
     border-width: 1px;
     border-color: Theme.border;
     border-radius: Theme.radius-lg;
     body := HorizontalLayout {
-        x: Theme.space-5;
-        y: Theme.space-5;
-        width: parent.width - 2 * Theme.space-5;
+        x: Theme.space-4;
+        y: Theme.space-4;
+        width: parent.width - 2 * Theme.space-4;
         spacing: Theme.space-6;
         cross-axis-alignment: start;
         Text {
@@ -239,16 +283,20 @@ component TruthField inherits TextField {
 }
 
 /// One sample photo (`Benchmark.tsx:172-191`): the picture with its two
-/// overlay buttons, then the four truth fields.
+/// overlay buttons, then the four truth fields. The picture is contained,
+/// not covered: a cover crop cuts into the frame-number digits the mock
+/// album paints across its thumbnails (and a real frame's edges) at the
+/// tile's sides. 132 px tall keeps the whole page — results table
+/// included — on one screen at the default window size.
 component SampleCard inherits VerticalLayout {
     in property <BenchItemRow> data;
     in property <int> card;
     width: 220px;
-    height: 165px + 4 * Theme.control-height + 4 * Theme.space-1;
+    height: 132px + 4 * Theme.control-height + 4 * Theme.space-1;
     spacing: Theme.space-1;
     Rectangle {
         width: 100%;
-        height: 165px;
+        height: 132px;
         background: Theme.base;
         border-width: 1px;
         border-color: Theme.border;
@@ -258,7 +306,7 @@ component SampleCard inherits VerticalLayout {
             width: 100%;
             height: 100%;
             source: root.data.thumb;
-            image-fit: ImageFit.cover;
+            image-fit: ImageFit.contain;
         }
         // The picture opens the zoom overlay.
         TouchArea {
@@ -302,7 +350,7 @@ component ModelsCard inherits Rectangle {
     border-color: Theme.border;
     border-radius: Theme.radius-lg;
     VerticalLayout {
-        padding: Theme.space-5;
+        padding: Theme.space-4;
         spacing: Theme.space-3;
         Text {
             text: @tr("Models");
@@ -570,9 +618,9 @@ export component BenchmarkPage inherits Rectangle {
                 padding-bottom: Theme.space-6;
                 spacing: 0px;
                 PageHead { }
-                Rectangle { height: Theme.space-4; }
+                Rectangle { height: Theme.space-3; }
                 IntroCard { }
-                if BenchmarkState.has-items: Rectangle { height: Theme.space-6; }
+                if BenchmarkState.has-items: Rectangle { height: Theme.space-4; }
                 if BenchmarkState.has-items: FlexboxLayout {
                     spacing: Theme.space-4;
                     flex-wrap: wrap;
@@ -581,9 +629,9 @@ export component BenchmarkPage inherits Rectangle {
                         card: i;
                     }
                 }
-                if BenchmarkState.has-items: Rectangle { height: Theme.space-6; }
+                if BenchmarkState.has-items: Rectangle { height: Theme.space-4; }
                 if BenchmarkState.has-items: ModelsCard { }
-                if BenchmarkState.has-items: Rectangle { height: Theme.space-5; }
+                if BenchmarkState.has-items: Rectangle { height: Theme.space-3; }
                 if BenchmarkState.has-items: RunRow { }
                 if BenchmarkState.error != "": Rectangle { height: Theme.space-2; }
                 if BenchmarkState.error != "": Text {
@@ -612,6 +660,7 @@ export component BenchmarkPage inherits Rectangle {
                 }
             }
         }
+        if BenchmarkState.show-host-chrome: HostSaveBar { }
     }
 
     ZoomOverlay { }
