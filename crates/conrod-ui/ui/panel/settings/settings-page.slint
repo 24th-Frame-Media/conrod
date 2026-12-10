@@ -8,7 +8,7 @@
 
 import { Theme } from "../../theme.slint";
 import { AppState } from "../../globals.slint";
-import { AiSettingsView } from "ai.slint";
+import { AiSettingsCardView } from "ai.slint";
 import { MaintenanceState, MaintenanceTab } from "maintenance.slint";
 import { AboutState, AboutTab } from "about.slint";
 import { AdvancedState, AdvancedTab } from "advanced.slint";
@@ -667,11 +667,11 @@ export component SettingsPage inherits Rectangle {
                             }
                         }
 
-                        // The AI card (L52a) is another lane's view, hosted where
+                        // The AI card (L52a/L52b) is another lane's view, hosted where
                         // the catalogue puts the ai-models section: first in Photo reading.
-                        if SettingsState.active == "photo-reading" && !SettingsState.searching: AiSettingsView {
-                            height: max(240px, root.height - 260px);
-                        }
+                        // The card variant carries no scroll pane of its own (L51a):
+                        // this page scrolls, so the card takes its natural height.
+                        if SettingsState.active == "photo-reading" && !SettingsState.searching: AiSettingsCardView { }
 
                         if SettingsState.searching: VerticalLayout {
                             spacing: Theme.space-4;

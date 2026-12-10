@@ -7,8 +7,10 @@
 //! `model_updates`); this module is the controller: it loads, polls while an
 //! install runs, sends the install commands, and puts the result on `AiState`.
 //!
-//! The advanced services body is L52b's; the fold here hosts only the
-//! built-in card, which L52a owns.
+//! L52b adds the advanced services body beside the built-in card: the
+//! sharing bar, the service cards (live model lists, Test checks, picks,
+//! Thinking, add/remove), the Photo helpers' model lines and anchored
+//! popup, and the two-local-model worker seats.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
@@ -17,17 +19,21 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use conrod_view::ai_card::{
-    active_pack_id, brief_reason, builtin_row_id, builtin_row_states, builtin_vision_enabled,
-    cards_from_draft, choice_line, choice_state, decision_services, download_all_ids,
-    download_all_label, download_progress, helper_view, local_judge_enabled, local_model_needs,
-    moments_status, needs_line, online_choice, pack_actions, pack_needs_line, pack_reads,
-    pack_state, packs_busy, pc_choice, plain_size, pool_count, reader_options, reader_packs,
-    serving_for,
-    set_builtin_vision, simple_controls, summary_text, vision_services, vram_notice,
-    vram_words, BuiltinRowState, Card, HelperFacts, Install as HelperInstall, OnlineHelper,
-    PackInstall, PcChoiceOptions, PcState, PoolContext, Serving, ServingContext, VramFacts,
-    VramWarn, HELPERS, PACK_AUTO, PACK_SECTION, BUILTIN,
+    active_pack_id, add_desc, add_service, brief_reason, builtin_row_id, builtin_row_states,
+    builtin_vision_enabled, cards_from_draft, choice_line, choice_state, cost_line,
+    decision_candidates,
+    decision_flag, decision_meta, decision_services, download_all_ids, download_all_label,
+    download_progress, helper_view, is_picked, local_judge_enabled, local_model_needs,
+    model_line, moments_status, needs_line, online_choice, pack_actions, pack_needs_line,
+    pack_reads, pack_state, packs_busy, patch_service, pc_choice, plain_size, pool_count,
+    reader_options, reader_packs, remove_service, serving_for, set_builtin_vision,
+    set_sharing, sharing_value, simple_controls, summary_text, vision_candidates,
+    vision_services, vram_notice, vram_words, BuiltinRowState, Card, CardOptions, DraftCard,
+    HelperFacts, Install as HelperInstall, LiveModel, OnlineHelper, PackInstall, PcChoiceOptions,
+    PcState, PoolContext, Serving, ServingContext, ServicePatch, VramFacts, VramWarn, ADD_ORDER,
+    HELPERS, PACK_AUTO, PACK_SECTION, SHARING, SHARING_HINT, BUILTIN, SERVICE_TYPES,
 };
+use conrod_view::surface::concurrency_view;
 use conrod_view::decider::size_words;
 use conrod_view::engine_text::engine_text_str;
 use conrod_view::i18n::t;
@@ -42,12 +48,13 @@ use conrod_view::types::{
     ModelUpdates, ModelsStatus, Settings,
 };
 use serde_json::{json, Value};
-use slint::{ComponentHandle, ModelRc, VecModel};
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::bridge::exec::Exec;
 use crate::bridge::EngineApi;
 use crate::{
-    AiHelperRow, AiModelRow, AiPackRow, AiServiceRow, AiSizeRow, AiState, AiUpdateRow, App,
+    AiAddRow, AiHelperRow, AiModelRow, AiPackRow, AiSeatRow, AiServiceRow, AiSizeRow, AiState,
+    AiSvcRow, AiUpdateRow, App,
 };
 
 thread_local! {
@@ -106,13 +113,35 @@ struct Session {
     update_pending: Option<String>,
     confirm_del: Option<String>,
     advanced: bool,
+    // ── advanced services (L52b) ────────────────────────────────────
+    /// The engine's live model lists per service card key.
+    model_lists: HashMap<String, CardModels>,
+    /// The lists key the last fetch started from (cards + refresh nonce).
+    lists_key: String,
+    refresh_nonce: u32,
+    /// A card's Test state: "testing", "ok" or "fail".
+    testing: HashMap<String, String>,
+    test_error: HashMap<String, String>,
+    tested: HashMap<String, bool>,
+    add_menu: bool,
+    open_popup: Option<String>,
+    qa_hide_plain: bool,
+    qa_hide_builtin: bool,
+    /// QA seed (`qa-services-local`): both models local, so the worker
+    /// seats show in a snapshot. Applied over the loaded draft.
+    qa_local: bool,
+}
+
+/// One service card's live lists from the engine: the provider's models and,
+/// for OpenCode/OpenRouter, the decision model's own list.
+#[derive(Default, Clone)]
+struct CardModels {
+    live: Vec<LiveModel>,
+    decision_live: Vec<LiveModel>,
+    engine_free_text: bool,
 }
 
 impl Session {
-    fn settings(&self) -> Settings {
-        self.draft.clone()
-    }
-
     fn set(&mut self, key: &str, value: Value) {
         self.draft.insert(key.to_string(), value);
     }
@@ -284,6 +313,7 @@ struct Ctl {
     exec: Option<Exec>,
     session: RefCell<Session>,
     timer: RefCell<slint::Timer>,
+    test_timer: RefCell<slint::Timer>,
 }
 
 impl Ctl {
@@ -299,6 +329,24 @@ impl Ctl {
         self.timer.borrow().stop();
     }
 
+    /// A finished Test verdict (Ready / Try again) reverts to Test after
+    /// React's 3.2 s, so the button never stays a stale answer.
+    fn start_test_revert(&self) {
+        self.test_timer.borrow().start(
+            slint::TimerMode::SingleShot,
+            Duration::from_millis(3200),
+            || {
+                with_ctl(|ctl| {
+                    ctl.session
+                        .borrow_mut()
+                        .testing
+                        .retain(|_, state| state == "testing");
+                    ctl.show();
+                })
+            },
+        );
+    }
+
     fn show(&self) {
         if let Some(app) = self.app.upgrade() {
             fill(&app, &self.session.borrow());
@@ -311,8 +359,31 @@ impl Ctl {
 /// Wire the page and, when the engine is open, load the card's real data.
 /// With no engine the page still draws its defaults (the tests use that).
 pub fn install(app: &App, engine: Option<Arc<dyn EngineApi>>, state: Option<&str>) {
+    // `--state advanced-add` / `advanced-popup` are QA states (React's
+    // `aiadd=1` / `aipopup=`): the fold open with its menu or popup up.
+    // `qa-services*` additionally hides the plain choices and the built-in
+    // card so one window height reviews the services, tile and helpers.
+    let qa_services = matches!(
+        state,
+        Some("qa-services" | "qa-services-add" | "qa-services-popup" | "qa-services-local")
+    );
     let session = Session {
-        advanced: state == Some("advanced"),
+        advanced: matches!(
+            state,
+            Some(
+                "advanced" | "advanced-add" | "advanced-popup" | "qa-services"
+                    | "qa-services-add" | "qa-services-popup" | "qa-services-local"
+            )
+        ),
+        add_menu: matches!(state, Some("advanced-add" | "qa-services-add")),
+        open_popup: if matches!(state, Some("advanced-popup" | "qa-services-popup")) {
+            Some("plates".into())
+        } else {
+            None
+        },
+        qa_hide_plain: qa_services,
+        qa_hide_builtin: qa_services,
+        qa_local: state == Some("qa-services-local"),
         ..Session::default()
     };
     let ctl = Rc::new(Ctl {
@@ -320,6 +391,7 @@ pub fn install(app: &App, engine: Option<Arc<dyn EngineApi>>, state: Option<&str
         exec: engine.map(Exec::new),
         session: RefCell::new(session),
         timer: RefCell::new(slint::Timer::default()),
+        test_timer: RefCell::new(slint::Timer::default()),
     });
     CTL.with(|slot| *slot.borrow_mut() = Some(ctl.clone()));
     wire(&ctl);
@@ -611,6 +683,206 @@ fn wire(ctl: &Rc<Ctl>) {
             }
         });
     }
+    // ── advanced services (L52b) ────────────────────────────────────
+    {
+        let ctl = ctl.clone();
+        state.on_sharing_picked(move |option| {
+            let mut session = ctl.session.borrow_mut();
+            let patch = set_sharing(Some(option.as_str()));
+            session.set("vlm_strategy", json!(patch.vlm_strategy));
+            session.set("moments_strategy", json!(patch.moments_strategy));
+            drop(session);
+            ctl.show();
+        });
+    }
+    {
+        let ctl = ctl.clone();
+        state.on_service_key_edited(move |key, words| {
+            let before = presence_key(&ctl.session.borrow());
+            patch_service_card(&ctl, key.as_str(), ServicePatch {
+                api_key: Some(words.as_str()),
+                ..ServicePatch::default()
+            });
+            // A key appearing (or clearing) changes what the engine will
+            // list, as React's list key does; a keystroke within one does not.
+            if presence_key(&ctl.session.borrow()) != before {
+                fetch_lists(&ctl);
+            }
+        });
+    }
+    {
+        let ctl = ctl.clone();
+        state.on_service_host_edited(move |key, words| {
+            patch_service_card(&ctl, key.as_str(), ServicePatch {
+                host: Some(words.as_str()),
+                ..ServicePatch::default()
+            });
+        });
+    }
+    {
+        let ctl = ctl.clone();
+        state.on_service_field_accepted(move |_key| {
+            fetch_lists(&ctl);
+        });
+    }
+    {
+        let ctl = ctl.clone();
+        state.on_service_pick_index(move |key, role, index| {
+            let picked = {
+                let session = ctl.session.borrow();
+                let cards = cards_from_draft(&session.draft);
+                cards
+                    .iter()
+                    .find(|card| card.key == key.as_str())
+                    .and_then(|card| {
+                        pick_view(&session, card, role.as_str())
+                            .ids
+                            .get(index.max(0) as usize)
+                            .cloned()
+                    })
+            };
+            let Some(picked) = picked else { return };
+            let patch = if role.as_str() == "vision" {
+                ServicePatch { vision_sel: Some(picked.as_str()), ..ServicePatch::default() }
+            } else {
+                ServicePatch { decision_sel: Some(picked.as_str()), ..ServicePatch::default() }
+            };
+            patch_service_card(&ctl, key.as_str(), patch);
+        });
+    }
+    {
+        let ctl = ctl.clone();
+        state.on_service_free_edited(move |key, role, words| {
+            let value = if words.trim().is_empty() {
+                "none".to_string()
+            } else {
+                words.to_string()
+            };
+            let patch = if role.as_str() == "vision" {
+                ServicePatch { vision_sel: Some(value.as_str()), ..ServicePatch::default() }
+            } else {
+                ServicePatch { decision_sel: Some(value.as_str()), ..ServicePatch::default() }
+            };
+            patch_service_card(&ctl, key.as_str(), patch);
+        });
+    }
+    {
+        let ctl = ctl.clone();
+        state.on_service_enabled(move |key, on| {
+            patch_service_card(&ctl, key.as_str(), ServicePatch {
+                enabled: Some(on),
+                ..ServicePatch::default()
+            });
+        });
+    }
+    {
+        let ctl = ctl.clone();
+        state.on_service_thinking(move |key, on| {
+            patch_service_card(&ctl, key.as_str(), ServicePatch {
+                reasoning: Some(on),
+                ..ServicePatch::default()
+            });
+        });
+    }
+    {
+        let ctl = ctl.clone();
+        state.on_service_remove(move |key| {
+            {
+                let mut session = ctl.session.borrow_mut();
+                let lists = remove_service(&session.draft, key.as_str());
+                apply_service_lists(&mut session, lists);
+                session.model_lists.remove(key.as_str());
+                session.testing.remove(key.as_str());
+                session.test_error.remove(key.as_str());
+                session.tested.remove(key.as_str());
+            }
+            ctl.show();
+        });
+    }
+    {
+        let ctl = ctl.clone();
+        state.on_service_test(move |key| {
+            test_service(&ctl, key.as_str());
+        });
+    }
+    {
+        let ctl = ctl.clone();
+        state.on_add_toggled(move || {
+            let open = {
+                let mut session = ctl.session.borrow_mut();
+                session.add_menu = !session.add_menu;
+                session.add_menu
+            };
+            let _ = open;
+            ctl.show();
+        });
+    }
+    {
+        let ctl = ctl.clone();
+        state.on_service_add(move |service_type| {
+            {
+                let mut session = ctl.session.borrow_mut();
+                let cards = cards_from_draft(&session.draft);
+                let ollama_count = cards
+                    .iter()
+                    .filter(|card| card.service_type == "ollama")
+                    .count();
+                let url = if service_type.as_str() == "ollama" {
+                    if ollama_count == 0 {
+                        "http://localhost:11434"
+                    } else {
+                        ""
+                    }
+                } else {
+                    ""
+                };
+                let lists = add_service(
+                    &session.draft,
+                    service_type.as_str(),
+                    CardOptions {
+                        host_index: Some(ollama_count as i64 + 1),
+                        url: Some(url),
+                        id: None,
+                    },
+                );
+                apply_service_lists(&mut session, lists);
+                session.add_menu = false;
+            }
+            ctl.show();
+            fetch_lists(&ctl);
+        });
+    }
+    {
+        let ctl = ctl.clone();
+        state.on_helper_more(move |id| {
+            let mut session = ctl.session.borrow_mut();
+            session.open_popup = if session.open_popup.as_deref() == Some(id.as_str()) {
+                None
+            } else {
+                Some(id.to_string())
+            };
+            drop(session);
+            ctl.show();
+        });
+    }
+    {
+        let ctl = ctl.clone();
+        state.on_escape_pressed(move || {
+            let mut session = ctl.session.borrow_mut();
+            session.add_menu = false;
+            session.open_popup = None;
+            drop(session);
+            ctl.show();
+        });
+    }
+    {
+        let ctl = ctl.clone();
+        state.on_seat_changed(move |key, value| {
+            let seats = (value.round() as i64).clamp(1, 16);
+            ctl.session.borrow_mut().set(key.as_str(), json!(seats));
+            ctl.show();
+        });
+    }
 }
 
 impl Session {
@@ -649,6 +921,413 @@ impl Session {
     }
 }
 
+// ── advanced services engine calls (L52b) ──────────────────────────
+
+fn presence_key(session: &Session) -> String {
+    cards_from_draft(&session.draft)
+        .iter()
+        .map(|card| format!("{}|{}|{}", card.key, card.service_type, card.api_key.is_empty()))
+        .collect::<Vec<_>>()
+        .join(";")
+}
+
+fn lists_key_for(cards: &[DraftCard], nonce: u32) -> String {
+    format!(
+        "{nonce}::{}",
+        cards
+            .iter()
+            .map(|card| format!(
+                "{}|{}|{}|{}",
+                card.key,
+                card.service_type,
+                card.api_key.is_empty(),
+                if card.service_type == "ollama" {
+                    card.host.clone()
+                } else {
+                    String::new()
+                }
+            ))
+            .collect::<Vec<_>>()
+            .join(";")
+    )
+}
+
+fn apply_service_lists(session: &mut Session, lists: conrod_view::ai_card::ServiceLists) {
+    session.set("vlm_services", Value::Array(lists.vlm_services));
+    session.set("moments_services", Value::Array(lists.moments_services));
+}
+
+fn patch_service_card(ctl: &Rc<Ctl>, key: &str, patch: ServicePatch<'_>) {
+    {
+        let mut session = ctl.session.borrow_mut();
+        let lists = patch_service(&session.draft, key, patch);
+        apply_service_lists(&mut session, lists);
+    }
+    ctl.show();
+}
+
+fn parse_live_models(value: &Value) -> Vec<LiveModel> {
+    let Some(rows) = value.get("models").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let text = |row: &Value, key: &str| {
+        row.get(key)
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    };
+    let flag = |row: &Value, key: &str| row.get(key).and_then(Value::as_bool);
+    rows.iter()
+        .map(|row| LiveModel {
+            id: text(row, "id"),
+            name: text(row, "name"),
+            model: text(row, "model"),
+            image: flag(row, "image"),
+            unverified: flag(row, "unverified"),
+            vision: flag(row, "vision"),
+        })
+        .collect()
+}
+
+/// List every card's live models from the engine, as React's mount effect
+/// does: Ollama by host, the rest by provider + key, plus the decision
+/// enumeration for OpenCode/OpenRouter. A failed list leaves the card on
+/// conrod-view's known-model fallback.
+fn fetch_lists(ctl: &Rc<Ctl>) {
+    let (Some(_exec), Some(_app)) = (ctl.exec.as_ref(), ctl.app.upgrade()) else {
+        return;
+    };
+    let key = {
+        let session = ctl.session.borrow();
+        lists_key_for(&cards_from_draft(&session.draft), session.refresh_nonce)
+    };
+    if ctl.session.borrow().lists_key == key {
+        return;
+    }
+    ctl.session.borrow_mut().lists_key = key;
+    let cards = cards_from_draft(&ctl.session.borrow().draft);
+    for card in &cards {
+        fetch_card(ctl, card);
+    }
+}
+
+fn fetch_card(ctl: &Rc<Ctl>, card: &DraftCard) {
+    let (Some(exec), Some(app)) = (ctl.exec.as_ref(), ctl.app.upgrade()) else {
+        return;
+    };
+    let key = card.key.clone();
+    if card.service_type == "ollama" {
+        let host = card.host.clone();
+        exec.call(&app, "ollama_models", json!({ "host": host }), move |_app, result| {
+            with_ctl(|ctl| {
+                if let Ok(value) = result {
+                    let live = parse_live_models(&value);
+                    ctl.session.borrow_mut().model_lists.insert(
+                        key,
+                        CardModels {
+                            live,
+                            ..CardModels::default()
+                        },
+                    );
+                }
+                ctl.show();
+            });
+        });
+        return;
+    }
+    let ty = card.service_type.clone();
+    let api_key = card.api_key.clone();
+    let wants_decision = SERVICE_TYPES
+        .iter()
+        .find(|def| def.id == ty)
+        .is_some_and(|def| def.decisions)
+        && (ty == "opencode" || ty == "openrouter");
+    let ty2 = ty.clone();
+    let key2 = key.clone();
+    let api2 = api_key.clone();
+    exec.call(
+        &app,
+        "provider_models",
+        json!({ "provider": ty, "host": "", "apiKey": api_key }),
+        move |_app, result| {
+            let live = result.as_ref().map(parse_live_models).unwrap_or_default();
+            if wants_decision {
+                with_ctl(|ctl| {
+                    let (Some(exec), Some(app)) = (ctl.exec.as_ref(), ctl.app.upgrade()) else {
+                        return;
+                    };
+                    let ty3 = ty2.clone();
+                    let key3 = key2.clone();
+                    let api3 = api2.clone();
+                    let live_inner = live.clone();
+                    exec.call(
+                        &app,
+                        "decision_models",
+                        json!({ "provider": ty3, "host": "", "apiKey": api3, "model": "" }),
+                        move |_app, result| {
+                            with_ctl(|ctl| {
+                                let (decision_live, engine_free_text) = match &result {
+                                    Ok(value) => (
+                                        parse_live_models(value),
+                                        value
+                                            .get("freeText")
+                                            .and_then(Value::as_bool)
+                                            .unwrap_or(false),
+                                    ),
+                                    Err(_) => (Vec::new(), false),
+                                };
+                                ctl.session.borrow_mut().model_lists.insert(
+                                    key3,
+                                    CardModels {
+                                        live: live_inner,
+                                        decision_live,
+                                        engine_free_text,
+                                    },
+                                );
+                                ctl.show();
+                            });
+                        },
+                    );
+                });
+            } else {
+                with_ctl(|ctl| {
+                    ctl.session.borrow_mut().model_lists.insert(
+                        key2,
+                        CardModels {
+                            live,
+                            ..CardModels::default()
+                        },
+                    );
+                    ctl.show();
+                });
+            }
+        },
+    );
+}
+
+/// The outcome of one Test check, on the session: the button's verdict, the
+/// tested flag the pool counts on, and the inline reason on failure.
+fn apply_test_outcome(
+    session: &mut Session,
+    key: &str,
+    outcome: conrod_view::ai_card::CheckOutcome,
+) {
+    if outcome.ready {
+        session.testing.insert(key.to_string(), "ok".into());
+        session.tested.insert(key.to_string(), true);
+        session.test_error.remove(key);
+        session.refresh_nonce += 1;
+    } else {
+        session.testing.insert(key.to_string(), "fail".into());
+        session.tested.insert(key.to_string(), false);
+        session
+            .test_error
+            .insert(key.to_string(), outcome.reason);
+    }
+}
+
+/// Run one card's real engine check: Ollama lists its host, OpenRouter and
+/// OpenCode have their own checks, the rest list through provider_models.
+fn test_service(ctl: &Rc<Ctl>, key: &str) {
+    let card = {
+        let session = ctl.session.borrow();
+        cards_from_draft(&session.draft)
+            .into_iter()
+            .find(|card| card.key == key)
+    };
+    let Some(card) = card else { return };
+    {
+        let mut session = ctl.session.borrow_mut();
+        session.testing.insert(key.to_string(), "testing".into());
+        session.test_error.remove(key);
+    }
+    ctl.show();
+    let (action, args) = match card.service_type.as_str() {
+        "ollama" => (
+            "ollama_models".to_string(),
+            json!({ "host": card.host.clone() }),
+        ),
+        "openrouter" => (
+            "openrouter_check".to_string(),
+            json!({ "key": card.api_key.clone() }),
+        ),
+        "opencode" => (
+            "openCodeCheck".to_string(),
+            json!({ "key": card.api_key.clone() }),
+        ),
+        other => (
+            "provider_models".to_string(),
+            json!({ "provider": other, "host": "", "apiKey": card.api_key.clone() }),
+        ),
+    };
+    let (Some(exec), Some(app)) = (ctl.exec.as_ref(), ctl.app.upgrade()) else {
+        return;
+    };
+    let key_owned = key.to_string();
+    exec.call(&app, action, args, move |_app, result| {
+        with_ctl(|ctl| {
+            let outcome = match &result {
+                Ok(value) => conrod_view::ai_card::check_outcome(Some(value), None),
+                Err(error) => {
+                    conrod_view::ai_card::check_outcome(None, Some(&error.to_string()))
+                }
+            };
+            let ready = outcome.ready;
+            apply_test_outcome(&mut ctl.session.borrow_mut(), &key_owned, outcome);
+            if ready {
+                fetch_lists(&ctl);
+            }
+            ctl.start_test_revert();
+            ctl.show();
+        });
+    });
+}
+
+/// What one Vision/Decisions pick shows: the select's options and current
+/// row, the free-text field's words, or the disabled placeholder.
+#[derive(Default)]
+struct PickView {
+    mode: &'static str,
+    ids: Vec<String>,
+    labels: Vec<String>,
+    current: i32,
+    free_text: String,
+    meta: String,
+}
+
+fn select_build(sel: &str, candidates: &[(String, String)]) -> (Vec<String>, Vec<String>, i32) {
+    let mut ids = vec!["none".to_string()];
+    let mut labels = vec![one("None")];
+    if is_picked(Some(sel)) && !candidates.iter().any(|(id, _)| id == sel) {
+        // A saved model the list does not carry stays visible and in use.
+        ids.push(sel.to_string());
+        labels.push(with("{model} (not in the list)", "model", sel));
+    }
+    for (id, label) in candidates {
+        ids.push(id.clone());
+        labels.push(label.clone());
+    }
+    let current = ids.iter().position(|id| id == sel).unwrap_or(0) as i32;
+    (ids, labels, current)
+}
+
+fn pick_view(session: &Session, card: &DraftCard, role: &str) -> PickView {
+    let empty = CardModels::default();
+    let models = session.model_lists.get(&card.key).unwrap_or(&empty);
+    if role == "vision" {
+        let candidates = vision_candidates(&card.service_type, &models.live);
+        if candidates.is_empty() {
+            let placeholder = if card.service_type == "ollama" {
+                one("Test the host to list its models")
+            } else {
+                one("None offered")
+            };
+            return PickView {
+                mode: "disabled",
+                ids: vec![placeholder.clone()],
+                labels: vec![placeholder.clone()],
+                current: 0,
+                ..PickView::default()
+            };
+        }
+        let pairs: Vec<(String, String)> = candidates
+            .iter()
+            .map(|candidate| (candidate.id.clone(), candidate.id.clone()))
+            .collect();
+        let (ids, labels, current) = select_build(&card.vision_sel, &pairs);
+        return PickView {
+            mode: "select",
+            ids,
+            labels,
+            current,
+            ..PickView::default()
+        };
+    }
+    let candidates = decision_candidates(
+        &card.service_type,
+        &models.live,
+        &models.decision_live,
+        models.engine_free_text,
+    );
+    if candidates.free_text || candidates.models.is_empty() {
+        return PickView {
+            mode: "free",
+            free_text: if is_picked(Some(&card.decision_sel)) {
+                card.decision_sel.clone()
+            } else {
+                String::new()
+            },
+            ..PickView::default()
+        };
+    }
+    let pairs: Vec<(String, String)> = candidates
+        .models
+        .iter()
+        .map(|candidate| {
+            (
+                candidate.id.clone(),
+                format!("{}{}", candidate.id, decision_flag(Some(candidate))),
+            )
+        })
+        .collect();
+    let (ids, labels, current) = select_build(&card.decision_sel, &pairs);
+    let meta = candidates
+        .models
+        .iter()
+        .find(|candidate| candidate.id == card.decision_sel)
+        .map(|candidate| decision_meta(Some(candidate)))
+        .unwrap_or_default();
+    let meta = if meta.is_empty() { meta } else { one(&meta) };
+    PickView {
+        mode: "select",
+        ids,
+        labels,
+        current,
+        meta,
+        ..PickView::default()
+    }
+}
+
+/// `hostShort` from React: the address without its scheme or trailing slash.
+fn host_short(host: &str) -> String {
+    let stripped = host
+        .strip_prefix("http://")
+        .or_else(|| host.strip_prefix("https://"))
+        .unwrap_or(host)
+        .trim_end_matches('/');
+    if stripped.is_empty() {
+        one("new host")
+    } else {
+        stripped.to_string()
+    }
+}
+
+/// QA seed: both local models on this PC with a card they both fit on,
+/// so the worker seats show (the mock's cloud draft hides them, as
+/// React's does).
+fn seed_both_local(session: &mut Session) {
+    session.set(
+        "vlm_services",
+        json!([{
+            "id": "vlm-local", "provider": "ollama", "host": "http://localhost:11434",
+            "model": "qwen3-vl:8b", "enabled": true,
+        }]),
+    );
+    session.set(
+        "moments_services",
+        json!([{
+            "id": "moments-local", "provider": "in_process",
+            "model": "in_process", "enabled": true,
+        }]),
+    );
+    session.set("use_decider", json!(true));
+    session.identify_vram = serde_json::from_value(json!({
+        "cardBytes": 12_884_901_888i64, "decisionBytes": 5_153_960_755i64,
+        "visionBytes": 6_442_450_944i64, "fitsBoth": true,
+        "visionFits": true, "decisionFits": true, "mode": "concurrent",
+    }))
+    .ok();
+}
+
 // ── engine calls ───────────────────────────────────────────────────
 
 fn load(ctl: &Rc<Ctl>) {
@@ -684,8 +1363,12 @@ fn load(ctl: &Rc<Ctl>) {
                         }
                     }
                 }
+                if ctl.session.borrow().qa_local {
+                    seed_both_local(&mut ctl.session.borrow_mut());
+                }
                 fill(app, &ctl.session.borrow());
                 refresh(ctl);
+                fetch_lists(ctl);
             });
         }
     });
@@ -799,10 +1482,11 @@ fn start_poll(ctl: &Rc<Ctl>) {
 
 fn fill(app: &App, session: &Session) {
     let state = app.global::<AiState>();
-    let draft = session.settings();
-    let cards = cards_of(&draft);
+    let cards = full_cards(session);
 
     state.set_advanced_open(session.advanced);
+    state.set_qa_hide_plain(session.qa_hide_plain);
+    state.set_qa_hide_builtin(session.qa_hide_builtin);
     state.set_builtin_name(one(BUILTIN.name).into());
     state.set_builtin_tag(one(BUILTIN.tag).into());
     state.set_builtin_note(one(BUILTIN.note).into());
@@ -814,23 +1498,278 @@ fn fill(app: &App, session: &Session) {
     fill_updates(&state, session);
     fill_helpers(&state, session, &cards);
     fill_summary(&state, session, &cards);
+    fill_services(&state, session);
+    fill_concurrency(&state, session);
 }
 
-fn cards_of(draft: &Settings) -> Vec<Card> {
-    cards_from_draft(draft)
+/// The draft's service cards as conrod-view's `Card`s, carrying the tested
+/// flags and live Ollama models the pool and helper serving read.
+fn full_cards(session: &Session) -> Vec<Card> {
+    cards_from_draft(&session.draft)
         .into_iter()
         .map(|card| Card {
-            key: card.key,
-            service_type: card.service_type,
+            key: card.key.clone(),
+            service_type: card.service_type.clone(),
             enabled: card.enabled,
             reasoning: card.reasoning,
-            vision_sel: card.vision_sel,
-            decision_sel: card.decision_sel,
-            api_key: card.api_key,
-            host: card.host,
+            vision_sel: card.vision_sel.clone(),
+            decision_sel: card.decision_sel.clone(),
+            api_key: card.api_key.clone(),
+            host: card.host.clone(),
+            tested: session.tested.get(&card.key).copied().unwrap_or(false),
+            live_models: session
+                .model_lists
+                .get(&card.key)
+                .map(|models| models.live.clone())
+                .unwrap_or_default(),
             ..Card::default()
         })
         .collect()
+}
+
+/// The sharing bar, the service cards and the add menu, from the draft and
+/// the lists the engine answered with.
+fn fill_services(state: &AiState, session: &Session) {
+    state.set_sharing_options(model(
+        SHARING.iter().map(|option| option.id.to_string().into()).collect(),
+    ));
+    state.set_sharing_labels(model(
+        SHARING.iter().map(|option| one(option.name).into()).collect(),
+    ));
+    state.set_sharing_current(sharing_value(&session.draft).into());
+    state.set_sharing_hint(one(SHARING_HINT).into());
+    state.set_add_menu_open(session.add_menu);
+    state.set_open_helper_popup(session.open_popup.clone().unwrap_or_default().into());
+
+    let draft_cards = cards_from_draft(&session.draft);
+    let add_rows: Vec<AiAddRow> = ADD_ORDER
+        .iter()
+        .map(|id| {
+            let def = SERVICE_TYPES.iter().find(|def| def.id == *id);
+            AiAddRow {
+                service_type: (*id).into(),
+                name: def.map(|def| one(def.name)).unwrap_or_default().into(),
+                desc: one(add_desc(id)).into(),
+                added: *id != "ollama"
+                    && draft_cards.iter().any(|card| card.service_type == *id),
+            }
+        })
+        .collect();
+    state.set_add_rows(model(add_rows));
+
+    let mut rows: Vec<AiSvcRow> = Vec::new();
+    for card in &draft_cards {
+        let Some(def) = SERVICE_TYPES.iter().find(|def| def.id == card.service_type) else {
+            continue;
+        };
+        let title = if card.service_type == "ollama" {
+            t(
+                "{service} · {host}",
+                Some(&[
+                    ("service", one(def.name)),
+                    ("host", host_short(&card.host)),
+                ]),
+                None,
+            )
+        } else {
+            one(def.name)
+        };
+        let mut picked = Vec::new();
+        if is_picked(Some(&card.vision_sel)) {
+            picked.push(conrod_view::ai_card::PickedModel::new(
+                &card.vision_sel,
+                card.service_type == "ollama",
+            ));
+        }
+        if def.decisions && is_picked(Some(&card.decision_sel)) {
+            picked.push(conrod_view::ai_card::PickedModel::new(
+                &card.decision_sel,
+                false,
+            ));
+        }
+        let vision = pick_view(session, card, "vision");
+        let decision = if def.decisions {
+            pick_view(session, card, "decisions")
+        } else {
+            PickView::default()
+        };
+        let testing = session.testing.get(&card.key).cloned().unwrap_or_default();
+        let test_label = match testing.as_str() {
+            "testing" => one("Testing…"),
+            "ok" => one("Ready"),
+            "fail" => one("Try again"),
+            _ => one("Test"),
+        };
+        rows.push(AiSvcRow {
+            key: card.key.clone().into(),
+            service_type: card.service_type.clone().into(),
+            title: title.clone().into(),
+            tag: one(def.tag).into(),
+            dot: if card.enabled {
+                def.dot.to_string()
+            } else {
+                "off".to_string()
+            }
+            .into(),
+            note: one(def.note).into(),
+            kind: def.kind.into(),
+            field_text: if def.kind == "host" {
+                card.host.clone()
+            } else {
+                card.api_key.clone()
+            }
+            .into(),
+            field_placeholder: if def.kind == "host" {
+                one("http://host:11434")
+            } else {
+                one(def.key_placeholder)
+            }
+            .into(),
+            field_label: if def.kind == "host" {
+                one("Ollama host address")
+            } else {
+                t("{service} key", Some(&[("service", one(def.name))]), None)
+            }
+            .into(),
+            cost: cost_line(&picked).into(),
+            test_reason: session
+                .test_error
+                .get(&card.key)
+                .map(|reason| {
+                    t(
+                        "Not connected: {reason}",
+                        Some(&[("reason", reason.clone())]),
+                        None,
+                    )
+                })
+                .unwrap_or_default()
+                .into(),
+            test_label: test_label.into(),
+            test_testing: testing == "testing",
+            enabled: card.enabled,
+            enable_label: t(
+                "Enable {service}",
+                Some(&[("service", title.clone())]),
+                None,
+            )
+            .into(),
+            reasoning: card.reasoning,
+            has_thinking: def.thinking,
+            thinking_label: t(
+                "Thinking for {service}",
+                Some(&[("service", one(def.name))]),
+                None,
+            )
+            .into(),
+            has_decisions: def.decisions,
+            vision_mode: vision.mode.into(),
+            vision_options: model(vision.ids.iter().map(|id| id.clone().into()).collect()),
+            vision_labels: model(vision.labels.iter().map(|label| label.clone().into()).collect()),
+            vision_current: vision.current,
+            vision_free_text: vision.free_text.into(),
+            vision_pick_label: t("{role} model", Some(&[("role", one("Vision"))]), None).into(),
+            decision_mode: decision.mode.into(),
+            decision_options: model(
+                decision.ids.iter().map(|id| id.clone().into()).collect(),
+            ),
+            decision_labels: model(
+                decision
+                    .labels
+                    .iter()
+                    .map(|label| label.clone().into())
+                    .collect(),
+            ),
+            decision_current: decision.current,
+            decision_free_text: decision.free_text.into(),
+            decision_pick_label: t(
+                "{role} model",
+                Some(&[("role", one("Decisions"))]),
+                None,
+            )
+            .into(),
+            decision_meta: decision.meta.into(),
+        });
+    }
+    state.set_service_cards(model(rows));
+}
+
+/// The two-local-model seats and VRAM warning, from `concurrency_view`
+/// exactly as the Identify page's block reads it.
+fn fill_concurrency(state: &AiState, session: &Session) {
+    let vram = session
+        .identify_vram
+        .as_ref()
+        .map(|vram| serde_json::to_value(vram).unwrap_or(Value::Null));
+    let view = concurrency_view(vram.as_ref(), Some(&session.draft));
+    let numbers = view.vram.numbers.clone();
+    state.set_concurrency_visible(view.visible || view.vram.show_warning);
+    state.set_concurrency_warning(view.vram.show_warning);
+    state.set_concurrency_warning_title(view.vram.warning.clone().into());
+    state.set_concurrency_serial(view.vram.serial_explanation.clone().into());
+    let numbers_line = if view.vram.show_warning {
+        t(
+            "Card {card} · Decision {decision} · Vision {vision} · together {sum}",
+            Some(&[
+                ("card", numbers.card.clone().unwrap_or_else(|| "?".into())),
+                (
+                    "decision",
+                    numbers.decision.clone().unwrap_or_else(|| "?".into()),
+                ),
+                (
+                    "vision",
+                    numbers.vision.clone().unwrap_or_else(|| "?".into()),
+                ),
+                ("sum", numbers.sum.clone().unwrap_or_else(|| "?".into())),
+            ]),
+            None,
+        )
+    } else if view.vram.present {
+        t(
+            "Card {card} · Decision {decision} · Vision {vision} · both fit",
+            Some(&[
+                ("card", numbers.card.clone().unwrap_or_else(|| "?".into())),
+                (
+                    "decision",
+                    numbers.decision.clone().unwrap_or_else(|| "?".into()),
+                ),
+                (
+                    "vision",
+                    numbers.vision.clone().unwrap_or_else(|| "?".into()),
+                ),
+            ]),
+            None,
+        )
+    } else {
+        String::new()
+    };
+    state.set_concurrency_numbers(numbers_line.into());
+    state.set_seats_visible(view.visible);
+    let seats = if view.visible {
+        vec![
+            AiSeatRow {
+                key: view.seats.decision_key.into(),
+                label: one("Decision workers").into(),
+                hint: one("Seats for the decision stage").into(),
+                value: view.seats.decision.clamp(1, 16) as i32,
+            },
+            AiSeatRow {
+                key: view.seats.vision_key.into(),
+                label: one("Vision workers").into(),
+                hint: one("Seats for the vision stage").into(),
+                value: view.seats.vision.clamp(1, 16) as i32,
+            },
+        ]
+    } else {
+        Vec::new()
+    };
+    state.set_seats(model(seats));
+    state.set_seats_empty(one("Worker seats appear when both models run locally.").into());
+    state.set_concurrency_mode(
+        (!view.vram.show_warning)
+            .then(|| view.explanation.clone())
+            .unwrap_or_default()
+            .into(),
+    );
 }
 
 fn fill_plain(state: &AiState, session: &Session, cards: &[Card]) {
@@ -1506,6 +2445,8 @@ fn fill_helpers(state: &AiState, session: &Session, cards: &[Card]) {
             let on = helper_on(&session.draft, helper.id);
             let facts = helper_facts(session, cards, helper.id, on);
             let view = helper_view(helper.id, &facts);
+            let (model_head, model_empty, model_more_label, rest_count, model_all) =
+                helper_model_line(session, cards, helper.id);
             AiHelperRow {
                 id: helper.id.into(),
                 title: one(helper.title).into(),
@@ -1517,10 +2458,62 @@ fn fill_helpers(state: &AiState, session: &Session, cards: &[Card]) {
                 note: view.note,
                 action_kind: view.action.as_ref().map(|action| action.kind).unwrap_or("").into(),
                 action_label: view.action.map(|action| action.label).unwrap_or_default().into(),
+                model_head: model_head.into(),
+                model_empty: model_empty.into(),
+                model_more_label: model_more_label.into(),
+                rest_count,
+                model_all: model(model_all.into_iter().map(SharedString::from).collect()),
             }
         })
         .collect();
     state.set_helpers(model(rows));
+}
+
+/// The model line under a helper's title (shown with Advanced open):
+/// the head model, the "+N more" words and count, every model for the
+/// popup, and what stands there when no model serves yet. Moments names
+/// its judge in words, as React's row does, with no popup.
+fn helper_model_line(
+    session: &Session,
+    cards: &[Card],
+    id: &str,
+) -> (String, String, String, i32, Vec<String>) {
+    if id == "moments" {
+        let decider = session.builtin_state("conrod-decider-local");
+        let status = moments_status(&session.draft, decider.downloaded);
+        if status.path == "cloud" {
+            let head = if status.others.is_empty() {
+                status.label.clone()
+            } else {
+                format!("{} +{} more", status.label, status.others.len())
+            };
+            return (head, String::new(), String::new(), 0, Vec::new());
+        }
+        if status.ready {
+            return (one("Conrod Decider"), String::new(), String::new(), 0, Vec::new());
+        }
+        return (
+            String::new(),
+            one("local decision model"),
+            String::new(),
+            0,
+            Vec::new(),
+        );
+    }
+    let ctx = serving_context(session, cards);
+    let line = model_line(&serving_for(id, &ctx));
+    match line.head {
+        Some(head) => {
+            let rest = line.rest.len() as i32;
+            let more = if rest > 0 {
+                with("+{n} more", "n", rest.to_string())
+            } else {
+                String::new()
+            };
+            (head, String::new(), more, rest, line.all)
+        }
+        None => (String::new(), one("no model yet"), String::new(), 0, Vec::new()),
+    }
 }
 
 fn helper_on(draft: &Settings, id: &str) -> bool {
@@ -1705,6 +2698,15 @@ fn serving_context(session: &Session, cards: &[Card]) -> ServingContext {
             );
         }
     }
+    // React's bundled rows carry the plate spell-check beside the plate
+    // reader; it is Conrod's own check, always here.
+    push(
+        "plates",
+        Serving {
+            id: "Plate spell-check".into(),
+            ready: true,
+        },
+    );
     push(
         "sharpness",
         Serving {
@@ -1935,5 +2937,235 @@ mod tests {
         with_ctl(|ctl| {
             assert_eq!(ctl.session.borrow().draft.get("read_plates"), Some(&json!(true)));
         });
+    }
+
+    #[test]
+    fn the_advanced_services_come_from_the_draft() {
+        testing::backend();
+        let app = testing::window();
+        app.global::<crate::AppState>()
+            .set_page("ai-settings".into());
+        app.window()
+            .set_size(slint::LogicalSize::new(1440.0, 3200.0));
+        let mut session = loaded();
+        session.advanced = true;
+        fill(&app, &session);
+        let state = app.global::<AiState>();
+
+        assert_eq!(state.get_sharing_current().as_str(), "round_robin");
+        assert!(
+            state.get_sharing_hint().as_str().contains("Switched-off"),
+            "the sharing hint is filled"
+        );
+        assert_eq!(state.get_add_rows().row_count(), 6, "six addable services");
+        let opencode_added = state.get_add_rows().row_data(0).unwrap();
+        assert_eq!(opencode_added.service_type.as_str(), "opencode");
+        assert!(opencode_added.added, "OpenCode is already added");
+
+        assert_eq!(state.get_service_cards().row_count(), 1);
+        let card = state.get_service_cards().row_data(0).unwrap();
+        assert_eq!(card.key.as_str(), "opencode");
+        assert_eq!(card.title.as_str(), "OpenCode");
+        assert_eq!(card.tag.as_str(), "Pay per photo");
+        assert!(card.enabled && card.has_thinking && card.has_decisions);
+        assert_eq!(card.test_label.as_str(), "Test");
+        assert!(
+            card.cost.as_str().contains("per photo"),
+            "the cost line is priced: {}",
+            card.cost
+        );
+        assert_eq!(card.vision_options.row_count(), 2, "None + the known model");
+        assert_eq!(
+            card.vision_options.row_data(1).unwrap().as_str(),
+            "glm-5.3-flash"
+        );
+        assert_eq!(card.vision_current, 1);
+        let picked = card
+            .decision_options
+            .row_data(card.decision_current.max(0) as usize)
+            .unwrap();
+        assert_eq!(picked.as_str(), "jev-1.13");
+        for label in ["Test", "Remove", "Round robin", "Vision model"] {
+            let found =
+                i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, label)
+                    .count();
+            assert!(found > 0, "the advanced fold carries {label:?}");
+        }
+    }
+
+    #[test]
+    fn service_edits_write_both_service_lists() {
+        testing::backend();
+        let app = testing::window();
+        install(&app, None, Some("advanced"));
+        let seed = loaded();
+        with_ctl(|ctl| {
+            let mut session = ctl.session.borrow_mut();
+            session.draft = seed.draft.clone();
+            drop(session);
+            ctl.show();
+        });
+        let state = app.global::<AiState>();
+
+        state.invoke_sharing_picked("least_busy".into());
+        with_ctl(|ctl| {
+            let draft = &ctl.session.borrow().draft;
+            assert_eq!(draft.get("vlm_strategy"), Some(&json!("least_busy")));
+            assert_eq!(draft.get("moments_strategy"), Some(&json!("least_busy")));
+        });
+
+        state.invoke_service_key_edited("opencode".into(), "sk_new".into());
+        state.invoke_service_thinking("opencode".into(), true);
+        with_ctl(|ctl| {
+            let draft = &ctl.session.borrow().draft;
+            assert_eq!(draft["vlm_services"][0]["api_key"], json!("sk_new"));
+            assert_eq!(draft["moments_services"][0]["api_key"], json!("sk_new"));
+            assert_eq!(draft["vlm_services"][0]["reasoning"], json!(true));
+            assert_eq!(draft["moments_services"][0]["reasoning"], json!(true));
+        });
+
+        state.invoke_service_pick_index("opencode".into(), "vision".into(), 0);
+        with_ctl(|ctl| {
+            assert_eq!(
+                ctl.session.borrow().draft["vlm_services"][0]["model"],
+                json!("none")
+            );
+        });
+        state.invoke_service_pick_index("opencode".into(), "vision".into(), 1);
+        with_ctl(|ctl| {
+            assert_eq!(
+                ctl.session.borrow().draft["vlm_services"][0]["model"],
+                json!("glm-5.3-flash")
+            );
+        });
+
+        state.invoke_service_add("ollama".into());
+        with_ctl(|ctl| {
+            let draft = &ctl.session.borrow().draft;
+            assert_eq!(draft["vlm_services"].as_array().unwrap().len(), 2);
+            assert_eq!(
+                draft["moments_services"].as_array().unwrap().len(),
+                1,
+                "Ollama is vision only"
+            );
+        });
+        assert!(!state.get_add_menu_open(), "adding closes the menu");
+        let ollama_key = (0..state.get_service_cards().row_count())
+            .filter_map(|index| state.get_service_cards().row_data(index))
+            .find(|card| card.service_type.as_str() == "ollama")
+            .map(|card| card.key.clone())
+            .expect("the Ollama card");
+        state.invoke_service_remove(ollama_key);
+        with_ctl(|ctl| {
+            let draft = &ctl.session.borrow().draft;
+            assert_eq!(draft["vlm_services"].as_array().unwrap().len(), 1);
+        });
+
+        state.invoke_helper_more("plates".into());
+        assert_eq!(state.get_open_helper_popup().as_str(), "plates");
+        state.invoke_add_toggled();
+        assert!(state.get_add_menu_open());
+        state.invoke_escape_pressed();
+        assert_eq!(state.get_open_helper_popup().as_str(), "");
+        assert!(!state.get_add_menu_open(), "Escape closes both popups");
+
+        state.invoke_seat_changed("identify_vision_workers".into(), 5.0);
+        with_ctl(|ctl| {
+            assert_eq!(
+                ctl.session.borrow().draft.get("identify_vision_workers"),
+                Some(&json!(5))
+            );
+        });
+    }
+
+    #[test]
+    fn a_test_outcome_moves_the_button_and_remembers_the_verdict() {
+        let mut session = loaded();
+        apply_test_outcome(
+            &mut session,
+            "opencode",
+            conrod_view::ai_card::check_outcome(Some(&json!({ "ok": true })), None),
+        );
+        assert_eq!(
+            session.testing.get("opencode").map(String::as_str),
+            Some("ok")
+        );
+        assert_eq!(session.tested.get("opencode"), Some(&true));
+
+        apply_test_outcome(
+            &mut session,
+            "opencode",
+            conrod_view::ai_card::check_outcome(
+                Some(&json!({ "ok": false, "error": "bad key" })),
+                None,
+            ),
+        );
+        assert_eq!(
+            session.testing.get("opencode").map(String::as_str),
+            Some("fail")
+        );
+        assert_eq!(
+            session.test_error.get("opencode").map(String::as_str),
+            Some("bad key")
+        );
+        assert_eq!(session.tested.get("opencode"), Some(&false));
+    }
+
+    #[test]
+    fn helper_rows_carry_their_model_lines_and_popup() {
+        testing::backend();
+        let app = testing::window();
+        let session = loaded();
+        fill(&app, &session);
+        let state = app.global::<AiState>();
+        let helpers = state.get_helpers();
+        let row = |id: &str| {
+            (0..helpers.row_count())
+                .filter_map(|index| helpers.row_data(index))
+                .find(|row| row.id.as_str() == id)
+                .unwrap_or_else(|| panic!("helper {id}"))
+        };
+        let plates = row("plates");
+        assert!(plates.rest_count >= 1, "plates serves two models");
+        assert!(plates.model_more_label.as_str().contains("more"));
+        let all: Vec<String> = (0..plates.model_all.row_count())
+            .filter_map(|index| plates.model_all.row_data(index))
+            .map(|name| name.to_string())
+            .collect();
+        assert!(
+            all.iter().any(|name| name == "Plate spell-check"),
+            "the popup lists every model: {all:?}"
+        );
+        let moments = row("moments");
+        assert!(
+            moments.model_head.as_str().contains("jev-1.13 via OpenCode"),
+            "moments names its cloud judge: {}",
+            moments.model_head
+        );
+    }
+
+    #[test]
+    fn seats_appear_only_when_both_models_run_locally() {
+        testing::backend();
+        let app = testing::window();
+        let mut session = loaded();
+        fill(&app, &session);
+        let state = app.global::<AiState>();
+        assert!(
+            !state.get_concurrency_visible(),
+            "a cloud OpenCode card shows no seats"
+        );
+
+        seed_both_local(&mut session);
+        fill(&app, &session);
+        assert!(state.get_concurrency_visible());
+        assert!(state.get_seats_visible());
+        assert_eq!(state.get_seats().row_count(), 2);
+        let decision = state.get_seats().row_data(0).unwrap();
+        assert_eq!(decision.key.as_str(), "identify_decision_workers");
+        assert_eq!(decision.value, 1);
+        let vision = state.get_seats().row_data(1).unwrap();
+        assert_eq!(vision.key.as_str(), "identify_vision_workers");
+        assert_eq!(vision.value, 2);
     }
 }

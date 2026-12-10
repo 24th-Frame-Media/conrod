@@ -11,25 +11,10 @@
 
 import { Theme } from "../../theme.slint";
 import {
-    Button, ButtonKind, IconButton, Segmented, Select, Switch, TextField,
+    Button, ButtonKind, Segmented, Select, Switch, TextField,
 } from "../../controls.slint";
 import { TabCard, TabRow, TabValue } from "tab-rows.slint";
-
-/// One stage of the reading order, with its place.
-export struct StageRow {
-    id: string,
-    label: string,
-    badge: string,
-    hint: string,
-    position: int,
-}
-
-/// One stage-order preset.
-export struct PresetRow {
-    id: string,
-    label: string,
-    active: bool,
-}
+import { PresetRow, StageRow, WorkflowSettings } from "workflow-settings.slint";
 
 /// One developer override field: a path or a name, in the settings draft.
 export struct DevFieldRow {
@@ -103,76 +88,6 @@ component Padding inherits Rectangle {
         y: Theme.space-2;
         width: 100%;
         @children
-    }
-}
-
-/// One stage of the order: its number, name, badge, hint and the two moves.
-component StageLine inherits Rectangle {
-    in property <StageRow> stage;
-    callback moved(int);
-    background: transparent;
-    preferred-height: line.preferred-height + 2 * Theme.space-2;
-    min-height: self.preferred-height;
-    max-height: self.preferred-height;
-    border-radius: Theme.radius-md;
-    line := HorizontalLayout {
-        y: Theme.space-2;
-        width: 100%;
-        spacing: Theme.space-3;
-        cross-axis-alignment: center;
-        Text {
-            text: stage.position < 9 ? "0" + (stage.position + 1) : "" + (stage.position + 1);
-            color: Theme.text-muted;
-            font-size: Theme.font-xs;
-            font-family: "monospace";
-            vertical-alignment: center;
-        }
-        VerticalLayout {
-            horizontal-stretch: 1;
-            spacing: 2px;
-            HorizontalLayout {
-                spacing: Theme.space-2;
-                Text {
-                    text: stage.label;
-                    color: Theme.text;
-                    font-size: Theme.font-sm;
-                    font-weight: Theme.weight-medium;
-                    vertical-alignment: center;
-                }
-                Rectangle {
-                    height: 18px;
-                    width: badge-text.preferred-width + 2 * Theme.space-2;
-                    border-radius: Theme.radius-sm;
-                    background: Theme.raised;
-                    badge-text := Text {
-                        text: stage.badge;
-                        color: Theme.text-muted;
-                        font-size: Theme.font-xs;
-                        font-family: "monospace";
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
-                }
-            }
-            Text {
-                text: stage.hint;
-                color: Theme.text-muted;
-                font-size: Theme.font-xs;
-                wrap: word-wrap;
-            }
-        }
-        IconButton {
-            icon: @image-url("../../icons/arrow-up.svg");
-            label: @tr("Move {} earlier", stage.label);
-            enabled: stage.position > 0;
-            clicked => { moved(-1); }
-        }
-        IconButton {
-            icon: @image-url("../../icons/arrow-down.svg");
-            label: @tr("Move {} later", stage.label);
-            enabled: stage.position < AdvancedState.stages.length - 1;
-            clicked => { moved(1); }
-        }
     }
 }
 
@@ -281,124 +196,21 @@ export component AdvancedTab inherits VerticalLayout {
         }
     }
 
-    // ── identify workflow ─────────────────────────────────────────
-    TabCard {
-        title: @tr("Identify workflow");
-        hint: @tr("Choose the order OCR, Decider, and Vision run in, or allow them to run at the same time to cut total wait time.");
-
-        TabRow {
-            first: true;
-            control-room: 60px;
-            label: @tr("Run OCR, Decider and Vision at the same time");
-            hint: @tr("Runs CPU OCR, the decision model, and the vision model concurrently when your hardware allows it.");
-            Switch {
-                label: @tr("Run OCR, Decider and Vision at the same time");
-                checked: AdvancedState.parallel;
-                follows: true;
-                toggled => { AdvancedState.parallel-toggled(!AdvancedState.parallel); }
-            }
-        }
-        if AdvancedState.parallel-note != "": Padding {
-            Text {
-                text: AdvancedState.parallel-note;
-                color: Theme.text-muted;
-                font-size: Theme.font-xs;
-                wrap: word-wrap;
-            }
-        }
-        if AdvancedState.hardware-note != "": Padding {
-            HorizontalLayout {
-                spacing: Theme.space-2;
-                Rectangle {
-                    width: 7px;
-                    height: 7px;
-                    border-radius: 4px;
-                    y: (parent.height - self.height) / 2;
-                    background: AdvancedState.hardware-warn ? Theme.warn-yellow : Theme.ok-green;
-                }
-                Text {
-                    text: AdvancedState.hardware-note;
-                    color: AdvancedState.hardware-warn ? Theme.warn-yellow : Theme.text-muted;
-                    font-size: Theme.font-xs;
-                    wrap: word-wrap;
-                    horizontal-stretch: 1;
-                }
-            }
-        }
-
-        // The stage order: presets, the three stages with their moves, and
-        // what the pipeline will do.
-        Rectangle {
-            background: transparent;
-            preferred-height: order-block.preferred-height + 2 * Theme.space-3;
-            min-height: self.preferred-height;
-            max-height: self.preferred-height;
-            Rectangle {
-                y: 0;
-                width: 100%;
-                height: 1px;
-                background: Theme.border;
-            }
-            order-block := VerticalLayout {
-                y: Theme.space-3;
-                width: 100%;
-                spacing: Theme.space-3;
-                HorizontalLayout {
-                    spacing: Theme.space-2;
-                    VerticalLayout {
-                        horizontal-stretch: 1;
-                        spacing: 2px;
-                        Text {
-                            text: @tr("Stage order");
-                            color: Theme.text;
-                            font-size: Theme.font-sm;
-                        }
-                        Text {
-                            text: AdvancedState.order-hint;
-                            color: Theme.text-muted;
-                            font-size: Theme.font-xs;
-                            wrap: word-wrap;
-                        }
-                    }
-                    for preset in AdvancedState.presets: Button {
-                        text: preset.label;
-                        kind: preset.active ? ButtonKind.secondary : ButtonKind.ghost;
-                        clicked => { AdvancedState.preset-picked(preset.id); }
-                    }
-                }
-                for stage in AdvancedState.stages: StageLine {
-                    stage: stage;
-                    moved(delta) => { AdvancedState.stage-moved(stage.id, delta); }
-                }
-                HorizontalLayout {
-                    spacing: Theme.space-2;
-                    cross-axis-alignment: center;
-                    Text {
-                        text: AdvancedState.preview-kind;
-                        color: Theme.text-muted;
-                        font-size: Theme.font-xs;
-                        font-family: "monospace";
-                        vertical-alignment: center;
-                    }
-                    for pill in AdvancedState.preview-pills: Rectangle {
-                        height: 22px;
-                        width: pill-text.preferred-width + 2 * Theme.space-2;
-                        border-radius: Theme.radius-sm;
-                        background: Theme.raised;
-                        border-width: 1px;
-                        border-color: Theme.border;
-                        pill-text := Text {
-                            text: pill;
-                            color: Theme.text-secondary;
-                            font-size: Theme.font-xs;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
-                        }
-                    }
-                    Rectangle { horizontal-stretch: 1; }
-                }
-            }
-        }
+    // ── identify workflow (WorkflowSettings.tsx, in workflow-settings.slint) ──
+    WorkflowSettings {
+        parallel: AdvancedState.parallel;
+        parallel-note: AdvancedState.parallel-note;
+        hardware-note: AdvancedState.hardware-note;
+        hardware-warn: AdvancedState.hardware-warn;
+        stages: AdvancedState.stages;
+        presets: AdvancedState.presets;
+        order-hint: AdvancedState.order-hint;
+        order-dirty: AdvancedState.order-dirty;
+        preview-kind: AdvancedState.preview-kind;
+        preview-pills: AdvancedState.preview-pills;
+        parallel-toggled(on) => { AdvancedState.parallel-toggled(on); }
+        preset-picked(id) => { AdvancedState.preset-picked(id); }
+        stage-moved(id, delta) => { AdvancedState.stage-moved(id, delta); }
     }
 
     // ── developer model overrides ─────────────────────────────────
