@@ -6,7 +6,7 @@ grouped as New, Improved and Fixed.
   python3 scripts/release-notes.py --version 1.0.0-beta.9
   python3 scripts/release-notes.py --from v1.0.0-beta.7 --to v1.0.0-beta.8
   python3 scripts/release-notes.py --all
-  python3 scripts/release-notes.py --all --write   # CHANGELOG.md + crates/conrod-ui/data/whatsNew.json
+  python3 scripts/release-notes.py --all --write   # CHANGELOG.md + crates/conrod-ui/data/whats-new.json
   python3 scripts/release-notes.py --all --write --release 1.0.0-beta.9
   python3 scripts/release-notes.py --audit [--from ref]
 
@@ -162,10 +162,10 @@ def main():
         changelog = render_changelog(entries, repo_url=REPO_URL)
         if has("--write"):
             write(ROOT / "CHANGELOG.md", changelog)
-            write(ROOT / "crates" / "conrod-ui" / "data" / "whatsNew.json",
+            write(ROOT / "crates" / "conrod-ui" / "data" / "whats-new.json",
                   json.dumps(app_entries(entries), indent=2) + "\n")
             print(f"Wrote CHANGELOG.md ({len(entries)} sections) and "
-                  f"crates/conrod-ui/data/whatsNew.json ({len(app_entries(entries))} releases).")
+                  f"crates/conrod-ui/data/whats-new.json ({len(app_entries(entries))} releases).")
         else:
             sys.stdout.write(changelog)
         return

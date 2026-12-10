@@ -43,7 +43,7 @@ Licences are recorded per asset in `assets.json`; ExifTool's own licence files s
    `--patch`/`--minor`/`--major`/`--set X.Y.Z`, add `--tag` to commit and tag) rather than editing it by hand.
    `python3 scripts/check-version.py` must pass; CI runs it too. The native line continues above the Python
    app's 0.8.x, so the betas are `1.0.0-beta.N` and the first stable release is `1.0.0`.
-   With `--tag`, it also regenerates `CHANGELOG.md` and `crates/conrod-ui/data/whatsNew.json` for the version
+   With `--tag`, it also regenerates `CHANGELOG.md` and `crates/conrod-ui/data/whats-new.json` for the version
    just set (see below) and includes them in the release commit.
 2. On `main`, `git tag v1.0.0-beta.1 && git push origin v1.0.0-beta.1`.
 3. `.github/workflows/release.yml` first runs its `test` job — `cargo fmt --all --check`,
@@ -82,7 +82,7 @@ workflow, never how it was implemented.
 python3 scripts/release-notes.py --audit [--from <ref>]   # commits that still need wording in overrides.json
 python3 scripts/release-notes.py --unreleased             # last tag -> HEAD, as Markdown
 python3 scripts/release-notes.py --version 1.0.0-beta.9   # one release's notes (range ends at its tag, or HEAD)
-python3 scripts/release-notes.py --all --write            # CHANGELOG.md + crates/conrod-ui/data/whatsNew.json
+python3 scripts/release-notes.py --all --write            # CHANGELOG.md + crates/conrod-ui/data/whats-new.json
 ```
 
 Before tagging, run `--audit` and add any new commits to the overrides file. `scripts/release.py --tag`

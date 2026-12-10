@@ -4,7 +4,7 @@ python3 scripts/release.py --selftest
 
 Bumps the workspace version (the single source of truth, see
 check-version.py), refreshes Cargo.lock, and re-checks. With --tag,
-regenerates CHANGELOG.md and crates/conrod-ui/data/whatsNew.json for the
+regenerates CHANGELOG.md and crates/conrod-ui/data/whats-new.json for the
 new version (release-notes.py --release), then commits and tags the
 release (never pushes). Port of the former release.mjs.
 """
@@ -125,7 +125,7 @@ def main():
 
     if tag:
         run(sys.executable, "scripts/release-notes.py", "--all", "--write", "--release", nxt)
-        run("git", "add", "CHANGELOG.md", "crates/conrod-ui/data/whatsNew.json")
+        run("git", "add", "CHANGELOG.md", "crates/conrod-ui/data/whats-new.json")
         run("git", "commit", "-a", "-m", f"chore: release v{nxt}")
         run("git", "tag", "-a", f"v{nxt}", "-m", f"Conrod v{nxt}")
         print(f"\nTagged v{nxt}. To publish: git push origin main v{nxt}")

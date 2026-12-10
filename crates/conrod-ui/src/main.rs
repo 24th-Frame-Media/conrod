@@ -1781,10 +1781,10 @@ fn entry_row(entry: RawEntry) -> WhatsNewEntry {
     }
 }
 
-/// One release in the `whatsNew.json` the release script writes; it lives in
-/// `crates/conrod-ui/data/` and is embedded at compile time.
+/// One release in `data/whats-new.json`, the file the release script writes
+/// (`scripts/release-notes.py`); it is embedded at compile time.
 fn whats_new_entries() -> Vec<RawEntry> {
-    serde_json::from_str::<Vec<RawEntry>>(include_str!("../data/whatsNew.json"))
+    serde_json::from_str::<Vec<RawEntry>>(include_str!("../data/whats-new.json"))
         .unwrap_or_default()
 }
 
