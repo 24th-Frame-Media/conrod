@@ -829,8 +829,12 @@ component DetectionCard inherits Rectangle {
                         height: 16px;
                         HorizontalLayout {
                             spacing: Theme.space-1;
+                            // The title keeps its natural width and the
+                            // muted sub gives way first, as React's
+                            // `.det-sub` flex row does (`screens.css:743`):
+                            // equal stretches here cut the car's name
+                            // before its team.
                             Text {
-                                horizontal-stretch: 1;
                                 min-width: 0px;
                                 text: root.data.title;
                                 color: Theme.text;

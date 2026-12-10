@@ -48,7 +48,7 @@ use conrod_view::undo::{
     UNDO_LIMIT,
 };
 use serde_json::{json, Value};
-use slint::{ComponentHandle, Model as SlintModel, ModelRc, VecModel};
+use slint::{ComponentHandle, Model as SlintModel, ModelRc, SharedString, VecModel};
 
 use crate::bridge::api::Api;
 use crate::bridge::EngineApi;
@@ -1419,7 +1419,8 @@ impl ReviewCtl {
             .into(),
         );
 
-        // The hint.
+        // The hint: the plain sentence, and its boxed-key parts for the
+        // bar React draws (`Review.tsx:1368-1370`).
         body.set_hint(
             t(
                 "P keep · X reject · 1–5 stars · Tab next burst · ? all keys",
@@ -1428,6 +1429,23 @@ impl ReviewCtl {
             )
             .into(),
         );
+        body.set_hint_parts(ModelRc::new(VecModel::from(
+            [
+                ("P", "keep"),
+                ("X", "reject"),
+                ("1–5", "stars"),
+                ("Tab", "next burst"),
+                ("?", "all keys"),
+            ]
+            .into_iter()
+            .flat_map(|(key, word)| {
+                [
+                    SharedString::from(t(key, None, None)),
+                    SharedString::from(t(word, None, None)),
+                ]
+            })
+            .collect::<Vec<SharedString>>(),
+        )));
 
         // The sidebar filters.
         let vehicle = !model.facets.number.is_empty()
@@ -1457,7 +1475,13 @@ impl ReviewCtl {
                 count: count as i32,
                 on: model.filters.view.id() == option.id,
                 hint: t(option.hint, None, None).into(),
-                dot: "".into(),
+                // React marks the keepers row with a blue dot
+                // (`ReviewSidebar.tsx:40`, `.side-row.keepers`).
+                dot: if option.id == "keepers" {
+                    "blue".into()
+                } else {
+                    "".into()
+                },
                 star: false,
             });
         }
@@ -1661,6 +1685,21 @@ pub fn install(app: &App, engine: Option<Arc<dyn EngineApi>>, state: Option<&str
     });
     ctl.api.filling(album).ok();
     mount(&ctl, engine, state);
+    // Both grids open at the toolbar slider's cell (default index 2):
+    // the flat grid's step and the stack cards' least width.
+    {
+        let at = app
+            .global::<ReviewTopState>()
+            .get_cell()
+            .round()
+            .clamp(0.0, 4.0) as usize;
+        if let Some(grid) = ctl.grid.borrow().as_ref() {
+            grid.set_cell(conrod_view::grid::STEPS[at]);
+        }
+        if let Some(stacks) = ctl.stacks.borrow().as_ref() {
+            stacks.set_min_w(conrod_view::layout::CELL_STEPS[at] as f32);
+        }
+    }
     wire(&ctl);
     ctl.publish();
     start_refresh(&ctl);
@@ -1737,6 +1776,13 @@ fn wire(ctl: &Rc<ReviewCtl>) {
                     let steps = conrod_view::grid::STEPS;
                     let at = (cell as usize).min(steps.len().saturating_sub(1));
                     grid.set_cell(steps[at]);
+                }
+                // The same slider sizes the stack cards (`minW={cell}`,
+                // `Review.tsx:1356`): one cell step through `CELL_STEPS`.
+                if let Some(stacks) = ctl.stacks.borrow().as_ref() {
+                    let steps = conrod_view::layout::CELL_STEPS;
+                    let at = (cell as usize).min(steps.len().saturating_sub(1));
+                    stacks.set_min_w(steps[at] as f32);
                 }
                 ctl.sync_grid();
                 ctl.publish();

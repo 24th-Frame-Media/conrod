@@ -1794,6 +1794,10 @@ mod tests {
         let app = window();
         app.window().set_size(LogicalSize::new(1440.0, 920.0));
         app.global::<AppState>().set_page("review".into());
+        // The mode tabs (the "View" group) ride in the sidebar's top slot
+        // now, so the sidebar must be live for them to exist.
+        app.global::<Shell>().set_side_live(true);
+        app.global::<Shell>().set_side_hidden(false);
         app.global::<Shell>().set_review_view("grid".into());
         let job = album("done", 2, 2);
         let engine = Recorder::new(album("done", 2, 2), review);
@@ -1921,7 +1925,9 @@ mod tests {
 
         click_label(&app, "Shoot");
         assert_eq!(app.global::<ReviewTopState>().get_open_menu(), "manage");
-        click(&app, 8.0, 900.0);
+        // Outside the menu but inside the page (the sidebar is live now,
+        // so the window's corner is no longer the page's).
+        click(&app, 500.0, 900.0);
         assert_eq!(app.global::<ReviewTopState>().get_open_menu(), "");
     }
 

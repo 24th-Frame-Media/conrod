@@ -135,6 +135,10 @@ struct Session {
     /// QA seed (`qa-services-local`): both models local, so the worker
     /// seats show in a snapshot. Applied over the loaded draft.
     qa_local: bool,
+    /// QA seed (`installed`, React's `&aidl=installed`): both built-in
+    /// models downloaded, so the card opens on the Use-this-PC switch and
+    /// the updates block as the React baseline capture does.
+    qa_installed: bool,
 }
 
 /// One service card's live lists from the engine: the provider's models and,
@@ -416,6 +420,7 @@ pub fn install(app: &App, engine: Option<Arc<dyn EngineApi>>, state: Option<&str
         qa_hide_plain: qa_services,
         qa_hide_builtin: qa_services,
         qa_local: state == Some("qa-services-local"),
+        qa_installed: state == Some("installed"),
         ..Session::default()
     };
     let ctl = Rc::new(Ctl {
@@ -1327,6 +1332,17 @@ fn host_short(host: &str) -> String {
 /// QA seed: both local models on this PC with a card they both fit on,
 /// so the worker seats show (the mock's cloud draft hides them, as
 /// React's does).
+/// QA seed: the built-in models downloaded and ready (their switches stay
+/// as the draft has them, off in the mock, as React's `aidl=installed`).
+fn seed_installed(session: &mut Session) {
+    for row in &mut session.rows {
+        if matches!(row.id.as_deref(), Some("builtin-vision" | "decider")) {
+            row.downloaded = Some(true);
+            row.ready = true;
+        }
+    }
+}
+
 fn seed_both_local(session: &mut Session) {
     session.set(
         "vlm_services",
@@ -1389,6 +1405,9 @@ fn load(ctl: &Rc<Ctl>) {
                 if ctl.session.borrow().qa_local {
                     seed_both_local(&mut ctl.session.borrow_mut());
                 }
+                if ctl.session.borrow().qa_installed {
+                    seed_installed(&mut ctl.session.borrow_mut());
+                }
                 fill(app, &ctl.session.borrow());
                 refresh(ctl);
                 fetch_lists(ctl);
@@ -1418,6 +1437,9 @@ fn refresh(ctl: &Rc<Ctl>) {
 
 fn apply_status(session: &mut Session, status: &ModelsStatus) {
     session.rows = status.rows.clone();
+    if session.qa_installed {
+        seed_installed(session);
+    }
     session.packs = status.packs.clone();
     session.catalogue = if status.catalogue.is_empty() {
         status.packs.clone()

@@ -417,9 +417,9 @@ component StackCard inherits Rectangle {
         Text {
             height: 16px;
             text: root.card.title;
-            color: root.card.selected ? Theme.accent-text
-                : root.card.tone == "kept" ? Theme.text
-                : Theme.text;
+            // The selection's accent is its ring; the title stays the
+            // strong text colour, as React's stack card titles do.
+            color: Theme.text;
             font-size: Theme.font-sm;
             font-weight: Theme.weight-semibold;
             vertical-alignment: center;

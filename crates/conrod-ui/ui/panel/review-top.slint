@@ -27,7 +27,7 @@
 
 import { Theme } from "../theme.slint";
 import {
-    Button, ButtonKind, Icon, ScrollPane, Segmented, Select, Slider, Spinner,
+    Button, ButtonKind, Icon, ScrollPane, Select, Slider, Spinner,
     SplitButton, TextField, TipArea,
 } from "../controls.slint";
 
@@ -587,27 +587,9 @@ export component ReviewTop inherits Rectangle {
         y: 0;
         width: 100%;
         height: 100%;
-        // React's `.mode-tabs` sit at the top of the sidebar
-        // (`ReviewSidebar.tsx:29-35`); the sidebar's own top slot is L34b's, so
-        // the same three tabs ride at the top of the page until it lands. They
-        // keep their own row, as in the sidebar, so the toolbar below stays one
-        // 48 px bar the way React's does at the default window.
-        tabs := HorizontalLayout {
-            padding-left: Theme.space-4;
-            padding-right: Theme.space-4;
-            padding-top: Theme.space-1;
-            alignment: start;
-            Segmented {
-                width: 168px;
-                label: @tr("View");
-                options: ["grid", "loupe", "compare"];
-                labels: [@tr("Grid"), @tr("Loupe"), @tr("Compare")];
-                tips: [@tr("Grid (G)"), @tr("Loupe (E)"), @tr("Compare (C)")];
-                current <=> ReviewTopState.view;
-                selected(option) => { ReviewTopState.view-picked(option); }
-            }
-        }
-
+        // React's `.mode-tabs` (Grid, Loupe, Compare) sit at the top of the
+        // sidebar (`ReviewSidebar.tsx:28-36`), in the shell's sidebar top
+        // slot (`ui/app.slint`); they are not drawn here.
         bar := FlexboxLayout {
             padding-left: Theme.space-4;
             padding-right: Theme.space-4;
@@ -620,7 +602,10 @@ export component ReviewTop inherits Rectangle {
             // The title block: the album's name over the shoot type and the
             // two counters (`Review.tsx:1060-1076`).
             title-block := Rectangle {
-                width: root.roomy ? 320px : 160px;
+                // React's title block shrinks (`flex: 0 1 auto`, min 96 px,
+                // `screens.css:106`) so the bar stays one row beside the
+                // inspector pane; at the default cell it elides instead.
+                width: root.roomy ? 320px : root.width >= 1050px ? 160px : 120px;
                 height: 34px;
                 background: transparent;
                 album-name := Text {
@@ -703,7 +688,12 @@ export component ReviewTop inherits Rectangle {
                 steps: ReviewTopState.steps;
                 running: ReviewTopState.running;
                 running-label: ReviewTopState.running-label;
-                new-to-read: ReviewTopState.new-to-read;
+                // The "N new vehicles to read" segment is the bar's slack:
+                // React hides bar extras whole below its container-query
+                // widths (`screens.css:154,170`), and at a pane width the
+                // pill would otherwise push Search and the primary action
+                // onto a second row.
+                new-to-read: root.width >= 1050px ? ReviewTopState.new-to-read : "";
                 tip: ReviewTopState.apply-line;
                 live: ReviewTopState.open-menu == "steps";
                 clicked => {
@@ -721,7 +711,9 @@ export component ReviewTop inherits Rectangle {
             }
 
             TextField {
-                width: 184px;
+                // React's `#search` is `flex: 0 1 200px; min-width: 110px`
+                // (`screens.css:119`): it gives up width before the bar wraps.
+                width: root.width >= 1050px ? 184px : 110px;
                 text <=> ReviewTopState.search;
                 label: @tr("Search photos");
                 placeholder-text: @tr("Search");
@@ -788,7 +780,7 @@ export component ReviewTop inherits Rectangle {
             // The primary split: what the album needs next, and the rest of
             // its actions behind the caret.
             primary-btn := SplitButton {
-                width: 176px;
+                width: root.width >= 1050px ? 176px : 148px;
                 text: ReviewTopState.primary;
                 tip: ReviewTopState.primary-tip;
                 kind: ReviewTopState.primary-export ? ButtonKind.ghost : ButtonKind.primary;

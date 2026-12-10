@@ -56,7 +56,7 @@ const RETRY: Duration = Duration::from_millis(250);
 const TRIES: u32 = 40;
 
 /// One layout's inputs: the cache key of [`StackLayout`].
-type LayoutKey = (u32, i32, i32, u32);
+type LayoutKey = (u32, i32, i32, u32, u32);
 
 /// The stack grid's state, shared by the Slint callbacks and the timer.
 pub struct StacksCtl {
@@ -79,6 +79,9 @@ pub struct StacksCtl {
     selected: Cell<i64>,
     expanded: RefCell<Option<String>>,
     expanded_height: Cell<f32>,
+    /// The least card width: the toolbar cell size on Review (React's
+    /// `minW={cell}`), the component's own 230 px on the demo page.
+    min_w: Cell<f32>,
     width: Cell<f32>,
     height: Cell<f32>,
     scroll: Cell<f32>,
@@ -153,6 +156,7 @@ impl StacksCtl {
             selected: Cell::new(selected),
             expanded: RefCell::new(expanded),
             expanded_height: Cell::new(EXPANDED_H),
+            min_w: Cell::new(MIN_W),
             width: Cell::new(0.0),
             height: Cell::new(0.0),
             scroll: Cell::new(0.0),
@@ -285,7 +289,8 @@ impl StacksCtl {
     /// The layout at the current width, count and drawer height.
     fn layout(&self) -> Rc<StackLayout> {
         let width = self.width.get();
-        let cols = (((width + GAP) / (MIN_W + GAP)).floor().max(1.0)) as usize;
+        let min_w = self.min_w.get().max(1.0);
+        let cols = (((width + GAP) / (min_w + GAP)).floor().max(1.0)) as usize;
         let card_width = (width - GAP * (cols.saturating_sub(1)) as f32) / cols as f32;
         let row_h = self.card_height(card_width);
         let count = self.stacks.borrow().len();
@@ -296,6 +301,7 @@ impl StacksCtl {
             count as i32,
             expanded_index as i32,
             expanded_h.to_bits(),
+            min_w.to_bits(),
         );
         if let Some((cached, layout)) = self.layout.borrow().as_ref() {
             if *cached == key {
@@ -1100,6 +1106,17 @@ impl StacksCtl {
                 *self.expanded.borrow_mut() = None;
             }
         }
+        self.layout.borrow_mut().take();
+        self.settle();
+    }
+
+    /// The least card width, from the Review toolbar's cell slider
+    /// (React's `minW={cell}` at `Review.tsx:1356`).
+    pub fn set_min_w(&self, min_w: f32) {
+        if (min_w - self.min_w.get()).abs() < 0.5 {
+            return;
+        }
+        self.min_w.set(min_w);
         self.layout.borrow_mut().take();
         self.settle();
     }

@@ -19,7 +19,7 @@
 import { AppState, Startup, Status, UpdateState } from "globals.slint";
 import { Theme, MenuFit } from "theme.slint";
 import {
-    Icon, ToastNote, ToastHost, Sheet, ConfirmSheet, EmptyState, TipLayer,
+    Icon, Segmented, ToastNote, ToastHost, Sheet, ConfirmSheet, EmptyState, TipLayer,
 } from "controls.slint";
 import { Splash } from "panel/splash.slint";
 import { SidePane, PaneEdge, FilmstripRegion } from "panel/panes.slint";
@@ -160,6 +160,14 @@ export struct AlbumRow {
     status: string,
 }
 
+/// One line of the sidebar activity block's expanded list, from the engine's
+/// `status` tasks: the work in plain words, its state word, and its detail.
+export struct ActivityLine {
+    label: string,
+    state: string,
+    detail: string,
+}
+
 /// The shell's own state: which sheet is up, which panes show and how wide,
 /// the sidebar's albums, the splash, and the toasts. `src/main.rs` is the only
 /// writer, so a pane or a page never guesses. The title bar's crumbs and
@@ -214,6 +222,16 @@ export global Shell {
     in-out property <int> album-count: -1;
     /// Whether the Albums section is folded away.
     in-out property <bool> albums-folded: false;
+
+    // The sidebar activity block (React's `ActivityBlock`, pinned above the
+    // footer): the health badge's label and step line, and its expanded task
+    // list. `src/main.rs`'s tick fills these from `Status`; the tone is
+    // "ok", "busy", "warn" or "error".
+    in-out property <string> activity-label: @tr("Ready");
+    in-out property <string> activity-step: "";
+    in-out property <string> activity-tone: "ok";
+    in-out property <bool> activity-open: false;
+    in-out property <[ActivityLine]> activity-lines;
 
     /// The notes at the window's foot.
     in-out property <[ToastNote]> toasts;
@@ -440,10 +458,13 @@ export component App inherits Window {
     /// `src/hotkeys.rs` and sets `Shell.key-taken` when it answers.
     callback hotkey(string, bool, bool, bool, bool);
 
+    // The loupe and compare demo pages live in the stage slots below, so
+    // the empty plate must not cover them either.
     property <bool> no-slot: AppState.page != "library" && AppState.page != "review"
         && AppState.page != "scan" && AppState.page != "identify"
         && AppState.page != "known" && AppState.page != "benchmark"
-        && AppState.page != "settings" && AppState.page != "kit";
+        && AppState.page != "settings" && AppState.page != "kit"
+        && AppState.page != "loupe-demo" && AppState.page != "compare-demo";
     property <bool> in-album: AppState.page == "review" || AppState.page == "scan"
         || AppState.page == "identify";
     init => {
@@ -495,8 +516,20 @@ export component App inherits Window {
                 width: Shell.side-width;
                 title: @tr("Albums and filters");
 
-                // The screen's top slot is the screen's; the shell draws the
-                // album navigation around it.
+                // The screen's top slot is the screen's (Review's mode tabs,
+                // `ReviewSidebar.tsx:28-36`); the shell draws the album
+                // navigation around it.
+                if AppState.page == "review": Segmented {
+                    width: 100%;
+                    equal-width: true;
+                    label: @tr("View");
+                    options: ["grid", "loupe", "compare"];
+                    labels: [@tr("Grid"), @tr("Loupe"), @tr("Compare")];
+                    tips: [@tr("Grid (G)"), @tr("Loupe (E)"), @tr("Compare (C)")];
+                    current <=> ReviewTopState.view;
+                    selected(option) => { ReviewTopState.view-picked(option); }
+                }
+
                 SideRow {
                     has-icon: true;
                     icon: @image-url("icons/images.svg");
@@ -546,6 +579,123 @@ export component App inherits Window {
                     vertical-stretch: AppState.page == "review" ? 0 : 1;
                     background: transparent;
                 }
+                // The activity block, pinned above the footer (React's
+                // `ActivityBlock` collapsed form): a tone dot, the health
+                // label, the running step or the waiting count, and the
+                // "…" that opens its task list inline.
+                Rectangle {
+                    height: max(act-row.preferred-height, 24px);
+                    background: transparent;
+                    // Under the layout, so the "…" button above it keeps its
+                    // own press and hover; both toggle the same list.
+                    TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => { Shell.activity-open = !Shell.activity-open; }
+                    }
+                    HorizontalLayout {
+                        padding-left: Theme.space-2;
+                        padding-right: Theme.space-1;
+                        spacing: Theme.space-2;
+                        cross-axis-alignment: center;
+                        Rectangle {
+                            width: 7px;
+                            height: 7px;
+                            border-radius: 4px;
+                            background: Shell.activity-tone == "error" ? Theme.warn-red
+                                : Shell.activity-tone == "warn" ? Theme.warn-yellow
+                                : Shell.activity-tone == "busy" ? Theme.accent-text
+                                : Theme.ok-green;
+                        }
+                        act-row := HorizontalLayout {
+                            horizontal-stretch: 1;
+                            spacing: Theme.space-2;
+                            alignment: start;
+                            cross-axis-alignment: center;
+                            Text {
+                                accessible-role: text;
+                                accessible-label: Shell.activity-label;
+                                text: Shell.activity-label;
+                                color: Theme.text;
+                                font-size: Theme.font-sm;
+                                font-weight: Theme.weight-medium;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            if Shell.activity-step != "": Text {
+                                accessible-role: none;
+                                text: Shell.activity-step;
+                                color: Theme.text-muted;
+                                font-size: Theme.font-xs;
+                                vertical-alignment: center;
+                                overflow: elide;
+                                horizontal-stretch: 1;
+                            }
+                        }
+                        Rectangle {
+                            width: 24px;
+                            height: 24px;
+                            border-radius: Theme.radius-sm;
+                            background: more-area.has-hover ? Theme.hover : transparent;
+                            accessible-role: button;
+                            accessible-label: @tr("Activity and setup");
+                            accessible-action-default => { Shell.activity-open = !Shell.activity-open; }
+                            Icon {
+                                source: @image-url("icons/ellipsis.svg");
+                                icon-size: 15px;
+                                tint: Theme.text-secondary;
+                                x: (parent.width - self.width) / 2;
+                                y: (parent.height - self.height) / 2;
+                            }
+                            more-area := TouchArea {
+                                mouse-cursor: MouseCursor.pointer;
+                                clicked => { Shell.activity-open = !Shell.activity-open; }
+                            }
+                        }
+                    }
+                }
+                if Shell.activity-open: VerticalLayout {
+                    spacing: 2px;
+                    padding-left: Theme.space-2;
+                    padding-right: Theme.space-2;
+                    if Shell.activity-lines.length == 0: Text {
+                        text: @tr("Nothing finished yet");
+                        color: Theme.text-muted;
+                        font-size: Theme.font-xs;
+                        wrap: word-wrap;
+                    }
+                    for line in Shell.activity-lines: VerticalLayout {
+                        spacing: 0px;
+                        HorizontalLayout {
+                            spacing: Theme.space-2;
+                            alignment: start;
+                            cross-axis-alignment: center;
+                            Text {
+                                accessible-role: none;
+                                text: line.label;
+                                color: Theme.text;
+                                font-size: Theme.font-xs;
+                                font-weight: Theme.weight-medium;
+                                vertical-alignment: center;
+                                overflow: elide;
+                                horizontal-stretch: 1;
+                            }
+                            Text {
+                                accessible-role: none;
+                                text: line.state;
+                                color: Theme.text-muted;
+                                font-size: Theme.font-xs;
+                                vertical-alignment: center;
+                            }
+                        }
+                        if line.detail != "": Text {
+                            accessible-role: none;
+                            text: line.detail;
+                            color: Theme.text-muted;
+                            font-size: Theme.font-xs;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
                 SideRow {
                     has-icon: true;
                     icon: @image-url("icons/plus.svg");
@@ -560,6 +710,16 @@ export component App inherits Window {
                     dot: Status.model-updates > 0 ? "update" : "";
                     active: AppState.page == "settings";
                     clicked => { Shell.open-settings(); }
+                }
+                SideRow {
+                    has-icon: true;
+                    icon: @image-url("icons/keyboard.svg");
+                    label: @tr("Shortcuts");
+                    note: "?";
+                    clicked => {
+                        Shell.sheet = "shortcuts";
+                        Shell.sheet-shortcuts = true;
+                    }
                 }
             }
             if Shell.side-live: PaneEdge {
