@@ -810,11 +810,14 @@ component PcChoice inherits Rectangle {
     border-width: 1px;
     border-color: AiState.pc-in-use ? Theme.border-strong : Theme.border;
     background: Theme.raised;
+    // No height binding: the card takes its content's height, so when the
+    // row stretches both choice cards to the taller one's height this
+    // card's rows still cluster at its top instead of spreading out to
+    // fill the plate (the helper card's empty middle).
     pc := VerticalLayout {
         x: Theme.space-4;
         y: Theme.space-4;
         width: parent.width - 2 * Theme.space-4;
-        height: parent.height - 2 * Theme.space-4;
         spacing: Theme.space-2;
         HorizontalLayout {
             spacing: Theme.space-2;
@@ -906,11 +909,12 @@ component OnlineChoice inherits Rectangle {
     border-width: 1px;
     border-color: AiState.online-in-use ? Theme.border-strong : Theme.border;
     background: Theme.raised;
+    // Content height only, as in `PcChoice`: the "Other helper" card is
+    // rows at its top in React, not a plate stretched to its neighbour.
     online := VerticalLayout {
         x: Theme.space-4;
         y: Theme.space-4;
         width: parent.width - 2 * Theme.space-4;
-        height: parent.height - 2 * Theme.space-4;
         spacing: Theme.space-2;
         HorizontalLayout {
             spacing: Theme.space-2;
@@ -1107,7 +1111,6 @@ component BuiltinCard inherits Rectangle {
         x: Theme.space-4;
         y: Theme.space-4;
         width: parent.width - 2 * Theme.space-4;
-        height: parent.height - 2 * Theme.space-4;
         spacing: Theme.space-2;
         Head {
             name: AiState.builtin-name;
@@ -1513,7 +1516,6 @@ component AiConcurrency inherits Rectangle {
         x: Theme.space-4;
         y: Theme.space-4;
         width: parent.width - 2 * Theme.space-4;
-        height: parent.height - 2 * Theme.space-4;
         spacing: Theme.space-2;
         HorizontalLayout {
             spacing: Theme.space-2;
@@ -2114,7 +2116,14 @@ component AiCardBody inherits VerticalLayout {
 /// frame, but no scroll pane of its own — the Settings page already
 /// scrolls, and a nested pane trapped the wheel (L51a).
 export component AiSettingsCardView inherits Rectangle {
+    // Both sizes, deliberately: the Settings page's column heights itself
+    // from its stack's preferred height, and a preferred-only child
+    // inside that stack's conditional slot stopped growing the stack
+    // once the card filled in — the column stayed at its first height
+    // and the card's drawn rows overflowed past its foot, bottom-aligned
+    // like a pane opened mid-card. An explicit height tracks forward.
     preferred-height: body.preferred-height + Theme.space-4 + Theme.space-6;
+    height: body.preferred-height + Theme.space-4 + Theme.space-6;
     border-radius: Theme.radius-lg;
     border-width: 1px;
     border-color: Theme.border;
@@ -2147,7 +2156,9 @@ export component AiSettingsCardView inherits Rectangle {
 }
 
 /// The standalone page (`--page ai-settings`): the card in its own centred
-/// scroll column, as L52a drew it.
+/// scroll column, as L52a drew it. The Settings page hosts the same card
+/// when the shell routes here (see `src/main.rs`); this view remains the
+/// card's own QA plate.
 export component AiSettingsView inherits Rectangle {
     width: 100%;
     height: 100%;
@@ -2167,4 +2178,6 @@ export component AiSettingsView inherits Rectangle {
             }
         }
     }
+    // The pane opens at its top: `ScrollPane` pins it there until the
+    // person scrolls (see `ui/controls.slint`).
 }

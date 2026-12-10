@@ -2133,7 +2133,10 @@ impl Mock {
                 "people",
                 "People",
                 vec!["people", "faces", "expressions", "pets"],
-                false,
+                // Published in the mock, as React's mock marks it
+                // (`frontend/src/lib/mock.ts:57`), so the card can show an
+                // installed reader and a missing one at the same time.
+                true,
             ),
             (
                 "sport",

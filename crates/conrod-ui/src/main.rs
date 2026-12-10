@@ -114,8 +114,17 @@ fn run() -> Result<(), String> {
     // window on Library (or the wizard) by itself.
     let route = navigation::route(&cli.page)
         .ok_or_else(|| format!("--page {}: no such page", cli.page))?;
+    // `--page ai-settings` is the Settings page's AI models tab (React has
+    // no page of its own for the card): the shell, the settings nav and the
+    // save bar come with it, and the tab preset below opens Photo reading.
+    let ai_settings_page = route.page == Page::AiSettings;
+    let shell_page = if ai_settings_page {
+        Page::Settings
+    } else {
+        route.page
+    };
     let shell = Rc::new(RefCell::new(ShellState::new(
-        route.page,
+        shell_page,
         route.view,
         !cli.page_given,
         cli.page.eq_ignore_ascii_case("splash"),
@@ -187,9 +196,17 @@ fn run() -> Result<(), String> {
     } else {
         None
     };
+    let settings_tab = cli
+        .tab
+        .as_deref()
+        .or(if ai_settings_page {
+            Some("photo-reading")
+        } else {
+            None
+        });
     let settings = screens::settings::install(
         &app,
-        cli.tab.as_deref(),
+        settings_tab,
         seed,
         exec.clone(),
         // The page's own handle on the prefs file, for the Display rows; the
@@ -676,7 +693,6 @@ fn run() -> Result<(), String> {
                 }
                 land(&app, &mut state, adopted.get());
                 watch_scans(&app, &mut state);
-                publish_activity(&app);
                 if app.global::<UpdateState>().get_confirm_needed()
                     && !app.global::<Shell>().get_sheet_confirm()
                 {
@@ -699,6 +715,85 @@ fn run() -> Result<(), String> {
                     }
                 }
                 app.set_task_progress(progress);
+                // The title bar's album and photo words follow the screens
+                // that own them, and the sidebar activity block follows the
+                // engine's tasks (`health_status`, as React's badge does;
+                // model readiness is not in `Status`, so an idle badge
+                // reads Ready until a setup lane feeds it the model rows).
+                refresh_crumbs(&app, &mut state);
+                {
+                    let shell = app.global::<Shell>();
+                    let tasks: Vec<conrod_view::types::Task> = status
+                        .get_tasks()
+                        .iter()
+                        .map(|task| conrod_view::types::Task {
+                            id: task.id as i64,
+                            label: task.label.to_string(),
+                            detail: task.detail.to_string(),
+                            state: task.state.to_string(),
+                            done: task.done as i64,
+                            total: task.total as i64,
+                            elapsed: Some(task.elapsed as f64),
+                            eta: (task.eta >= 0.0).then_some(task.eta as f64),
+                            error: (!task.error.is_empty()).then(|| task.error.to_string()),
+                            parked: None,
+                            stage_parked: None,
+                        })
+                        .collect();
+                    let health = conrod_view::health::health_status(Some(&tasks), None);
+                    let running = tasks
+                        .iter()
+                        .any(|task| task.state == "running" || task.state == "paused");
+                    let active_job = status.get_active_job();
+                    let label = if running && active_job >= 0 {
+                        shell
+                            .get_albums()
+                            .iter()
+                            .find(|album| album.id == active_job)
+                            .map(|album| album.label.to_string())
+                            .unwrap_or_else(|| health.label.clone())
+                    } else {
+                        health.label.clone()
+                    };
+                    let waiting = status.get_queue().row_count();
+                    let step = if running {
+                        health.label.clone()
+                    } else if waiting > 0 {
+                        conrod_view::i18n::tn(
+                            "{count} album waiting",
+                            "{count} albums waiting",
+                            waiting as f64,
+                            Some(&[("count", waiting.to_string())]),
+                            None,
+                        )
+                    } else {
+                        String::new()
+                    };
+                    shell.set_activity_label(label.into());
+                    shell.set_activity_step(step.into());
+                    shell.set_activity_tone(health.tone.into());
+                    let lines: Vec<ActivityLine> = tasks
+                        .iter()
+                        .map(|task| {
+                            let detail = match &task.error {
+                                Some(error) if !error.is_empty() => error.clone(),
+                                _ if !task.detail.is_empty() => task.detail.clone(),
+                                _ if task.total > 0 => format!(
+                                    "{} of {}",
+                                    conrod_view::i18n::fmt_number(task.done as f64),
+                                    conrod_view::i18n::fmt_number(task.total as f64)
+                                ),
+                                _ => String::new(),
+                            };
+                            ActivityLine {
+                                label: conrod_view::health::work_label(&task.label).into(),
+                                state: task.state.clone().into(),
+                                detail: detail.into(),
+                            }
+                        })
+                        .collect();
+                    shell.set_activity_lines(model(lines));
+                }
                 state.prefs.flush_if_due(Instant::now());
             },
         );
@@ -829,6 +924,65 @@ fn window_box(app: &App) -> (f64, f64) {
     )
 }
 
+/// The open album's label and the selected frame's file name, for the
+/// title bar's crumbs (`Library › Album › Photo`, `App.tsx`). Review takes
+/// both from the screens that own them — the toolbar's album label and the
+/// body decide strip's frame — because the shell's job is unset on a
+/// `--page review` start; the worker pages take the shell's open album.
+fn crumb_parts(app: &App, state: &ShellState) -> (Option<String>, Option<String>) {
+    let from_shell = state.job.and_then(|id| {
+        app.global::<Shell>()
+            .get_albums()
+            .iter()
+            .find(|album| album.id as i64 == id)
+            .map(|album| album.label.to_string())
+    });
+    let album = if state.page == Page::Review {
+        let top = app.global::<ReviewTopState>().get_album().to_string();
+        if top.is_empty() {
+            from_shell
+        } else {
+            Some(top)
+        }
+    } else {
+        from_shell
+    };
+    let photo = if state.page == Page::Review {
+        let name = app.global::<ReviewBodyState>().get_frame_name().to_string();
+        if name.is_empty() {
+            None
+        } else {
+            Some(name)
+        }
+    } else {
+        None
+    };
+    (album, photo)
+}
+
+/// Rewrite the title bar's crumbs when the open album or the selected
+/// frame has moved since `set_page` read them (the shell tick calls this,
+/// so a frame change reaches the strip within a beat).
+fn refresh_crumbs(app: &App, state: &mut ShellState) {
+    let (album, photo) = crumb_parts(app, state);
+    let want = navigation::crumbs(state.page, album.as_deref(), photo.as_deref());
+    if want == state.crumbs {
+        return;
+    }
+    state.crumbs = want;
+    state.crumb_targets = crumb_targets(state.page);
+    let rows: Vec<Breadcrumb> = state
+        .crumbs
+        .iter()
+        .map(|crumb| Breadcrumb {
+            label: crumb.label.as_str().into(),
+            clickable: crumb.clickable,
+            mono: crumb.mono,
+        })
+        .collect();
+    app.set_crumbs(model(rows));
+}
+
 /// Show a page: the slot's id in `AppState`, the title bar's crumbs, and the
 /// panes that mode can have.
 fn set_page(app: &App, state: &mut ShellState, page: Page) {
@@ -844,7 +998,8 @@ fn set_page(app: &App, state: &mut ShellState, page: Page) {
     }
     app.global::<AppState>().set_page(page.id().into());
     app.global::<Shell>().set_review_view(state.view.into());
-    state.crumbs = navigation::crumbs(page, None, None);
+    let (crumb_album, crumb_photo) = crumb_parts(app, state);
+    state.crumbs = navigation::crumbs(page, crumb_album.as_deref(), crumb_photo.as_deref());
     state.crumb_targets = crumb_targets(page);
     let rows: Vec<Breadcrumb> = state
         .crumbs
@@ -1073,101 +1228,6 @@ fn watch_scans(app: &App, state: &mut ShellState) {
 /// tasks (`conrod_view::health`), the running album's name while a scan or
 /// reading runs, and the queue's length while waiting. Written only when a
 /// word changes, so the 250 ms tick stays quiet.
-fn publish_activity(app: &App) {
-    let status = app.global::<Status>();
-    let tasks: Vec<conrod_view::types::Task> = status
-        .get_tasks()
-        .iter()
-        .map(|task| conrod_view::types::Task {
-            id: task.id as i64,
-            label: task.label.to_string(),
-            detail: task.detail.to_string(),
-            state: task.state.to_string(),
-            done: task.done as i64,
-            total: task.total as i64,
-            elapsed: Some(task.elapsed as f64),
-            eta: if task.eta < 0.0 {
-                None
-            } else {
-                Some(task.eta as f64)
-            },
-            error: if task.error.is_empty() {
-                None
-            } else {
-                Some(task.error.to_string())
-            },
-            ..Default::default()
-        })
-        .collect();
-    let health = conrod_view::health::health_status(Some(&tasks), None);
-    let active_job = status.get_active_job();
-    let scan = app.global::<ScanLive>();
-    let scan_state = scan.get_state().to_string();
-    let scan_running = scan_state == "running" || scan_state == "paused";
-    let identify = app.global::<IdentifyLive>();
-    let identify_running = identify.get_state() == "running";
-    let running = active_job >= 0
-        || scan_running
-        || identify_running
-        || tasks
-            .iter()
-            .any(|task| task.state == "running" || task.state == "paused");
-    let shell = app.global::<Shell>();
-    let (title, tone, job, step) = if running {
-        let job = if active_job >= 0 {
-            active_job
-        } else if scan_running {
-            scan.get_job_id()
-        } else if identify_running {
-            identify.get_job_id()
-        } else {
-            -1
-        };
-        let label = shell
-            .get_albums()
-            .iter()
-            .find(|album| album.id == job)
-            .map(|album| album.label.to_string());
-        let tone = if health.tone == "ok" {
-            "busy".to_string()
-        } else {
-            health.tone.to_string()
-        };
-        (
-            label.unwrap_or_else(|| health.label.clone()),
-            tone,
-            job,
-            health.detail.clone(),
-        )
-    } else {
-        let queued = status.get_queue().row_count();
-        let step = if queued > 0 {
-            conrod_view::i18n::t(
-                "{count} waiting",
-                Some(&[(
-                    "count",
-                    conrod_view::format::plural(queued as i64, "album", "albums"),
-                )]),
-                None,
-            )
-        } else {
-            String::new()
-        };
-        (health.label.clone(), health.tone.to_string(), -1, step)
-    };
-    if shell.get_activity_title().as_str() != title {
-        shell.set_activity_title(title.into());
-    }
-    if shell.get_activity_step().as_str() != step {
-        shell.set_activity_step(step.into());
-    }
-    if shell.get_activity_tone().as_str() != tone {
-        shell.set_activity_tone(tone.into());
-    }
-    if shell.get_activity_job() != job {
-        shell.set_activity_job(job);
-    }
-}
 
 /// Remember this build's release notes as opened.
 fn mark_seen(app: &App, state: &mut ShellState) {

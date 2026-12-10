@@ -16,7 +16,7 @@
 
 import { Theme } from "../theme.slint";
 import { Button, ButtonKind, Icon, IconButton } from "../controls.slint";
-import { Filmstrip, FilmFrame, StripPlace, StarGlyph } from "filmstrip.slint";
+import { Filmstrip, FilmFrame, StripPlace } from "filmstrip.slint";
 
 /// One detection box, placed in the stage's pixels by the Rust side: the
 /// frame's fraction of the photo mapped through the zoom, and what it read.
@@ -116,21 +116,6 @@ export global LoupeState {
     // The strip's arithmetic, answered from `conrod_view::strip`.
     pure callback strip-place(int, int) -> StripPlace;
     pure callback strip-length(int) -> length;
-}
-
-/// The star row: read-only, the frame's rating in the accent.
-component StarRow inherits Rectangle {
-    in property <int> value: 0;
-    in property <int> most: 5;
-    in property <length> star: 13px;
-    width: root.most * root.star;
-    height: root.star;
-    for i in root.most: StarGlyph {
-        x: i * root.star;
-        width: root.star;
-        height: root.star;
-        filled: i < root.value;
-    }
 }
 
 /// A pill over the picture: a stage control with its key, lit when on.
@@ -313,21 +298,26 @@ export component Loupe inherits Rectangle {
             border-color: #00000080;
             background: transparent;
         }
+        // The label plate sits on the box's top-left corner, light with
+        // dark words, as React's `.box-label` plates are drawn
+        // (`screens.css:459-464`; the vehicle plate tone is the common
+        // case here).
         plate := Rectangle {
             visible: root.show-labels || b.focused;
             x: 0px;
-            y: b.y < 16px ? 0px : -15px;
+            y: 0px;
             width: box-label.preferred-width + 8px;
             height: 14px;
             border-radius: 2px;
-            background: Theme.detection-label-bg;
+            background: #d4d4d8;
             box-label := Text {
                 x: 4px;
                 y: 0;
                 height: parent.height;
                 text: b.label;
-                color: #ffffff;
+                color: #0f0f10;
                 font-size: 9px;
+                font-weight: Theme.weight-medium;
                 vertical-alignment: center;
             }
         }
@@ -441,8 +431,11 @@ export component LoupePage inherits Rectangle {
     background: Theme.canvas;
     clip: true;
 
-    // The stage's share: the window less the filmstrip's section.
-    property <length> stage-height: root.height - (LoupeState.strip-hidden ? 0px : LoupeState.strip-height);
+    // The stage's share: the window less the filmstrip's section. The
+    // strip keeps a floor under its stored height so its names row is
+    // never clipped at the window's foot.
+    property <length> strip-h: LoupeState.strip-hidden ? 0px : max(LoupeState.strip-height, 132px);
+    property <length> stage-height: root.height - root.strip-h;
 
     stage := Loupe {
         y: 0;
@@ -503,30 +496,49 @@ export component LoupePage inherits Rectangle {
         clicked => { LoupeState.step-frame(1); }
     }
 
-    // The outlines and labels pills, top left.
-    HorizontalLayout {
-        x: Theme.space-3;
+    // The outlines and labels pills, top right in their plate, as React's
+    // `.viewer-stage-controls` are (`screens.css:501-514`). The plate's
+    // width is the row's own: a bare layout here fills the stage and
+    // anchored its pills at the left edge instead.
+    Rectangle {
+        x: parent.width - pills.preferred-width - Theme.space-3;
         y: Theme.space-3;
-        spacing: Theme.space-2;
-        StagePill {
-            text: @tr("Outlines");
-            shortcut: "O";
-            on: LoupeState.show-boxes;
-            clicked => { LoupeState.toggle-boxes(); }
-        }
-        if LoupeState.show-boxes: StagePill {
-            text: @tr("Labels");
-            shortcut: "L";
-            on: LoupeState.show-labels;
-            clicked => { LoupeState.toggle-labels(); }
+        width: pills.preferred-width;
+        height: pills.preferred-height;
+        background: transparent;
+        pills := HorizontalLayout {
+            spacing: Theme.space-2;
+            StagePill {
+                text: @tr("Outlines");
+                shortcut: "O";
+                on: LoupeState.show-boxes;
+                clicked => { LoupeState.toggle-boxes(); }
+            }
+            if LoupeState.show-boxes: StagePill {
+                text: @tr("Labels");
+                shortcut: "L";
+                on: LoupeState.show-labels;
+                clicked => { LoupeState.toggle-labels(); }
+            }
         }
     }
 
-    // The keeper or rejected pill, under them.
+    // Back to the grid, when there is one: React's Grid button and G, at
+    // the stage's top left (`.loupe-close`, `screens.css:474`).
+    if LoupeState.closable: StagePill {
+        x: Theme.space-3;
+        y: Theme.space-3;
+        text: @tr("Grid");
+        shortcut: "G";
+        clicked => { LoupeState.close(); }
+    }
+
+    // The keeper or rejected pill, beside the Grid pill on the same row
+    // (`.loupe-state`, `screens.css:477-480`).
     Rectangle {
         visible: LoupeState.kept || LoupeState.rejected;
-        x: Theme.space-3;
-        y: Theme.space-3 + 30px;
+        x: Theme.space-3 + (LoupeState.closable ? 84px : 0px);
+        y: Theme.space-3;
         width: state-words.preferred-width + 16px;
         height: 20px;
         border-radius: 10px;
@@ -543,35 +555,11 @@ export component LoupePage inherits Rectangle {
         }
     }
 
-    // The stars, top right.
-    stars-plate := Rectangle {
-        x: parent.width - self.width - Theme.space-3;
-        y: Theme.space-3;
-        width: stars.width + 12px;
-        height: 22px;
-        border-radius: 11px;
-        background: #000000b3;
-        stars := StarRow {
-            x: 6px;
-            y: (parent.height - self.height) / 2;
-            value: LoupeState.rating;
-            most: LoupeState.meta-stars;
-            star: 10px;
-        }
-    }
-    // Back to the grid, when there is one: React's Grid button and G.
-    if LoupeState.closable: StagePill {
-        x: parent.width - stars-plate.width - self.width - 2 * Theme.space-3;
-        y: Theme.space-3;
-        text: @tr("Grid");
-        shortcut: "G";
-        clicked => { LoupeState.close(); }
-    }
-
-    // The zoom tools, floating along the bottom of the stage.
+    // The zoom tools, floating along the top centre of the stage, as
+    // React's `.zoom-tools` are (`base.css:407-425`).
     Rectangle {
         x: (parent.width - self.width) / 2;
-        y: stage.height - self.height - Theme.space-3;
+        y: Theme.space-3;
         width: tools.preferred-width + 8px;
         height: 36px;
         border-radius: Theme.radius-md;
@@ -617,14 +605,15 @@ export component LoupePage inherits Rectangle {
         }
     }
 
-    // The caption: the file, and where it sits in the burst.
+    // The caption: the file, and where it sits in the burst. Plain words
+    // along the stage's foot, as React's `.loupe-caption` strip is
+    // (`screens.css:472`): no plate of its own.
     Rectangle {
         x: Theme.space-3;
-        y: stage.height - self.height - Theme.space-3;
+        y: stage.height - self.height - Theme.space-2;
         width: min(caption-text.preferred-width + 16px, parent.width / 2);
         height: 22px;
-        border-radius: Theme.radius-sm;
-        background: #000000b3;
+        background: transparent;
         caption-text := Text {
             x: 8px;
             y: 0;
@@ -643,7 +632,7 @@ export component LoupePage inherits Rectangle {
     if !LoupeState.strip-hidden: Filmstrip {
         y: root.stage-height;
         width: parent.width;
-        height: LoupeState.strip-height;
+        height: root.strip-h;
         frames: LoupeState.frames;
         selected: LoupeState.selected;
         photo: LoupeState.strip-photo;

@@ -261,14 +261,17 @@ component InspTab inherits Rectangle {
 
 /// A small tag with its tone dot (`.tag`): the dot carries the tone, the
 /// words stay quiet except where React inks a confident moment full strength.
+/// Framing tags are plain words with a coloured dot (React's `.comp-labels`
+/// row reads that way at the baseline sizes); only a confident moment keeps
+/// its plate and inset line, and a "maybe" moment its dashed-feeling border.
 component TagChip inherits Rectangle {
     in property <InspectorTag> data;
     height: 22px;
     horizontal-stretch: 0;
     preferred-width: ink.preferred-width + dot.width + Theme.space-4;
     border-radius: Theme.radius-md;
-    background: root.data.tone == "maybe" ? transparent : Theme.raised;
-    border-width: root.data.tone == "maybe" ? 1px : 0px;
+    background: root.data.tone == "sure" ? Theme.raised : transparent;
+    border-width: root.data.tone == "maybe" || root.data.tone == "sure" ? 1px : 0px;
     border-color: Theme.border;
     accessible-role: text;
     accessible-label: root.data.text;
@@ -521,7 +524,12 @@ export component InspectorPanel inherits Rectangle {
                         }
                     }
 
-                    if InspectorState.show-moments: VerticalLayout {
+                    // The section exists only once there is something to say:
+                    // a judged-empty verdict, a tag, or the lift note. An
+                    // unjudged frame with none of those draws no block at
+                    // all (the React inspector baseline's Photo tab has no
+                    // Moments section, and Details follows Framing directly).
+                    if InspectorState.show-moments && (InspectorState.moments-none || InspectorState.moment-tags.length > 0 || InspectorState.lift-note != ""): VerticalLayout {
                         spacing: Theme.space-2;
                         SectionHead {
                             text: @tr("Moments");
