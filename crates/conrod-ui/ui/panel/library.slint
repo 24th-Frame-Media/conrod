@@ -48,6 +48,15 @@ export struct LibraryCardRow {
     rescan-disabled: bool,
 }
 
+/// One row of the sidebar's Status filter, from
+/// `conrod_view::library::status_counts`: the filter's value, its words and
+/// how many albums it would show.
+export struct StatusFilterRow {
+    value: string,
+    label: string,
+    count: int,
+}
+
 /// Everything the page draws. The controller fills it from the ported library
 /// view; the Slint tree only lays it out.
 export global LibraryState {
@@ -61,6 +70,9 @@ export global LibraryState {
     /// The one status filter, set by the shell's sidebar (L34b) through
     /// `status-filter`.
     in-out property <string> status: "all";
+    /// The sidebar Status section's rows, counts included; the shell draws
+    /// them and asks through `status-filter`.
+    in-out property <[StatusFilterRow]> status-rows;
     in-out property <string> search;
     in-out property <[string]> sort-labels;
     in-out property <int> sort-current: 0;
@@ -158,7 +170,7 @@ component StatusChip inherits Rectangle {
             height: 6px;
             border-radius: 3px;
             background: root.tone == "ready" ? Theme.ok-green
-                : root.tone == "busy" ? Theme.accent
+                : root.tone == "busy" ? Theme.ok-green
                 : root.tone == "warn" ? Theme.warn-yellow
                 : root.tone == "bad" ? Theme.warn-red
                 : Theme.text-muted;
@@ -311,10 +323,9 @@ component AlbumCard inherits Rectangle {
             return reject;
         }
     }
-    ta := TipArea {
+    ta := TouchArea {
         width: 100%;
         height: 100%;
-        words: root.card.root-path;
         mouse-cursor: MouseCursor.pointer;
         clicked => {
             fs.focus();
@@ -412,6 +423,20 @@ component AlbumCard inherits Rectangle {
         font-weight: Theme.weight-medium;
         vertical-alignment: center;
         overflow: elide;
+    }
+    // The folder path is the name's tip only (React's `title={job.root}` on
+    // `.lib-name`), never the whole card's: resting anywhere on the cover
+    // must not raise it.
+    name-tip := TipArea {
+        y: root.cover-h + 10px;
+        width: 100%;
+        height: 18px;
+        words: root.card.root-path;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            fs.focus();
+            root.opened(root.card.id);
+        }
     }
     Text {
         accessible-role: none;
@@ -630,7 +655,7 @@ component ScreenBar inherits Rectangle {
             }
             Button {
                 text: @tr("Statistics");
-                kind: ButtonKind.ghost;
+                kind: ButtonKind.secondary;
                 tip: @tr("Totals across every album");
                 clicked => { LibraryState.statistics(); }
             }

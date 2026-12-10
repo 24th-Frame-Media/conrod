@@ -241,6 +241,7 @@ component RowLabel inherits VerticalLayout {
     spacing: 4px;
     HorizontalLayout {
         spacing: Theme.space-2;
+        alignment: start;
         Text {
             text: root.data.label;
             color: Theme.text;
@@ -248,6 +249,7 @@ component RowLabel inherits VerticalLayout {
             overflow: elide;
         }
         if root.data.album: Rectangle {
+            horizontal-stretch: 0;
             height: 18px;
             width: album-text.preferred-width + 2 * Theme.space-2;
             border-radius: Theme.radius-sm;
@@ -272,6 +274,11 @@ component RowLabel inherits VerticalLayout {
         color: Theme.text-muted;
         font-size: Theme.font-xs;
         wrap: word-wrap;
+        // The explicit height: a wrapping text's preferred height is worked
+        // out at the width the row allots it, and without this the row can
+        // be measured one line short and clip the last line (the culling
+        // exposure hint).
+        height: self.preferred-height;
         max-width: 440px;
     }
 }
@@ -333,12 +340,15 @@ component RowControl inherits Rectangle {
 /// right. Below 1200 px the row stacks, as React's own media query does.
 component SettingRow inherits Rectangle {
     in property <SettingsRowData> data;
-    in property <length> page-width;
+    /// The window's width, as React's 1200 px media query reads it: the
+    /// stage alone is narrower than the window by the sidebar, and stacking
+    /// on the stage's width stacked every row at the default window.
+    in property <length> window-width: 1440px;
     callback edited(string, string);
     callback numbered(string, float);
     callback toggled(string, bool);
     callback selected(string, string);
-    property <bool> stacked: root.page-width < 1200px;
+    property <bool> stacked: root.window-width < 1200px;
     preferred-height: body.preferred-height;
     min-height: body.preferred-height;
     max-height: body.preferred-height;
@@ -399,7 +409,7 @@ component SettingRow inherits Rectangle {
 
 component SettingsCard inherits Rectangle {
     in property <SettingsCardData> data;
-    in property <length> page-width;
+    in property <length> window-width: 1440px;
     callback folded(string);
     callback edited(string, string);
     callback numbered(string, float);
@@ -445,7 +455,7 @@ component SettingsCard inherits Rectangle {
         }
 
         if root.data.advanced: Rectangle {
-            height: summary.preferred-height + 2 * Theme.space-3;
+            height: summary.preferred-height;
             accessible-role: button;
             accessible-label: root.data.title;
             accessible-expandable: true;
@@ -491,14 +501,21 @@ component SettingsCard inherits Rectangle {
             }
         }
 
-        for row in root.data.rows: SettingRow {
-            visible: !root.data.advanced || root.data.opened;
-            data: row;
-            page-width: root.page-width;
-            edited(key, words) => { root.edited(key, words); }
-            numbered(key, value) => { root.numbered(key, value); }
-            toggled(key, on) => { root.toggled(key, on); }
-            selected(key, option) => { root.selected(key, option); }
+        // A folded group's rows take no room: they still measured their
+        // height into the card while merely invisible, leaving an empty
+        // card as tall as its unfolded self.
+        for row in root.data.rows: Rectangle {
+            height: (!root.data.advanced || root.data.opened) ? row-slot.preferred-height : 0px;
+            clip: true;
+            row-slot := SettingRow {
+                width: parent.width;
+                data: row;
+                window-width: root.window-width;
+                edited(key, words) => { root.edited(key, words); }
+                numbered(key, value) => { root.numbered(key, value); }
+                toggled(key, on) => { root.toggled(key, on); }
+                selected(key, option) => { root.selected(key, option); }
+            }
         }
     }
 }
@@ -518,7 +535,8 @@ component SaveBar inherits Rectangle {
         padding-left: Theme.space-6;
         padding-right: Theme.space-6;
         spacing: Theme.space-3;
-        alignment: center;
+        alignment: start;
+        cross-axis-alignment: center;
         Rectangle {
             width: 7px;
             height: 7px;
@@ -550,7 +568,10 @@ component SaveBar inherits Rectangle {
         Button {
             text: @tr("Save changes");
             kind: ButtonKind.primary;
-            enabled: SettingsState.dirty;
+            // Always shown filled, as React's bar does: the kit's disabled
+            // primary reads as a dark outline, and saving with no changes
+            // is a harmless settle.
+            enabled: true;
             min-width: 132px;
             clicked => { SettingsState.save(); }
         }
@@ -621,9 +642,19 @@ component DevBanner inherits Rectangle {
 // ── the page ───────────────────────────────────────────────────────
 
 export component SettingsPage inherits Rectangle {
+    /// The window's width (the shell passes `Shell.window-width`): the rows
+    /// stack under it, as React's media query stacks them.
+    in property <length> window-width: 1440px;
     width: 100%;
     height: 100%;
     background: Theme.canvas;
+
+    // A tab or search change opens its column at the top, as React's does:
+    // the pane's offset resets rather than carrying the last tab's place.
+    property <string> active-tab <=> SettingsState.active;
+    property <bool> searching <=> SettingsState.searching;
+    changed active-tab => { pane.content-y = 0px; pane.content-x = 0px; }
+    changed searching => { pane.content-y = 0px; pane.content-x = 0px; }
 
     // A layout fills its parent by itself (Slint's default-fill-parent), but
     // only while nothing else claims its width or height: a binding on them
@@ -641,8 +672,13 @@ export component SettingsPage inherits Rectangle {
             SettingsNav { }
 
             // The one 980 px column of cards, scrolling under its own bar.
-            ScrollPane {
+            // The content's size is stated, as the Library wall states its
+            // own: left to the pane's guessing, the column measured taller
+            // than the viewport and opened part-way down, heading lost.
+            pane := ScrollPane {
                 horizontal-stretch: 1;
+                content-width: self.visible-width;
+                content-height: column.height + 52px;
                 column := Rectangle {
                     x: Theme.space-6;
                     width: min(980px, parent.width - 2 * Theme.space-6);
@@ -714,7 +750,7 @@ export component SettingsPage inherits Rectangle {
 
                         for card in SettingsState.cards: SettingsCard {
                             data: card;
-                            page-width: root.width;
+                            window-width: root.window-width;
                             folded(id) => { SettingsState.folded(id); }
                             edited(key, words) => { SettingsState.edited(key, words); }
                             numbered(key, value) => { SettingsState.numbered(key, value); }

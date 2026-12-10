@@ -414,8 +414,11 @@ fn run() -> Result<(), String> {
     }
 
     // Once a day, off the start-up path: a signed update from the release's
-    // manifest (Phase 8.4).
-    update::launch_check(&app);
+    // manifest (Phase 8.4). A `--mock` run makes no network call: its
+    // snapshots stay deterministic and offline.
+    if !cli.mock {
+        update::launch_check(&app);
+    }
 
     let wizard_step = cli.step.unwrap_or(0);
     let adopt = slint::Timer::default();
@@ -666,6 +669,7 @@ fn run() -> Result<(), String> {
                 }
                 land(&app, &mut state, adopted.get());
                 watch_scans(&app, &mut state);
+                publish_activity(&app);
                 if app.global::<UpdateState>().get_confirm_needed()
                     && !app.global::<Shell>().get_sheet_confirm()
                 {
@@ -1058,6 +1062,106 @@ fn watch_scans(app: &App, state: &mut ShellState) {
     }
 }
 
+/// The sidebar activity block's words: the readiness title from the engine's
+/// tasks (`conrod_view::health`), the running album's name while a scan or
+/// reading runs, and the queue's length while waiting. Written only when a
+/// word changes, so the 250 ms tick stays quiet.
+fn publish_activity(app: &App) {
+    let status = app.global::<Status>();
+    let tasks: Vec<conrod_view::types::Task> = status
+        .get_tasks()
+        .iter()
+        .map(|task| conrod_view::types::Task {
+            id: task.id as i64,
+            label: task.label.to_string(),
+            detail: task.detail.to_string(),
+            state: task.state.to_string(),
+            done: task.done as i64,
+            total: task.total as i64,
+            elapsed: Some(task.elapsed as f64),
+            eta: if task.eta < 0.0 {
+                None
+            } else {
+                Some(task.eta as f64)
+            },
+            error: if task.error.is_empty() {
+                None
+            } else {
+                Some(task.error.to_string())
+            },
+            ..Default::default()
+        })
+        .collect();
+    let health = conrod_view::health::health_status(Some(&tasks), None);
+    let active_job = status.get_active_job();
+    let scan = app.global::<ScanLive>();
+    let scan_state = scan.get_state().to_string();
+    let scan_running = scan_state == "running" || scan_state == "paused";
+    let identify = app.global::<IdentifyLive>();
+    let identify_running = identify.get_state() == "running";
+    let running = active_job >= 0
+        || scan_running
+        || identify_running
+        || tasks
+            .iter()
+            .any(|task| task.state == "running" || task.state == "paused");
+    let shell = app.global::<Shell>();
+    let (title, tone, job, step) = if running {
+        let job = if active_job >= 0 {
+            active_job
+        } else if scan_running {
+            scan.get_job_id()
+        } else if identify_running {
+            identify.get_job_id()
+        } else {
+            -1
+        };
+        let label = shell
+            .get_albums()
+            .iter()
+            .find(|album| album.id == job)
+            .map(|album| album.label.to_string());
+        let tone = if health.tone == "ok" {
+            "busy".to_string()
+        } else {
+            health.tone.to_string()
+        };
+        (
+            label.unwrap_or_else(|| health.label.clone()),
+            tone,
+            job,
+            health.detail.clone(),
+        )
+    } else {
+        let queued = status.get_queue().row_count();
+        let step = if queued > 0 {
+            conrod_view::i18n::t(
+                "{count} waiting",
+                Some(&[(
+                    "count",
+                    conrod_view::format::plural(queued as i64, "album", "albums"),
+                )]),
+                None,
+            )
+        } else {
+            String::new()
+        };
+        (health.label.clone(), health.tone.to_string(), -1, step)
+    };
+    if shell.get_activity_title().as_str() != title {
+        shell.set_activity_title(title.into());
+    }
+    if shell.get_activity_step().as_str() != step {
+        shell.set_activity_step(step.into());
+    }
+    if shell.get_activity_tone().as_str() != tone {
+        shell.set_activity_tone(tone.into());
+    }
+    if shell.get_activity_job() != job {
+        shell.set_activity_job(job);
+    }
+}
+
 /// Remember this build's release notes as opened.
 fn mark_seen(app: &App, state: &mut ShellState) {
     let version = env!("CARGO_PKG_VERSION");
@@ -1325,6 +1429,15 @@ fn install_shell(app: &App, shell: Rc<RefCell<ShellState>>) {
         app.global::<Shell>().on_open_import(move || {
             if let Some(app) = weak.upgrade() {
                 open_sheet(&app, "import");
+            }
+        });
+    }
+
+    {
+        let weak = app.as_weak();
+        app.global::<Shell>().on_open_sheet(move |id| {
+            if let Some(app) = weak.upgrade() {
+                open_sheet(&app, &id);
             }
         });
     }

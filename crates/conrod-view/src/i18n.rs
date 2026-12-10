@@ -300,11 +300,18 @@ pub(crate) const MONTHS: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
 
+/// The month words `Intl.DateTimeFormat` (en-GB) gives `fmt_date`: September
+/// is "Sept" there, where the shot formatters' own lists keep "Sep"
+/// (`frontend/src/lib/shot.mjs`).
+const MONTHS_INTL: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sept", "Oct", "Nov", "Dec",
+];
+
 /// A short date in the fixed English words the app has always shown.
 pub fn fmt_date(value_ms: f64) -> String {
     match utc_parts(value_ms / 1000.0) {
         Some((year, month, day, _, _, _)) => {
-            format!("{day} {} {year}", MONTHS[(month - 1) as usize])
+            format!("{day} {} {year}", MONTHS_INTL[(month - 1) as usize])
         }
         None => String::new(),
     }

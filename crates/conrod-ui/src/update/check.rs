@@ -70,10 +70,22 @@ pub fn config(channel: Channel) -> Config {
     }
 }
 
+/// A check failure in the words the settings card shows: the updater's own
+/// serde errors name wire fields ("missing field `format`"), which say
+/// nothing to the person reading them, so a manifest that cannot be read
+/// is named as such and anything else keeps its own words.
+fn friendly(error: String) -> String {
+    if error.contains("missing field") || error.contains("failed to parse") {
+        "The update information could not be read.".to_string()
+    } else {
+        error
+    }
+}
+
 /// The blocking check, on the caller's thread. `Ok(None)` is up to date.
 pub fn find(channel: Channel) -> Result<Option<Update>, String> {
     let found = cargo_packager_updater::check_update(current_version(), config(channel))
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| friendly(error.to_string()))?;
     // The crate compares versions too; keeping the rule here makes it testable
     // and visible: a manifest that names this build, or an older one, is not
     // an update.

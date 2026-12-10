@@ -895,6 +895,19 @@ pub fn sync(app: &App, draft: &Map<String, Value>, saved: &Map<String, Value>) {
             active: same_order(&order, wanted),
         })
         .collect();
+    state.set_preset_options(model(
+        PRESETS.iter().map(|(id, _, _)| SharedString::from(*id)).collect(),
+    ));
+    state.set_preset_labels(model(
+        PRESETS.iter().map(|(_, label, _)| SharedString::from(one(label))).collect(),
+    ));
+    state.set_preset_current(
+        PRESETS
+            .iter()
+            .find(|(_, _, wanted)| same_order(&order, wanted))
+            .map(|(id, _, _)| SharedString::from(*id))
+            .unwrap_or_default(),
+    );
     state.set_presets(model(presets));
 
     state.set_order_hint(

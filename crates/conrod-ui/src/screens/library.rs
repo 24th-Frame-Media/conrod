@@ -105,6 +105,11 @@ pub struct LibraryCtl {
     failed: RefCell<HashSet<i64>>,
     confirm_job: Cell<i64>,
     prompt_job: Cell<i64>,
+    /// The engine's own active slot (`status.activeJob`) and queue, as React
+    /// trusts them (`Library.tsx:150-152`): a stale `scanning` row in the
+    /// album list is not a running scan. None until the engine is attached.
+    active_job: RefCell<Option<i64>>,
+    queue: RefCell<Vec<i64>>,
     engine: RefCell<Option<Arc<dyn EngineApi>>>,
     /// The workers' answers, drained on the event-loop timer.
     commands: crossbeam_channel::Sender<CommandReply>,
@@ -146,6 +151,8 @@ impl LibraryCtl {
             failed: RefCell::new(HashSet::new()),
             confirm_job: Cell::new(-1),
             prompt_job: Cell::new(-1),
+            active_job: RefCell::new(None),
+            queue: RefCell::new(Vec::new()),
             engine: RefCell::new(None),
             commands,
             replies,
@@ -154,11 +161,9 @@ impl LibraryCtl {
     }
 
     fn jobs_context(&self) -> LibraryContext {
-        let jobs = self.jobs.borrow();
-        let active = jobs.iter().find(|job| job.status == "scanning").map(|job| job.id);
         LibraryContext {
-            active_job: active,
-            queue: Vec::new(),
+            active_job: *self.active_job.borrow(),
+            queue: self.queue.borrow().clone(),
         }
     }
 
@@ -339,6 +344,16 @@ impl LibraryCtl {
         ));
         state.set_sort_current(self.sort.get() as i32);
         state.set_status(status.clone().into());
+        state.set_status_rows(model(
+            view::status_counts(&jobs, &ctx)
+                .into_iter()
+                .map(|row| crate::StatusFilterRow {
+                    value: row.value.into(),
+                    label: row.label.into(),
+                    count: row.count as i32,
+                })
+                .collect(),
+        ));
 
         let menu = menu_of(&jobs, &ctx);
         state.set_menu_open_label(menu[0].label.clone().into());
@@ -1051,6 +1066,22 @@ pub fn attach(ctl: &Rc<LibraryCtl>, engine: Arc<dyn EngineApi>) {
             }
         }
     }
+    // The engine's active slot and queue, as React reads them from `status`
+    // (`App.tsx`'s `activeJob`/`queue`): a stopped album then offers "Resume
+    // scan" unless a scan is truly running elsewhere.
+    if let Ok(status) = engine.call("status", json!({})) {
+        if let Some(active) = status.get("activeJob").and_then(Value::as_i64) {
+            ctl.active_job.replace(Some(active));
+        }
+        if let Some(queue) = status.get("queue").and_then(Value::as_array) {
+            ctl.queue.replace(
+                queue
+                    .iter()
+                    .filter_map(Value::as_i64)
+                    .collect::<Vec<i64>>(),
+            );
+        }
+    }
     ctl.engine.replace(Some(engine));
     ctl.publish();
     ctl.apply_overlay(ctl.overlay.borrow().as_deref());
@@ -1234,7 +1265,15 @@ mod tests {
         }
         assert_eq!(count(&app, "Album options"), 4, "one overflow per album");
         assert!(count(&app, "Watch scan") > 0, "the scanning card's action");
-        assert!(count(&app, "Add to queue") > 0, "the stopped card's action");
+        // No scan is running (the engine's active slot is empty), so the
+        // stopped album offers to resume, as React's baseline does.
+        assert!(count(&app, "Resume scan") > 0, "the stopped card's action");
+        assert_eq!(count(&app, "Add to queue"), 0, "nothing is queued behind a scan");
+        assert_eq!(
+            count(&app, "Starts when the current scan finishes."),
+            0,
+            "no queue hint without a running scan"
+        );
     }
 
     #[test]

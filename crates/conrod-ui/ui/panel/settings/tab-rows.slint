@@ -76,36 +76,49 @@ export component TabRow inherits Rectangle {
         height: 1px;
         background: Theme.border;
     }
+    // The words take the row's spare width (a 300 px base that stretches)
+    // so the controls sit at its right edge; a row too narrow for that base
+    // and the control room wraps the controls under them, as React's media
+    // query stacks the row. Without the stretch the controls packed after
+    // the words' preferred width, stranded mid-card.
     body := FlexboxLayout {
         padding-top: 12px;
         padding-bottom: 12px;
         spacing: Theme.space-5;
         flex-wrap: wrap;
-        alignment: start;
-        copy := VerticalLayout {
+        alignment: space-between;
+        copy := Rectangle {
             horizontal-stretch: 1;
+            preferred-width: 300px;
             min-width: 0px;
-            spacing: 4px;
-            Text {
-                text: root.label;
-                color: root.danger ? Theme.warn-red : Theme.text;
-                font-size: Theme.font-sm;
-                overflow: elide;
-            }
-            if root.hint != "": Text {
-                text: root.hint;
-                color: Theme.text-muted;
-                font-size: Theme.font-xs;
-                wrap: word-wrap;
-                max-width: 520px;
+            background: transparent;
+            VerticalLayout {
+                spacing: 4px;
+                Text {
+                    text: root.label;
+                    color: root.danger ? Theme.warn-red : Theme.text;
+                    font-size: Theme.font-sm;
+                    overflow: elide;
+                }
+                if root.hint != "": Text {
+                    text: root.hint;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                    max-width: 520px;
+                }
             }
         }
-        controls := HorizontalLayout {
-            alignment: end;
-            cross-axis-alignment: center;
-            spacing: Theme.space-2;
+        controls := Rectangle {
+            horizontal-stretch: 0;
             min-width: root.control-room;
-            @children
+            background: transparent;
+            HorizontalLayout {
+                alignment: end;
+                cross-axis-alignment: center;
+                spacing: Theme.space-2;
+                @children
+            }
         }
     }
 }

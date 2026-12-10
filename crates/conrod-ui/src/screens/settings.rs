@@ -547,7 +547,7 @@ impl Controller {
             kind: kind.into(),
             text: text.into(),
             number: number as f32,
-            decimals: if number.fract() == 0.0 { 0 } else { 2 },
+            decimals: decimals_for(number),
             checked: value.as_bool().unwrap_or(false),
             unit: field.unit.unwrap_or("").into(),
             options: ModelRc::new(VecModel::from(options)),
@@ -626,6 +626,16 @@ impl Controller {
         // The Advanced tab's stage list and developer fields are the draft's
         // too: they follow every edit, not just a tab change.
         settings_extra::sync(app, &self.draft, &self.saved);
+    }
+}
+
+/// How many digits after the point the field shows: exactly the ones the
+/// value needs ("1.5", not "1.50"), so a burst gap reads as React's does.
+fn decimals_for(value: f64) -> i32 {
+    let words = value.to_string();
+    match words.split_once('.') {
+        Some((_, digits)) => digits.trim_end_matches('0').len() as i32,
+        None => 0,
     }
 }
 
