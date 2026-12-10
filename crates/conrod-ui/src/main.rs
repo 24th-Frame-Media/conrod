@@ -1781,12 +1781,10 @@ fn entry_row(entry: RawEntry) -> WhatsNewEntry {
     }
 }
 
-/// One release in the `whatsNew.json` the release script writes. The file is
-/// embedded until the cutover moves it out of `frontend/` (L71).
+/// One release in the `whats-new.json` copy of the file the release script
+/// writes (`frontend/src/lib/whatsNew.json` until the cutover, L71).
 fn whats_new_entries() -> Vec<RawEntry> {
-    serde_json::from_str::<Vec<RawEntry>>(include_str!(
-        "../../../frontend/src/lib/whatsNew.json"
-    ))
+    serde_json::from_str::<Vec<RawEntry>>(include_str!("../data/whats-new.json"))
     .unwrap_or_default()
 }
 
