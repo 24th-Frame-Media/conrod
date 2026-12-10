@@ -202,10 +202,12 @@ component LaneFrameStage inherits Rectangle {
     clip: true;
 
     if root.has-picture: Rectangle {
-        // The upright frame, contained in the stage at its own 3:2 shape.
+        // The upright frame covers the stage at its own 3:2 shape: as
+        // wide as the stage, centred, and clipped top and bottom by the
+        // stage, so the boxes keep their places on the picture.
         frame := Rectangle {
-            property <length> fit: min(parent.width, parent.height * 3 / 2);
-            x: (parent.width - self.width) / 2;
+            property <length> fit: parent.width;
+            x: 0px;
             y: (parent.height - self.height) / 2;
             width: self.fit;
             height: self.fit * 2 / 3;
@@ -615,8 +617,8 @@ export component ScanRecentStrip inherits VerticalLayout {
     spacing: Theme.space-2;
     HorizontalLayout {
         spacing: Theme.space-2;
-        alignment: start;
         Text {
+            horizontal-stretch: 1;
             text: @tr("Just finished");
             color: Theme.text-muted;
             font-size: Theme.font-sm;

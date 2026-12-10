@@ -741,6 +741,15 @@ fn run() -> Result<(), String> {
                         .iter()
                         .any(|task| task.state == "running" || task.state == "paused");
                     let active_job = status.get_active_job();
+                    // While a run is up the block names its album: the
+                    // shell's active job, or the worker page's own album
+                    // word (an identify run has no shell active job, and
+                    // the block used to read "Identifying · Identifying").
+                    let page_album = match state.page {
+                        Page::Scan => app.global::<ScanState>().get_album().to_string(),
+                        Page::Identify => app.global::<IdentifyState>().get_album().to_string(),
+                        _ => String::new(),
+                    };
                     let label = if running && active_job >= 0 {
                         shell
                             .get_albums()
@@ -748,12 +757,38 @@ fn run() -> Result<(), String> {
                             .find(|album| album.id == active_job)
                             .map(|album| album.label.to_string())
                             .unwrap_or_else(|| health.label.clone())
+                    } else if running && !page_album.is_empty() {
+                        page_album
                     } else {
                         health.label.clone()
                     };
                     let waiting = status.get_queue().row_count();
+                    // The second line: the stage word with the run's
+                    // counts, or just the counts when the album word is
+                    // absent (never the same word twice).
+                    let task = tasks
+                        .iter()
+                        .find(|task| task.state == "running" || task.state == "paused");
+                    let counts = task
+                        .filter(|task| task.total > 0)
+                        .map(|task| {
+                            format!(
+                                "{} of {}",
+                                conrod_view::i18n::fmt_number(task.done as f64),
+                                conrod_view::i18n::fmt_number(task.total as f64)
+                            )
+                        })
+                        .unwrap_or_default();
+                    let label_now = label.clone();
                     let step = if running {
-                        health.label.clone()
+                        match (health.label.is_empty(), counts.is_empty()) {
+                            (false, false) if health.label != label_now => {
+                                format!("{} · {}", health.label, counts)
+                            }
+                            (false, true) if health.label != label_now => health.label.clone(),
+                            (_, false) => counts,
+                            _ => String::new(),
+                        }
                     } else if waiting > 0 {
                         conrod_view::i18n::tn(
                             "{count} album waiting",
@@ -933,25 +968,36 @@ fn crumb_parts(app: &App, state: &ShellState) -> (Option<String>, Option<String>
             .find(|album| album.id as i64 == id)
             .map(|album| album.label.to_string())
     });
-    let album = if state.page == Page::Review {
-        let top = app.global::<ReviewTopState>().get_album().to_string();
-        if top.is_empty() {
-            from_shell
-        } else {
-            Some(top)
+    // The page that owns the album words them: Review's toolbar, the
+    // worker pages' own globals, and the loupe/compare demos' review
+    // toolbar. The shell's open album is only the fallback — on a
+    // `--page scan` start the shell job is unset, and the crumb used
+    // to fall back to the literal "Album".
+    let own = match state.page {
+        Page::Review | Page::LoupeDemo | Page::CompareDemo => {
+            app.global::<ReviewTopState>().get_album().to_string()
         }
-    } else {
-        from_shell
+        Page::Scan => app.global::<ScanState>().get_album().to_string(),
+        Page::Identify => app.global::<IdentifyState>().get_album().to_string(),
+        _ => String::new(),
     };
-    let photo = if state.page == Page::Review {
-        let name = app.global::<ReviewBodyState>().get_frame_name().to_string();
-        if name.is_empty() {
-            None
-        } else {
-            Some(name)
+    let album = if own.is_empty() { from_shell } else { Some(own) };
+    let photo = match state.page {
+        Page::Review => {
+            let name = app.global::<ReviewBodyState>().get_frame_name().to_string();
+            if name.is_empty() { None } else { Some(name) }
         }
-    } else {
-        None
+        Page::LoupeDemo => {
+            let name = app.global::<LoupeState>().get_caption().to_string();
+            if name.is_empty() { None } else { Some(name) }
+        }
+        Page::CompareDemo => app
+            .global::<CompareState>()
+            .get_panes()
+            .row_data(0)
+            .map(|pane| pane.name.to_string())
+            .filter(|name| !name.is_empty()),
+        _ => None,
     };
     (album, photo)
 }
@@ -994,6 +1040,10 @@ fn set_page(app: &App, state: &mut ShellState, page: Page) {
     }
     app.global::<AppState>().set_page(page.id().into());
     app.global::<Shell>().set_review_view(state.view.into());
+    // The loupe's Grid pill on the demo page and on Review's loupe view.
+    app.global::<LoupeState>().set_closable(
+        page == Page::LoupeDemo || (page == Page::Review && state.view == "loupe"),
+    );
     let (crumb_album, crumb_photo) = crumb_parts(app, state);
     state.crumbs = navigation::crumbs(page, crumb_album.as_deref(), crumb_photo.as_deref());
     state.crumb_targets = crumb_targets(page);
@@ -1254,7 +1304,9 @@ fn install_dev_status(app: &App, root: &Path, dev: bool) {
 /// pages link their album back to Review.
 fn crumb_targets(page: Page) -> Vec<Option<Page>> {
     match page {
-        Page::Review => vec![Some(Page::Library), Some(Page::Review), None],
+        Page::Review | Page::LoupeDemo | Page::CompareDemo => {
+            vec![Some(Page::Library), Some(Page::Review), None]
+        }
         Page::Scan | Page::Identify => {
             vec![Some(Page::Library), Some(Page::Review), None]
         }
@@ -1268,8 +1320,6 @@ fn crumb_targets(page: Page) -> Vec<Option<Page>> {
         | Page::Kit
         | Page::StacksDemo
         | Page::GridDemo
-        | Page::LoupeDemo
-        | Page::CompareDemo
         | Page::Import
         | Page::Detections => vec![None],
     }
@@ -1912,6 +1962,8 @@ fn set_review_view(app: &App, state: &mut ShellState, chosen: hotkeys::View) {
     state.view = view;
     state.mode = layout_mode(state.page.id(), view);
     app.global::<Shell>().set_review_view(view.into());
+    // The loupe's Grid pill shows whenever the loupe is the open view.
+    app.global::<LoupeState>().set_closable(view == "loupe");
     apply_layout(app, state);
 }
 

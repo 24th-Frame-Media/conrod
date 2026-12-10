@@ -297,30 +297,6 @@ component StackCard inherits Rectangle {
                 background: Theme.cull;
             }
 
-            // Selected: the accent ring, a step outside the cover.
-            if root.card.selected && !root.card.open: Rectangle {
-                x: -2px;
-                y: -2px;
-                width: parent.width + 4px;
-                height: parent.height + 4px;
-                border-radius: Theme.radius-lg;
-                border-width: 2px;
-                border-color: Theme.accent;
-                background: transparent;
-            }
-
-            // Selected: the accent ring, a step outside the cover.
-            if root.card.selected && !root.card.open: Rectangle {
-                x: -2px;
-                y: -2px;
-                width: root.cover-width + 4px;
-                height: root.cover-height + 4px;
-                border-radius: Theme.radius-lg;
-                border-width: 2px;
-                border-color: Theme.accent;
-                background: transparent;
-            }
-
             StarPill {
                 x: parent.width - Theme.space-2 - self.width;
                 y: Theme.space-2;
@@ -402,6 +378,20 @@ component StackCard inherits Rectangle {
                 text: root.card.count-text;
             }
         }
+    }
+
+    // Selected: the accent ring, a step outside the cover. It sits
+    // beside the cover, not inside it: the cover clips its children,
+    // and the ring drawn there was clipped away entirely.
+    if !root.card.singleton && root.card.selected && !root.card.open: Rectangle {
+        x: -2px;
+        y: -2px;
+        width: root.cover-width + 4px;
+        height: root.cover-height + 4px;
+        border-radius: Theme.radius-lg;
+        border-width: 2px;
+        border-color: Theme.accent;
+        background: transparent;
     }
 
     // The caption under the cover: the stack's vehicle and its photos line,

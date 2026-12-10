@@ -274,10 +274,14 @@ pub fn crumbs(page: Page, album: Option<&str>, photo: Option<&str>) -> Vec<Crumb
         mono: false,
     };
     match page {
-        Page::Review => match photo.filter(|name| !name.is_empty()) {
-            Some(photo) => vec![library(), album(true), Crumb::mono(photo)],
-            None => vec![library(), album(false)],
-        },
+        // The loupe and compare demos stand in for Review's viewer views,
+        // so they carry the same Library › Album › Photo trail.
+        Page::Review | Page::LoupeDemo | Page::CompareDemo => {
+            match photo.filter(|name| !name.is_empty()) {
+                Some(photo) => vec![library(), album(true), Crumb::mono(photo)],
+                None => vec![library(), album(false)],
+            }
+        }
         Page::Scan => vec![
             library(),
             album(true),
@@ -299,8 +303,6 @@ pub fn crumbs(page: Page, album: Option<&str>, photo: Option<&str>) -> Vec<Crumb
         | Page::Kit
         | Page::StacksDemo
         | Page::GridDemo
-        | Page::LoupeDemo
-        | Page::CompareDemo
         | Page::Import
         | Page::Detections => {
             vec![Crumb::here(&Page::Library.title())]
@@ -577,6 +579,15 @@ mod tests {
         }
         // React has no Separate page for a review view: the trail is Review's.
         assert_eq!(route("loupe").map(|route| route.page), Some(Page::Review));
+        // The loupe/compare demos stand in for those views, so they carry
+        // the same trail rather than a bare "Library".
+        for page in [Page::LoupeDemo, Page::CompareDemo] {
+            let trail = crumbs(page, Some("Bathurst"), Some("IMG_1.CR3"));
+            assert_eq!(trail.len(), 3, "{page:?} carries the photo trail");
+            assert_eq!(trail[1].label, "Bathurst");
+            assert_eq!(trail[2].label, "IMG_1.CR3");
+            assert!(trail[2].mono);
+        }
     }
 
     #[test]

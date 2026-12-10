@@ -52,6 +52,16 @@ export struct DetectionRow {
     selected: bool,
 }
 
+/// One detection box on the QA page's stage, as fractions of the frame.
+export struct StageBox {
+    id: int,
+    label: string,
+    x1: float,
+    y1: float,
+    x2: float,
+    y2: float,
+}
+
 /// One value chip of an evidence row: the words, how many peers read them,
 /// whether it is the most common, and the tooltip.
 export struct EvidenceValue {
@@ -103,6 +113,13 @@ export global DetectionsState {
     /// The card under the pointer, or -1: shared with the loupe overlay as
     /// React shares `hoveredId` (`Review.tsx:475-479`).
     in-out property <int> hovered: -1;
+
+    // The QA page's stage (`DetectionsPage`): the frame the listed
+    // detections belong to, its picture and their boxes.
+    in-out property <image> stage-image;
+    in-out property <bool> stage-has-image: false;
+    in-out property <string> stage-caption: "";
+    in-out property <[StageBox]> stage-boxes;
 
     // The selected card's drawer.
     in-out property <bool> drawer-open: false;
@@ -825,37 +842,40 @@ component DetectionCard inherits Rectangle {
                             clicked => { DetectionsState.select(root.data.id); }
                         }
                     }
-                    Rectangle {
-                        height: 16px;
-                        HorizontalLayout {
-                            spacing: Theme.space-1;
-                            // The title keeps its natural width and the
-                            // muted sub gives way first, as React's
-                            // `.det-sub` flex row does (`screens.css:743`):
-                            // equal stretches here cut the car's name
-                            // before its team.
-                            Text {
-                                min-width: 0px;
+                    // The title on its own line, the muted sub under it
+                    // wrapping to two lines: at the rail width the old
+                    // one-row pair always cut the team name off with
+                    // "…", and the name must not be lost.
+                    VerticalLayout {
+                        spacing: 0px;
+                        Rectangle {
+                            height: title-text.preferred-height;
+                            width: 100%;
+                            background: transparent;
+                            title-text := Text {
+                                width: 100%;
                                 text: root.data.title;
                                 color: Theme.text;
                                 font-size: Theme.font-xs;
                                 font-weight: Theme.weight-medium;
-                                vertical-alignment: center;
-                                overflow: elide;
-                            }
-                            Text {
-                                horizontal-stretch: 1;
-                                min-width: 0px;
-                                text: root.data.sub;
-                                color: Theme.text-dim;
-                                font-size: Theme.font-xs;
-                                vertical-alignment: center;
                                 overflow: elide;
                             }
                         }
-                        TipArea {
-                            words: root.data.sub-title;
-                            clicked => { DetectionsState.select(root.data.id); }
+                        Rectangle {
+                            height: sub-text.preferred-height;
+                            width: 100%;
+                            background: transparent;
+                            sub-text := Text {
+                                width: 100%;
+                                text: root.data.sub;
+                                color: Theme.text-dim;
+                                font-size: Theme.font-xs;
+                                wrap: word-wrap;
+                            }
+                            TipArea {
+                                words: root.data.sub-title;
+                                clicked => { DetectionsState.select(root.data.id); }
+                            }
                         }
                     }
                 }
@@ -1032,6 +1052,72 @@ export component DetectionsPage inherits Rectangle {
     width: 100%;
     height: 100%;
     background: Theme.canvas;
+
+    // The stage the panel reads: the frame its detections were found
+    // on, with their boxes (the selected and hovered card's box lit),
+    // so the QA page shows the panel in context, not over a void.
+    Rectangle {
+        width: parent.width - 320px;
+        height: 100%;
+        stage-frame := Rectangle {
+            visible: DetectionsState.stage-boxes.length > 0;
+            property <length> fit: min(parent.width - 48px, (parent.height - 88px) * 3 / 2);
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2 - 16px;
+            width: self.fit;
+            height: self.fit * 2 / 3;
+            border-radius: Theme.radius-lg;
+            background: #0a0b0c;
+            border-width: 1px;
+            border-color: Theme.border;
+            clip: true;
+            if DetectionsState.stage-has-image: Image {
+                width: 100%;
+                height: 100%;
+                source: DetectionsState.stage-image;
+                image-fit: fill;
+            }
+            for box in DetectionsState.stage-boxes: Rectangle {
+                x: parent.width * min(box.x1, box.x2);
+                y: parent.height * min(box.y1, box.y2);
+                width: parent.width * (max(box.x1, box.x2) - min(box.x1, box.x2));
+                height: parent.height * (max(box.y1, box.y2) - min(box.y1, box.y2));
+                border-width: box.id == DetectionsState.selected ? 2px : 1px;
+                border-color: box.id == DetectionsState.selected ? Theme.accent
+                    : box.id == DetectionsState.hovered ? #ffffffe6
+                    : #ffffff80;
+                background: transparent;
+                if box.label != "": Rectangle {
+                    x: 0;
+                    y: -16px;
+                    height: 15px;
+                    width: box-label.preferred-width + 2 * Theme.space-1;
+                    border-radius: Theme.radius-sm;
+                    background: #000000b3;
+                    box-label := Text {
+                        x: Theme.space-1;
+                        y: 0;
+                        height: 100%;
+                        text: box.label;
+                        color: #ececec;
+                        font-size: 9px;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+        // The frame's name under the frame (outside its clip).
+        if DetectionsState.stage-caption != "" && DetectionsState.stage-boxes.length > 0: Text {
+            y: stage-frame.y + stage-frame.height + 8px;
+            x: stage-frame.x;
+            width: stage-frame.width;
+            horizontal-alignment: center;
+            text: DetectionsState.stage-caption;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            overflow: elide;
+        }
+    }
 
     Rectangle {
         x: max(0px, parent.width - 320px);

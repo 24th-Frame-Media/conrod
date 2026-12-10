@@ -39,7 +39,12 @@ use crate::images::crops::{CropEvent, CropService, CropSettings};
 use crate::images::Pending;
 use crate::{
     App, DetectionRow, DetectionsState, EditFieldData, EvidenceRow, EvidenceValue, MetaItem,
+    StageBox,
 };
+
+/// The crop service's key for the QA stage's frame picture: not a
+/// detection id, so it can never collide with a card's crop.
+const STAGE_ID: i64 = -99;
 
 /// How often the controller looks for landed crops.
 const TICK: Duration = Duration::from_millis(16);
@@ -478,6 +483,9 @@ pub struct DetectionsCtl {
     burst: Option<i64>,
     filter: Cell<Filter>,
     selected: Cell<i64>,
+    /// The frame the QA stage shows: the hosted frame, or the first
+    /// listed detection's frame on the QA page.
+    stage_frame: Cell<i64>,
     /// The drawer edits (`onEdit` was passed in React).
     edit_enabled: Cell<bool>,
     exec: Option<Exec>,
@@ -554,6 +562,25 @@ impl DetectionsCtl {
                 crop_paths.insert(*id, path);
             }
         }
+        // The stage frame and its picture path, for the QA page's stage.
+        let stage_frame = frame
+            .or_else(|| {
+                shown
+                    .first()
+                    .and_then(|id| all.iter().find(|d| d.id == *id))
+                    .map(|d| d.image_id)
+            })
+            .unwrap_or(-1);
+        if let Some(stage) = frames.iter().find(|f| f.id == stage_frame) {
+            if let Some(path) = stage
+                .preview_path
+                .clone()
+                .or_else(|| stage.thumb_path.clone())
+                .map(PathBuf::from)
+            {
+                crop_paths.insert(STAGE_ID, path);
+            }
+        }
         let edit_enabled = engine.is_some() && state != Some("read");
         let selected = if state == Some("edit") || state == Some("read") {
             shown.first().copied().unwrap_or(-1)
@@ -578,6 +605,7 @@ impl DetectionsCtl {
             burst,
             filter: Cell::new(Filter::All),
             selected: Cell::new(selected),
+            stage_frame: Cell::new(stage_frame),
             edit_enabled: Cell::new(edit_enabled),
             exec: engine.map(Exec::new),
             crop_paths: RefCell::new(crop_paths),
@@ -697,7 +725,59 @@ impl DetectionsCtl {
         state.set_count_landmarks(counts.landmarks);
         state.set_filter(filter.id().into());
         state.set_selected(self.selected.get() as i32);
+        self.publish_stage(&app, &state);
         self.publish_drawer(&app);
+    }
+
+    /// The QA stage's boxes: the stage frame's detections as fractions
+    /// of the frame, with the caption naming the frame. The selected
+    /// and hovered cards light their own box in the Slint tree.
+    fn publish_stage(&self, app: &App, state: &DetectionsState) {
+        let _ = app;
+        let frame_id = self.stage_frame.get();
+        let frame = self.frames.iter().find(|f| f.id == frame_id);
+        let (fw, fh) = frame
+            .map(|f| (f.width.unwrap_or(0) as f64, f.height.unwrap_or(0) as f64))
+            .unwrap_or((0.0, 0.0));
+        let caption = frame
+            .map(|f| {
+                f.path
+                    .rsplit(['/', '\\'])
+                    .next()
+                    .unwrap_or(&f.path)
+                    .to_string()
+            })
+            .unwrap_or_default();
+        state.set_stage_caption(caption.into());
+        if fw <= 0.0 || fh <= 0.0 || frame_id < 0 {
+            state.set_stage_boxes(slint::ModelRc::new(VecModel::from(
+                Vec::<StageBox>::new(),
+            )));
+            return;
+        }
+        let frac = |v: Option<f64>, total: f64| (v.unwrap_or(0.0) / total).clamp(0.0, 1.0) as f32;
+        let boxes: Vec<StageBox> = self
+            .all
+            .borrow()
+            .iter()
+            .filter(|d| d.image_id == frame_id)
+            .map(|d| StageBox {
+                id: d.id as i32,
+                label: format!(
+                    "{} {:.2}",
+                    d.cls.clone().unwrap_or_default(),
+                    sharpness_of(d)
+                )
+                .trim()
+                .to_string()
+                .into(),
+                x1: frac(d.x1, fw),
+                y1: frac(d.y1, fh),
+                x2: frac(d.x2, fw),
+                y2: frac(d.y2, fh),
+            })
+            .collect();
+        state.set_stage_boxes(slint::ModelRc::new(VecModel::from(boxes)));
     }
 
     /// One card's words and numbers (`DetectionsTable.tsx:276-380`).
@@ -1204,7 +1284,9 @@ impl DetectionsCtl {
             return;
         }
         self.held.borrow_mut().insert(id, Pending::new());
-        self._crops.request(id, path, CROP_PX);
+        // The stage frame is asked at full stage size, the crops at avatar size.
+        let px = if id == STAGE_ID { 1200 } else { CROP_PX };
+        self._crops.request(id, path, px);
     }
 
     /// Take what the decoders have left, and retry the files not written yet.
@@ -1243,6 +1325,13 @@ impl DetectionsCtl {
                 self.retry_at.borrow_mut().remove(&det_id);
                 let image = picture.to_image();
                 self.images.borrow_mut().insert(det_id, image.clone());
+                if det_id == STAGE_ID {
+                    if let Some(app) = self.app.upgrade() {
+                        let state = app.global::<DetectionsState>();
+                        state.set_stage_image(image.clone());
+                        state.set_stage_has_image(true);
+                    }
+                }
                 let at = self
                     .rows_data
                     .borrow()
@@ -1330,6 +1419,7 @@ pub fn install_review(
         for id in ids {
             ctl.request_crop(id);
         }
+        ctl.request_crop(STAGE_ID);
     }
     ctl.rebuild();
     ctl

@@ -1031,8 +1031,8 @@ mod window_tests {
         let first = state.get_panes().row_data(0).expect("pane 0");
         assert!(first.has_frame);
         assert_eq!(first.name, "IMG_1000.CR3");
-        // Frame 0 ranks first in its burst but nobody picked it.
-        assert_eq!(first.words, "Suggested keeper");
+        // Frame 0 opens rejected, as the viewer baseline's first frame.
+        assert_eq!(first.words, "Rejected");
         assert_eq!(first.stars, 0);
         let second = state.get_panes().row_data(1).expect("pane 1");
         assert_eq!(second.name, "IMG_1001.CR3");

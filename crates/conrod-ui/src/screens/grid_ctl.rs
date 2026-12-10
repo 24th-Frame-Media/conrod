@@ -113,7 +113,11 @@ impl GridCtl {
             layout: RefCell::new(None),
             width: Cell::new(0.0),
             height: Cell::new(0.0),
-            cell: Cell::new(grid::CELL),
+            // The demo opens a step above the grid's own default: at
+            // the full window width that is five columns, as the
+            // in-shell grid draws them, and the captions fit their
+            // cells instead of truncating.
+            cell: Cell::new(grid::STEPS[3]),
             columns: Cell::new(1),
             scroll: Cell::new(0.0),
             max_scroll: Cell::new(0.0),
@@ -999,11 +1003,11 @@ mod tests {
     #[test]
     fn ctrl_wheel_steps_the_cell_size_within_its_steps() {
         let (_app, ctl) = grid(40);
-        assert_eq!(ctl.cell.get(), grid::CELL);
+        assert_eq!(ctl.cell.get(), grid::STEPS[3], "the demo's opening step");
         ctl.wheel(-120.0, true);
-        assert_eq!(ctl.cell.get(), grid::STEPS[3]);
+        assert_eq!(ctl.cell.get(), grid::STEPS[4]);
         ctl.wheel(120.0, true);
-        assert_eq!(ctl.cell.get(), grid::STEPS[2]);
+        assert_eq!(ctl.cell.get(), grid::STEPS[3]);
         // The ends hold.
         for _ in 0..10 {
             ctl.wheel(120.0, true);
