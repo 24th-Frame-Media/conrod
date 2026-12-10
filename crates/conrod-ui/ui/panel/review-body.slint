@@ -480,10 +480,15 @@ export component ReviewBody inherits Rectangle {
         spacing: 0px;
 
         // ── The decide strip (`Review.tsx:1138-1159`) ──────────────
+        // One row while the stage is wide; below 680 px it wraps to two
+        // rows (L70final review M2): the filename gives up its width first
+        // (it elides at any width), Keeper/Reject keep a floor, and
+        // stars/Select/Details take the second row, so at the 900x620
+        // minimum nothing is squeezed to an icon or clipped at the edge.
         Rectangle {
-            height: 36px;
+            height: root.width < 680px ? 68px : 36px;
             background: Theme.canvas;
-            HorizontalLayout {
+            if root.width >= 680px: HorizontalLayout {
                 width: parent.width;
                 height: parent.height;
                 padding-left: Theme.space-3;
@@ -546,6 +551,85 @@ export component ReviewBody inherits Rectangle {
                         ? @tr("Hide the inspector (F8)")
                         : @tr("Open the inspector (F8)");
                     clicked => { ReviewBodyState.decide("details"); }
+                }
+            }
+            if root.width < 680px: VerticalLayout {
+                width: parent.width;
+                height: parent.height;
+                padding-left: Theme.space-3;
+                padding-right: Theme.space-3;
+                padding-top: Theme.space-1;
+                padding-bottom: Theme.space-1;
+                spacing: Theme.space-1;
+                HorizontalLayout {
+                    spacing: Theme.space-1;
+                    cross-axis-alignment: center;
+                    who-narrow := Text {
+                        accessible-role: text;
+                        accessible-label: ReviewBodyState.has-frame
+                            ? ReviewBodyState.frame-name
+                            : @tr("No photo selected");
+                        text: ReviewBodyState.has-frame
+                            ? ReviewBodyState.frame-name
+                            : @tr("No photo selected");
+                        color: ReviewBodyState.has-frame ? Theme.text : Theme.text-muted;
+                        font-size: Theme.font-xs;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                    }
+                    Button {
+                        text: @tr("Keeper");
+                        icon: @image-url("../icons/check.svg");
+                        kind: ReviewBodyState.frame-picked ? ButtonKind.primary : ButtonKind.secondary;
+                        enabled: ReviewBodyState.has-frame;
+                        tip: @tr("Keeper (P)");
+                        min-width: 84px;
+                        clicked => { ReviewBodyState.decide("keep"); }
+                    }
+                    Button {
+                        text: ReviewBodyState.frame-rejected ? @tr("Undo reject") : @tr("Reject");
+                        icon: @image-url("../icons/x.svg");
+                        kind: ReviewBodyState.frame-rejected ? ButtonKind.danger : ButtonKind.secondary;
+                        enabled: ReviewBodyState.has-frame;
+                        tip: ReviewBodyState.frame-rejected ? @tr("Undo reject (X)") : @tr("Reject (X)");
+                        min-width: 84px;
+                        clicked => { ReviewBodyState.decide("cull"); }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: Theme.space-1;
+                    cross-axis-alignment: center;
+                    Stars {
+                        value: ReviewBodyState.frame-stars;
+                        enabled: ReviewBodyState.has-frame;
+                        picked(n) => { ReviewBodyState.decide("star:" + n); }
+                    }
+                    Button {
+                        text: @tr("Select");
+                        icon: @image-url("../icons/check.svg");
+                        kind: ReviewBodyState.picking ? ButtonKind.primary : ButtonKind.ghost;
+                        enabled: !ReviewBodyState.stacked;
+                        tip: ReviewBodyState.select-tip;
+                        min-width: 76px;
+                        clicked => { ReviewBodyState.decide("select"); }
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        height: 1px;
+                        background: transparent;
+                    }
+                    if ReviewBodyState.inspector-live: Button {
+                        text: ReviewBodyState.inspector-open ? @tr("Hide details") : @tr("Details");
+                        icon: @image-url("../icons/sliders-horizontal.svg");
+                        kind: ButtonKind.ghost;
+                        tip: ReviewBodyState.inspector-open
+                            ? @tr("Hide the inspector (F8)")
+                            : @tr("Open the inspector (F8)");
+                        min-width: 84px;
+                        clicked => { ReviewBodyState.decide("details"); }
+                    }
                 }
             }
         }
@@ -731,21 +815,31 @@ export component ReviewBody inherits Rectangle {
                     horizontal-stretch: 1;
                     overflow: elide;
                 }
+                // At a narrow stage the trailing key hints give way whole
+                // (L70final review S3) instead of running off the edge:
+                // the parts are key, word, key, word, …, so keeping the
+                // first six (P keep · X reject · 1–5 stars) at the minimum
+                // window and eight below 560 px keeps the bar inside.
                 for part[i] in ReviewBodyState.hint-parts: HorizontalLayout {
-                    if Math.mod(i, 2) == 0: HintKey { words: part; }
-                    if Math.mod(i, 2) == 1: Text {
-                        accessible-role: none;
-                        text: part;
-                        color: Theme.text-muted;
-                        font-size: Theme.font-xs;
-                        vertical-alignment: center;
-                    }
-                    if Math.mod(i, 2) == 1 && i < ReviewBodyState.hint-parts.length - 1: Text {
-                        accessible-role: none;
-                        text: "·";
-                        color: Theme.text-dim;
-                        font-size: Theme.font-xs;
-                        vertical-alignment: center;
+                    if i < (root.width < 400px ? 6 : root.width < 560px ? 8 : 100): HorizontalLayout {
+                        if Math.mod(i, 2) == 0: HintKey { words: part; }
+                        if Math.mod(i, 2) == 1: Text {
+                            accessible-role: none;
+                            text: part;
+                            color: Theme.text-muted;
+                            font-size: Theme.font-xs;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            min-width: 0px;
+                        }
+                        if Math.mod(i, 2) == 1 && i < ReviewBodyState.hint-parts.length - 1
+                            && i + 1 < (root.width < 400px ? 6 : root.width < 560px ? 8 : 100): Text {
+                            accessible-role: none;
+                            text: "·";
+                            color: Theme.text-dim;
+                            font-size: Theme.font-xs;
+                            vertical-alignment: center;
+                        }
                     }
                 }
             }

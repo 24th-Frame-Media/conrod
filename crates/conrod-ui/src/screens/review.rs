@@ -55,8 +55,8 @@ use crate::bridge::EngineApi;
 use crate::models::rows::{self, Row};
 use crate::screens::{grid_ctl, stacks_ctl};
 use crate::{
-    App, FacetRow, FacetSection, FilterChip, GridState, ReviewBodyState, ReviewTopState, Shell,
-    StacksState, Status,
+    App, FacetRow, FacetSection, FilterChip, GridState, InspectorState, ReviewBodyState,
+    ReviewTopState, Shell, StacksState, Status,
 };
 
 /// How often the album is re-read while the page is open, as React's engine
@@ -539,6 +539,10 @@ pub struct ReviewCtl {
     job: Value,
     settings: Value,
     timer: slint::Timer,
+    /// The frame the inspector was last told about: `publish` fires the
+    /// inspector's burst-picked path only when the committed frame changes,
+    /// so the pane follows the strip without rebuilding on every publish.
+    inspector_sent: std::cell::Cell<Option<i64>>,
 }
 
 /// A Slint model's items, read one by one.
@@ -1282,6 +1286,16 @@ impl ReviewCtl {
             frame.rejected != 0 || model.fact(frame.id).is_some_and(|fact| fact.cull.is_some())
         }));
         body.set_frame_stars(frame.map(review::frame_stars).unwrap_or(0) as i32);
+        // The inspector follows the same committed frame as the strip: the
+        // flat grid and the stack lead commit through here, while the pane
+        // only ever heard its own burst thumbnails, so it lagged one frame
+        // behind (L70final review M1). Fire its burst-picked path on change.
+        if let Some(committed) = frame.map(|frame| frame.id) {
+            if self.inspector_sent.get() != Some(committed) {
+                self.inspector_sent.set(Some(committed));
+                app.global::<InspectorState>().invoke_burst_frame_picked(committed as i32);
+            }
+        }
         body.set_stacked(stacked);
         body.set_picking(model.picking);
         body.set_select_tip(
@@ -1698,6 +1712,7 @@ pub fn install(app: &App, engine: Option<Arc<dyn EngineApi>>, state: Option<&str
         job,
         settings,
         timer: slint::Timer::default(),
+        inspector_sent: std::cell::Cell::new(None),
     });
     ctl.api.filling(album).ok();
     mount(&ctl, engine, state);
@@ -1950,6 +1965,7 @@ pub fn install_for_test(app: &App, engine: Arc<dyn EngineApi>, album: i64) -> Rc
         job: Value::Null,
         settings: Value::Null,
         timer: slint::Timer::default(),
+        inspector_sent: std::cell::Cell::new(None),
     });
     mount(&ctl, engine, None);
     wire(&ctl);
@@ -2207,6 +2223,35 @@ mod tests {
         assert_eq!(marks[0].0, 1);
         assert_eq!(marks[0].1.get("picked"), Some(&json!(true)));
         assert_eq!(app.global::<ReviewBodyState>().get_frame_picked(), true);
+    }
+
+    #[test]
+    fn a_committed_frame_change_moves_the_inspector_with_the_strip() {
+        // L70final review M1: the flat grid commits through `publish`, which
+        // set the strip's frame name but never told the inspector, so the
+        // pane kept showing the previous frame.
+        let (app, ctl) = page(Recorder::new(review()));
+        let _insp = crate::screens::inspector::install_over(
+            &app,
+            json!({ "id": 1, "status": "done" }),
+            json!({}),
+            review(),
+            None,
+            None,
+            false,
+        );
+        let ui = app.global::<InspectorState>();
+        assert!(ui.get_file_line().as_str().contains("IMG_0001.CR3"));
+        ctl.go_to(Some(4), false);
+        assert_eq!(
+            app.global::<ReviewBodyState>().get_frame_name().as_str(),
+            "IMG_0004.CR3"
+        );
+        assert!(
+            ui.get_file_line().as_str().contains("IMG_0004.CR3"),
+            "inspector followed the committed frame: {}",
+            ui.get_file_line().as_str()
+        );
     }
 
     #[test]

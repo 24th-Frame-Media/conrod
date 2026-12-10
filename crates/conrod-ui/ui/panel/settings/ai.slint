@@ -526,7 +526,6 @@ component SizeRows inherits VerticalLayout {
 
 /// The model updates block, shared by the plain card and the built-in card.
 component UpdatesBlock inherits VerticalLayout {
-    visible: AiState.has-updates;
     spacing: Theme.space-2;
     for row in AiState.update-rows: Rectangle {
         preferred-height: up.preferred-height + 2 * Theme.space-2;
@@ -819,6 +818,7 @@ component PcChoice inherits Rectangle {
         y: Theme.space-4;
         width: parent.width - 2 * Theme.space-4;
         spacing: Theme.space-2;
+        alignment: start;
         HorizontalLayout {
             spacing: Theme.space-2;
             alignment: start;
@@ -897,7 +897,10 @@ component PcChoice inherits Rectangle {
                 toggled => { AiState.pc-switch(!AiState.pc-switch-on); }
             }
         }
-        UpdatesBlock {}
+        // Instantiated only while there are updates (L70final ai S1): a
+        // merely invisible layout still left its slot and spacing as a
+        // void between Download and Reader packs.
+        if AiState.has-updates: UpdatesBlock {}
         PacksBlock {}
     }
 }
@@ -911,11 +914,15 @@ component OnlineChoice inherits Rectangle {
     background: Theme.raised;
     // Content height only, as in `PcChoice`: the "Other helper" card is
     // rows at its top in React, not a plate stretched to its neighbour.
+    // Packed from the top (L70final ai M1): the row stretches this card
+    // to its neighbour's height, and the layout must not spread the
+    // services down into that borrowed height.
     online := VerticalLayout {
         x: Theme.space-4;
         y: Theme.space-4;
         width: parent.width - 2 * Theme.space-4;
         spacing: Theme.space-2;
+        alignment: start;
         HorizontalLayout {
             spacing: Theme.space-2;
             alignment: start;
@@ -959,6 +966,7 @@ component OnlineChoice inherits Rectangle {
         }
         if AiState.has-online-services: VerticalLayout {
             spacing: Theme.space-2;
+            alignment: start;
             for service in AiState.online-services: VerticalLayout {
                 spacing: 1px;
                 padding-top: Theme.space-2;

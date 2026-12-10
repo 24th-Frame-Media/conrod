@@ -12,7 +12,7 @@
 import { Theme } from "../../theme.slint";
 import { UpdateState } from "../../globals.slint";
 import {
-    Button, ButtonKind, Icon, Segmented, Select, Switch,
+    Button, ButtonKind, Icon, Select,
 } from "../../controls.slint";
 import { TabCard, TabRow, TabValue } from "tab-rows.slint";
 
@@ -223,31 +223,11 @@ export component AboutTab inherits VerticalLayout {
             }
         }
 
-        // The channel and the daily check are the updater's own prefs; a
-        // Flatpak never reads them.
-        if !AboutState.flatpak: TabRow {
-            control-room: 280px;
-            label: @tr("Update channel");
-            hint: @tr("Stable follows releases; Beta also takes pre-releases.");
-            Segmented {
-                options: ["stable", "beta"];
-                labels: [@tr("Stable"), @tr("Beta")];
-                current: UpdateState.channel;
-                picks: false;
-                label: @tr("Update channel");
-                selected(option) => { UpdateState.set-channel(option); }
-            }
-        }
-        if !AboutState.flatpak: TabRow {
-            label: @tr("Check for updates automatically");
-            hint: @tr("Once a day, when Conrod starts.");
-            Switch {
-                label: @tr("Check for updates automatically");
-                checked: UpdateState.enabled;
-                follows: true;
-                toggled => { UpdateState.set-check-enabled(!UpdateState.enabled); }
-            }
-        }
+        // No channel or daily-check rows (L70final settings S3): React's
+        // App updates card ends at Release notes, and neither pref's
+        // words appear in the React history. The updater keeps its
+        // defaults in `UpdateState`; this card draws only what React
+        // draws.
     }
 
     // ── language ───────────────────────────────────────────────────

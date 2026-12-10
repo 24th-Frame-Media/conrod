@@ -11,9 +11,9 @@
 
 import { Theme } from "../../theme.slint";
 import {
-    Button, ButtonKind, Segmented, Select, Switch, TextField,
+    Button, ButtonKind, Select, Switch, TextField,
 } from "../../controls.slint";
-import { TabCard, TabRow, TabValue } from "tab-rows.slint";
+import { PillOptions, TabCard, TabRow, TabValue } from "tab-rows.slint";
 import { PresetRow, StageRow, WorkflowSettings } from "workflow-settings.slint";
 
 /// One developer override field: a path or a name, in the settings draft.
@@ -151,13 +151,10 @@ export component AdvancedTab inherits VerticalLayout {
             control-room: 280px;
             label: @tr("Theme");
             hint: @tr("Charcoal is the dark workspace, Grey the mid one, Light for a bright room. The title bar's moon toggles Charcoal and Light.");
-            Segmented {
+            PillOptions {
                 options: ["charcoal", "grey", "light"];
                 labels: [@tr("Charcoal"), @tr("Grey"), @tr("Light")];
                 current: Theme.name;
-                // The palette global is the owner: a pick asks, it does not
-                // write the row's own copy.
-                picks: false;
                 label: @tr("Theme");
                 selected(option) => { AdvancedState.theme-picked(option); }
             }
