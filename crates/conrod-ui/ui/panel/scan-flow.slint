@@ -151,8 +151,16 @@ component FlowCard inherits Rectangle {
     in property <bool> narrow: false;
     property <bool> filterable: root.node.filter != "" && !root.node.off;
 
-    width: root.narrow ? 132px : 150px;
-    height: body.preferred-height + 2 * Theme.space-3;
+    width: root.narrow ? 142px : 154px;
+    // The body's preferred height leaves out its conditional rows (the meta
+    // line and the button rows drew half below the border), so the card is
+    // at least the sum of the rows it can carry, each at its own height.
+    property <length> rows-height: 104px
+        + (root.node.meta != "" ? 22px : 0px)
+        + (root.node.off ? 88px : 0px)
+        + (root.node.show-controls ? 84px : 0px)
+        + (root.node.has-suggestion ? 196px : 0px);
+    height: max(body.preferred-height + 2 * Theme.space-3, root.rows-height);
     border-radius: Theme.radius-md;
     border-width: 1px;
     border-color: root.selected ? Theme.text-dim
@@ -168,6 +176,9 @@ component FlowCard inherits Rectangle {
         : root.node.state == "skipped" ? 0.7
         : root.node.off ? 0.62
         : 1;
+    // Nothing a card draws may spill onto its neighbour: React's node
+    // keeps every line inside its own box.
+    clip: true;
     // A plain stage filters the worker lanes; a sub-node says what the group
     // of controls is for. Both are named through the overlays at the end.
     if root.filterable: Rectangle {
@@ -198,6 +209,10 @@ component FlowCard inherits Rectangle {
         x: Theme.space-3;
         y: Theme.space-3;
         width: parent.width - 2 * Theme.space-3;
+        // Fill the card the estimate above sizes: at its own preferred
+        // height the layout squeezed the conditional rows into the space
+        // the undercounted preferred height left them.
+        height: parent.height - 2 * Theme.space-3;
         spacing: 3px;
         // The number on the left, the six-word status on the right, exactly
         // the row React's `.id-node-top` draws.
@@ -221,6 +236,7 @@ component FlowCard inherits Rectangle {
             WordMark { word: root.node.word; }
         }
         Text {
+            width: 100%;
             text: root.node.label;
             color: root.node.state == "failed" ? Theme.warn-red : Theme.text;
             font-size: Theme.font-xs;
@@ -233,6 +249,10 @@ component FlowCard inherits Rectangle {
             width: 100%;
             background: transparent;
             sub-text := Text {
+                // Bounded by the card: an unbounded text draws its whole
+                // sentence over the next card (React's `overflow: hidden;
+                // text-overflow: ellipsis` on the same line).
+                width: 100%;
                 text: root.node.sub;
                 color: root.node.state == "failed" ? Theme.warn-red : Theme.text-muted;
                 font-size: Theme.font-xs;
@@ -247,6 +267,7 @@ component FlowCard inherits Rectangle {
             width: 100%;
             background: transparent;
             meta-text := Text {
+                width: 100%;
                 text: root.node.meta;
                 color: Theme.text-muted;
                 font-size: Theme.font-xs;
@@ -274,48 +295,64 @@ component FlowCard inherits Rectangle {
         }
 
         // Pause / Resume, Skip and Run again: only the identify sub-nodes
-        // carry them, as React's `showControls` does.
-        if root.node.show-controls: FlexboxLayout {
+        // carry them, as React's `showControls` does. React wraps the small
+        // buttons; in a card this narrow that is two rows of the kit Button
+        // (Pause + Skip, then Run again full width). Explicit row heights,
+        // not a wrapping flexbox: a flexbox's wrapped height does not reach
+        // the card's own height, and the buttons drew below the card.
+        if root.node.show-controls: VerticalLayout {
             spacing: Theme.space-1;
-            Button {
-                text: root.node.pause-label;
-                kind: ButtonKind.ghost;
-                enabled: root.node.pause-available;
-                tip: root.node.pause-title;
-                clicked => {
-                    ScanFlowState.stage-control(root.node.pause-action, root.node.stage,
-                        root.node.pause-paused, root.node.pause-has-paused);
+            HorizontalLayout {
+                height: Theme.control-height;
+                spacing: Theme.space-1;
+                Button {
+                    horizontal-stretch: 1;
+                    text: root.node.pause-label;
+                    kind: ButtonKind.ghost;
+                    enabled: root.node.pause-available;
+                    tip: root.node.pause-title;
+                    clicked => {
+                        ScanFlowState.stage-control(root.node.pause-action, root.node.stage,
+                            root.node.pause-paused, root.node.pause-has-paused);
+                    }
+                }
+                Button {
+                    horizontal-stretch: 1;
+                    text: root.node.skip-label;
+                    kind: ButtonKind.ghost;
+                    enabled: root.node.skip-available;
+                    tip: root.node.skip-title;
+                    clicked => {
+                        ScanFlowState.confirm-stage = root.node.stage;
+                        ScanFlowState.confirm-action = root.node.skip-action;
+                        ScanFlowState.confirm-title = root.node.skip-confirm-label;
+                        ScanFlowState.confirm-consequence = root.node.skip-consequence;
+                    }
                 }
             }
-            Button {
-                text: root.node.skip-label;
-                kind: ButtonKind.ghost;
-                enabled: root.node.skip-available;
-                tip: root.node.skip-title;
-                clicked => {
-                    ScanFlowState.confirm-stage = root.node.stage;
-                    ScanFlowState.confirm-action = root.node.skip-action;
-                    ScanFlowState.confirm-title = root.node.skip-confirm-label;
-                    ScanFlowState.confirm-consequence = root.node.skip-consequence;
-                }
-            }
-            Button {
-                text: root.node.rerun-label;
-                kind: ButtonKind.ghost;
-                enabled: root.node.rerun-available;
-                tip: root.node.rerun-title;
-                clicked => {
-                    ScanFlowState.stage-control(root.node.rerun-action, root.node.stage, false, false);
+            HorizontalLayout {
+                height: Theme.control-height;
+                Button {
+                    horizontal-stretch: 1;
+                    text: root.node.rerun-label;
+                    kind: ButtonKind.ghost;
+                    enabled: root.node.rerun-available;
+                    tip: root.node.rerun-title;
+                    clicked => {
+                        ScanFlowState.stage-control(root.node.rerun-action, root.node.stage, false, false);
+                    }
                 }
             }
         }
 
-        // The shoot-type suggestion, on the Decision node only.
+        // The shoot-type suggestion, on the Decision node only. React tints
+        // it 8% accent into the surface; a mostly-accent wash swallowed the
+        // confidence line's own colour.
         if root.node.has-suggestion: Rectangle {
             border-radius: Theme.radius-sm;
             border-width: 1px;
             border-color: Theme.accent.mix(transparent, 0.4);
-            background: Theme.accent.mix(Theme.surface, 0.92);
+            background: Theme.accent.mix(Theme.surface, 0.08);
             height: suggest-body.preferred-height + 2 * Theme.space-2;
             suggest-body := VerticalLayout {
                 x: Theme.space-2;
@@ -327,6 +364,7 @@ component FlowCard inherits Rectangle {
                     width: 100%;
                     background: transparent;
                     suggest-title := Text {
+                        width: 100%;
                         text: root.node.suggestion-title;
                         color: Theme.text;
                         font-size: Theme.font-xs;
@@ -338,6 +376,7 @@ component FlowCard inherits Rectangle {
                     }
                 }
                 Text {
+                    width: 100%;
                     text: root.node.suggestion-confidence;
                     color: Theme.warn-yellow;
                     font-size: Theme.font-xs;
@@ -349,6 +388,7 @@ component FlowCard inherits Rectangle {
                     clicked => { ScanFlowState.accept-type(root.node.suggestion-kind); }
                 }
                 Text {
+                    width: 100%;
                     text: root.node.suggestion-note;
                     color: Theme.text-muted;
                     font-size: Theme.font-xs;
@@ -356,6 +396,11 @@ component FlowCard inherits Rectangle {
                 }
             }
         }
+        // A trailing line so the controls above are never the body's last
+        // row: as the last row their height stayed out of the body's
+        // preferred height, and Run again drew half below the card border
+        // (on the Decision card, with the suggestion after them, it fit).
+        Rectangle { height: 2px; background: transparent; }
     }
 }
 
@@ -364,7 +409,10 @@ component FlowCell inherits HorizontalLayout {
     in property <ScanFlowNode> node;
     in property <bool> selected: false;
     spacing: 0px;
-    width: 150px;
+    // The first cell carries no link; the rest carry the 18 px link before
+    // their 142 px card. A cell narrower than its card let the card spill
+    // over the next cell's card.
+    width: root.node.first ? 154px : 160px;
     if !root.node.first: FlowLink { tone: root.node.link; }
     FlowCard {
         node: root.node;

@@ -780,14 +780,6 @@ export component App inherits Window {
         closed => { Shell.sheet = ""; }
     }
 
-    // SHEET:wizard
-    // The first-run setup (L53a) draws its own plate: its head is the step
-    // word and the language, and its foot Back and Next, which the kit Sheet's
-    // title and Cancel/Confirm row cannot hold.
-    WizardSheet {
-        open <=> Shell.sheet-wizard;
-    }
-
     // SHEET:whats-new
     WhatsNewSheet { }
 
@@ -894,6 +886,17 @@ export component App inherits Window {
     GlobalStatsSheet {
         open <=> Shell.sheet-global-stats;
         closed => { Shell.sheet = ""; }
+    }
+
+    // SHEET:wizard
+    // The first-run setup (L53a) draws its own plate: its head is the step
+    // word and the language, and its foot Back and Next, which the kit Sheet's
+    // title and Cancel/Confirm row cannot hold. It sits after the Library
+    // page slot (like global-stats above): drawn before that page, the
+    // page's opaque canvas covered the plate and only the dim backdrop
+    // showed, so `--page wizard` / `--sheet wizard` rendered no wizard.
+    WizardSheet {
+        open <=> Shell.sheet-wizard;
     }
 
     // The resize border last, so its 4 px cells take the edges over every page

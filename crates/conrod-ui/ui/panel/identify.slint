@@ -17,7 +17,7 @@ import {
     Button, ButtonKind, EmptyState, Icon, ProgressBar, ScrollPane, Segmented, TipArea,
 } from "../controls.slint";
 import {
-    DeciderLaneCard, IdentifyConcurrencyView, IdentifyDetailCard,
+    DeciderLaneCard, IdentifyConcurrencyView, IdentifyDetailCard, IdentifyDetailState,
 } from "identify-detail.slint";
 
 /// One figure of the header's count line.
@@ -143,6 +143,9 @@ export global IdentifyState {
 
     /// The worker grid.
     in-out property <[IdentifyLaneRow]> lanes;
+    /// How many cards a row holds, from the page width (the controller
+    /// measures it, so the grid asks no layout for its own width).
+    in-out property <int> columns: 1;
     in-out property <string> lanes-empty;
     in-out property <string> workers-badge;
     in-out property <string> density: "auto";
@@ -428,17 +431,31 @@ component IdentifyLaneCard inherits Rectangle {
                 border-radius: Theme.radius-sm;
                 border-width: 1px;
                 border-color: Theme.border;
-                Text {
-                    x: Theme.space-1;
-                    width: parent.width - 2 * Theme.space-1;
-                    height: 100%;
-                    text: root.entry.source;
-                    color: Theme.text-muted;
-                    font-size: Theme.font-xs;
-                    vertical-alignment: center;
+                HorizontalLayout {
+                    padding-left: Theme.space-2;
+                    padding-right: Theme.space-2;
+                    alignment: center;
+                    Text {
+                        height: 100%;
+                        text: root.entry.source;
+                        color: Theme.text-muted;
+                        font-size: Theme.font-xs;
+                        vertical-alignment: center;
+                    }
                 }
             }
             Rectangle { horizontal-stretch: 1; }
+            // The confidence at the header's right edge, as React's tile head
+            // carries it (`None` until a number is read).
+            if root.entry.confidence != "": Text {
+                text: root.entry.confidence;
+                color: root.entry.confidence-tone == "good" ? Theme.ok-green
+                    : root.entry.confidence-tone == "warn" ? Theme.warn-yellow
+                    : root.entry.confidence-tone == "bad" ? Theme.warn-red
+                    : Theme.text-muted;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+            }
             if root.entry.live: Dot {}
         }
 
@@ -730,42 +747,37 @@ component HeroCard inherits Rectangle {
 
 // ── step strip, holds and summary ────────────────────────────────────
 
+// One vertical layout per step, bar first: the old free-floating bar sat
+// on the title line (its y was never honoured), striking through names.
 component StepStrip inherits HorizontalLayout {
     spacing: 4px;
-    for step in IdentifyState.steps: Rectangle {
+    for step in IdentifyState.steps: VerticalLayout {
         horizontal-stretch: 1;
         min-width: 46px;
-        height: 58px;
-        background: transparent;
+        spacing: 3px;
         opacity: step.off ? 0.55 : 1;
         Rectangle {
-            width: 100%;
             height: 3px;
             background: step.state == "done" ? Theme.ok-green.mix(transparent, 0.45)
                 : step.state == "active" ? Theme.accent
                 : step.state == "failed" ? Theme.warn-red
                 : Theme.border-strong;
         }
-        VerticalLayout {
-            y: 9px;
-            width: 100%;
-            spacing: 3px;
-            Text {
-                height: 12px;
-                text: step.number;
-                color: Theme.text-muted;
-                font-size: Theme.font-xs;
-            }
-            Text {
-                height: 30px;
-                text: step.name;
-                color: step.state == "active" ? Theme.text
-                    : step.state == "failed" ? Theme.warn-red
-                    : Theme.text-secondary;
-                font-size: Theme.font-xs;
-                wrap: word-wrap;
-                overflow: elide;
-            }
+        Text {
+            height: 12px;
+            text: step.number;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+        }
+        Text {
+            height: 30px;
+            text: step.name;
+            color: step.state == "active" ? Theme.text
+                : step.state == "failed" ? Theme.warn-red
+                : Theme.text-secondary;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+            overflow: elide;
         }
     }
 }
@@ -894,23 +906,28 @@ component WorkersPanel inherits VerticalLayout {
             font-weight: Theme.weight-semibold;
             vertical-alignment: center;
         }
+        Rectangle { horizontal-stretch: 1; background: transparent; }
+        // The count pill beside Auto/Cards/Tiles, as React's workers head
+        // draws it. Sized by its padded text, never stretched across the
+        // head (an unbounded text inside the pill made it a wide centre box).
         if IdentifyState.workers-badge != "": Rectangle {
             height: 20px;
             border-radius: Theme.radius-sm;
             border-width: 1px;
             border-color: Theme.border;
             background: Theme.surface;
-            Text {
-                x: Theme.space-2;
-                width: parent.width - 2 * Theme.space-2;
-                height: 100%;
-                text: IdentifyState.workers-badge;
-                color: Theme.text-dim;
-                font-size: Theme.font-xs;
-                vertical-alignment: center;
+            HorizontalLayout {
+                padding-left: Theme.space-2;
+                padding-right: Theme.space-2;
+                alignment: center;
+                Text {
+                    text: IdentifyState.workers-badge;
+                    color: Theme.text-dim;
+                    font-size: Theme.font-xs;
+                    vertical-alignment: center;
+                }
             }
         }
-        Rectangle { horizontal-stretch: 1; }
         Segmented {
             options: ["auto", "cards", "tiles"];
             labels: [@tr("Auto"), @tr("Cards"), @tr("Tiles")];
@@ -946,13 +963,16 @@ component WorkersPanel inherits VerticalLayout {
         }
     }
 
-    if IdentifyState.lanes.length > 0: FlexboxLayout {
+    // A grid, not a wrapping flexbox: the flexbox's height never reached
+    // the fixed-height cards, so the strip after the grid drew on top of
+    // them. GridLayout rows are card-height each, as the scan grid's are.
+    if IdentifyState.lanes.length > 0: GridLayout {
+        width: 100%;
         spacing: Theme.space-3;
-        for lane in IdentifyState.lanes: IdentifyLaneCard {
+        for lane[i] in IdentifyState.lanes: IdentifyLaneCard {
+            col: Math.mod(i, max(1, IdentifyState.columns));
+            row: i / max(1, IdentifyState.columns);
             entry: lane;
-            min-width: 320px;
-            preferred-width: lane.tile ? 470px : 360px;
-            horizontal-stretch: 1;
         }
     }
     if IdentifyState.lanes.length == 0: Text {
@@ -1123,13 +1143,17 @@ component DetailsFold inherits VerticalLayout {
             clicked => { IdentifyState.toggle-details(); }
         }
     }
+    // Instantiated only while shown, never merely `visible: false` inside
+    // the card: an unpicked detail card still took its full height in this
+    // layout, pushing the decider lane and the workers below the fold off
+    // the first screen (the open fold drew as a blank).
     if IdentifyState.details-open: VerticalLayout {
         width: 100%;
         padding-top: Theme.space-4;
         spacing: Theme.space-4;
-        IdentifyDetailCard {}
-        DeciderLaneCard {}
-        IdentifyConcurrencyView {}
+        if IdentifyDetailState.picked == "subject": IdentifyDetailCard {}
+        if IdentifyDetailState.decider-visible: DeciderLaneCard {}
+        if IdentifyDetailState.concurrency-visible: IdentifyConcurrencyView {}
     }
 }
 
@@ -1159,9 +1183,12 @@ component LivePage inherits Rectangle {
                 StepStrip {}
                 if IdentifyState.holds.length > 0: HoldsRow {}
                 if IdentifyState.has-summary: SummaryCard {}
+                // The recent strip stands above Details (React's visual
+                // order, and the baseline's top band), then the fold, then
+                // the worker grid the fold's flowchart precedes.
+                RecentStrip {}
                 DetailsFold {}
                 WorkersPanel {}
-                RecentStrip {}
             }
         }
     }

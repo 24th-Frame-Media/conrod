@@ -195,8 +195,15 @@ fn run() -> Result<(), String> {
         std::rc::Rc::new(std::cell::RefCell::new(prefs::Prefs::in_root(&root))),
     );
     // The wizard is a sheet: `--sheet wizard` (or `--page wizard`) opens it over
-    // the page the shell routes to, on the mock's settings and card.
-    if cli.sheet.as_deref() == Some("wizard") || cli.page.eq_ignore_ascii_case("wizard") {
+    // the page the shell routes to, on the mock's settings and card. Install
+    // it now, before the window shows, so the sheet is whole on the first
+    // frame (the engine-adopt timer below installs it again with its pool,
+    // and the answers are still empty then); the pool cell it holds fills in
+    // when the engine opens, so its save finds it.
+    let wizard_demo = cli.sheet.as_deref() == Some("wizard")
+        || cli.page.eq_ignore_ascii_case("wizard");
+    if wizard_demo {
+        screens::wizard::install(&app, Some(exec.clone()), cli.step.unwrap_or(0));
         open_sheet(&app, "wizard");
     }
     // The filmstrip and the loupe demo (L33): its own mock frames and image
@@ -224,7 +231,9 @@ fn run() -> Result<(), String> {
     screens::scan_flow::install(&app, cli.state.as_deref(), exec.clone());
     // The Library page (L49a). Its albums are the browser mock's until the
     // engine thread attaches the real list a few ticks below.
-    let library = (cli.page == "library")
+    // The wizard sheet stands over Library, so its demo run carries the
+    // Library controller too (albums behind the dimmed sheet, as React's).
+    let library = (cli.page == "library" || wizard_demo)
         .then(|| screens::library::install(&app, cli.state.as_deref(), cli.sheet.as_deref()));
     // The Library statistics sheet (L49b) is part of the window from the start;
     // its engine arrives below.

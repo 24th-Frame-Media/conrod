@@ -154,11 +154,16 @@ pub fn install(app: &App, state: Option<&str>, exec: Rc<RefCell<Option<Exec>>>) 
     if state.is_none() {
         follow_live(app);
     } else if fixture.live.is_some() {
-        // The Details fold opens on the newest finished subject, so a
-        // snapshot has the subject's page, the decider lane and the seats
-        // drawn.
-        if name.ends_with("-details") {
+        // The Details fold is open in the running fixture, as the React
+        // baseline that first shot was compared against has it open (the
+        // L70pre shot used the closed fold and hid the whole fold body).
+        // `-details` also picks the newest finished subject, so its page
+        // draws with the decider lane and the seats. A live page (no
+        // `--state`) keeps React's closed default; `apply` never opens it.
+        if name == "running" || name.ends_with("-details") {
             app.global::<IdentifyState>().set_details_open(true);
+        }
+        if name.ends_with("-details") {
             crate::screens::identify_detail::pick_subject(app, 9000);
             redraw(app);
         }
@@ -716,7 +721,7 @@ fn request(id: i64, path: &str, px: u32) {
 fn request_pictures(app: &App) {
     let state = app.global::<IdentifyState>();
     for lane in state.get_lanes().iter().filter(|lane| !lane.has_image) {
-        request(lane.detection_id as i64, &lane.picture_path, LANE_PX);
+        request_existing(lane.detection_id as i64, &lane.picture_path, LANE_PX);
     }
     for card in state.get_strip().iter().filter(|card| !card.has_image) {
         request(card.id as i64, &card.picture_path, STRIP_PX);
@@ -724,14 +729,14 @@ fn request_pictures(app: &App) {
     // The Details' big picture, and the decision model's frame.
     let detail = app.global::<IdentifyDetailState>();
     if detail.get_picked() == "subject" && !detail.get_has_image() {
-        request(
+        request_existing(
             detail.get_picture_id() as i64,
             &detail.get_picture_path(),
             identify_detail::DETAIL_PX,
         );
     }
     if detail.get_decider_visible() && !detail.get_decider_has_image() {
-        request(
+        request_existing(
             identify_detail::DECIDER_PICTURE,
             &detail.get_decider_picture_path(),
             identify_detail::DECIDER_PX,
@@ -739,16 +744,47 @@ fn request_pictures(app: &App) {
     }
 }
 
-/// Re-ask a dozen times, half a second apart, while a fixture's files are
-/// still being painted. Each miss releases its decode ticket, and once every
-/// card has its picture the timer does nothing.
+/// Ask for `path`'s picture, or for its already-painted thumbnail sibling
+/// when the file itself is not there yet. The mock album paints thumbnails
+/// in its first pass and the full-size crops in its second, seconds later;
+/// a card that only ever asks for the crop stays on its placeholder through
+/// a whole snapshot. A real engine's crop exists before its item is
+/// published, so the first branch is the one it takes.
+fn request_existing(id: i64, path: &str, px: u32) {
+    if std::path::Path::new(path).exists() {
+        request(id, path, px);
+        return;
+    }
+    let path_buf = std::path::Path::new(path);
+    let Some(name) = path_buf.file_name().and_then(|name| name.to_str()) else {
+        request(id, path, px);
+        return;
+    };
+    let thumb_name = name
+        .strip_prefix("crop-")
+        .or_else(|| name.strip_prefix("view-"))
+        .map(|rest| format!("thumb-{rest}"));
+    match thumb_name.and_then(|thumb_name| {
+        let sibling = path_buf.with_file_name(thumb_name);
+        sibling.exists().then(|| sibling.to_string_lossy().into_owned())
+    }) {
+        Some(sibling) => request(id, &sibling, px),
+        None => request(id, path, px),
+    }
+}
+
+/// Re-ask every 150 ms for a few seconds, while a fixture's files are
+/// still being painted. Each miss releases its decode ticket; at 600 ms the
+/// gap between asks was long enough for a snapshot's idle test to settle
+/// and take the placeholder cards before the files landed. Once every card
+/// has its picture the timer does nothing.
 fn retry_pictures(app: &App) {
     let weak = app.as_weak();
-    let left = std::rc::Rc::new(std::cell::Cell::new(12u32));
+    let left = std::rc::Rc::new(std::cell::Cell::new(40u32));
     let timer = slint::Timer::default();
     timer.start(
         slint::TimerMode::Repeated,
-        Duration::from_millis(600),
+        Duration::from_millis(150),
         move || {
             if left.get() == 0 {
                 return;
@@ -767,7 +803,10 @@ fn picture_landed(app: &App, id: i64, px: u32, picture: &crate::images::Picture)
         identify_detail::picture_landed(app, id, image);
         return;
     }
-    if px == identify_detail::DECIDER_PX {
+    // By id, not by size: the decider frame is asked at the lanes' own
+    // 640 px, so a size check here sent every lane picture to the decider
+    // card and the lanes stayed on their placeholders.
+    if id == identify_detail::DECIDER_PICTURE {
         identify_detail::decider_picture_landed(app, image);
         return;
     }
@@ -820,6 +859,43 @@ fn field(label: &str, value: Option<&str>, pending: bool, muted: bool) -> Identi
         pending,
         muted,
     }
+}
+
+/// How many lane cards a row holds: the page column's width against one
+/// card (360 px) or tile (470 px), as `scan_workers::grid_columns` measures
+/// the scan grid. The grid is a GridLayout over this count; a wrapping
+/// flexbox under-measured its own height and the strip drew over the cards.
+fn grid_columns(app: &App, tile: bool) -> i32 {
+    let shell = app.global::<Shell>();
+    let side = if shell.get_side_live() && !shell.get_side_hidden() {
+        shell.get_side_width()
+    } else {
+        0.0
+    };
+    let page = (shell.get_window_width() - side - 56.0).clamp(320.0, 1440.0);
+    let least = if tile { 470.0 } else { 360.0 };
+    (((page + 12.0) / (least + 12.0)).floor() as i32).max(1)
+}
+
+/// The picture a lane card shows: React's `displayPath` order (crop, preview,
+/// thumbnail), but the first of those that is actually on disk. A crop file
+/// that has not landed yet (the mock album paints crops in its second pass)
+/// must not leave the card on its black placeholder when the thumbnail --
+/// the same frame -- is already there.
+fn picture_of(item: &IdentifyItemView) -> String {
+    for path in [
+        item.crop_path.as_deref(),
+        item.preview_path.as_deref(),
+        item.thumb_path.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if !path.is_empty() && std::path::Path::new(path).exists() {
+            return path.to_string();
+        }
+    }
+    display_path(Some(item))
 }
 
 fn lane_row(
@@ -992,16 +1068,27 @@ fn lane_row(
         .map(|action| action.id.to_string())
         .unwrap_or_default();
     let number = hash(item.and_then(|item| item.number.as_deref()));
+    // The card's role name, as React's tile head draws it (`Vision 01`, or
+    // `OCR 01` while the OCR phase runs) beside its stage word -- not the
+    // item's passing progress stage (`crop`, `read`), which is the filter's
+    // vocabulary, not the worker's name.
+    let role = if ocr_phase {
+        translate("OCR")
+    } else {
+        translate("Vision")
+    };
     IdentifyLaneRow {
         worker: lane.worker as i32,
-        label: format!("{} {:02}", translate("Worker"), lane.worker + 1).into(),
+        label: format!("{} {:02}", role, lane.worker + 1).into(),
         live: lane.live,
         has_item: item.is_some(),
         detection_id: item.map(|item| item.detection_id as i32).unwrap_or(0),
-        stage: item
-            .map(|item| item.stage.clone())
-            .unwrap_or_else(|| translate("idle"))
-            .into(),
+        stage: if item.is_some() {
+            role.clone()
+        } else {
+            translate("idle")
+        }
+        .into(),
         source: item
             .map(|item| source_label(item.number_source.as_deref()))
             .unwrap_or_default()
@@ -1014,10 +1101,7 @@ fn lane_row(
         file: file.into(),
         has_image: false,
         image: slint::Image::default(),
-        picture_path: item
-            .map(|item| display_path(Some(item)))
-            .unwrap_or_default()
-            .into(),
+        picture_path: item.map(picture_of).unwrap_or_default().into(),
         empty: empty.into(),
         fields: model(fields),
         actions: model(actions),
@@ -1370,6 +1454,7 @@ fn apply(
         .iter()
         .map(|lane| lane_row(lane, vision_off, ocr_phase, tile))
         .collect();
+    state.set_columns(grid_columns(app, tile));
     let live_count = lane_rows.iter().filter(|lane| lane.live).count();
     let workers_badge = if lane_rows.is_empty() {
         String::new()
@@ -1804,8 +1889,25 @@ mod tests {
         assert!(at(&app, "Stop reading").is_some());
         assert!(at(&app, "Skip Vision").is_some());
         assert_eq!(state.get_lanes().row_count(), 3);
-        assert!(at(&app, "Worker 01").is_some());
-        assert!(at(&app, "Worker 03").is_some());
+        assert!(at(&app, "Vision 01").is_some());
+        assert!(at(&app, "Vision 03").is_some());
+        // The lane heads carry the worker's role (Vision), not its passing
+        // progress stage, and the confidence word rides every card.
+        let first = state.get_lanes().row_data(0).expect("a first lane");
+        assert_eq!(first.label, "Vision 01");
+        assert_eq!(first.stage, "Vision");
+        assert_eq!(first.confidence, "None");
+        // The recent strip stands above the worker grid (React's order):
+        // its first card is higher on the page than the first lane card.
+        let strip = at(&app, "#911 · Porsche 911 GT3").expect("a strip card");
+        let lane = at(&app, "Vision 01").expect("a lane card");
+        assert!(
+            strip.0.y < lane.0.y,
+            "strip at y={} must sit above the lanes at y={}",
+            strip.0.y,
+            lane.0.y
+        );
+        assert!(state.get_columns() >= 1, "the grid knows its columns");
     }
 
     #[test]
@@ -1913,7 +2015,7 @@ mod tests {
     #[test]
     fn a_lane_opens_its_detail_by_its_worker_name() {
         let app = page("running");
-        click_label(&app, "Worker 01");
+        click_label(&app, "Vision 01");
         assert_eq!(app.global::<IdentifyState>().get_last_action(), "open:0");
     }
 
@@ -2022,11 +2124,12 @@ mod tests {
     #[test]
     fn the_details_button_toggles_the_fold() {
         let app = page("running");
-        assert!(!app.global::<IdentifyState>().get_details_open());
-        click_label(&app, "Details");
+        // The running fixture opens the fold (the baseline's state, above).
         assert!(app.global::<IdentifyState>().get_details_open());
         click_label(&app, "Details");
         assert!(!app.global::<IdentifyState>().get_details_open());
+        click_label(&app, "Details");
+        assert!(app.global::<IdentifyState>().get_details_open());
     }
 
     #[test]
@@ -2047,7 +2150,7 @@ mod tests {
     #[test]
     fn the_details_vision_action_reaches_the_page() {
         let app = page("vision-off");
-        click_label(&app, "Worker 01");
+        click_label(&app, "Vision 01");
         assert_eq!(app.global::<IdentifyDetailState>().get_picked(), "subject");
         click_label(&app, "Turn vision on for this album");
         assert_eq!(
