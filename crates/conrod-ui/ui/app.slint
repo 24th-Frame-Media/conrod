@@ -69,9 +69,8 @@ export {
 export { MaintenanceState, HealthRow } from "panel/settings/maintenance.slint";
 export { AboutState, OverrideRow } from "panel/settings/about.slint";
 export { LightroomState } from "panel/lightroom.slint";
-export {
-    AdvancedState, StageRow, PresetRow, DevFieldRow,
-} from "panel/settings/advanced.slint";
+export { AdvancedState, DevFieldRow } from "panel/settings/advanced.slint";
+export { StageRow, PresetRow } from "panel/settings/workflow-settings.slint";
 export { WhatsNewState, WhatsNewEntry, WhatsNewSection } from "panel/whats-new.slint";
 export { LoupeState, LoupeBox } from "panel/loupe.slint";
 export { CompareState, ComparePane } from "panel/compare.slint";
@@ -100,7 +99,10 @@ export {
     ScanWorkersState, ScanLaneRow, ScanBoxRow, ScanStepSeg, ScanLegendRow,
     ScanRecentRow, ScanPoolRow,
 } from "panel/scan-workers.slint";
-export { AiState, AiSizeRow, AiModelRow, AiPackRow, AiUpdateRow, AiServiceRow, AiHelperRow } from "panel/settings/ai.slint";
+export {
+    AiState, AiSizeRow, AiModelRow, AiPackRow, AiUpdateRow, AiServiceRow, AiHelperRow,
+    AiSvcRow, AiAddRow, AiSeatRow,
+} from "panel/settings/ai.slint";
 export {
     WizardState, WizardChip, WizardGroup, WizardOption, WizardAsk, WizardRead,
     WizardSize, WizardSummary,
