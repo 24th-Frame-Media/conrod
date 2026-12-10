@@ -398,8 +398,10 @@ mod tests {
     fn the_decider_footprint_clears_the_gate_requirement() {
         // Without its files on disk the documented size stands, and it clears
         // the gate's own requirement (no model is chosen that cannot load).
+        // The Best floor, not decider_bytes(): that one follows this host's
+        // settings and free VRAM, which made the test pass or fail by machine.
         const { assert!(DECIDER_2B_BYTES <= conrod_decider::gating::VRAM_NEEDED) };
-        let bytes = decider_bytes();
+        let bytes = decider_bytes_for(ModelSize::Best, None);
         assert!(bytes >= DECIDER_2B_BYTES);
     }
 

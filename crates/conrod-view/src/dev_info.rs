@@ -44,12 +44,14 @@ fn busy_ui(url: &str) -> String {
     format!("Reconnecting · {url}")
 }
 
-fn warn_tooltip(url: &str) -> String {
-    format!("Dev server not running at {url}. Showing the bundled UI. Start it: npm --prefix frontend run dev")
+fn warn_tooltip(_url: &str) -> String {
+    // The Slint window is compiled into the app: there is no dev server and
+    // no separately served frontend to fall back to.
+    "Showing the bundled UI, compiled into the app.".to_string()
 }
 
 fn warn_ui(_url: &str) -> String {
-    "Bundled UI (frontend/dist)".to_string()
+    "Bundled UI".to_string()
 }
 
 pub static RELOAD_OK: Reload = Reload {
@@ -469,9 +471,9 @@ mod tests {
         assert_eq!(RELOAD_WARN.state_cls, "paused");
         assert_eq!(
             (RELOAD_WARN.tooltip)(URL),
-            "Dev server not running at http://localhost:1420. Showing the bundled UI. Start it: npm --prefix frontend run dev"
+            "Showing the bundled UI, compiled into the app."
         );
-        assert_eq!((RELOAD_WARN.ui)(URL), "Bundled UI (frontend/dist)");
+        assert_eq!((RELOAD_WARN.ui)(URL), "Bundled UI");
     }
 
     #[test]
