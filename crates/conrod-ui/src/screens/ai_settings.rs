@@ -11,6 +11,11 @@
 //! sharing bar, the service cards (live model lists, Test checks, picks,
 //! Thinking, add/remove), the Photo helpers' model lines and anchored
 //! popup, and the two-local-model worker seats.
+//!
+//! Hosted in Settings > Photo reading, every edit here is mirrored into the
+//! Settings page's draft (`SettingsState.value-set`, L36a), so the page's
+//! save bar counts it and Save carries it; a load, save or discard on that
+//! page adopts its map back here (`adopt_settings`).
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
@@ -352,6 +357,33 @@ impl Ctl {
             fill(&app, &self.session.borrow());
         }
     }
+
+    /// One draft edit, mirrored into the Settings page's draft (L36a): the
+    /// card lives inside Settings > Photo reading, so its writes belong to
+    /// the page's save bar, not to a draft only this card remembers.
+    fn settings_set(&self, key: &str, value: Value) {
+        self.session.borrow_mut().set(key, value.clone());
+        if let Some(app) = self.app.upgrade() {
+            if let Ok(text) = serde_json::to_string(&value) {
+                app.global::<crate::SettingsState>()
+                    .invoke_value_set(key.into(), text.into());
+            }
+        }
+    }
+}
+
+/// Adopt a settings map the Settings page loaded, saved or discarded back
+/// to (L36a): the map the save bar settled on is the card's draft again.
+/// No controller installed (the AI demo's own tests) is a quiet no-op.
+pub fn adopt_settings(app: &App, value: &Value) {
+    let settings = value.get("settings").unwrap_or(value);
+    let Ok(draft) = serde_json::from_value::<Settings>(settings.clone()) else {
+        return;
+    };
+    with_ctl(|ctl| {
+        ctl.session.borrow_mut().draft = draft;
+        fill(app, &ctl.session.borrow());
+    });
 }
 
 // ── entry point ────────────────────────────────────────────────────
@@ -410,33 +442,27 @@ fn wire(ctl: &Rc<Ctl>) {
     {
         let ctl = ctl.clone();
         state.on_size_chosen(move |size| {
-            ctl.session
-                .borrow_mut()
-                .set("model_size", set_size(&size)["model_size"].clone());
+            ctl.settings_set("model_size", set_size(&size)["model_size"].clone());
             ctl.show();
         });
     }
     {
         let ctl = ctl.clone();
         state.on_pc_switch(move |on| {
-            let mut session = ctl.session.borrow_mut();
-            let services = set_builtin_vision(&session.draft, on);
-            session.set("vlm_services", Value::Array(services));
-            drop(session);
+            let services = set_builtin_vision(&ctl.session.borrow().draft, on);
+            ctl.settings_set("vlm_services", Value::Array(services));
             ctl.show();
         });
     }
     {
         let ctl = ctl.clone();
         state.on_model_switch(move |id, on| {
-            let mut session = ctl.session.borrow_mut();
             if id == "conrod-spotter-2b" {
-                let services = set_builtin_vision(&session.draft, on);
-                session.set("vlm_services", Value::Array(services));
+                let services = set_builtin_vision(&ctl.session.borrow().draft, on);
+                ctl.settings_set("vlm_services", Value::Array(services));
             } else {
-                session.set("use_decider", json!(on));
+                ctl.settings_set("use_decider", json!(on));
             }
-            drop(session);
             ctl.show();
         });
     }
@@ -488,16 +514,13 @@ fn wire(ctl: &Rc<Ctl>) {
             let ids = size_download_ids(model, option.as_ref());
             if ids.is_empty() {
                 // "Use": the radio is the choice.
-                let mut session = ctl.session.borrow_mut();
-                session.set("model_size", set_size(&size)["model_size"].clone());
-                drop(session);
+                ctl.settings_set("model_size", set_size(&size)["model_size"].clone());
                 ctl.show();
                 return;
             }
             {
-                let mut session = ctl.session.borrow_mut();
-                session.set("model_size", set_size(&size)["model_size"].clone());
-                session.size_dl = ids.first().cloned();
+                ctl.settings_set("model_size", set_size(&size)["model_size"].clone());
+                ctl.session.borrow_mut().size_dl = ids.first().cloned();
             }
             run_install(&ctl, ids, |_| {});
             ctl.show();
@@ -546,7 +569,7 @@ fn wire(ctl: &Rc<Ctl>) {
                 return;
             };
             let id = option.id.clone();
-            ctl.session.borrow_mut().set("vlm_pack", json!(id));
+            ctl.settings_set("vlm_pack", json!(id));
             ctl.show();
         });
     }
@@ -578,7 +601,7 @@ fn wire(ctl: &Rc<Ctl>) {
                     .find(|row| row.id.as_deref() == Some(row_id.as_str()))
                     .and_then(|row| row.pack.clone());
                 if let Some(pack) = pack {
-                    ctl.session.borrow_mut().set("vlm_pack", json!(pack));
+                    ctl.settings_set("vlm_pack", json!(pack));
                 }
                 ctl.show();
                 return;
@@ -640,18 +663,20 @@ fn wire(ctl: &Rc<Ctl>) {
     {
         let ctl = ctl.clone();
         state.on_auto_toggled(move |on| {
-            ctl.session.borrow_mut().set("check_model_updates", json!(on));
+            ctl.settings_set("check_model_updates", json!(on));
             ctl.show();
         });
     }
     {
         let ctl = ctl.clone();
         state.on_helper_switch(move |id, on| {
-            let mut session = ctl.session.borrow_mut();
-            for control in simple_controls(id.as_str()) {
-                session.set(control.key, json!(on));
+            let keys: Vec<&'static str> = simple_controls(id.as_str())
+                .iter()
+                .map(|control| control.key)
+                .collect();
+            for key in keys {
+                ctl.settings_set(key, json!(on));
             }
-            drop(session);
             ctl.show();
         });
     }
@@ -669,10 +694,8 @@ fn wire(ctl: &Rc<Ctl>) {
                 }
             }
             "use-pc" => {
-                let mut session = ctl.session.borrow_mut();
-                let services = set_builtin_vision(&session.draft, true);
-                session.set("vlm_services", Value::Array(services));
-                drop(session);
+                let services = set_builtin_vision(&ctl.session.borrow().draft, true);
+                ctl.settings_set("vlm_services", Value::Array(services));
                 ctl.show();
             }
             _ => {

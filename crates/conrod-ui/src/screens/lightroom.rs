@@ -6,8 +6,8 @@
 //! `remove_lightroom_plugin`). The tab's plain rows are still the Settings
 //! page's generic cards, as React renders them with `SettingsSection`.
 //!
-//! `window.confirm` in the remove path has no Slint equivalent, so the page's
-//! `ConfirmSheet` asks with the same sentence.
+//! `window.confirm` in the remove path is the shell's confirm sheet
+//! (`dialogs::confirm`, L36a), with React's same sentence.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -71,27 +71,24 @@ pub fn install(app: &App, exec: Rc<RefCell<Option<Exec>>>) {
     {
         let weak = app.as_weak();
         state.on_remove_asked(move || {
-            if let Some(app) = weak.upgrade() {
-                app.global::<LightroomState>().set_confirm_open(true);
-            }
-        });
-    }
-    {
-        let weak = app.as_weak();
-        state.on_confirm_answered(move |go| {
             let Some(app) = weak.upgrade() else { return };
-            app.global::<LightroomState>().set_confirm_open(false);
-            if go {
-                remove_plugin(&app);
-            }
-        });
-    }
-    {
-        let weak = app.as_weak();
-        state.on_confirm_closed(move || {
-            if let Some(app) = weak.upgrade() {
-                app.global::<LightroomState>().set_confirm_open(false);
-            }
+            let weak = app.as_weak();
+            crate::dialogs::confirm(
+                &app,
+                &words("Remove the plug-in?"),
+                &words(
+                    "Remove the Conrod Bridge from Lightroom Classic? Your photos and catalog are not touched.",
+                ),
+                &words("Remove plug-in"),
+                false,
+                move |go| {
+                    if go {
+                        if let Some(app) = weak.upgrade() {
+                            remove_plugin(&app);
+                        }
+                    }
+                },
+            );
         });
     }
 }
@@ -212,6 +209,7 @@ mod tests {
     fn page(tab: &str, name: &str, height: f32) -> crate::App {
         testing::backend();
         let app = testing::window();
+        crate::dialogs::install(&app);
         app.window().set_size(LogicalSize::new(1440.0, height));
         app.global::<crate::AppState>().set_page("settings".into());
         let prefs = crate::prefs::Prefs::load(std::env::temp_dir().join(format!(
@@ -345,9 +343,9 @@ mod tests {
         settle(&app);
         click_on(&app, "Remove plug-in");
         let state = app.global::<LightroomState>();
-        assert!(state.get_confirm_open(), "Remove asks before it acts");
+        assert!(app.get_confirm_open(), "Remove asks on the shell's confirm sheet");
         click_on(&app, "Cancel");
-        assert!(!state.get_confirm_open(), "Cancel closes the confirm");
+        assert!(!app.get_confirm_open(), "Cancel closes the confirm");
         assert!(state.get_installed(), "nothing was removed");
     }
 

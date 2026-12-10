@@ -2,8 +2,9 @@
 //
 // The Library page, split lane L49a: the screen bar, the alert line, the two
 // labelled album groups, the 3:2 cover card with its status chip, overflow
-// menu, badge, progress bar and one primary action, the empty and no-match
-// states, and the Forget confirm / rename prompt sheets.
+// menu, badge, progress bar and one primary action, and the empty and
+// no-match states. The Forget confirm, the rename prompt and the toasts are
+// the shell's (L36a); this page only asks through the controller.
 //
 // React is the content reference (`frontend/src/screens/Library.tsx`, the
 // `JobCard` at 39-138 and the page at 142-288) and the look follows the tokens
@@ -17,8 +18,8 @@
 
 import { Theme } from "../theme.slint";
 import {
-    Button, ButtonKind, ConfirmSheet, EmptyState, Icon, ScrollPane,
-    Select, Sheet, Slider, TextField, TipArea, ToastHost, ToastNote,
+    Button, ButtonKind, EmptyState, Icon, ScrollPane,
+    Select, Slider, TextField, TipArea,
 } from "../controls.slint";
 
 /// One album card, as `conrod_view::library::card_view` describes it plus the
@@ -100,19 +101,9 @@ export global LibraryState {
     in-out property <string> menu-rescan-label: "Scan again";
     in-out property <string> menu-forget-label: "Forget album";
 
-    in-out property <bool> confirm-open: false;
-    in-out property <string> confirm-title;
-    in-out property <string> confirm-text;
-    in-out property <string> confirm-action;
-    in-out property <bool> confirm-danger: true;
-
-    in-out property <bool> prompt-open: false;
-    in-out property <string> prompt-title;
-    in-out property <string> prompt-label;
-    in-out property <string> prompt-draft;
-    in-out property <string> prompt-action;
-
-    in-out property <[ToastNote]> toasts;
+    /// The rename prompt and the forget confirm are the shell's sheets
+    /// (`dialogs.rs`); the notes are the shell's toasts. This page owns none
+    /// of them (L36a).
     /// The page's last navigation/action, for the shell and the tests ("open:3",
     /// "import", "statistics", "setup").
     in-out property <string> last-action;
@@ -128,11 +119,6 @@ export global LibraryState {
     callback card-opened(int);
     callback primary-picked(int);
     callback menu-picked(int, string);
-    callback rename-submitted(string);
-    callback rename-cancelled();
-    callback forget-confirmed();
-    callback forget-cancelled();
-    callback toast-dismissed(int);
     /// L49b's sheet opens from here; the shell forwards the callback.
     callback statistics();
     /// L46's Import sheet opens from here.
@@ -724,31 +710,7 @@ component EmptyLibrary inherits Rectangle {
     }
 }
 
-// The rename prompt: React's `window.prompt`, as a sheet with the album's
-// current name in a field.
-component RenameSheet inherits Rectangle {
-    width: 100%;
-    height: 100%;
-    background: transparent;
-    sheet := Sheet {
-        open: LibraryState.prompt-open;
-        title: LibraryState.prompt-title;
-        confirm-text: LibraryState.prompt-action;
-        cancel-text: @tr("Cancel");
-        show-close: false;
-        can-confirm: LibraryState.prompt-draft != "";
-        confirmed => { LibraryState.rename-submitted(LibraryState.prompt-draft); }
-        cancelled => { LibraryState.rename-cancelled(); }
-        closed => { LibraryState.rename-cancelled(); }
-        TextField {
-            width: 100%;
-            label: LibraryState.prompt-label;
-            text <=> LibraryState.prompt-draft;
-        }
-    }
-}
-
-// The page body: header, alert line, the wall, and the two sheets.
+// The page body: header, alert line and the wall.
 export component LibraryPage inherits Rectangle {
     width: 100%;
     height: 100%;
@@ -846,30 +808,6 @@ export component LibraryPage inherits Rectangle {
         }
     }
 
-    // Toasts stay inside the page until the shell owns a window-wide host.
-    ToastHost {
-        notes: LibraryState.toasts;
-        dismissed(index) => { LibraryState.toast-dismissed(index); }
-    }
-
-    ConfirmSheet {
-        open: LibraryState.confirm-open;
-        sheet-width: 440px;
-        title: LibraryState.confirm-title;
-        text: LibraryState.confirm-text;
-        confirm-text: LibraryState.confirm-action;
-        cancel-text: @tr("Cancel");
-        danger: LibraryState.confirm-danger;
-        answered(ok) => {
-            LibraryState.confirm-open = false;
-            if (ok) { LibraryState.forget-confirmed(); }
-            else { LibraryState.forget-cancelled(); }
-        }
-        closed => {
-            LibraryState.confirm-open = false;
-            LibraryState.forget-cancelled();
-        }
-    }
-
-    RenameSheet {}
+    // No toast host, prompt or confirm of its own: the shell's draw those
+    // (L36a); the controller routes its notes and asks through them.
 }

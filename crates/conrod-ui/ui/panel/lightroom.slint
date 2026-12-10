@@ -21,13 +21,11 @@ export global LightroomState {
     /// This build has a plug-in to install; a missing one disables Install.
     in-out property <bool> bundled: true;
     in-out property <bool> busy: false;
-    /// The remove confirm is up.
-    in-out property <bool> confirm-open: false;
 
     callback install-asked();
+    /// Remove asks through the shell's confirm sheet (`dialogs.rs`), as
+    /// React's `window.confirm` did (L36a).
     callback remove-asked();
-    callback confirm-answered(bool);
-    callback confirm-closed();
 }
 
 /// The Lightroom tab's plug-in card.

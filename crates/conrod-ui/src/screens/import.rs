@@ -194,14 +194,17 @@ pub fn install(app: &App, engine: Option<Arc<dyn EngineApi>>, sample: bool, stat
     INSTALLED.with(|slot| *slot.borrow_mut() = Some(ctl.clone()));
     ImportCtl::wire(&ctl);
     ctl.sync();
-    app.global::<ImportState>().set_open(true);
+    // The demo page opens on its sheet; a real run's sheet stays down until
+    // the shell raises it (Import photos, Ctrl+I, a folder drop) (L36a).
+    if sample {
+        app.global::<ImportState>().set_open(true);
+    }
 }
 
 /// A folder dropped on the window (the shell's `src/shell/drop.rs`): the
 /// sheet opens on it, and the album name follows it exactly as if it had
-/// been typed into the folder field. Before the sheet's controller is
-/// installed (it is, only on the import demo today) the fields are set
-/// directly.
+/// been typed into the folder field. The controller is installed on every
+/// run (L36a); before it lands the fields are set directly.
 pub fn drop_folder(app: &App, folder: &str) {
     match installed() {
         Some(ctl) => ctl.edit_folder(folder),
@@ -213,7 +216,27 @@ pub fn drop_folder(app: &App, folder: &str) {
             }
         }
     }
+    raise(app);
+}
+
+/// Raise the sheet on both switches that describe it: the sheet's own
+/// `ImportState.open` and the shell's `sheet-import`/`sheet`, so the shell's
+/// Escape and sheet bookkeeping see the same sheet the drop opened.
+fn raise(app: &App) {
     app.global::<ImportState>().set_open(true);
+    let shell = app.global::<crate::Shell>();
+    shell.set_sheet("import".into());
+    shell.set_sheet_import(true);
+}
+
+/// Lower the sheet on both switches (cancel, start, the shell's close).
+fn lower(app: &App) {
+    app.global::<ImportState>().set_open(false);
+    let shell = app.global::<crate::Shell>();
+    shell.set_sheet_import(false);
+    if shell.get_sheet().as_str() == "import" {
+        shell.set_sheet("".into());
+    }
 }
 
 impl ImportCtl {
@@ -602,7 +625,7 @@ impl ImportCtl {
             let weak = ctl.app.clone();
             state.on_cancel(move || {
                 if let Some(app) = weak.upgrade() {
-                    app.global::<ImportState>().set_open(false);
+                    lower(&app);
                 }
             });
         }
@@ -728,13 +751,25 @@ impl ImportCtl {
         };
         app.global::<ImportState>().set_last_command("scan".into());
         if let Some(exec) = &self.exec {
-            exec.call(&app, "scan", args, |app, _reply| {
+            exec.call(&app, "scan", args, |app, reply| {
                 let state = app.global::<ImportState>();
                 state.set_busy(false);
                 state.set_last_command("scan sent".into());
+                // The scan started: React lands on its Scan page (`App.tsx`
+                // `startScan`). The reply names the new album when it can.
+                let shell = app.global::<crate::Shell>();
+                match reply
+                    .as_ref()
+                    .ok()
+                    .and_then(|value| value.get("jobId"))
+                    .and_then(Value::as_i64)
+                {
+                    Some(job) => shell.invoke_open_scan(job as i32),
+                    None => shell.invoke_set_page("scan".into()),
+                }
             });
         }
-        app.global::<ImportState>().set_open(false);
+        lower(&app);
     }
 }
 
@@ -929,6 +964,9 @@ mod tests {
         app.window().set_size(LogicalSize::new(1440.0, 920.0));
         app.global::<AppState>().set_page("import".into());
         install(&app, None, sample, state);
+        // `install` opens the sheet only for the demo page now (L36a); these
+        // tests drive the sheet itself, so raise it as the old install did.
+        app.global::<ImportState>().set_open(true);
         settle(&app);
         app
     }

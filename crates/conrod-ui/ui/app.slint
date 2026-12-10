@@ -229,6 +229,12 @@ export global Shell {
     callback set-page(string);
     /// Sidebar: an album row was clicked (`openJob`).
     callback open-job(int);
+    /// An album's Scan page was asked for (a Library resume, an import that
+    /// just started): the album becomes the shell's job on the Scan page.
+    callback open-scan(int);
+    /// An album's Identify page was asked for (a Library resume-identify):
+    /// the album becomes the shell's job on the Identify page.
+    callback open-identify(int);
     /// Sidebar: Import photos.
     callback open-import();
     /// Sidebar: Settings.
@@ -404,6 +410,18 @@ export component App inherits Window {
     in-out property <string> dev-text: "";
     in-out property <float> task-progress: -1;
 
+    // The Import sheet's own switch, mirrored so the shell's sheet
+    // bookkeeping follows whichever side closed it: the sheet's backdrop,
+    // Escape or Cancel sets `ImportState.open` false inside the sheet, and
+    // the shell's `sheet-import`/`sheet` must not keep claiming it (L36a).
+    in-out property <bool> import-open <=> ImportState.open;
+    changed import-open => {
+        if (!root.import-open) {
+            Shell.sheet-import = false;
+            if (Shell.sheet == "import") { Shell.sheet = ""; }
+        }
+    }
+
     // The actions the title strip and its resize border raise. The chrome
     // functions in `src/shell/chrome.rs` answer the window ones; the window
     // answers `crumb-clicked` and `close-window`'s quit itself.
@@ -559,20 +577,16 @@ export component App inherits Window {
                 background: Theme.canvas;
                 clip: true;
 
-                // PAGE:library
+                // PAGE:library — L49a's album wall, in the slot beside the
+                // shell's sidebar (its Status filter stays the sidebar's).
                 Rectangle {
                     visible: AppState.page == "library";
                     width: 100%;
                     height: 100%;
                     background: Theme.canvas;
-                    EmptyState {
-                        x: 0;
-                        y: 0;
+                    LibraryPage {
                         width: 100%;
                         height: 100%;
-                        icon: @image-url("icons/images.svg");
-                        title: @tr("Albums");
-                        text: @tr("Your albums, newest first, with their covers, frame counts and keepers.");
                     }
                 }
 
@@ -596,37 +610,31 @@ export component App inherits Window {
                     }
                 }
 
-                // SUBVIEW:loupe
+                // SUBVIEW:loupe — L45a's viewer page; the loupe-demo QA page
+                // is the same component in the same slot.
                 Rectangle {
-                    visible: AppState.page == "review" && Shell.review-view == "loupe";
+                    visible: (AppState.page == "review" && Shell.review-view == "loupe")
+                        || AppState.page == "loupe-demo";
                     width: 100%;
                     height: 100%;
                     background: Theme.canvas;
-                    EmptyState {
-                        x: 0;
-                        y: 0;
+                    LoupePage {
                         width: 100%;
                         height: 100%;
-                        icon: @image-url("icons/eye.svg");
-                        title: @tr("Loupe");
-                        text: @tr("One frame at Fit or 1:1 over the grid, with the filmstrip under it.");
                     }
                 }
 
-                // SUBVIEW:compare
+                // SUBVIEW:compare — L45b's compare page; the compare-demo QA
+                // page is the same component in the same slot.
                 Rectangle {
-                    visible: AppState.page == "review" && Shell.review-view == "compare";
+                    visible: (AppState.page == "review" && Shell.review-view == "compare")
+                        || AppState.page == "compare-demo";
                     width: 100%;
                     height: 100%;
                     background: Theme.canvas;
-                    EmptyState {
-                        x: 0;
-                        y: 0;
+                    ComparePage {
                         width: 100%;
                         height: 100%;
-                        icon: @image-url("icons/rectangle-horizontal.svg");
-                        title: @tr("Compare");
-                        text: @tr("Two to four frames side by side, zoomed and panned together.");
                     }
                 }
 
@@ -685,14 +693,9 @@ export component App inherits Window {
                     width: 100%;
                     height: 100%;
                     background: Theme.canvas;
-                    EmptyState {
-                        x: 0;
-                        y: 0;
+                    SettingsPage {
                         width: 100%;
                         height: 100%;
-                        icon: @image-url("icons/settings.svg");
-                        title: @tr("Settings");
-                        text: @tr("Culling, imports, the models, files and metadata, Lightroom, maintenance and about.");
                     }
                 }
 
@@ -745,12 +748,36 @@ export component App inherits Window {
         height: parent.height - 40px;
     }
 
-    // Settings (L51): a full page with its own 240 px section list.
-    SettingsPage {
-        visible: AppState.page == "settings";
+    // The review grid's demo page (L31): the mock album as a contact sheet.
+    PhotoGrid {
+        visible: AppState.page == "grid-demo";
         y: 40px;
         height: parent.height - 40px;
-        vertical-stretch: 1;
+    }
+
+    // The AI settings card (L52a): the plain view and the built-in model card.
+    AiSettingsView {
+        visible: AppState.page == "ai-settings";
+        y: 40px;
+        width: parent.width;
+        height: parent.height - 40px;
+    }
+
+    // PAGE:stacks-demo — the stack grid's demo page (L32): the mock album as
+    // bursts, with the expanded drawer under the open stack.
+    StackGrid {
+        visible: AppState.page == "stacks-demo";
+        active: AppState.page == "stacks-demo";
+        y: 40px;
+        height: parent.height - 40px;
+    }
+
+    // PAGE:detections — the Review inspector's detections panel (L43), alone
+    // on its QA page until the inspector (L42) hosts it.
+    DetectionsPage {
+        visible: AppState.page == "detections";
+        y: 40px;
+        height: parent.height - 40px;
     }
 
     // ── Sheets ───────────────────────────────────────────────────────
@@ -760,12 +787,13 @@ export component App inherits Window {
     // L51, L53); this layer is the frame, the dim backdrop and the focus ring
     // (greycard docs/notes/664).
 
-    // SHEET:import
-    Sheet {
-        open <=> Shell.sheet-import;
-        title: @tr("Import photos");
-        sheet-width: 560px;
-        closed => { Shell.sheet = ""; }
+    // SHEET:import — L46's sheet. `ImportState.open` is its own switch; the
+    // shell's `sheet-import` mirrors it from Rust (`open_sheet`/`close_sheets`
+    // and the sheet's own cancel/start), so the sidebar button, Ctrl+I and a
+    // folder drop all raise the same sheet. `--page import` keeps the demo
+    // page's words in the visible condition.
+    ImportSheet {
+        visible: AppState.page == "import" || ImportState.open;
     }
 
     // SHEET:export
@@ -786,8 +814,11 @@ export component App inherits Window {
         closed => { Shell.sheet = ""; }
     }
 
-    // SHEET:global-stats lives after the Library page below: the page is
-    // drawn after the sheet layer, and this sheet opens over it.
+    // SHEET:global-stats — L49b's sheet, over every page like the rest.
+    GlobalStatsSheet {
+        open <=> Shell.sheet-global-stats;
+        closed => { Shell.sheet = ""; }
+    }
 
     // SHEET:identifications
     IdentificationsSheet {
@@ -831,131 +862,6 @@ export component App inherits Window {
         }
         closed => { Shell.sheet = ""; }
     }
-
-    // The notes at the window's foot, newest lowest, at most three.
-    ToastHost {
-        notes: Shell.toasts;
-        dismissed(index) => { Shell.dismiss-toast(index); }
-    }
-
-    // The tooltips, over the sheets (a rest of 600 ms; controls.slint).
-    TipLayer { }
-
-    // The splash is React's overlay, mounted last over the shell: the shell is
-    // already Library under it, and it goes when start-up and the engine are
-    // done.
-    Splash {
-        up: Shell.splash;
-        version: Shell.version;
-        dev: AppState.dev;
-        data-home: Shell.dev-home;
-    }
-
-    // The filmstrip and the loupe (L33), over mock frames.
-    LoupePage {
-        visible: AppState.page == "loupe-demo";
-        y: 40px;
-        height: parent.height - 40px;
-    }
-
-    // The compare view (L45), over mock frames: 1, 2 or 4 panes with one
-    // linked zoom.
-    ComparePage {
-        visible: AppState.page == "compare-demo";
-        y: 40px;
-        height: parent.height - 40px;
-    }
-
-    // The review grid's demo page (L31): the mock album as a contact sheet.
-    PhotoGrid {
-        visible: AppState.page == "grid-demo";
-        y: 40px;
-        height: parent.height - 40px;
-    }
-
-    // The AI settings card (L52a): the plain view and the built-in model card.
-    AiSettingsView {
-        visible: AppState.page == "ai-settings";
-        y: 40px;
-        width: parent.width;
-        height: parent.height - 40px;
-    }
-
-    // The Import sheet (L46a): over the page while it is open. `--sheet import`
-    // opens it; the shell's Import photos (L34) and Ctrl+I will raise it.
-    ImportSheet {
-        visible: AppState.page == "import" || ImportState.open;
-    }
-
-    // PAGE:stacks-demo — the stack grid's demo page (L32): the mock album as
-    // bursts, with the expanded drawer under the open stack.
-    StackGrid {
-        visible: AppState.page == "stacks-demo";
-        active: AppState.page == "stacks-demo";
-        y: 40px;
-        height: parent.height - 40px;
-    }
-
-    // The Library page (L49a): the album wall. Its sidebar is the shell's.
-    LibraryPage {
-        visible: AppState.page == "library";
-        y: 40px;
-        height: parent.height - 40px;
-    }
-
-    // PAGE:detections — the Review inspector's detections panel (L43), alone
-    // on its QA page until the inspector (L42) hosts it.
-    DetectionsPage {
-        visible: AppState.page == "detections";
-        y: 40px;
-        height: parent.height - 40px;
-    }
-
-    // SHEET:global-stats
-    GlobalStatsSheet {
-        open <=> Shell.sheet-global-stats;
-        closed => { Shell.sheet = ""; }
-    }
-
-    // The resize border last, so its 4 px cells take the edges over every page
-    // and the strip. Only the cells take presses.
-    WindowEdges {
-        resize-window(direction) => { root.resize-window(direction); }
-    }
-
-    // The window's one key handler, as React's `useHotkeys`: a page or a sheet
-    // takes the keys it owns first (the grid's arrows, the loupe's viewer keys,
-    // a sheet's Escape and Tab), and what is left lands here. The host asks
-    // `src/hotkeys.rs`; while it answers it sets `Shell.key-taken`, so a key no
-    // row names is rejected and goes on to whatever else wants it.
-    hotkeys := FocusScope {
-        // The scope spans the window for keys only: a press belongs to the
-        // control under it, never to the scope itself.
-        focus-on-click: false;
-        focus-on-tab-navigation: false;
-        x: 0;
-        y: 0;
-        width: 0px;
-        height: 0px;
-        key-pressed(e) => {
-            root.hotkey(e.text, e.modifiers.control || e.modifiers.meta,
-                        e.modifiers.shift, e.modifiers.alt, e.repeat);
-            if (Shell.key-taken) {
-                Shell.key-taken = false;
-                return accept;
-            }
-            return reject;
-        }
-    }
-
-    // ── OS integration (L60) ─────────────────────────────────────────
-    // The drop overlay React draws while a folder hovers the window, and the
-    // sheets that stand in for `window.prompt` / `window.confirm`. The host
-    // (`src/shell/{drop,dialogs}.rs`) is the only writer of these; the tray is
-    // the top-level component below.
-
-    /// A folder or photo is hovering: the drop overlay shows.
-    in-out property <bool> drop-over: false;
 
     /// The prompt sheet: a title, a label, the words, and the answer.
     in-out property <bool> prompt-open: false;
@@ -1006,6 +912,7 @@ export component App inherits Window {
                     width: max(0px, parent.width - 2 * Theme.space-2);
                     height: Theme.control-height - 6px;
                     text <=> root.prompt-value;
+                    accessible-label: root.prompt-label;
                     single-line: true;
                     vertical-alignment: center;
                     font-size: Theme.font-sm;
@@ -1030,6 +937,65 @@ export component App inherits Window {
         answered(go) => { root.confirm-answered(go); }
         closed => { root.confirm-dismissed(); }
     }
+
+    // The notes at the window's foot, newest lowest, at most three.
+    ToastHost {
+        notes: Shell.toasts;
+        dismissed(index) => { Shell.dismiss-toast(index); }
+    }
+
+    // The tooltips, over the sheets (a rest of 600 ms; controls.slint).
+    TipLayer { }
+
+    // The splash is React's overlay, mounted last over the shell: the shell is
+    // already Library under it, and it goes when start-up and the engine are
+    // done.
+    Splash {
+        up: Shell.splash;
+        version: Shell.version;
+        dev: AppState.dev;
+        data-home: Shell.dev-home;
+    }
+
+    // The resize border last, so its 4 px cells take the edges over every page
+    // and the strip. Only the cells take presses.
+    WindowEdges {
+        resize-window(direction) => { root.resize-window(direction); }
+    }
+
+    // The window's one key handler, as React's `useHotkeys`: a page or a sheet
+    // takes the keys it owns first (the grid's arrows, the loupe's viewer keys,
+    // a sheet's Escape and Tab), and what is left lands here. The host asks
+    // `src/hotkeys.rs`; while it answers it sets `Shell.key-taken`, so a key no
+    // row names is rejected and goes on to whatever else wants it.
+    hotkeys := FocusScope {
+        // The scope spans the window for keys only: a press belongs to the
+        // control under it, never to the scope itself.
+        focus-on-click: false;
+        focus-on-tab-navigation: false;
+        x: 0;
+        y: 0;
+        width: 0px;
+        height: 0px;
+        key-pressed(e) => {
+            root.hotkey(e.text, e.modifiers.control || e.modifiers.meta,
+                        e.modifiers.shift, e.modifiers.alt, e.repeat);
+            if (Shell.key-taken) {
+                Shell.key-taken = false;
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    // ── OS integration (L60) ─────────────────────────────────────────
+    // The drop overlay React draws while a folder hovers the window, and the
+    // sheets that stand in for `window.prompt` / `window.confirm`. The host
+    // (`src/shell/{drop,dialogs}.rs`) is the only writer of these; the tray is
+    // the top-level component below.
+
+    /// A folder or photo is hovering: the drop overlay shows.
+    in-out property <bool> drop-over: false;
 
     // The drop overlay React draws (`.drop-overlay`): an inset frame with the
     // icon and two lines, over everything. Nothing in it is interactive.
