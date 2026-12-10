@@ -852,12 +852,6 @@ export component App inherits Window {
         height: parent.height - 40px;
     }
 
-    // The Import sheet (L46a): over the page while it is open. `--sheet import`
-    // opens it; the shell's Import photos (L34) and Ctrl+I will raise it.
-    ImportSheet {
-        visible: AppState.page == "import" || ImportState.open;
-    }
-
     // PAGE:stacks-demo — the stack grid's demo page (L32): the mock album as
     // bursts, with the expanded drawer under the open stack.
     StackGrid {
@@ -897,6 +891,14 @@ export component App inherits Window {
     // showed, so `--page wizard` / `--sheet wizard` rendered no wizard.
     WizardSheet {
         open <=> Shell.sheet-wizard;
+    }
+
+    // The Import sheet (L46a) lives here too, after the Library slot: drawn
+    // before it, a `--sheet import` over Library (the shell's Import photos
+    // action raises exactly that) was covered by the page's canvas and only
+    // the plate's top edge showed.
+    ImportSheet {
+        visible: AppState.page == "import" || ImportState.open;
     }
 
     // The resize border last, so its 4 px cells take the edges over every page
