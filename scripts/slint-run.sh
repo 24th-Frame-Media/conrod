@@ -34,6 +34,10 @@ if [[ ${cmd[0]:-} == cargo ]]; then
     # optimised profile. Tests run a little slower, builds finish a lot sooner.
     [[ -n $name ]] && extra+=(--config "profile.dev.package.$name.codegen-units=$units" --config "profile.dev.package.$name.opt-level=0")
   done
+  # conrod-vision's exposure test has a 40 ms budget calibrated for optimised
+  # code; at opt-level 0 it measures ~110 ms on any core. Only that crate keeps
+  # its optimised profile (the rest stay fast to compile).
+  extra+=(--config "profile.dev.package.conrod-vision.opt-level=2")
   # `cargo xwin <sub>` takes the flags after the subcommand; plain cargo takes them first.
   if [[ ${cmd[1]:-} == xwin ]]; then
     cmd=(cargo xwin "${cmd[2]}" "${extra[@]}" "${cmd[@]:3}")
