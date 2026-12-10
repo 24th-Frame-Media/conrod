@@ -402,7 +402,7 @@ fn clear_cache(app: &App, what: &str) {
                     let removed = value.get("removed").and_then(Value::as_i64).unwrap_or(0);
                     if removed > 0 {
                         let freed = value.get("freed").and_then(Value::as_i64).unwrap_or(0);
-                        toast(
+                        crate::toast(
                             app,
                             &t(
                                 "Removed {files} files · freed {size}",
@@ -415,10 +415,10 @@ fn clear_cache(app: &App, what: &str) {
                             false,
                         );
                     } else {
-                        toast(app, &one("Nothing to clear."), false);
+                        crate::toast(app, &one("Nothing to clear."), false);
                     }
                 }
-                Err(error) => toast(app, &error.to_string(), true),
+                Err(error) => crate::toast(app, &error.to_string(), true),
             }
             // The usage line follows whatever was removed.
             with_exec(|exec| {
@@ -438,8 +438,8 @@ fn reset_library(app: &App) {
         exec.call(app, "reset_all", json!({}), |app, result| {
             app.global::<MaintenanceState>().set_working(false);
             match result {
-                Ok(_) => toast(app, &one("Library reset."), false),
-                Err(error) => toast(app, &error.to_string(), true),
+                Ok(_) => crate::toast(app, &one("Library reset."), false),
+                Err(error) => crate::toast(app, &error.to_string(), true),
             }
             with_exec(|exec| {
                 exec.call(app, "cache_info", json!({}), |app, result| {
@@ -452,25 +452,6 @@ fn reset_library(app: &App) {
     });
 }
 
-/// One note at the window's foot, as `main.rs`'s toast does: a repeated
-/// message replaces itself, at most three wait.
-fn toast(app: &App, text: &str, bad: bool) {
-    use crate::ToastNote;
-    let shell = app.global::<crate::Shell>();
-    let mut notes: Vec<ToastNote> = shell
-        .get_toasts()
-        .iter()
-        .filter(|note| note.text.as_str() != text)
-        .collect();
-    while notes.len() >= 3 {
-        notes.remove(0);
-    }
-    notes.push(ToastNote {
-        text: text.into(),
-        bad,
-    });
-    shell.set_toasts(model(notes));
-}
 
 // ── about ────────────────────────────────────────────────────────
 

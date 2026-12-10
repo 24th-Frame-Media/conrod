@@ -12,7 +12,7 @@ import { AiSettingsView } from "ai.slint";
 import { MaintenanceState, MaintenanceTab } from "maintenance.slint";
 import { AboutState, AboutTab } from "about.slint";
 import { AdvancedState, AdvancedTab } from "advanced.slint";
-import { LightroomState, LightroomTab } from "../lightroom.slint";
+import { LightroomTab } from "../lightroom.slint";
 import {
     Button, ButtonKind, ConfirmSheet, Icon, IconButton, Segmented, Select,
     Switch, TextField, NumberField, ScrollPane, TipArea,
@@ -106,6 +106,9 @@ export global SettingsState {
     callback selected(string, string);
     /// A whole list value (the identify stage order) was reordered.
     callback ordered(string, [string]);
+    /// A value another view edited (the AI card): its key and its JSON text,
+    /// merged into the draft like any other edit, so the save bar counts it.
+    callback value-set(string, string);
     /// An advanced group's summary was clicked.
     callback folded(string);
     callback save();
@@ -742,13 +745,6 @@ export component SettingsPage inherits Rectangle {
         closed => { MaintenanceState.confirm-closed(); }
     }
 
-    // The Lightroom plug-in's remove confirm (L53b): React's window.confirm.
-    ConfirmSheet {
-        open: LightroomState.confirm-open;
-        title: @tr("Remove the plug-in?");
-        text: @tr("Remove the Conrod Bridge from Lightroom Classic? Your photos and catalog are not touched.");
-        confirm-text: @tr("Remove plug-in");
-        answered(go) => { LightroomState.confirm-answered(go); }
-        closed => { LightroomState.confirm-closed(); }
-    }
+    // The Lightroom plug-in's remove confirm is the shell's confirm sheet
+    // (L36a), not this page's: React's `window.confirm` asked the same way.
 }

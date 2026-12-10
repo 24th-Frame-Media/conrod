@@ -202,7 +202,7 @@ fn run() -> Result<(), String> {
     // The filmstrip and the loupe demo (L33): its own mock frames and image
     // services. The services live until the window closes.
     let mut loupe: Option<screens::loupe_ctl::Services> = None;
-    if cli.page == "loupe-demo" {
+    if cli.page == "loupe-demo" || cli.page == "loupe" {
         loupe = Some(screens::loupe_ctl::install(
             &app,
             cli.frames,
@@ -212,7 +212,7 @@ fn run() -> Result<(), String> {
     // The compare demo (L45): the same mock frames in 1, 2 or 4 panes with one
     // linked zoom, and its pane count from the stored choice.
     let mut compare: Option<screens::compare_ctl::Services> = None;
-    if cli.page == "compare-demo" {
+    if cli.page == "compare-demo" || cli.page == "compare" {
         compare = Some(screens::compare_ctl::install(
             &app,
             cli.frames,
@@ -222,10 +222,15 @@ fn run() -> Result<(), String> {
     }
     screens::scan::install(&app, cli.state.as_deref());
     screens::scan_flow::install(&app, cli.state.as_deref(), exec.clone());
-    // The Library page (L49a). Its albums are the browser mock's until the
-    // engine thread attaches the real list a few ticks below.
-    let library = (cli.page == "library")
-        .then(|| screens::library::install(&app, cli.state.as_deref(), cli.sheet.as_deref()));
+    // The Library page (L49a) is installed on every run (L36a): start-up
+    // lands there without `--page`, and its cards navigate from there. Its
+    // albums are the browser mock's until the engine thread attaches the
+    // real list a few ticks below.
+    let library = Some(screens::library::install(
+        &app,
+        cli.state.as_deref(),
+        cli.sheet.as_deref(),
+    ));
     // The Library statistics sheet (L49b) is part of the window from the start;
     // its engine arrives below.
     let global_stats = screens::global_stats::install(&app);
@@ -408,7 +413,6 @@ fn run() -> Result<(), String> {
     let adopt = slint::Timer::default();
     let adopted = std::rc::Rc::new(std::cell::Cell::new(false));
     let grid_demo = cli.page == "grid-demo";
-    let ai_settings = cli.page == "ai-settings";
     let ai_state = cli.state.clone();
     let import_demo = page == "import";
     let import_state = cli.state.clone();
@@ -416,14 +420,16 @@ fn run() -> Result<(), String> {
     let stacks_state = cli.state.clone();
     let detections_demo = cli.page == "detections";
     let detections_state = cli.state.clone();
-    // The Review page's bar (L40a) is mounted by the shell's PAGE:review slot.
-    let review_page = page == "review";
     // The Review inspector (L42) rides in the shell's right pane on the same
     // page; `--state subjects|burst` opens its tab, and a demo or snapshot
     // run (`--mock`, or any `--state`) shows the pane the compact default
     // would hide.
     let inspector_state = cli.state.clone();
-    let inspector_force = cli.mock || cli.state.is_some();
+    // The forced pane is a Review snapshot aid only (L36a): forcing it on a
+    // Library or Settings start would leave the inspector up on pages that
+    // have none in React.
+    let inspector_force = (cli.mock || cli.state.is_some())
+        && (cli.page == "review" || cli.page == "loupe" || cli.page == "compare");
     let shoot_settings_demo = cli.sheet.as_deref() == Some("shoot-settings")
         || cli.page.eq_ignore_ascii_case("shoot-settings");
     let known_sample = cli.mock;
@@ -505,21 +511,17 @@ fn run() -> Result<(), String> {
                         if grid_demo {
                             screens::grid_ctl::install(&app, Some(engine.clone()));
                         }
-                        // The Review bar and stepper (L40a): the album's
-                        // title, steps, counts and the four menus over it.
-                        if review_page {
-                            screens::review_top::install(&app, Some(engine.clone()));
-                        }
-                        // The Review inspector (L42): head, decide, stars,
-                        // the Photo/Subjects/Burst tabs over the same album.
-                        if review_page {
-                            screens::inspector::install(
-                                &app,
-                                Some(engine.clone()),
-                                inspector_state.as_deref(),
-                                inspector_force,
-                            );
-                        }
+                        // The Review bar and stepper (L40a) and inspector
+                        // (L42) are installed on every run (L36a): a Library
+                        // card, a crumb or the sidebar can land on Review
+                        // without the window having started there.
+                        screens::review_top::install(&app, Some(engine.clone()));
+                        screens::inspector::install(
+                            &app,
+                            Some(engine.clone()),
+                            inspector_state.as_deref(),
+                            inspector_force,
+                        );
                         // The stack grid's demo page: the mock album as
                         // bursts, with the drawer (`--page stacks-demo`).
                         if stacks_demo {
@@ -538,9 +540,10 @@ fn run() -> Result<(), String> {
                                 detections_state.as_deref(),
                             );
                         }
-                        if ai_settings {
-                            screens::ai_settings::install(&app, Some(engine.clone()), ai_state.as_deref());
-                        }
+                        // The AI card (L52a) is installed on every run (L36a):
+                        // Settings > Photo reading hosts it, and its edits
+                        // mirror into that page's draft.
+                        screens::ai_settings::install(&app, Some(engine.clone()), ai_state.as_deref());
                         // The Known vehicles page's controller: the page is
                         // reachable from Settings as well as by `--page
                         // known`, so it is ready for the shell's slot.
@@ -554,17 +557,16 @@ fn run() -> Result<(), String> {
                             benchmark_sample,
                             benchmark_truth.clone(),
                         );
-                        // The Import sheet's demo page (`--page import`,
-                        // `--sheet import`): the mock's settings and a folder
-                        // typed, so the sheet matches the React baseline.
-                        if import_demo {
-                            screens::import::install(
-                                &app,
-                                Some(engine.clone()),
-                                true,
-                                import_state.as_deref(),
-                            );
-                        }
+                        // The Import sheet's controller is installed on every
+                        // run (L36a), so the shell's Import photos button, Ctrl+I
+                        // and a folder drop reach a live draft; only the demo
+                        // page (`--page import`) opens on it with a typed folder.
+                        screens::import::install(
+                            &app,
+                            Some(engine.clone()),
+                            import_demo,
+                            import_state.as_deref(),
+                        );
                         // The Shoot settings sheet's demo page (`--page
                         // shoot-settings`, `--sheet shoot-settings`): the mock's
                         // first album and its own shoot type, so the sheet
@@ -897,7 +899,12 @@ pub(crate) fn open_sheet(app: &App, id: &str) {
     let shell = app.global::<Shell>();
     shell.set_sheet(id.into());
     match id {
-        "import" => shell.set_sheet_import(true),
+        // The Import sheet's own switch is `ImportState.open`; both move
+        // together so a drop, the sidebar button and Ctrl+I raise one sheet.
+        "import" => {
+            shell.set_sheet_import(true);
+            app.global::<ImportState>().set_open(true);
+        }
         "export" => shell.set_sheet_export(true),
         "shoot-settings" => shell.set_sheet_shoot_settings(true),
         "shoot-stats" => shell.set_sheet_shoot_stats(true),
@@ -916,6 +923,7 @@ fn close_sheets(app: &App) {
     let shell = app.global::<Shell>();
     shell.set_sheet("".into());
     shell.set_sheet_import(false);
+    app.global::<ImportState>().set_open(false);
     shell.set_sheet_export(false);
     shell.set_sheet_shoot_settings(false);
     shell.set_sheet_shoot_stats(false);
@@ -1249,6 +1257,37 @@ fn install_shell(app: &App, shell: Rc<RefCell<ShellState>>) {
                     Page::Review
                 },
             );
+        });
+    }
+
+    {
+        // A known album's worker page: a Library resume goes to Scan, a
+        // resume-identify to Identify, an import that just started to Scan
+        // (L36a). The album becomes the shell's job either way.
+        let weak = app.as_weak();
+        let state = shell.clone();
+        app.global::<Shell>().on_open_scan(move |id| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            state.job = Some(id as i64);
+            state.auto_page = false;
+            state.landed = true;
+            app.global::<Shell>().set_job(id);
+            set_page(&app, &mut state, Page::Scan);
+        });
+    }
+
+    {
+        let weak = app.as_weak();
+        let state = shell.clone();
+        app.global::<Shell>().on_open_identify(move |id| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            state.job = Some(id as i64);
+            state.auto_page = false;
+            state.landed = true;
+            app.global::<Shell>().set_job(id);
+            set_page(&app, &mut state, Page::Identify);
         });
     }
 
@@ -1874,4 +1913,176 @@ fn parse_size(text: &str) -> Result<(f32, f32), String> {
         Ok(value)
     };
     Ok((read(width)?, read(height)?))
+}
+
+// ── L36a joins ─────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use slint::platform::{PointerEventButton, WindowEvent};
+    use slint::{LogicalPosition, LogicalSize};
+
+    fn shell_window() -> App {
+        let app = testing::window();
+        app.window().set_size(LogicalSize::new(1440.0, 920.0));
+        let prefs = Prefs::load(std::env::temp_dir().join(format!(
+            "conrod-l36a-{}.json",
+            std::process::id()
+        )));
+        let state = Rc::new(RefCell::new(ShellState::new(
+            Page::Library,
+            "grid",
+            false,
+            false,
+            prefs,
+        )));
+        install_shell(&app, state);
+        dialogs::install(&app);
+        settle(&app);
+        app
+    }
+
+    fn settle(app: &App) {
+        app.window().dispatch_event(WindowEvent::PointerMoved {
+            position: LogicalPosition::new(0.0, 0.0),
+        });
+    }
+
+    fn click_label(app: &App, label: &str) {
+        settle(app);
+        let found = i_slint_backend_testing::ElementHandle::find_by_accessible_label(app, label)
+            .next()
+            .unwrap_or_else(|| panic!("no control named {label}"));
+        let (at, size) = (found.absolute_position(), found.size());
+        let position = LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height / 2.0);
+        for event in [
+            WindowEvent::PointerMoved { position },
+            WindowEvent::PointerPressed {
+                position,
+                button: PointerEventButton::Left,
+            },
+            WindowEvent::PointerReleased {
+                position,
+                button: PointerEventButton::Left,
+            },
+        ] {
+            app.window().dispatch_event(event);
+        }
+        settle(app);
+    }
+
+    #[test]
+    fn a_library_card_click_navigates_to_review() {
+        let app = shell_window();
+        let _ctl = screens::library::install(&app, None, None);
+        // The fixture's done album opens its Review (`openJobPage`).
+        click_label(&app, "Island Classic");
+        assert_eq!(app.global::<AppState>().get_page(), "review");
+        assert_eq!(app.global::<Shell>().get_job(), 2);
+    }
+
+    #[test]
+    fn the_shells_import_photos_button_raises_the_import_sheet() {
+        let app = shell_window();
+        screens::import::install(&app, None, false, None);
+        assert!(!app.global::<ImportState>().get_open());
+        click_label(&app, "Import photos");
+        assert!(app.global::<Shell>().get_sheet_import());
+        assert!(app.global::<ImportState>().get_open());
+    }
+
+    #[test]
+    fn a_folder_drop_opens_the_import_sheet_on_its_folder() {
+        let app = shell_window();
+        screens::import::install(&app, None, false, None);
+        screens::import::drop_folder(&app, "/shoots/day");
+        let import = app.global::<ImportState>();
+        assert!(import.get_open());
+        assert!(app.global::<Shell>().get_sheet_import());
+        assert_eq!(import.get_folder(), "/shoots/day");
+        assert_eq!(import.get_album(), "day");
+    }
+
+    #[test]
+    fn notes_land_in_the_shells_toast_host() {
+        let app = shell_window();
+        toast(&app, "Album renamed.", false);
+        let notes = app.global::<Shell>().get_toasts();
+        assert_eq!(notes.row_count(), 1);
+        assert_eq!(notes.row_data(0).map(|note| note.text.to_string()), Some("Album renamed.".into()));
+        assert!(
+            i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, "Album renamed.")
+                .count()
+                > 0,
+            "the shell host draws the note"
+        );
+    }
+
+    #[test]
+    fn every_sheet_is_drawn_after_every_page_slot() {
+        // Slint draws later siblings on top: a sheet slot before a page is
+        // covered by it (the global-stats bug, L49b). The window's own
+        // declaration order is the z-order contract the screenshots check.
+        let window = include_str!("../ui/app.slint");
+        let sheet_layer = window
+            .find("// ── Sheets ─")
+            .expect("the sheet layer is marked");
+        for marker in [
+            "// PAGE:library",
+            "// PAGE:review",
+            "// SUBVIEW:loupe",
+            "// SUBVIEW:compare",
+            "// PAGE:scan",
+            "// PAGE:identify",
+            "// PAGE:known",
+            "// PAGE:benchmark",
+            "// PAGE:settings",
+            "// PAGE:inspector",
+            "// PAGE:detections",
+            "// PAGE:stacks-demo",
+            "KitPage {",
+            "PhotoGrid {",
+            "AiSettingsView {",
+        ] {
+            let at = window.find(marker).unwrap_or_else(|| panic!("missing {marker}"));
+            assert!(at < sheet_layer, "{marker} is drawn after the sheet layer");
+        }
+        for marker in [
+            "// SHEET:import",
+            "// SHEET:export",
+            "// SHEET:shoot-settings",
+            "// SHEET:shoot-stats",
+            "// SHEET:global-stats",
+            "// SHEET:identifications",
+            "// SHEET:lightroom-import",
+            "// SHEET:wizard",
+            "// SHEET:whats-new",
+            "// SHEET:shortcuts",
+            "// SHEET:confirm",
+        ] {
+            let at = window.find(marker).unwrap_or_else(|| panic!("missing {marker}"));
+            assert!(at > sheet_layer, "{marker} is drawn before the sheet layer");
+        }
+        // One component per slot: no page is also mounted outside its slot.
+        for component in [
+            "LibraryPage {",
+            "SettingsPage {",
+            "LoupePage {",
+            "ComparePage {",
+            "ImportSheet {",
+            "GlobalStatsSheet {",
+            "ScanPage {",
+            "KnownPage {",
+            "BenchmarkPage {",
+            "DetectionsPage {",
+        ] {
+            assert_eq!(
+                window.matches(component).count(),
+                1,
+                "{component} is mounted {n} times",
+                n = window.matches(component).count()
+            );
+        }
+    }
 }

@@ -218,6 +218,7 @@ pub fn install(
                 let saved = Value::Object(ctl.draft.clone());
                 ctl.accept_saved(&saved);
                 ctl.push(&app);
+                crate::screens::ai_settings::adopt_settings(&app, &saved);
                 return;
             }
             // With an engine, its reply is the saved settings: adopt it when
@@ -229,7 +230,9 @@ pub fn install(
                 if let Ok(value) = result {
                     let mut ctl = ctl.lock().unwrap_or_else(|e| e.into_inner());
                     ctl.accept_saved(&value);
+                    let saved = Value::Object(ctl.saved.clone());
                     ctl.push(app);
+                    crate::screens::ai_settings::adopt_settings(app, &saved);
                 }
             });
         });
@@ -241,7 +244,9 @@ pub fn install(
             if let Some(app) = weak.upgrade() {
                 let mut ctl = ctl.lock().unwrap_or_else(|e| e.into_inner());
                 ctl.draft = ctl.saved.clone();
+                let saved = Value::Object(ctl.saved.clone());
                 ctl.push(&app);
+                crate::screens::ai_settings::adopt_settings(&app, &saved);
             }
         });
     }
@@ -255,6 +260,23 @@ pub fn install(
                 .clone();
             if !path.is_empty() {
                 let _ = crate::open::open_path(&path);
+            }
+        });
+    }
+    {
+        // Another view's edit (the AI card's model size, services, packs and
+        // helpers): a key and its JSON, merged into the draft like any row,
+        // so the save bar counts it and Save carries it (L36a).
+        let ctl = ctl.clone();
+        let weak = app.as_weak();
+        state.on_value_set(move |key, text| {
+            let Ok(value) = serde_json::from_str::<Value>(&text) else {
+                return;
+            };
+            if let Some(app) = weak.upgrade() {
+                let mut ctl = ctl.lock().unwrap_or_else(|e| e.into_inner());
+                ctl.draft.insert(key.to_string(), value);
+                ctl.push(&app);
             }
         });
     }
@@ -295,6 +317,7 @@ impl SettingsScreen {
             let mut ctl = ctl.lock().unwrap_or_else(|e| e.into_inner());
             ctl.adopt(settings);
             ctl.push(app);
+            crate::screens::ai_settings::adopt_settings(app, settings);
             // The update card's install kind and library numbers, the known
             // count and the cache reading come from the same answer; the
             // follow-up calls find the command pool through the controller.
@@ -889,6 +912,31 @@ mod tests {
         assert!(!state.get_dirty());
         assert_eq!(state.get_changed_count(), 0);
         assert_eq!(state.get_save_words(), "All changes saved");
+    }
+
+    #[test]
+    fn an_ai_card_edit_dirties_the_save_bar_and_save_carries_it() {
+        // The AI card lives on this page (Photo reading): its edits mirror
+        // into this draft, so the bar counts them and Save settles over them.
+        let app = page();
+        crate::screens::ai_settings::install(&app, None, None);
+        let state = app.global::<SettingsState>();
+        assert!(!state.get_dirty());
+        app.global::<crate::AiState>()
+            .invoke_helper_switch("plates".into(), false);
+        settle(&app);
+        assert!(state.get_dirty(), "the AI edit counts as a change");
+        assert_eq!(state.get_changed_count(), 1);
+        assert!(state.get_save_words().contains("1 unsaved change"));
+        state.invoke_save();
+        settle(&app);
+        assert!(!state.get_dirty(), "save carries the AI edit");
+        // Flipping it back is a fresh change against what was saved.
+        app.global::<crate::AiState>()
+            .invoke_helper_switch("plates".into(), true);
+        settle(&app);
+        assert!(state.get_dirty());
+        assert_eq!(state.get_changed_count(), 1);
     }
 
     #[test]

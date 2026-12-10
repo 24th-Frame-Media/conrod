@@ -13,9 +13,12 @@
 //! left sidebar (Status, TOTALS, WATCH) is L34b's; this module only answers
 //! its `status-filter`.
 //!
-//! The global statistics sheet (L49b) and the Import sheet (L46) are other
-//! lanes: the bar's buttons record `last-action` and raise their state
-//! callbacks, so the shell can open them.
+//! The global statistics sheet (L49b), the Import sheet (L46) and the setup
+//! wizard are the shell's sheets, and the rename prompt, the forget confirm
+//! and the toasts are the shell's dialogs and toast host (L36a): this
+//! controller asks through them, records `last-action`, and invokes the
+//! shell's navigation callbacks (`open-job`/`open-scan`/`open-identify`) for
+//! its cards, primaries and menu instead of stopping at the record.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -36,7 +39,7 @@ use crate::color::monitor::MonitorProfile;
 use crate::color::ColorState;
 use crate::images::thumbs::{ThumbEvent, ThumbService, ThumbSettings, VISIBLE};
 use crate::images::Pending;
-use crate::{App, LibraryCardRow, LibraryState, ToastNote};
+use crate::{App, LibraryCardRow, LibraryState};
 
 /// How often the controller looks for landed covers.
 const TICK: Duration = Duration::from_millis(16);
@@ -102,7 +105,6 @@ pub struct LibraryCtl {
     failed: RefCell<HashSet<i64>>,
     confirm_job: Cell<i64>,
     prompt_job: Cell<i64>,
-    toasts: RefCell<Vec<ToastNote>>,
     engine: RefCell<Option<Arc<dyn EngineApi>>>,
     /// The workers' answers, drained on the event-loop timer.
     commands: crossbeam_channel::Sender<CommandReply>,
@@ -144,7 +146,6 @@ impl LibraryCtl {
             failed: RefCell::new(HashSet::new()),
             confirm_job: Cell::new(-1),
             prompt_job: Cell::new(-1),
-            toasts: RefCell::new(Vec::new()),
             engine: RefCell::new(None),
             commands,
             replies,
@@ -555,16 +556,12 @@ impl LibraryCtl {
         }
     }
 
+    /// A note at the window's foot: the shell's toast host owns them (L36a).
     fn toast(&self, text: String, bad: bool) {
         let Some(app) = self.app.upgrade() else {
             return;
         };
-        self.toasts.borrow_mut().push(ToastNote {
-            text: text.into(),
-            bad,
-        });
-        let notes: Vec<ToastNote> = self.toasts.borrow().clone();
-        app.global::<LibraryState>().set_toasts(model(notes));
+        crate::toast(&app, &text, bad);
     }
 
     fn record(&self, action: impl Into<String>) {
@@ -582,14 +579,13 @@ impl LibraryCtl {
             .cloned()
     }
 
-    fn ask_forget(&self, id: i64) {
+    fn ask_forget(self: &Rc<Self>, id: i64) {
         let Some(app) = self.app.upgrade() else {
             return;
         };
         let Some(job) = self.find(id) else {
             return;
         };
-        let state = app.global::<LibraryState>();
         let mut text = i18n::t(
             "{album}: its results and saved crops go. Your photos and any XMP already written are not touched.",
             Some(&[("album", job.label.clone())]),
@@ -611,43 +607,60 @@ impl LibraryCtl {
                 None,
             ));
         }
-        state.set_confirm_title(i18n::t("Forget this album?", None, None).into());
-        state.set_confirm_text(text.into());
-        state.set_confirm_action(i18n::t("Forget album", None, None).into());
-        state.set_confirm_danger(true);
-        state.set_confirm_open(true);
         self.confirm_job.set(job.id);
+        // React asks with its `Confirm` dialog; the shell's confirm sheet
+        // draws the same words over the whole window (L36a).
+        let ctl = self.clone();
+        crate::dialogs::confirm(
+            &app,
+            &i18n::t("Forget this album?", None, None),
+            &text,
+            &i18n::t("Forget album", None, None),
+            true,
+            move |go| {
+                if go {
+                    ctl.forget();
+                } else {
+                    ctl.confirm_job.set(-1);
+                }
+            },
+        );
     }
 
-    fn ask_rename(&self, id: i64) {
+    fn ask_rename(self: &Rc<Self>, id: i64) {
         let Some(app) = self.app.upgrade() else {
             return;
         };
         let Some(job) = self.find(id) else {
             return;
         };
-        let state = app.global::<LibraryState>();
-        state.set_prompt_title(i18n::t("Rename album to:", None, None).into());
-        state.set_prompt_label(i18n::t("Album name", None, None).into());
-        state.set_prompt_draft(job.label.clone().into());
-        state.set_prompt_action(i18n::t("Rename", None, None).into());
-        state.set_prompt_open(true);
         self.prompt_job.set(job.id);
-        state.set_menu_for(-1);
+        app.global::<LibraryState>().set_menu_for(-1);
+        // React's `window.prompt('Rename album to:', job.label)` (`Library.tsx:91`):
+        // the shell's prompt sheet carries it now (L36a).
+        let ctl = self.clone();
+        crate::dialogs::prompt(
+            &app,
+            &i18n::t("Rename album to:", None, None),
+            &i18n::t("Album name", None, None),
+            &job.label,
+            &i18n::t("Rename", None, None),
+            move |accepted, words| {
+                if accepted {
+                    ctl.rename(id, words.trim().to_string());
+                } else {
+                    ctl.prompt_job.set(-1);
+                }
+            },
+        );
     }
 
     fn cancel_prompt(&self) {
         self.prompt_job.set(-1);
-        if let Some(app) = self.app.upgrade() {
-            app.global::<LibraryState>().set_prompt_open(false);
-        }
     }
 
     fn cancel_confirm(&self) {
         self.confirm_job.set(-1);
-        if let Some(app) = self.app.upgrade() {
-            app.global::<LibraryState>().set_confirm_open(false);
-        }
     }
 
     fn set_label(&self, id: i64, label: &str) {
@@ -806,7 +819,7 @@ impl LibraryCtl {
 
     /// The snapshot's named state: the empty library, a card's menu, the
     /// Forget confirm or the rename prompt.
-    fn apply_overlay(&self, name: Option<&str>) {
+    fn apply_overlay(self: &Rc<Self>, name: Option<&str>) {
         let Some(name) = name else {
             return;
         };
@@ -911,8 +924,15 @@ impl LibraryCtl {
                 });
             }
             {
+                // A card click is React's `onOpen` (`Library.tsx:106`): the
+                // shell's `openJob` picks Review or Scan for the album (L36a).
                 let ctl = ctl.clone();
-                state.on_card_opened(move |id| ctl.record(format!("open:{id}")));
+                state.on_card_opened(move |id| {
+                    ctl.record(format!("open:{id}"));
+                    if let Some(app) = ctl.app.upgrade() {
+                        app.global::<crate::Shell>().invoke_open_job(id);
+                    }
+                });
             }
             {
                 let ctl = ctl.clone();
@@ -924,8 +944,29 @@ impl LibraryCtl {
                         .get(&id)
                         .map(|state| state.action.clone())
                         .unwrap_or_default();
+                    // React's `runPrimary` (`Library.tsx:97-102`): unqueue is
+                    // an engine action here; resume and identify go to their
+                    // pages (the engine calls are L36b's), open opens.
                     match action.as_str() {
                         "unqueue" => ctl.unqueue(id),
+                        "resume" => {
+                            ctl.record(format!("resume:{id}"));
+                            if let Some(app) = ctl.app.upgrade() {
+                                app.global::<crate::Shell>().invoke_open_scan(id as i32);
+                            }
+                        }
+                        "identify" => {
+                            ctl.record(format!("identify:{id}"));
+                            if let Some(app) = ctl.app.upgrade() {
+                                app.global::<crate::Shell>().invoke_open_identify(id as i32);
+                            }
+                        }
+                        "open" => {
+                            ctl.record(format!("open:{id}"));
+                            if let Some(app) = ctl.app.upgrade() {
+                                app.global::<crate::Shell>().invoke_open_job(id as i32);
+                            }
+                        }
                         other => ctl.record(format!("{other}:{id}")),
                     }
                 });
@@ -935,7 +976,12 @@ impl LibraryCtl {
                 state.on_menu_picked(move |id, item| {
                     let id = id as i64;
                     match item.as_str() {
-                        "open" => ctl.record(format!("open:{id}")),
+                        "open" => {
+                            ctl.record(format!("open:{id}"));
+                            if let Some(app) = ctl.app.upgrade() {
+                                app.global::<crate::Shell>().invoke_open_job(id as i32);
+                            }
+                        }
                         "rename" => ctl.ask_rename(id),
                         "rescan" => ctl.rescan(id),
                         "forget" => ctl.ask_forget(id),
@@ -945,59 +991,30 @@ impl LibraryCtl {
             }
             {
                 let ctl = ctl.clone();
-                state.on_rename_submitted(move |words| {
-                    let id = ctl.prompt_job.get();
-                    if id >= 0 {
-                        ctl.rename(id, words.trim().to_string());
-                    }
-                });
-            }
-            {
-                let ctl = ctl.clone();
-                state.on_rename_cancelled(move || ctl.cancel_prompt());
-            }
-            {
-                let ctl = ctl.clone();
-                state.on_forget_confirmed(move || ctl.forget());
-            }
-            {
-                let ctl = ctl.clone();
-                state.on_forget_cancelled(move || ctl.cancel_confirm());
-            }
-            {
-                let ctl = ctl.clone();
-                state.on_toast_dismissed(move |index| {
-                    let mut notes = ctl.toasts.borrow_mut();
-                    let at = index.max(0) as usize;
-                    if at < notes.len() {
-                        notes.remove(at);
-                    }
-                    let left = notes.clone();
-                    drop(notes);
-                    if let Some(app) = ctl.app.upgrade() {
-                        app.global::<LibraryState>().set_toasts(model(left));
-                    }
-                });
-            }
-            {
-                let ctl = ctl.clone();
                 state.on_statistics(move || {
                     ctl.record("statistics");
-                    // L49b's sheet reads the library; the shell owns the slot.
                     if let Some(app) = ctl.app.upgrade() {
-                        let shell = app.global::<crate::Shell>();
-                        shell.set_sheet("global-stats".into());
-                        shell.set_sheet_global_stats(true);
+                        crate::open_sheet(&app, "global-stats");
                     }
                 });
             }
             {
                 let ctl = ctl.clone();
-                state.on_import_photos(move || ctl.record("import"));
+                state.on_import_photos(move || {
+                    ctl.record("import");
+                    if let Some(app) = ctl.app.upgrade() {
+                        crate::open_sheet(&app, "import");
+                    }
+                });
             }
             {
                 let ctl = ctl.clone();
-                state.on_setup(move || ctl.record("setup"));
+                state.on_setup(move || {
+                    ctl.record("setup");
+                    if let Some(app) = ctl.app.upgrade() {
+                        crate::open_sheet(&app, "wizard");
+                    }
+                });
             }
             let weak = Rc::downgrade(ctl);
             ctl.timer.start(slint::TimerMode::Repeated, TICK, move || {
@@ -1128,6 +1145,9 @@ mod tests {
 
     fn page(state: Option<&str>) -> App {
         let app = window();
+        // The rename prompt and forget confirm are the shell's sheets (L36a):
+        // their answers are wired like the real window's.
+        crate::dialogs::install(&app);
         app.global::<crate::AppState>().set_page("library".into());
         install(&app, state, None);
         settle(&app);
@@ -1315,8 +1335,7 @@ mod tests {
         assert!(count(&app, "Rename album to:") > 0, "the prompt sheet is up");
         assert!(count(&app, "Album name") > 0, "the field is named");
 
-        app.global::<LibraryState>()
-            .set_prompt_draft("Hillclimb Sprint".into());
+        app.set_prompt_value("Hillclimb Sprint".into());
         click_label(&app, "Rename");
         settle(&app);
         assert!(count(&app, "Hillclimb Sprint") > 0, "the card carries the new name");
@@ -1354,6 +1373,10 @@ mod tests {
             app.global::<LibraryState>().get_last_action(),
             SharedString::from("setup")
         );
+        assert!(
+            app.global::<crate::Shell>().get_sheet_wizard(),
+            "the setup button raises the wizard sheet (L36a)"
+        );
     }
 
     #[test]
@@ -1370,6 +1393,18 @@ mod tests {
             app.global::<crate::Shell>().get_sheet(),
             SharedString::from("global-stats")
         );
+    }
+
+    #[test]
+    fn the_import_button_raises_the_import_sheet() {
+        let app = page(None);
+        click_label(&app, "Import photos");
+        assert_eq!(
+            app.global::<LibraryState>().get_last_action(),
+            SharedString::from("import")
+        );
+        assert!(app.global::<crate::Shell>().get_sheet_import());
+        assert!(app.global::<crate::ImportState>().get_open());
     }
 
     #[test]
