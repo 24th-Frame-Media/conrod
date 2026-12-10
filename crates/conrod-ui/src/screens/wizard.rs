@@ -1455,6 +1455,34 @@ mod tests {
         app.global::<WizardState>().get_step()
     }
 
+    /// `--page wizard` / `--sheet wizard` must actually show the sheet: its
+    /// slot sits after the Library page's slot in `app.slint`, or the page's
+    /// opaque canvas covers the plate and only the dim backdrop renders
+    /// (the L70pre wizard defect). Pin both the layer order and that the
+    /// plate's own group is on the window once the sheet is up.
+    #[test]
+    fn the_wizard_sheet_renders_over_the_library_page() {
+        let window = include_str!("../../ui/app.slint");
+        let wizard = window
+            .find("WizardSheet {")
+            .expect("the wizard has its slot in app.slint");
+        for page in ["LibraryPage {", "ImportSheet {", "SettingsPage {"] {
+            let at = window.find(page).expect("the page has its slot");
+            assert!(
+                wizard > at,
+                "{page} must be drawn before the wizard sheet, or it covers the plate"
+            );
+        }
+        let app = wizard_at(0);
+        settle(&app);
+        let title = app.global::<WizardState>().get_title().to_string();
+        assert!(!title.is_empty(), "step 0 has its heading");
+        assert!(
+            at(&app, &title).is_some(),
+            "the wizard plate ({title:?}) is on the window"
+        );
+    }
+
     #[test]
     fn enabled_presets_are_the_bridge_list_until_the_engine_turns_one_off() {
         let all = enabled_presets(None);

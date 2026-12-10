@@ -410,46 +410,41 @@ component HeroCard inherits Rectangle {
 
 // The run's numbered steps, one line, coloured by what the engine says. Each
 // is a bar on top, then the number, then the title straight below it, as the
-// React strip draws it.
+// React strip draws it. One vertical layout per step, bar first: the old
+// free-floating bar sat on the title line (its y was never honoured), so the
+// accent segment struck through the active step's name.
 component StepStrip inherits HorizontalLayout {
     spacing: 4px;
-    for step in ScanState.steps: Rectangle {
+    for step in ScanState.steps: VerticalLayout {
         horizontal-stretch: 1;
         min-width: 46px;
-        height: 58px;
-        background: transparent;
+        spacing: 3px;
         // A skipped step still has to be read: dim it, never hide it.
         opacity: step.off ? 0.55 : 1;
         Rectangle {
-            width: 100%;
             height: 3px;
             background: step.state == "done" ? Theme.ok-green.mix(transparent, 0.45)
                 : step.state == "active" ? Theme.accent
                 : step.state == "failed" ? Theme.warn-red
                 : Theme.border-strong;
         }
-        VerticalLayout {
-            y: 9px;
-            width: 100%;
-            spacing: 3px;
-            Text {
-                height: 12px;
-                text: step.number;
-                color: Theme.text-muted;
-                font-size: Theme.font-xs;
-            }
-            // Two lines of 11 px at the narrowest window: a long stage name
-            // wraps instead of turning into "Checking shar…".
-            Text {
-                height: 30px;
-                text: step.name;
-                color: step.state == "active" ? Theme.text
-                    : step.state == "failed" ? Theme.warn-red
-                    : Theme.text-secondary;
-                font-size: Theme.font-xs;
-                wrap: word-wrap;
-                overflow: elide;
-            }
+        Text {
+            height: 12px;
+            text: step.number;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+        }
+        // Two lines of 11 px at the narrowest window: a long stage name
+        // wraps instead of turning into "Checking shar…".
+        Text {
+            height: 30px;
+            text: step.name;
+            color: step.state == "active" ? Theme.text
+                : step.state == "failed" ? Theme.warn-red
+                : Theme.text-secondary;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+            overflow: elide;
         }
     }
 }

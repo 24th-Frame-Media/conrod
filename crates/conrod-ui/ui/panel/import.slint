@@ -20,7 +20,7 @@
 
 import { Theme } from "../theme.slint";
 import {
-    Button, ButtonKind, Checkbox, NumberField, Select, Sheet, SheetRow, StrictnessSlider,
+    Button, ButtonKind, Checkbox, NumberField, Select, Sheet, StrictnessSlider,
     TextField,
 } from "../controls.slint";
 import { GroupingFields } from "review-sheets/shoot-settings-grouping.slint";
@@ -71,24 +71,40 @@ component LinkToggle inherits Rectangle {
     }
 }
 
-/// React's `<summary>` for the Advanced fold: plain words, a pointer, and the
-/// keyboard's own press.
+/// React's `<summary>` for the Advanced fold: the disclosure triangle, plain
+/// words, a pointer, and the keyboard's own press.
 component FoldSummary inherits Rectangle {
     in property <string> words;
+    in property <bool> open: false;
     callback clicked();
     height: Theme.space-5;
     accessible-role: button;
     accessible-label: root.words;
     accessible-action-default => { root.clicked(); }
     property <bool> hot: ta.has-hover || fs.has-focus;
-    Text {
-        accessible-role: none;
+    HorizontalLayout {
         width: 100%;
         height: 100%;
-        text: root.words;
-        color: root.hot ? Theme.text : Theme.text-dim;
-        font-size: Theme.font-sm;
-        vertical-alignment: center;
+        spacing: Theme.space-1;
+        cross-axis-alignment: center;
+        Text {
+            accessible-role: none;
+            width: 12px;
+            text: root.open ? "▼" : "▶";
+            color: root.hot ? Theme.text : Theme.text-dim;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+        Text {
+            accessible-role: none;
+            height: 100%;
+            text: root.words;
+            color: root.hot ? Theme.text : Theme.text-dim;
+            font-size: Theme.font-sm;
+            vertical-alignment: center;
+        }
+        Rectangle { horizontal-stretch: 1; background: transparent; }
     }
     fs := FocusScope {
         key-pressed(e) => {
@@ -174,6 +190,23 @@ component PolicyFold inherits Rectangle {
             root.clicked();
         }
     }
+}
+
+/// One sheet field as React stacks it: the label above its control, the
+/// control taking the sheet's full width (the kit `SheetRow`'s label column
+/// squeezed every control into the right-hand remainder).
+component StackedField inherits VerticalLayout {
+    in property <string> label;
+    spacing: Theme.space-1;
+    Text {
+        accessible-role: none;
+        text: root.label;
+        color: Theme.text;
+        font-size: Theme.font-sm;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    @children
 }
 
 /// Everything the sheet draws and every action it raises.
@@ -333,47 +366,46 @@ export component ImportSheet inherits Rectangle {
             toggled => { ImportState.xmp-toggled(ImportState.write-xmp); }
         }
 
-        // Folder: the path, the picker, and the drop hint under it.
+        // Folder: the label above the path and its picker, the drop hint
+        // under them, all at the sheet's full width.
         VerticalLayout {
-            spacing: 0px;
+            spacing: Theme.space-1;
             padding-bottom: Theme.space-2;
-            SheetRow {
+            StackedField {
                 label: @tr("Folder");
-                label-width: 104px;
-                TextField {
-                    horizontal-stretch: 1;
-                    text <=> ImportState.folder;
-                    placeholder-text: @tr("Choose a folder");
-                    label: @tr("Folder");
-                    edited(words) => { ImportState.folder-edited(words); }
-                }
-                Button {
-                    horizontal-stretch: 0;
-                    text: @tr("Browse…");
-                    kind: ButtonKind.ghost;
-                    clicked => { ImportState.browsed(); }
+                HorizontalLayout {
+                    spacing: Theme.space-2;
+                    TextField {
+                        horizontal-stretch: 1;
+                        text <=> ImportState.folder;
+                        placeholder-text: @tr("Choose a folder");
+                        label: @tr("Folder");
+                        edited(words) => { ImportState.folder-edited(words); }
+                    }
+                    Button {
+                        horizontal-stretch: 0;
+                        text: @tr("Browse…");
+                        kind: ButtonKind.ghost;
+                        clicked => { ImportState.browsed(); }
+                    }
                 }
             }
-            field-hint := VerticalLayout {
-                padding-left: 104px;
-                Text {
-                    accessible-role: none;
-                    text: @tr("Or drop a folder anywhere on the window.");
-                    color: Theme.text-muted;
-                    font-size: Theme.font-xs;
-                    wrap: word-wrap;
-                    height: self.preferred-height;
-                }
+            Text {
+                accessible-role: none;
+                text: @tr("Or drop a folder anywhere on the window.");
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+                height: self.preferred-height;
             }
         }
 
         // Album name: the folder's own name until the photographer types one.
         VerticalLayout {
-            spacing: 0px;
+            spacing: Theme.space-1;
             padding-bottom: Theme.space-2;
-            SheetRow {
+            StackedField {
                 label: @tr("Album name");
-                label-width: 104px;
                 TextField {
                     horizontal-stretch: 1;
                     text <=> ImportState.album;
@@ -386,11 +418,10 @@ export component ImportSheet inherits Rectangle {
 
         // Shoot type, its hint, and the collapsed checklist sentence.
         VerticalLayout {
-            spacing: 0px;
+            spacing: Theme.space-1;
             padding-bottom: Theme.space-2;
-            SheetRow {
+            StackedField {
                 label: @tr("Shoot type");
-                label-width: 104px;
                 Select {
                     horizontal-stretch: 1;
                     label: @tr("Shoot type");
@@ -400,19 +431,15 @@ export component ImportSheet inherits Rectangle {
                     picked(index) => { ImportState.shoot-picked(index); }
                 }
             }
-            if ImportState.shoot-hint != "": VerticalLayout {
-                padding-left: 104px;
-                Text {
-                    accessible-role: none;
-                    text: ImportState.shoot-hint;
-                    color: Theme.text-muted;
-                    font-size: Theme.font-xs;
-                    wrap: word-wrap;
-                    height: self.preferred-height;
-                }
+            if ImportState.shoot-hint != "": Text {
+                accessible-role: none;
+                text: ImportState.shoot-hint;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+                height: self.preferred-height;
             }
             if ImportState.policy-line != "": VerticalLayout {
-                padding-left: 104px;
                 spacing: 0px;
                 HorizontalLayout {
                     spacing: Theme.space-3;
@@ -516,11 +543,10 @@ export component ImportSheet inherits Rectangle {
 
         // Workflow: cull, identify or both.
         VerticalLayout {
-            spacing: 0px;
+            spacing: Theme.space-1;
             padding-bottom: Theme.space-2;
-            SheetRow {
+            StackedField {
                 label: @tr("Workflow");
-                label-width: 104px;
                 Select {
                     horizontal-stretch: 1;
                     label: @tr("Workflow");
@@ -530,26 +556,22 @@ export component ImportSheet inherits Rectangle {
                     picked(index) => { ImportState.workflow-picked(index); }
                 }
             }
-            if ImportState.workflow-hint != "": VerticalLayout {
-                padding-left: 104px;
-                Text {
-                    accessible-role: none;
-                    text: ImportState.workflow-hint;
-                    color: Theme.text-muted;
-                    font-size: Theme.font-xs;
-                    wrap: word-wrap;
-                    height: self.preferred-height;
-                }
+            if ImportState.workflow-hint != "": Text {
+                accessible-role: none;
+                text: ImportState.workflow-hint;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+                height: self.preferred-height;
             }
         }
 
         // Read: the keepers, or everything identification can see.
         VerticalLayout {
-            spacing: 0px;
+            spacing: Theme.space-1;
             padding-bottom: Theme.space-2;
-            SheetRow {
+            StackedField {
                 label: @tr("Read");
-                label-width: 104px;
                 Select {
                     horizontal-stretch: 1;
                     label: @tr("Read");
@@ -559,25 +581,21 @@ export component ImportSheet inherits Rectangle {
                     picked(index) => { ImportState.read-picked(index); }
                 }
             }
-            if ImportState.read-hint != "": VerticalLayout {
-                padding-left: 104px;
-                Text {
-                    accessible-role: none;
-                    text: ImportState.read-hint;
-                    color: Theme.text-muted;
-                    font-size: Theme.font-xs;
-                    wrap: word-wrap;
-                    height: self.preferred-height;
-                }
+            if ImportState.read-hint != "": Text {
+                accessible-role: none;
+                text: ImportState.read-hint;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+                height: self.preferred-height;
             }
         }
 
         // Strictness: the four stops and the reason for the one that is on.
         VerticalLayout {
-            spacing: 0px;
-            SheetRow {
+            spacing: Theme.space-1;
+            StackedField {
                 label: @tr("Strictness");
-                label-width: 104px;
                 StrictnessSlider {
                     horizontal-stretch: 1;
                     labels: ImportState.strictness-labels;
@@ -585,16 +603,13 @@ export component ImportSheet inherits Rectangle {
                     selected(index) => { ImportState.strictness-picked(index); }
                 }
             }
-            if ImportState.strictness-hint != "": VerticalLayout {
-                padding-left: 104px;
-                Text {
-                    accessible-role: none;
-                    text: ImportState.strictness-hint;
-                    color: Theme.text-muted;
-                    font-size: Theme.font-xs;
-                    wrap: word-wrap;
-                    height: self.preferred-height;
-                }
+            if ImportState.strictness-hint != "": Text {
+                accessible-role: none;
+                text: ImportState.strictness-hint;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+                height: self.preferred-height;
             }
         }
 
@@ -609,6 +624,7 @@ export component ImportSheet inherits Rectangle {
             }
             FoldSummary {
                 words: @tr("Advanced");
+                open: ImportState.advanced;
                 clicked => { ImportState.advanced-toggled(!ImportState.advanced); }
             }
             if ImportState.advanced: VerticalLayout {
@@ -680,10 +696,12 @@ export component ImportSheet inherits Rectangle {
                     spacing: Theme.space-2;
                     alignment: start;
                     cross-axis-alignment: center;
+                    // A bordered button, as React's is: the ghost kind drew
+                    // it as plain text the sheet's dim text could swallow.
                     Button {
                         horizontal-stretch: 0;
                         text: @tr("Entry list (CSV or JSON)…");
-                        kind: ButtonKind.ghost;
+                        kind: ButtonKind.secondary;
                         clicked => { ImportState.entries-picked(); }
                     }
                     Text {
@@ -700,10 +718,13 @@ export component ImportSheet inherits Rectangle {
 
     // The demo page's `--state advanced` holds the sheet at its body's end, as
     // the React baseline was scrolled. The ScrollPane clamps the offset once
-    // the body's length is known, so a few frames may be needed.
+    // the body's length is known, so a few frames may be needed. The timer
+    // must not stop at its own first write: gating on `body-y > -1px` quit
+    // after one tick, before the clamp had a length to clamp to, leaving
+    // the sheet mid-body with the top fields off-screen and unverifiable.
     Timer {
         interval: 16ms;
-        running: ImportState.pin-end && pins < 120 && ImportState.body-y > -1px;
+        running: ImportState.pin-end && pins < 180;
         triggered => {
             pins += 1;
             ImportState.body-y = -100000px;

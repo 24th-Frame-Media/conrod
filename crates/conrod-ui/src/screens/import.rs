@@ -1386,7 +1386,10 @@ mod tests {
         assert!(state.get_advanced());
         assert!(state.get_pin_end());
         // The fold's own body is in the tree, scrolled by the sheet's timer in
-        // the running window (the headless test backend runs no timers).
+        // the running window (the headless test backend runs no timers). Tall
+        // window, so the whole body is on it: the stacked fields made the
+        // sheet taller than the test window, and Stack photos fell below.
+        tall(&app);
         for label in ["Include subfolders", "Burst gap", "Stack photos"] {
             assert!(at(&app, label).is_some(), "no control named {label}");
         }

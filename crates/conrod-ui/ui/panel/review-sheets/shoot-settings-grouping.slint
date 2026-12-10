@@ -12,7 +12,7 @@
 
 import { Theme } from "../../theme.slint";
 import {
-    Checkbox, NumberField, Select, SheetRow,
+    Checkbox, NumberField, Select,
 } from "../../controls.slint";
 
 /// One line of small print under a control, indented to the checkbox's words.
@@ -103,60 +103,76 @@ export component GroupingFields inherits VerticalLayout {
     VerticalLayout {
         spacing: Theme.space-3;
 
-        // Sensitivity: the picker on the right, its sentence under its name.
-        VerticalLayout {
-            spacing: 2px;
-            SheetRow {
-                label: @tr("Sensitivity");
-                label-width: 96px;
-                row-height: Theme.control-height;
-                Select {
-                    horizontal-stretch: 1;
-                    label: @tr("Sensitivity");
-                    options: root.options;
-                    labels: root.labels;
-                    current: root.sensitivity;
-                    enabled: root.body-live;
-                    picked(index) => { root.sensitivity-picked(index); }
+        // Sensitivity: React's `.import-gap` -- the name stacked over its
+        // sentence at the left, the picker right-aligned at its own width.
+        // (The kit SheetRow put the picker mid-column at full stretch.)
+        HorizontalLayout {
+            spacing: Theme.space-4;
+            cross-axis-alignment: center;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 1px;
+                Text {
+                    accessible-role: none;
+                    text: @tr("Sensitivity");
+                    color: Theme.text;
+                    font-size: Theme.font-sm;
+                    font-weight: Theme.weight-medium;
+                }
+                Text {
+                    accessible-role: none;
+                    text: root.sensitivity-hint;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                    height: self.preferred-height;
                 }
             }
-            Text {
-                accessible-role: none;
-                text: root.sensitivity-hint;
-                color: Theme.text-muted;
-                font-size: Theme.font-xs;
-                wrap: word-wrap;
-                height: self.preferred-height;
+            Select {
+                width: 132px;
+                label: @tr("Sensitivity");
+                options: root.options;
+                labels: root.labels;
+                current: root.sensitivity;
+                enabled: root.body-live;
+                picked(index) => { root.sensitivity-picked(index); }
             }
         }
 
-        // Pause: seconds a gap may be before a new stack starts.
-        VerticalLayout {
-            spacing: 2px;
-            SheetRow {
-                label: @tr("Pause");
-                label-width: 96px;
-                row-height: Theme.control-height;
-                NumberField {
-                    width: 96px;
-                    label: @tr("Pause");
-                    value: root.pause;
-                    minimum: 0;
-                    maximum: 10;
-                    step: 0.1;
-                    decimals: 1;
-                    suffix: "s";
-                    enabled: root.body-live;
-                    changed(seconds) => { root.pause-changed(seconds); }
+        // Pause: the same row, seconds a gap may be before a new stack starts.
+        HorizontalLayout {
+            spacing: Theme.space-4;
+            cross-axis-alignment: center;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 1px;
+                Text {
+                    accessible-role: none;
+                    text: @tr("Pause");
+                    color: Theme.text;
+                    font-size: Theme.font-sm;
+                    font-weight: Theme.weight-medium;
+                }
+                Text {
+                    accessible-role: none;
+                    text: @tr("Frames further apart than this start a new stack, if the picture also changed. 0 never splits on a pause.");
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                    height: self.preferred-height;
                 }
             }
-            Text {
-                accessible-role: none;
-                text: @tr("Frames further apart than this start a new stack, if the picture also changed. 0 never splits on a pause.");
-                color: Theme.text-muted;
-                font-size: Theme.font-xs;
-                wrap: word-wrap;
-                height: self.preferred-height;
+            NumberField {
+                width: 76px;
+                label: @tr("Pause");
+                value: root.pause;
+                minimum: 0;
+                maximum: 10;
+                step: 0.1;
+                decimals: 1;
+                suffix: "s";
+                enabled: root.body-live;
+                changed(seconds) => { root.pause-changed(seconds); }
             }
         }
 
