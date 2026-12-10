@@ -161,6 +161,10 @@ component DecideButton inherits Rectangle {
     in property <string> cap;
     callback clicked();
     height: 34px;
+    // The words elide before the button grows past the pane (L70final
+    // review S2): at the minimum window the pane is fixed while the
+    // stage's floor pushes it toward the window's edge.
+    min-width: 0px;
     border-radius: Theme.radius-md;
     border-width: 1px;
     border-color: root.on && root.danger ? Theme.warn-red
@@ -198,6 +202,8 @@ component DecideButton inherits Rectangle {
             font-size: Theme.font-sm;
             font-weight: Theme.weight-medium;
             overflow: elide;
+            min-width: 0px;
+            horizontal-stretch: 1;
         }
         KbdCap {
             text: root.cap;
@@ -427,9 +433,12 @@ export component InspectorPanel inherits Rectangle {
                     color: Theme.text-muted;
                     font-size: Theme.font-xs;
                     vertical-alignment: center;
+                    overflow: elide;
+                    min-width: 0px;
                 }
                 clear-btn := Rectangle {
                     height: 20px;
+                    min-width: 0px;
                     background: transparent;
                     accessible-role: button;
                     accessible-label: @tr("Clear");

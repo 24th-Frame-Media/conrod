@@ -274,12 +274,13 @@ component RowLabel inherits VerticalLayout {
         color: Theme.text-muted;
         font-size: Theme.font-xs;
         wrap: word-wrap;
-        // The explicit height: a wrapping text's preferred height is worked
-        // out at the width the row allots it, and without this the row can
-        // be measured one line short and clip the last line (the culling
-        // exposure hint).
+        // The explicit width and height (L70final settings M2): at a
+        // guessed width the hint's preferred height is one line short
+        // when it wraps to two, the row is measured short, and the next
+        // row's rule lands across the hint's first line. Measured at
+        // its real 440 px cap the row takes both lines.
+        width: 440px;
         height: self.preferred-height;
-        max-width: 440px;
     }
 }
 component RowControl inherits Rectangle {
@@ -302,10 +303,14 @@ component RowControl inherits Rectangle {
         }
 
         if root.data.kind == "number": NumberField {
-            width: 96px;
+            // Wide enough that the unit stands apart from the number
+            // (L70final settings N1), as React's separated small "s":
+            // the kit pins the unit at the field's right edge, so two
+            // leading spaces in its words open the gap it keeps.
+            width: 128px;
             value: root.data.number;
             decimals: root.data.decimals;
-            suffix: root.data.unit;
+            suffix: root.data.unit == "" ? "" : "  " + root.data.unit;
             label: root.data.label;
             changed(value) => { root.numbered(value); }
         }
@@ -355,6 +360,7 @@ component SettingRow inherits Rectangle {
     background: root.data.has-changes ? Theme.accent.mix(transparent, 0.04) : transparent;
     if !root.data.first: Rectangle {
         accessible-role: none;
+        y: 0px;
         width: parent.width;
         height: 1px;
         background: Theme.border;
@@ -556,9 +562,11 @@ component SaveBar inherits Rectangle {
             font-size: Theme.font-xs;
             vertical-alignment: center;
             overflow: elide;
-            horizontal-stretch: 1;
         }
-        if SettingsState.save-where == "": Rectangle { horizontal-stretch: 1; }
+        // The spacer is unconditional (L70final settings M1): with the
+        // "in …" words present the buttons still belong at the bar's
+        // right edge, not packed after the status text.
+        Rectangle { horizontal-stretch: 1; }
         Button {
             text: @tr("Discard");
             kind: ButtonKind.ghost;
@@ -678,11 +686,13 @@ export component SettingsPage inherits Rectangle {
             pane := ScrollPane {
                 horizontal-stretch: 1;
                 content-width: self.visible-width;
-                content-height: column.height + 52px;
+                // The last card rests a full margin above the save bar's
+                // rule instead of being halved by it at the fold (N2).
+                content-height: column.height + 52px + Theme.space-4;
                 column := Rectangle {
                     x: Theme.space-6;
                     width: min(980px, parent.width - 2 * Theme.space-6);
-                    height: stack.preferred-height + 2 * Theme.space-6;
+                    height: stack.preferred-height + 2 * Theme.space-6 + Theme.space-4;
                     background: transparent;
                     stack := VerticalLayout {
                         y: Theme.space-6;

@@ -263,6 +263,13 @@ component StepsPill inherits Rectangle {
                 vertical-alignment: center;
             }
         }
+        if !root.running && root.new-to-read != "" && root.steps.length > 0: Text {
+            accessible-role: none;
+            text: "·";
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+        }
         if !root.running && root.new-to-read != "": Text {
             accessible-role: none;
             text: root.new-to-read;
@@ -605,7 +612,7 @@ export component ReviewTop inherits Rectangle {
                 // React's title block shrinks (`flex: 0 1 auto`, min 96 px,
                 // `screens.css:106`) so the bar stays one row beside the
                 // inspector pane; at the default cell it elides instead.
-                width: root.roomy ? 320px : root.width >= 1050px ? 160px : 120px;
+                width: root.roomy ? 320px : root.width >= 760px ? 192px : 120px;
                 height: 34px;
                 background: transparent;
                 album-name := Text {
@@ -690,10 +697,12 @@ export component ReviewTop inherits Rectangle {
                 running-label: ReviewTopState.running-label;
                 // The "N new vehicles to read" segment is the bar's slack:
                 // React hides bar extras whole below its container-query
-                // widths (`screens.css:154,170`), and at a pane width the
-                // pill would otherwise push Search and the primary action
-                // onto a second row.
-                new-to-read: root.width >= 1050px ? ReviewTopState.new-to-read : "";
+                // widths (`screens.css:154,170`). The docked inspector
+                // (not React's overlay) narrows this bar by its pane, so
+                // the segment's floor is the width the docked bar can
+                // still carry it at (L70final review S1): below that it
+                // hides whole rather than pushing controls down a row.
+                new-to-read: root.width >= 760px ? ReviewTopState.new-to-read : "";
                 tip: ReviewTopState.apply-line;
                 live: ReviewTopState.open-menu == "steps";
                 clicked => {

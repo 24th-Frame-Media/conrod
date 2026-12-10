@@ -10,8 +10,8 @@
 // single owner of the values.
 
 import { Theme } from "../../theme.slint";
-import { Button, ButtonKind, Segmented, Switch } from "../../controls.slint";
-import { TabCard, TabRow } from "tab-rows.slint";
+import { Button, ButtonKind, Switch } from "../../controls.slint";
+import { PillOptions, TabCard, TabRow } from "tab-rows.slint";
 
 /// One stage of the reading order, with its place.
 export struct StageRow {
@@ -263,11 +263,10 @@ export component WorkflowSettings inherits VerticalLayout {
                             wrap: word-wrap;
                         }
                     }
-                    Segmented {
+                    PillOptions {
                         options: root.preset-options;
                         labels: root.preset-labels;
                         current: root.preset-current;
-                        picks: false;
                         label: @tr("Stage order");
                         selected(id) => { root.preset-picked(id); }
                     }
