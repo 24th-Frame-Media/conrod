@@ -258,6 +258,7 @@ impl StacksCtl {
         };
         let state = app.global::<StacksState>();
         state.set_count(self.stacks.borrow().len() as i32);
+        state.set_selected_id(self.selected.get() as i32);
         state.set_scroll(self.scroll.get());
         state.set_max_scroll(self.max_scroll.get());
         let layout = self.layout();
@@ -789,6 +790,10 @@ impl StacksCtl {
             return;
         }
         self.selected.set(id);
+        if let Some(app) = self.app.upgrade() {
+            app.global::<StacksState>().set_selected_id(id as i32);
+            app.global::<StacksState>().invoke_selected_changed(id as i32);
+        }
         if let Some(at) = self.strip_ids.borrow().iter().position(|frame| *frame == id) {
             if let Some(app) = self.app.upgrade() {
                 app.global::<StacksState>().set_strip_selected(at as i32);
@@ -1096,6 +1101,39 @@ impl StacksCtl {
             }
         }
         self.layout.borrow_mut().take();
+        self.settle();
+    }
+
+    /// Move the grid to `id` from another control (the Review body).
+    pub fn select_id(&self, id: i64) {
+        if self.selected.get() == id {
+            return;
+        }
+        self.select(id);
+        self.settle();
+    }
+
+    /// Replace the album under the grid (a filter, a mark): the frames,
+    /// their rows and facts are made again and the selection follows.
+    pub fn reload(&self, review: Review) {
+        let facts = review::build_facts(&review);
+        let rows = rows::from_review(&review);
+        let by_id: HashMap<i64, Row> = rows.into_iter().map(|row| (row.id, row)).collect();
+        self.frames.replace(review.frames);
+        self.facts.replace(facts);
+        self.rows.replace(by_id);
+        self.asked.borrow_mut().clear();
+        self.rebuild();
+        let shown = self
+            .stacks
+            .borrow()
+            .iter()
+            .any(|stack| stack.frames.iter().any(|frame| frame.id == self.selected.get()));
+        if !shown {
+            if let Some(lead) = self.stacks.borrow().first().map(|stack| stack.lead.id) {
+                self.select(lead);
+            }
+        }
         self.settle();
     }
 }

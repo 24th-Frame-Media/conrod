@@ -1,0 +1,682 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// The Review page's body, lane L41: everything under the toolbar (L40a) and
+// beside the shell's sidebar. React draws it in `Review.tsx:1133-1400`:
+//
+//  - the decide strip over the current photo (Keeper, Reject, stars, Select,
+//    Details),
+//  - the scan and identify banners,
+//  - the bulk bar once frames are picked,
+//  - the grid host: the stack grid or the flat photo grid, with the loading
+//    overlay and the empty / failed states,
+//  - the grid hint under it,
+//  - and, in the sidebar, the Show / Stars / Colour label sections and one
+//    section per Facet kind (`Facets.tsx:1-70`).
+//
+// `src/screens/review.rs` computes every word and count through the ported
+// conrod-view modules (`review` for the filtered model and the facets,
+// `side_filters` for the chips, `decisions` for the strip's values) and owns
+// the useReview loop (optimistic marks, the save queue, undo). This tree only
+// lays them out and reports the presses; it decides nothing alone.
+
+import { Theme } from "../theme.slint";
+import {
+    Button, ButtonKind, EmptyState, Icon, ScrollPane, Section, Spinner, Stars,
+} from "../controls.slint";
+import { PhotoGrid } from "photo-grid.slint";
+import { StackGrid } from "stack-grid.slint";
+
+/// One chip of the Show, Stars or Colour label sections: the id the model
+/// stores, its words, its count and whether it is the current choice.
+export struct FilterChip {
+    id: string,
+    label: string,
+    count: int,
+    on: bool,
+    hint: string,
+    /// "" for a plain row, a colour id for the label dot.
+    dot: string,
+    /// The star glyph after the label (the star chips).
+    star: bool,
+}
+
+/// One value of a Facet section.
+export struct FacetRow {
+    value: string,
+    label: string,
+    who: string,
+    note: string,
+    count: int,
+    on: bool,
+    unsure: bool,
+}
+
+/// One Facet kind as the sidebar shows it: its title, its entries, the empty
+/// line when it has none and whether its Clear action is offered.
+export struct FacetSection {
+    kind: string,
+    title: string,
+    empty: string,
+    clear: bool,
+    /// Folded away: React opens the first kind, and every kind when fewer
+    /// than three are offered (`Facets.tsx:38`).
+    collapsed: bool,
+    rows: [FacetRow],
+}
+
+/// Everything the body draws, filled by `src/screens/review.rs`.
+export global ReviewBodyState {
+    // ── the decide strip ────────────────────────────────────────────
+    /// Whether a frame is current: the strip's controls are off without one.
+    in-out property <bool> has-frame: false;
+    in-out property <string> frame-name: "";
+    in-out property <string> frame-path: "";
+    in-out property <bool> frame-picked: false;
+    in-out property <bool> frame-rejected: false;
+    in-out property <int> frame-stars: 0;
+    /// Whether the grid is stacked: multi-select needs one tile per photo.
+    in-out property <bool> stacked: false;
+    /// The two remembered culling flags the Shoot menu sets.
+    in-out property <bool> auto-advance: true;
+    in-out property <bool> cross-stacks: true;
+    in-out property <bool> picking: false;
+    in-out property <string> select-tip: "";
+    in-out property <bool> inspector-live: false;
+    in-out property <bool> inspector-open: false;
+
+    // ── the bulk bar ───────────────────────────────────────────────
+    in-out property <int> picked-count: 0;
+    in-out property <string> picked-label: "";
+
+    // ── the banners ────────────────────────────────────────────────
+    in-out property <bool> scanning: false;
+    in-out property <string> scan-title: "";
+    in-out property <string> scan-text: "";
+    in-out property <bool> identifying: false;
+    in-out property <string> identify-title: "";
+    in-out property <string> identify-percent: "";
+    in-out property <string> identify-file: "";
+    in-out property <string> identify-count: "";
+    in-out property <string> identify-models: "";
+    /// The identify progress, 0-100.
+    in-out property <int> identify-bar: 0;
+
+    // ── the grid host ──────────────────────────────────────────────
+    in-out property <bool> loading: false;
+    /// The empty / failed state over the grid; "" for none.
+    in-out property <string> empty-title: "";
+    in-out property <string> empty-text: "";
+    in-out property <bool> empty-action: false;
+    in-out property <string> empty-action-text: "";
+
+    // ── the hint under the grid ────────────────────────────────────
+    in-out property <string> hint: "";
+
+    // ── the sidebar filters ────────────────────────────────────────
+    in-out property <[FilterChip]> show-options;
+    in-out property <[FilterChip]> star-options;
+    in-out property <[FilterChip]> label-options;
+    in-out property <[FacetSection]> facet-sections;
+
+    /// A decide-strip press: "keep", "cull", "clear", "star:N", "select",
+    /// "details".
+    callback decide(string);
+    /// A bulk-bar press: "keep", "cull", "clear", "star:N", "clear-selection".
+    callback bulk(string);
+    /// A Show / Stars / Colour chip: its section and id.
+    callback filter-picked(string, string);
+    /// A Facet value (pick or unpick) and a section's Clear.
+    callback facet-picked(string, string);
+    callback facet-cleared(string);
+    /// A banner's own button: "watch-scan", "skip-identify".
+    callback banner-action(string);
+    /// The empty state's action.
+    callback empty-act();
+}
+
+// A chip of the Show / Stars / Colour sections: React's `.side-row` and
+// `.side-chip`, a label and a count with the accent under the current one.
+component FilterChipRow inherits Rectangle {
+    in property <FilterChip> chip;
+    in property <bool> square: false;
+    in property <bool> enabled: true;
+    callback clicked();
+    height: 28px;
+    border-radius: Theme.radius-sm;
+    background: root.chip.on ? Theme.surface : (ta.has-hover ? Theme.hover : transparent);
+    border-width: root.square ? 1px : 0px;
+    border-color: root.chip.on ? Theme.accent : Theme.border;
+    accessible-role: button;
+    accessible-label: root.chip.label;
+    accessible-description: root.chip.hint;
+    accessible-checkable: true;
+    accessible-checked: root.chip.on;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { root.clicked(); }
+    HorizontalLayout {
+        padding-left: Theme.space-2;
+        padding-right: Theme.space-2;
+        spacing: Theme.space-2;
+        alignment: start;
+        cross-axis-alignment: center;
+        if root.chip.dot != "": Rectangle {
+            width: 8px;
+            height: 8px;
+            border-radius: 4px;
+            background: root.chip.dot == "blue" ? Theme.accent
+                : root.chip.dot == "red" ? Theme.warn-red
+                : root.chip.dot == "yellow" ? Theme.warn-yellow
+                : root.chip.dot == "green" ? Theme.ok-green
+                : #9a6fd0;
+        }
+        Text {
+            accessible-role: none;
+            text: root.chip.label;
+            color: root.chip.on ? Theme.text : Theme.text-secondary;
+            font-size: Theme.font-sm;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        if root.chip.star: Text {
+            accessible-role: none;
+            text: "★";
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+        }
+        Text {
+            accessible-role: none;
+            text: root.chip.count + "";
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// One Facet value: its words, who it belongs to and its count; the note
+// rides the tooltip and "Not listed" is the unsure mark.
+component FacetValueRow inherits Rectangle {
+    in property <FacetRow> entry;
+    callback clicked();
+    height: 30px;
+    border-radius: Theme.radius-sm;
+    background: root.entry.on ? Theme.surface : (ta.has-hover ? Theme.hover : transparent);
+    accessible-role: button;
+    accessible-label: root.entry.label;
+    accessible-description: root.entry.note;
+    accessible-checkable: true;
+    accessible-checked: root.entry.on;
+    accessible-action-default => { root.clicked(); }
+    HorizontalLayout {
+        padding-left: Theme.space-2;
+        padding-right: Theme.space-2;
+        spacing: Theme.space-2;
+        alignment: start;
+        cross-axis-alignment: center;
+        Text {
+            accessible-role: none;
+            text: root.entry.label;
+            color: root.entry.on ? Theme.text : Theme.text-secondary;
+            font-size: Theme.font-sm;
+            font-weight: Theme.weight-medium;
+            vertical-alignment: center;
+            overflow: elide;
+            min-width: 0px;
+        }
+        if root.entry.who != "": Text {
+            accessible-role: none;
+            text: root.entry.who;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+            min-width: 0px;
+        }
+        if root.entry.unsure: Text {
+            accessible-role: none;
+            text: @tr("Not listed");
+            color: Theme.warn-yellow;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+        }
+        Text {
+            accessible-role: none;
+            text: root.entry.count + "";
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+/// The sidebar's Review filters: Show, Stars, Colour label and the Facets
+/// (`ReviewSidebar.tsx:37-72`, `Facets.tsx:1-70`). Mounted in the shell's
+/// sidebar slot for the Review page.
+export component ReviewFilters inherits ScrollPane {
+    VerticalLayout {
+        spacing: Theme.space-1;
+        padding-bottom: Theme.space-4;
+
+        Section {
+            title: @tr("Show");
+            body-spacing: 1px;
+            for chip in ReviewBodyState.show-options: FilterChipRow {
+                chip: chip;
+                clicked => { ReviewBodyState.filter-picked("show", chip.id); }
+            }
+        }
+
+        Section {
+            title: @tr("Stars");
+            body-spacing: 2px;
+            // React's `.chip-grid`: three chips a row, wrapping.
+            FlexboxLayout {
+                spacing: 2px;
+                flex-wrap: wrap;
+                alignment: start;
+                for chip in ReviewBodyState.star-options: FilterChipRow {
+                    square: true;
+                    chip: chip;
+                    width: 72px;
+                    clicked => { ReviewBodyState.filter-picked("stars", chip.id); }
+                }
+            }
+        }
+
+        Section {
+            title: @tr("Colour label");
+            collapsed: true;
+            body-spacing: 1px;
+            for chip in ReviewBodyState.label-options: FilterChipRow {
+                chip: chip;
+                clicked => { ReviewBodyState.filter-picked("label", chip.id); }
+            }
+        }
+
+        for group in ReviewBodyState.facet-sections: Section {
+            title: group.title;
+            note: group.rows.length + "";
+            action: group.clear ? @tr("Clear") : "";
+            collapsed: group.collapsed;
+            body-spacing: 1px;
+            action-clicked => { ReviewBodyState.facet-cleared(group.kind); }
+            if group.rows.length == 0: Text {
+                text: group.empty;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+            }
+            for entry in group.rows: FacetValueRow {
+                entry: entry;
+                clicked => { ReviewBodyState.facet-picked(group.kind, entry.value); }
+            }
+        }
+    }
+}
+
+// A banner over the grid: React's `.identify-banner`.
+component Banner inherits Rectangle {
+    in property <string> title;
+    in property <string> text;
+    in property <string> action;
+    in property <int> percent: -1;
+    in property <string> percent-text;
+    in property <string> file;
+    in property <string> count;
+    in property <string> models;
+    in property <image> icon;
+    callback acted();
+    height: content.preferred-height + 2 * Theme.space-3;
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: Theme.raised;
+    VerticalLayout {
+        content := VerticalLayout {
+            padding: Theme.space-3;
+            spacing: Theme.space-1;
+            HorizontalLayout {
+                spacing: Theme.space-2;
+                alignment: start;
+                cross-axis-alignment: start;
+                Icon {
+                    source: root.icon;
+                    tint: Theme.text-secondary;
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 2px;
+                    HorizontalLayout {
+                        spacing: Theme.space-2;
+                        alignment: start;
+                        Text {
+                            accessible-role: none;
+                            text: root.title;
+                            color: Theme.text;
+                            font-size: Theme.font-sm;
+                            font-weight: Theme.weight-semibold;
+                            vertical-alignment: center;
+                        }
+                        if root.percent-text != "": Text {
+                            accessible-role: none;
+                            text: root.percent-text;
+                            color: Theme.text-muted;
+                            font-size: Theme.font-xs;
+                            vertical-alignment: center;
+                        }
+                        if root.file != "": Text {
+                            accessible-role: none;
+                            text: root.file;
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-xs;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        if root.count != "": Text {
+                            accessible-role: none;
+                            text: root.count;
+                            color: Theme.text-muted;
+                            font-size: Theme.font-xs;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Text {
+                        accessible-role: none;
+                        text: root.text;
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-xs;
+                        wrap: word-wrap;
+                    }
+                    if root.models != "": Text {
+                        accessible-role: none;
+                        text: root.models;
+                        color: Theme.text-muted;
+                        font-size: Theme.font-xs;
+                        wrap: word-wrap;
+                    }
+                }
+                if root.action != "": Button {
+                    text: root.action;
+                    kind: ButtonKind.ghost;
+                    clicked => { root.acted(); }
+                }
+            }
+            if root.percent >= 0: Rectangle {
+                height: 2px;
+                width: 100%;
+                background: Theme.border;
+                Rectangle {
+                    x: 0;
+                    height: 100%;
+                    width: parent.width * clamp(root.percent, 0, 100) / 100;
+                    background: Theme.accent;
+                }
+            }
+        }
+    }
+}
+
+/// The Review page body under the toolbar: the decide strip, the banners, the
+/// bulk bar, the grid host and the hint.
+export component ReviewBody inherits Rectangle {
+    /// This is the page on screen: only then are the grids made, so a hidden
+    /// Review never takes the keys from another page's grid.
+    in property <bool> active: false;
+    background: Theme.canvas;
+
+    VerticalLayout {
+        spacing: 0px;
+
+        // ── The decide strip (`Review.tsx:1138-1159`) ──────────────
+        Rectangle {
+            height: 36px;
+            background: Theme.canvas;
+            HorizontalLayout {
+                width: parent.width;
+                height: parent.height;
+                padding-left: Theme.space-3;
+                padding-right: Theme.space-3;
+                spacing: Theme.space-1;
+                cross-axis-alignment: center;
+                who := Text {
+                    accessible-role: text;
+                    accessible-label: ReviewBodyState.has-frame
+                        ? ReviewBodyState.frame-name
+                        : @tr("No photo selected");
+                    text: ReviewBodyState.has-frame
+                        ? ReviewBodyState.frame-name
+                        : @tr("No photo selected");
+                    color: ReviewBodyState.has-frame ? Theme.text : Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    width: 124px;
+                }
+                Button {
+                    text: @tr("Keeper");
+                    icon: @image-url("../icons/check.svg");
+                    kind: ReviewBodyState.frame-picked ? ButtonKind.primary : ButtonKind.secondary;
+                    enabled: ReviewBodyState.has-frame;
+                    tip: @tr("Keeper (P)");
+                    clicked => { ReviewBodyState.decide("keep"); }
+                }
+                Button {
+                    text: ReviewBodyState.frame-rejected ? @tr("Undo reject") : @tr("Reject");
+                    icon: @image-url("../icons/x.svg");
+                    kind: ReviewBodyState.frame-rejected ? ButtonKind.danger : ButtonKind.secondary;
+                    enabled: ReviewBodyState.has-frame;
+                    tip: ReviewBodyState.frame-rejected ? @tr("Undo reject (X)") : @tr("Reject (X)");
+                    clicked => { ReviewBodyState.decide("cull"); }
+                }
+                Stars {
+                    value: ReviewBodyState.frame-stars;
+                    enabled: ReviewBodyState.has-frame;
+                    picked(n) => { ReviewBodyState.decide("star:" + n); }
+                }
+                Button {
+                    text: @tr("Select");
+                    icon: @image-url("../icons/check.svg");
+                    kind: ReviewBodyState.picking ? ButtonKind.primary : ButtonKind.ghost;
+                    enabled: !ReviewBodyState.stacked;
+                    tip: ReviewBodyState.select-tip;
+                    clicked => { ReviewBodyState.decide("select"); }
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    height: 1px;
+                    background: transparent;
+                }
+                if ReviewBodyState.inspector-live: Button {
+                    text: ReviewBodyState.inspector-open ? @tr("Hide details") : @tr("Details");
+                    icon: @image-url("../icons/sliders-horizontal.svg");
+                    kind: ButtonKind.ghost;
+                    tip: ReviewBodyState.inspector-open
+                        ? @tr("Hide the inspector (F8)")
+                        : @tr("Open the inspector (F8)");
+                    clicked => { ReviewBodyState.decide("details"); }
+                }
+            }
+        }
+        Rectangle {
+            height: 1px;
+            background: Theme.border;
+        }
+
+        // ── The scan banner (`Review.tsx:1317-1330`) ───────────────
+        if ReviewBodyState.scanning: HorizontalLayout {
+            padding-left: Theme.space-4;
+            padding-right: Theme.space-4;
+            padding-top: Theme.space-2;
+            Banner {
+                horizontal-stretch: 1;
+                icon: @image-url("../icons/eye.svg");
+                title: ReviewBodyState.scan-title;
+                text: ReviewBodyState.scan-text;
+                action: @tr("Watch scan");
+                acted => { ReviewBodyState.banner-action("watch-scan"); }
+            }
+        }
+
+        // ── The identify banner (`IdentificationBanner`) ───────────
+        if ReviewBodyState.identifying: HorizontalLayout {
+            padding-left: Theme.space-4;
+            padding-right: Theme.space-4;
+            padding-top: Theme.space-2;
+            Banner {
+                horizontal-stretch: 1;
+                icon: @image-url("../icons/spinner-arc.svg");
+                title: ReviewBodyState.identify-title;
+                percent-text: ReviewBodyState.identify-percent;
+                file: ReviewBodyState.identify-file;
+                count: ReviewBodyState.identify-count;
+                text: ReviewBodyState.identify-models;
+                action: @tr("Skip");
+                percent: ReviewBodyState.identify-bar;
+                acted => { ReviewBodyState.banner-action("skip-identify"); }
+            }
+        }
+
+        // ── The bulk bar (`Review.tsx:1332-1349`) ──────────────────
+        if ReviewBodyState.picked-count > 0: Rectangle {
+            height: 38px;
+            background: Theme.surface;
+            HorizontalLayout {
+                width: parent.width;
+                height: parent.height;
+                padding-left: Theme.space-4;
+                padding-right: Theme.space-4;
+                spacing: Theme.space-2;
+                cross-axis-alignment: center;
+                Text {
+                    accessible-role: none;
+                    text: ReviewBodyState.picked-label;
+                    color: Theme.text;
+                    font-size: Theme.font-xs;
+                    vertical-alignment: center;
+                }
+                Button {
+                    text: @tr("Keep");
+                    icon: @image-url("../icons/check.svg");
+                    kind: ButtonKind.secondary;
+                    tip: @tr("Keep every selected photo");
+                    clicked => { ReviewBodyState.bulk("keep"); }
+                }
+                Button {
+                    text: @tr("Reject");
+                    icon: @image-url("../icons/x.svg");
+                    kind: ButtonKind.secondary;
+                    tip: @tr("Reject every selected photo");
+                    clicked => { ReviewBodyState.bulk("cull"); }
+                }
+                Button {
+                    text: @tr("Clear marks");
+                    icon: @image-url("../icons/undo-2.svg");
+                    kind: ButtonKind.secondary;
+                    tip: @tr("Clear stars, keeper and reject on every selected photo");
+                    clicked => { ReviewBodyState.bulk("clear"); }
+                }
+                Text {
+                    accessible-role: none;
+                    text: @tr("Stars");
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-xs;
+                    vertical-alignment: center;
+                }
+                Stars {
+                    value: 0;
+                    label: @tr("Star rating");
+                    picked(n) => { ReviewBodyState.bulk("star:" + n); }
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    height: 1px;
+                    background: transparent;
+                }
+                Button {
+                    text: @tr("Clear selection");
+                    kind: ButtonKind.ghost;
+                    clicked => { ReviewBodyState.bulk("clear-selection"); }
+                }
+            }
+        }
+
+        // ── The grid host (`Review.tsx:1350-1367`) ─────────────────
+        grid := Rectangle {
+            vertical-stretch: 1;
+            background: Theme.sheet;
+            clip: true;
+
+            // React stacks by default: one card per burst, the drawer under
+            // the open one. The flat grid is one tile per photo. Both are
+            // made only while Review's grid view shows, and neither takes
+            // the keys at birth: the shell's root scope forwards the arrows
+            // until a click moves the focus into the grid.
+            if root.active && ReviewBodyState.stacked: StackGrid {
+                active: false;
+            }
+            if root.active && !ReviewBodyState.stacked: PhotoGrid {
+                grab-keys: false;
+            }
+
+            if ReviewBodyState.loading: Rectangle {
+                background: transparent;
+                VerticalLayout {
+                    x: 0;
+                    y: 0;
+                    width: parent.width;
+                    height: parent.height;
+                    alignment: center;
+                    spacing: Theme.space-2;
+                    Spinner { }
+                    Text {
+                        text: @tr("Loading this album…");
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-sm;
+                        horizontal-alignment: center;
+                    }
+                }
+            }
+            if ReviewBodyState.empty-title != "": Rectangle {
+                background: Theme.sheet;
+                EmptyState {
+                    x: 0;
+                    y: 0;
+                    width: parent.width;
+                    height: parent.height;
+                    icon: @image-url("../icons/images.svg");
+                    title: ReviewBodyState.empty-title;
+                    text: ReviewBodyState.empty-text;
+                    action-text: ReviewBodyState.empty-action ? ReviewBodyState.empty-action-text : "";
+                    action => { ReviewBodyState.empty-act(); }
+                }
+            }
+        }
+
+        // ── The grid hint (`Review.tsx:1368-1370`) ─────────────────
+        Rectangle {
+            height: max(28px, hint.preferred-height + 6px);
+            background: Theme.canvas;
+            hint := Text {
+                x: Theme.space-4;
+                width: parent.width - 2 * Theme.space-4;
+                vertical-alignment: center;
+                text: ReviewBodyState.hint;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+            }
+        }
+    }
+}

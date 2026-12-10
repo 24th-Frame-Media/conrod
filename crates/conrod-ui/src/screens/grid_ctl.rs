@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use conrod_view::grid::{self, Layout};
 use conrod_view::selection;
-use slint::{ComponentHandle, ModelRc};
+use slint::{ComponentHandle, ModelRc, VecModel};
 
 use crate::bridge::api::Api;
 use crate::bridge::exec::Exec;
@@ -664,6 +664,69 @@ impl GridCtl {
             };
             self.store.set_row(row.max(0) as usize, thumb);
         }
+        self.announce();
+    }
+
+    /// Tell the Review body which rows the multi-select holds now.
+    fn announce(&self) {
+        if let Some(app) = self.app.upgrade() {
+            let chosen: Vec<i32> = self.chosen.borrow().clone();
+            app.global::<GridState>()
+                .invoke_selection_changed(ModelRc::new(VecModel::from(chosen)));
+        }
+    }
+
+    /// The columns the sheet fits at the current cell size.
+    pub fn columns(&self) -> i32 {
+        self.columns.get()
+    }
+
+    /// Move the cursor to `row` from another control (the Review body).
+    pub fn select_row(&self, row: i32) {
+        if row < 0 || row >= self.count() {
+            return;
+        }
+        self.selected.set(row);
+        self.focused.set(row);
+        self.anchor.set(row);
+        self.set_chosen(vec![row]);
+        self.reveal(row);
+    }
+
+    /// Set the least cell width from the toolbar's size slider.
+    pub fn set_cell(&self, cell: f32) {
+        if (cell - self.cell.get()).abs() < 0.5 {
+            return;
+        }
+        self.cell.set(cell);
+        self.columns.set(grid::columns(self.width.get(), cell));
+        self.renumber();
+        self.reveal(self.selected.get());
+    }
+
+    /// Replace the rows under the sheet (a filter, a mark): the window, the
+    /// selection and the scroll follow, keeping the frame when it is shown.
+    pub fn set_rows(&self, rows: Vec<Row>, keep: Option<i64>) {
+        let by_id: HashMap<i64, usize> = rows
+            .iter()
+            .enumerate()
+            .map(|(at, row)| (row.id, at))
+            .collect();
+        self.store
+            .set_rows(rows.iter().map(|row| row.thumb.clone()).collect());
+        let at = keep
+            .and_then(|id| by_id.get(&id).copied())
+            .map(|at| at as i32)
+            .unwrap_or(0);
+        self.rows.replace(rows);
+        *self.by_id.borrow_mut() = by_id;
+        self.selected.set(at);
+        self.focused.set(at);
+        self.anchor.set(at);
+        self.chosen.borrow_mut().clear();
+        self.set_chosen(if self.count() > 0 { vec![at] } else { Vec::new() });
+        self.renumber();
+        self.refresh();
     }
 
     /// Keep (`keep`) or cull row `row`, as the pill and the keys do: the
