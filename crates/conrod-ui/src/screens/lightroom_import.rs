@@ -357,21 +357,39 @@ fn fill_packages(state: &LightroomImportState, packages: &[PendingPackage]) {
     ));
     if packages.is_empty() {
         state.set_pending_note("".into());
+        state.set_pending_pre("".into());
+        state.set_pending_bold("".into());
+        state.set_pending_post("".into());
+        let path = t(
+            "Library → Plug-in Extras → Send flags to Conrod",
+            None,
+            None,
+        );
         state.set_packages_empty_line(
             format!(
                 "{}. {} {}.",
                 t(&pending_line(packages), None, None),
                 t("In Lightroom:", None, None),
-                t(
-                    "Library → Plug-in Extras → Send flags to Conrod",
-                    None,
-                    None
-                )
+                path
             )
             .into(),
         );
+        // The same sentence in pieces, for the bold menu path.
+        state.set_empty_pre(
+            format!(
+                "{}. {}",
+                t(&pending_line(packages), None, None),
+                t("In Lightroom:", None, None)
+            )
+            .into(),
+        );
+        state.set_empty_bold(path.into());
+        state.set_empty_post(".".into());
     } else {
         state.set_packages_empty_line("".into());
+        state.set_empty_pre("".into());
+        state.set_empty_bold("".into());
+        state.set_empty_post("".into());
         state.set_pending_note(
             format!(
                 "{}; {} {} {}",
@@ -382,6 +400,17 @@ fn fill_packages(state: &LightroomImportState, packages: &[PendingPackage]) {
             )
             .into(),
         );
+        // The same sentence in pieces, for the bold "done".
+        state.set_pending_pre(
+            format!(
+                "{}; {}",
+                t(&pending_line(packages), None, None),
+                t("Conrod moves each one to", None, None)
+            )
+            .into(),
+        );
+        state.set_pending_bold(t("done", None, None).into());
+        state.set_pending_post(t("after it reads it.", None, None).into());
     }
 }
 
@@ -430,6 +459,9 @@ mod tests {
             state.get_pending_note(),
             "2 packages waiting; Conrod moves each one to done after it reads it."
         );
+        assert_eq!(state.get_pending_pre(), "2 packages waiting; Conrod moves each one to");
+        assert_eq!(state.get_pending_bold(), "done");
+        assert_eq!(state.get_pending_post(), "after it reads it.");
         // The empty bridge says where to send packages from.
         fill_packages(&state, &[]);
         assert_eq!(state.get_packages().row_count(), 0);
@@ -437,6 +469,12 @@ mod tests {
             state.get_packages_empty_line(),
             "No packages waiting. In Lightroom: Library → Plug-in Extras → Send flags to Conrod."
         );
+        assert_eq!(state.get_empty_pre(), "No packages waiting. In Lightroom:");
+        assert_eq!(
+            state.get_empty_bold(),
+            "Library → Plug-in Extras → Send flags to Conrod"
+        );
+        assert_eq!(state.get_empty_post(), ".");
     }
 
     #[test]

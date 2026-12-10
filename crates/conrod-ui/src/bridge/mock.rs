@@ -3079,11 +3079,13 @@ fn scan_status(db: &Db, ingest: Option<&Ingest>, a: &Value) -> Value {
 /// arithmetic.
 fn shoot_stats(frames: usize) -> Value {
     let frames = frames as i64;
-    let subjects = frames * 4;
+    // Quality counts are per frame here, so they add up to the sheet's
+    // Frames tile instead of running past it (the browser mock counted
+    // four subjects a frame: 108 + 123 + 25 against 64 frames).
     let round = |value: f64| value.round() as i64;
-    let sharp = round(subjects as f64 * 0.42);
-    let soft = round(subjects as f64 * 0.48);
-    let from = 1_789_099_920; // Date.UTC(2026, 8, 8, 9, 12) / 1000
+    let sharp = round(frames as f64 * 0.42);
+    let soft = round(frames as f64 * 0.48);
+    let from = 1_788_858_720; // Date.UTC(2026, 8, 8, 9, 12) / 1000
     json!({
         "frames": frames, "copies_hidden": 0, "size_bytes": frames * 24_300_000, "backfilled": 0,
         "cameras": [{ "name": "Canon EOS R7", "count": frames }],
@@ -3109,7 +3111,7 @@ fn shoot_stats(frames: usize) -> Value {
         ],
         "focal_lengths": [{ "value": 400, "count": frames }],
         "pans": round(frames as f64 * 0.3), "bursts": round(frames as f64 / 5.0),
-        "blurred": (subjects - sharp - soft).max(0), "soft": soft, "sharp": sharp,
+        "blurred": (frames - sharp - soft).max(0), "soft": soft, "sharp": sharp,
         "af": {
             "frames": frames, "missing": 0, "off_subject": round(frames as f64 * 0.05),
             "no_subject": 1, "soft": 3,
@@ -3309,9 +3311,10 @@ mod tests {
         assert!(!typed.taste_head, "the mock has no learned taste head");
     }
 
-    /// `mock.ts` `shoot_stats` with `frames = 64`: `subjects = 256`,
-    /// `sharp = round(256 * 0.42) = 108`, `soft = round(256 * 0.48) = 123`,
-    /// `blurred = 256 - 108 - 123 = 25`, `size_bytes = 64 * 24_300_000`.
+    /// `shoot_stats` with `frames = 64`: quality counts per frame, so
+    /// `sharp = round(64 * 0.42) = 27`, `soft = round(64 * 0.48) = 31`,
+    /// `blurred = 64 - 27 - 31 = 6` (they add up to the frame total),
+    /// `size_bytes = 64 * 24_300_000`.
     #[test]
     fn shoot_stats_is_the_browser_mocks_arithmetic() {
         let stats = call("shoot_stats", json!({}));
@@ -3326,9 +3329,16 @@ mod tests {
         assert_eq!(stats["lenses"][1]["count"], json!(19)); // round(64 * 0.3)
         assert_eq!(stats["pans"], json!(19)); // round(64 * 0.3)
         assert_eq!(stats["bursts"], json!(13)); // round(64 / 5)
-        assert_eq!(stats["sharp"], json!(108));
-        assert_eq!(stats["soft"], json!(123));
-        assert_eq!(stats["blurred"], json!(25));
+        assert_eq!(stats["sharp"], json!(27));
+        assert_eq!(stats["soft"], json!(31));
+        assert_eq!(stats["blurred"], json!(6));
+        assert_eq!(
+            stats["sharp"].as_i64().unwrap()
+                + stats["soft"].as_i64().unwrap()
+                + stats["blurred"].as_i64().unwrap(),
+            64,
+            "the quality counts add up to the frames"
+        );
         assert_eq!(stats["keepers"], json!(16)); // round(64 * 0.25)
         assert_eq!(stats["af"]["off_subject"], json!(3)); // round(64 * 0.05)
         assert_eq!(stats["af"]["no_subject"], json!(1));
@@ -3343,9 +3353,10 @@ mod tests {
             stats["catalog_match"],
             json!({ "matched": 42, "compared": 64, "percent": 66 })
         );
-        // Date.UTC(2026, 8, 8, 9, 12) / 1000, to the second.
-        assert_eq!(stats["taken_from"], json!(1_789_099_920i64));
-        assert_eq!(stats["taken_to"], json!(1_789_099_920i64 + 6 * 3600));
+        // Date.UTC(2026, 8, 8, 9, 12) / 1000, to the second: the Duration
+        // tile reads "8 Sep 2026 · 09:12–15:12", as the baseline does.
+        assert_eq!(stats["taken_from"], json!(1_788_858_720i64));
+        assert_eq!(stats["taken_to"], json!(1_788_858_720i64 + 6 * 3600));
     }
 
     /// `mock.ts` `global_stats`: the four albums total 1284 + 612 + 120 + 340 =

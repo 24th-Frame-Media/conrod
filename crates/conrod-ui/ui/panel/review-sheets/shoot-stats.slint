@@ -164,16 +164,17 @@ component LensRow inherits Rectangle {
                 width: pill.preferred-width + 2 * Theme.space-2;
                 height: 18px;
                 border-radius: Theme.radius-sm;
-                background: Theme.accent-muted;
+                // React's grey pill, not an amber outline.
+                background: transparent;
                 border-width: 1px;
-                border-color: Theme.accent;
+                border-color: Theme.border;
                 pill := Text {
                     x: Theme.space-2;
                     width: parent.width - 2 * Theme.space-2;
                     height: 100%;
                     vertical-alignment: center;
                     text: @tr("Most used");
-                    color: Theme.accent-text;
+                    color: Theme.text-muted;
                     font-size: Theme.font-xs;
                     font-weight: Theme.weight-medium;
                 }
