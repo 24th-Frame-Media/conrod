@@ -25,8 +25,9 @@ The snapshot is already at
 it is stale, copy `target/windows-gate/conrod-slint-ui.zip` from the dev machine
 and extract it over that folder (`Expand-Archive -Force`), keeping `target\`.
 
-The branch is local to the dev machine and is NOT pushed (no push without your
-approval).
+`feat/slint-ui` is pushed to GitHub as a backup, so the laptop can also fetch it:
+`git fetch origin feat/slint-ui && git switch feat/slint-ui`. The zip snapshot is
+only needed when GitHub is not reachable from the laptop.
 
 ## 2. Build (release; the gates are release numbers)
 
@@ -41,6 +42,19 @@ cargo build -p conrod-ui-spike --release
 
 The binary is `target\release\conrod-ui-spike.exe`. It prints its metrics to the
 console, so run it from PowerShell, not by double-clicking.
+
+### 2b. The real app (the gates in §5-§7 run this one)
+
+```powershell
+New-Item -ItemType Directory -Force target\release\build\examples | Out-Null
+New-Item -ItemType Directory -Force target\release\build\deps | Out-Null
+cargo build -p conrod-ui --release
+```
+
+`target\release\Conrod.exe` is the Slint app. Measure its **startup time** (cold,
+after a reboot or a fresh logon): from the double-click or `Measure-Command { .\target\release\Conrod.exe }`
+until the window is drawn (splash first, then Library). Paste it in the table
+(gate: note it; compare with the Tauri app's startup on the same album set).
 
 ## 3. The runs
 
@@ -122,6 +136,7 @@ Thumb decode:            p50 ____ ms, p95 ____ ms
 lcms:                    p50 ____ ms
 Monitor profile (WCS):   ____
 Loupe 6000x4000 at 1:1:  renders / does not
+Startup (Slint, cold):   ____ ms (Tauri: ____ ms)
 Chrome:                  drag __ resize __ maximise __ (pass/fail each)
 Drop:                    path printed __ (pass/fail)
 Text 100/125/150 %:      pass / fail (what dropped)
@@ -294,6 +309,9 @@ latest.json unmoved:       yes / no
 With Windows HDR ("Use HDR") ON for the laptop display, start the Slint app and check stderr for
 `passthrough (advanced colour/HDR on)`; turn HDR off and confirm the line goes back to the WCS
 profile or `sRGB passthrough`. Photos must not look washed out or double-converted in either mode.
+Then a wide-gamut JPEG (Adobe RGB or Display P3, e.g. from a phone or Lightroom export): open it in
+the loupe with "Colour-manage previews" ON (Settings → Advanced → Display) and OFF: ON must look
+right (not oversaturated/washed), OFF is the unmanaged baseline. Paste both observations.
 
 ## OS integration (L60-os)
 
