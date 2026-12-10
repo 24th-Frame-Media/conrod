@@ -16,17 +16,14 @@ Thumbs.db
 __pycache__/
 build/
 
-# Rust and frontend build output. Keep it out of OneDrive: set CARGO_TARGET_DIR to a local folder.
+# Rust build output. Keep it out of OneDrive: set CARGO_TARGET_DIR to a local folder.
 target/
-frontend/node_modules/
-frontend/dist/
-crates/conrod-app/gen/
 # Fixtures that point at the photographer's own frames; never committed.
 fixtures/*_local.json
 
 # Release assets are fetched, not committed (see scripts/README.md)
-crates/conrod-app/resources/models/
-crates/conrod-app/resources/exiftool/
+crates/conrod-ui/resources/models/
+crates/conrod-ui/resources/exiftool/
 
 MEMORY.md
 

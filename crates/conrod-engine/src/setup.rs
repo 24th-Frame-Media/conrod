@@ -842,6 +842,26 @@ mod tests {
         }
     }
 
+    /// Pin the model-size choice to Best for one test, restoring it after.
+    /// `current_variant` otherwise follows the host's free VRAM once another
+    /// test has registered the probe, which made the pack tests expect the
+    /// Best pair on one machine and the Smaller pair on another.
+    struct PinBestSize(model_size::SizeChoice);
+
+    impl PinBestSize {
+        fn new() -> PinBestSize {
+            let prev = models::size_choice();
+            models::set_size_choice(model_size::SizeChoice::Fixed(model_size::ModelSize::Best));
+            PinBestSize(prev)
+        }
+    }
+
+    impl Drop for PinBestSize {
+        fn drop(&mut self) {
+            models::set_size_choice(self.0);
+        }
+    }
+
     /// A tiny HTTP server: answers each request from `routes` (path -> body) or 404.
     fn serve(routes: Vec<(&'static str, Vec<u8>)>, requests: usize) -> String {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1055,6 +1075,7 @@ mod tests {
     fn reader_pack_rows_and_progress_ids_use_the_pack_and_hide_stock() {
         let _guard = HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let home = Home::new("pack-rows");
+        let _best_size = PinBestSize::new();
         let rows = pack_rows();
         let list = rows.as_array().unwrap();
         assert_eq!(list.len(), 1, "only the vehicles reader is published");
@@ -1156,6 +1177,7 @@ mod tests {
     fn a_pack_id_expands_to_its_two_files_and_the_runtime_only_once() {
         let _guard = HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let _home = Home::new("expand");
+        let _best_size = PinBestSize::new();
         let (ids, row) = expand_ids(vec!["pack:vehicles".into()]);
         assert_eq!(row.as_deref(), Some("pack:vehicles"));
         assert_eq!(ids[0], models::SPOTTER);

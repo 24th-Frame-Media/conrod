@@ -64,7 +64,6 @@
           llvmPackages.llvm
           lld
           cargo-xwin
-          nodejs_22
           openssl
           git
           python3

@@ -1,10 +1,13 @@
 [workspace]
 resolver = "2"
-members = ["crates/conrod-core", "crates/conrod-vision", "crates/conrod-io", "crates/conrod-store", "crates/conrod-cli", "crates/conrod-view", "crates/conrod-engine", "crates/conrod-app", "crates/conrod-decider", "crates/conrod-ui", "crates/conrod-ui-spike"]
+members = ["crates/conrod-core", "crates/conrod-vision", "crates/conrod-io", "crates/conrod-store", "crates/conrod-cli", "crates/conrod-view", "crates/conrod-engine", "crates/conrod-decider", "crates/conrod-ui", "crates/conrod-ui-spike"]
 # The old spikes/ crates (rawprobe, detbench) are out of the workspace: they are
 # stale, and they pull ONNX Runtime and GPU runtimes for no product benefit.
 # Their history stays in git; resurrect one with `cargo new` if it is ever needed.
-default-members = ["crates/conrod-core", "crates/conrod-vision", "crates/conrod-io", "crates/conrod-store", "crates/conrod-cli", "crates/conrod-view", "crates/conrod-engine", "crates/conrod-app", "crates/conrod-decider", "crates/conrod-ui"]
+# conrod-ui-spike stays a member (not a default member) as the Windows-gate
+# reference binary (scripts/windows-gate.md); the Tauri conrod-app crate and
+# the React frontend are gone.
+default-members = ["crates/conrod-core", "crates/conrod-vision", "crates/conrod-io", "crates/conrod-store", "crates/conrod-cli", "crates/conrod-view", "crates/conrod-engine", "crates/conrod-decider", "crates/conrod-ui"]
 
 
 [workspace.package]
@@ -26,15 +29,11 @@ slint = { version = "=1.19.0", features = [
 slint-build = "=1.19.0"
 i-slint-backend-testing = "=1.19.0"
 crossbeam-channel = "0.5"
-lru = "0.12"
 lcms2 = "6"
 rfd = "0.17"
 opener = "0.8"
-cargo-packager-updater = "0.1"
 semver = "1"
-ureq = "2"
 winresource = "0.1"
-raw-window-handle = "0.6"
 windows = { version = "0.62", features = [
     "Win32_UI_ColorSystem",
     "Win32_Graphics_Gdi",

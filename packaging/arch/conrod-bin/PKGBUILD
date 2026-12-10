@@ -11,9 +11,10 @@ pkgdesc="Cull, review and keyword your photographs (prebuilt, with the llama.cpp
 arch=('x86_64')
 url="https://github.com/24th-Frame-Media/conrod"
 license=('AGPL-3.0-only')
-depends=('webkit2gtk-4.1' 'gtk3' 'vulkan-icd-loader' 'perl-image-exiftool'
-         'libarchive' 'openssl' 'libayatana-appindicator' 'glibc' 'gcc-libs' 'libsoup3'
-         'dbus' 'glib2' 'cairo' 'gdk-pixbuf2' 'wayland')
+depends=('vulkan-icd-loader' 'perl-image-exiftool' 'libarchive' 'openssl'
+         'glibc' 'gcc-libs' 'dbus' 'fontconfig' 'freetype2' 'lcms2'
+         'libxkbcommon' 'wayland' 'libgl' 'libx11' 'libxcursor' 'libxi'
+         'libxrandr' 'libxext' 'libxrender' 'libxcb')
 optdepends=('vulkan-radeon: AMD GPU for the models'
             'nvidia-utils: NVIDIA GPU for the models'
             'vulkan-intel: Intel GPU for the models')

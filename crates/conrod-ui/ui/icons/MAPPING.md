@@ -52,8 +52,8 @@ stroke (see below). All keep Lucide's ISC licence (see `LICENSE`).
   pencil tick; the thumbnail lanes draw it with `Path` (keeper blue).
 - `Icon` (`ui/controls.slint`) is the wrapper that tints any of these SVGs
   with `colorize`.
-- `brand-mark.svg` is Conrod's own mark (`crates/conrod-app/icons/conrod-mark.svg`),
-  not Lucide.
+- `brand-mark.svg` is Conrod's own mark (`crates/conrod-ui/icons/conrod-mark.svg`),
+  not Lucide: that file in this crate is the canonical copy.
 - `spinner-arc.svg` is drawn for Conrod in Lucide's conventions (24 x 24, round
   caps) to make `Spinner` turn: Lucide has no "arc only" icon.
 - `win-min.svg`, `win-max.svg`, `win-restore.svg` and `win-close.svg` are Conrod's

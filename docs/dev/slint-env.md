@@ -38,7 +38,7 @@ GitHub API call) and uses `rust-bin.stable.latest.default` with
 
 ```
 pkg-config clang llvmPackages.libclang llvmPackages.llvm lld cargo-xwin
-nodejs_22 openssl git python3
+openssl git python3
 fontconfig freetype lcms2 libxkbcommon wayland vulkan-loader libGL
 libx11 libxcursor libxi libxrandr libxext libxrender libxcb
 ```
@@ -57,12 +57,12 @@ Environment:
   (RADV on this host), or nixpkgs mesa's `lvp_icd.x86_64.json` when that
   directory is absent.
 
-Keep the package list small. A shell that also carried the Tauri GTK/WebKit
+Keep the package list small. A shell that also carried the old GTK/WebKit
 stack made `NIX_CFLAGS_COMPILE` ~64 KB, and every `cc`/`rustc` link then failed
 with `cannot execute cc1: posix_spawn: Argument list too long`. The current
-shell is ~26 KB of flags / ~94 KB of environment and compiles normally. The
-Tauri app is built with `nix build` or `nix-shell nix/shell.nix`, not from this
-shell.
+shell is ~26 KB of flags / ~94 KB of environment and compiles normally. There
+is no Node in the shell: the Slint app and the release scripts need none
+(python3 runs the release tooling).
 
 ## Windows cross-check
 

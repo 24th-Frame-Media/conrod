@@ -1,6 +1,6 @@
 # Shoot types: what Conrod does for each
 
-Generated from `crates/conrod-core/src/profile.rs` (`ShootPreset::policy`, `ShootPreset::prompt_context`), `crates/conrod-core/src/vocab_v4.rs` (the moment vocabulary) and `frontend/src/lib/types.ts` (`PROFILE_GROUPS`). The app's shoot-type summary uses the same table (`preset_policy`); `presets_match_the_frontend_copy` checks that its copy stays in sync.
+Generated from `crates/conrod-core/src/profile.rs` (`ShootPreset::policy`, `ShootPreset::prompt_context`) and `crates/conrod-core/src/vocab_v4.rs` (the moment vocabulary). The app's shoot-type summary uses the same table (`preset_policy`).
 
 Forty presets, offered in five picker groups: Motorsport, Vehicles, Portraits, Events & sport, Mixed.
 

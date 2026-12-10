@@ -1,9 +1,9 @@
-# Flatpak for Conrod. App id: com.kapsikkum.Conrod (the Tauri identifier is
+# Flatpak for Conrod. App id: com.kapsikkum.Conrod (the app identifier is
 # com.kapsikkum.conrod; Flatpak wants a capitalised last segment).
 #
 # Do not run flatpak-builder on this file by hand: packaging/flatpak/build.sh
-# compiles Conrod inside org.gnome.Sdk//51 (so it links the runtime's own glibc,
-# WebKitGTK 4.1 and libsoup 3), stages the binaries, the llama.cpp Vulkan
+# compiles Conrod inside org.gnome.Sdk//51 (so it links the runtime's own glibc
+# and X/Wayland libraries), stages the binaries, the llama.cpp Vulkan
 # runtime, icons, the desktop file and the AppStream metadata into
 # dist/flatpak-src, and then runs flatpak-builder here. The conrod module only
 # copies that prebuilt tree, so the build sandbox needs no network; Perl and
@@ -43,8 +43,6 @@ finish-args:
   - --talk-name=org.freedesktop.Notifications
   # Tray icon (shown only if a later build bundles libayatana-appindicator).
   - --talk-name=org.kde.StatusNotifierWatcher
-  # tauri-plugin-single-instance names itself after the Tauri identifier.
-  - --own-name=com.kapsikkum.conrod.SingleInstance
   - --env=CONROD_RUNTIME_DIR=/app/lib/conrod
   - --env=CONROD_EXIFTOOL=/app/bin/exiftool
 

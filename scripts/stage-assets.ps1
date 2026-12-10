@@ -19,7 +19,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $out = Join-Path $root 'dist\assets-v1'
-$res = Join-Path $root 'crates\conrod-app\resources'
+$res = Join-Path $root 'crates\conrod-ui\resources'
 $models = Join-Path $env:USERPROFILE '.conrod\models'
 $cache = Join-Path $env:USERPROFILE '.cache'
 $releaseUrl = 'https://github.com/24th-Frame-Media/conrod/releases/download/assets-v1'

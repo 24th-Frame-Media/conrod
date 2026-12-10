@@ -1176,49 +1176,6 @@ mod tests {
         );
     }
 
-    /// The original test reads `SetupWizard.tsx` and pins the shared lines:
-    /// the React card must use the same font of truth while both UIs exist.
-    #[test]
-    fn the_setup_wizard_draws_one_download_size_one_hint_per_model_and_no_second_skip() {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../frontend/src/components/SetupWizard.tsx"
-        );
-        let wizard = std::fs::read_to_string(path).expect("the React setup wizard is in the tree");
-        let has = |pattern: &str| {
-            regex::Regex::new(pattern)
-                .expect("a valid pattern")
-                .is_match(&wizard)
-        };
-        assert!(
-            has(r"needsLine\('conrod-spotter-2b'"),
-            "the reader card uses the shared line"
-        );
-        assert!(
-            has(r"needsLine\('conrod-decider-local'"),
-            "the judge card uses the shared line"
-        );
-        assert!(
-            !has(r"Download the built-in reader \(\{size\}\)"),
-            "no second, contradicting size in the heading"
-        );
-        assert!(!has(r"Download the moment judge \(\{size\}\)"));
-        assert!(
-            !has(r"One download that picks up where it left off\. It carries on after setup\."),
-            "no identical hint for both models"
-        );
-        assert!(has(
-            r"Reads the subject: make, model, plate, race number, colour and caption\. One download"
-        ));
-        assert!(has(
-            r"Judges which frames are the moment, and the shoot type\. One download"
-        ));
-        assert!(
-            !has(r#"className="ghost" onClick=\{skip\}"#),
-            "the bottom-left duplicate Skip setup is gone"
-        );
-    }
-
     #[test]
     fn an_installed_size_with_the_model_switched_off_is_not_in_use() {
         let decider = model("decider", &["best"], Some("best"), 12.0 * GIB);

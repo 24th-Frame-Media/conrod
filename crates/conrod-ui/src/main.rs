@@ -1954,11 +1954,11 @@ fn entry_row(entry: RawEntry) -> WhatsNewEntry {
     }
 }
 
-/// One release in the `whats-new.json` copy of the file the release script
-/// writes (`frontend/src/lib/whatsNew.json` until the cutover, L71).
+/// One release in `data/whats-new.json`, the file the release script writes
+/// (`scripts/release-notes.py`); it is embedded at compile time.
 fn whats_new_entries() -> Vec<RawEntry> {
     serde_json::from_str::<Vec<RawEntry>>(include_str!("../data/whats-new.json"))
-    .unwrap_or_default()
+        .unwrap_or_default()
 }
 
 #[derive(Debug, Clone, Deserialize)]

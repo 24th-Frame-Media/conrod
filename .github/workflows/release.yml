@@ -23,7 +23,6 @@ permissions:
 jobs:
   # What a release must pass before anything is built for it. Mirrors
   # .github/workflows/check.yml, but in release mode because that is what ships.
-  # The frontend is built first: conrod-app's build script needs frontend/dist.
   test:
     if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
     runs-on: windows-latest
@@ -34,19 +33,6 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-      - name: Build the frontend
-        working-directory: frontend
-        run: |
-          npm ci
-          npm run build
-      - name: Test the frontend
-        working-directory: frontend
-        run: npm test
       # Cargo 1.90+ nests a build script's OUT_DIR one level deeper
       # (build/<crate>/<hash>/out). ort-sys still walks up three ancestors when
       # it copies DirectML.dll, so it writes to target/<profile>/build and then
@@ -62,12 +48,10 @@ jobs:
           New-Item -ItemType Directory -Force target/release/build/deps | Out-Null
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
-      # conrod-app has no test targets of its own (the shipped exe is exercised
-      # by --selftest below), so it is left out here; clippy still compiles it.
-      - run: cargo test --release --workspace --exclude conrod-app
+      - run: cargo test --release --workspace
 
-  # The same gate on Linux (WebGPU instead of DirectML, WebKitGTK 4.1). The
-  # packages mirror .github/workflows/check.yml.
+  # The same gate on Linux (WebGPU instead of DirectML). The packages mirror
+  # .github/workflows/check.yml.
   test-linux:
     if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
@@ -78,27 +62,16 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential pkg-config curl file patchelf \
-            libwebkit2gtk-4.1-dev libsoup-3.0-dev libgtk-3-dev \
-            libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev \
-            libvulkan-dev libimage-exiftool-perl libarchive-tools
+            build-essential pkg-config curl file patchelf clang libclang-dev llvm \
+            fontconfig libfreetype6-dev liblcms2-dev libxkbcommon-dev \
+            libwayland-dev libvulkan-dev libgl1-mesa-dev \
+            libx11-dev libxcursor-dev libxi-dev libxrandr-dev libxext-dev \
+            libxrender-dev libxcb1-dev \
+            libimage-exiftool-perl libarchive-tools
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-      - name: Build the frontend
-        working-directory: frontend
-        run: |
-          npm ci
-          npm run build
-      - name: Test the frontend
-        working-directory: frontend
-        run: npm test
       # Cargo 1.90+ nests a build script's OUT_DIR one level deeper
       # (build/<crate>/<hash>/out). ort-sys still walks up three ancestors when
       # it copies the ONNX Runtime library, so it writes to target/<profile>/build
@@ -116,199 +89,22 @@ jobs:
           # Build first, then point the loader at every copy of the WebGPU
           # provider ort-sys left in the release tree. The conrod-cli test
           # binary is run from a build directory, not deps.
-          cargo test --release --workspace --exclude conrod-app --no-run
+          cargo test --release --workspace --no-run
           libs=$(find "$PWD/target/release" -name 'libwebgpu_dawn.so' -printf '%h\n' | sort -u | paste -sd:)
           echo "WebGPU provider: $libs"
           export LD_LIBRARY_PATH="$libs:${LD_LIBRARY_PATH:-}"
-          cargo test --release --workspace --exclude conrod-app
+          cargo test --release --workspace
 
-  # Builds the Windows assets and hands them to the publish job below.
-  # Skipped once SLINT_RELEASE is set: the Slint job below builds the same
-  # asset names. L71 deletes this job and the condition with it.
+  # The Windows assets: the NSIS installer cargo-packager builds from the
+  # same identity and template the old Tauri installer used, and the portable
+  # zip. One `Conrod-windows` artifact per release.
   build-windows:
     needs: [test]
-    # An if: on a job replaces the implicit success() check, so ask for it.
-    if: needs.test.result == 'success' && vars.SLINT_RELEASE != '1' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    if: needs.test.result == 'success' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
-      # Full history and tags: scripts/release-notes.mjs walks commits between tags to write the
-      # release notes below, which a shallow, single-tag checkout would not have.
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          fetch-depth: 0
-
-      - name: Work out the version
-        id: version
-        shell: bash
-        env:
-          INPUT_VERSION: ${{ inputs.version }}
-        run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "value=$INPUT_VERSION" >> "$GITHUB_OUTPUT"
-          else
-            echo "value=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
-          fi
-
-      # One version across Cargo.toml, tauri.conf.json, package.json and the tag,
-      # so an installer never says one thing and its filename another.
-      - name: Check the version everywhere
-        env:
-          VERSION: v${{ steps.version.outputs.value }}
-        run: node scripts/check-version.mjs "$env:VERSION"
-
-      # The release body and the in-app "What's new" come from the same generator: user-facing
-      # commits since the previous tag, grouped New/Improved/Fixed and worded by
-      # scripts/release-notes.overrides.json. `--version` measures from the previous tag to this
-      # one when the tag already exists (the normal, tag-triggered run), or to HEAD otherwise
-      # (a workflow_dispatch build ahead of tagging).
-      - name: Generate the release notes
-        shell: bash
-        env:
-          VERSION: ${{ steps.version.outputs.value }}
-        run: |
-          mkdir -p dist
-          node scripts/release-notes.mjs --version "$VERSION" --body dist/notes.md
-          {
-            echo "## Conrod $VERSION"
-            echo
-            cat dist/notes.md
-            echo
-            echo "---"
-            echo
-            echo "**Installer** (\`-setup.exe\`, per-user, no admin) or **portable** (unzip, run \`Conrod.exe\`)."
-            echo "ExifTool is bundled; the AI models (~97 MB) download and verify themselves on first"
-            echo "run. An existing \`~/.conrod\` library, settings and trained models are used as they are."
-            echo
-            echo "Optional: **Ollama** plus \`ollama pull qwen3-vl:8b-instruct-q4_K_M\` (~6 GB) names make, model,"
-            echo "colour and team. Without it Conrod still culls, reads plates, numbers and livery text."
-            echo
-            echo "The installer is not code-signed, so Windows SmartScreen will ask you to confirm."
-          } > dist/release-body.md
-          cat dist/release-body.md
-
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-
-      # ExifTool, pinned by SHA-256 in scripts/assets.json (models are not bundled;
-      # the app downloads and verifies them on first run). A download whose hash
-      # differs fails the release rather than shipping it.
-      - name: Fetch the pinned release assets
-        run: powershell -NoProfile -File scripts/fetch-release-assets.ps1
-
-      # Only installs: `tauri build` runs the frontend build itself
-      # (beforeBuildCommand in tauri.conf.json), and needs node_modules for the CLI.
-      - name: Install the frontend dependencies
-        working-directory: frontend
-        run: npm ci
-
-      # Cargo 1.90+ nests a build script's OUT_DIR one level deeper
-      # (build/<crate>/<hash>/out). ort-sys still walks up three ancestors when
-      # it copies DirectML.dll, so it writes to target/release/build and then
-      # expects build/examples and build/deps beside it. A cold cargo build
-      # never creates those, and the copy panics with "The system cannot find
-      # the path specified". Create them so the ONNX Runtime copy succeeds.
-      - name: Prepare the build directories for ort-sys
-        shell: powershell
-        run: |
-          New-Item -ItemType Directory -Force target/release/build/examples | Out-Null
-          New-Item -ItemType Directory -Force target/release/build/deps | Out-Null
-
-      # The signing key is what makes an update installable: Tauri checks the
-      # installer's minisign signature against the public key compiled into the app.
-      # A pre-release build (version with a suffix) is built with the beta update
-      # endpoint (tauri.beta.conf.json), so it follows beta.json; a stable build
-      # keeps the endpoint in tauri.conf.json (latest.json).
-      - name: Build the app and the installer
-        working-directory: crates/conrod-app
-        env:
-          VERSION: ${{ steps.version.outputs.value }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: |
-          $extra = @()
-          if ($env:VERSION -like '*-*') { $extra = @('--config', 'tauri.beta.conf.json') }
-          node ../../frontend/node_modules/@tauri-apps/cli/tauri.js build --ci @extra
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Assemble the portable folder
-        shell: powershell
-        env:
-          VERSION: ${{ steps.version.outputs.value }}
-        run: |
-          $v = "$env:VERSION"
-          New-Item -ItemType Directory -Force dist/Conrod | Out-Null
-          Copy-Item target/release/Conrod.exe dist/Conrod/
-          Copy-Item crates/conrod-app/resources dist/Conrod/resources -Recurse
-          Copy-Item LICENSE dist/Conrod/
-          Copy-Item (Get-ChildItem target/release/bundle/nsis/*-setup.exe | Select-Object -First 1) "dist/Conrod-$v-win64-setup.exe"
-          Compress-Archive -Path dist/Conrod -DestinationPath "dist/Conrod-$v-win64.zip"
-
-      # Importing proves nothing about a bundle. This runs the shipped exe from the
-      # assembled folder: --selftest first downloads any missing models (the
-      # installer no longer bundles them), then every model is loaded, a frame
-      # goes through the detector, sharpness and OCR, ExifTool, a database. It
-      # fails the release if any of them break.
-      - name: Self-test the shipped build
-        shell: powershell
-        run: |
-          $p = Start-Process dist/Conrod/Conrod.exe -ArgumentList '--selftest', "$PWD/selftest.txt" -Wait -PassThru
-          Get-Content selftest.txt
-          exit $p.ExitCode
-
-      # The in-app updater refuses to install an asset whose hash does not match
-      # this file, so it ships with every release. sha256sum format, as the
-      # Python releases use.
-      - name: Checksums
-        shell: bash
-        working-directory: dist
-        env:
-          VERSION: ${{ steps.version.outputs.value }}
-        run: |
-          sha256sum "Conrod-$VERSION-win64.zip" "Conrod-$VERSION-win64-setup.exe" > SHA256SUMS.txt
-          cat SHA256SUMS.txt
-
-      # The manifest the app's updater reads: version, installer URL and the
-      # installer's signature. The installer is renamed for humans above, which is
-      # fine: the signature covers its bytes, not its name.
-      - name: Build the updater manifest
-        shell: bash
-        env:
-          VERSION: ${{ steps.version.outputs.value }}
-        run: |
-          v="$VERSION"
-          node scripts/latest-json.mjs "$v" "$(ls target/release/bundle/nsis/*-setup.exe.sig | head -1)" \
-            "https://github.com/${{ github.repository }}/releases/download/v$v/Conrod-$v-win64-setup.exe" \
-            dist/latest.json "$(cat dist/notes.md)"
-
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: Conrod-windows
-          path: |
-            dist/Conrod-*-win64.zip
-            dist/Conrod-*-win64-setup.exe
-            dist/SHA256SUMS.txt
-            dist/latest.json
-            dist/release-body.md
-
-  # The Slint window's release assets (Phase 8.6): the NSIS installer
-  # cargo-packager builds from the same identity and template as Tauri's, and
-  # the portable zip. Same asset names as build-windows and mutually exclusive
-  # with it, so the publish job below is unchanged and one `Conrod-windows`
-  # artifact exists per release. SLINT_RELEASE=1 turns it on; L71 drops the
-  # condition (and the Tauri job).
-  build-windows-slint:
-    needs: [test]
-    if: needs.test.result == 'success' && vars.SLINT_RELEASE == '1' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
-    runs-on: windows-latest
-    timeout-minutes: 90
-    steps:
-      # Full history and tags: scripts/release-notes.mjs walks commits between
+      # Full history and tags: scripts/release-notes.py walks commits between
       # tags, and a shallow, single-tag checkout would not have them.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -326,12 +122,11 @@ jobs:
             echo "value=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
           fi
 
-      # One version across Cargo.toml, the Tauri config and the tag while both
-      # release lines exist; L71 trims this to Cargo.toml alone.
+      # One version across Cargo.toml and the tag.
       - name: Check the version everywhere
         env:
           VERSION: v${{ steps.version.outputs.value }}
-        run: node scripts/check-version.mjs "$env:VERSION"
+        run: python scripts/check-version.py "$env:VERSION"
 
       - name: Generate the release notes
         shell: bash
@@ -339,7 +134,7 @@ jobs:
           VERSION: ${{ steps.version.outputs.value }}
         run: |
           mkdir -p dist
-          node scripts/release-notes.mjs --version "$VERSION" --body dist/notes.md
+          python scripts/release-notes.py --version "$VERSION" --body dist/notes.md
           {
             echo "## Conrod $VERSION"
             echo
@@ -360,12 +155,8 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: "22"
-
       # The pinned ExifTool (and the models, when the assets are bundled) go in
-      # `crates/conrod-app/resources`, the directory the installer ships as
+      # `crates/conrod-ui/resources`, the directory the installer ships as
       # `resources/` — the same layout Tauri's bundle had.
       - name: Fetch the pinned release assets
         run: powershell -NoProfile -File scripts/fetch-release-assets.ps1
@@ -391,12 +182,12 @@ jobs:
       - name: Build the app
         run: cargo build -p conrod-ui --release
 
-      # Tauri's bundler copies the Visual C++ runtime out of the Visual Studio
+      # The old bundler copied the Visual C++ runtime out of the Visual Studio
       # redistributable into the installer; cargo-packager does not, so stage
       # the same DLLs beside the exe and ship them through the `*.dll`
       # resource glob in crates/conrod-ui/Cargo.toml. (No ONNX Runtime or
-      # DirectML DLL: ort 2.0 links onnxruntime statically, and Tauri's bundle
-      # does not carry DirectML.dll — see docs/dev/installer-compat.md.)
+      # DirectML DLL: ort 2.0 links onnxruntime statically, and the old bundle
+      # did not carry DirectML.dll — see docs/dev/installer-compat.md.)
       - name: Stage the Visual C++ runtime DLLs
         shell: powershell
         run: |
@@ -425,7 +216,7 @@ jobs:
           New-Item -ItemType Directory -Force dist/Conrod | Out-Null
           Copy-Item target/release/Conrod.exe dist/Conrod/
           Copy-Item target/release/*.dll dist/Conrod/
-          Copy-Item crates/conrod-app/resources dist/Conrod/resources -Recurse
+          Copy-Item crates/conrod-ui/resources dist/Conrod/resources -Recurse
           Copy-Item LICENSE dist/Conrod/
           # The marker beside the exe is what turns the in-app updater into a
           # download link: a portable copy has no uninstaller to run.
@@ -435,10 +226,9 @@ jobs:
           Move-Item $setup.FullName "dist/Conrod-$v-win64-setup.exe"
           Compress-Archive -Path dist/Conrod -DestinationPath "dist/Conrod-$v-win64.zip"
 
-      # The same minisign key the Tauri builds use, so the old client's
-      # updater accepts a Slint installer and the new client's accepts a Tauri
-      # one. `signer sign` writes <file>.sig, the base64 signature box Tauri's
-      # updater and cargo-packager-updater both verify.
+      # The same minisign key the old builds used, so the old client's
+      # updater accepts this installer too. `signer sign` writes <file>.sig,
+      # the base64 signature box the updater verifies.
       - name: Sign the installer
         env:
           CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -461,7 +251,7 @@ jobs:
           VERSION: ${{ steps.version.outputs.value }}
         run: |
           v="$VERSION"
-          node scripts/latest-json.mjs "$v" "dist/Conrod-$v-win64-setup.exe.sig" \
+          python scripts/latest-json.py "$v" "dist/Conrod-$v-win64-setup.exe.sig" \
             "https://github.com/${{ github.repository }}/releases/download/v$v/Conrod-$v-win64-setup.exe" \
             dist/latest.json "$(cat dist/notes.md)"
 
@@ -478,7 +268,7 @@ jobs:
   # The Linux assets: the Flatpak bundle the kapsikkum/apps Flatpak repo
   # imports, and a tarball of the same binaries. packaging/flatpak/build.sh
   # compiles inside the org.gnome.Sdk//51 container, so the binaries link the
-  # glibc, WebKitGTK 4.1 and libsoup 3 of the runtime the Flatpak runs on, then
+  # glibc and X/Wayland libraries of the runtime the Flatpak runs on, then
   # packages them with flatpak-builder. The tarball therefore needs glibc 2.44.
   # No Linux entry goes into latest.json: Tauri's updater installs only
   # AppImages on Linux, and a Flatpak updates from its repo.
@@ -505,7 +295,7 @@ jobs:
       - name: Check the version everywhere
         env:
           VERSION: v${{ steps.version.outputs.value }}
-        run: node scripts/check-version.mjs "$VERSION"
+        run: python3 scripts/check-version.py "$VERSION"
 
       - name: Install the packaging tools
         run: |
@@ -520,18 +310,6 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           key: flatpak-gnome-51
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-
-      - name: Build the frontend
-        working-directory: frontend
-        run: |
-          npm ci
-          npm run build
-
       # cargo build --release inside packaging/flatpak/build.sh has the same
       # cold-cache ort-sys panic as the gates above, so create its directories too.
       - name: Prepare the build directories for ort-sys
@@ -572,11 +350,10 @@ jobs:
 
   # Publishes once both platforms built, so a release never goes out with half
   # its assets. contents: write is needed for the softprops steps, so it is
-  # granted here only. The Windows side is either the Tauri job or the Slint
-  # one, whichever SLINT_RELEASE selected.
+  # granted here only.
   publish:
-    needs: [build-windows, build-windows-slint, build-linux]
-    if: ${{ !cancelled() && needs.build-linux.result == 'success' && (needs.build-windows.result == 'success' || needs.build-windows-slint.result == 'success') && startsWith(github.ref, 'refs/tags/v') }}
+    needs: [build-windows, build-linux]
+    if: ${{ !cancelled() && needs.build-linux.result == 'success' && needs.build-windows.result == 'success' && startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -613,7 +390,7 @@ jobs:
             echo
             echo "**Linux:** the Flatpak (\`Conrod-$VERSION-x86_64.flatpak\`, GNOME 51 runtime) installs from"
             echo "the kapsikkum-apps Flatpak repo or by itself with \`flatpak install --user Conrod-$VERSION-x86_64.flatpak\`."
-            echo "The tarball (\`conrod-$VERSION-x86_64-linux.tar.zst\`) needs glibc 2.44 or newer and the distro's WebKitGTK 4.1."
+            echo "The tarball (\`conrod-$VERSION-x86_64-linux.tar.zst\`) needs glibc 2.44 or newer."
           } >> release-body.md
 
       - name: Publish the release
@@ -659,7 +436,7 @@ jobs:
             if [ "$code" = "404" ]; then
               stable=true
             elif [ "$code" = "200" ]; then
-              current=$(node -p "JSON.parse(require('fs').readFileSync('dist/current-latest.json','utf8')).version")
+              current=$(python3 -c "import json; print(json.load(open('dist/current-latest.json'))['version'])")
               echo "latest.json currently names $current"
               if [[ "$current" == *-* ]]; then stable=true; fi
             else
