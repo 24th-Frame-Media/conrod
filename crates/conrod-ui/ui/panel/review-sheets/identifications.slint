@@ -1,0 +1,335 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// The Identifications sheet (`--sheet identifications`), split lane L44b:
+// everything React's `Identifications.tsx:74-120` shows, over the kit's
+// `Sheet`.
+//
+// `src/screens/identifications.rs` reads `identified` for the open album
+// (and again every four seconds while the album is still identifying),
+// lays each row out through the ported `conrod_view::identified`
+// (`readOf`'s confidence, `summaryOf`'s one line, `countsOf`'s header),
+// and accepts through the engine's `bulk_edit` with `reviewed: true`.
+// Thumbnails decode through the shared thumbnail service. The tree only
+// lays those strings out.
+
+import { Theme } from "../../theme.slint";
+import { Button, ButtonKind, Checkbox, Icon, Sheet } from "../../controls.slint";
+
+/// One detection the identify pass read: its frame, its summary, and
+/// whether it is picked or already accepted.
+export struct IdentifiedRowView {
+    id: int,
+    image-id: int,
+    /// "Select IMG_4200.CR3": the checkbox's name.
+    pick-label: string,
+    file: string,
+    summary: string,
+    /// "90%", or "-" when nothing was ever sure.
+    confidence: string,
+    reviewed: bool,
+    picked: bool,
+    /// The row's words, for the thumbnail's tip.
+    tip: string,
+    has-image: bool,
+    image: image,
+}
+
+/// Everything the sheet draws and every action it raises.
+export global IdentificationsState {
+    /// "What Conrod read on “{album}”." (plus the still-identifying tail).
+    in-out property <string> lede: "";
+    /// "{unreviewed} to review · {accepted} accepted · {read} read" (plus
+    /// "· showing {n}" when the payload was cut), or "Loading…".
+    in-out property <string> counts-line: @tr("Loading…");
+    /// Only the unreviewed rows.
+    in-out property <bool> only-new: true;
+    /// An accept is running.
+    in-out property <bool> busy: false;
+    /// The bulk button's words: "Accept selected" / "Accept 3 selected".
+    in-out property <string> accept-label: @tr("Accept selected");
+    in-out property <bool> can-accept: false;
+
+    in-out property <[IdentifiedRowView]> rows: [];
+    /// The empty list's sentence; empty while rows draw.
+    in-out property <string> empty-line: @tr("Loading what was read…");
+    /// The last command the sheet sent the engine, for a test and the dev slot.
+    in-out property <string> last-command: "";
+    /// The last accept's outcome, for a test and the dev slot.
+    in-out property <string> result-line: "";
+
+    /// The sheet was raised: read the album.
+    callback opened();
+    /// The sheet went down: a reply still in flight is dropped.
+    callback dismissed();
+    callback needs-look-toggled();
+    callback refreshed();
+    callback row-toggled(int);
+    callback row-accepted(int);
+    callback accept-picked();
+    callback thumb-clicked(int);
+}
+
+/// A row's pick box with no words beside it: React's row checkbox carries
+/// only its aria-label ("Select {photo}"), and the kit `Checkbox` always
+/// draws its label, so the bare box is drawn here in the kit's own dress
+/// (16 px box, accent fill, check, focus ring). The checked state is the
+/// model's; a press asks the controller to flip it.
+component PickBox inherits Rectangle {
+    in property <string> label;
+    in property <bool> checked: false;
+    in property <bool> enabled: true;
+    callback toggled();
+    accessible-role: checkbox;
+    accessible-label: root.label;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if (root.enabled) { root.toggled(); }
+    };
+    width: 16px;
+    height: 20px;
+    box := Rectangle {
+        x: 0;
+        y: (parent.height - self.height) / 2;
+        width: 16px;
+        height: 16px;
+        border-radius: 3px;
+        background: !root.enabled
+            ? (root.checked ? Theme.border-strong : Theme.base)
+            : root.checked ? Theme.accent : Theme.base;
+        border-width: fs.has-focus ? 2px : 1px;
+        border-color: fs.has-focus ? Theme.focus-ring
+            : root.checked ? Theme.accent : Theme.border-strong;
+        if root.checked: Icon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            icon-size: 12px;
+            source: @image-url("../../icons/check.svg");
+            tint: Theme.on-accent;
+        }
+    }
+    fs := FocusScope {
+        enabled: root.enabled;
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return) {
+                if (root.enabled) { root.toggled(); }
+                return accept;
+            }
+            return reject;
+        }
+    }
+    TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => {
+            fs.focus();
+            root.toggled();
+        }
+    }
+}
+
+/// One list row: the pick box, the crop, the frame's words, its confidence,
+/// its state and its own Accept.
+component IdentifiedRow inherits Rectangle {
+    in property <IdentifiedRowView> data;
+    height: row-body.preferred-height + 2 * Theme.space-2;
+    background: root.data.picked ? Theme.hover : transparent;
+    opacity: root.data.reviewed ? 0.72 : 1;
+
+    row-body := HorizontalLayout {
+        x: Theme.space-3;
+        y: Theme.space-2;
+        width: parent.width - 2 * Theme.space-3;
+        spacing: Theme.space-3;
+        alignment: start;
+        cross-axis-alignment: center;
+        PickBox {
+            label: root.data.pick-label;
+            checked: root.data.picked;
+            enabled: !IdentificationsState.busy;
+            toggled => { IdentificationsState.row-toggled(root.data.id); }
+        }
+        thumb := Rectangle {
+            width: 56px;
+            height: 40px;
+            border-radius: Theme.radius-sm;
+            border-width: 1px;
+            border-color: Theme.border;
+            background: Theme.surface;
+            clip: true;
+            accessible-role: button;
+            accessible-label: @tr("Open the photo");
+            accessible-description: root.data.tip;
+            accessible-action-default => { IdentificationsState.thumb-clicked(root.data.image-id); }
+            if root.data.has-image: Image {
+                width: 100%;
+                height: 100%;
+                source: root.data.image;
+                image-fit: cover;
+            }
+            if !root.data.has-image: Icon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                icon-size: 16px;
+                source: @image-url("../../icons/images.svg");
+                tint: Theme.text-muted;
+            }
+            TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { IdentificationsState.thumb-clicked(root.data.image-id); }
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 1px;
+            Text {
+                accessible-role: none;
+                text: root.data.file;
+                color: Theme.text;
+                font-size: Theme.font-xs;
+                font-weight: Theme.weight-medium;
+                overflow: elide;
+            }
+            Text {
+                accessible-role: none;
+                text: root.data.summary;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                overflow: elide;
+            }
+        }
+        Text {
+            accessible-role: none;
+            width: 44px;
+            text: root.data.confidence;
+            color: Theme.text-dim;
+            font-size: Theme.font-xs;
+            font-family: "Cascadia Mono";
+            horizontal-alignment: right;
+        }
+        Rectangle {
+            width: state-words.preferred-width + 2 * Theme.space-2;
+            height: 20px;
+            border-radius: Theme.radius-sm;
+            border-width: 1px;
+            border-color: root.data.reviewed ? Theme.border : Theme.accent;
+            background: transparent;
+            state-words := Text {
+                x: Theme.space-2;
+                width: parent.width - 2 * Theme.space-2;
+                height: 100%;
+                vertical-alignment: center;
+                text: root.data.reviewed ? @tr("Accepted") : @tr("New");
+                color: root.data.reviewed ? Theme.text-muted : Theme.accent-text;
+                font-size: Theme.font-xs;
+            }
+        }
+        Button {
+            text: @tr("Accept");
+            kind: ButtonKind.secondary;
+            enabled: !IdentificationsState.busy && !root.data.reviewed;
+            clicked => { IdentificationsState.row-accepted(root.data.id); }
+        }
+    }
+}
+
+/// The Identifications sheet: the counts bar and the read list.
+export component IdentificationsSheet inherits Rectangle {
+    in-out property <bool> open: false;
+    callback closed();
+    width: 100%;
+    height: 100%;
+    background: transparent;
+
+    changed open => {
+        if (root.open) { IdentificationsState.opened(); }
+        else { IdentificationsState.dismissed(); }
+    }
+
+    sheet := Sheet {
+        open <=> root.open;
+        // React: `.identified-sheet` is `max-width: 940px` over the sheet
+        // dialog's own width; the baseline plate is 720 px, the width the
+        // shell slot already carried.
+        sheet-width: 720px;
+        title: @tr("Identifications");
+        closed => { root.closed(); }
+
+        // The lede: what was read, and whether it is still arriving.
+        Text {
+            accessible-role: none;
+            text: IdentificationsState.lede;
+            color: Theme.text-muted;
+            font-size: Theme.font-sm;
+            wrap: word-wrap;
+            height: self.preferred-height;
+        }
+
+        // The bar: the counts, the filter, refresh and the bulk accept.
+        HorizontalLayout {
+            spacing: Theme.space-3;
+            alignment: start;
+            cross-axis-alignment: center;
+            Text {
+                accessible-role: none;
+                horizontal-stretch: 1;
+                text: IdentificationsState.counts-line;
+                color: Theme.text-dim;
+                font-size: Theme.font-xs;
+                font-family: "Cascadia Mono";
+                overflow: elide;
+            }
+            Checkbox {
+                label: @tr("Needs a look");
+                checked: IdentificationsState.only-new;
+                toggled => { IdentificationsState.needs-look-toggled(); }
+            }
+            Button {
+                text: @tr("Refresh");
+                kind: ButtonKind.secondary;
+                enabled: !IdentificationsState.busy;
+                clicked => { IdentificationsState.refreshed(); }
+            }
+            Button {
+                text: IdentificationsState.accept-label;
+                kind: ButtonKind.primary;
+                enabled: IdentificationsState.can-accept;
+                clicked => { IdentificationsState.accept-picked(); }
+            }
+        }
+
+        // The list: a bordered card, its rows, or its empty sentence.
+        Rectangle {
+            background: transparent;
+            border-width: 1px;
+            border-color: Theme.border;
+            border-radius: Theme.radius-md;
+            height: list-body.preferred-height;
+            list-body := VerticalLayout {
+                width: parent.width;
+                spacing: 0px;
+                if IdentificationsState.rows.length == 0: Text {
+                    accessible-role: none;
+                    x: Theme.space-3;
+                    width: parent.width - 2 * Theme.space-3;
+                    height: 120px;
+                    text: IdentificationsState.empty-line;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                }
+                for row in IdentificationsState.rows: VerticalLayout {
+                    spacing: 0px;
+                    IdentifiedRow { data: row; }
+                    Rectangle {
+                        height: 1px;
+                        background: Theme.border;
+                    }
+                }
+            }
+        }
+    }
+}

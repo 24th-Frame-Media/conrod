@@ -1,0 +1,313 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// The Export sheet (`--sheet export`), split lane L44b: everything React's
+// `ExportSheet.tsx:69-128` shows, over the kit's `Sheet`.
+//
+// `src/screens/export.rs` counts the album's keepers, rejects and undecided
+// frames through the ported `conrod_view::export` and `conrod_view::stacks`
+// (the sheet opens on the dry run off, as Review's `dryRunFirst={false}`),
+// sends the verdicts to the Lightroom bridge through
+// `conrod_view::lightroom`, and writes the XMP sidecars with the engine's
+// `write` when the footer is pressed. The tree only lays those strings out.
+
+import { Theme } from "../../theme.slint";
+import {
+    Button, ButtonKind, Checkbox, Icon, Sheet, TipArea,
+} from "../../controls.slint";
+
+/// Everything the sheet draws and every action it raises.
+export global ExportState {
+    /// "Write what you decided about “{album}” next to the files…".
+    in-out property <string> lede: "";
+    /// "64 photos · 9 keepers · 5 rejected · 50 undecided".
+    in-out property <string> counts-line: "";
+    /// What the writer does with each kind of frame.
+    in-out property <string> rule-line: "";
+
+    /// The dry run: list what would be written and touch nothing.
+    in-out property <bool> dry-run: false;
+    /// The footer's primary: "Export" or "Check what would be written".
+    in-out property <string> confirm-label: @tr("Export");
+
+    /// A Lightroom send is in flight.
+    in-out property <bool> sending: false;
+    /// The send button's words: Send verdicts… / Sending… / Send again.
+    in-out property <string> send-label: @tr("Send verdicts to Lightroom");
+    /// The sent line, with the package path for its tip.
+    in-out property <string> sent-line: "";
+    in-out property <string> sent-path: "";
+    /// Why the last send failed; the engine's words through the lightroom
+    /// error line.
+    in-out property <string> send-error: "";
+
+    /// The last command the sheet sent the engine, for a test and the dev slot.
+    in-out property <string> last-command: "";
+
+    /// The sheet was raised: the counts are re-read.
+    callback opened();
+    /// The sheet went down: a result still in flight is dropped.
+    callback dismissed();
+    callback dry-run-toggled();
+    /// Send the verdicts to Lightroom.
+    callback send-to-lightroom();
+    /// Write the XMP sidecars (or check what would be written).
+    callback export-write();
+}
+
+/// The sheet's section heading, with the hairline above it (React's
+/// `.export-subhead`).
+component SubHead inherits VerticalLayout {
+    in property <string> title;
+    spacing: Theme.space-2;
+    Rectangle {
+        height: 1px;
+        background: Theme.border;
+    }
+    Text {
+        accessible-role: none;
+        text: root.title;
+        color: Theme.text-muted;
+        font-size: Theme.font-xs;
+        font-weight: Theme.weight-medium;
+    }
+}
+
+/// The Export sheet: the counts, what the writer does, the XMP destination,
+/// the dry run, and the Lightroom bridge send.
+export component ExportSheet inherits Rectangle {
+    in-out property <bool> open: false;
+    callback closed();
+    width: 100%;
+    height: 100%;
+    background: transparent;
+
+    changed open => {
+        if (root.open) { ExportState.opened(); }
+        else { ExportState.dismissed(); }
+    }
+
+    sheet := Sheet {
+        open <=> root.open;
+        // React: `ExportSheet`'s Sheet with `maxWidth: 560`.
+        sheet-width: 560px;
+        title: @tr("Export");
+        cancel-text: @tr("Cancel");
+        confirm-text: ExportState.confirm-label;
+        can-confirm: true;
+        confirmed => { ExportState.export-write(); }
+        closed => { root.closed(); }
+
+        // The lede: what leaves Conrod, next to which files.
+        Text {
+            accessible-role: none;
+            text: ExportState.lede;
+            color: Theme.text-muted;
+            font-size: Theme.font-sm;
+            wrap: word-wrap;
+            height: self.preferred-height;
+        }
+
+        // The counts: what actually lands in the files.
+        Rectangle {
+            background: Theme.surface;
+            border-width: 1px;
+            border-color: Theme.border;
+            border-radius: Theme.radius-md;
+            height: counts.preferred-height + 2 * Theme.space-3;
+            counts := Text {
+                x: Theme.space-3;
+                y: Theme.space-3;
+                width: parent.width - 2 * Theme.space-3;
+                text: ExportState.counts-line;
+                color: Theme.text-dim;
+                font-size: Theme.font-xs;
+                font-family: "Cascadia Mono";
+                wrap: word-wrap;
+                height: self.preferred-height;
+            }
+        }
+
+        // What the writer does with each kind of frame.
+        Text {
+            accessible-role: none;
+            text: ExportState.rule-line;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+            height: self.preferred-height;
+        }
+
+        // The one destination: XMP sidecars next to the originals. Fixed
+        // text slots: a wrapping text's preferred height is measured
+        // before its width settles and the card would come up short
+        // (global-stats TileCard).
+        Rectangle {
+            background: Theme.surface;
+            border-width: 1px;
+            border-color: Theme.border;
+            border-radius: Theme.radius-md;
+            height: dest-row.preferred-height + 2 * Theme.space-3;
+            dest-row := HorizontalLayout {
+                x: Theme.space-3;
+                y: Theme.space-3;
+                width: parent.width - 2 * Theme.space-3;
+                spacing: Theme.space-3;
+                alignment: start;
+                Rectangle {
+                    width: 28px;
+                    height: 28px;
+                    border-radius: Theme.radius-sm;
+                    background: Theme.hover;
+                    Icon {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        source: @image-url("../../icons/arrow-down-to-line.svg");
+                        tint: Theme.text-dim;
+                    }
+                }
+                dest := VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: Theme.space-1;
+                    Text {
+                        accessible-role: none;
+                        height: 20px;
+                        text: @tr("XMP sidecars next to the originals");
+                        color: Theme.text;
+                        font-size: Theme.font-sm;
+                        font-weight: Theme.weight-medium;
+                        overflow: elide;
+                    }
+                    Text {
+                        accessible-role: none;
+                        height: 34px;
+                        text: @tr("Ratings, stars, keywords and subject details go into an .xmp file beside each photo. The originals are never moved, renamed or changed.");
+                        color: Theme.text-muted;
+                        font-size: Theme.font-xs;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+
+        // The dry run: the checkbox and its sentence under it.
+        VerticalLayout {
+            spacing: Theme.space-1;
+            HorizontalLayout {
+                spacing: Theme.space-2;
+                alignment: start;
+                cross-axis-alignment: center;
+                Checkbox {
+                    label: @tr("Dry run");
+                    checked: ExportState.dry-run;
+                    toggled => { ExportState.dry-run-toggled(); }
+                }
+            }
+            Text {
+                accessible-role: none;
+                x: 0;
+                width: parent.width;
+                text: @tr("List what would be written and touch nothing on disk.");
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+                height: self.preferred-height;
+            }
+        }
+
+        // How Lightroom Classic reads the sidecars back.
+        Text {
+            accessible-role: none;
+            text: @tr("Lightroom Classic: Import → Add on the folder for new photos, or Metadata → Read Metadata from Files for ones already imported.");
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+            height: self.preferred-height;
+        }
+
+        // ── Lightroom: the bridge send ────────────────────────────────
+        SubHead { title: @tr("Lightroom"); }
+        Text {
+            accessible-role: none;
+            text: @tr("Stars, pick and reject flags, colour labels and Conrod keywords, written for the Conrod Bridge plugin.");
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+            height: self.preferred-height;
+        }
+        VerticalLayout {
+            spacing: Theme.space-2;
+            HorizontalLayout {
+                alignment: start;
+                Button {
+                    text: ExportState.send-label;
+                    kind: ButtonKind.secondary;
+                    enabled: !ExportState.sending;
+                    clicked => { ExportState.send-to-lightroom(); }
+                }
+            }
+            if ExportState.sent-line != "": HorizontalLayout {
+                spacing: Theme.space-2;
+                alignment: start;
+                cross-axis-alignment: center;
+                Rectangle {
+                    width: 32px;
+                    height: 22px;
+                    Icon {
+                        x: 0;
+                        y: (parent.height - self.height) / 2;
+                        icon-size: 14px;
+                        source: @image-url("../../icons/check.svg");
+                        tint: Theme.ok-green;
+                    }
+                    TipArea {
+                        width: 100%;
+                        height: 100%;
+                        words: ExportState.sent-path;
+                    }
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    height: sent-words.preferred-height;
+                    sent-words := Text {
+                        width: 100%;
+                        text: ExportState.sent-line;
+                        color: Theme.text;
+                        font-size: Theme.font-xs;
+                        font-family: "Cascadia Mono";
+                        wrap: word-wrap;
+                        height: self.preferred-height;
+                    }
+                    TipArea {
+                        width: 100%;
+                        height: 100%;
+                        words: ExportState.sent-path;
+                    }
+                }
+            }
+            if ExportState.send-error != "": Rectangle {
+                height: error-words.preferred-height;
+                error-words := Text {
+                    width: 100%;
+                    text: ExportState.send-error;
+                    color: Theme.warn-red;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                    height: self.preferred-height;
+                }
+                TipArea {
+                    width: 100%;
+                    height: 100%;
+                    words: ExportState.send-error;
+                }
+            }
+            Text {
+                accessible-role: none;
+                text: @tr("The Conrod Bridge plugin applies them the next time Lightroom is open: Library → Plug-in Extras → Apply verdicts from Conrod.");
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+                height: self.preferred-height;
+            }
+        }
+    }
+}

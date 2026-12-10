@@ -229,6 +229,12 @@ fn run() -> Result<(), String> {
     // The Library statistics sheet (L49b) is part of the window from the start;
     // its engine arrives below.
     let global_stats = screens::global_stats::install(&app);
+    // The Review sheets (L44b) are part of the window from the start too; their
+    // engines and the album they speak of arrive below.
+    let lightroom_import = screens::lightroom_import::install(&app);
+    let shoot_stats = screens::shoot_stats::install(&app);
+    let export = screens::export::install(&app);
+    let identifications = screens::identifications::install(&app);
     // The worker lanes, their recent strip and the worker-count rail: the same
     // fixture states as the flow, and the live feed once the engine opens.
     let scan_workers = screens::scan_workers::install(&app, cli.state.as_deref(), exec.clone());
@@ -449,6 +455,10 @@ fn run() -> Result<(), String> {
         let library = library.clone();
         let benchmark_truth = benchmark_truth.clone();
         let global_stats = global_stats.clone();
+        let lightroom_import = lightroom_import.clone();
+        let shoot_stats = shoot_stats.clone();
+        let export = export.clone();
+        let identifications = identifications.clone();
         let inspector_state = inspector_state.clone();
         adopt.start(
             slint::TimerMode::Repeated,
@@ -500,6 +510,11 @@ fn run() -> Result<(), String> {
                         }
                         // The Library statistics sheet reads once its engine is here.
                         screens::global_stats::attach(&global_stats, engine.clone());
+                        // The Review sheets read once their engine is here too.
+                        screens::lightroom_import::attach(&lightroom_import, engine.clone());
+                        screens::shoot_stats::attach(&shoot_stats, engine.clone());
+                        screens::export::attach(&export, engine.clone());
+                        screens::identifications::attach(&identifications, engine.clone());
                         // The review grid's demo page: the mock album's
                         // frames over the sheet (`--page grid-demo`).
                         if grid_demo {

@@ -1,0 +1,478 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// The Shoot statistics sheet (`--sheet shoot-stats`), split lane L44b:
+// everything React's `ShootStatsModal.tsx:93-241` shows, over the kit's
+// `Sheet`.
+//
+// `src/screens/shoot_stats.rs` reads `shoot_stats` for the open album and
+// computes every sentence through the ported `conrod_view::shot_stats`
+// (hero tiles, gear rows, exposure tiles and buckets, chips, quality
+// segments and mini stats), exactly as the Library statistics sheet does
+// for the whole library. `Distribution` and `BucketRowView` are imported
+// from `global-stats.slint` (L49b), where React's shared component lives;
+// they are not redefined here. The tree only lays the strings out.
+
+import { Theme } from "../../theme.slint";
+import { Sheet, TipArea } from "../../controls.slint";
+import {
+    BucketRowView, Distribution, GearRowView, MiniStatView, QualitySegView, StatsTileView,
+} from "../global-stats.slint";
+
+/// Everything the sheet draws. The controller fills it from the ported
+/// shoot-statistics view; the Slint tree only lays it out.
+export global ShootStatsState {
+    /// "For “Challenge Bathurst”", or "This shoot" before the album is known.
+    in-out property <string> lede: @tr("This shoot");
+    in-out property <bool> loading: false;
+    in-out property <bool> failed: false;
+    /// The engine's error, for the error line's tip.
+    in-out property <string> error-detail: "";
+    /// The shoot has no shot data at all: React's "No shot data in this
+    /// shoot yet." (shown once the read has landed and found nothing).
+    in-out property <bool> read: false;
+    /// At least one section has something to draw.
+    in-out property <bool> has-data: false;
+    /// "Read shot data for 64 frames." when this read backfilled EXIF.
+    in-out property <string> backfilled-note: "";
+
+    in-out property <[StatsTileView]> tiles: [];
+
+    in-out property <[GearRowView]> cameras: [];
+    in-out property <[GearRowView]> lenses: [];
+    /// "{count} more", when the lens list hides some.
+    in-out property <string> lenses-more: "";
+
+    in-out property <[StatsTileView]> exposure: [];
+    in-out property <[BucketRowView]> f-stops: [];
+    in-out property <[BucketRowView]> shutters: [];
+    in-out property <[string]> chips: [];
+
+    in-out property <[QualitySegView]> quality: [];
+    in-out property <[MiniStatView]> mini: [];
+    in-out property <[string]> af-chips: [];
+
+    /// The sheet was raised: the controller reads the shoot once.
+    callback opened();
+    /// The sheet went down: a reply still in flight is dropped.
+    callback dismissed();
+}
+
+// One hero or exposure tile: label, big value, sub. Copied from the Library
+// statistics sheet's TileCard (same fixed slots, same reason: a wrapping
+// text's preferred height is measured before its width settles).
+component TileCard inherits Rectangle {
+    in property <StatsTileView> tile;
+    /// The hero tiles' 24 px value (React's --fs-2xl); exposure tiles are 18.
+    in property <bool> big: true;
+    horizontal-stretch: 1;
+    height: tile-body.preferred-height + 2 * Theme.space-3;
+    background: Theme.surface;
+    border-width: 1px;
+    border-color: Theme.border;
+    border-radius: Theme.radius-md;
+
+    tile-body := VerticalLayout {
+        x: Theme.space-4;
+        y: Theme.space-3;
+        width: parent.width - 2 * Theme.space-4;
+        spacing: Theme.space-1;
+        Text {
+            accessible-role: none;
+            height: 17px;
+            text: root.tile.label;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            overflow: elide;
+        }
+        Text {
+            accessible-role: none;
+            height: root.big ? 34px : 26px;
+            text: root.tile.value;
+            color: Theme.text;
+            font-size: root.big ? 24px : Theme.font-xl;
+            font-weight: Theme.weight-medium;
+            overflow: elide;
+        }
+        if root.tile.sub != "": Text {
+            accessible-role: none;
+            height: 34px;
+            text: root.tile.sub;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+        }
+    }
+}
+
+// A camera row: the body's name and its frame count.
+component CameraRow inherits Rectangle {
+    in property <GearRowView> entry;
+    height: 30px;
+    background: Theme.surface;
+    border-width: 1px;
+    border-color: Theme.border;
+    border-radius: Theme.radius-md;
+
+    HorizontalLayout {
+        x: Theme.space-3;
+        width: parent.width - 2 * Theme.space-3;
+        spacing: Theme.space-3;
+        alignment: space-between;
+        cross-axis-alignment: center;
+        Text {
+            accessible-role: none;
+            text: root.entry.name;
+            color: Theme.text;
+            font-size: Theme.font-xs;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        Text {
+            accessible-role: none;
+            text: root.entry.count-label;
+            color: Theme.text-dim;
+            font-size: Theme.font-xs;
+        }
+    }
+}
+
+// A lens row: the name, the Most used pill, the count and a share bar.
+component LensRow inherits Rectangle {
+    in property <GearRowView> entry;
+    height: lens-body.preferred-height + 2 * Theme.space-2;
+    background: Theme.surface;
+    border-width: 1px;
+    border-color: Theme.border;
+    border-radius: Theme.radius-md;
+
+    lens-body := VerticalLayout {
+        x: Theme.space-3;
+        y: Theme.space-2;
+        width: parent.width - 2 * Theme.space-3;
+        spacing: Theme.space-2;
+        HorizontalLayout {
+            spacing: Theme.space-2;
+            cross-axis-alignment: center;
+            Text {
+                accessible-role: none;
+                text: root.entry.name;
+                color: Theme.text;
+                font-size: Theme.font-xs;
+                overflow: elide;
+            }
+            if root.entry.most-used: Rectangle {
+                width: pill.preferred-width + 2 * Theme.space-2;
+                height: 18px;
+                border-radius: Theme.radius-sm;
+                background: Theme.accent-muted;
+                border-width: 1px;
+                border-color: Theme.accent;
+                pill := Text {
+                    x: Theme.space-2;
+                    width: parent.width - 2 * Theme.space-2;
+                    height: 100%;
+                    vertical-alignment: center;
+                    text: @tr("Most used");
+                    color: Theme.accent-text;
+                    font-size: Theme.font-xs;
+                    font-weight: Theme.weight-medium;
+                }
+            }
+            Rectangle {
+                height: 0px;
+                horizontal-stretch: 1;
+            }
+            Text {
+                accessible-role: none;
+                text: root.entry.count-label;
+                color: Theme.text-dim;
+                font-size: Theme.font-xs;
+            }
+        }
+        Rectangle {
+            height: 3px;
+            border-radius: 2px;
+            background: Theme.raised;
+            Rectangle {
+                x: 0;
+                width: parent.width * clamp(root.entry.share, 0, 100) / 100;
+                height: 100%;
+                border-radius: 2px;
+                background: Theme.text-muted;
+            }
+        }
+    }
+}
+
+// One chip: a static plate of words.
+component ChipPlate inherits Rectangle {
+    in property <string> text;
+    height: 22px;
+    width: words.preferred-width + 2 * Theme.space-2;
+    border-radius: Theme.radius-sm;
+    background: Theme.surface;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    words := Text {
+        x: Theme.space-2;
+        width: parent.width - 2 * Theme.space-2;
+        height: 100%;
+        vertical-alignment: center;
+        text: root.text;
+        color: Theme.text-muted;
+        font-size: Theme.font-xs;
+    }
+}
+
+// A row of chips.
+component ChipRow inherits HorizontalLayout {
+    in property <[string]> chips;
+    spacing: Theme.space-2;
+    alignment: start;
+    for chip in root.chips: ChipPlate { text: chip; }
+}
+
+// One legend item: the tone dot, the name, the count and the percent.
+component LegendItem inherits HorizontalLayout {
+    in property <QualitySegView> seg;
+    spacing: Theme.space-1;
+    alignment: start;
+    cross-axis-alignment: center;
+    Rectangle {
+        width: 7px;
+        height: 7px;
+        border-radius: 2px;
+        background: root.seg.tone == "good" ? Theme.ok-green
+            : root.seg.tone == "warn" ? Theme.warn-yellow
+            : Theme.warn-red;
+    }
+    Text {
+        accessible-role: none;
+        text: root.seg.label;
+        color: Theme.text-secondary;
+        font-size: Theme.font-xs;
+    }
+    Text {
+        accessible-role: none;
+        text: root.seg.count-label;
+        color: Theme.text;
+        font-size: Theme.font-xs;
+        font-weight: Theme.weight-medium;
+    }
+    Text {
+        accessible-role: none;
+        text: "" + root.seg.percent + "%";
+        color: Theme.text-muted;
+        font-size: Theme.font-xs;
+    }
+}
+
+// The sheet's section heading, with the hairline that separates sections.
+component SectionHead inherits VerticalLayout {
+    in property <string> title;
+    spacing: Theme.space-2;
+    Rectangle {
+        height: 1px;
+        background: Theme.border;
+    }
+    Text {
+        accessible-role: none;
+        text: root.title;
+        color: Theme.text-muted;
+        font-size: Theme.font-xs;
+        font-weight: Theme.weight-medium;
+    }
+}
+
+/// The Shoot statistics sheet: the lede, loading and error lines, the hero
+/// tiles, then gear, exposure and quality.
+export component ShootStatsSheet inherits Rectangle {
+    in-out property <bool> open: false;
+    callback closed();
+    width: 100%;
+    height: 100%;
+    background: transparent;
+
+    // Every raise reads the shoot once; a close drops the reply in flight
+    // (React's `live` flag, and its `onStatsLoaded` refresh on a backfill).
+    changed open => {
+        if (root.open) { ShootStatsState.opened(); }
+        else { ShootStatsState.dismissed(); }
+    }
+
+    sheet := Sheet {
+        open <=> root.open;
+        // React: `.shoot-stats-dialog` is `min(760px, 94vw)`.
+        sheet-width: 760px;
+        title: @tr("Shoot statistics");
+        closed => { root.closed(); }
+
+        // The lede: which shoot these numbers cover.
+        Text {
+            accessible-role: none;
+            text: ShootStatsState.lede;
+            color: Theme.text-muted;
+            font-size: Theme.font-sm;
+            wrap: word-wrap;
+            height: self.preferred-height;
+        }
+
+        if ShootStatsState.loading: Text {
+            accessible-role: none;
+            text: @tr("Reading shot data…");
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+        }
+
+        if ShootStatsState.failed: Rectangle {
+            height: error-words.preferred-height;
+            error-words := Text {
+                width: 100%;
+                text: @tr("Shot statistics could not be read.");
+                color: Theme.warn-red;
+                font-size: Theme.font-sm;
+                wrap: word-wrap;
+                height: self.preferred-height;
+            }
+            TipArea {
+                width: 100%;
+                height: 100%;
+                words: ShootStatsState.error-detail;
+            }
+        }
+
+        if ShootStatsState.has-data: VerticalLayout {
+            spacing: Theme.space-3;
+
+            // Hero tiles: frames, size, duration, keepers, matched LR picks.
+            if ShootStatsState.tiles.length > 0: HorizontalLayout {
+                spacing: Theme.space-3;
+                for tile in ShootStatsState.tiles: TileCard { tile: tile; }
+            }
+
+            // ── Gear: camera bodies, then the lenses with their shares ──
+            if ShootStatsState.cameras.length > 0 || ShootStatsState.lenses.length > 0: VerticalLayout {
+                spacing: Theme.space-2;
+                SectionHead { title: @tr("Gear"); }
+                if ShootStatsState.cameras.length > 0: VerticalLayout {
+                    spacing: Theme.space-2;
+                    for camera in ShootStatsState.cameras: CameraRow { entry: camera; }
+                }
+                if ShootStatsState.lenses.length > 0: VerticalLayout {
+                    spacing: Theme.space-2;
+                    Text {
+                        accessible-role: none;
+                        text: @tr("Lenses");
+                        color: Theme.text-muted;
+                        font-size: Theme.font-xs;
+                    }
+                    for lens in ShootStatsState.lenses: LensRow { entry: lens; }
+                    if ShootStatsState.lenses-more != "": Text {
+                        accessible-role: none;
+                        text: ShootStatsState.lenses-more;
+                        color: Theme.text-muted;
+                        font-size: Theme.font-xs;
+                    }
+                }
+            }
+
+            // ── Exposure: most-used values, the two histograms, the ranges ──
+            if ShootStatsState.exposure.length > 0 || ShootStatsState.f-stops.length > 0 || ShootStatsState.shutters.length > 0 || ShootStatsState.chips.length > 0: VerticalLayout {
+                spacing: Theme.space-2;
+                SectionHead { title: @tr("Exposure"); }
+                if ShootStatsState.exposure.length > 0: HorizontalLayout {
+                    spacing: Theme.space-3;
+                    for tile in ShootStatsState.exposure: TileCard {
+                        tile: tile;
+                        big: false;
+                    }
+                }
+                if ShootStatsState.f-stops.length > 0 || ShootStatsState.shutters.length > 0: HorizontalLayout {
+                    spacing: Theme.space-4;
+                    if ShootStatsState.f-stops.length > 0: Distribution {
+                        horizontal-stretch: 1;
+                        title: @tr("f-stops");
+                        rows: ShootStatsState.f-stops;
+                    }
+                    if ShootStatsState.shutters.length > 0: Distribution {
+                        horizontal-stretch: 1;
+                        title: @tr("Shutters");
+                        rows: ShootStatsState.shutters;
+                    }
+                }
+                if ShootStatsState.chips.length > 0: ChipRow { chips: ShootStatsState.chips; }
+            }
+
+            // ── Quality: the sharpness stack, its legend, the mini stats, AF ──
+            if ShootStatsState.quality.length > 0 || ShootStatsState.mini.length > 0 || ShootStatsState.af-chips.length > 0: VerticalLayout {
+                spacing: Theme.space-2;
+                SectionHead { title: @tr("Quality"); }
+                if ShootStatsState.quality.length > 0: VerticalLayout {
+                    spacing: Theme.space-2;
+                    Rectangle {
+                        height: 8px;
+                        border-radius: 4px;
+                        background: Theme.raised;
+                        clip: true;
+                        accessible-role: image;
+                        accessible-label: @tr("Subject sharpness");
+                        HorizontalLayout {
+                            spacing: 2px;
+                            for seg in ShootStatsState.quality: Rectangle {
+                                horizontal-stretch: max(0, seg.percent) * 1.0;
+                                min-width: seg.percent > 0 ? 2px : 0px;
+                                height: 100%;
+                                background: seg.tone == "good" ? Theme.ok-green
+                                    : seg.tone == "warn" ? Theme.warn-yellow
+                                    : Theme.warn-red;
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: Theme.space-4;
+                        alignment: start;
+                        for seg in ShootStatsState.quality: LegendItem { seg: seg; }
+                    }
+                }
+                if ShootStatsState.mini.length > 0: HorizontalLayout {
+                    spacing: Theme.space-6;
+                    alignment: start;
+                    for item in ShootStatsState.mini: VerticalLayout {
+                        spacing: 0px;
+                        Text {
+                            accessible-role: none;
+                            text: item.value;
+                            color: Theme.text;
+                            font-size: Theme.font-md;
+                            font-weight: Theme.weight-medium;
+                        }
+                        Text {
+                            accessible-role: none;
+                            text: item.label;
+                            color: Theme.text-muted;
+                            font-size: Theme.font-xs;
+                        }
+                    }
+                }
+                if ShootStatsState.af-chips.length > 0: ChipRow { chips: ShootStatsState.af-chips; }
+            }
+        }
+
+        if ShootStatsState.read && !ShootStatsState.has-data && !ShootStatsState.loading: Text {
+            accessible-role: none;
+            text: @tr("No shot data in this shoot yet.");
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+        }
+
+        if ShootStatsState.backfilled-note != "": Text {
+            accessible-role: none;
+            text: ShootStatsState.backfilled-note;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+            height: self.preferred-height;
+        }
+    }
+}

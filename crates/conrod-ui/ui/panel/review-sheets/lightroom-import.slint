@@ -1,0 +1,263 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// The Lightroom import sheet (`--page lightroom-import`, `--sheet
+// lightroom-import`), split lane L44b: everything React's
+// `LightroomImport.tsx:86-148` shows, over the kit's `Sheet`.
+//
+// `src/screens/lightroom_import.rs` reads the bridge's waiting packages and
+// runs the import through the ported `conrod_view::lightroom` words (the
+// package line, the pending sentence, the import counts and percent, and the
+// error line). The tree only lays those strings out; it decides nothing.
+
+import { Theme } from "../../theme.slint";
+import { Button, ButtonKind, Sheet, TextField } from "../../controls.slint";
+
+/// One package waiting in the bridge: its name and what it holds.
+export struct PendingPackageView {
+    name: string,
+    line: string,
+}
+
+/// Everything the sheet draws and every action it raises.
+export global LightroomImportState {
+    in-out property <string> lede: "";
+
+    /// "Waiting in the bridge": the section's name.
+    in-out property <string> bridge-title: @tr("Waiting in the bridge");
+    /// The packages are being read.
+    in-out property <bool> packages-loading: false;
+    /// No packages: the sentence that says so and where to send them from.
+    in-out property <string> packages-empty-line: "";
+    in-out property <[PendingPackageView]> packages: [];
+    /// With packages: what Conrod does with each one.
+    in-out property <string> pending-note: "";
+    /// The bridge could not be read; the engine's words.
+    in-out property <string> pending-error: "";
+
+    /// The catalog block.
+    in-out property <string> catalog-label: @tr("Read my Lightroom catalog (.lrcat)");
+    in-out property <string> catalog-placeholder: @tr("Lightroom Catalog.lrcat");
+    in-out property <string> catalog-hint: "";
+    in-out property <string> catalog-text: "";
+    in-out property <bool> catalog-ready: false;
+    in-out property <string> read-label: @tr("Read catalog");
+
+    /// An import is running.
+    in-out property <bool> busy: false;
+    in-out property <string> result-line: "";
+    in-out property <string> result-percent: "";
+    in-out property <bool> has-result: false;
+    /// Why the last import failed.
+    in-out property <string> error-line: "";
+
+    /// The footer: Cancel, or Done once a result is in; the primary imports.
+    in-out property <string> cancel-label: @tr("Cancel");
+    in-out property <string> import-label: "";
+    in-out property <bool> can-import: false;
+
+    /// The last command the sheet sent the engine, for a test and the dev slot.
+    in-out property <string> last-command: "";
+
+    /// The sheet was raised: read the bridge.
+    callback opened();
+    /// The sheet went down: a reply still in flight is dropped.
+    callback dismissed();
+    callback catalog-edited(string);
+    /// Read the `.lrcat` the field names.
+    callback read-catalog();
+    /// Import the waiting packages.
+    callback import-packages();
+}
+
+/// A named field: its label over its control.
+component FieldBlock inherits VerticalLayout {
+    in property <string> label;
+    spacing: Theme.space-2;
+    Text {
+        accessible-role: none;
+        text: root.label;
+        color: Theme.text-dim;
+        font-size: Theme.font-xs;
+        font-weight: Theme.weight-medium;
+    }
+}
+
+/// The Lightroom import sheet: the waiting packages, the optional catalog
+/// path, the import's counts, and the footer that runs it.
+export component LightroomImportSheet inherits Rectangle {
+    in-out property <bool> open: false;
+    callback closed();
+    width: 100%;
+    height: 100%;
+    background: transparent;
+
+    changed open => {
+        if (root.open) { LightroomImportState.opened(); }
+        else { LightroomImportState.dismissed(); }
+    }
+
+    sheet := Sheet {
+        open <=> root.open;
+        // React: `LightroomImport`'s Sheet with `maxWidth: 560`.
+        sheet-width: 560px;
+        title: @tr("Import from Lightroom");
+        cancel-text: LightroomImportState.cancel-label;
+        confirm-text: LightroomImportState.import-label;
+        can-confirm: LightroomImportState.can-import;
+        confirmed => { LightroomImportState.import-packages(); }
+        closed => { root.closed(); }
+
+        // The lede: what this sheet reads and whose word wins.
+        Text {
+            accessible-role: none;
+            text: LightroomImportState.lede;
+            color: Theme.text-muted;
+            font-size: Theme.font-sm;
+            wrap: word-wrap;
+            height: self.preferred-height;
+        }
+
+        // ── Waiting in the bridge ─────────────────────────────────────
+        FieldBlock {
+            label: LightroomImportState.bridge-title;
+            if LightroomImportState.packages-loading: Text {
+                accessible-role: none;
+                text: @tr("Looking for packages…");
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+            }
+            if !LightroomImportState.packages-loading && LightroomImportState.packages.length == 0: Text {
+                accessible-role: none;
+                text: LightroomImportState.packages-empty-line;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+                height: self.preferred-height;
+            }
+            if LightroomImportState.packages.length > 0: VerticalLayout {
+                spacing: Theme.space-2;
+                for package in LightroomImportState.packages: Rectangle {
+                    background: Theme.surface;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    border-radius: Theme.radius-md;
+                    // Fixed: name line + gap + detail line + padding, laid
+                    // out absolutely — a layout's preferred height
+                    // under-measures in a `for` and the detail line fell
+                    // below the card's border.
+                    height: 52px;
+                    Text {
+                        accessible-role: none;
+                        x: Theme.space-3;
+                        y: Theme.space-2;
+                        width: parent.width - 2 * Theme.space-3;
+                        height: 17px;
+                        text: package.name;
+                        color: Theme.text;
+                        font-size: Theme.font-xs;
+                        font-weight: Theme.weight-medium;
+                        font-family: "Cascadia Mono";
+                        overflow: elide;
+                    }
+                    Text {
+                        accessible-role: none;
+                        x: Theme.space-3;
+                        y: Theme.space-2 + 19px;
+                        width: parent.width - 2 * Theme.space-3;
+                        height: 17px;
+                        text: package.line;
+                        color: Theme.text-muted;
+                        font-size: Theme.font-xs;
+                        overflow: elide;
+                    }
+                }
+            }
+            if !LightroomImportState.packages-loading && LightroomImportState.pending-note != "": Text {
+                accessible-role: none;
+                text: LightroomImportState.pending-note;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+                height: self.preferred-height;
+            }
+            if LightroomImportState.pending-error != "": Text {
+                accessible-role: none;
+                text: LightroomImportState.pending-error;
+                color: Theme.warn-red;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+                height: self.preferred-height;
+            }
+        }
+
+        // ── The catalog file ──────────────────────────────────────────
+        FieldBlock {
+            label: LightroomImportState.catalog-label;
+            TextField {
+                width: 100%;
+                text <=> LightroomImportState.catalog-text;
+                placeholder-text: LightroomImportState.catalog-placeholder;
+                label: LightroomImportState.catalog-label;
+                edited(words) => { LightroomImportState.catalog-edited(words); }
+            }
+            Text {
+                accessible-role: none;
+                text: LightroomImportState.catalog-hint;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+                height: self.preferred-height;
+            }
+            HorizontalLayout {
+                alignment: start;
+                Button {
+                    text: LightroomImportState.read-label;
+                    kind: ButtonKind.ghost;
+                    enabled: !LightroomImportState.busy && LightroomImportState.catalog-ready;
+                    clicked => { LightroomImportState.read-catalog(); }
+                }
+            }
+        }
+
+        // ── What the last import counted ──────────────────────────────
+        if LightroomImportState.has-result: Rectangle {
+            background: Theme.surface;
+            border-width: 1px;
+            border-color: Theme.border;
+            border-radius: Theme.radius-md;
+            // Fixed slots, laid out absolutely as the package cards are.
+            height: LightroomImportState.result-percent != "" ? 65px : 41px;
+            Text {
+                accessible-role: none;
+                x: Theme.space-3;
+                y: Theme.space-3;
+                width: parent.width - 2 * Theme.space-3;
+                height: 17px;
+                text: LightroomImportState.result-line;
+                color: Theme.text-dim;
+                font-size: Theme.font-xs;
+                font-family: "Cascadia Mono";
+                overflow: elide;
+            }
+            if LightroomImportState.result-percent != "": Text {
+                accessible-role: none;
+                x: Theme.space-3;
+                y: Theme.space-3 + 21px;
+                width: parent.width - 2 * Theme.space-3;
+                height: 20px;
+                text: LightroomImportState.result-percent;
+                color: Theme.text;
+                font-size: Theme.font-sm;
+                font-weight: Theme.weight-medium;
+            }
+        }
+        if LightroomImportState.error-line != "": Text {
+            accessible-role: none;
+            text: LightroomImportState.error-line;
+            color: Theme.warn-red;
+            font-size: Theme.font-sm;
+            wrap: word-wrap;
+            height: self.preferred-height;
+        }
+    }
+}
