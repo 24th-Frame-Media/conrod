@@ -125,7 +125,7 @@ export component AboutTab inherits VerticalLayout {
             }
             if !AboutState.flatpak: Button {
                 text: UpdateState.checking ? @tr("Checking…") : @tr("Check for updates");
-                kind: ButtonKind.ghost;
+                kind: ButtonKind.secondary;
                 enabled: !UpdateState.checking && !UpdateState.installing;
                 clicked => { AboutState.check-updates(); }
             }
@@ -200,12 +200,12 @@ export component AboutTab inherits VerticalLayout {
             hint: @tr("What changed in each version.");
             Button {
                 text: @tr("What's new");
-                kind: ButtonKind.ghost;
+                kind: ButtonKind.secondary;
                 clicked => { AboutState.open-whats-new(); }
             }
             Button {
                 text: @tr("Releases");
-                kind: ButtonKind.ghost;
+                kind: ButtonKind.secondary;
                 clicked => { AboutState.open-releases(); }
             }
         }
@@ -281,7 +281,7 @@ export component AboutTab inherits VerticalLayout {
             hint: @tr("Albums keep their own choices.");
             Button {
                 text: @tr("Set up Conrod again");
-                kind: ButtonKind.ghost;
+                kind: ButtonKind.secondary;
                 clicked => { AboutState.open-wizard(); }
             }
         }
@@ -312,7 +312,7 @@ export component AboutTab inherits VerticalLayout {
             }
             Button {
                 text: @tr("Open known vehicles");
-                kind: ButtonKind.ghost;
+                kind: ButtonKind.secondary;
                 clicked => { AboutState.open-known(); }
             }
         }
@@ -322,7 +322,7 @@ export component AboutTab inherits VerticalLayout {
             hint: AboutState.library-path;
             Button {
                 text: @tr("Open folder");
-                kind: ButtonKind.ghost;
+                kind: ButtonKind.secondary;
                 clicked => { AboutState.open-library-folder(); }
             }
         }

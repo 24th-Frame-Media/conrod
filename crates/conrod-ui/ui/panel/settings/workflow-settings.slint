@@ -10,7 +10,7 @@
 // single owner of the values.
 
 import { Theme } from "../../theme.slint";
-import { Button, ButtonKind, IconButton, Switch } from "../../controls.slint";
+import { Button, ButtonKind, Segmented, Switch } from "../../controls.slint";
 import { TabCard, TabRow } from "tab-rows.slint";
 
 /// One stage of the reading order, with its place.
@@ -52,23 +52,42 @@ component StageLine inherits Rectangle {
     min-height: self.preferred-height;
     max-height: self.preferred-height;
     border-radius: Theme.radius-md;
+    border-width: 1px;
+    border-color: Theme.border;
     line := HorizontalLayout {
         y: Theme.space-2;
         width: 100%;
+        padding-left: Theme.space-3;
+        padding-right: Theme.space-3;
         spacing: Theme.space-3;
         cross-axis-alignment: center;
-        Text {
-            text: stage.position < 9 ? "0" + (stage.position + 1) : "" + (stage.position + 1);
-            color: Theme.text-muted;
-            font-size: Theme.font-xs;
-            font-family: "monospace";
-            vertical-alignment: center;
+        // The place number in its own plate, as React's `.stage-num`.
+        Rectangle {
+            width: 26px;
+            height: 26px;
+            border-radius: Theme.radius-sm;
+            border-width: 1px;
+            border-color: Theme.border-strong;
+            background: transparent;
+            Text {
+                accessible-role: none;
+                x: 0;
+                width: parent.width;
+                height: 100%;
+                text: stage.position < 9 ? "0" + (stage.position + 1) : "" + (stage.position + 1);
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                font-family: "monospace";
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
         }
         VerticalLayout {
             horizontal-stretch: 1;
             spacing: 2px;
             HorizontalLayout {
                 spacing: Theme.space-2;
+                alignment: start;
                 Text {
                     text: stage.label;
                     color: Theme.text;
@@ -77,6 +96,7 @@ component StageLine inherits Rectangle {
                     vertical-alignment: center;
                 }
                 Rectangle {
+                    horizontal-stretch: 0;
                     height: 18px;
                     width: badge-text.preferred-width + 2 * Theme.space-2;
                     border-radius: Theme.radius-sm;
@@ -98,15 +118,19 @@ component StageLine inherits Rectangle {
                 wrap: word-wrap;
             }
         }
-        IconButton {
+        Button {
+            width: 28px;
             icon: @image-url("../../icons/arrow-up.svg");
-            label: @tr("Move {} earlier", stage.label);
+            kind: ButtonKind.secondary;
+            tip: @tr("Move {} earlier", stage.label);
             enabled: stage.position > 0;
             clicked => { moved(-1); }
         }
-        IconButton {
+        Button {
+            width: 28px;
             icon: @image-url("../../icons/arrow-down.svg");
-            label: @tr("Move {} later", stage.label);
+            kind: ButtonKind.secondary;
+            tip: @tr("Move {} later", stage.label);
             enabled: stage.position < root.count - 1;
             clicked => { moved(1); }
         }
@@ -124,6 +148,11 @@ export component WorkflowSettings inherits VerticalLayout {
     in property <bool> hardware-warn: false;
     in property <[StageRow]> stages;
     in property <[PresetRow]> presets;
+    /// The presets as the segmented control reads them: their ids, their
+    /// words, and the active one's id ("" when the order is a custom one).
+    in property <[string]> preset-options;
+    in property <[string]> preset-labels;
+    in property <string> preset-current: "";
     in property <string> order-hint: "";
     in property <bool> order-dirty: false;
     /// "Sequential", "Parallel" or "Hybrid parallel", and the pill words.
@@ -162,21 +191,40 @@ export component WorkflowSettings inherits VerticalLayout {
             }
         }
         if root.hardware-note != "": Padding {
-            HorizontalLayout {
-                spacing: Theme.space-2;
-                Rectangle {
-                    width: 7px;
-                    height: 7px;
-                    border-radius: 4px;
-                    y: (parent.height - self.height) / 2;
-                    background: root.hardware-warn ? Theme.warn-yellow : Theme.ok-green;
-                }
-                Text {
-                    text: root.hardware-note;
-                    color: root.hardware-warn ? Theme.warn-yellow : Theme.text-muted;
-                    font-size: Theme.font-xs;
-                    wrap: word-wrap;
-                    horizontal-stretch: 1;
+            // React's tinted note box: a wash and a border in the tone's
+            // colour, the words inside.
+            Rectangle {
+                border-radius: Theme.radius-md;
+                border-width: 1px;
+                border-color: root.hardware-warn
+                    ? Theme.warn-yellow.mix(transparent, 0.45)
+                    : Theme.ok-green.mix(transparent, 0.45);
+                background: root.hardware-warn
+                    ? Theme.warn-yellow.mix(Theme.surface, 0.08)
+                    : Theme.ok-green.mix(Theme.surface, 0.08);
+                preferred-height: note-row.preferred-height + 2 * Theme.space-2;
+                min-height: self.preferred-height;
+                max-height: self.preferred-height;
+                note-row := HorizontalLayout {
+                    y: Theme.space-2;
+                    width: 100%;
+                    padding-left: Theme.space-3;
+                    padding-right: Theme.space-3;
+                    spacing: Theme.space-2;
+                    cross-axis-alignment: center;
+                    Rectangle {
+                        width: 7px;
+                        height: 7px;
+                        border-radius: 4px;
+                        background: root.hardware-warn ? Theme.warn-yellow : Theme.ok-green;
+                    }
+                    Text {
+                        text: root.hardware-note;
+                        color: root.hardware-warn ? Theme.warn-yellow : Theme.text-secondary;
+                        font-size: Theme.font-xs;
+                        wrap: word-wrap;
+                        horizontal-stretch: 1;
+                    }
                 }
             }
         }
@@ -215,10 +263,13 @@ export component WorkflowSettings inherits VerticalLayout {
                             wrap: word-wrap;
                         }
                     }
-                    for preset in root.presets: Button {
-                        text: preset.label;
-                        kind: preset.active ? ButtonKind.secondary : ButtonKind.ghost;
-                        clicked => { root.preset-picked(preset.id); }
+                    Segmented {
+                        options: root.preset-options;
+                        labels: root.preset-labels;
+                        current: root.preset-current;
+                        picks: false;
+                        label: @tr("Stage order");
+                        selected(id) => { root.preset-picked(id); }
                     }
                 }
                 for stage in root.stages: StageLine {
@@ -226,32 +277,59 @@ export component WorkflowSettings inherits VerticalLayout {
                     count: root.stages.length;
                     moved(delta) => { root.stage-moved(stage.id, delta); }
                 }
-                HorizontalLayout {
-                    spacing: Theme.space-2;
-                    cross-axis-alignment: center;
-                    Text {
-                        text: root.preview-kind;
-                        color: Theme.text-muted;
-                        font-size: Theme.font-xs;
-                        font-family: "monospace";
-                        vertical-alignment: center;
-                    }
-                    for pill in root.preview-pills: Rectangle {
-                        height: 22px;
-                        width: pill-text.preferred-width + 2 * Theme.space-2;
-                        border-radius: Theme.radius-sm;
-                        background: Theme.raised;
-                        border-width: 1px;
-                        border-color: Theme.border;
-                        pill-text := Text {
-                            text: pill;
-                            color: Theme.text-secondary;
+                // The pipeline preview in its own bordered plate, the stages
+                // joined by arrows: React's dashed box (Slint draws a solid
+                // border).
+                Rectangle {
+                    border-radius: Theme.radius-md;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    background: transparent;
+                    preferred-height: preview-row.preferred-height + 2 * Theme.space-2;
+                    min-height: self.preferred-height;
+                    max-height: self.preferred-height;
+                    preview-row := HorizontalLayout {
+                        y: Theme.space-2;
+                        width: 100%;
+                        padding-left: Theme.space-3;
+                        padding-right: Theme.space-3;
+                        spacing: Theme.space-2;
+                        cross-axis-alignment: center;
+                        Text {
+                            text: root.preview-kind;
+                            color: Theme.text-muted;
                             font-size: Theme.font-xs;
-                            horizontal-alignment: center;
+                            font-family: "monospace";
                             vertical-alignment: center;
                         }
+                        for pill[i] in root.preview-pills: HorizontalLayout {
+                            spacing: Theme.space-2;
+                            cross-axis-alignment: center;
+                            if i > 0: Text {
+                                accessible-role: none;
+                                text: "→";
+                                color: Theme.text-muted;
+                                font-size: Theme.font-xs;
+                                vertical-alignment: center;
+                            }
+                            Rectangle {
+                                height: 22px;
+                                width: pill-text.preferred-width + 2 * Theme.space-2;
+                                border-radius: Theme.radius-sm;
+                                background: Theme.raised;
+                                border-width: 1px;
+                                border-color: Theme.border;
+                                pill-text := Text {
+                                    text: pill;
+                                    color: Theme.text-secondary;
+                                    font-size: Theme.font-xs;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                        Rectangle { horizontal-stretch: 1; }
                     }
-                    Rectangle { horizontal-stretch: 1; }
                 }
             }
         }

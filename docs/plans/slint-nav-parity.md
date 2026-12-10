@@ -838,7 +838,9 @@ Keep plan (deliberate design decisions): 14 (amber interactive accent), 15 (Char
 16 (title-bar toggle flips the current dark theme <-> Light; the dark theme last chosen in
 Settings, default Charcoal, is remembered), 17, 18, 19, 20, 21 (tighter greycard sizing scale),
 30 (canvas token). 13: left pane may improve; use sentence-case 12 px headers like React unless the
-Sonnet visual review prefers otherwise.
+Sonnet visual review prefers otherwise. Deliberate divergence (L70fixC): the Slint-only Display
+card (theme, colour-managed previews, thumbnail widths) tops Settings → Advanced, ahead of
+React's Identify workflow first; it is where the three themes of item 15 are chosen.
 
 Plan items listing Library/Scan/Identify as pages remain reachable the way React reaches them
 (sidebar/toolbar/menus), never via a title-bar segmented.

@@ -46,6 +46,11 @@ export global AdvancedState {
     in-out property <bool> hardware-warn: false;
     in-out property <[StageRow]> stages;
     in-out property <[PresetRow]> presets;
+    /// The presets as the segmented control reads them: ids, words, and the
+    /// active one's id ("" for a custom order).
+    in-out property <[string]> preset-options;
+    in-out property <[string]> preset-labels;
+    in-out property <string> preset-current: "";
     in-out property <string> order-hint: "";
     in-out property <bool> order-dirty: false;
     /// "Sequential", "Parallel" or "Hybrid parallel", and the pill words.
@@ -204,6 +209,9 @@ export component AdvancedTab inherits VerticalLayout {
         hardware-warn: AdvancedState.hardware-warn;
         stages: AdvancedState.stages;
         presets: AdvancedState.presets;
+        preset-options: AdvancedState.preset-options;
+        preset-labels: AdvancedState.preset-labels;
+        preset-current: AdvancedState.preset-current;
         order-hint: AdvancedState.order-hint;
         order-dirty: AdvancedState.order-dirty;
         preview-kind: AdvancedState.preview-kind;

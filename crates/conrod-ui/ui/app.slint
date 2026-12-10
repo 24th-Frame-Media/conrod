@@ -50,7 +50,7 @@ import {
 import { AiSettingsView, AiState } from "panel/settings/ai.slint";
 import { ShortcutsSheet } from "panel/shortcuts.slint";
 import { WizardSheet } from "panel/wizard.slint";
-import { LibraryCardRow, LibraryPage, LibraryState } from "panel/library.slint";
+import { LibraryCardRow, LibraryPage, LibraryState, StatusFilterRow } from "panel/library.slint";
 import { DetectionsPage } from "panel/detections.slint";
 import { InspectorPanel } from "panel/inspector.slint";
 import {
@@ -127,7 +127,7 @@ export {
     WizardSize, WizardSummary,
 } from "panel/wizard.slint";
 export { KnownState, KnownRow, MergeField } from "panel/known.slint";
-export { LibraryState, LibraryCardRow } from "panel/library.slint";
+export { LibraryState, LibraryCardRow, StatusFilterRow } from "panel/library.slint";
 export { BenchmarkState, BenchItemRow, BenchModel, BenchGroup, BenchAnswer, BenchResult } from "panel/benchmark.slint";
 export {
     GlobalStatsState, StatsTileView, GearRowView, BucketRowView, QualitySegView, MiniStatView,
@@ -214,6 +214,14 @@ export global Shell {
     in-out property <int> album-count: -1;
     /// Whether the Albums section is folded away.
     in-out property <bool> albums-folded: false;
+    /// The sidebar's pinned activity block: its title ("Ready" at rest), the
+    /// running step under it, the dot's tone ("ok", "busy", "warn" or
+    /// "error") and the album to open, or -1. `src/main.rs`'s tick writes
+    /// these from the engine's `status` and the live scan/identify globals.
+    in-out property <string> activity-title: @tr("Ready");
+    in-out property <string> activity-step: "";
+    in-out property <string> activity-tone: "ok";
+    in-out property <int> activity-job: -1;
 
     /// The notes at the window's foot.
     in-out property <[ToastNote]> toasts;
@@ -244,6 +252,9 @@ export global Shell {
     callback open-settings();
     /// Sidebar: the Albums section's caret.
     callback toggle-albums();
+    /// A sidebar row asked for a sheet by id (Shortcuts): the host opens it
+    /// the same way its own calls do.
+    callback open-sheet(string);
     /// A Review action the shell itself does not perform (undo, next burst,
     /// a stack keep/cull, stars): the Review surface answers it. The name is
     /// the row's action and the number its argument.
@@ -258,6 +269,8 @@ component SideRow inherits Rectangle {
     in property <string> label;
     /// The reading at the right: a count, or the key.
     in property <string> note: "";
+    /// Draw the note as React's boxed `<kbd>` chip instead of plain text.
+    in property <bool> keycap: false;
     /// A status word for the row's dot; empty for no dot.
     in property <string> dot: "";
     in property <bool> active: false;
@@ -303,11 +316,33 @@ component SideRow inherits Rectangle {
             overflow: elide;
             horizontal-stretch: 1;
         }
-        if root.note != "": Text {
+        if root.note != "" && !root.keycap: Text {
             text: root.note;
             color: Theme.text-muted;
             font-size: Theme.font-sm;
             vertical-alignment: center;
+        }
+        if root.note != "" && root.keycap: Rectangle {
+            height: 18px;
+            width: key-words.preferred-width + 2 * Theme.space-1;
+            border-radius: 4px;
+            background: Theme.raised;
+            border-width: 1px;
+            border-color: Theme.border-strong;
+            y: (parent.height - self.height) / 2;
+            key-words := Text {
+                accessible-role: none;
+                x: Theme.space-1;
+                width: parent.width - 2 * Theme.space-1;
+                height: 100%;
+                text: root.note;
+                color: Theme.text-secondary;
+                font-size: Theme.font-xs;
+                font-family: "monospace";
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                overflow: elide;
+            }
         }
     }
     area := TouchArea {
@@ -362,6 +397,142 @@ component SideFold inherits Rectangle {
     area := TouchArea {
         mouse-cursor: MouseCursor.pointer;
         clicked => { root.toggled(); }
+    }
+}
+
+/// The sidebar's pinned activity block (React's `ActivityBlock` head): the
+/// readiness dot, the title in plain words ("Ready" at rest, the running
+/// album's name at work), the step under it, and the `...` that opens the
+/// task list. The main press opens the running album, or the list when
+/// nothing is running, as React's does.
+component ActivityRow inherits Rectangle {
+    callback main();
+    callback more();
+    height: Shell.activity-step == "" ? 34px : 46px;
+    border-radius: Theme.radius-md;
+    background: area.has-hover ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: Shell.activity-title;
+    accessible-description: Shell.activity-step;
+    accessible-action-default => { root.main(); }
+    HorizontalLayout {
+        padding-left: Theme.space-2;
+        padding-right: Theme.space-1;
+        spacing: Theme.space-2;
+        alignment: start;
+        Rectangle {
+            width: 7px;
+            height: 7px;
+            border-radius: 4px;
+            y: (parent.height - self.height) / 2;
+            background: Shell.activity-tone == "error" ? Theme.warn-red
+                : Shell.activity-tone == "busy" ? Theme.accent
+                : Shell.activity-tone == "warn" ? Theme.warn-yellow
+                : Theme.ok-green;
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 0px;
+            alignment: center;
+            Text {
+                accessible-role: none;
+                text: Shell.activity-title;
+                color: Theme.text;
+                font-size: Theme.font-sm;
+                font-weight: Theme.weight-medium;
+                overflow: elide;
+            }
+            if Shell.activity-step != "": Text {
+                accessible-role: none;
+                text: Shell.activity-step;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                overflow: elide;
+            }
+        }
+        more-btn := Rectangle {
+            width: 28px;
+            height: 28px;
+            y: (parent.height - self.height) / 2;
+            border-radius: Theme.radius-sm;
+            background: more-area.has-hover ? Theme.hover : transparent;
+            accessible-role: button;
+            accessible-label: @tr("Activity and setup");
+            accessible-action-default => { root.more(); }
+            Icon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                source: @image-url("icons/ellipsis.svg");
+                icon-size: 16px;
+                tint: Theme.text-secondary;
+            }
+            more-area := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { root.more(); }
+            }
+        }
+    }
+    area := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.main(); }
+    }
+}
+
+/// The activity list behind the block's `...`: the engine's tasks, newest
+/// first as `status` reports them, capped so the sidebar keeps its feet.
+/// React's popover carries the setup side too; that half waits for its lane.
+component ActivityList inherits Rectangle {
+    background: Theme.surface;
+    border-radius: Theme.radius-md;
+    border-width: 1px;
+    border-color: Theme.border-strong;
+    accessible-role: groupbox;
+    accessible-label: @tr("Activity and setup");
+    preferred-height: pop.preferred-height + 2 * Theme.space-2;
+    min-height: self.preferred-height;
+    max-height: self.preferred-height;
+    pop := VerticalLayout {
+        y: Theme.space-2;
+        width: 100%;
+        padding-left: Theme.space-3;
+        padding-right: Theme.space-3;
+        spacing: Theme.space-1;
+        Text {
+            accessible-role: none;
+            text: @tr("Activity");
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            font-weight: Theme.weight-medium;
+        }
+        if Status.tasks.length == 0: Text {
+            accessible-role: none;
+            text: @tr("Nothing finished yet");
+            color: Theme.text-muted;
+            font-size: Theme.font-sm;
+        }
+        for task[i] in Status.tasks: Rectangle {
+            height: i < 8 ? task-row.preferred-height : 0px;
+            clip: true;
+            task-row := HorizontalLayout {
+                width: parent.width;
+                spacing: Theme.space-2;
+                Text {
+                    accessible-role: none;
+                    text: task.label;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-sm;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                Text {
+                    accessible-role: none;
+                    text: task.state;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    vertical-alignment: center;
+                }
+            }
+        }
     }
 }
 
@@ -532,6 +703,25 @@ export component App inherits Window {
                     }
                 }
 
+                // The Library screen's Status filter (React's
+                // `SideSection id="status"` in `Library.tsx`): one row per
+                // bucket with its count, fed by the page controller.
+                if AppState.page == "library" && LibraryState.has-albums: SideFold {
+                    title: @tr("Status");
+                    count: -1;
+                    open: !root.status-folded;
+                    toggled => { root.status-folded = !root.status-folded; }
+                }
+                if AppState.page == "library" && LibraryState.has-albums && !root.status-folded: VerticalLayout {
+                    spacing: 0px;
+                    for row in LibraryState.status-rows: SideRow {
+                        label: row.label;
+                        note: "" + row.count;
+                        active: LibraryState.status == row.value;
+                        clicked => { LibraryState.status-filter(row.value); }
+                    }
+                }
+
                 // The screen's filter slot (Review's facets, L41), then the
                 // footer pinned low.
                 if AppState.page == "review": Rectangle {
@@ -546,11 +736,27 @@ export component App inherits Window {
                     vertical-stretch: AppState.page == "review" ? 0 : 1;
                     background: transparent;
                 }
+                if root.activity-open: ActivityList { }
+                Rectangle {
+                    height: 1px;
+                    background: Theme.border;
+                }
+                ActivityRow {
+                    main => {
+                        if (Shell.activity-job >= 0) {
+                            Shell.open-job(Shell.activity-job);
+                        } else {
+                            root.activity-open = !root.activity-open;
+                        }
+                    }
+                    more => { root.activity-open = !root.activity-open; }
+                }
                 SideRow {
                     has-icon: true;
                     icon: @image-url("icons/plus.svg");
                     label: @tr("Import photos");
                     note: @tr("Ctrl I");
+                    keycap: true;
                     clicked => { Shell.open-import(); }
                 }
                 SideRow {
@@ -560,6 +766,14 @@ export component App inherits Window {
                     dot: Status.model-updates > 0 ? "update" : "";
                     active: AppState.page == "settings";
                     clicked => { Shell.open-settings(); }
+                }
+                SideRow {
+                    has-icon: true;
+                    icon: @image-url("icons/keyboard.svg");
+                    label: @tr("Shortcuts");
+                    note: "?";
+                    keycap: true;
+                    clicked => { Shell.open-sheet("shortcuts"); }
                 }
             }
             if Shell.side-live: PaneEdge {
@@ -699,6 +913,7 @@ export component App inherits Window {
                     SettingsPage {
                         width: 100%;
                         height: 100%;
+                        window-width: Shell.window-width;
                     }
                 }
 
@@ -996,6 +1211,11 @@ export component App inherits Window {
     // sheets that stand in for `window.prompt` / `window.confirm`. The host
     // (`src/shell/{drop,dialogs}.rs`) is the only writer of these; the tray is
     // the top-level component below.
+
+    /// The Library sidebar's Status section is folded away.
+    in-out property <bool> status-folded: false;
+    /// The activity block's task list is up.
+    in-out property <bool> activity-open: false;
 
     /// A folder or photo is hovering: the drop overlay shows.
     in-out property <bool> drop-over: false;
