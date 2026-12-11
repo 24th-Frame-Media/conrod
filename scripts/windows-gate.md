@@ -146,17 +146,100 @@ Text 100/125/150 %:      pass / fail (what dropped)
 
 | Gate | Pass | Measured | Verdict |
 |---|---|---|---|
-| Grid fling, 9,349 frames (job 116) | ≥ 55 fps; no blank cells 300 ms after stop | | |
-| RAM after a full scroll | < 50 % of the WebView2 baseline, absolute < 600 MB | | |
-| Review open (typed), job 116 | < 300 ms | | |
-| Loupe 6000 × 4000 at 1:1 | renders; pan ≥ 55 fps | | |
-| Chrome | drag / resize / snap / maximise all work | | |
-| Drop | folder path received | | |
-| Text at 100/125/150 % | crisp, no clipping | | |
-| Colour | monitor profile read; transform applied < 3 ms per thumb | | |
+| Grid fling, 9,349 frames (job 116) | ≥ 55 fps; no blank cells 300 ms after stop | Spike `--fling` ×3 (PsExec session 1): 53.2 fps cold (266 frames), 85.2 fps (426), 115.6 fps (578) warm; blank cells after 300 ms: 56 in every run; scroll 269008 of 269008 every run | fps PASS warm (cold marginal); blank FAIL as printed (56 ≠ 0, identical every run — needs the user to look: counter artefact or real end-of-grid blanks?) |
+| RAM after a full scroll | < 50 % of the WebView2 baseline, absolute < 600 MB | Spike peak RSS after full fling: 511.4 / 540.4 / 526.0 MB (LRU full, 256.0 of 256 MB). WebView2 baseline (installed Tauri 1.0.7, started and closed by script, no grid click): Conrod.exe private 20.2–20.4 MB, WebView2 descendants 328.4–328.9 MB, combined 348.8–349.1 MB at t10/t20 | absolute < 600 MB PASS; < 50 % of baseline FAIL on these numbers (50 % of the combined 349 MB is ~175 MB; spike RSS also exceeds the whole idle baseline) |
+| Review open (typed), job 116 | < 300 ms | Spike: 285.5 ms cold first run, 203.3 ms, 202.4 ms (9,349 frames every run) | PASS (all three < 300 ms; cold run close to the line) |
+| Loupe 6000 × 4000 at 1:1 | renders; pan ≥ 55 fps | Not run automatically (needs a prepared folder and by-hand pan/zoom) | needs the user (by hand) |
+| Chrome | drag / resize / snap / maximise all work | Not run automatically | needs the user (by hand) |
+| Drop | folder path received | Not run automatically | needs the user (by hand) |
+| Text at 100/125/150 % | crisp, no clipping | Real-app `--snapshot` PNG at the laptop's current 150 % scale (AppliedDPI 144; PNG 2160×1380 physical) rendered crisp and legible (see L72 run below); 100 % and 125 % not checked | needs the user (by hand) for 100/125 % and the restart cycle |
+| Colour | monitor profile read; transform applied < 3 ms per thumb | Monitor line every run: `sRGB passthrough (WCS has no default profile for the monitor)`; lcms p50 0.14 / 0.15 / 0.14 ms (n=4870/7069/7969) | PASS on transform time; profile is passthrough only on this display — HDR/wide-gamut checks need the user (by hand) |
 
 If grid or RAM fails: stop the project and fix the Tauri app instead. Any other
 failure goes back to the lane as a fix, not a drop.
+
+### L72 automated run (2026-12-11, over SSH; no by-hand checks)
+
+Machine: 12th Gen Intel Core i7-12800H; NVIDIA GeForce RTX 3070 Ti Laptop GPU +
+Intel Iris Xe (a Virtual Display Driver is also enumerated); Windows 11 Pro,
+build 10.0.26300; displays at 2560×1600 / 2560×1440; current scale 150 %
+(AppliedDPI 144). Checkout on the laptop:
+`C:\Users\kapsikkum\OneDrive - kapsikkum\Desktop\slint-conrod` (no `.git`;
+workspace version 1.0.7, snapshot extracted 2026-12-11 09:01, matching
+`feat/slint-ui` a5c41e9). The orchestrator's `cargo build -p conrod-ui --release`
+(sh_263cfdd1a001CTIw2gn8EYaz6Q) was still running when this lane started; it
+finished 2026-12-11 18:05:14 with `target\release\Conrod.exe` (135,623,168
+bytes). No second build was started. `conrod-ui-spike.exe` is the 2026-12-08
+build and its crate source is unchanged since (ffc1a7d, 2026-12-08 12:39), so
+it was run as-is.
+
+The real app has no `--job` and no `--fling` flag and prints no metrics block
+on close (`Conrod --help` checked on the laptop; `crates/conrod-ui/src/main.rs`
+usage). The typed review/thumb/lcms/RSS numbers above are therefore the
+spike's, run against job 116 (Bathurst Thursday, 9,349 frames) exactly as in
+§3a, via `PsExec.exe -i 1` into the console session, three runs, each exiting
+on its own in ~7 s:
+
+```
+CPU / GPU:                 i7-12800H / RTX 3070 Ti Laptop + Iris Xe
+Windows build:             11 Pro 10.0.26300
+Review (job 116):          285.5 ms cold, 203.3 ms, 202.4 ms for 9349 frames
+Fling:                     53.2 / 85.2 / 115.6 frames/s, blank cells 56 / 56 / 56
+Peak RSS:                  511.4 / 540.4 / 526.0 MB (WebView2 baseline: see below)
+Thumb decode:              p50 2.80 / 2.72 / 2.79 ms, p95 4.01 / 4.02 / 4.14 ms
+lcms:                      p50 0.14 / 0.15 / 0.14 ms
+Monitor profile (WCS):     sRGB passthrough (WCS has no default profile for the monitor)
+Loupe 6000x4000 at 1:1:    not run — needs the user (by hand)
+Startup (Slint, cold):     not measured by eye; spike prints startup 664.1 ms cold,
+                           322.9 / 325.4 ms warm (to frames loaded). Real app:
+                           main-window handle at 0.52 s (200 ms poll). Tauri: not timed.
+Chrome:                    needs the user (by hand)
+Drop:                      needs the user (by hand)
+Text 100/125/150 %:        150 % crisp in the automated snapshot; rest needs the user (by hand)
+```
+
+WebView2 baseline (installed Tauri Conrod 1.0.7, started and closed by script;
+the app was not clicked into Review on job 116, so this is its settled
+start-up footprint, not a grid-open footprint): at t10 and t20 s,
+`Conrod.exe` private 20.4 / 20.2 MB; six `msedgewebview2.exe` descendants
+328.4 / 328.9 MB (largest single renderer 222.7 MB); combined private
+348.8 / 349.1 MB. The process did not exit on `CloseMainWindow` within 15 s
+and was killed by PID (only the PID this run started).
+
+Real app (release `Conrod.exe`), automated only:
+
+- `--page review --snapshot target\gate-L72\attempt-review.png` via PsExec
+  session 1: PNG written (2,178,893 bytes; copied back to
+  `target/slint/shots/L72/laptop-grid.png` on the dev machine) in ~7.1 s. The
+  PNG (2160×1380 physical, 150 % scale) is the Review grid of the resumed
+  album (`2026-10-30_Roll-Racing`, 890 photos — the app has no `--job` flag,
+  so this is not job 116): every visible cell is filled, labels and badges
+  are legible. Deviations seen in this run: stderr panic
+  `threads should not terminate unexpectedly` on exit; the process lingered
+  (two `Conrod.exe` PIDs with the snapshot command line were still present
+  afterwards, and an immediate second snapshot was refused with
+  `another Conrod is already using C:\Users\kapsikkum\.conrod: the snapshot was not taken`);
+  all processes started by this lane were closed/killed by PID/path afterwards
+  and none were left running.
+- Normal launch `--page review`, sampled externally: main-window handle at
+  0.52 s; private 381.7 MB / working set 399.6 MB (peak 427.6 MB) at +3 s;
+  private 568.7 MB / working set 610.2 MB at +13 s (CPU flat).
+  `CloseMainWindow` did not exit it within 10 s; killed by PID.
+
+Upgrade test (§6): not run. Checked 2026-12-11 from the laptop:
+`releases/download/updater/beta.json` is version 1.0.7 (Tauri-signed,
+`Conrod-1.0.7-win64-setup.exe`) and `latest.json` is also 1.0.7 — there is no
+signed Slint beta installer/manifest to install. Needs the user/a release:
+publish a Slint beta with SLINT_RELEASE set, then §6a–§6d on a clean account.
+
+Still needs the user (by hand), §3c/§3d/§6/§7 and HDR: loupe Fit/1:1 pan and
+zoom with detection boxes; chrome drag/resize edges/snap/maximise; folder and
+photo drop (overlay, over a sheet); text at 100/125 % (150 % seen crisp);
+whether the fling's 56 blank cells are real; cold startup by eye (Slint and
+Tauri); Tauri baseline with Review open on job 116; HDR on/off advanced-colour
+line and wide-gamut JPEG with colour-manage on/off; OS integration §7a–§7e
+(single instance by launch, tray tooltip/click/menu, taskbar progress, drop
+overlay); the whole §6 upgrade test once a signed Slint beta exists.
 
 ## 6. Upgrade test: the installer and the updater (Phase 8.7)
 
