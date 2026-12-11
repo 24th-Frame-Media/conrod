@@ -474,7 +474,6 @@ export component App inherits Window {
     // answers `crumb-clicked` and `close-window`'s quit itself.
     callback crumb-clicked(int);
     callback theme-toggled();
-    callback window-drag();
     callback maximize-toggle();
     callback minimise();
     callback close-window();
@@ -522,7 +521,6 @@ export component App inherits Window {
         progress: root.task-progress;
         crumb-clicked(index) => { root.crumb-clicked(index); }
         theme-toggled => { root.theme-toggled(); }
-        window-drag => { root.window-drag(); }
         maximize-toggle => { root.maximize-toggle(); }
         minimise => { root.minimise(); }
         close-window => { root.close-window(); }

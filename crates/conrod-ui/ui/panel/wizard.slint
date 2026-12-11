@@ -225,6 +225,21 @@ export component WizardSheet inherits Rectangle {
         background: #000000a0;
     }
 
+    // The modal's backdrop takes presses outside the plate (the kit Sheet's
+    // pattern): without it a press on the dim area falls through to the page
+    // behind the sheet and works there while the wizard is up. It has no
+    // action of its own: the way out is the skip cross or Escape. It starts
+    // below the 40 px title strip, so the window chrome (drag, double-click,
+    // window buttons) stays live while the wizard is up; a full-height area
+    // would grab the strip's presses itself and the window could not be
+    // dragged by its strip.
+    TouchArea {
+        y: 40px;
+        width: 100%;
+        height: parent.height - 40px;
+        mouse-cursor: MouseCursor.default;
+    }
+
     keys := FocusScope {
         width: 100%;
         height: 100%;
@@ -295,7 +310,10 @@ export component WizardSheet inherits Rectangle {
                 padding-bottom: Theme.space-4;
                 spacing: 0px;
 
-                // Step {n} of 5, and the language on the first screen.
+                // Step {n} of 5, and the language on the first screen. The
+                // spacer after the language clears the skip cross at the
+                // plate's corner (28 px wide, 14 px in): without it the
+                // language select's right edge runs under the cross.
                 head := HorizontalLayout {
                     height: Theme.control-height;
                     spacing: Theme.space-3;
@@ -324,6 +342,7 @@ export component WizardSheet inherits Rectangle {
                             picked(i) => { WizardState.pick-language(i); }
                         }
                     }
+                    Rectangle { width: Theme.space-5; background: transparent; }
                 }
 
                 Rectangle { height: Theme.space-2; }
@@ -373,16 +392,22 @@ export component WizardSheet inherits Rectangle {
                             }
 
                             // ── Step 1: what you shoot ───────────────────
+                            // The groups sit closer than the other screens'
+                            // spacing: five groups of chips are the tallest
+                            // screen, and at the plate's height cap this keeps
+                            // the last group inside without scrolling (L73,
+                            // when the chips grew to React's size).
                             if WizardState.step == 0: VerticalLayout {
-                                spacing: Theme.space-4;
+                                spacing: Theme.space-3;
                                 for group in WizardState.groups: VerticalLayout {
-                                    spacing: Theme.space-2;
+                                    spacing: Theme.space-1;
                                     Legend { text: group.category; }
                                     FlexboxLayout {
                                         spacing: Theme.space-2;
                                         flex-wrap: wrap;
                                         for chip in group.chips: HorizontalLayout {
                                             Chip {
+                                                large: true;
                                                 text: chip.text;
                                                 shows-count: false;
                                                 on: chip.on;

@@ -1350,6 +1350,11 @@ export component Chip inherits Rectangle {
     in property <bool> shows-count: true;
     /// The panel's spelling, closer than the filter bar's.
     in property <bool> tight: false;
+    /// The setup wizard's spelling (React's pick chips there): 34 px tall
+    /// with the corner a card has, words at the body size and roomier
+    /// padding, where the filter chips above stay tight pills. The filter
+    /// rows' heights are built on the tight spelling, so this is opt-in.
+    in property <bool> large: false;
     /// The widest digit's width, for the count; none: its own width.
     in property <length> digit-width: 0px;
     /// Its name to a screen reader when its words do not say it all.
@@ -1357,8 +1362,8 @@ export component Chip inherits Rectangle {
     /// Whether Ctrl (Cmd on a Mac) was held: the press holds it out.
     callback clicked(bool);
     property <bool> nowhere: root.shows-count && root.count == 0 && !root.on && !root.out;
-    height: Theme.control-height - 4px;
-    border-radius: self.height / 2;
+    height: root.large ? 34px : Theme.control-height - 4px;
+    border-radius: root.large ? Theme.radius-md : self.height / 2;
     border-width: 1px;
     border-color: root.out ? Theme.warn-red
         : root.on ? (root.tone == ChipTone.keep ? Theme.keep
@@ -1379,9 +1384,9 @@ export component Chip inherits Rectangle {
     opacity: root.enabled ? 1 : 0.45;
     animate background { duration: Theme.quick; }
     HorizontalLayout {
-        padding-left: root.tight ? Theme.space-1 : Theme.space-2;
-        padding-right: root.tight ? Theme.space-1 : Theme.space-2;
-        spacing: root.tight ? 3px : Theme.space-1;
+        padding-left: root.large ? Theme.space-4 : (root.tight ? Theme.space-1 : Theme.space-2);
+        padding-right: root.large ? Theme.space-4 : (root.tight ? Theme.space-1 : Theme.space-2);
+        spacing: root.large ? Theme.space-2 : (root.tight ? 3px : Theme.space-1);
         alignment: center;
         if root.has-dot: Rectangle {
             width: 10px;
@@ -1400,7 +1405,7 @@ export component Chip inherits Rectangle {
                 : root.on ? (root.tone == ChipTone.keep ? Theme.keep : root.tone == ChipTone.cull ? Theme.cull : Theme.text)
                 : root.nowhere ? Theme.text-dim
                 : Theme.text-secondary;
-            font-size: Theme.font-xs;
+            font-size: root.large ? Theme.font-md : Theme.font-xs;
             font-weight: root.on || root.out ? Theme.weight-medium : Theme.weight-regular;
             vertical-alignment: center;
         }
@@ -1411,7 +1416,7 @@ export component Chip inherits Rectangle {
             // A zero's own count steps back with its name, and no further:
             // dimmed is 3:1 on the plate, never an invisible number.
             color: root.nowhere ? Theme.text-dim : Theme.text-muted;
-            font-size: Theme.font-xs;
+            font-size: root.large ? Theme.font-md : Theme.font-xs;
             vertical-alignment: center;
         }
     }
