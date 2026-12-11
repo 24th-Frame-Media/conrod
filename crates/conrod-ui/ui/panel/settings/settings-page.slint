@@ -238,6 +238,10 @@ component SettingsNav inherits Rectangle {
 /// A row's label, its badges and its help.
 component RowLabel inherits VerticalLayout {
     in property <SettingsRowData> data;
+    /// The row's own width, passed by SettingRow (its width comes from
+    /// the card's slot, not from this label, so the hint's cap below can
+    /// follow it down without a binding loop).
+    in property <length> row-width: 1440px;
     spacing: 4px;
     HorizontalLayout {
         spacing: Theme.space-2;
@@ -278,8 +282,10 @@ component RowLabel inherits VerticalLayout {
         // guessed width the hint's preferred height is one line short
         // when it wraps to two, the row is measured short, and the next
         // row's rule lands across the hint's first line. Measured at
-        // its real 440 px cap the row takes both lines.
-        width: 440px;
+        // its real 440 px cap the row takes both lines. The cap follows
+        // the row down (min, L74): at the minimum window the row is
+        // narrower than 440 px and a fixed pin would spill past its edge.
+        width: min(440px, root.row-width - 12px);
         height: self.preferred-height;
     }
 }
@@ -367,6 +373,10 @@ component SettingRow inherits Rectangle {
     }
     if root.data.has-changes: Rectangle {
         accessible-role: none;
+        // Pinned to the row's left edge (L74): unplaced, the bar sat at
+        // the row's centre instead of marking its changed edge.
+        x: 0px;
+        y: 0px;
         width: 2px;
         height: parent.height;
         background: Theme.accent;
@@ -382,7 +392,7 @@ component SettingRow inherits Rectangle {
             copy := VerticalLayout {
                 horizontal-stretch: 1;
                 spacing: 4px;
-                RowLabel { data: root.data; }
+                RowLabel { data: root.data; row-width: root.width; }
             }
             RowControl {
                 data: root.data;
@@ -396,7 +406,7 @@ component SettingRow inherits Rectangle {
         }
         if root.stacked: VerticalLayout {
             spacing: 8px;
-            RowLabel { data: root.data; }
+            RowLabel { data: root.data; row-width: root.width; }
             RowControl {
                 data: root.data;
                 wide: true;
@@ -456,7 +466,15 @@ component SettingsCard inherits Rectangle {
                 color: Theme.text-muted;
                 font-size: Theme.font-xs;
                 wrap: word-wrap;
-                max-width: 480px;
+                // Measured at its real cap (L74): at a guessed width the
+                // hint's preferred height is one line short when it wraps
+                // to two, and the card's first row lands across its second
+                // line. The RowLabel hint below is pinned the same way.
+                // The cap follows the card down (min): at the minimum
+                // window the card is narrower than 480 px and a fixed pin
+                // would spill the hint past its right edge.
+                width: min(480px, root.width - 2 * Theme.space-5);
+                height: self.preferred-height;
             }
         }
 

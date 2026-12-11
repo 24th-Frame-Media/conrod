@@ -107,6 +107,10 @@ component DevField inherits Rectangle {
     min-height: self.preferred-height;
     max-height: self.preferred-height;
     if data.changed: Rectangle {
+        // Pinned to the field's left edge (L74), as in SettingRow:
+        // unplaced, the bar sat at the row's centre.
+        x: 0px;
+        y: 0px;
         width: 2px;
         height: parent.height;
         background: Theme.accent;
