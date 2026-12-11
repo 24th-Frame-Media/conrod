@@ -45,7 +45,7 @@ use conrod_view::shoot_save::{
 use conrod_view::subjects::{subject_words, SubjectWords};
 use conrod_view::types::{Job, Settings};
 use conrod_view::vision::{album_vision_choice, album_vision_hint, next_album_vision};
-use conrod_view::wizard::{shoot_type_hint, shoot_type_label, shoot_type_options};
+use conrod_view::wizard::{shoot_type_hint, shoot_type_options};
 
 use crate::bridge::exec::Exec;
 use crate::bridge::EngineApi;
@@ -214,25 +214,22 @@ impl ShootCtl {
             .into(),
         );
 
-        // Only the presets the backend still offers, in the engine's order; the
-        // chosen one stays listed even when it was disabled since, so an album
-        // keeps showing the type it was imported with.
-        let options = shoot_type_options(Some(&draft.globals));
-        let mut ids: Vec<SharedString> = Vec::new();
-        let mut labels: Vec<SharedString> = Vec::new();
-        for option in options.iter().filter(|option| option.enabled) {
-            ids.push(option.id.clone().into());
-            labels.push(option.label.clone().into());
-        }
-        let mut at = ids
+        // Only the presets the engine offers, in the engine's order; the chosen
+        // one stays listed even when it was turned off since, so an album keeps
+        // showing the type it was imported with.
+        let options = shoot_type_options(Some(&draft.globals), Some(&draft.profile));
+        let ids: Vec<SharedString> = options
             .iter()
-            .position(|id| id.as_str() == draft.profile)
+            .map(|option| option.id.clone().into())
+            .collect();
+        let labels: Vec<SharedString> = options
+            .iter()
+            .map(|option| option.label.clone().into())
+            .collect();
+        let at = options
+            .iter()
+            .position(|option| option.id == draft.profile)
             .map(|index| index as i32);
-        if at.is_none() {
-            ids.push(draft.profile.clone().into());
-            labels.push(shoot_type_label(&draft.profile).into());
-            at = Some(ids.len() as i32 - 1);
-        }
         state.set_shoot_options(model(ids));
         state.set_shoot_labels(model(labels));
         state.set_shoot_current(at.unwrap_or(0));
@@ -1114,14 +1111,17 @@ mod tests {
     fn a_new_shoot_type_rewrites_what_conrod_will_do_and_the_shoot_s_words() {
         let app = page(true);
         let state = app.global::<ShootSettingsState>();
-        let wedding = shoot_at(&app, "wedding");
-        state.invoke_shoot_picked(wedding);
-        assert_eq!(state.get_policy_title(), "For weddings, Conrod will");
-        assert_eq!(state.get_shoot_hint(), "Couple, guests, expressions");
-        // A wedding reads people, never race numbers or tyre smoke.
+        let meet = shoot_at(&app, "motorsport-meet");
+        state.invoke_shoot_picked(meet);
+        assert_eq!(state.get_policy_title(), "For meet (cars), Conrod will");
+        assert_eq!(
+            state.get_shoot_hint(),
+            "Parked cars or bikes, owners and badges"
+        );
+        // A meet reads plates and vehicle data, never race numbers.
         assert!(!row(&group(&app, "Read"), "numbers").ticked);
-        assert!(!state.get_action_hint().contains("tyre smoke"));
-        assert_eq!(state.get_group_label(), "Group subjects by visual likeness");
+        assert!(state.get_action_hint().contains("tyre smoke"));
+        assert_eq!(state.get_group_label(), "Group vehicles by visual likeness");
         // The blur choices follow the new type's own default.
         assert_eq!(
             state.get_blur_labels().row_data(2).unwrap(),

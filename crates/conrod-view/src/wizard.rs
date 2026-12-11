@@ -7,6 +7,7 @@
 //! then the type's own policy; see `Lanes::resolve_with`); this builds the
 //! profile and previews its effect with the same rules.
 
+use conrod_core::profile::ShootPreset;
 use serde_json::{Map, Value};
 
 use crate::i18n::{t, tx, AUTO, LOCALES};
@@ -396,38 +397,69 @@ fn group_of(preset: &str) -> Option<(&'static Group, Option<&'static Choice>)> {
     None
 }
 
-/// Whether the backend still offers a preset. The engine's capability table
-/// (`settings.preset_overrides`, preset id → enabled) decides; a preset it does
-/// not mention stays on, which is how all of them start.
-fn preset_enabled(settings: Option<&Value>, preset: &str) -> bool {
+/// The engine's settings as the typed struct the capability registry reads.
+/// Every screen holds its settings as JSON, so this is the only bridge the
+/// pickers need; anything serde cannot read falls back to the defaults, where
+/// each registry entry answers for itself.
+fn engine_settings(settings: Option<&Value>) -> conrod_core::settings::Settings {
     settings
-        .and_then(|settings| settings.get("preset_overrides"))
-        .and_then(|overrides| overrides.get(preset))
-        .and_then(Value::as_bool)
-        .unwrap_or(true)
+        .and_then(|value| serde_json::from_value(value.clone()).ok())
+        .unwrap_or_default()
 }
 
-/// The shoot types a picker offers, in the groups the Import sheet uses: each
-/// group's general preset first, then its types. Flat, because Slint's menus
-/// draw no `optgroup` headings. `Auto` is absent: it is an album state, and the
-/// engine's profile takes only real presets.
-pub fn shoot_type_options(settings: Option<&Value>) -> Vec<ShootTypeOption> {
-    let mut options = Vec::new();
-    for group in WIZARD_GROUPS.iter() {
-        options.push(ShootTypeOption {
-            id: group.id.to_string(),
-            label: general_label(group),
-            hint: t(group.hint, None, None),
-            enabled: preset_enabled(settings, group.id),
-        });
-        for choice in group.choices.iter().filter(|choice| choice.id != group.id) {
+/// Whether the engine still offers a preset: the photographer's override wins
+/// (`Settings.preset_overrides`), else the capability registry's default
+/// (`conrod_core::capabilities`). An id the registry does not know stays
+/// offered, because nothing in the table has turned it off.
+pub fn preset_enabled(settings: Option<&Value>, preset: &str) -> bool {
+    match ShootPreset::from_name(preset) {
+        Some(preset) => {
+            conrod_core::capabilities::preset_enabled(preset, &engine_settings(settings))
+        }
+        None => true,
+    }
+}
+
+/// The shoot types a picker offers: the ones the engine still offers, in the
+/// groups the Import sheet uses (each group's general preset first, then its
+/// types). `current` stays listed even when it was turned off since, flagged
+/// `enabled: false`, so an album keeps showing the type it already has.
+///
+/// Flat, because Slint's menus draw no `optgroup` headings. `Auto` is absent:
+/// it is an album state, and the engine's profile takes only real presets.
+pub fn shoot_type_options(settings: Option<&Value>, current: Option<&str>) -> Vec<ShootTypeOption> {
+    let current = current.unwrap_or_default();
+    let mut options: Vec<ShootTypeOption> = Vec::new();
+    let mut offer = |id: &'static str, label: String, hint: String| {
+        let enabled = preset_enabled(settings, id);
+        if enabled || id == current {
             options.push(ShootTypeOption {
-                id: choice.id.to_string(),
-                label: child_label(group, choice),
-                hint: t(choice.hint, None, None),
-                enabled: preset_enabled(settings, choice.id),
+                id: id.to_string(),
+                label,
+                hint,
+                enabled,
             });
         }
+    };
+    for group in WIZARD_GROUPS.iter() {
+        offer(group.id, general_label(group), t(group.hint, None, None));
+        for choice in group.choices.iter().filter(|choice| choice.id != group.id) {
+            offer(
+                choice.id,
+                child_label(group, choice),
+                t(choice.hint, None, None),
+            );
+        }
+    }
+    // A stored type the groups do not name (an older album's id) still has to
+    // show, so the picker never falls back to someone else's shoot type.
+    if !current.is_empty() && !options.iter().any(|option| option.id == current) {
+        options.push(ShootTypeOption {
+            id: current.to_string(),
+            label: current.to_string(),
+            hint: String::new(),
+            enabled: preset_enabled(settings, current),
+        });
     }
     options
 }
@@ -1033,46 +1065,84 @@ mod tests {
     }
 
     #[test]
-    fn the_shoot_type_picker_lists_the_backends_enabled_presets_group_by_group() {
-        let all = shoot_type_options(None);
-        assert_eq!(all.len(), 40);
+    fn the_shoot_type_picker_lists_only_the_presets_the_engine_offers() {
+        // The registry's default is the vehicle presets plus the Mix album
+        // state; the people, event and mixed types have no trained reader.
+        let listed = shoot_type_options(None, None);
+        assert_eq!(listed.len(), 14, "13 vehicle presets and Mix");
+        assert!(listed.iter().all(|option| option.enabled));
+        assert!(!listed.iter().any(|option| option.id == "wedding"));
+        assert!(!listed.iter().any(|option| option.id == "landscape"));
         // Each group's general preset comes first, named as Import names it.
-        assert_eq!(all[0].id, "motorsport");
-        assert_eq!(all[0].label, "Motorsport · general");
-        assert_eq!(all[1].id, "motorsport-track");
-        assert_eq!(all[1].label, "Motorsport · Track days");
-        assert!(all.iter().all(|option| option.enabled));
+        assert_eq!(listed[0].id, "motorsport");
+        assert_eq!(listed[0].label, "Motorsport · general");
+        assert_eq!(listed[1].id, "motorsport-track");
+        assert_eq!(listed[1].label, "Motorsport · Track days");
         // A group with its own general name says so ("Heavy vehicles").
-        let vehicles = all
+        let vehicles = listed
             .iter()
             .find(|option| option.id == "heavy-vehicle")
             .expect("the Vehicles group");
         assert_eq!(vehicles.label, "Heavy vehicles");
+        // The Mixed album state stays offered; its concrete types do not.
+        assert!(listed.iter().any(|option| option.id == "mix"));
+        assert!(!listed.iter().any(|option| option.id == "street"));
         // Nothing is duplicated, and every id is one the engine stores.
         let unique: std::collections::BTreeSet<&str> =
-            all.iter().map(|option| option.id.as_str()).collect();
-        assert_eq!(unique.len(), all.len());
-        for option in all.iter() {
+            listed.iter().map(|option| option.id.as_str()).collect();
+        assert_eq!(unique.len(), listed.len());
+        for option in listed.iter() {
             assert!(
-                conrod_core::profile::ShootPreset::from_name(&option.id).is_some(),
+                ShootPreset::from_name(&option.id).is_some(),
                 "{}",
                 option.id
             );
         }
-        // The backend disables a preset and the picker carries the flag, not a
-        // filtered list: the screen shows every entry and offers only the on ones.
-        let settings = json!({ "preset_overrides": { "motorsport-track": false } });
-        let listed = shoot_type_options(Some(&settings));
-        assert_eq!(listed.len(), 40);
-        let off = listed
+    }
+
+    #[test]
+    fn a_photographer_s_override_turns_a_type_on_or_off() {
+        // An override can turn a disabled type back on: it then takes its place
+        // in its group, flagged enabled.
+        let weddings = json!({ "preset_overrides": { "wedding": true } });
+        let listed = shoot_type_options(Some(&weddings), None);
+        let wedding = listed
             .iter()
-            .find(|option| option.id == "motorsport-track")
-            .expect("the disabled entry");
-        assert!(!off.enabled);
-        assert!(listed
+            .find(|option| option.id == "wedding")
+            .expect("Wedding is re-enabled");
+        assert!(wedding.enabled);
+        assert_eq!(wedding.label, "Events & sport · Weddings");
+        assert_eq!(listed.len(), 15);
+
+        // An override can turn an enabled type off: it leaves the list.
+        let no_cars = json!({ "preset_overrides": { "motorsport": false } });
+        let listed = shoot_type_options(Some(&no_cars), None);
+        assert!(!listed.iter().any(|option| option.id == "motorsport"));
+        assert!(listed.iter().any(|option| option.id == "motorsport-track"));
+        assert_eq!(listed.len(), 13);
+    }
+
+    #[test]
+    fn a_current_type_the_engine_turned_off_stays_listed_and_is_flagged() {
+        let no_wedding = json!({ "preset_overrides": { "wedding": false } });
+        // Without a current type, nothing disabled is listed.
+        assert!(!shoot_type_options(Some(&no_wedding), None)
             .iter()
-            .filter(|option| option.id != "motorsport-track")
-            .all(|option| option.enabled));
+            .any(|option| option.id == "wedding"));
+        // The album's own type stays, at its group position, flagged off.
+        let listed = shoot_type_options(Some(&no_wedding), Some("wedding"));
+        let wedding = listed
+            .iter()
+            .find(|option| option.id == "wedding")
+            .expect("the album's type stays visible");
+        assert!(!wedding.enabled);
+        assert_eq!(wedding.label, "Events & sport · Weddings");
+        assert!(listed.iter().filter(|option| option.enabled).count() == 14);
+        // An id the groups do not name is appended rather than dropped.
+        let unknown = shoot_type_options(None, Some("something-new"));
+        let last = unknown.last().expect("the stored type");
+        assert_eq!(last.id, "something-new");
+        assert_eq!(last.label, "something-new");
     }
 
     #[test]

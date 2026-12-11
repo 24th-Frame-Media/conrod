@@ -45,7 +45,7 @@ use conrod_view::review::filename;
 use conrod_view::settings::{
     strictness_hint, strictness_id, strictness_index, strictness_stops, DEFAULT_STRICTNESS,
 };
-use conrod_view::wizard::{profile_of, shoot_type_hint, shoot_type_label, shoot_type_options};
+use conrod_view::wizard::{profile_of, shoot_type_hint, shoot_type_options};
 use conrod_view::workflow::{workflow_hint, workflow_mode_of, WORKFLOW_OPTIONS};
 
 use crate::bridge::exec::Exec;
@@ -343,25 +343,22 @@ impl ImportCtl {
         state.set_folder(draft.folder.clone().into());
         state.set_album(draft.album.clone().into());
 
-        // Only the presets the backend still offers, in the engine's order; the
-        // chosen one stays listed even when it was disabled since, so an album
-        // keeps showing the type it was imported with.
-        let options = shoot_type_options(Some(&draft.settings));
-        let mut ids: Vec<SharedString> = Vec::new();
-        let mut labels: Vec<SharedString> = Vec::new();
-        for option in options.iter().filter(|option| option.enabled) {
-            ids.push(option.id.clone().into());
-            labels.push(option.label.clone().into());
-        }
-        let mut at = ids
+        // Only the presets the engine offers, in the engine's order; the chosen
+        // one stays listed even when it was turned off since, so an album keeps
+        // showing the type it was imported with.
+        let options = shoot_type_options(Some(&draft.settings), Some(&draft.shoot));
+        let ids: Vec<SharedString> = options
             .iter()
-            .position(|id| id.as_str() == draft.shoot)
+            .map(|option| option.id.clone().into())
+            .collect();
+        let labels: Vec<SharedString> = options
+            .iter()
+            .map(|option| option.label.clone().into())
+            .collect();
+        let at = options
+            .iter()
+            .position(|option| option.id == draft.shoot)
             .map(|index| index as i32);
-        if at.is_none() {
-            ids.push(draft.shoot.clone().into());
-            labels.push(shoot_type_label(&draft.shoot).into());
-            at = Some(ids.len() as i32 - 1);
-        }
         state.set_shoot_options(model(ids));
         state.set_shoot_labels(model(labels));
         state.set_shoot_current(at.unwrap_or(0));
@@ -1125,17 +1122,17 @@ mod tests {
         let options = state.get_shoot_options();
         let labels = state.get_shoot_labels();
         let at = (0..options.row_count())
-            .find(|index| options.row_data(*index).as_deref() == Some("wedding"))
-            .expect("the wedding preset is offered");
-        assert!(labels
-            .row_data(at)
-            .unwrap()
-            .starts_with("Events & sport · "));
+            .find(|index| options.row_data(*index).as_deref() == Some("motorsport-meet"))
+            .expect("the meet preset is offered");
+        assert_eq!(labels.row_data(at).unwrap(), "Vehicles · Meet (Cars)");
         state.invoke_shoot_picked(at as i32);
-        assert_eq!(state.get_shoot_hint(), "Couple, guests, expressions");
+        assert_eq!(
+            state.get_shoot_hint(),
+            "Parked cars or bikes, owners and badges"
+        );
         let sentence = state.get_policy_line();
         assert!(
-            sentence.starts_with("For Weddings, Conrod will "),
+            sentence.starts_with("For Meet (Cars), Conrod will "),
             "{sentence}"
         );
         assert!(
