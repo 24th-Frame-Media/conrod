@@ -66,12 +66,11 @@ thread_local! {
 }
 
 /// The shoot types the wizard offers to pick: the bridge's own list, with the
-/// ones the backend turns off left out.
+/// ones the engine turns off left out.
 ///
-/// The engine's capability table is not in the engine yet; `conrod-view` reads
-/// the planned `Settings.preset_overrides` (preset id → enabled, absent = on)
-/// in `shoot_type_options`, and every picker shares that one source. The
-/// wizard still needs the ids alone, in its group order.
+/// The capability registry decides (`conrod_view::wizard::shoot_type_options`,
+/// straight from `conrod_core::capabilities`), and every picker shares that one
+/// source. The wizard still needs the ids alone, in its group order.
 pub fn enabled_presets(settings: Option<&Settings>) -> Vec<&'static str> {
     let as_value = settings.map(|settings| {
         Value::Object(
@@ -81,7 +80,7 @@ pub fn enabled_presets(settings: Option<&Settings>) -> Vec<&'static str> {
                 .collect(),
         )
     });
-    let offered = shoot_type_options(as_value.as_ref());
+    let offered = shoot_type_options(as_value.as_ref(), None);
     wizard_presets()
         .into_iter()
         .filter(|id| {
@@ -151,7 +150,11 @@ fn groups(settings: &Settings, selected: &[String]) -> Vec<WizardGroup> {
             let chips: Vec<WizardChip> = group
                 .choices
                 .iter()
-                .filter(|choice| enabled.contains(&choice.id))
+                // A type the engine has turned off stays on screen while the
+                // profile still selects it, so the answer can be changed here.
+                .filter(|choice| {
+                    enabled.contains(&choice.id) || selected.iter().any(|id| id == choice.id)
+                })
                 .map(|choice| WizardChip {
                     id: choice.id.into(),
                     text: t(choice.title, None, None).into(),
@@ -1504,19 +1507,26 @@ mod tests {
     }
 
     #[test]
-    fn enabled_presets_are_the_bridge_list_until_the_engine_turns_one_off() {
-        let all = enabled_presets(None);
-        assert_eq!(all.len(), wizard_presets().len(), "every preset, no list");
+    fn enabled_presets_are_the_registry_default_until_an_override_says_otherwise() {
+        let default = enabled_presets(None);
+        assert_eq!(default.len(), 14, "13 vehicle presets and Mix");
+        assert!(default.contains(&"motorsport"));
+        assert!(default.contains(&"mix"));
+        assert!(!default.contains(&"portrait"));
+        assert!(!default.contains(&"wedding"));
         let mut settings = Settings::new();
         settings.insert(
             "preset_overrides".into(),
-            json!({ "motorsport": false, "portrait": false }),
+            json!({ "motorsport": false, "wedding": true }),
         );
         let some = enabled_presets(Some(&settings));
         assert!(!some.contains(&"motorsport"));
-        assert!(!some.contains(&"portrait"));
-        assert!(some.contains(&"street"));
-        assert_eq!(some.len(), all.len() - 2);
+        assert!(some.contains(&"wedding"));
+        assert!(
+            !some.contains(&"portrait"),
+            "a type with no override stays off"
+        );
+        assert_eq!(some.len(), default.len());
     }
 
     /// Every control on the first screen says what it is: a screen reader, and
@@ -1558,7 +1568,7 @@ mod tests {
             }
             ControlFlow::Continue(())
         });
-        assert!(counted >= 40, "only {counted} controls on the first screen");
+        assert!(counted >= 20, "only {counted} controls on the first screen");
         assert!(unnamed.is_empty(), "controls with no name: {unnamed:#?}");
 
         // The pieces the spec lists are built, not just named somewhere.
@@ -1569,9 +1579,20 @@ mod tests {
             "Motorsport",
             "Track days",
             "Mixed",
+            "Heavy vehicles",
         ] {
             assert!(at(&app, label).is_some(), "{label} is on the first screen");
         }
+        // Only the shoot types the engine offers are drawn: the registry turns
+        // the rest off until a reader for them exists.
+        assert!(
+            at(&app, "Weddings").is_none(),
+            "a shoot type with no trained reader is not a chip"
+        );
+        assert!(
+            at(&app, "Landscape").is_none(),
+            "a shoot type with no trained reader is not a chip"
+        );
     }
 
     /// Next and Back move through the five screens, and the head follows.

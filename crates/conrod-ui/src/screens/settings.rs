@@ -14,7 +14,6 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use conrod_view::settings as catalog;
-use conrod_view::wizard::WIZARD_GROUPS;
 use serde_json::{Map, Value};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
@@ -25,7 +24,7 @@ use crate::{App, AppState, SettingsCardData, SettingsNavRow, SettingsRowData, Se
 
 /// One option of the shoot-type picker: the engine id and the words shown.
 struct Preset {
-    id: &'static str,
+    id: String,
     label: String,
 }
 
@@ -36,7 +35,6 @@ struct Controller {
     query: String,
     /// Advanced groups the person has opened.
     open: std::collections::BTreeSet<String>,
-    presets: Vec<Preset>,
     dev_home: String,
     dev_path: String,
 }
@@ -77,7 +75,6 @@ pub fn install(
         active,
         query: String::new(),
         open: std::collections::BTreeSet::new(),
-        presets: presets(),
         dev_home: if dev {
             conrod_view::dev_info::display_home(Some(&root.to_string_lossy()))
         } else {
@@ -527,13 +524,16 @@ impl Controller {
         let text = word(&value);
         let (options, labels, index): (Vec<SharedString>, Vec<SharedString>, i32) =
             if field.kind == catalog::FieldKind::Profile {
-                let options: Vec<SharedString> = self.presets.iter().map(|p| p.id.into()).collect();
-                let labels: Vec<SharedString> = self
-                    .presets
+                let presets = presets(&self.draft, &text);
+                let options: Vec<SharedString> = presets
                     .iter()
-                    .map(|p| p.label.clone().into())
+                    .map(|preset| preset.id.clone().into())
                     .collect();
-                let at = self.presets.iter().position(|p| p.id == text);
+                let labels: Vec<SharedString> = presets
+                    .iter()
+                    .map(|preset| preset.label.clone().into())
+                    .collect();
+                let at = presets.iter().position(|preset| preset.id == text);
                 (options, labels, at.map_or(0, |at| at as i32))
             } else {
                 (
@@ -660,17 +660,17 @@ fn word(value: &Value) -> String {
     }
 }
 
-/// The shoot types the profile row offers. The engine's enabled list is not
-/// on this branch yet (`capabilities::enabled_presets`); the wizard's groups
-/// are the import sheet's own list until it is.
-fn presets() -> Vec<Preset> {
-    WIZARD_GROUPS
-        .iter()
-        .flat_map(|group| {
-            group.choices.iter().map(move |choice| Preset {
-                id: choice.id,
-                label: format!("{} · {}", group.title, choice.title),
-            })
+/// The shoot types the profile row offers: the ones the engine still offers,
+/// plus the stored one when it was turned off since, so a Settings file keeps
+/// showing the type it scans with. The capability registry decides
+/// (`conrod_core::capabilities`), as it does for every picker.
+fn presets(settings: &Map<String, Value>, current: &str) -> Vec<Preset> {
+    let settings = Value::Object(settings.clone());
+    conrod_view::wizard::shoot_type_options(Some(&settings), Some(current))
+        .into_iter()
+        .map(|option| Preset {
+            id: option.id,
+            label: option.label,
         })
         .collect()
 }
@@ -1066,7 +1066,6 @@ mod tests {
             active: "culling".into(),
             query: String::new(),
             open: Default::default(),
-            presets: presets(),
             dev_home: String::new(),
             dev_path: String::new(),
         };
