@@ -1,17 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Adapted from greycard crates/greycard-slint/ui/app.slint @0f3e037
 
-//! The frameless window's chrome: the title strip's drag, the edge resize and
-//! the maximize toggle, through winit's own window where Slint's backend
-//! exposes it; the theme toggle; and the helper that reports the window's
-//! maximized state back to the title bar.
+//! The frameless window's chrome: the title strip's double-click maximize, the
+//! edge resize and the maximize toggle, through winit's own window where
+//! Slint's backend exposes it; the theme toggle; and the helper that reports
+//! the window's maximized state back to the title bar. The strip's drag itself
+//! is Slint's `WindowMoveArea` (`ui/panel/titlebar.slint`), which asks the
+//! backend to move the window; starting the move from a press-side callback
+//! here is what L73 removed, because on Wayland the compositor's move grab
+//! takes the pointer device away and the release never comes back, leaving
+//! the pressing TouchArea's mouse grab stuck on for good.
 //!
 //! The callbacks come from `ui/panel/titlebar.slint` and are forwarded by the
 //! window (`ui/app.slint`). A backend with no winit window (the headless test
 //! backend) falls back to Slint's own `set_maximized`/`is_maximized`, so the
 //! same wiring builds and runs under `cargo test`.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use slint::{ComponentHandle, SharedString};
@@ -23,24 +28,13 @@ use crate::{App, Chrome, Theme};
 /// the resize filter sees every later change.
 pub fn install(app: &App) {
     sync_maximized(app);
+    watch_strip_double_click(app);
 
-    {
-        let weak = app.as_weak();
-        app.on_window_drag(move || {
-            let Some(app) = weak.upgrade() else { return };
-            use slint::winit_030::WinitWindowAccessor;
-            let _ = app.window().with_winit_window(|window| {
-                let _ = window.drag_window();
-            });
-        });
-    }
     {
         let weak = app.as_weak();
         app.on_maximize_toggle(move || {
             let Some(app) = weak.upgrade() else { return };
-            let next = !maximized(&app);
-            app.window().set_maximized(next);
-            sync_maximized(&app);
+            toggle_maximize(&app);
         });
     }
     {
@@ -104,6 +98,112 @@ pub fn install(app: &App) {
     }
 }
 
+/// Flip the maximized state and report it to the strip, whoever asked: the
+/// middle window button or a double-click on the strip itself.
+fn toggle_maximize(app: &App) {
+    let next = !maximized(app);
+    app.window().set_maximized(next);
+    sync_maximized(app);
+}
+
+// ── The strip's double-click ───────────────────────────────────────────
+//
+// The strip's drag is a `WindowMoveArea`, which has no double-click of its
+// own, so the double-click maximize it used to get from its TouchArea is
+// watched for here, on the window's winit events: two left presses inside the
+// strip, close together in time and place, away from the theme button and
+// the window controls. Positions are winit's physical pixels; `scale` and
+// `width` (the window's physical width) turn the strip's logical measures
+// into them.
+
+thread_local! {
+    /// The app the watcher toggles, refreshed by every `install`.
+    static STRIP_APP: RefCell<Option<slint::Weak<App>>> = const { RefCell::new(None) };
+    /// Whether the winit-event subscription is in. `window_events` keeps one
+    /// filter per window and appends handlers, so a second `install` must not
+    /// add another copy (two copies would toggle twice, i.e. not at all).
+    static STRIP_WATCHING: Cell<bool> = const { Cell::new(false) };
+    /// The pointer's last physical position, from `CursorMoved` (a press
+    /// carries no position of its own).
+    static STRIP_CURSOR: Cell<(f64, f64)> = const { Cell::new((0.0, 0.0)) };
+    /// The last press in the strip: physical position and when.
+    static STRIP_LAST_PRESS: Cell<Option<(f64, f64, std::time::Instant)>> = const { Cell::new(None) };
+}
+
+/// Whether `pos` (physical px) starts the second half of a strip double-click
+/// after `prev`, in a window `width` physical px wide at `scale`.
+fn strip_double_press(
+    prev: Option<(f64, f64, std::time::Instant)>,
+    pos: (f64, f64),
+    now: std::time::Instant,
+    scale: f64,
+    width: f64,
+) -> bool {
+    if !in_strip(pos, scale, width) {
+        return false;
+    }
+    let Some((px, py, at)) = prev else { return false };
+    if now.duration_since(at) > std::time::Duration::from_millis(450) {
+        return false;
+    }
+    let dx = pos.0 - px;
+    let dy = pos.1 - py;
+    dx * dx + dy * dy <= (8.0 * scale).powi(2)
+}
+
+/// Whether `pos` is on the strip's free area: the top 40 logical px, clear of
+/// the theme button (30 px wide, its right edge 188 px from the window's
+/// right edge) and of the window controls (138 px at the right edge).
+fn in_strip(pos: (f64, f64), scale: f64, width: f64) -> bool {
+    let (x, y) = pos;
+    if y >= 40.0 * scale || x >= width - 138.0 * scale {
+        return false;
+    }
+    !(x >= width - 188.0 * scale && x < width - 158.0 * scale)
+}
+
+/// Subscribe the strip double-click watcher once for this thread.
+fn watch_strip_double_click(app: &App) {
+    STRIP_APP.with(|slot| *slot.borrow_mut() = Some(app.as_weak()));
+    if STRIP_WATCHING.with(Cell::get) {
+        return;
+    }
+    STRIP_WATCHING.with(|on| on.set(true));
+    crate::window_events::on_window_event(app, |window, event| {
+        use slint::winit_030::winit::event::{ElementState, MouseButton, WindowEvent};
+        match event {
+            WindowEvent::CursorMoved { position, .. } => {
+                STRIP_CURSOR.with(|cursor| cursor.set((position.x, position.y)));
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Left,
+                ..
+            } => {
+                let pos = STRIP_CURSOR.with(Cell::get);
+                let scale = window.scale_factor() as f64;
+                let width = window.size().width as f64;
+                let now = std::time::Instant::now();
+                let prev = STRIP_LAST_PRESS.with(Cell::get);
+                if strip_double_press(prev, pos, now, scale, width) {
+                    STRIP_LAST_PRESS.with(|slot| slot.set(None));
+                    let app = STRIP_APP
+                        .with(|slot| slot.borrow().clone())
+                        .and_then(|weak| weak.upgrade());
+                    if let Some(app) = app {
+                        toggle_maximize(&app);
+                    }
+                } else if in_strip(pos, scale, width) {
+                    STRIP_LAST_PRESS.with(|slot| slot.set(Some((pos.0, pos.1, now))));
+                } else {
+                    STRIP_LAST_PRESS.with(|slot| slot.set(None));
+                }
+            }
+            _ => {}
+        }
+    });
+}
+
 /// Whether the window is maximized: winit's own view of the window when there
 /// is one, Slint's held state otherwise.
 pub fn maximized(app: &App) -> bool {
@@ -160,5 +260,55 @@ mod tests {
         )
         .count();
         assert_eq!(controls, 1, "the window controls are one named group");
+    }
+
+    /// The strip's double-click: two quick, close presses on the free strip
+    /// count; a slow pair, a far pair, a press below the strip, on the theme
+    /// button or on the window controls do not.
+    #[test]
+    fn strip_double_press_needs_two_quick_close_presses_on_the_free_strip() {
+        use super::strip_double_press;
+        use std::time::{Duration, Instant};
+        let t0 = Instant::now();
+        let (scale, width) = (1.0, 1440.0);
+        let first = Some((720.0, 20.0, t0));
+        assert!(
+            !strip_double_press(None, (720.0, 20.0), t0, scale, width),
+            "one press is not a double-click"
+        );
+        assert!(
+            strip_double_press(first, (722.0, 21.0), t0 + Duration::from_millis(200), scale, width),
+            "a second press close by, soon after, is"
+        );
+        assert!(
+            !strip_double_press(first, (720.0, 20.0), t0 + Duration::from_millis(600), scale, width),
+            "too slow"
+        );
+        assert!(
+            !strip_double_press(first, (760.0, 20.0), t0 + Duration::from_millis(100), scale, width),
+            "too far away"
+        );
+        assert!(
+            !strip_double_press(Some((720.0, 60.0, t0)), (720.0, 60.0), t0, scale, width),
+            "below the strip"
+        );
+        assert!(
+            !strip_double_press(Some((1400.0, 20.0, t0)), (1400.0, 20.0), t0, scale, width),
+            "on the window controls"
+        );
+        assert!(
+            !strip_double_press(Some((1267.0, 20.0, t0)), (1267.0, 20.0), t0, scale, width),
+            "on the theme button"
+        );
+        assert!(
+            strip_double_press(
+                Some((1440.0, 40.0, t0)),
+                (1441.0, 40.0),
+                t0 + Duration::from_millis(50),
+                2.0,
+                2880.0,
+            ),
+            "the same measures scale with the display (720, 20 logical at 2x)"
+        );
     }
 }

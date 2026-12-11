@@ -8,7 +8,8 @@
 // TitleBar.tsx and styles/base.css): the brand mark and wordmark, an optional
 // dev cluster, the breadcrumbs, the theme toggle and the window controls, with
 // the running task's hairline along the bottom edge. Every part that is not a
-// control drags the window; a double-click on it toggles maximize.
+// control drags the window; a double-click on the strip toggles maximize
+// (watched for in `src/shell/chrome.rs`).
 //
 // `Chrome.maximized` is kept current by `src/shell/chrome.rs`, whose resize and
 // maximize handlers read the winit window back after each change.
@@ -46,7 +47,6 @@ export component TitleBar inherits Rectangle {
 
     callback crumb-clicked(int);
     callback theme-toggled();
-    callback window-drag();
     callback maximize-toggle();
     callback minimise();
     callback close-window();
@@ -65,18 +65,21 @@ export component TitleBar inherits Rectangle {
         background: Theme.surface;
     }
 
-    // The strip's free area: a press moves the window, as a native title bar
-    // does, and a double-click maximizes. Controls declared after it take
-    // their own presses first.
-    title-area := TouchArea {
+    // The strip's free area: press and drag moves the window, as a native
+    // title bar does. Controls declared after it take their own presses first.
+    //
+    // This must be a `WindowMoveArea`, not a TouchArea calling a drag on the
+    // press (L73): a TouchArea grabs the mouse on press, and on Wayland the
+    // compositor's move grab takes the pointer device away from the surface
+    // (xdg-shell: it loses the device focus, with no guarantee of return), so
+    // the button release never arrives, the grab never clears, and every
+    // later press anywhere routes back here and drags instead of reaching a
+    // control. `WindowMoveArea` does not grab: a plain press is passed on,
+    // and the move starts only once the pointer travels past its threshold.
+    // The strip's double-click maximize is watched for in `chrome.rs`.
+    WindowMoveArea {
         width: 100%;
         height: 100%;
-        double-clicked => { root.maximize-toggle(); }
-        pointer-event(e) => {
-            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
-                root.window-drag();
-            }
-        }
     }
 
     // The development marker, the 2 px amber line React gives the top edge.
@@ -356,6 +359,34 @@ export component TitleBar inherits Rectangle {
     }
 }
 
+/// One edge cell of the resize border. The resize starts only once the
+/// pressed pointer travels past a small threshold, never on the press itself
+/// (L73): a TouchArea grabs the mouse on press, and on Wayland the
+/// compositor's resize grab takes the pointer device away (xdg-shell), so
+/// the release never arrives and the grab would stick, routing every later
+/// press to this cell. Past the threshold the compositor owns the drag; a
+/// plain press-and-release on the cell does nothing.
+component EdgeCell inherits TouchArea {
+    in property <int> direction;
+    callback go(int);
+    property <bool> started;
+    pointer-event(e) => {
+        if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+            self.started = false;
+        } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+            self.started = false;
+        }
+    }
+    moved => {
+        if (self.pressed && !self.started
+            && (abs(self.mouse-x - self.pressed-x) > 6px
+                || abs(self.mouse-y - self.pressed-y) > 6px)) {
+            self.started = true;
+            root.go(root.direction);
+        }
+    }
+}
+
 /// The frameless window's resize border: 4 px round the window, each edge and
 /// corner with its own cursor and its own direction for `drag_resize_window`,
 /// numbered 0..7 clockwise from the north-west as the spike proved. It covers
@@ -367,100 +398,76 @@ export component WindowEdges inherits Rectangle {
     height: 100%;
     background: transparent;
 
-    north := TouchArea {
+    EdgeCell {
         x: 4px;
         y: 0;
         width: parent.width - 8px;
         height: 4px;
         mouse-cursor: n-resize;
-        pointer-event(e) => {
-            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
-                root.resize-window(0);
-            }
-        }
+        direction: 0;
+        go(d) => { root.resize-window(d); }
     }
-    corner-ne := TouchArea {
+    EdgeCell {
         x: parent.width - 4px;
         y: 0;
         width: 4px;
         height: 4px;
         mouse-cursor: ne-resize;
-        pointer-event(e) => {
-            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
-                root.resize-window(1);
-            }
-        }
+        direction: 1;
+        go(d) => { root.resize-window(d); }
     }
-    east := TouchArea {
+    EdgeCell {
         x: parent.width - 4px;
         y: 4px;
         width: 4px;
         height: parent.height - 8px;
         mouse-cursor: e-resize;
-        pointer-event(e) => {
-            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
-                root.resize-window(2);
-            }
-        }
+        direction: 2;
+        go(d) => { root.resize-window(d); }
     }
-    corner-se := TouchArea {
+    EdgeCell {
         x: parent.width - 4px;
         y: parent.height - 4px;
         width: 4px;
         height: 4px;
         mouse-cursor: se-resize;
-        pointer-event(e) => {
-            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
-                root.resize-window(3);
-            }
-        }
+        direction: 3;
+        go(d) => { root.resize-window(d); }
     }
-    south := TouchArea {
+    EdgeCell {
         x: 4px;
         y: parent.height - 4px;
         width: parent.width - 8px;
         height: 4px;
         mouse-cursor: s-resize;
-        pointer-event(e) => {
-            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
-                root.resize-window(4);
-            }
-        }
+        direction: 4;
+        go(d) => { root.resize-window(d); }
     }
-    corner-sw := TouchArea {
+    EdgeCell {
         x: 0;
         y: parent.height - 4px;
         width: 4px;
         height: 4px;
         mouse-cursor: sw-resize;
-        pointer-event(e) => {
-            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
-                root.resize-window(5);
-            }
-        }
+        direction: 5;
+        go(d) => { root.resize-window(d); }
     }
-    west := TouchArea {
+    EdgeCell {
         x: 0;
         y: 4px;
         width: 4px;
         height: parent.height - 8px;
         mouse-cursor: w-resize;
-        pointer-event(e) => {
-            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
-                root.resize-window(6);
-            }
-        }
+        direction: 6;
+        go(d) => { root.resize-window(d); }
     }
-    corner-nw := TouchArea {
+    EdgeCell {
         x: 0;
         y: 0;
         width: 4px;
         height: 4px;
         mouse-cursor: nw-resize;
-        pointer-event(e) => {
-            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
-                root.resize-window(7);
-            }
-        }
+        direction: 7;
+        go(d) => { root.resize-window(d); }
     }
 }

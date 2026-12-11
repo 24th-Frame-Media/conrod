@@ -1741,6 +1741,125 @@ mod tests {
         );
     }
 
+    /// Whether the named shoot-type chip is on, read from the state the
+    /// controller filled in.
+    fn chip_on(app: &App, label: &str) -> bool {
+        use slint::Model as _;
+        for group in app.global::<WizardState>().get_groups().iter() {
+            let chips = group.chips.clone();
+            for chip in chips.iter() {
+                if chip.text == label {
+                    return chip.on;
+                }
+            }
+        }
+        false
+    }
+
+    fn pointer(app: &App, x: f32, y: f32) {
+        app.window().dispatch_event(WindowEvent::PointerMoved {
+            position: LogicalPosition::new(x, y),
+        });
+    }
+
+    fn pointer_press(app: &App, x: f32, y: f32) {
+        pointer(app, x, y);
+        app.window().dispatch_event(WindowEvent::PointerPressed {
+            position: LogicalPosition::new(x, y),
+            button: PointerEventButton::Left,
+        });
+    }
+
+    fn pointer_release(app: &App, x: f32, y: f32) {
+        app.window().dispatch_event(WindowEvent::PointerReleased {
+            position: LogicalPosition::new(x, y),
+            button: PointerEventButton::Left,
+        });
+    }
+
+    /// L73: on Wayland a window move started from the title strip takes the
+    /// pointer device away from the surface (xdg-shell: the surface loses the
+    /// device focus, with no guarantee it returns), so the button release
+    /// never reaches the app. The strip used to be a TouchArea that called
+    /// `drag_window()` on the press itself: it grabbed the mouse, the grab
+    /// never cleared, and from then on every press anywhere routed to the
+    /// strip and dragged the window instead of reaching a control. A lost
+    /// release on the strip must therefore leave the next chip click working.
+    #[test]
+    fn a_lost_release_on_the_title_strip_does_not_steal_later_clicks() {
+        let app = wizard_at(0);
+        assert!(!chip_on(&app, "Rallies"), "setup: the chip starts off");
+
+        // Press the title strip (the middle of the 40 px strip, away from the
+        // window controls) and never release it, as the compositor move grab
+        // leaves it.
+        pointer_press(&app, 720.0, 20.0);
+        settle(&app);
+
+        // The next click, on a chip's centre, toggles the chip.
+        click(&app, "Rallies");
+        settle(&app);
+        assert!(
+            chip_on(&app, "Rallies"),
+            "a click after the lost release reaches the chip, not the strip's drag"
+        );
+
+        // A full press-move-release on the strip (a real drag attempt) also
+        // leaves the following click working, and toggles the chip back off.
+        pointer_press(&app, 720.0, 20.0);
+        pointer(&app, 780.0, 20.0);
+        pointer_release(&app, 780.0, 20.0);
+        settle(&app);
+        click(&app, "Rallies");
+        settle(&app);
+        assert!(!chip_on(&app, "Rallies"), "and the click after a strip drag works too");
+    }
+
+    /// The wizard is modal: a press on the dim backdrop outside the plate is
+    /// absorbed there, not delivered to the page behind the sheet. The
+    /// Library header's Import photos button, right of the plate and below
+    /// the title strip, stands in for the page behind.
+    #[test]
+    fn the_wizard_backdrop_absorbs_presses_outside_the_plate() {
+        use std::cell::Cell;
+        use std::rc::Rc;
+        let app = wizard_at(0);
+        // The page behind the sheet (the testing window starts on no page).
+        app.global::<AppState>().set_page("library".into());
+        settle(&app);
+        let imports = Rc::new(Cell::new(0i32));
+        let counter = imports.clone();
+        app.global::<crate::LibraryState>()
+            .on_import_photos(move || counter.set(counter.get() + 1));
+
+        // The header button: the right-hand "Import photos", clear of the
+        // plate (which ends at x=1040 in the 1440 px testing window).
+        let button = i_slint_backend_testing::ElementHandle::find_by_accessible_label(
+            &app,
+            "Import photos",
+        )
+        .filter(|element| {
+            let pos = element.absolute_position();
+            pos.x > 1100.0 && pos.y >= 40.0
+        })
+        .next()
+        .expect("the Library header's Import photos button is behind the wizard");
+        let pos = button.absolute_position();
+        let size = button.size();
+        pointer_press(&app, pos.x + size.width / 2.0, pos.y + size.height / 2.0);
+        pointer_release(&app, pos.x + size.width / 2.0, pos.y + size.height / 2.0);
+        settle(&app);
+        assert_eq!(
+            imports.get(),
+            0,
+            "the backdrop press does not reach the page behind the sheet"
+        );
+        assert!(
+            app.global::<crate::Shell>().get_sheet_wizard(),
+            "and the sheet stays up"
+        );
+    }
+
     /// The settings screen asks the engine, and says so until it answers.
     #[test]
     fn the_computer_screen_waits_for_the_card() {
