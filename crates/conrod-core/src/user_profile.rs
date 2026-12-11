@@ -256,6 +256,20 @@ mod tests {
     }
 
     #[test]
+    fn a_disabled_shoot_type_is_still_a_known_one() {
+        // Capability gates what is offered, not what a stored profile may
+        // name: a photographer who shoots weddings keeps that answer.
+        let p = profile(r#"{"shoots":["wedding","motorsport"],"default_preset":"wedding"}"#);
+        assert_eq!(
+            p.shoots,
+            vec![ShootPreset::Wedding, ShootPreset::Motorsport]
+        );
+        assert_eq!(p.default_preset, Some(ShootPreset::Wedding));
+        assert!(p.unknown_shoots.is_empty());
+        assert_eq!(UserProfile::sanitize(&p.to_map()), p.to_map());
+    }
+
+    #[test]
     fn a_known_preset_is_still_validated_and_normalised() {
         let p = profile(
             r#"{"default_preset":" Motorsport-Track ",

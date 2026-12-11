@@ -134,14 +134,17 @@ const TYPE_CHOICES: [(&str, &str); 24] = [
 /// The preset an `auto` album opens with when the judge suggests `group`: the
 /// car and bike groups open their capture-first preset, a meet its meet preset,
 /// and every other group the preset of the same name. An unknown group has no
-/// preset, so a suggestion can never open something that does not exist.
-fn suggested_preset(group: &str) -> Option<ShootPreset> {
-    match group {
+/// preset, and a group whose preset this build does not offer has none either
+/// (see `capabilities::preset_enabled`), so a suggestion can never open
+/// something that does not exist or is switched off.
+fn suggested_preset(group: &str, settings: &Settings) -> Option<ShootPreset> {
+    let preset = match group {
         "motorsport-car" => Some(ShootPreset::Motorsport),
         "motorsport-bike" => Some(ShootPreset::MotorsportBikeRoad),
         "motorsport-meet" => Some(ShootPreset::MotorsportMeet),
         group => ShootPreset::from_name(group),
-    }
+    };
+    preset.filter(|preset| conrod_core::capabilities::preset_enabled(*preset, settings))
 }
 
 /// Longest side of a frame sent to the judge: well inside the decider's 1.6 MP.
@@ -798,10 +801,17 @@ fn auto_type_round(
     let thumb = chosen
         .first()
         .and_then(|frame| thumb_of(frame["preview_path"].as_str(), frame["thumb_path"].as_str()));
+    // Only types this build offers are put to the judge: a disabled group is
+    // never suggested, and the model cannot pick one it was not shown.
+    let choices: Vec<(&str, &str)> = TYPE_CHOICES
+        .iter()
+        .copied()
+        .filter(|(group, _)| suggested_preset(group, cfg).is_some())
+        .collect();
     let answer = shown_as(&label, thumb, || {
         judge.choose(
             ShootPreset::Auto.prompt_context(),
-            &TYPE_CHOICES,
+            &choices,
             images.as_slice(),
         )
     });
@@ -809,14 +819,16 @@ fn auto_type_round(
         task.detail("No type suggestion: the decision model gave no opinion");
         return Ok(None);
     };
-    if !TYPE_CHOICES.iter().any(|(name, _)| *name == choice) {
+    if !choices.iter().any(|(name, _)| *name == choice) {
         task.detail(format!("No type suggestion: the model named {choice}"));
         return Ok(None);
     }
     // The job stores the preset the album would open with, not the group name:
     // accepting a suggestion resolves it through the preset list.
-    let Some(preset) = suggested_preset(&choice) else {
-        task.detail(format!("No type suggestion: {choice} has no preset"));
+    let Some(preset) = suggested_preset(&choice, cfg) else {
+        task.detail(format!(
+            "No type suggestion: {choice} is not available in this build"
+        ));
         return Ok(None);
     };
     lock(&d.db)
@@ -1352,8 +1364,8 @@ mod tests {
                 options: &[(&str, &str)],
                 _images: &[String],
             ) -> std::result::Result<Option<(String, f64)>, String> {
-                assert!(options.iter().any(|(name, _)| *name == "sport-rodeo"));
-                Ok(Some(("sport-rodeo".into(), 0.83)))
+                assert!(options.iter().any(|(name, _)| *name == "motorsport-meet"));
+                Ok(Some(("motorsport-meet".into(), 0.83)))
             }
         }
 
@@ -1385,12 +1397,12 @@ mod tests {
             None,
         )
         .unwrap();
-        assert_eq!(got, Some(("sport-rodeo".into(), 0.83)));
+        assert_eq!(got, Some(("motorsport-meet".into(), 0.83)));
         let suggested: String = lib.one(
             "SELECT shoot_type_suggested FROM jobs WHERE id=?",
             [lib.job],
         );
-        assert_eq!(suggested, "sport-rodeo");
+        assert_eq!(suggested, "motorsport-meet");
         let confidence: f64 = lib.one(
             "SELECT shoot_type_confidence FROM jobs WHERE id=?",
             [lib.job],
@@ -1457,29 +1469,44 @@ mod tests {
     }
 
     #[test]
-    fn every_v4_group_maps_to_a_preset_that_exists() {
+    fn every_v4_group_maps_to_an_offered_preset_or_none() {
+        let settings = Settings::default();
         assert_eq!(
-            suggested_preset("motorsport-car"),
+            suggested_preset("motorsport-car", &settings),
             Some(ShootPreset::Motorsport)
         );
         assert_eq!(
-            suggested_preset("motorsport-bike"),
+            suggested_preset("motorsport-bike", &settings),
             Some(ShootPreset::MotorsportBikeRoad)
         );
         assert_eq!(
-            suggested_preset("motorsport-meet"),
+            suggested_preset("motorsport-meet", &settings),
             Some(ShootPreset::MotorsportMeet)
         );
         for (group, _) in TYPE_CHOICES {
-            let preset =
-                suggested_preset(group).unwrap_or_else(|| panic!("{group} maps to no preset"));
-            assert_eq!(
-                ShootPreset::from_name(preset.name()),
-                Some(preset),
-                "{group} maps to a preset that is not in the preset list"
-            );
+            if let Some(preset) = suggested_preset(group, &settings) {
+                assert_eq!(
+                    ShootPreset::from_name(preset.name()),
+                    Some(preset),
+                    "{group} maps to a preset that is not in the preset list"
+                );
+                assert!(
+                    conrod_core::capabilities::preset_enabled(preset, &settings),
+                    "{group} maps to a disabled preset"
+                );
+            }
         }
-        assert_eq!(suggested_preset("not-a-shoot"), None);
+        // A non-vehicle group is unsupported by default, and the override is
+        // what turns it back into a suggestion.
+        assert_eq!(suggested_preset("wedding", &settings), None);
+        assert_eq!(suggested_preset("aviation", &settings), None);
+        let mut weddings_on = Settings::default();
+        weddings_on.preset_overrides.insert("wedding".into(), true);
+        assert_eq!(
+            suggested_preset("wedding", &weddings_on),
+            Some(ShootPreset::Wedding)
+        );
+        assert_eq!(suggested_preset("not-a-shoot", &settings), None);
     }
 
     #[test]

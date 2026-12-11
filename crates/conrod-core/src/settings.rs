@@ -8,6 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -659,6 +660,10 @@ pub struct Settings {
     pub extra: Map<String, Value>,
     /// What kind of shoot a new scan defaults to.
     pub scan_profile: String,
+    /// Per-preset capability overrides, by preset name: `true` re-enables a
+    /// type the registry ships disabled, `false` hides an enabled one. A
+    /// missing name follows [`crate::capabilities::CAPABILITIES`].
+    pub preset_overrides: BTreeMap<String, bool>,
     /// Motorsport only: also look at people (faces, eyes, naming) and judge
     /// a frame by its main subject. Other profiles ignore it.
     pub include_people: bool,
@@ -867,6 +872,7 @@ impl Default for Settings {
             workers: (cpus - 2).max(2),
             extra: Map::new(),
             scan_profile: "motorsport".into(),
+            preset_overrides: BTreeMap::new(),
             include_people: false,
             overrides: Map::new(),
             user_profile: Map::new(),
@@ -1566,6 +1572,24 @@ mod tests {
         .unwrap();
         assert_eq!(Settings::load(&path).vlm_pack.trim(), "people");
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_settings_file_without_preset_overrides_follows_the_registry() {
+        use crate::capabilities::preset_enabled;
+        use crate::profile::ShootPreset;
+        let settings: Settings = serde_json::from_str(r#"{"scan_profile":"motorsport"}"#).unwrap();
+        assert!(settings.preset_overrides.is_empty(), "an old file loads");
+        assert!(preset_enabled(ShootPreset::Motorsport, &settings));
+        assert!(!preset_enabled(ShootPreset::Wedding, &settings));
+
+        let stored: Settings =
+            serde_json::from_str(r#"{"preset_overrides":{"wedding":true}}"#).unwrap();
+        assert_eq!(stored.preset_overrides.get("wedding"), Some(&true));
+        assert!(preset_enabled(ShootPreset::Wedding, &stored));
+        let back: Settings =
+            serde_json::from_str(&serde_json::to_string(&stored).unwrap()).unwrap();
+        assert_eq!(back.preset_overrides, stored.preset_overrides);
     }
 
     #[test]

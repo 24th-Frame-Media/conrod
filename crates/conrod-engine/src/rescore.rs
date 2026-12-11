@@ -2131,6 +2131,13 @@ mod tests {
     fn a_scan_and_a_rescore_rate_the_same_frame_the_same() {
         for fixture in fixtures() {
             let lib = Lib::new("rate-parity");
+            // This compares scan and rescore for every preset's own policy, so
+            // every type is enabled here regardless of the shipping defaults.
+            for preset in conrod_core::profile::ShootPreset::ALL {
+                crate::lock(&lib.d().settings)
+                    .preset_overrides
+                    .insert(preset.name().into(), true);
+            }
             lib.run(
                 "update_job_settings",
                 json!({"jobId": lib.job, "patch": {"scan_profile": fixture.preset}}),

@@ -1307,8 +1307,10 @@ fn settings_match_snapshot() {
         m.remove("check_model_updates"); // Rust-only: the daily model update check
         m.remove("model_size"); // Rust-only: Best, Smaller or Automatic for the built-in models
         m.remove("vlm_reasoning"); // Rust-only: whether the vision model may think
-                                   // Rust-only: developer model overrides do not exist in the
-                                   // Python app's settings snapshot.
+        m.remove("preset_overrides"); // Rust-only: capability overrides for shoot types
+        m.remove("use_vehicle_classifier"); // Rust-only: the local make/model head
+                                            // Rust-only: developer model overrides do not exist in the
+                                            // Python app's settings snapshot.
         for key in [
             "vlm_override_model",
             "vlm_override_mmproj",
