@@ -101,11 +101,13 @@ export global MenuFit {
     /// A row of the style's menus, fluent's; a separator (9 px) is
     /// counted as one.
     out property <length> row: 32px;
-    /// The names a menu shows beside `others` rows of its own: two
+    /// The names a menu shows beside `others` rows of its own: three
     /// rows' room kept for the frame's margins and its shadow, and one
-    /// name at the least.
+    /// name at the least. The margin is three rows, not two (L74): a
+    /// menu flipped up from its control is clamped to the window's top
+    /// and its last row still spilled past the bottom edge.
     public pure function rows(others: int) -> int {
-        return max(1, floor(root.window-height / root.row) - 2 - others);
+        return max(1, floor(root.window-height / root.row) - 3 - others);
     }
 }
 

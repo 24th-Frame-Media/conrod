@@ -547,7 +547,11 @@ export component Toggle inherits Rectangle {
     // same 28 x 16 px as `Switch`, which is the same control with its label
     // elsewhere: two switches in one row must not come out two sizes.
     out property <length> preferred-w: 28px + Theme.space-2 + lbl.preferred-width;
-    min-width: root.preferred-w;
+    // The track and its gap only (L74): at the full label width the
+    // switch could not shrink into a narrow row and its label spilled
+    // past the edge; the label elides instead, at its preferred width
+    // when the row has the room. Same in Checkbox and Radio below.
+    min-width: 28px + Theme.space-2;
     preferred-width: root.preferred-w;
     property <bool> active: root.enabled && (ta.has-hover || ta.pressed || fs.has-focus);
     lbl := Text {
@@ -644,7 +648,7 @@ export component Checkbox inherits Rectangle {
     // A row in a list asks for the full width; on its own it is as wide as
     // its words.
     out property <length> preferred-w: 16px + (root.label == "" ? 0px : Theme.space-2 + lbl.preferred-width);
-    min-width: root.preferred-w;
+    min-width: 16px + Theme.space-2;
     preferred-width: root.preferred-w;
     box := Rectangle {
         x: 0;
@@ -733,7 +737,7 @@ export component Radio inherits Rectangle {
     forward-focus: fs;
     height: 20px;
     out property <length> preferred-w: 16px + (root.label == "" ? 0px : Theme.space-2 + lbl.preferred-width);
-    min-width: root.preferred-w;
+    min-width: 16px + Theme.space-2;
     preferred-width: root.preferred-w;
     ring := Rectangle {
         x: 0;

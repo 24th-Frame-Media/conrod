@@ -47,7 +47,13 @@ export component TabCard inherits Rectangle {
                 color: Theme.text-muted;
                 font-size: Theme.font-xs;
                 wrap: word-wrap;
-                max-width: 640px;
+                // Measured at its real cap (L74): at a guessed width the
+                // hint's preferred height is one line short when it wraps
+                // to two, and the card's first row lands across its second
+                // line. The cap follows the card down (min): at the
+                // minimum window a fixed pin would spill past its edge.
+                width: min(640px, root.width - 2 * Theme.space-5);
+                height: self.preferred-height;
             }
         }
         @children
@@ -106,19 +112,29 @@ export component TabRow inherits Rectangle {
                     font-size: Theme.font-xs;
                     wrap: word-wrap;
                     // Measured at its real cap, so a two-line hint takes
-                    // two lines of row height (L70final settings M2).
-                    width: 520px;
+                    // two lines of row height (L70final settings M2). The
+                    // cap follows the row down (min, L74) so a narrow
+                    // window wraps the hint inside the row instead of
+                    // spilling it past the card's edge.
+                    width: min(520px, root.width);
                     height: self.preferred-height;
                 }
             }
         }
         controls := Rectangle {
             horizontal-stretch: 0;
-            min-width: root.control-room;
+            // The room follows the row down (L74): at the minimum window
+            // the card is narrower than a wide control room, and a fixed
+            // min-width spilled the controls past the card's right edge
+            // instead of wrapping them under the words.
+            min-width: min(root.control-room, root.width);
             background: transparent;
-            HorizontalLayout {
+            // Wrap the controls themselves (L74): several buttons that
+            // fit one line at full width stack at the minimum window
+            // instead of running past the edge.
+            FlexboxLayout {
+                flex-wrap: wrap;
                 alignment: end;
-                cross-axis-alignment: center;
                 spacing: Theme.space-2;
                 @children
             }

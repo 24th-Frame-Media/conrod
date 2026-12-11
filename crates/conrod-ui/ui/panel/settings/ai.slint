@@ -388,8 +388,11 @@ component Tag inherits Rectangle {
     in property <string> text;
     in property <bool> own: false;
     height: 18px;
-    min-width: ink.preferred-width + (root.own ? 20px : 12px);
-    preferred-width: ink.preferred-width + (root.own ? 20px : 12px);
+    // The own pill's chrome is 22 px (16 px to the words past the dot,
+    // 6 px after them), not 20: at 20 the words lost their last 2 px
+    // to the elide they never needed (L74).
+    min-width: ink.preferred-width + (root.own ? 22px : 12px);
+    preferred-width: ink.preferred-width + (root.own ? 22px : 12px);
     border-radius: 9px;
     background: Theme.raised;
     if root.own: Rectangle {
@@ -430,6 +433,7 @@ component Head inherits HorizontalLayout {
         font-weight: Theme.weight-medium;
         vertical-alignment: center;
         horizontal-stretch: 1;
+        min-width: 0px;
         overflow: elide;
     }
     if root.tag != "": Tag { text: root.tag; own: root.own; }
@@ -541,6 +545,7 @@ component UpdatesBlock inherits VerticalLayout {
             alignment: start;
             VerticalLayout {
                 horizontal-stretch: 1;
+                min-width: 0px;
                 spacing: 2px;
                 HorizontalLayout {
                     spacing: Theme.space-2;
@@ -585,6 +590,7 @@ component UpdatesBlock inherits VerticalLayout {
         color: Theme.ok-green;
         font-size: Theme.font-xs;
         wrap: word-wrap;
+        width: parent.width;
     }
     HorizontalLayout {
         spacing: Theme.space-2;
@@ -610,6 +616,7 @@ component UpdatesBlock inherits VerticalLayout {
         color: Theme.warn-red;
         font-size: Theme.font-xs;
         wrap: word-wrap;
+        width: parent.width;
     }
     HorizontalLayout {
         spacing: Theme.space-2;
@@ -634,6 +641,7 @@ component UpdatesBlock inherits VerticalLayout {
         color: Theme.text-muted;
         font-size: Theme.font-xs;
         wrap: word-wrap;
+        width: parent.width;
     }
 }
 
@@ -656,6 +664,7 @@ component PacksBlock inherits VerticalLayout {
         color: Theme.text-muted;
         font-size: Theme.font-xs;
         wrap: word-wrap;
+        width: parent.width;
     }
     HorizontalLayout {
         spacing: Theme.space-2;
@@ -684,6 +693,7 @@ component PacksBlock inherits VerticalLayout {
         color: Theme.text-muted;
         font-size: Theme.font-xs;
         wrap: word-wrap;
+        width: parent.width;
     }
     HorizontalLayout {
         spacing: Theme.space-2;
@@ -701,10 +711,16 @@ component PacksBlock inherits VerticalLayout {
             color: Theme.text-muted;
             font-size: Theme.font-xs;
             vertical-alignment: center;
+            // The licence gives way first (L74): at a narrow width the
+            // button keeps its words whole and this line elides.
+            horizontal-stretch: 1;
+            min-width: 0px;
+            overflow: elide;
         }
     }
     for row in AiState.pack-rows: Rectangle {
         preferred-height: pack.preferred-height + 2 * Theme.space-2;
+        clip: true;
         border-radius: Theme.radius-sm;
                         border-width: 1px;
         border-color: Theme.border;
@@ -717,6 +733,10 @@ component PacksBlock inherits VerticalLayout {
             alignment: start;
             VerticalLayout {
                 horizontal-stretch: 1;
+                // The words give way first (L74): the group may shrink
+                // below its longest line so the row's button stays in
+                // the row at a narrow width.
+                min-width: 0px;
                 spacing: 1px;
                 HorizontalLayout {
                     spacing: Theme.space-2;
@@ -727,10 +747,14 @@ component PacksBlock inherits VerticalLayout {
                         color: Theme.text;
                         font-size: Theme.font-sm;
                         font-weight: Theme.weight-medium;
+                        min-width: 0px;
+                        overflow: elide;
                     }
                     Text {
                         accessible-role: none;
                         text: row.word;
+                        min-width: 0px;
+                        overflow: elide;
                         color: row.state == "failed" ? Theme.warn-red
                             : row.state == "in-use" ? Theme.text
                             : row.state == "unavailable" ? Theme.text-muted
@@ -841,6 +865,7 @@ component PcChoice inherits Rectangle {
             color: Theme.text-secondary;
             font-size: Theme.font-sm;
             wrap: word-wrap;
+            width: parent.width;
         }
         Text {
             accessible-role: none;
@@ -848,6 +873,7 @@ component PcChoice inherits Rectangle {
             color: Theme.text-muted;
             font-size: Theme.font-sm;
             wrap: word-wrap;
+            width: parent.width;
         }
         if AiState.has-pc-sizes: VerticalLayout {
             spacing: 2px;
@@ -945,6 +971,7 @@ component OnlineChoice inherits Rectangle {
             color: Theme.text-secondary;
             font-size: Theme.font-sm;
             wrap: word-wrap;
+            width: parent.width;
         }
         if !AiState.has-online-services: VerticalLayout {
             spacing: Theme.space-2;
@@ -954,6 +981,7 @@ component OnlineChoice inherits Rectangle {
                 color: Theme.text-muted;
                 font-size: Theme.font-sm;
                 wrap: word-wrap;
+                width: parent.width;
             }
             HorizontalLayout {
                 alignment: start;
@@ -1006,6 +1034,7 @@ component OnlineChoice inherits Rectangle {
                 color: Theme.text-muted;
                 font-size: Theme.font-sm;
                 wrap: word-wrap;
+                width: parent.width;
             }
         }
     }
@@ -1052,6 +1081,7 @@ component ModelRow inherits VerticalLayout {
             }
             VerticalLayout {
                 horizontal-stretch: 1;
+                min-width: 0px;
                 spacing: 0px;
                 Text {
                     accessible-role: none;
@@ -1131,6 +1161,7 @@ component BuiltinCard inherits Rectangle {
             color: Theme.text-secondary;
             font-size: Theme.font-xs;
             wrap: word-wrap;
+            width: parent.width;
         }
         Text {
             accessible-role: none;
@@ -1138,6 +1169,7 @@ component BuiltinCard inherits Rectangle {
             color: Theme.text-muted;
             font-size: Theme.font-xs;
             wrap: word-wrap;
+            width: parent.width;
         }
         Text {
             accessible-role: none;
@@ -1166,6 +1198,7 @@ component BuiltinCard inherits Rectangle {
             color: Theme.text-secondary;
             font-size: Theme.font-xs;
             wrap: word-wrap;
+            width: parent.width;
         }
         ModelRow {
             model-row: AiState.decider-row;
@@ -1282,6 +1315,7 @@ component ServiceCard inherits Rectangle {
             color: Theme.text-secondary;
             font-size: Theme.font-xs;
             wrap: word-wrap;
+            width: parent.width;
         }
         VerticalLayout {
             opacity: root.card.enabled ? 1 : 0.45;
@@ -1307,6 +1341,7 @@ component ServiceCard inherits Rectangle {
             color: Theme.text-muted;
             font-size: Theme.font-xs;
             wrap: word-wrap;
+            width: parent.width;
         }
         if root.card.test-reason != "": Text {
             accessible-role: text;
@@ -1314,6 +1349,7 @@ component ServiceCard inherits Rectangle {
             color: Theme.warn-red;
             font-size: Theme.font-xs;
             wrap: word-wrap;
+            width: parent.width;
         }
         VerticalLayout {
             opacity: root.card.enabled ? 1 : 0.45;
@@ -1969,7 +2005,18 @@ component AiCardBody inherits VerticalLayout {
                             wrap: word-wrap;
                         }
                         for helper in AiState.helpers: Rectangle {
-                            preferred-height: helper-row.preferred-height + 2 * Theme.space-2;
+                            // The model line under the title (Advanced
+                            // open) and a reason under it each spill a few
+                            // px past the row the layout measures (L74):
+                            // the row keeps 8 px more below its words, so
+                            // the line sits inside the row, above the next
+                            // row's separator.
+                            preferred-height: helper-row.preferred-height + 2 * Theme.space-2
+                                + ((AiState.advanced-open && (helper.model-head != "" || helper.model-empty != "")) || (helper.note && helper.reason != "") ? Theme.space-2 : 0px);
+                            // The row clips at its own edge (L74): a status
+                            // or a hint that cannot fit elides inside the
+                            // row instead of spilling past the card.
+                            clip: true;
                             background: transparent;
                             Rectangle {
                                 y: 0px;
@@ -1989,6 +2036,10 @@ component AiCardBody inherits VerticalLayout {
                                 }
                                 VerticalLayout {
                                     horizontal-stretch: 1;
+                                    // The words give way first (L74): the
+                                    // group may shrink below its longest
+                                    // line so the status stays in the row.
+                                    min-width: 0px;
                                     spacing: 1px;
                                     Text {
                                         accessible-role: none;
@@ -2001,24 +2052,34 @@ component AiCardBody inherits VerticalLayout {
                                     if AiState.advanced-open && helper.model-head != "": HorizontalLayout {
                                         spacing: Theme.space-2;
                                         alignment: start;
+                                        // The model line is 28 px (L74): the
+                                        // monospace face's ink is taller than
+                                        // the layouts measured for it (18 px
+                                        // clipped the glyphs mid-face beside
+                                        // the "+N more" pill), so the line
+                                        // keeps a box the ink fits in.
+                                        height: 28px;
                                         Text {
                                             accessible-role: none;
                                             horizontal-stretch: 1;
+                                            height: 28px;
                                             text: helper.model-head;
                                             color: Theme.text-muted;
                                             font-size: Theme.font-xs;
                                             font-family: "monospace";
+                                            vertical-alignment: center;
                                             overflow: elide;
                                         }
                                         if helper.rest-count > 0: more-wrap := Rectangle {
                                             width: more-words.preferred-width + Theme.space-2;
-                                            height: 18px;
+                                            height: 28px;
                                             accessible-role: button;
                                             accessible-label: helper.model-more-label;
                                             accessible-action-default => { AiState.helper-more(helper.id); }
                                             more-words := HorizontalLayout {
                                                 spacing: 2px;
                                                 alignment: start;
+                                                cross-axis-alignment: center;
                                                 Text {
                                                     accessible-role: none;
                                                     text: helper.model-more-label;
@@ -2090,6 +2151,15 @@ component AiCardBody inherits VerticalLayout {
                                 }
                                 HorizontalLayout {
                                     horizontal-stretch: 0;
+                                    // The status rides on the title's line
+                                    // (L74): at its preferred height the
+                                    // group does not stretch to the row's
+                                    // height (which centred it below the
+                                    // title), and 2 px of top padding centres
+                                    // dot and word with the switch and the
+                                    // title's first line, reason or no reason.
+                                    height: self.preferred-height;
+                                    padding-top: 2px;
                                     spacing: Theme.space-2;
                                     alignment: start;
                                     cross-axis-alignment: center;
