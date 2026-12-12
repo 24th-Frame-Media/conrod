@@ -43,13 +43,15 @@ use conrod_view::progress_words::{
 };
 use conrod_view::scan::eta_label;
 use conrod_view::stage_state::{
-    continue_reading_label, skip_button_label, skip_header_note, stage_name,
+    continue_reading_label, parked_stage_ids, skip_button_label, skip_header_note, skipped_chip,
+    skipped_stage_ids, stage_name,
 };
 use conrod_view::subjects::VEHICLES;
 use conrod_view::surface::skip_consequence;
 use conrod_view::types::{
     DeciderAsk, DeciderBar, DeciderCurrent, DeciderLive as DeciderSnapshot, DeciderResult,
     DeciderSaid, IdentifyItem as IdentifyItemView, IdentifyLive as IdentifySnapshot, IdentifyPhase,
+    Job,
 };
 use conrod_view::vision::{vision_header, vision_lane_words};
 
@@ -73,6 +75,15 @@ thread_local! {
     /// the filter's Clear) re-runs the same view over it, as React re-renders
     /// on its own state.
     static SHOWN: RefCell<Option<Shown>> = const { RefCell::new(None) };
+    /// The album the live run belongs to, as the engine's `bootstrap` reports
+    /// it: its stored stage controls (`native_stage_pause` /
+    /// `native_stage_skip`) are where the holds come from. A fixture sets it
+    /// from its own job; a live page refetches it when the job changes and
+    /// after every stage command.
+    static ALBUM_JOB: RefCell<Option<Job>> = const { RefCell::new(None) };
+    /// The command pool the page's controls send through, kept where an
+    /// engine reply (which must be `Send`) can reach it without capturing it.
+    static ACTION_EXEC: RefCell<Option<Rc<RefCell<Option<Exec>>>>> = const { RefCell::new(None) };
 }
 
 #[derive(Clone)]
@@ -121,7 +132,7 @@ fn t(text: &str, pairs: &[(&str, String)]) -> String {
 
 /// `Install the fixture or wire the page. `state` is `--state`.
 pub fn install(app: &App, state: Option<&str>, exec: Rc<RefCell<Option<Exec>>>) {
-    wire(app);
+    wire(app, exec.clone());
     install_pictures(app);
     crate::screens::identify_detail::install(app, exec, state.is_some());
     {
@@ -134,6 +145,7 @@ pub fn install(app: &App, state: Option<&str>, exec: Rc<RefCell<Option<Exec>>>) 
     let fixture = Fixture::of(name);
     app.global::<IdentifyState>()
         .set_filter(fixture.filter.clone().into());
+    ALBUM_JOB.with(|slot| *slot.borrow_mut() = fixture.job.clone());
     let identifying = fixture
         .live
         .as_ref()
@@ -193,6 +205,9 @@ struct Fixture {
     album: String,
     paused: bool,
     filter: String,
+    /// The album as `bootstrap` would report it, for the holds a fixture
+    /// with parked or skipped stages draws.
+    job: Option<Job>,
 }
 
 fn mock_picture(kind: &str, id: i64) -> String {
@@ -367,6 +382,7 @@ impl Fixture {
             album,
             paused: false,
             filter: String::new(),
+            job: None,
         };
         match name {
             "idle" => {
@@ -432,6 +448,17 @@ impl Fixture {
             }
             "filtered" => {
                 fixture.filter = "vision".to_string();
+            }
+            "holds" => {
+                fixture.job = Some(Job {
+                    id: 1,
+                    label: "Challenge Bathurst".into(),
+                    settings_json: Some(
+                        r#"{"native_stage_pause":["identify:vision"],"native_stage_skip":["identify:ocr"]}"#
+                            .into(),
+                    ),
+                    ..Default::default()
+                });
             }
             _ => {}
         }
@@ -606,6 +633,7 @@ fn album_label(app: &App, job_id: i64) -> String {
 /// Mirror the engine's identify and decider feeds on the page while it runs.
 fn follow_live(app: &App) {
     let weak = app.as_weak();
+    let fetched = Arc::new(Mutex::new(-1i64));
     let clock = std::time::Instant::now();
     let cache: Arc<Mutex<HashMap<i64, IdentifySnapshot>>> = Arc::new(Mutex::new(HashMap::new()));
     let order: Arc<Mutex<Vec<i64>>> = Arc::new(Mutex::new(Vec::new()));
@@ -661,6 +689,16 @@ fn follow_live(app: &App) {
                 ended,
             );
             let album = album_label(&app, sampled.job_id);
+            // The album's stored stage controls feed the holds; read them
+            // once per job (stage commands refresh them themselves).
+            let mut fetched = fetched.lock().unwrap_or_else(|error| error.into_inner());
+            if *fetched != sampled.job_id {
+                *fetched = sampled.job_id;
+                drop(fetched);
+                refresh_album_job(&app);
+            } else {
+                drop(fetched);
+            }
             let paused = app.global::<IdentifyState>().get_paused();
             apply(
                 &app,
@@ -1336,9 +1374,14 @@ fn apply(
     })
     .collect();
 
-    // Holds: the stages parked or skipped for this album.
-    let holds: Vec<IdentifyHoldRow> =
-        conrod_view::stage_state::parked_stage_ids(Some(&[]), None, live_phase)
+    // Holds: the stages parked or skipped for this album, from the album's
+    // stored stage controls (`native_stage_pause` / `native_stage_skip` in
+    // its settings), which the engine re-reads after every stage command.
+    let album_job = ALBUM_JOB
+        .with(|slot| slot.borrow().clone())
+        .filter(|job| live.job_id == 0 || job.id == live.job_id);
+    let mut holds: Vec<IdentifyHoldRow> =
+        parked_stage_ids(None, album_job.as_ref(), live_phase)
             .into_iter()
             .map(|id| {
                 let name = stage_name(Some(&id));
@@ -1351,6 +1394,19 @@ fn apply(
                 }
             })
             .collect();
+    for id in skipped_stage_ids(album_job.as_ref()) {
+        if holds.iter().any(|row| row.stage == id.as_str()) {
+            continue;
+        }
+        let chip = skipped_chip(&id);
+        holds.push(IdentifyHoldRow {
+            kind: "skipped".into(),
+            text: chip.label.into(),
+            note: translate("stays skipped on later runs").into(),
+            action: translate("Undo").into(),
+            stage: chip.id.into(),
+        });
+    }
 
     // The summary a finished, stopped or failed run gets.
     let has_summary = matches!(phase, "done" | "stopped" | "error");
@@ -1583,6 +1639,11 @@ fn apply(
     state.set_state_tone(state_tone.into());
     state.set_phase_id(phase.into());
     state.set_paused(paused);
+    // A stop the engine has carried out (or that failed) settles here: the
+    // button must not say "Stopping…" past the run's end.
+    if state.get_stopping() && !matches!(phase, "vision" | "peaks") {
+        state.set_stopping(false);
+    }
     state.set_live(live_phase);
     state.set_percent(pct as i32);
     state.set_fraction(pct as f32 / 100.0);
@@ -1626,7 +1687,47 @@ fn apply(
 
 // ---- the page's controls ------------------------------------------------
 
-fn wire(app: &App) {
+/// The job the page's controls speak of: the snapshot last drawn, else the
+/// shell's open album.
+fn shown_job_id(app: &App) -> i64 {
+    let shown = SHOWN.with(|slot| slot.borrow().as_ref().map(|shown| shown.live.job_id));
+    match shown {
+        Some(job_id) if job_id != 0 => job_id,
+        _ => {
+            let feed = app.global::<IdentifyFeed>().get_job_id() as i64;
+            if feed >= 0 {
+                feed
+            } else {
+                app.global::<Shell>().get_job() as i64
+            }
+        }
+    }
+}
+
+/// Re-read the album from `bootstrap` so the holds follow the engine's stored
+/// stage controls after a stage command (or when the job changes).
+fn refresh_album_job(app: &App) {
+    let job_id = shown_job_id(app);
+    let pool = ACTION_EXEC.with(|slot| slot.borrow().clone());
+    let Some(pool) = pool else {
+        return;
+    };
+    let borrowed = pool.borrow();
+    if let Some(exec) = borrowed.as_ref() {
+        exec.call(app, "bootstrap", serde_json::json!({}), move |app, reply| {
+            if let Ok(value) = reply {
+                let jobs = super::review_sheets::jobs_of(Some(&value));
+                if let Some(job) = jobs.into_iter().find(|job| job.id == job_id) {
+                    ALBUM_JOB.with(|slot| *slot.borrow_mut() = Some(job));
+                    redraw(app);
+                }
+            }
+        });
+    };
+}
+
+fn wire(app: &App, exec: Rc<RefCell<Option<Exec>>>) {
+    ACTION_EXEC.with(|slot| *slot.borrow_mut() = Some(exec.clone()));
     let weak = app.as_weak();
     app.global::<IdentifyState>().on_pause(move || {
         if let Some(app) = weak.upgrade() {
@@ -1646,13 +1747,29 @@ fn wire(app: &App) {
         }
     });
     let weak = app.as_weak();
-    app.global::<IdentifyState>().on_stop(move || {
-        if let Some(app) = weak.upgrade() {
-            let state = app.global::<IdentifyState>();
-            state.set_stopping(true);
-            state.set_last_action("stop".into());
-        }
-    });
+    {
+        let exec = exec.clone();
+        app.global::<IdentifyState>().on_stop(move || {
+            if let Some(app) = weak.upgrade() {
+                let state = app.global::<IdentifyState>();
+                state.set_stopping(true);
+                state.set_last_action("stop".into());
+                // The engine's `stop`, and its reply settles the button: the
+                // run ends at its next snapshot either way (`apply` clears a
+                // stopping flag past the live phases too), and a reply that
+                // never settles must not leave "Stopping…" up for good.
+                if let Some(exec) = exec.borrow().as_ref() {
+                    exec.call(&app, "stop", serde_json::json!({}), move |app, reply| {
+                        let state = app.global::<IdentifyState>();
+                        state.set_stopping(false);
+                        if reply.is_err() {
+                            state.set_last_action("stop-failed".into());
+                        }
+                    });
+                }
+            }
+        });
+    }
     let weak = app.as_weak();
     app.global::<IdentifyState>().on_skip_toggle(move || {
         if let Some(app) = weak.upgrade() {
@@ -1667,13 +1784,94 @@ fn wire(app: &App) {
         }
     });
     let weak = app.as_weak();
-    app.global::<IdentifyState>().on_skip_confirm(move || {
-        if let Some(app) = weak.upgrade() {
-            let state = app.global::<IdentifyState>();
-            state.set_skip_asking(false);
-            state.set_last_action(format!("skip:{}", state.get_skip_stage()).into());
-        }
-    });
+    {
+        let exec = exec.clone();
+        app.global::<IdentifyState>().on_skip_confirm(move || {
+            if let Some(app) = weak.upgrade() {
+                let state = app.global::<IdentifyState>();
+                let stage = state.get_skip_stage().to_string();
+                state.set_skip_asking(false);
+                state.set_last_action(format!("skip:{stage}").into());
+                // The real command, with the stage the header button named:
+                // the skip persists on the album, so the holds re-read after
+                // its reply (and the page redraws from the fresh job).
+                if let Some(exec) = exec.borrow().as_ref() {
+                    let job_id = shown_job_id(&app);
+                    exec.call(
+                        &app,
+                        "stage_skip",
+                        serde_json::json!({ "jobId": job_id, "stage": stage }),
+                        move |app, reply| {
+                            if reply.is_ok() {
+                                refresh_album_job(app);
+                            } else {
+                                app.global::<IdentifyState>()
+                                    .set_last_action(format!("skip-failed:{stage}").into());
+                            }
+                        },
+                    );
+                }
+            }
+        });
+    }
+    let weak = app.as_weak();
+    {
+        let exec = exec.clone();
+        app.global::<IdentifyState>().on_resume_stage(move |stage| {
+            if let Some(app) = weak.upgrade() {
+                let state = app.global::<IdentifyState>();
+                let remaining: Vec<IdentifyHoldRow> = state
+                    .get_holds()
+                    .iter()
+                    .filter(|row| row.stage != stage)
+                    .collect();
+                state.set_holds(model(remaining));
+                state.set_last_action(format!("resume-stage:{stage}").into());
+                if let Some(exec) = exec.borrow().as_ref() {
+                    let job_id = shown_job_id(&app);
+                    exec.call(
+                        &app,
+                        "stage_pause",
+                        serde_json::json!({ "jobId": job_id, "stage": stage.as_str(), "paused": false }),
+                        move |app, reply| {
+                            if reply.is_ok() {
+                                refresh_album_job(app);
+                            }
+                        },
+                    );
+                }
+            }
+        });
+    }
+    let weak = app.as_weak();
+    {
+        let exec = exec.clone();
+        app.global::<IdentifyState>().on_undo_skip(move |stage| {
+            if let Some(app) = weak.upgrade() {
+                let state = app.global::<IdentifyState>();
+                let remaining: Vec<IdentifyHoldRow> = state
+                    .get_holds()
+                    .iter()
+                    .filter(|row| row.stage != stage)
+                    .collect();
+                state.set_holds(model(remaining));
+                state.set_last_action(format!("undo-skip:{stage}").into());
+                if let Some(exec) = exec.borrow().as_ref() {
+                    let job_id = shown_job_id(&app);
+                    exec.call(
+                        &app,
+                        "stage_skip",
+                        serde_json::json!({ "jobId": job_id, "stage": stage.as_str(), "skip": false }),
+                        move |app, reply| {
+                            if reply.is_ok() {
+                                refresh_album_job(app);
+                            }
+                        },
+                    );
+                }
+            }
+        });
+    }
     let weak = app.as_weak();
     app.global::<IdentifyState>().on_continue_run(move || {
         if let Some(app) = weak.upgrade() {
@@ -1788,6 +1986,29 @@ mod tests {
         app
     }
 
+    fn page_with_recorder(state: &str) -> (App, std::sync::Arc<Recorder>) {
+        let app = window();
+        app.window().set_size(LogicalSize::new(1440.0, 3200.0));
+        app.global::<AppState>().set_page("identify".into());
+        let recorder = std::sync::Arc::new(Recorder::default());
+        let exec: Rc<RefCell<Option<Exec>>> =
+            Rc::new(RefCell::new(Some(Exec::new(recorder.clone()))));
+        install(&app, Some(state), exec);
+        settle(&app);
+        (app, recorder)
+    }
+
+    fn wait_for(recorder: &std::sync::Arc<Recorder>, action: &str) -> Vec<(String, Value)> {
+        for _ in 0..80 {
+            let calls = recorder.calls.lock().unwrap().clone();
+            if calls.iter().any(|(sent, _)| sent == action) {
+                return calls;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        recorder.calls.lock().unwrap().clone()
+    }
+
     fn at(app: &App, label: &str) -> Option<(LogicalPosition, LogicalSize)> {
         settle(app);
         let found =
@@ -1856,6 +2077,7 @@ mod tests {
             "error",
             "many",
             "filtered",
+            "holds",
         ] {
             let app = page(state);
             let mut counted = 0;
@@ -1949,6 +2171,84 @@ mod tests {
         assert!(state.get_stopping());
         assert_eq!(state.get_last_action(), "stop");
         assert!(at(&app, "Stopping…").is_some());
+    }
+
+    #[test]
+    fn stop_asks_the_engine_and_a_stopped_snapshot_settles_the_button() {
+        let (app, recorder) = page_with_recorder("running");
+        click_label(&app, "Stop reading");
+        let state = app.global::<IdentifyState>();
+        assert!(state.get_stopping());
+        assert!(at(&app, "Stopping…").is_some());
+        let calls = wait_for(&recorder, "stop");
+        assert!(
+            calls.iter().any(|(sent, _)| sent == "stop"),
+            "the stop reached the engine: {calls:?}"
+        );
+        // The pool's reply lands on the window's event loop, which the
+        // testing backend does not run; the settle it shares with a reply is
+        // the terminal snapshot's: a stopped run clears the flag that used
+        // to stick on "Stopping…" for good.
+        let stopped = Fixture::of("stopped");
+        let live = stopped.live.as_ref().expect("the stopped fixture");
+        apply(&app, Some(live), None, false, &stopped.album, false, 0.0);
+        assert!(!app.global::<IdentifyState>().get_stopping());
+        assert!(at(&app, "Stop reading").is_none());
+        assert!(app.global::<IdentifyState>().get_has_summary());
+    }
+
+    #[test]
+    fn skip_confirmation_sends_stage_skip_for_the_named_stage() {
+        let (app, recorder) = page_with_recorder("running");
+        click_label(&app, "Skip Vision");
+        click_last_label(&app, "Skip Vision");
+        let calls = wait_for(&recorder, "stage_skip");
+        let (_, args) = calls
+            .iter()
+            .find(|(sent, _)| sent == "stage_skip")
+            .unwrap_or_else(|| panic!("the confirmation reached the engine: {calls:?}"));
+        assert_eq!(args["stage"], "identify:vision");
+        assert_eq!(args["jobId"], 1);
+    }
+
+    #[test]
+    fn holds_come_from_the_albums_stored_stage_controls_and_resume() {
+        let (app, recorder) = page_with_recorder("holds");
+        let state = app.global::<IdentifyState>();
+        assert_eq!(state.get_holds().row_count(), 2);
+        let paused = state.get_holds().row_data(0).expect("the parked row");
+        assert_eq!(paused.kind, "paused");
+        assert_eq!(paused.stage, "identify:vision");
+        assert_eq!(paused.action, "Resume Vision");
+        let skipped = state.get_holds().row_data(1).expect("the skipped row");
+        assert_eq!(skipped.kind, "skipped");
+        assert_eq!(skipped.stage, "identify:ocr");
+        assert!(at(&app, "Resume Vision").is_some());
+        assert!(at(&app, "Undo").is_some());
+
+        click_label(&app, "Resume Vision");
+        assert_eq!(
+            app.global::<IdentifyState>().get_last_action(),
+            "resume-stage:identify:vision"
+        );
+        let calls = wait_for(&recorder, "stage_pause");
+        let (_, args) = calls
+            .iter()
+            .find(|(sent, _)| sent == "stage_pause")
+            .unwrap_or_else(|| panic!("Resume reached the engine: {calls:?}"));
+        assert_eq!(args["stage"], "identify:vision");
+        assert_eq!(args["paused"], false);
+        assert_eq!(args["jobId"], 1);
+        assert_eq!(app.global::<IdentifyState>().get_holds().row_count(), 1);
+
+        click_label(&app, "Undo");
+        let calls = wait_for(&recorder, "stage_skip");
+        let (_, args) = calls
+            .iter()
+            .find(|(sent, _)| sent == "stage_skip")
+            .unwrap_or_else(|| panic!("Undo reached the engine: {calls:?}"));
+        assert_eq!(args["stage"], "identify:ocr");
+        assert_eq!(args["skip"], false);
     }
 
     #[test]

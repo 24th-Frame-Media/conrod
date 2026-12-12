@@ -1428,6 +1428,17 @@ fn install_whats_new(app: &App, shell: &Rc<RefCell<ShellState>>, snapshot: bool)
             eprintln!("Conrod: {error}");
         }
         app.global::<WhatsNewState>().set_open(false);
+        // Every close path clears the shell's claim too, or the window keeps
+        // believing a sheet is up (and its hotkeys stay out) for good.
+        if app.global::<Shell>().get_sheet() == "whats-new" {
+            app.global::<Shell>().set_sheet("".into());
+        }
+    });
+    let weak = app.as_weak();
+    sheet.on_stepped(move |dir| {
+        if let Some(app) = weak.upgrade() {
+            dispatch_tab(&app, dir);
+        }
     });
 }
 
@@ -1886,6 +1897,32 @@ fn install_hotkeys(app: &App, shell: Rc<RefCell<ShellState>>) {
         }
     });
     app.invoke_take_hotkeys();
+
+    // A sheet holding the keyboard asks for `?` (`ChromeKeys`): the same
+    // toggle the root scope's own `?` row performs, so the shortcuts sheet
+    // closes on `?` while it (or any sheet) is up instead of swallowing it.
+    let weak = app.as_weak();
+    app.global::<ChromeKeys>().on_toggle_help(move || {
+        if let Some(app) = weak.upgrade() {
+            toggle_shortcuts(&app);
+        }
+    });
+    // A sheet went down: its scope went with it, so the window's hotkeys go
+    // back to the root scope or every page hotkey stays dead.
+    let weak = app.as_weak();
+    app.global::<ChromeKeys>().on_sheet_closed(move || {
+        if let Some(app) = weak.upgrade() {
+            app.invoke_take_hotkeys();
+        }
+    });
+    // The sheets without a state global of their own (shortcuts, the two
+    // confirms, the prompt) step through the window.
+    let weak = app.as_weak();
+    app.on_sheet_stepped(move |dir| {
+        if let Some(app) = weak.upgrade() {
+            dispatch_tab(&app, dir);
+        }
+    });
 }
 
 /// Escape: the top sheet first, then the loupe/compare back to the grid.
@@ -1899,6 +1936,23 @@ fn close_overlays(app: &App, state: &mut ShellState) {
     if state.page == Page::Review && state.view != "grid" {
         set_review_view(app, state, hotkeys::View::Grid);
     }
+}
+
+/// One step of a sheet's focus ring: send the Tab (or Shift+Tab) the ring
+/// asked for, from the head or the tail. The sheet hosts that bind
+/// `stepped` with nothing (the kit gallery) still get the walk.
+pub(crate) fn dispatch_tab(app: &App, dir: i32) {
+    let text: SharedString = if dir < 0 {
+        slint::platform::Key::Backtab.into()
+    } else {
+        slint::platform::Key::Tab.into()
+    };
+    app.window()
+        .dispatch_event(slint::platform::WindowEvent::KeyPressed {
+            text: text.clone(),
+        });
+    app.window()
+        .dispatch_event(slint::platform::WindowEvent::KeyReleased { text });
 }
 
 /// `?`: the shortcuts sheet, or away if it is already up.

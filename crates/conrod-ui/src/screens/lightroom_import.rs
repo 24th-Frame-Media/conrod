@@ -117,6 +117,14 @@ impl LightroomImportCtl {
                 let ctl = ctl.clone();
                 state.on_import_packages(move || ctl.run(false));
             }
+            {
+                let weak = ctl.app.clone();
+                state.on_stepped(move |dir| {
+                    if let Some(app) = weak.upgrade() {
+                        crate::dispatch_tab(&app, dir);
+                    }
+                });
+            }
         }
     }
 

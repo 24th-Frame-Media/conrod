@@ -77,6 +77,8 @@ export global LightroomImportState {
     callback read-catalog();
     /// Import the waiting packages.
     callback import-packages();
+    /// The sheet's focus ring stepped past its tail (1) or before its head (-1).
+    callback stepped(int);
 }
 
 /// A named field: its label over its control.
@@ -116,6 +118,7 @@ export component LightroomImportSheet inherits Rectangle {
         can-confirm: LightroomImportState.can-import;
         confirmed => { LightroomImportState.import-packages(); }
         closed => { root.closed(); }
+        stepped(dir) => { LightroomImportState.stepped(dir); }
 
         // The lede: what this sheet reads and whose word wins.
         Text {

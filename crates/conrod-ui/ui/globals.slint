@@ -20,6 +20,18 @@ export global Keys {
     in-out property <bool> typing: false;
 }
 
+/// `?` pressed while a sheet holds the keyboard. The sheet's own scope would
+/// otherwise swallow it: the window's hotkey scope is a sibling, not an
+/// ancestor, so a rejected key never reaches it. The kit `Sheet` asks this
+/// instead, and the host (`src/main.rs`) toggles the shortcuts sheet exactly
+/// as its own `?` row does.
+export global ChromeKeys {
+    callback toggle-help();
+    /// A sheet that held the keyboard went down: the host gives the keys back
+    /// to the window's root scope, or no page hotkey reaches it again.
+    callback sheet-closed();
+}
+
 /// One start-up step the splash shows.
 export struct StartupStep {
     step: string,

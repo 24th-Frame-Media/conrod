@@ -114,6 +114,14 @@ impl ShootStatsCtl {
                 let ctl = ctl.clone();
                 state.on_dismissed(move || ctl.dismiss());
             }
+            {
+                let weak = ctl.app.clone();
+                state.on_stepped(move |dir| {
+                    if let Some(app) = weak.upgrade() {
+                        crate::dispatch_tab(&app, dir);
+                    }
+                });
+            }
         }
     }
 

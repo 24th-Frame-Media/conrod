@@ -99,6 +99,8 @@ export global GlobalStatsState {
     callback opened();
     /// The sheet went down: a reply still in flight is dropped.
     callback dismissed();
+    /// The sheet's focus ring stepped past its tail (1) or before its head (-1).
+    callback stepped(int);
 }
 
 /// One exposure bucket's bar: the value and its count over a thin share bar.
@@ -405,6 +407,7 @@ export component GlobalStatsSheet inherits Rectangle {
         sheet-width: 760px;
         title: @tr("Library statistics");
         closed => { root.closed(); }
+        stepped(dir) => { GlobalStatsState.stepped(dir); }
 
         // The lede: which albums these numbers cover.
         Text {

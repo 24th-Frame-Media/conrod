@@ -55,6 +55,8 @@ export global ShootStatsState {
     callback opened();
     /// The sheet went down: a reply still in flight is dropped.
     callback dismissed();
+    /// The sheet's focus ring stepped past its tail (1) or before its head (-1).
+    callback stepped(int);
 }
 
 // One hero or exposure tile: label, big value, sub. Copied from the Library
@@ -308,6 +310,7 @@ export component ShootStatsSheet inherits Rectangle {
         sheet-width: 760px;
         title: @tr("Shoot statistics");
         closed => { root.closed(); }
+        stepped(dir) => { ShootStatsState.stepped(dir); }
 
         // The lede: which shoot these numbers cover.
         Text {

@@ -116,6 +116,14 @@ impl ExportCtl {
                 let ctl = ctl.clone();
                 state.on_export_write(move || ctl.write());
             }
+            {
+                let weak = ctl.app.clone();
+                state.on_stepped(move |dir| {
+                    if let Some(app) = weak.upgrade() {
+                        crate::dispatch_tab(&app, dir);
+                    }
+                });
+            }
         }
     }
 

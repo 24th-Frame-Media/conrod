@@ -76,7 +76,7 @@ export {
     AppState, Startup, StartupStep, Status, Task, ScanSummary, ScanLive,
     LiveBox, LiveFrame, RecentFrame, WorkerLane, StageNode, Found, Overall,
     IdentifyLive, IdentifyItem, IdentifyPhase, DeciderLive, DeciderAsk,
-    DeciderCurrent, DeciderBar, DeciderSaid, DeciderRecent, UpdateState, Keys,
+    DeciderCurrent, DeciderBar, DeciderSaid, DeciderRecent, UpdateState, Keys, ChromeKeys,
 } from "globals.slint";
 export { KitState } from "panel/kit.slint";
 export {
@@ -469,6 +469,17 @@ export component App inherits Window {
         }
     }
 
+    // The wizard draws its own plate (no kit Sheet), so its close neither
+    // asks for the root scope back nor clears `Shell.sheet` by itself: both
+    // are this window's bookkeeping.
+    in-out property <bool> wizard-open <=> Shell.sheet-wizard;
+    changed wizard-open => {
+        if (!root.wizard-open) {
+            if (Shell.sheet == "wizard") { Shell.sheet = ""; }
+            root.take_hotkeys();
+        }
+    }
+
     // The actions the title strip and its resize border raise. The chrome
     // functions in `src/shell/chrome.rs` answer the window ones; the window
     // answers `crumb-clicked` and `close-window`'s quit itself.
@@ -482,6 +493,10 @@ export component App inherits Window {
     /// and whether the key is being held (`e.repeat`). The host asks
     /// `src/hotkeys.rs` and sets `Shell.key-taken` when it answers.
     callback hotkey(string, bool, bool, bool, bool);
+    /// A sheet's focus ring stepped past its tail (or before its head): the
+    /// host sends the Tab (or Shift+Tab) the ring asks for, as the kit
+    /// sheets' own hosts do.
+    callback sheet-stepped(int);
 
     // The loupe and compare demo pages live in the stage slots below, so
     // the empty plate must not cover them either.
@@ -1070,12 +1085,16 @@ export component App inherits Window {
     }
 
     // SHEET:whats-new
-    WhatsNewSheet { }
+    WhatsNewSheet {
+        closed => { Shell.sheet = ""; }
+        stepped(dir) => { WhatsNewState.stepped(dir); }
+    }
 
     // SHEET:shortcuts — React's `KeysDialog` (`basics.tsx:205-233`).
     ShortcutsSheet {
         open <=> Shell.sheet-shortcuts;
         closed => { Shell.sheet = ""; }
+        stepped(dir) => { root.sheet-stepped(dir); }
     }
 
     // SHEET:confirm
@@ -1090,6 +1109,7 @@ export component App inherits Window {
             if (go) { UpdateState.confirm-install(); }
         }
         closed => { Shell.sheet = ""; }
+        stepped(dir) => { root.sheet-stepped(dir); }
     }
 
     /// The prompt sheet: a title, a label, the words, and the answer.
@@ -1115,10 +1135,12 @@ export component App inherits Window {
     prompt-sheet := Sheet {
         open <=> root.prompt-open;
         title: root.prompt-title;
+        cancel-text: @tr("Cancel");
         confirm-text: root.prompt-confirm-text;
         confirmed => { root.prompt-answered(root.prompt-value); }
         cancelled => { root.prompt-dismissed(); }
         closed => { root.prompt-dismissed(); }
+        stepped(dir) => { root.sheet-stepped(dir); }
         VerticalLayout {
             spacing: Theme.space-2;
             Text {
@@ -1165,6 +1187,7 @@ export component App inherits Window {
         danger: root.confirm-danger;
         answered(go) => { root.confirm-answered(go); }
         closed => { root.confirm-dismissed(); }
+        stepped(dir) => { root.sheet-stepped(dir); }
     }
 
     // The notes at the window's foot, newest lowest, at most three.

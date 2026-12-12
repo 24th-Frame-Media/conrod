@@ -67,6 +67,8 @@ export global IdentificationsState {
     callback row-accepted(int);
     callback accept-picked();
     callback thumb-clicked(int);
+    /// The sheet's focus ring stepped past its tail (1) or before its head (-1).
+    callback stepped(int);
 }
 
 /// A row's pick box with no words beside it: React's row checkbox carries
@@ -259,6 +261,7 @@ export component IdentificationsSheet inherits Rectangle {
         sheet-width: 720px;
         title: @tr("Identifications");
         closed => { root.closed(); }
+        stepped(dir) => { IdentificationsState.stepped(dir); }
 
         // The lede: what was read, and whether it is still arriving.
         Text {

@@ -52,6 +52,8 @@ export global ExportState {
     callback send-to-lightroom();
     /// Write the XMP sidecars (or check what would be written).
     callback export-write();
+    /// The sheet's focus ring stepped past its tail (1) or before its head (-1).
+    callback stepped(int);
 }
 
 /// The sheet's section heading, with the hairline above it (React's
@@ -96,6 +98,7 @@ export component ExportSheet inherits Rectangle {
         can-confirm: true;
         confirmed => { ExportState.export-write(); }
         closed => { root.closed(); }
+        stepped(dir) => { ExportState.stepped(dir); }
 
         // The lede: what leaves Conrod, next to which files.
         Text {

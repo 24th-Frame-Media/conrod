@@ -37,6 +37,8 @@ export global WhatsNewState {
     /// The version last opened, which the host remembers in the prefs.
     in-out property <string> seen: "";
     callback close();
+    /// The sheet's focus ring stepped past its tail (1) or before its head (-1).
+    callback stepped(int);
 }
 
 /// One release's notes.
@@ -102,6 +104,8 @@ component EntryBlock inherits VerticalLayout {
 }
 
 export component WhatsNewSheet inherits Rectangle {
+    callback closed();
+    callback stepped(int);
     width: 100%;
     height: 100%;
     background: transparent;
@@ -112,7 +116,11 @@ export component WhatsNewSheet inherits Rectangle {
         sheet-width: 560px;
         confirm-text: @tr("Got it");
         confirmed => { WhatsNewState.close(); }
-        closed => { WhatsNewState.close(); }
+        closed => {
+            WhatsNewState.close();
+            root.closed();
+        }
+        stepped(dir) => { root.stepped(dir); }
 
         Text {
             text: @tr("The highlights since you last opened Conrod.");
