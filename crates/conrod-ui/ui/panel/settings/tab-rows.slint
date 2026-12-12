@@ -159,9 +159,15 @@ export component PillOptions inherits Rectangle {
     accessible-value: root.spoken;
     out property <bool> focused: fs.has-focus;
     forward-focus: fs;
-    height: Theme.control-height;
-    min-width: row.preferred-width;
+    // The pills wrap inside the room they are given (L74b): at their
+    // preferred width this is one 28 px line, and a narrower slot puts
+    // the later pills on a second line instead of past the card's edge.
+    // The preferred width is stated (the one-line width, so a parent
+    // sizing by it gets one line); the height is the row's own at the
+    // width given, taken from the layout solver — binding it to the
+    // row's preferred height closed a cycle through the wrapping row.
     preferred-width: row.preferred-width;
+    min-width: 0px;
     background: transparent;
     // The current option's place among the first eight, -1 for none.
     pure function is-at(k: int) -> bool {
@@ -209,10 +215,10 @@ export component PillOptions inherits Rectangle {
             return reject;
         }
     }
-    row := HorizontalLayout {
+    row := FlexboxLayout {
+        flex-wrap: wrap;
         spacing: Theme.space-2;
-        alignment: center;
-        cross-axis-alignment: center;
+        alignment: start;
         for option[i] in root.options: pill := Rectangle {
             property <bool> chosen: option == root.current;
             height: Theme.control-height;

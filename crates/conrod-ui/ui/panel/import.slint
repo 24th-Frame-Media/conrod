@@ -277,13 +277,17 @@ export global ImportState {
     in-out property <string> foot-note: "";
     in-out property <string> action-label: @tr("Import photos");
     in-out property <bool> busy: false;
+    /// A native dialog is opening for the folder picker or the entry
+    /// list: its button reads "Opening…" and takes no second press.
+    in-out property <bool> picking-folder: false;
+    in-out property <bool> picking-entries: false;
 
     /// The last command the sheet sent the engine, for a test and the dev slot.
     in-out property <string> last-command: "";
 
     /// A key typed into the folder field.
     callback folder-edited(string);
-    /// Browse… asks the engine's folder picker.
+    /// Browse… opens the window's own folder picker at once.
     callback browsed();
     callback album-edited(string);
     callback shoot-picked(int);
@@ -384,8 +388,9 @@ export component ImportSheet inherits Rectangle {
                     }
                     Button {
                         horizontal-stretch: 0;
-                        text: @tr("Browse…");
+                        text: ImportState.picking-folder ? @tr("Opening…") : @tr("Browse…");
                         kind: ButtonKind.ghost;
+                        enabled: !ImportState.picking-folder;
                         clicked => { ImportState.browsed(); }
                     }
                 }
@@ -700,8 +705,9 @@ export component ImportSheet inherits Rectangle {
                     // it as plain text the sheet's dim text could swallow.
                     Button {
                         horizontal-stretch: 0;
-                        text: @tr("Entry list (CSV or JSON)…");
+                        text: ImportState.picking-entries ? @tr("Opening…") : @tr("Entry list (CSV or JSON)…");
                         kind: ButtonKind.secondary;
+                        enabled: !ImportState.picking-entries;
                         clicked => { ImportState.entries-picked(); }
                     }
                     Text {

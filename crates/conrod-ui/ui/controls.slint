@@ -168,7 +168,9 @@ export component Button inherits Rectangle {
         : root.kind == ButtonKind.danger ? Theme.warn-red
         : root.kind == ButtonKind.ghost ? transparent
         : Theme.border-strong;
-    background: !root.enabled ? Theme.base
+    // A disabled primary keeps a fill, greyed (L74b): on a canvas-coloured
+    // plate the base fill read as a bare dark outline, as if merely unfocused.
+    background: !root.enabled ? (root.kind == ButtonKind.primary ? Theme.raised : Theme.base)
         : root.kind == ButtonKind.primary
             ? (ta.pressed ? Theme.accent-pressed : ta.has-hover ? Theme.accent-hover : Theme.fill)
         : root.kind == ButtonKind.danger
@@ -327,7 +329,9 @@ export component SplitButton inherits Rectangle {
         : root.kind == ButtonKind.danger ? Theme.warn-red
         : root.kind == ButtonKind.ghost ? transparent
         : Theme.border-strong;
-    background: !root.enabled ? Theme.base
+    // A disabled primary keeps a fill, greyed (L74b): on a canvas-coloured
+    // plate the base fill read as a bare dark outline, as if merely unfocused.
+    background: !root.enabled ? (root.kind == ButtonKind.primary ? Theme.raised : Theme.base)
         : root.kind == ButtonKind.primary
             ? (ta.pressed ? Theme.accent-pressed : ta.has-hover ? Theme.accent-hover : Theme.fill)
         : root.kind == ButtonKind.danger
@@ -2815,7 +2819,9 @@ export component MenuButton inherits Rectangle {
         : root.kind == ButtonKind.danger ? Theme.warn-red
         : root.kind == ButtonKind.ghost ? transparent
         : Theme.border-strong;
-    background: !root.enabled ? Theme.base
+    // A disabled primary keeps a fill, greyed (L74b): on a canvas-coloured
+    // plate the base fill read as a bare dark outline, as if merely unfocused.
+    background: !root.enabled ? (root.kind == ButtonKind.primary ? Theme.raised : Theme.base)
         : root.kind == ButtonKind.primary
             ? (ta.pressed ? Theme.accent-pressed : ta.has-hover ? Theme.accent-hover : Theme.fill)
         : root.kind == ButtonKind.ghost

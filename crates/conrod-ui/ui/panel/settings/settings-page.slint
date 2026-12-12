@@ -593,10 +593,10 @@ component SaveBar inherits Rectangle {
         Button {
             text: @tr("Save changes");
             kind: ButtonKind.primary;
-            // Always shown filled, as React's bar does: the kit's disabled
-            // primary reads as a dark outline, and saving with no changes
-            // is a harmless settle.
-            enabled: true;
+            // Greyed out until the draft differs from what is saved
+            // (L74b): with nothing to save the button takes no hand, and
+            // the kit draws a disabled primary as a grey fill.
+            enabled: SettingsState.dirty;
             min-width: 132px;
             clicked => { SettingsState.save(); }
         }

@@ -784,6 +784,19 @@ mod tests {
             .map(|element| (element.absolute_position(), element.size()))
     }
 
+    /// Whether the button named `label` takes a hand.
+    fn button_enabled(app: &crate::App, label: &str) -> Option<bool> {
+        use i_slint_backend_testing::{AccessibleRole, ElementHandle};
+        settle(app);
+        ElementHandle::find_by_accessible_label(app, label)
+            .find(|element| {
+                element
+                    .accessible_role()
+                    .is_some_and(|role| role == AccessibleRole::Button)
+            })
+            .and_then(|element| element.accessible_enabled())
+    }
+
     fn click(app: &crate::App, x: f32, y: f32) {
         let position = LogicalPosition::new(x, y);
         for event in [
@@ -974,6 +987,27 @@ mod tests {
         click_on(&app, "Save changes");
         assert!(!state.get_dirty());
         assert_eq!(state.get_save_words(), "All changes saved");
+    }
+
+    #[test]
+    fn save_is_disabled_until_the_draft_is_dirty() {
+        let app = page();
+        let state = app.global::<SettingsState>();
+        assert!(!state.get_dirty());
+        assert_eq!(button_enabled(&app, "Save changes"), Some(false));
+        assert_eq!(button_enabled(&app, "Discard"), Some(false));
+        // A click on the greyed-out bar does nothing: nothing is saved,
+        // because there is nothing to save.
+        click_on(&app, "Save changes");
+        assert!(!state.get_dirty());
+        click_on(&app, "Cull blurred frames");
+        assert!(state.get_dirty());
+        assert_eq!(button_enabled(&app, "Save changes"), Some(true));
+        assert_eq!(button_enabled(&app, "Discard"), Some(true));
+        click_on(&app, "Save changes");
+        assert!(!state.get_dirty());
+        assert_eq!(button_enabled(&app, "Save changes"), Some(false));
+        assert_eq!(button_enabled(&app, "Discard"), Some(false));
     }
 
     #[test]
