@@ -87,19 +87,30 @@ impl Library {
     }
 
     fn render_thumb(&self, id: i64) -> ImageResult<()> {
+        let path = self.thumb(id);
+        if painted(&path) {
+            return Ok(());
+        }
         let mut thumb = canvas(THUMB_WIDTH, THUMB_WIDTH * 2 / 3, id);
         paint_number(&mut thumb, id);
-        save_jpeg(&thumb, &self.thumb(id), 85)
+        save_jpeg(&thumb, &path, 85)
     }
 
     fn render_full(&self, id: i64) -> ImageResult<()> {
-        let mut view = canvas(VIEW_WIDTH, VIEW_HEIGHT, id);
-        paint_number(&mut view, id);
-        save_jpeg(&view, &self.view(id), 80)?;
+        let view_path = self.view(id);
+        if !painted(&view_path) {
+            let mut view = canvas(VIEW_WIDTH, VIEW_HEIGHT, id);
+            paint_number(&mut view, id);
+            save_jpeg(&view, &view_path, 80)?;
+        }
 
-        let mut crop = canvas(CROP_EDGE, CROP_EDGE, id);
-        paint_number(&mut crop, id);
-        save_jpeg(&crop, &self.crop(id), 80)
+        let crop_path = self.crop(id);
+        if !painted(&crop_path) {
+            let mut crop = canvas(CROP_EDGE, CROP_EDGE, id);
+            paint_number(&mut crop, id);
+            save_jpeg(&crop, &crop_path, 80)?;
+        }
+        Ok(())
     }
 
     /// One pass over the album, split between the painter threads.
@@ -151,11 +162,32 @@ fn painter_count(frames: usize) -> usize {
     quarter.clamp(1, MAX_PAINTERS).min(frames.max(1))
 }
 
+/// Whether `path` already holds a painted frame: a finished paint, so a
+/// later pass (the next launch, a second controller for the same folder)
+/// does not repaint it. Paints land by rename (see [`save_jpeg`]), so an
+/// existing file is always whole.
+fn painted(path: &str) -> bool {
+    std::fs::metadata(path).map(|meta| meta.is_file() && meta.len() > 0).unwrap_or(false)
+}
+
 /// Encode one canvas as a JPEG, at the quality the grid and the loupe can use.
+///
+/// Written to a sibling temporary file and renamed over `path`, so a reader
+/// (or a second painter racing this one) never sees a half-written frame.
 fn save_jpeg(image: &RgbImage, path: &str, quality: u8) -> ImageResult<()> {
-    let file = std::fs::File::create(path).map_err(image::ImageError::IoError)?;
-    let mut writer = std::io::BufWriter::new(file);
-    JpegEncoder::new_with_quality(&mut writer, quality).encode_image(image)
+    let tmp = format!("{path}.tmp{:?}", std::thread::current().id());
+    let encoded = {
+        let file = std::fs::File::create(&tmp).map_err(image::ImageError::IoError)?;
+        let mut writer = std::io::BufWriter::new(file);
+        JpegEncoder::new_with_quality(&mut writer, quality).encode_image(image)
+    };
+    match encoded {
+        Ok(()) => std::fs::rename(&tmp, path).map_err(image::ImageError::IoError),
+        Err(error) => {
+            let _ = std::fs::remove_file(&tmp);
+            Err(error)
+        }
+    }
 }
 
 /// The frame's own colour: a muted hue a long way from its neighbours, so

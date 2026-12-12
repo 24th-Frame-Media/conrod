@@ -281,19 +281,18 @@ fn run() -> Result<(), String> {
     // breadcrumbs and the theme toggle. After `show` so the winit window exists
     // and the first maximize state is the real one.
     chrome::install(&app);
-    // The OS pieces that need the window: the notification-area icon, the
+    // The OS pieces that need the window: the notification-area icon and the
     // taskbar button, and the drop overlay's demo state. Kept for the run. A
     // snapshot writes one PNG and leaves, so it takes no tray icon in the
-    // photographer's panel and no taskbar button.
-    let _tray = if cli.snapshot.is_none() {
-        tray::install(&app)
+    // photographer's panel and no taskbar button. The tray and taskbar are
+    // installed once the winit window exists, not here: creating the tray
+    // before that wedges the winit backend's appearance query on Linux and
+    // the window above is then never created at all (L81; see
+    // `tray::install_deferred`).
+    let _os_pieces = if cli.snapshot.is_none() {
+        tray::install_deferred(&app)
     } else {
-        None
-    };
-    let _taskbar = if cli.snapshot.is_none() {
-        Some(taskbar::install(&app))
-    } else {
-        None
+        tray::DeferredInstall::empty()
     };
     if cli.drop_overlay {
         app.set_drop_over(true);
@@ -551,6 +550,23 @@ fn run() -> Result<(), String> {
                         .unwrap_or_else(|e| e.into_inner())
                         .clone()
                     {
+                        // The attaches below run synchronously on this
+                        // thread and can take seconds on a real library;
+                        // running them before the winit window exists
+                        // starves the backend's first-window creation (its
+                        // 500 ms appearance timer only fires between loop
+                        // turns), so the window would not map until they
+                        // finish — minutes on the photographer's library,
+                        // and not at all if one ever blocks (L81). Wait
+                        // for the window first: this timer retries in
+                        // 50 ms, and window creation needs nothing from
+                        // the engine.
+                        {
+                            use slint::winit_030::WinitWindowAccessor;
+                            if app.window().with_winit_window(|_| ()).is_none() {
+                                return;
+                            }
+                        }
                         *exec.borrow_mut() = Some(bridge::exec::Exec::new(engine.clone()));
                         // The sidebar's album list re-reads from this engine
                         // on the tick and before an album opens.
@@ -806,6 +822,7 @@ fn run() -> Result<(), String> {
     drop(adopt);
     drop(tick);
     drop(capture_timer);
+    drop(_os_pieces);
     // The loupe's and compare's image threads stop with the window's services.
     drop(loupe);
     drop(compare);

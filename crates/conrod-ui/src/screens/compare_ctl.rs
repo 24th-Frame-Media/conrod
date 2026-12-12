@@ -29,7 +29,7 @@ use crate::color::ColorState;
 use crate::images::mock::Library;
 use crate::images::preview::{PreviewService, PreviewSettings};
 use crate::prefs::Prefs;
-use crate::screens::loupe_ctl::{dashed_box, rows, BoxSpec, FrameRow, Zoom};
+use crate::screens::loupe_ctl::{dashed_box, decoded_view, rows, BoxSpec, FrameRow, Zoom};
 use crate::{App, ComparePane, CompareState, LoupeBox};
 
 /// The first mock frame id: the same numbering the mock engine uses.
@@ -515,16 +515,21 @@ pub fn install(
     // Compare's own folder: the mock engine paints `conrod-mock/images` for
     // other demo pages, and two painters of one JPEG would race.
     let dir = std::env::temp_dir().join("conrod-mock").join("compare");
-    // No background pass: the demo paints just its frames, now.
+    // No background pass: the demo paints just its frames. Off the loop
+    // thread, detached, for the same reason as the loupe's painters:
+    // painting synchronously at adoption parked the event loop and the
+    // window was never created (L81). Frames land by rename and are
+    // skipped when already painted.
     let library = Library::new(dir, FIRST_ID, 0);
     let painters = std::thread::available_parallelism()
         .map(|cores| (cores.get() / 4).clamp(1, 4))
         .unwrap_or(1)
         .min(count);
-    std::thread::scope(|scope| {
-        for painter in 0..painters {
-            let library = &library;
-            scope.spawn(move || {
+    for painter in 0..painters {
+        let library = library.clone();
+        let _ = std::thread::Builder::new()
+            .name("conrod-compare-paint".into())
+            .spawn(move || {
                 let mut index = painter;
                 while index < count {
                     let id = FIRST_ID + index as i64;
@@ -534,8 +539,7 @@ pub fn install(
                     index += painters;
                 }
             });
-        }
-    });
+    }
 
     let frame_rows = rows(&library, count);
     let stack_ids: Vec<i64> = frame_rows.iter().map(|row| row.id).collect();
@@ -574,7 +578,7 @@ pub fn install(
                         .frames
                         .iter()
                         .find(|row| row.id == id)
-                        .map(|row| row.view.clone())
+                        .map(|row| decoded_view(&row.view, id))
                         .filter(|path| !path.as_os_str().is_empty())
                 },
                 PreviewSettings::default(),

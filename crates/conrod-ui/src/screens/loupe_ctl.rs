@@ -1009,23 +1009,49 @@ fn deliver_thumb(app: &App, shared: &Shared, id: i64, picture: &Picture) {
     }
 }
 
+/// The path a preview decode should read for a row's `view`: the row path
+/// itself, upgraded to the cached loupe view beside a thumbnail when one
+/// has been made since the row was built (row builders no longer generate
+/// previews on the window's thread, L81 — the background pass makes them,
+/// and this is where a made preview replaces the thumbnail fallback).
+pub(crate) fn decoded_view(view: &std::path::Path, id: i64) -> std::path::PathBuf {
+    let is_thumb = view
+        .file_name()
+        .map(|name| name.to_string_lossy().starts_with("thumb-"))
+        .unwrap_or(false);
+    if is_thumb {
+        let cached = view.with_file_name(format!("view-{id}.jpg"));
+        if cached.is_file() {
+            return cached;
+        }
+    }
+    view.to_path_buf()
+}
+
 /// Fill the gallery's models, wire its actions, and start its decoders.
 pub fn install(app: &App, frames: Option<usize>, zoom_preset: Option<&str>) -> Services {
     let count = frames.unwrap_or(12).clamp(3, MOST_FRAMES);
     // The loupe's own folder: the mock engine paints `conrod-mock/images`
     // for the other demo pages, and two painters of one JPEG would race.
     let dir = std::env::temp_dir().join("conrod-mock").join("loupe");
-    // No background pass: the demo paints just its frames, now, so a decode
-    // never races a half-written JPEG.
+    // No background pass: the demo paints just its frames. Off the loop
+    // thread, detached: painting synchronously here parked the event loop
+    // for seconds at adoption (every run installs this controller), long
+    // enough that the backend's first-window creation — which waits on a
+    // 500 ms appearance timer the parked loop cannot fire — never happened
+    // and no window was ever mapped (L81). Frames land by rename and are
+    // skipped when already painted, so a decode never sees a half-written
+    // JPEG and a repeat launch paints nothing.
     let library = Library::new(dir, FIRST_ID, 0);
     let painters = std::thread::available_parallelism()
         .map(|cores| (cores.get() / 4).clamp(1, 4))
         .unwrap_or(1)
         .min(count);
-    std::thread::scope(|scope| {
-        for painter in 0..painters {
-            let library = &library;
-            scope.spawn(move || {
+    for painter in 0..painters {
+        let library = library.clone();
+        let _ = std::thread::Builder::new()
+            .name("conrod-loupe-paint".into())
+            .spawn(move || {
                 let mut index = painter;
                 while index < count {
                     let id = FIRST_ID + index as i64;
@@ -1035,8 +1061,7 @@ pub fn install(app: &App, frames: Option<usize>, zoom_preset: Option<&str>) -> S
                     index += painters;
                 }
             });
-        }
-    });
+    }
 
     let frames_rows = rows(&library, count);
     let state = app.global::<LoupeState>();
@@ -1102,7 +1127,7 @@ pub fn install(app: &App, frames: Option<usize>, zoom_preset: Option<&str>) -> S
                     .frames
                     .iter()
                     .find(|row| row.id == id)
-                    .map(|row| row.view.clone())
+                    .map(|row| decoded_view(&row.view, id))
                     .filter(|path| !path.as_os_str().is_empty())
             }
         },
