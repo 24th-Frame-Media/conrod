@@ -2154,6 +2154,9 @@ fn set_review_view(app: &App, state: &mut ShellState, chosen: hotkeys::View) {
     app.global::<ReviewTopState>().set_view(view.into());
     // The loupe's Grid pill shows whenever the loupe is the open view.
     app.global::<LoupeState>().set_closable(view == "loupe");
+    // The loupe and compare paint the album's frames, not the demo's burst:
+    // a key (E/C) switches the view without a publish in between.
+    screens::review::viewers_shown(app);
     apply_layout(app, state);
 }
 

@@ -248,6 +248,10 @@ impl StacksCtl {
         }
         {
             let ctl = ctl.clone();
+            state.on_frame_opened(move |index| ctl.open_strip(index));
+        }
+        {
+            let ctl = ctl.clone();
             state.on_strip_decided(move |index, keep| ctl.decide_strip(index, keep));
         }
         {
@@ -1136,6 +1140,21 @@ impl StacksCtl {
         }
     }
 
+    /// A double-click on a frame in the open stack's strip: make it the frame
+    /// on show and open the loupe on it, as React's viewer does. On the demo
+    /// page there is no Review view to switch, so the selection is all.
+    fn open_strip(&self, index: i32) {
+        let id = self.strip_ids.borrow().get(index.max(0) as usize).copied();
+        let Some(id) = id else { return };
+        self.select(id);
+        let Some(app) = self.app.upgrade() else { return };
+        app.global::<StacksState>().set_strip_selected(index);
+        crate::screens::review::viewer_selected(&app, id);
+        app.global::<crate::Shell>().invoke_set_review_view("loupe".into());
+        app.global::<crate::Shell>().set_review_view("loupe".into());
+        crate::screens::review::viewers_shown(&app);
+    }
+
     /// Take the suggested keeper of a card. Inside Review the Review body
     /// stores it as one undoable decision, as the strip would.
     fn pick(&self, id: i64) {
@@ -1390,6 +1409,23 @@ mod tests {
         app.window().dispatch_event(WindowEvent::KeyReleased {
             text: Key::Shift.into(),
         });
+    }
+
+    #[test]
+    fn a_double_click_in_the_open_stack_opens_that_frame_in_the_loupe() {
+        let (app, ctl) = grid();
+        ctl.enter();
+        app.global::<StacksState>().invoke_frame_opened(1);
+        assert_eq!(
+            app.global::<StacksState>().get_strip_selected(),
+            1,
+            "the frame the drawer opened is the strip's selection"
+        );
+        assert_eq!(
+            app.global::<crate::Shell>().get_review_view().as_str(),
+            "loupe",
+            "opening a drawer frame moves Review to the loupe"
+        );
     }
 
     #[test]
