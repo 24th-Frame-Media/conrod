@@ -19,7 +19,7 @@
 import { AppState, Startup, Status, UpdateState } from "globals.slint";
 import { Theme, MenuFit } from "theme.slint";
 import {
-    Icon, Segmented, ToastNote, ToastHost, Sheet, ConfirmSheet, EmptyState, TipLayer,
+    Icon, ScrollPane, Segmented, ToastNote, ToastHost, Sheet, ConfirmSheet, EmptyState, TipLayer,
 } from "controls.slint";
 import { Splash } from "panel/splash.slint";
 import { SidePane, PaneEdge, FilmstripRegion } from "panel/panes.slint";
@@ -249,6 +249,10 @@ export global Shell {
     callback set-page(string);
     /// Sidebar: an album row was clicked (`openJob`).
     callback open-job(int);
+    /// Review's View switch (the sidebar segmented control): the shell
+    /// changes its view, layout mode and panes together, so G/E/C stay
+    /// live afterwards.
+    callback set-review-view(string);
     /// An album's Scan page was asked for (a Library resume, an import that
     /// just started): the album becomes the shell's job on the Scan page.
     callback open-scan(int);
@@ -286,7 +290,19 @@ component SideRow inherits Rectangle {
     callback clicked();
     height: 32px;
     border-radius: Theme.radius-md;
-    background: root.active ? Theme.raised : (area.has-hover ? Theme.hover : transparent);
+    background: root.active ? Theme.raised : (area.has-hover || fs.has-focus ? Theme.hover : transparent);
+    border-width: fs.has-focus ? 2px : 0px;
+    border-color: Theme.focus-ring;
+    forward-focus: fs;
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
     accessible-role: button;
     accessible-label: root.label;
     accessible-description: root.note;
@@ -356,7 +372,10 @@ component SideRow inherits Rectangle {
     }
     area := TouchArea {
         mouse-cursor: MouseCursor.pointer;
-        clicked => { root.clicked(); }
+        clicked => {
+            fs.focus();
+            root.clicked();
+        }
     }
 }
 
@@ -370,7 +389,19 @@ component SideFold inherits Rectangle {
     callback toggled();
     height: 28px;
     border-radius: Theme.radius-sm;
-    background: area.has-hover ? Theme.hover : transparent;
+    background: area.has-hover || fs.has-focus ? Theme.hover : transparent;
+    border-width: fs.has-focus ? 2px : 0px;
+    border-color: Theme.focus-ring;
+    forward-focus: fs;
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return) {
+                root.toggled();
+                return accept;
+            }
+            return reject;
+        }
+    }
     accessible-role: button;
     accessible-label: root.title;
     accessible-expandable: true;
@@ -405,7 +436,10 @@ component SideFold inherits Rectangle {
     }
     area := TouchArea {
         mouse-cursor: MouseCursor.pointer;
-        clicked => { root.toggled(); }
+        clicked => {
+            fs.focus();
+            root.toggled();
+        }
     }
 }
 
@@ -550,77 +584,98 @@ export component App inherits Window {
                     options: ["grid", "loupe", "compare"];
                     labels: [@tr("Grid"), @tr("Loupe"), @tr("Compare")];
                     tips: [@tr("Grid (G)"), @tr("Loupe (E)"), @tr("Compare (C)")];
-                    current <=> ReviewTopState.view;
-                    selected(option) => { ReviewTopState.view-picked(option); }
+                    // Through the shell's own switch (`set-review-view` in
+                    // main.rs), so the layout mode and panes follow and
+                    // G/E/C stay live; `ReviewTopState.view` alone (the old
+                    // route) left the mode untouched and G dead.
+                    current <=> Shell.review-view;
+                    selected(option) => { Shell.set-review-view(option); }
                 }
 
-                SideRow {
-                    has-icon: true;
-                    icon: @image-url("icons/images.svg");
-                    label: @tr("All albums");
-                    note: "" + Shell.albums.length;
-                    active: AppState.page == "library";
-                    clicked => { Shell.set-page("library"); }
-                }
+                // React's `.side-scroll`: the album navigation scrolls when
+                // the window is short (900x620 included); the footer below
+                // (activity, Import, Settings, Shortcuts) stays pinned
+                // (`.side-foot`), so every destination stays reachable.
+                side-scroll := ScrollPane {
+                    vertical-stretch: 1;
+                    min-height: 0px;
+                    Rectangle {
+                        x: 0px;
+                        y: 0px;
+                        width: side-scroll.visible-width;
+                        height: side-col.preferred-height;
+                        background: transparent;
+                        side-col := VerticalLayout {
+                            width: parent.width;
+                            spacing: 2px;
+                            SideRow {
+                                has-icon: true;
+                                icon: @image-url("icons/images.svg");
+                                label: @tr("All albums");
+                                note: "" + Shell.albums.length;
+                                active: AppState.page == "library";
+                                clicked => { Shell.set-page("library"); }
+                            }
 
-                SideFold {
-                    title: @tr("Albums");
-                    count: Shell.albums.length;
-                    open: !Shell.albums-folded;
-                    toggled => { Shell.toggle-albums(); }
-                }
-                if !Shell.albums-folded: VerticalLayout {
-                    spacing: 0px;
-                    if Shell.albums.length == 0: Text {
-                        height: 28px;
-                        width: 100%;
-                        text: @tr("No albums yet");
-                        color: Theme.text-muted;
-                        font-size: Theme.font-sm;
-                        vertical-alignment: center;
-                        horizontal-alignment: left;
+                            SideFold {
+                                title: @tr("Albums");
+                                count: Shell.albums.length;
+                                open: !Shell.albums-folded;
+                                toggled => { Shell.toggle-albums(); }
+                            }
+                            if !Shell.albums-folded: VerticalLayout {
+                                spacing: 0px;
+                                if Shell.albums.length == 0: Text {
+                                    height: 28px;
+                                    width: 100%;
+                                    text: @tr("No albums yet");
+                                    color: Theme.text-muted;
+                                    font-size: Theme.font-sm;
+                                    vertical-alignment: center;
+                                    horizontal-alignment: left;
+                                }
+                                for album in Shell.albums: SideRow {
+                                    dot: album.status;
+                                    label: album.label;
+                                    note: album.total-label;
+                                    active: root.in-album && Shell.job == album.id;
+                                    clicked => { Shell.open-job(album.id); }
+                                }
+                            }
+
+                            // The Library screen's Status filter (React's
+                            // `SideSection id="status"` in `Library.tsx`): one row per
+                            // bucket with its count, fed by the page controller.
+                            if AppState.page == "library" && LibraryState.has-albums: SideFold {
+                                title: @tr("Status");
+                                count: -1;
+                                open: !root.status-folded;
+                                toggled => { root.status-folded = !root.status-folded; }
+                            }
+                            if AppState.page == "library" && LibraryState.has-albums && !root.status-folded: VerticalLayout {
+                                spacing: 0px;
+                                for row in LibraryState.status-rows: SideRow {
+                                    label: row.label;
+                                    note: "" + row.count;
+                                    active: LibraryState.status == row.value;
+                                    clicked => { LibraryState.status-filter(row.value); }
+                                }
+                            }
+                        }
                     }
-                    for album in Shell.albums: SideRow {
-                        dot: album.status;
-                        label: album.label;
-                        note: album.total-label;
-                        active: root.in-album && Shell.job == album.id;
-                        clicked => { Shell.open-job(album.id); }
-                    }
                 }
 
-                // The Library screen's Status filter (React's
-                // `SideSection id="status"` in `Library.tsx`): one row per
-                // bucket with its count, fed by the page controller.
-                if AppState.page == "library" && LibraryState.has-albums: SideFold {
-                    title: @tr("Status");
-                    count: -1;
-                    open: !root.status-folded;
-                    toggled => { root.status-folded = !root.status-folded; }
-                }
-                if AppState.page == "library" && LibraryState.has-albums && !root.status-folded: VerticalLayout {
-                    spacing: 0px;
-                    for row in LibraryState.status-rows: SideRow {
-                        label: row.label;
-                        note: "" + row.count;
-                        active: LibraryState.status == row.value;
-                        clicked => { LibraryState.status-filter(row.value); }
-                    }
-                }
-
-                // The screen's filter slot (Review's facets, L41), then the
+                // The screen's filter slot (Review's facets, L41): its own
+                // stretch region under the scrolling navigation, then the
                 // footer pinned low.
                 if AppState.page == "review": Rectangle {
                     vertical-stretch: 1;
+                    min-height: 0px;
                     background: transparent;
                     ReviewFilters {
                         width: 100%;
                         height: 100%;
                     }
-                }
-                Rectangle {
-                    vertical-stretch: AppState.page == "review" ? 0 : 1;
-                    background: transparent;
                 }
                 // The activity block, pinned above the footer (React's
                 // `ActivityBlock` collapsed form): a tone dot, the health
@@ -629,11 +684,27 @@ export component App inherits Window {
                 Rectangle {
                     height: act-col.preferred-height;
                     background: transparent;
+                    border-radius: Theme.radius-sm;
+                    border-width: act-fs.has-focus ? 2px : 0px;
+                    border-color: Theme.focus-ring;
+                    forward-focus: act-fs;
+                    act-fs := FocusScope {
+                        key-pressed(e) => {
+                            if (e.text == " " || e.text == Key.Return) {
+                                Shell.activity-open = !Shell.activity-open;
+                                return accept;
+                            }
+                            return reject;
+                        }
+                    }
                     // Under the layout, so the "…" button above it keeps its
                     // own press and hover; both toggle the same list.
                     TouchArea {
                         mouse-cursor: MouseCursor.pointer;
-                        clicked => { Shell.activity-open = !Shell.activity-open; }
+                        clicked => {
+                            act-fs.focus();
+                            Shell.activity-open = !Shell.activity-open;
+                        }
                     }
                     act-col := VerticalLayout {
                         padding-left: Theme.space-2;
@@ -666,7 +737,19 @@ export component App inherits Window {
                             width: 24px;
                             height: 24px;
                             border-radius: Theme.radius-sm;
-                            background: more-area.has-hover ? Theme.hover : transparent;
+                            background: more-area.has-hover || more-fs.has-focus ? Theme.hover : transparent;
+                            border-width: more-fs.has-focus ? 2px : 0px;
+                            border-color: Theme.focus-ring;
+                            forward-focus: more-fs;
+                            more-fs := FocusScope {
+                                key-pressed(e) => {
+                                    if (e.text == " " || e.text == Key.Return) {
+                                        Shell.activity-open = !Shell.activity-open;
+                                        return accept;
+                                    }
+                                    return reject;
+                                }
+                            }
                             accessible-role: button;
                             accessible-label: @tr("Activity and setup");
                             accessible-action-default => { Shell.activity-open = !Shell.activity-open; }
@@ -679,7 +762,10 @@ export component App inherits Window {
                             }
                             more-area := TouchArea {
                                 mouse-cursor: MouseCursor.pointer;
-                                clicked => { Shell.activity-open = !Shell.activity-open; }
+                                clicked => {
+                                    more-fs.focus();
+                                    Shell.activity-open = !Shell.activity-open;
+                                }
                             }
                         }
                         }
@@ -957,7 +1043,11 @@ export component App inherits Window {
 
         // The filmstrip's room, under the row and only when the Review view
         // has one.
-        if Shell.strip-live: FilmstripRegion {
+        // One filmstrip in Review -> Loupe: the loupe carries its own
+        // (frames, collapse, resize) inside the stage, so the shell's
+        // region stands down there; main.rs keeps the two hide states
+        // (LoupeState's and the shell's F6) one state.
+        if Shell.strip-live && !(AppState.page == "review" && Shell.review-view == "loupe"): FilmstripRegion {
             hidden: Shell.strip-hidden;
             room: Shell.strip-height;
             most: max(88px, round(Shell.window-height / 1px / 4) * 1px);

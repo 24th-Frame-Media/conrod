@@ -2908,8 +2908,12 @@ export component MenuButton inherits Rectangle {
 
 // ── Toasts ─────────────────────────────────────────────────────────
 
-/// One toast's data: its words, and whether it reports a failure.
+/// One toast's data: its words, and whether it reports a failure. `id` is
+/// the host's unique key: dismissal names the note by it, never by its
+/// index, so a note that arrives while another's timer runs cannot take
+/// the wrong one away (the host mints ids; 0 is never used).
 export struct ToastNote {
+    id: int,
     text: string,
     bad: bool,
 }
@@ -2991,7 +2995,7 @@ export component ToastHost inherits Rectangle {
                 bad: note.bad;
                 linger: note.bad ? 6.5s : 3.2s;
                 auto-dismiss: root.auto-dismiss;
-                dismissed => { root.dismissed(i); }
+                dismissed => { root.dismissed(note.id); }
             }
         }
     }

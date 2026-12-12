@@ -45,10 +45,12 @@ pub fn install(app: &App, state: Option<&str>) {
             "open confirm" => kit.set_confirm_open(true),
             "toast" => kit.set_toasts(model(vec![
                 ToastNote {
+                    id: 1,
                     text: "Culling saved · 128 frames".into(),
                     bad: false,
                 },
                 ToastNote {
+                    id: 2,
                     text: "One frame could not be read".into(),
                     bad: true,
                 },
@@ -62,10 +64,12 @@ pub fn install(app: &App, state: Option<&str>) {
         Some("confirm") => app.global::<KitState>().set_confirm_open(true),
         Some("toast") => app.global::<KitState>().set_toasts(model(vec![
             ToastNote {
+                id: 1,
                 text: "Culling saved · 128 frames".into(),
                 bad: false,
             },
             ToastNote {
+                id: 2,
                 text: "One frame could not be read".into(),
                 bad: true,
             },
@@ -290,6 +294,7 @@ mod tests {
 
         // A toast is a note the host holds; the page shows it when one is up.
         app.global::<KitState>().set_toasts(model(vec![ToastNote {
+            id: 1,
             text: "Culling saved · 128 frames".into(),
             bad: false,
         }]));

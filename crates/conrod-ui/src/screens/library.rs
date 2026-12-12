@@ -1485,6 +1485,38 @@ mod tests {
     }
 
     #[test]
+    fn escape_closes_the_overflow_menu() {
+        let app = page(None);
+        click_label(&app, "Album options");
+        settle(&app);
+        assert!(count(&app, "Forget album") > 0, "the menu is up");
+        press(&app, Key::Escape);
+        settle(&app);
+        assert_eq!(count(&app, "Forget album"), 0, "Escape closed it");
+        assert_eq!(app.global::<LibraryState>().get_menu_for(), -1);
+    }
+
+    #[test]
+    fn a_press_outside_the_overflow_menu_closes_it_without_opening() {
+        let app = page(None);
+        click_label(&app, "Album options");
+        settle(&app);
+        assert!(count(&app, "Forget album") > 0, "the menu is up");
+        // The next card in the same row: the press lands on the menu's
+        // outside plate (the open card draws over the wall), so the menu
+        // closes and the card does not open.
+        click_label(&app, "Summer Twilight Meet");
+        settle(&app);
+        assert_eq!(count(&app, "Forget album"), 0, "the outside press closed it");
+        assert_eq!(app.global::<LibraryState>().get_menu_for(), -1);
+        assert_eq!(
+            app.global::<crate::AppState>().get_page(),
+            "library",
+            "the card under the press did not open"
+        );
+    }
+
+    #[test]
     fn the_confirm_state_opens_the_forget_sheet_over_the_wall() {
         let app = page(Some("confirm"));
         assert!(count(&app, "Forget this album?") > 0);

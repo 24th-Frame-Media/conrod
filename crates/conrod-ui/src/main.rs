@@ -490,6 +490,7 @@ fn run() -> Result<(), String> {
         let export = export.clone();
         let identifications = identifications.clone();
         let inspector_state = inspector_state.clone();
+        let shell_state = shell.clone();
         adopt.start(
             slint::TimerMode::Repeated,
             Duration::from_millis(50),
@@ -522,6 +523,9 @@ fn run() -> Result<(), String> {
                         .clone()
                     {
                         *exec.borrow_mut() = Some(bridge::exec::Exec::new(engine.clone()));
+                        // The sidebar's album list re-reads from this engine
+                        // on the tick and before an album opens.
+                        shell_state.borrow_mut().engine = Some(engine.clone());
                         *pump.borrow_mut() = Some(Pump::start(engine.clone(), &app));
                         if let Some(exec) = exec.borrow().as_ref() {
                             settings.load(&app, exec);
@@ -717,6 +721,11 @@ fn run() -> Result<(), String> {
                 // model readiness is not in `Status`, so an idle badge
                 // reads Ready until a setup lane feeds it the model rows).
                 refresh_crumbs(&app, &mut state);
+                // The sidebar's albums are live data, not the start-up
+                // snapshot: re-read them (throttled) so new, renamed and
+                // forgotten albums and their status dots stay current.
+                refresh_albums(&app, &mut state, false);
+                sync_loupe_strip(&app, &mut state);
                 {
                     let shell = app.global::<Shell>();
                     let tasks: Vec<conrod_view::types::Task> = status
@@ -909,6 +918,14 @@ struct ShellState {
     wizard_needed: Option<bool>,
     /// The last live scan the tick saw: its album and state.
     last_scan: Option<(i64, String)>,
+    /// The running engine, once start-up attaches it: the sidebar's album
+    /// list is re-read from it (`refresh_albums`), never left a snapshot.
+    engine: Option<Arc<dyn EngineApi>>,
+    /// When the album list was last re-read, for the tick's throttle.
+    albums_at: Option<Instant>,
+    /// The filmstrip hide state last agreed between the shell (F6) and
+    /// the loupe's own collapse, while Review's loupe is up.
+    strip_hidden_sync: Option<bool>,
 }
 
 impl ShellState {
@@ -936,6 +953,9 @@ impl ShellState {
             landed: !auto_page,
             wizard_needed: None,
             last_scan: None,
+            engine: None,
+            albums_at: None,
+            strip_hidden_sync: None,
         }
     }
 }
@@ -1040,6 +1060,10 @@ fn set_page(app: &App, state: &mut ShellState, page: Page) {
     }
     app.global::<AppState>().set_page(page.id().into());
     app.global::<Shell>().set_review_view(state.view.into());
+    // An open Library overflow menu does not survive leaving the page.
+    if page != Page::Library {
+        app.global::<LibraryState>().set_menu_for(-1);
+    }
     // The loupe's Grid pill on the demo page and on Review's loupe view.
     app.global::<LoupeState>().set_closable(
         page == Page::LoupeDemo || (page == Page::Review && state.view == "loupe"),
@@ -1128,6 +1152,90 @@ fn apply_layout(app: &App, state: &mut ShellState) {
     shell.set_side_width(resolved.side_w as f32);
     shell.set_insp_width(resolved.insp_w as f32);
     shell.set_strip_height(resolved.strip_h as f32);
+    // Review's loupe carries the one filmstrip (the shell's region stands
+    // down there, `app.slint`): the loupe's strip follows the shell's
+    // agreed hide state and height, so F6 and its own collapse are one.
+    if state.page == Page::Review && state.view == "loupe" {
+        let loupe = app.global::<LoupeState>();
+        loupe.set_strip_hidden(shell.get_strip_hidden());
+        loupe.set_strip_height(shell.get_strip_height());
+        state.strip_hidden_sync = Some(shell.get_strip_hidden());
+    }
+}
+
+/// Re-read the sidebar's album list from the engine. The tick calls this
+/// throttled (a `jobs` query is a local read, and the model only changes
+/// when a row actually changed); `open_job` and friends call it forced
+/// first, so routing reads fresh status. Without the engine (tests, the
+/// first frames) this is a no-op and the seeded list stands.
+fn refresh_albums(app: &App, state: &mut ShellState, force: bool) {
+    let now = Instant::now();
+    if !force {
+        if let Some(at) = state.albums_at {
+            if now.duration_since(at) < Duration::from_millis(1500) {
+                return;
+            }
+        }
+    }
+    let Some(engine) = state.engine.clone() else {
+        return;
+    };
+    state.albums_at = Some(now);
+    let Ok(reply) = engine.call("jobs", serde_json::json!({})) else {
+        return;
+    };
+    let rows = album_rows(Some(&reply));
+    let shell = app.global::<Shell>();
+    shell.set_album_count(rows.len() as i32);
+    let key = |row: &AlbumRow| {
+        (
+            row.id,
+            row.label.to_string(),
+            row.total_label.to_string(),
+            row.status.to_string(),
+        )
+    };
+    let current: Vec<_> = shell.get_albums().iter().map(|row| key(&row)).collect();
+    let fresh: Vec<_> = rows.iter().map(key).collect();
+    if current != fresh {
+        shell.set_albums(model(rows));
+    }
+}
+
+/// One filmstrip hide state while Review's loupe is up. F6 reaches the
+/// shell's panel (`toggle_one_panel` -> `apply_layout`, which writes the
+/// loupe's state); the loupe's own collapse reaches `LoupeState` first
+/// when the demo wiring installed its handler (`--page loupe`), so the
+/// tick pushes a loupe-only change back into the shell's stored layout.
+/// The last agreed value tells the two directions apart.
+fn sync_loupe_strip(app: &App, state: &mut ShellState) {
+    if state.page != Page::Review || state.view != "loupe" {
+        return;
+    }
+    let loupe_hidden = app.global::<LoupeState>().get_strip_hidden();
+    let shell_hidden = app.global::<Shell>().get_strip_hidden();
+    match state.strip_hidden_sync {
+        Some(last) if loupe_hidden != last && shell_hidden == last => {
+            commit_patch(
+                state,
+                Stored {
+                    strip_hidden: Some(loupe_hidden),
+                    ..Stored::default()
+                },
+            );
+            apply_layout(app, state);
+        }
+        _ => {
+            if loupe_hidden != shell_hidden {
+                app.global::<LoupeState>().set_strip_hidden(shell_hidden);
+            }
+            state.strip_hidden_sync = Some(shell_hidden);
+        }
+    }
+    let height = app.global::<Shell>().get_strip_height();
+    if app.global::<LoupeState>().get_strip_height() != height {
+        app.global::<LoupeState>().set_strip_height(height);
+    }
 }
 
 /// Put a sheet up: its id, its own switch, and the ones that were up away.
@@ -1190,7 +1298,11 @@ pub(crate) fn toast(app: &App, text: &str, bad: bool) {
     while notes.len() >= 3 {
         notes.remove(0);
     }
+    // Minted, never an index: a dismissal names its note by id, so a note
+    // arriving while another's timer runs cannot dismiss the wrong one.
+    let id = notes.iter().map(|note| note.id).max().unwrap_or(0) + 1;
     notes.push(ToastNote {
+        id,
         text: text.into(),
         bad,
     });
@@ -1466,6 +1578,10 @@ fn install_shell(app: &App, shell: Rc<RefCell<ShellState>>) {
             let Some(app) = weak.upgrade() else {
                 return;
             };
+            // Fresh rows first: the status this routing reads must be the
+            // engine's now, not the list as it stood at start-up.
+            let mut state = state.borrow_mut();
+            refresh_albums(&app, &mut state, true);
             let status = app
                 .global::<Shell>()
                 .get_albums()
@@ -1483,7 +1599,6 @@ fn install_shell(app: &App, shell: Rc<RefCell<ShellState>>) {
                 Some(&job),
                 (active >= 0).then_some(active as i64),
             );
-            let mut state = state.borrow_mut();
             state.job = Some(id as i64);
             state.view = "grid";
             state.auto_page = false;
@@ -1510,6 +1625,7 @@ fn install_shell(app: &App, shell: Rc<RefCell<ShellState>>) {
         app.global::<Shell>().on_open_scan(move |id| {
             let Some(app) = weak.upgrade() else { return };
             let mut state = state.borrow_mut();
+            refresh_albums(&app, &mut state, true);
             state.job = Some(id as i64);
             state.auto_page = false;
             state.landed = true;
@@ -1524,6 +1640,7 @@ fn install_shell(app: &App, shell: Rc<RefCell<ShellState>>) {
         app.global::<Shell>().on_open_identify(move |id| {
             let Some(app) = weak.upgrade() else { return };
             let mut state = state.borrow_mut();
+            refresh_albums(&app, &mut state, true);
             state.job = Some(id as i64);
             state.auto_page = false;
             state.landed = true;
@@ -1694,16 +1811,49 @@ fn install_shell(app: &App, shell: Rc<RefCell<ShellState>>) {
 
     {
         let weak = app.as_weak();
-        app.global::<Shell>().on_dismiss_toast(move |index| {
+        app.global::<Shell>().on_dismiss_toast(move |id| {
             let Some(app) = weak.upgrade() else {
                 return;
             };
             let shell = app.global::<Shell>();
-            let mut notes: Vec<ToastNote> = shell.get_toasts().iter().collect();
-            let index = index.max(0) as usize;
-            if index < notes.len() {
-                notes.remove(index);
-                shell.set_toasts(model(notes));
+            let notes: Vec<ToastNote> = shell
+                .get_toasts()
+                .iter()
+                .filter(|note| note.id != id)
+                .collect();
+            shell.set_toasts(model(notes));
+        });
+    }
+
+    {
+        // The sidebar's View segmented control changes the view through
+        // the shell's own switch: `set_review_view` moves the layout
+        // mode and panes with it, so G/E/C and F6 keep working after.
+        let weak = app.as_weak();
+        let state = shell.clone();
+        app.global::<Shell>().on_set_review_view(move |choice| {
+            let Some(app) = weak.upgrade() else { return };
+            let chosen = match choice.as_str() {
+                "loupe" => hotkeys::View::Loupe,
+                "compare" => hotkeys::View::Compare,
+                _ => hotkeys::View::Grid,
+            };
+            let mut state = state.borrow_mut();
+            set_review_view(&app, &mut state, chosen);
+        });
+    }
+
+    {
+        // The loupe's own strip collapse, while Review's loupe is up, is
+        // the shell's strip toggle: one hide state for F6 and the chevron.
+        // (The loupe demo page installs its own handler over this one.)
+        let weak = app.as_weak();
+        let state = shell.clone();
+        app.global::<LoupeState>().on_strip_collapse(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            if state.page == Page::Review && state.view == "loupe" {
+                toggle_one_panel(&app, &mut state, Panel::Strip);
             }
         });
     }
@@ -1835,7 +1985,7 @@ fn install_hotkeys(app: &App, shell: Rc<RefCell<ShellState>>) {
             hotkeys::Action::SelectAll => app.global::<GridState>().invoke_select_all(),
             hotkeys::Action::CloseOverlays => close_overlays(&app, &mut state),
             hotkeys::Action::ToggleHelp => toggle_shortcuts(&app),
-            hotkeys::Action::StepSize(delta) => step_size(&mut state, &page, &view, delta),
+            hotkeys::Action::StepSize(delta) => step_size(&app, &mut state, &page, &view, delta),
             hotkeys::Action::TogglePanel(panel) => toggle_one_panel(&app, &mut state, panel),
             hotkeys::Action::ToggleAllPanels => toggle_every_panel(&app, &mut state),
             hotkeys::Action::StepFrame { delta, .. } => {
@@ -1896,6 +2046,10 @@ fn close_overlays(app: &App, state: &mut ShellState) {
         close_sheets(app);
         return;
     }
+    if app.global::<LibraryState>().get_menu_for() != -1 {
+        app.global::<LibraryState>().set_menu_for(-1);
+        return;
+    }
     if state.page == Page::Review && state.view != "grid" {
         set_review_view(app, state, hotkeys::View::Grid);
     }
@@ -1911,9 +2065,12 @@ fn toggle_shortcuts(app: &App) {
 }
 
 /// `+`, `=`, `-`, `_`: the album grid on Library, the burst grid in Review,
-/// stored like the size slider's own steps (`conrod.cell.<kind>`).
-fn step_size(state: &mut ShellState, page: &str, view: &str, delta: i32) {
-    let kind = if hotkeys::is_library(page) {
+/// stored like the size slider's own steps (`conrod.cell.<kind>`) and
+/// published to the page that draws the grid, so the press is visible and
+/// not only remembered.
+fn step_size(app: &App, state: &mut ShellState, page: &str, view: &str, delta: i32) {
+    let library = hotkeys::is_library(page);
+    let kind = if library {
         "albums"
     } else if hotkeys::is_review(page) && view == "grid" {
         "bursts"
@@ -1922,6 +2079,14 @@ fn step_size(state: &mut ShellState, page: &str, view: &str, delta: i32) {
     };
     let width = conrod_view::layout::step_cell(state.prefs.cell(kind), delta as f64);
     state.prefs.set_cell(kind, width);
+    let index = conrod_view::layout::cell_index(width);
+    if library {
+        app.global::<LibraryState>()
+            .invoke_cell_changed(index as f32);
+    } else {
+        app.global::<ReviewTopState>()
+            .invoke_cell_changed(index as i32);
+    }
 }
 
 /// P, X and Delete: the focused frame's mark. The grid answers keep and cull
@@ -1962,6 +2127,9 @@ fn set_review_view(app: &App, state: &mut ShellState, chosen: hotkeys::View) {
     state.view = view;
     state.mode = layout_mode(state.page.id(), view);
     app.global::<Shell>().set_review_view(view.into());
+    // The toolbar's View menu reads the same word, so it cannot lag the
+    // segmented control (or G/E/C) behind.
+    app.global::<ReviewTopState>().set_view(view.into());
     // The loupe's Grid pill shows whenever the loupe is the open view.
     app.global::<LoupeState>().set_closable(view == "loupe");
     apply_layout(app, state);
@@ -2169,8 +2337,9 @@ fn parse_size(text: &str) -> Result<(f32, f32), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use slint::platform::{PointerEventButton, WindowEvent};
-    use slint::{LogicalPosition, LogicalSize};
+    use crate::bridge::{EngineApi, Snapshots};
+    use slint::platform::{Key, PointerEventButton, WindowEvent};
+    use slint::{LogicalPosition, LogicalSize, SharedString};
 
     fn shell_window() -> App {
         let app = testing::window();
@@ -2218,6 +2387,77 @@ mod tests {
             app.window().dispatch_event(event);
         }
         settle(app);
+    }
+
+    fn press_key(app: &App, key: Key) {
+        let text: SharedString = key.into();
+        app.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        app.window()
+            .dispatch_event(WindowEvent::KeyReleased { text });
+        settle(app);
+    }
+
+    /// An engine whose `jobs` answer the test can change between reads:
+    /// the sidebar list must follow it, not the first answer.
+    struct FakeJobs {
+        jobs: std::sync::Mutex<Vec<serde_json::Value>>,
+    }
+
+    impl EngineApi for FakeJobs {
+        fn call(&self, action: &str, _args: serde_json::Value) -> anyhow::Result<serde_json::Value> {
+            Ok(match action {
+                "jobs" => serde_json::Value::Array(
+                    self.jobs.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+                ),
+                _ => serde_json::json!({}),
+            })
+        }
+        fn thumb_path(&self, _image: i64) -> Option<PathBuf> {
+            None
+        }
+        fn preview_path(&self, _image: i64) -> Option<PathBuf> {
+            None
+        }
+        fn crop_path(&self, _detection: i64) -> Option<PathBuf> {
+            None
+        }
+        fn cover_path(&self, _job: i64, _full: bool) -> Option<PathBuf> {
+            None
+        }
+        fn review(&self, _job: i64) -> anyhow::Result<conrod_view::review_types::ReviewPayload> {
+            Ok(conrod_view::review_types::ReviewPayload::default())
+        }
+        fn snapshots(&self) -> Snapshots {
+            Snapshots::default()
+        }
+    }
+
+    fn job_json(id: i64, label: &str, status: &str, total: i64, created: f64) -> serde_json::Value {
+        serde_json::json!({
+            "id": id, "label": label, "root": "/photos/x", "status": status,
+            "total": total, "done": total, "created_at": created,
+        })
+    }
+
+    fn shell_with_jobs(
+        jobs: Vec<serde_json::Value>,
+    ) -> (App, Rc<RefCell<ShellState>>, Arc<FakeJobs>) {
+        let app = testing::window();
+        app.window().set_size(LogicalSize::new(1440.0, 920.0));
+        let prefs = Prefs::load(
+            std::env::temp_dir().join(format!("conrod-l36a-{}.json", std::process::id())),
+        );
+        let fake = Arc::new(FakeJobs {
+            jobs: std::sync::Mutex::new(jobs),
+        });
+        let mut state = ShellState::new(Page::Library, "grid", false, false, prefs);
+        state.engine = Some(fake.clone());
+        let state = Rc::new(RefCell::new(state));
+        install_shell(&app, state.clone());
+        dialogs::install(&app);
+        settle(&app);
+        (app, state, fake)
     }
 
     #[test]
@@ -2271,6 +2511,267 @@ mod tests {
                 > 0,
             "the shell host draws the note"
         );
+    }
+
+    #[test]
+    fn the_sidebar_albums_are_reread_not_a_start_up_snapshot() {
+        let (app, state, fake) = shell_with_jobs(vec![
+            job_json(1, "One", "done", 10, 1.0),
+            job_json(2, "Two", "done", 20, 2.0),
+        ]);
+        refresh_albums(&app, &mut state.borrow_mut(), false);
+        let labels = |app: &App| {
+            app.global::<Shell>()
+                .get_albums()
+                .iter()
+                .map(|album| album.label.to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(labels(&app), ["Two", "One"], "newest first");
+        // Renamed, rescanned, forgotten, and a new album arrives.
+        *fake.jobs.lock().unwrap_or_else(|e| e.into_inner()) = vec![
+            job_json(2, "Two renamed", "scanning", 25, 2.0),
+            job_json(3, "Three", "queued", 5, 3.0),
+        ];
+        // The tick's throttle holds the fresh read back for a beat...
+        refresh_albums(&app, &mut state.borrow_mut(), false);
+        assert_eq!(labels(&app), ["Two", "One"]);
+        // ...but opening an album forces it, and routes on the fresh
+        // status: "scanning" goes to Scan, not the stale "done" to Review.
+        app.global::<Shell>().invoke_open_job(2);
+        assert_eq!(labels(&app), ["Three", "Two renamed"]);
+        assert_eq!(app.global::<Shell>().get_album_count(), 2);
+        assert_eq!(app.global::<AppState>().get_page(), "scan");
+    }
+
+    #[test]
+    fn a_toast_dismissal_names_the_toast_not_its_place() {
+        let app = shell_window();
+        toast(&app, "First", false);
+        toast(&app, "Second", false);
+        toast(&app, "Third", false);
+        toast(&app, "Fourth", false);
+        let shell = app.global::<Shell>();
+        let texts = |shell: &Shell| {
+            shell
+                .get_toasts()
+                .iter()
+                .map(|note| note.text.to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(texts(&shell), ["Second", "Third", "Fourth"]);
+        let second = shell.get_toasts().iter().next().unwrap();
+        let (second_id, second_text) = (second.id, second.text.to_string());
+        assert!(second_id > 0);
+        shell.invoke_dismiss_toast(second_id);
+        settle(&app);
+        assert_eq!(texts(&shell), ["Third", "Fourth"]);
+        assert_ne!(texts(&shell)[0], second_text);
+        // An unknown id dismisses nothing.
+        shell.invoke_dismiss_toast(999);
+        settle(&app);
+        assert_eq!(texts(&shell).len(), 2);
+    }
+
+    #[test]
+    fn the_view_segmented_switches_through_the_shell_and_g_lives_after() {
+        let (app, state, _) = shell_with_jobs(vec![]);
+        {
+            let mut state = state.borrow_mut();
+            set_page(&app, &mut state, Page::Review);
+        }
+        app.global::<Shell>().invoke_set_review_view("loupe".into());
+        settle(&app);
+        assert_eq!(app.global::<Shell>().get_review_view(), "loupe");
+        assert_eq!(
+            app.global::<ReviewTopState>().get_view(),
+            "loupe",
+            "the toolbar reads the same word"
+        );
+        assert_eq!(state.borrow().mode, LayoutMode::Loupe);
+        assert!(app.global::<Shell>().get_strip_live());
+        // G after the segmented pick: the old route left the layout mode
+        // on Grid, so this press was dead. Now it returns to the grid.
+        set_review_view(&app, &mut state.borrow_mut(), hotkeys::View::Grid);
+        assert_eq!(app.global::<Shell>().get_review_view(), "grid");
+        assert_eq!(app.global::<ReviewTopState>().get_view(), "grid");
+        assert_eq!(state.borrow().mode, LayoutMode::Grid);
+        let window = include_str!("../ui/app.slint");
+        assert!(
+            window.contains("current <=> Shell.review-view"),
+            "the segmented control binds the shell's view"
+        );
+        assert!(window.contains("Shell.set-review-view(option)"));
+    }
+
+    #[test]
+    fn review_loupe_has_one_filmstrip_hide_state() {
+        let (app, state, _) = shell_with_jobs(vec![]);
+        {
+            let mut state = state.borrow_mut();
+            set_page(&app, &mut state, Page::Review);
+            set_review_view(&app, &mut state, hotkeys::View::Loupe);
+        }
+        sync_loupe_strip(&app, &mut state.borrow_mut());
+        let loupe = app.global::<LoupeState>();
+        let shell = app.global::<Shell>();
+        assert!(shell.get_strip_live());
+        assert!(!shell.get_strip_hidden());
+        assert!(!loupe.get_strip_hidden());
+        // The loupe's own collapse is the shell's strip toggle.
+        loupe.invoke_strip_collapse();
+        settle(&app);
+        assert!(shell.get_strip_hidden(), "F6's panel hid");
+        assert!(loupe.get_strip_hidden(), "and the loupe followed");
+        // F6 brings both back.
+        toggle_one_panel(&app, &mut state.borrow_mut(), Panel::Strip);
+        settle(&app);
+        assert!(!shell.get_strip_hidden());
+        assert!(!loupe.get_strip_hidden());
+        // A loupe-side change (the demo wiring's handler) is pushed back
+        // into the shell by the tick's sync, stored layout included.
+        loupe.set_strip_hidden(true);
+        sync_loupe_strip(&app, &mut state.borrow_mut());
+        assert!(shell.get_strip_hidden());
+        let window = include_str!("../ui/app.slint");
+        assert!(
+            window.contains("!(AppState.page == \"review\" && Shell.review-view == \"loupe\")"),
+            "the shell's strip region stands down under the loupe"
+        );
+    }
+
+    #[test]
+    fn the_sidebar_footer_stays_pinned_at_900x620() {
+        let app = testing::window();
+        app.window().set_size(LogicalSize::new(900.0, 620.0));
+        let prefs = Prefs::load(
+            std::env::temp_dir().join(format!("conrod-l36a-{}.json", std::process::id())),
+        );
+        let state = Rc::new(RefCell::new(ShellState::new(
+            Page::Library,
+            "grid",
+            false,
+            false,
+            prefs,
+        )));
+        install_shell(&app, state);
+        dialogs::install(&app);
+        let rows: Vec<AlbumRow> = (0..40)
+            .map(|i| AlbumRow {
+                id: i,
+                label: format!("Album {i}").into(),
+                total: 10,
+                total_label: "10".into(),
+                status: "done".into(),
+            })
+            .collect();
+        app.global::<Shell>().set_albums(model(rows));
+        settle(&app);
+        for label in ["Shortcuts", "Activity and setup"] {
+            let found =
+                i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, label)
+                    .next()
+                    .unwrap_or_else(|| panic!("no control named {label}"));
+            let (at, size) = (found.absolute_position(), found.size());
+            assert!(
+                at.y >= 0.0 && at.y + size.height <= 620.0,
+                "{label} pinned inside the window: y={} h={}",
+                at.y,
+                size.height
+            );
+        }
+        // The list's head is there (the fortieth row sits in the scrolled
+        // content below the fold, outside the test tree's viewport).
+        assert!(
+            i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, "Album 0")
+                .count()
+                > 0
+        );
+    }
+
+    #[test]
+    fn sidebar_rows_and_folds_answer_enter() {
+        let app = shell_window();
+        let shell = app.global::<Shell>();
+        // Albums fold: click focuses and folds; Enter folds back.
+        assert!(!shell.get_albums_folded());
+        click_label(&app, "Albums");
+        assert!(shell.get_albums_folded());
+        press_key(&app, Key::Return);
+        assert!(!shell.get_albums_folded(), "Enter reached the focused fold");
+        // A footer row: click goes to Settings and keeps focus there;
+        // back on Library, Enter goes to Settings again.
+        click_label(&app, "Settings");
+        assert_eq!(app.global::<AppState>().get_page(), "settings");
+        shell.invoke_set_page("library".into());
+        settle(&app);
+        assert_eq!(app.global::<AppState>().get_page(), "library");
+        press_key(&app, Key::Return);
+        assert_eq!(app.global::<AppState>().get_page(), "settings");
+        // The activity block's "…" toggles by keyboard too.
+        shell.invoke_set_page("library".into());
+        settle(&app);
+        click_label(&app, "Activity and setup");
+        assert!(shell.get_activity_open());
+        press_key(&app, Key::Return);
+        assert!(!shell.get_activity_open());
+    }
+
+    #[test]
+    fn titlebar_crumb_and_theme_toggle_answer_enter() {
+        let app = shell_window();
+        let shell = app.global::<Shell>();
+        shell.invoke_set_page("review".into());
+        settle(&app);
+        assert_eq!(app.global::<AppState>().get_page(), "review");
+        // Tab reaches the first crumb link (the title strip is first in
+        // the tree); Enter follows it back to Library.
+        press_key(&app, Key::Tab);
+        settle(&app);
+        press_key(&app, Key::Return);
+        assert_eq!(app.global::<AppState>().get_page(), "library");
+        // The theme toggle likewise. Its real handler is chrome.rs's,
+        // not installed here; count the asks instead.
+        let asks = Rc::new(std::cell::Cell::new(0));
+        {
+            let asks = asks.clone();
+            app.on_theme_toggled(move || asks.set(asks.get() + 1));
+        }
+        let theme = app.global::<Theme>();
+        let label = if theme.get_light() {
+            "Switch to the dark theme"
+        } else {
+            "Switch to the light theme"
+        };
+        click_label(&app, label);
+        assert_eq!(asks.get(), 1, "the click asked once");
+        press_key(&app, Key::Return);
+        assert_eq!(asks.get(), 2, "Enter reached the focused toggle");
+    }
+
+    #[test]
+    fn leaving_library_closes_an_open_album_menu() {
+        let app = shell_window();
+        let _ctl = screens::library::install(&app, None, None);
+        app.global::<LibraryState>().set_menu_for(3);
+        app.global::<Shell>().invoke_set_page("settings".into());
+        settle(&app);
+        assert_eq!(app.global::<LibraryState>().get_menu_for(), -1);
+    }
+
+    #[test]
+    fn progress_fills_start_at_the_left() {
+        // Slint centres a rect with no x; both fills name x: 0 (the
+        // snapshots show the bars growing from the left edge).
+        let splash = include_str!("../ui/panel/splash.slint");
+        let library = include_str!("../ui/panel/library.slint");
+        for (name, text) in [("splash", splash), ("library", library)] {
+            assert!(
+                text.contains("Slint centres a rectangle with no x"),
+                "{name} names the centred-fill trap at its bar"
+            );
+            assert!(text.contains("x: 0;"), "{name} pins its fill to the left");
+        }
     }
 
     #[test]

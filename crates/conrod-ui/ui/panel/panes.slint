@@ -33,11 +33,14 @@ export component PaneEdge inherits Rectangle {
     /// The arrow: show or hide the pane.
     callback toggled();
     property <length> from;
-    width: root.hidden ? 16px : 4px;
+    // The gap is the plate's own width either way: at 4 px the plate's
+    // right half slid under the stage (drawn after this edge) and was
+    // covered, so the arrow read as a half-tab cut by the pane border.
+    width: 16px;
     height: 100%;
     background: transparent;
 
-    // The arrow plate: a 14 × 40 tab centred on the gap, so a hand finds it
+    // The arrow plate: a 16 × 40 tab centred on the gap, so a hand finds it
     // with the pane either showing or away.
     plate := Rectangle {
         width: 16px;
@@ -45,9 +48,10 @@ export component PaneEdge inherits Rectangle {
         x: (root.width - self.width) / 2;
         y: (root.height - self.height) / 2;
         border-radius: Theme.radius-sm;
-        background: area.has-hover || area.pressed ? Theme.hover : Theme.base;
-        border-width: 1px;
-        border-color: Theme.border;
+        background: area.has-hover || area.pressed || plate-fs.has-focus ? Theme.hover : Theme.base;
+        border-width: plate-fs.has-focus ? 2px : 1px;
+        border-color: plate-fs.has-focus ? Theme.focus-ring : Theme.border;
+        forward-focus: plate-fs;
         accessible-role: button;
         accessible-label: root.hidden
             ? (root.left-pane ? @tr("Show the sidebar") : @tr("Show the inspector"))
@@ -56,6 +60,15 @@ export component PaneEdge inherits Rectangle {
             ? @tr("Its edge can be dragged; a double-click puts the width back.")
             : @tr("Shortcut") + " " + root.shortcut;
         accessible-action-default => { root.toggled(); }
+        plate-fs := FocusScope {
+            key-pressed(e) => {
+                if (e.text == " " || e.text == Key.Return) {
+                    root.toggled();
+                    return accept;
+                }
+                return reject;
+            }
+        }
         Icon {
             source: root.hidden
                 ? (root.left-pane ? @image-url("../icons/chevron-right.svg") : @image-url("../icons/chevron-left.svg"))
@@ -67,7 +80,10 @@ export component PaneEdge inherits Rectangle {
         }
         area := TouchArea {
             mouse-cursor: MouseCursor.pointer;
-            clicked => { root.toggled(); }
+            clicked => {
+                plate-fs.focus();
+                root.toggled();
+            }
         }
     }
 
@@ -161,11 +177,23 @@ export component FilmstripRegion inherits Rectangle {
             width: 20px;
             height: 20px;
             border-radius: Theme.radius-sm;
-            background: area.has-hover ? Theme.hover : transparent;
+            background: area.has-hover || hide-fs.has-focus ? Theme.hover : transparent;
+            border-width: hide-fs.has-focus ? 2px : 0px;
+            border-color: Theme.focus-ring;
+            forward-focus: hide-fs;
             accessible-role: button;
             accessible-label: @tr("Hide the filmstrip");
             accessible-description: @tr("Shortcut") + " " + root.shortcut;
             accessible-action-default => { root.toggled(); }
+            hide-fs := FocusScope {
+                key-pressed(e) => {
+                    if (e.text == " " || e.text == Key.Return) {
+                        root.toggled();
+                        return accept;
+                    }
+                    return reject;
+                }
+            }
             Icon {
                 source: @image-url("../icons/chevron-down.svg");
                 icon-size: 12px;
@@ -175,7 +203,10 @@ export component FilmstripRegion inherits Rectangle {
             }
             area := TouchArea {
                 mouse-cursor: MouseCursor.pointer;
-                clicked => { root.toggled(); }
+                clicked => {
+                    hide-fs.focus();
+                    root.toggled();
+                }
             }
         }
         Text {
@@ -202,11 +233,23 @@ export component FilmstripRegion inherits Rectangle {
             width: 20px;
             height: 16px;
             border-radius: Theme.radius-sm;
-            background: restore-area.has-hover ? Theme.hover : transparent;
+            background: restore-area.has-hover || show-fs.has-focus ? Theme.hover : transparent;
+            border-width: show-fs.has-focus ? 2px : 0px;
+            border-color: Theme.focus-ring;
+            forward-focus: show-fs;
             accessible-role: button;
             accessible-label: @tr("Show the filmstrip");
             accessible-description: @tr("Shortcut") + " " + root.shortcut;
             accessible-action-default => { root.toggled(); }
+            show-fs := FocusScope {
+                key-pressed(e) => {
+                    if (e.text == " " || e.text == Key.Return) {
+                        root.toggled();
+                        return accept;
+                    }
+                    return reject;
+                }
+            }
             Icon {
                 source: @image-url("../icons/arrow-up.svg");
                 icon-size: 12px;
@@ -216,7 +259,10 @@ export component FilmstripRegion inherits Rectangle {
             }
             restore-area := TouchArea {
                 mouse-cursor: MouseCursor.pointer;
-                clicked => { root.toggled(); }
+                clicked => {
+                    show-fs.focus();
+                    root.toggled();
+                }
             }
         }
         Text {
