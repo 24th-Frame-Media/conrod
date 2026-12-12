@@ -67,6 +67,10 @@ export struct ScanFlowNode {
     suggestion-note: string,
     suggestion-tip: string,
     suggestion-kind: string,
+    /// Every card in the row shares this height: the tallest node's need,
+    /// computed by the controller so no card's extra rows push past the
+    /// row's bottom or leave the row ragged.
+    card-height: length,
 }
 
 /// Everything the flowchart draws, filled by `src/screens/scan_flow.rs` from
@@ -151,17 +155,11 @@ component FlowCard inherits Rectangle {
     in property <bool> narrow: false;
     property <bool> filterable: root.node.filter != "" && !root.node.off;
 
-    width: root.narrow ? 142px : 154px;
-    // The body's preferred height leaves out its conditional rows in
-    // some layouts (the meta line and the button rows drew half below
-    // the border), so the card is at least the sum of the rows it can
-    // carry. The suggestion's allowance is its block's own height.
-    property <length> rows-height: 104px
-        + (root.node.meta != "" ? 22px : 0px)
-        + (root.node.off ? 88px : 0px)
-        + (root.node.show-controls ? 84px : 0px)
-        + (root.node.has-suggestion ? suggest-box.preferred-height : 0px);
-    height: max(body.preferred-height + 2 * Theme.space-3, root.rows-height);
+    // One width and (via the controller) one height for every card: the
+    // number, status word and body texts then share their x across the row,
+    // and no card's conditional rows can spill past its border.
+    width: 190px;
+    height: root.node.card-height;
     border-radius: Theme.radius-md;
     border-width: 1px;
     border-color: root.selected ? Theme.text-dim
@@ -207,15 +205,21 @@ component FlowCard inherits Rectangle {
         // The number on the left, the six-word status on the right, exactly
         // the row React's `.id-node-top` draws.
         HorizontalLayout {
+            height: 16px;
+            width: 100%;
             spacing: Theme.space-1;
             Text {
+                width: 20px;
+                height: 16px;
                 text: root.node.number;
                 color: Theme.text-muted;
                 font-size: Theme.font-xs;
                 vertical-alignment: center;
+                overflow: elide;
             }
             Text {
                 horizontal-stretch: 1;
+                height: 16px;
                 text: root.node.word-label;
                 color: Theme.text-muted;
                 font-size: Theme.font-xs;
@@ -226,42 +230,46 @@ component FlowCard inherits Rectangle {
             WordMark { word: root.node.word; }
         }
         Text {
+            height: 18px;
             width: 100%;
             text: root.node.label;
             color: root.node.state == "failed" ? Theme.warn-red : Theme.text;
             font-size: Theme.font-xs;
             font-weight: Theme.weight-medium;
+            vertical-alignment: center;
             overflow: elide;
         }
-        // The plain reason, with the whole sentence under the pointer.
+        // The plain reason, wrapped over its fixed two lines in the card's
+        // full inner width, with the whole sentence under the pointer.
         Rectangle {
-            height: sub-text.preferred-height;
+            height: 30px;
             width: 100%;
             background: transparent;
             sub-text := Text {
-                // Bounded by the card: an unbounded text draws its whole
-                // sentence over the next card (React's `overflow: hidden;
-                // text-overflow: ellipsis` on the same line).
                 width: 100%;
+                height: 30px;
                 text: root.node.sub;
                 color: root.node.state == "failed" ? Theme.warn-red : Theme.text-muted;
                 font-size: Theme.font-xs;
-                overflow: elide;
+                wrap: word-wrap;
+                vertical-alignment: top;
             }
             TipArea {
                 words: root.node.title != "" ? root.node.title : root.node.sub;
             }
         }
-        if root.node.meta != "": Rectangle {
-            height: meta-text.preferred-height;
+        Rectangle {
+            height: 30px;
             width: 100%;
             background: transparent;
             meta-text := Text {
                 width: 100%;
+                height: 30px;
                 text: root.node.meta;
                 color: Theme.text-muted;
                 font-size: Theme.font-xs;
-                overflow: elide;
+                wrap: word-wrap;
+                vertical-alignment: top;
             }
             TipArea {
                 words: root.node.meta;
@@ -272,12 +280,15 @@ component FlowCard inherits Rectangle {
         if root.node.off: VerticalLayout {
             spacing: Theme.space-1;
             Text {
+                width: 100%;
                 text: root.node.off-reason;
-                color: Theme.text-dim;
+                color: Theme.text-secondary;
                 font-size: Theme.font-xs;
                 wrap: word-wrap;
             }
             Button {
+                height: 28px;
+                width: 100%;
                 text: root.node.shortcut;
                 kind: ButtonKind.ghost;
                 clicked => { ScanFlowState.open-shoot(); }
@@ -420,15 +431,14 @@ component FlowCell inherits HorizontalLayout {
     in property <bool> selected: false;
     spacing: 0px;
     // The first cell carries no link; the rest carry the 18 px link before
-    // their 142 px card. A cell narrower than its card let the card spill
+    // their 190 px card. A cell narrower than its card let the card spill
     // over the next cell's card.
-    width: root.node.first ? 154px : 160px;
+    width: root.node.first ? 190px : 208px;
     if !root.node.first: FlowLink { tone: root.node.link; }
     FlowCard {
         node: root.node;
         selected: root.selected;
-        narrow: !root.node.first;
-        vertical-stretch: 1;
+        narrow: false;
     }
 }
 
@@ -471,7 +481,10 @@ export component ScanFlow inherits VerticalLayout {
     // React's `overflow-x: auto` row does.
     flick := Flickable {
         width: 100%;
-        height: row.preferred-height;
+        // The shared card height (the controller sets it on every node), so
+        // the viewport is exactly the row: nothing clips mid-card, and the
+        // sideways scroll stops at a clean card edge.
+        height: ScanFlowState.nodes.length > 0 ? ScanFlowState.nodes[0].card-height : 160px;
         interactive: true;
         row := HorizontalLayout {
             spacing: 0px;

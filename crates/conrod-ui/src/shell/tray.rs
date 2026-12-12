@@ -11,7 +11,7 @@
 
 use slint::{ComponentHandle, Model};
 
-use crate::{App, Status, Tray};
+use crate::{App, Shell, Status, Tray};
 
 /// One task as the tray and the taskbar read it: the Slint `Task` without the
 /// fields neither uses.
@@ -170,9 +170,11 @@ pub fn install(app: &App) -> Option<TrayGuard> {
         Ok(tray) => tray,
         Err(error) => {
             eprintln!("Conrod: no tray icon ({error})");
+            app.global::<Shell>().set_tray_live(false);
             return None;
         }
     };
+    app.global::<Shell>().set_tray_live(true);
 
     {
         let weak = app.as_weak();

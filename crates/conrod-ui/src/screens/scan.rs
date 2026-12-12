@@ -36,17 +36,21 @@ use conrod_view::types::{
     Task,
 };
 
+use crate::bridge::exec::Exec;
 use crate::{
     App, AppState, ScanFailedRow, ScanFoundRow, ScanHoldRow, ScanLive, ScanQueueRow, ScanState,
-    ScanStepRow,
+    ScanStepRow, Shell,
 };
+use serde_json::{json, Value};
+use std::cell::RefCell;
+use std::rc::Rc;
 
 /// Fill the page's model and wire its controls. `state` is `--state`: a notice
 /// name (`queued`, `stopped`, `done`, `error`), the running fixture (`running`),
 /// or the fixture with the holds/queue/failure blocks (`holds`). With no state
 /// the running fixture is shown and then follows the engine's `ScanLive`.
-pub fn install(app: &App, state: Option<&str>) {
-    wire(app);
+pub fn install(app: &App, state: Option<&str>, exec: Rc<RefCell<Option<Exec>>>) {
+    wire(app, exec);
     match state.unwrap_or("running") {
         "queued" => show_queued(app),
         "stopped" => show_stopped_notice(app, "Summer Twilight Meet", 35, 222, false),
@@ -747,6 +751,8 @@ fn apply_progress(
     scan.set_done_count(hero_done as i32);
     scan.set_total_count(hero_total as i32);
     scan.set_found(model(found));
+    // (The found row's column count is the card's own width measure in
+    // scan.slint: 7 wide, 4 wrapping to a second row when narrow.)
     scan.set_steps(model(steps));
     scan.set_holds(model(holds));
     scan.set_queue(model(queue));
@@ -877,104 +883,303 @@ fn progress_from_live(live: &ScanLive) -> ScanProgress {
     }
 }
 
-fn wire(app: &App) {
-    let weak = app.as_weak();
-    app.global::<ScanState>().on_pause(move || {
-        if let Some(app) = weak.upgrade() {
-            let scan = app.global::<ScanState>();
-            scan.set_paused(true);
-            scan.set_state_word(status_word("scan", true).into());
+/// The album these controls act on: the notice's own job on a notice page,
+/// else the shell's open album, else the live run's.
+fn target_job(app: &App) -> i64 {
+    let scan = app.global::<ScanState>();
+    if scan.get_mode() == "notice" && scan.get_notice_job() > 0 {
+        return scan.get_notice_job() as i64;
+    }
+    let shell_job = app.global::<Shell>().get_job();
+    if shell_job >= 0 {
+        return shell_job as i64;
+    }
+    let live = app.global::<ScanLive>().get_job_id();
+    if live >= 0 {
+        return live as i64;
+    }
+    scan.get_notice_job().max(0) as i64
+}
+
+/// Send one bridge command. Returns false when no engine is attached, in
+/// which case nothing is applied. On a sent command the caller applies the
+/// change at once (the acknowledgement React's buttons show) and the reply
+/// confirms it; an error reply runs `on_err` to roll the change back, so the
+/// visible state never rests on a guess the engine refused. (The headless
+/// test backend has no event loop to land replies on, which is why the
+/// confirmation is idempotent rather than reply-only.)
+fn send(
+    app: &App,
+    exec: &Rc<RefCell<Option<Exec>>>,
+    action: &str,
+    args: Value,
+    on_ok: impl FnOnce(&App) + Send + 'static,
+    on_err: impl FnOnce(&App) + Send + 'static,
+) -> bool {
+    let borrowed = exec.borrow();
+    let Some(exec) = borrowed.as_ref() else {
+        return false;
+    };
+    exec.call(app, action.to_string(), args, move |app, reply| {
+        if reply.is_ok() {
+            on_ok(app);
+        } else {
+            on_err(app);
         }
     });
+    true
+}
+
+fn wire(app: &App, exec: Rc<RefCell<Option<Exec>>>) {
     let weak = app.as_weak();
-    app.global::<ScanState>().on_resume(move || {
-        if let Some(app) = weak.upgrade() {
-            let scan = app.global::<ScanState>();
-            scan.set_paused(false);
-            scan.set_state_word(status_word("scan", false).into());
-        }
-    });
+    {
+        let exec = exec.clone();
+        app.global::<ScanState>().on_pause(move || {
+            if let Some(app) = weak.upgrade() {
+                fn apply(app: &App) {
+                    let scan = app.global::<ScanState>();
+                    scan.set_paused(true);
+                    scan.set_state_word(status_word("scan", true).into());
+                    scan.set_last_action("pause".into());
+                }
+                if send(&app, &exec, "pause", json!({}), apply, |app| {
+                    let scan = app.global::<ScanState>();
+                    scan.set_paused(false);
+                    scan.set_state_word(status_word("scan", false).into());
+                    scan.set_last_action("pause-failed".into());
+                }) {
+                    apply(&app);
+                }
+            }
+        });
+    }
     let weak = app.as_weak();
-    app.global::<ScanState>().on_stop(move || {
-        if let Some(app) = weak.upgrade() {
-            let scan = app.global::<ScanState>();
-            let album = scan.get_album().to_string();
-            let percent = scan.get_percent() as i64;
-            let done = scan.get_done_count() as i64;
-            let total = scan.get_total_count() as i64;
-            show_stopped_notice(&app, &album, percent, (total - done).max(0), false);
-        }
-    });
+    {
+        let exec = exec.clone();
+        app.global::<ScanState>().on_resume(move || {
+            if let Some(app) = weak.upgrade() {
+                fn apply(app: &App) {
+                    let scan = app.global::<ScanState>();
+                    scan.set_paused(false);
+                    scan.set_state_word(status_word("scan", false).into());
+                    scan.set_last_action("resume_scan".into());
+                }
+                if send(&app, &exec, "resume_scan", json!({}), apply, |app| {
+                    let scan = app.global::<ScanState>();
+                    scan.set_paused(true);
+                    scan.set_state_word(status_word("scan", true).into());
+                    scan.set_last_action("resume_scan-failed".into());
+                }) {
+                    apply(&app);
+                }
+            }
+        });
+    }
     let weak = app.as_weak();
-    app.global::<ScanState>().on_retry(move || {
-        if let Some(app) = weak.upgrade() {
-            show_running(&app, false);
-        }
-    });
+    {
+        let exec = exec.clone();
+        app.global::<ScanState>().on_stop(move || {
+            if let Some(app) = weak.upgrade() {
+                let scan = app.global::<ScanState>();
+                scan.set_stopping(true);
+                let album = scan.get_album().to_string();
+                let percent = scan.get_percent() as i64;
+                let done = scan.get_done_count() as i64;
+                let total = scan.get_total_count() as i64;
+                let album_ok = album.clone();
+                let sent = send(
+                    &app,
+                    &exec,
+                    "stop",
+                    json!({}),
+                    move |app| {
+                        show_stopped_notice(&app, &album_ok, percent, (total - done).max(0), false);
+                        app.global::<ScanState>().set_last_action("stop".into());
+                    },
+                    |app| {
+                        let scan = app.global::<ScanState>();
+                        scan.set_stopping(false);
+                        scan.set_last_action("stop-failed".into());
+                    },
+                );
+                if sent {
+                    show_stopped_notice(&app, &album, percent, (total - done).max(0), false);
+                    app.global::<ScanState>().set_last_action("stop".into());
+                } else {
+                    scan.set_stopping(false);
+                }
+            }
+        });
+    }
+    let weak = app.as_weak();
+    {
+        let exec = exec.clone();
+        app.global::<ScanState>().on_retry(move || {
+            if let Some(app) = weak.upgrade() {
+                let job = target_job(&app);
+                let was_notice = app.global::<ScanState>().get_mode() == "notice";
+                fn apply(app: &App, job: i64) {
+                    let scan = app.global::<ScanState>();
+                    scan.set_mode("live".into());
+                    clear_live(&scan);
+                    scan.set_last_action(format!("scan:{job}").into());
+                }
+                if send(
+                    &app,
+                    &exec,
+                    "scan",
+                    json!({ "jobId": job }),
+                    move |app| apply(app, job),
+                    move |app| {
+                        if was_notice {
+                            app.global::<ScanState>().set_mode("notice".into());
+                        }
+                        app.global::<ScanState>().set_last_action("scan-failed".into());
+                    },
+                ) {
+                    apply(&app, job);
+                }
+            }
+        });
+    }
     let weak = app.as_weak();
     app.global::<ScanState>().on_review(move || {
         if let Some(app) = weak.upgrade() {
+            let job = target_job(&app);
             app.global::<ScanState>().set_last_action("review".into());
+            app.global::<Shell>().invoke_open_job(job as i32);
         }
     });
     let weak = app.as_weak();
     app.global::<ScanState>().on_library(move || {
         if let Some(app) = weak.upgrade() {
             app.global::<ScanState>().set_last_action("library".into());
+            app.global::<Shell>().invoke_set_page("library".into());
         }
     });
     let weak = app.as_weak();
-    app.global::<ScanState>().on_unqueue(move |id| {
-        if let Some(app) = weak.upgrade() {
-            let scan = app.global::<ScanState>();
-            let remaining: Vec<ScanQueueRow> =
-                scan.get_queue().iter().filter(|row| row.id != id).collect();
-            scan.set_queue(model(remaining.clone()));
-            scan.set_has_queue(!remaining.is_empty());
-            if let Some(first) = remaining.first() {
-                scan.set_queue_line(
-                    conrod_view::i18n::t(
-                        "Next: {album}, {count} waiting",
-                        Some(&[
-                            ("album", first.label.to_string()),
-                            ("count", remaining.len().to_string()),
-                        ]),
-                        None,
-                    )
-                    .into(),
-                );
-            } else {
-                scan.set_queue_line("".into());
+    {
+        let exec = exec.clone();
+        app.global::<ScanState>().on_unqueue(move |id| {
+            if let Some(app) = weak.upgrade() {
+                let scan = app.global::<ScanState>();
+                let before: Vec<ScanQueueRow> = scan.get_queue().iter().collect();
+                fn apply(app: &App, id: i32) {
+                    let scan = app.global::<ScanState>();
+                    let remaining: Vec<ScanQueueRow> =
+                        scan.get_queue().iter().filter(|row| row.id != id).collect();
+                    scan.set_queue(model(remaining.clone()));
+                    scan.set_has_queue(!remaining.is_empty());
+                    if let Some(first) = remaining.first() {
+                        scan.set_queue_line(
+                            conrod_view::i18n::t(
+                                "Next: {album}, {count} waiting",
+                                Some(&[
+                                    ("album", first.label.to_string()),
+                                    ("count", remaining.len().to_string()),
+                                ]),
+                                None,
+                            )
+                            .into(),
+                        );
+                    } else {
+                        scan.set_queue_line("".into());
+                    }
+                    scan.set_last_action(format!("unqueue:{id}").into());
+                }
+                let before_err = before.clone();
+                if send(
+                    &app,
+                    &exec,
+                    "unqueue",
+                    json!({ "jobId": id }),
+                    move |app| apply(app, id),
+                    move |app| {
+                        let scan = app.global::<ScanState>();
+                        scan.set_queue(model(before_err.clone()));
+                        scan.set_has_queue(!before_err.is_empty());
+                        scan.set_last_action("unqueue-failed".into());
+                    },
+                ) {
+                    apply(&app, id);
+                }
             }
-            scan.set_last_action(format!("unqueue:{id}").into());
-        }
-    });
+        });
+    }
     let weak = app.as_weak();
-    app.global::<ScanState>().on_resume_stage(move |stage| {
-        if let Some(app) = weak.upgrade() {
-            let scan = app.global::<ScanState>();
-            let remaining: Vec<ScanHoldRow> = scan
-                .get_holds()
-                .iter()
-                .filter(|row| row.stage != stage)
-                .collect();
-            scan.set_holds(model(remaining));
-            scan.set_last_action(format!("resume-stage:{stage}").into());
-        }
-    });
+    {
+        let exec = exec.clone();
+        app.global::<ScanState>().on_resume_stage(move |stage| {
+            if let Some(app) = weak.upgrade() {
+                let job = target_job(&app);
+                let stage = stage.to_string();
+                let before: Vec<ScanHoldRow> = app.global::<ScanState>().get_holds().iter().collect();
+                fn apply(app: &App, stage: &str) {
+                    let scan = app.global::<ScanState>();
+                    let remaining: Vec<ScanHoldRow> = scan
+                        .get_holds()
+                        .iter()
+                        .filter(|row| row.stage != stage)
+                        .collect();
+                    scan.set_holds(model(remaining));
+                    scan.set_last_action(format!("resume-stage:{stage}").into());
+                }
+                let stage_ok = stage.clone();
+                let before_err = before.clone();
+                if send(
+                    &app,
+                    &exec,
+                    "stage_pause",
+                    json!({ "jobId": job, "stage": stage.as_str(), "paused": false }),
+                    move |app| apply(app, &stage_ok),
+                    move |app| {
+                        let scan = app.global::<ScanState>();
+                        scan.set_holds(model(before_err.clone()));
+                        scan.set_last_action("resume-stage-failed".into());
+                    },
+                ) {
+                    apply(&app, &stage);
+                }
+            }
+        });
+    }
     let weak = app.as_weak();
-    app.global::<ScanState>().on_undo_skip(move |stage| {
-        if let Some(app) = weak.upgrade() {
-            let scan = app.global::<ScanState>();
-            let remaining: Vec<ScanHoldRow> = scan
-                .get_holds()
-                .iter()
-                .filter(|row| row.stage != stage)
-                .collect();
-            scan.set_holds(model(remaining));
-            scan.set_last_action(format!("undo-skip:{stage}").into());
-        }
-    });
+    {
+        let exec = exec.clone();
+        app.global::<ScanState>().on_undo_skip(move |stage| {
+            if let Some(app) = weak.upgrade() {
+                let job = target_job(&app);
+                let stage = stage.to_string();
+                let before: Vec<ScanHoldRow> = app.global::<ScanState>().get_holds().iter().collect();
+                fn apply(app: &App, stage: &str) {
+                    let scan = app.global::<ScanState>();
+                    let remaining: Vec<ScanHoldRow> = scan
+                        .get_holds()
+                        .iter()
+                        .filter(|row| row.stage != stage)
+                        .collect();
+                    scan.set_holds(model(remaining));
+                    scan.set_last_action(format!("undo-skip:{stage}").into());
+                }
+                let stage_ok = stage.clone();
+                let before_err = before.clone();
+                if send(
+                    &app,
+                    &exec,
+                    "stage_skip",
+                    json!({ "jobId": job, "stage": stage.as_str(), "skip": false }),
+                    move |app| apply(app, &stage_ok),
+                    move |app| {
+                        let scan = app.global::<ScanState>();
+                        scan.set_holds(model(before_err.clone()));
+                        scan.set_last_action("undo-skip-failed".into());
+                    },
+                ) {
+                    apply(&app, &stage);
+                }
+            }
+        });
+    }
 }
 
 #[cfg(test)]
@@ -984,12 +1189,64 @@ mod tests {
     use slint::platform::{PointerEventButton, WindowEvent};
     use slint::{LogicalPosition, LogicalSize};
 
+    #[derive(Default)]
+    struct Recorder {
+        calls: std::sync::Mutex<Vec<(String, Value)>>,
+    }
+
+    impl crate::bridge::EngineApi for Recorder {
+        fn call(&self, action: &str, args: Value) -> anyhow::Result<Value> {
+            self.calls.lock().unwrap().push((action.to_string(), args));
+            Ok(Value::Null)
+        }
+        fn thumb_path(&self, _image: i64) -> Option<std::path::PathBuf> { None }
+        fn preview_path(&self, _image: i64) -> Option<std::path::PathBuf> { None }
+        fn crop_path(&self, _detection: i64) -> Option<std::path::PathBuf> { None }
+        fn cover_path(&self, _job: i64, _full: bool) -> Option<std::path::PathBuf> { None }
+        fn review(&self, _job: i64) -> anyhow::Result<conrod_view::review_types::ReviewPayload> {
+            Ok(conrod_view::review_types::ReviewPayload::default())
+        }
+        fn snapshots(&self) -> crate::bridge::Snapshots { crate::bridge::Snapshots::default() }
+    }
+
     fn page(state: &str) -> App {
+        page_engine(state).0
+    }
+
+    fn page_engine(state: &str) -> (App, std::sync::Arc<Recorder>) {
         let app = window();
         app.global::<AppState>().set_page("scan".into());
-        install(&app, Some(state));
+        let recorder = std::sync::Arc::new(Recorder::default());
+        let exec = Rc::new(RefCell::new(Some(Exec::new(recorder.clone()))));
+        install(&app, Some(state), exec);
         settle(&app);
-        app
+        (app, recorder)
+    }
+
+    /// Poll until `cond` holds, settling (pumping the test backend) between
+    /// tries: bridge replies land on the event loop, a few ms after the press.
+    fn wait_until(app: &App, what: &str, mut cond: impl FnMut() -> bool) {
+        let limit = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            settle(app);
+            if cond() {
+                return;
+            }
+            assert!(std::time::Instant::now() < limit, "timed out waiting for {what}");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    fn wait_for(recorder: &std::sync::Arc<Recorder>, action: &str) -> Vec<(String, Value)> {
+        let limit = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let calls = recorder.calls.lock().unwrap().clone();
+            if calls.iter().any(|(sent, _)| sent == action) {
+                return calls;
+            }
+            assert!(std::time::Instant::now() < limit, "no {action} reached the engine");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
     }
 
     fn settle(app: &App) {
@@ -1097,46 +1354,57 @@ mod tests {
 
     #[test]
     fn pause_and_resume_flip_the_state_word_and_the_button() {
-        let app = page("running");
+        let (app, recorder) = page_engine("running");
         click_label(&app, "Pause");
+        let calls = wait_for(&recorder, "pause");
+        assert_eq!(calls.iter().filter(|(a, _)| a == "pause").count(), 1);
         let scan = app.global::<ScanState>();
-        assert!(scan.get_paused());
+        wait_until(&app, "paused after the engine reply", || scan.get_paused());
         assert_eq!(scan.get_state_word(), "Paused");
         assert!(at(&app, "Resume").is_some(), "Pause became Resume");
 
         click_label(&app, "Resume");
-        assert!(!scan.get_paused());
+        let _ = wait_for(&recorder, "resume_scan");
+        wait_until(&app, "resumed after the engine reply", || !scan.get_paused());
         assert_eq!(scan.get_state_word(), "Scanning");
     }
 
     #[test]
     fn stop_moves_the_page_to_the_stopped_notice_and_resume_goes_back() {
         // A notice "stopped" page is adjacent to this transition; drive the
-        // live button.
-        let app = page("running");
+        // live button. Both transitions follow the engine's reply.
+        let (app, recorder) = page_engine("running");
         click_label(&app, "Stop");
+        let _ = wait_for(&recorder, "stop");
         let scan = app.global::<ScanState>();
-        assert_eq!(scan.get_mode(), "notice");
+        wait_until(&app, "stopped notice after the engine reply", || {
+            scan.get_mode() == "notice"
+        });
         assert_eq!(scan.get_notice_tone(), "stopped");
         assert!(at(&app, "Resume scan").is_some());
         assert!(at(&app, "Review what is ready").is_some());
         assert!(at(&app, "Library").is_some());
 
         click_label(&app, "Resume scan");
-        assert_eq!(scan.get_mode(), "live");
+        let _ = wait_for(&recorder, "scan");
+        wait_until(&app, "live page after the engine reply", || {
+            scan.get_mode() == "live"
+        });
         assert!(at(&app, "Pause").is_some());
     }
 
     #[test]
     fn the_notices_offer_the_actions_their_state_needs() {
-        let queued = page("queued");
+        let (queued, recorder) = page_engine("queued");
         assert!(at(&queued, "Remove from queue").is_some());
         assert!(at(&queued, "Library").is_some());
         click_label(&queued, "Remove from queue");
-        assert!(queued
-            .global::<ScanState>()
-            .get_last_action()
-            .starts_with("unqueue:"));
+        let calls = wait_for(&recorder, "unqueue");
+        assert_eq!(calls[0].1["jobId"], 4);
+        let queued_state = queued.global::<ScanState>();
+        wait_until(&queued, "unqueue recorded after the reply", || {
+            queued_state.get_last_action().starts_with("unqueue:")
+        });
         let queued_text = queued.global::<ScanState>().get_notice_title();
         assert!(queued_text.contains("waiting its turn"), "{queued_text}");
 
@@ -1159,16 +1427,24 @@ mod tests {
 
     #[test]
     fn a_hold_resumes_by_its_own_stage_control() {
-        let app = page("holds");
+        let (app, recorder) = page_engine("holds");
         let scan = app.global::<ScanState>();
         assert_eq!(scan.get_holds().row_count(), 2);
         assert!(at(&app, "Resume Faces").is_some());
         click_label(&app, "Resume Faces");
-        assert_eq!(scan.get_holds().row_count(), 1);
+        let calls = wait_for(&recorder, "stage_pause");
+        let (_, args) = calls.iter().find(|(a, _)| a == "stage_pause").unwrap();
+        assert_eq!(args["stage"], "faces");
+        assert_eq!(args["paused"], false);
+        wait_until(&app, "hold lifted after the reply", || scan.get_holds().row_count() == 1);
         assert!(scan.get_last_action().starts_with("resume-stage:"));
         assert!(at(&app, "Undo").is_some());
         click_label(&app, "Undo");
-        assert_eq!(scan.get_holds().row_count(), 0);
+        let calls = wait_for(&recorder, "stage_skip");
+        let (_, args) = calls.iter().find(|(a, _)| a == "stage_skip").unwrap();
+        assert_eq!(args["stage"], "identify:vision");
+        assert_eq!(args["skip"], false);
+        wait_until(&app, "skip undone after the reply", || scan.get_holds().row_count() == 0);
         assert!(scan.get_last_action().starts_with("undo-skip:"));
     }
 
@@ -1184,7 +1460,10 @@ mod tests {
         assert!(at(&app, "Try again").is_some());
         assert!(at(&app, "Remove Summer Twilight Meet").is_some());
         click_label(&app, "Remove Summer Twilight Meet");
-        assert!(!scan.get_has_queue());
+        let scan_now = app.global::<ScanState>();
+        wait_until(&app, "queue row removed after the reply", || {
+            !scan_now.get_has_queue()
+        });
     }
 
     #[test]

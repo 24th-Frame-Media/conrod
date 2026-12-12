@@ -19,7 +19,7 @@
 import { AppState, Startup, Status, UpdateState } from "globals.slint";
 import { Theme, MenuFit } from "theme.slint";
 import {
-    Icon, Segmented, ToastNote, ToastHost, Sheet, ConfirmSheet, EmptyState, TipLayer,
+    Button, ButtonKind, Icon, Segmented, ToastNote, ToastHost, Sheet, ConfirmSheet, EmptyState, TipLayer,
 } from "controls.slint";
 import { Splash } from "panel/splash.slint";
 import { SidePane, PaneEdge, FilmstripRegion } from "panel/panes.slint";
@@ -160,12 +160,46 @@ export struct AlbumRow {
     status: string,
 }
 
-/// One line of the sidebar activity block's expanded list, from the engine's
-/// `status` tasks: the work in plain words, its state word, and its detail.
-export struct ActivityLine {
+/// One sidebar activity task row: the work in plain words, its state word,
+/// its meta line, a percent (-1 for none), the operation key its Cancel
+/// sends ("" for none), and a failed file's folder for "Show the file".
+export struct ActivityTaskRow {
+    id: int,
     label: string,
     state: string,
     detail: string,
+    meta: string,
+    percent: int,
+    cancel-key: string,
+    folder: string,
+}
+
+/// One album in the activity panel's Scans group, from the engine's `jobs`
+/// list and the live chip logic: its state word, tone, share and meta line.
+export struct ActivityJobRow {
+    id: int,
+    label: string,
+    chip: string,
+    state: string,
+    tone: string,
+    percent: int,
+    meta: string,
+    active: bool,
+    queued: bool,
+}
+
+/// One model row of the Setup tab: its friendly name, readiness word and dot.
+export struct ActivityModelRow {
+    name: string,
+    state: string,
+    ready: bool,
+    tip: string,
+}
+
+/// One parked stage the activity panel can resume by its own stage control.
+export struct ActivityParkedRow {
+    stage: string,
+    label: string,
 }
 
 /// The shell's own state: which sheet is up, which panes show and how wide,
@@ -230,7 +264,43 @@ export global Shell {
     in-out property <string> activity-step: "";
     in-out property <string> activity-tone: "ok";
     in-out property <bool> activity-open: false;
-    in-out property <[ActivityLine]> activity-lines;
+    /// The expanded panel's tab: "activity" or "models" (Setup).
+    in-out property <string> activity-tab: "activity";
+    /// The pill at the panel head, following the open tab (React): the run
+    /// health on Activity, the setup health on Setup.
+    in-out property <string> activity-pill-label: @tr("Ready");
+    in-out property <string> activity-pill-tone: "ok";
+    /// Running tasks (incl. unmatched cancellable operations) and the
+    /// finished history, newest first.
+    in-out property <[ActivityTaskRow]> activity-running;
+    in-out property <[ActivityTaskRow]> activity-finished;
+    /// The Scans group: every album, active first then queued then newest.
+    in-out property <[ActivityJobRow]> activity-jobs;
+    /// Stages parked by a stage pause, resumed by their own control.
+    in-out property <[ActivityParkedRow]> activity-parked;
+    /// The scan itself is paused (not a parked stage).
+    in-out property <bool> activity-scan-paused: false;
+    /// A stop was pressed and the run has not ended yet.
+    in-out property <bool> activity-stopping: false;
+    /// The album the collapsed block's main press opens, or -1.
+    in-out property <int> activity-open-job-id: -1;
+    in-out property <bool> activity-history-open: false;
+    in-out property <bool> activity-log-open: false;
+    in-out property <string> activity-log-text: "";
+    /// The Setup tab's model groups and their ready/total counts.
+    in-out property <[ActivityModelRow]> activity-models-local;
+    in-out property <[ActivityModelRow]> activity-models-vision;
+    in-out property <[ActivityModelRow]> activity-models-optional;
+    in-out property <int> activity-local-ready: 0;
+    in-out property <int> activity-local-total: 0;
+    in-out property <int> activity-vision-ready: 0;
+    in-out property <int> activity-vision-total: 0;
+    in-out property <int> activity-optional-ready: 0;
+    in-out property <int> activity-optional-total: 0;
+    /// Closing the window hides it to the tray (the engine setting).
+    in-out property <bool> close-to-tray: true;
+    /// A tray icon is actually up, so hiding there leaves a way back.
+    in-out property <bool> tray-live: false;
 
     /// The notes at the window's foot.
     in-out property <[ToastNote]> toasts;
@@ -268,6 +338,16 @@ export global Shell {
     /// a stack keep/cull, stars): the Review surface answers it. The name is
     /// the row's action and the number its argument.
     callback hotkey(string, int);
+    /// The activity panel's run controls, answered by `src/shell/activity.rs`
+    /// through the bridge (`pause`, `resume_scan`, `stop`,
+    /// `cancel_operation`, `unqueue`, `stage_pause`).
+    callback activity-pause();
+    callback activity-resume();
+    callback activity-stop();
+    callback activity-cancel(string);
+    callback activity-unqueue(int);
+    callback activity-resume-stage(string);
+    callback activity-show-file(string);
 }
 
 /// One sidebar row: a dot or an icon, a label, and a count or keycap at the
@@ -630,10 +710,18 @@ export component App inherits Window {
                     height: act-col.preferred-height;
                     background: transparent;
                     // Under the layout, so the "…" button above it keeps its
-                    // own press and hover; both toggle the same list.
+                    // own press and hover. The main press opens the running
+                    // album's page when there is one (React's `onOpenJob`),
+                    // and toggles the panel otherwise.
                     TouchArea {
                         mouse-cursor: MouseCursor.pointer;
-                        clicked => { Shell.activity-open = !Shell.activity-open; }
+                        clicked => {
+                            if (Shell.activity-open-job-id >= 0) {
+                                Shell.open-job(Shell.activity-open-job-id);
+                            } else {
+                                Shell.activity-open = !Shell.activity-open;
+                            }
+                        }
                     }
                     act-col := VerticalLayout {
                         padding-left: Theme.space-2;
@@ -719,46 +807,652 @@ export component App inherits Window {
                         }
                     }
                 }
-                if Shell.activity-open: VerticalLayout {
-                    spacing: 2px;
-                    padding-left: Theme.space-2;
-                    padding-right: Theme.space-2;
-                    if Shell.activity-lines.length == 0: Text {
-                        text: @tr("Nothing finished yet");
-                        color: Theme.text-muted;
-                        font-size: Theme.font-xs;
-                        wrap: word-wrap;
-                    }
-                    for line in Shell.activity-lines: VerticalLayout {
-                        spacing: 0px;
+                // The expanded panel (React's ActivityBlock popover, drawn
+                // inline in the sidebar): Activity and Setup tabs, the
+                // running tasks with their controls, the Scans list, the
+                // finished history and the event log; Setup is model
+                // readiness. Filled by `src/shell/activity.rs`.
+                if Shell.activity-open: Rectangle {
+                    border-radius: Theme.radius-lg;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    background: Theme.raised;
+                    height: act-panel.preferred-height + 2 * Theme.space-3;
+                    act-panel := VerticalLayout {
+                        x: Theme.space-3;
+                        y: Theme.space-3;
+                        width: parent.width - 2 * Theme.space-3;
+                        spacing: Theme.space-2;
+                        // Tabs and the health pill.
                         HorizontalLayout {
+                            height: 28px;
                             spacing: Theme.space-2;
-                            alignment: start;
                             cross-axis-alignment: center;
-                            Text {
-                                accessible-role: none;
-                                text: line.label;
-                                color: Theme.text;
-                                font-size: Theme.font-xs;
-                                font-weight: Theme.weight-medium;
-                                vertical-alignment: center;
-                                overflow: elide;
-                                horizontal-stretch: 1;
+                            Rectangle {
+                                width: Shell.activity-tab == "activity" ? 92px : 74px;
+                                height: 26px;
+                                border-radius: Theme.radius-sm;
+                                background: Shell.activity-tab == "activity" ? Theme.hover : transparent;
+                                accessible-role: tab;
+                                accessible-label: @tr("Activity");
+                                accessible-action-default => { Shell.activity-tab = "activity"; }
+                                HorizontalLayout {
+                                    padding-left: Theme.space-2;
+                                    padding-right: Theme.space-2;
+                                    spacing: 6px;
+                                    alignment: center;
+                                    cross-axis-alignment: center;
+                                    if Shell.activity-running.length > 0: Rectangle {
+                                        width: 6px;
+                                        height: 6px;
+                                        border-radius: 3px;
+                                        background: Theme.accent-text;
+                                    }
+                                    Text {
+                                        text: @tr("Activity");
+                                        color: Shell.activity-tab == "activity" ? Theme.text : Theme.text-secondary;
+                                        font-size: Theme.font-sm;
+                                        font-weight: Shell.activity-tab == "activity" ? Theme.weight-medium : Theme.weight-regular;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                TouchArea {
+                                    mouse-cursor: MouseCursor.pointer;
+                                    clicked => { Shell.activity-tab = "activity"; }
+                                }
                             }
-                            Text {
-                                accessible-role: none;
-                                text: line.state;
-                                color: Theme.text-muted;
-                                font-size: Theme.font-xs;
-                                vertical-alignment: center;
+                            Rectangle {
+                                width: Shell.activity-local-total > 0 ? 104px : 64px;
+                                height: 26px;
+                                border-radius: Theme.radius-sm;
+                                background: Shell.activity-tab == "models" ? Theme.hover : transparent;
+                                accessible-role: tab;
+                                accessible-label: @tr("Setup");
+                                accessible-action-default => { Shell.activity-tab = "models"; }
+                                HorizontalLayout {
+                                    padding-left: Theme.space-2;
+                                    padding-right: Theme.space-2;
+                                    spacing: 6px;
+                                    alignment: center;
+                                    cross-axis-alignment: center;
+                                    Rectangle {
+                                        width: 6px;
+                                        height: 6px;
+                                        border-radius: 3px;
+                                        background: (Shell.activity-local-total > 0 && Shell.activity-local-ready < Shell.activity-local-total) || Shell.activity-vision-total > Shell.activity-vision-ready ? Theme.warn-yellow : Theme.ok-green;
+                                    }
+                                    Text {
+                                        text: @tr("Setup");
+                                        color: Shell.activity-tab == "models" ? Theme.text : Theme.text-secondary;
+                                        font-size: Theme.font-sm;
+                                        font-weight: Shell.activity-tab == "models" ? Theme.weight-medium : Theme.weight-regular;
+                                        vertical-alignment: center;
+                                    }
+                                    if Shell.activity-local-total > 0: Text {
+                                        text: Shell.activity-local-ready + "/" + Shell.activity-local-total;
+                                        color: Theme.text-dim;
+                                        font-size: Theme.font-xs;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                TouchArea {
+                                    mouse-cursor: MouseCursor.pointer;
+                                    clicked => { Shell.activity-tab = "models"; }
+                                }
+                            }
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                background: transparent;
+                            }
+                            Rectangle {
+                                height: 20px;
+                                border-radius: 10px;
+                                border-width: 1px;
+                                border-color: Shell.activity-pill-tone == "error" ? Theme.warn-red.mix(transparent, 0.5) : Theme.border;
+                                background: transparent;
+                                HorizontalLayout {
+                                    padding-left: Theme.space-2;
+                                    padding-right: Theme.space-2;
+                                    alignment: center;
+                                    Text {
+                                        text: Shell.activity-pill-label;
+                                        color: Shell.activity-pill-tone == "error" ? Theme.warn-red
+                                            : Shell.activity-pill-tone == "warn" ? Theme.warn-yellow
+                                            : Shell.activity-pill-tone == "busy" ? Theme.accent-text
+                                            : Theme.ok-green;
+                                        font-size: Theme.font-xs;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+                                }
                             }
                         }
-                        if line.detail != "": Text {
-                            accessible-role: none;
-                            text: line.detail;
-                            color: Theme.text-muted;
-                            font-size: Theme.font-xs;
-                            wrap: word-wrap;
+                        if Shell.activity-tab == "activity": Flickable {
+                            width: 100%;
+                            height: min(act-body.preferred-height, 400px);
+                            interactive: true;
+                            act-body := VerticalLayout {
+                                width: parent.width;
+                                spacing: Theme.space-3;
+                                alignment: start;
+                                // Running tasks and their controls.
+                                if Shell.activity-running.length > 0: VerticalLayout {
+                                    width: 100%;
+                                    spacing: Theme.space-1;
+                                    HorizontalLayout {
+                                        width: 100%;
+                                        Text {
+                                            horizontal-stretch: 1;
+                                            text: @tr("Running");
+                                            color: Theme.text-muted;
+                                            font-size: Theme.font-xs;
+                                            font-weight: Theme.weight-medium;
+                                            vertical-alignment: center;
+                                        }
+                                        Text {
+                                            text: "" + Shell.activity-running.length;
+                                            color: Theme.text-dim;
+                                            font-size: Theme.font-xs;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                    for task in Shell.activity-running: VerticalLayout {
+                                        width: 100%;
+                                        spacing: 2px;
+                                        HorizontalLayout {
+                                            width: 100%;
+                                            spacing: Theme.space-2;
+                                            cross-axis-alignment: center;
+                                            Text {
+                                                horizontal-stretch: 1;
+                                                text: task.label;
+                                                color: Theme.text;
+                                                font-size: Theme.font-xs;
+                                                font-weight: Theme.weight-medium;
+                                                vertical-alignment: center;
+                                                overflow: elide;
+                                            }
+                                            if task.cancel-key != "": Button {
+                                                text: @tr("Cancel");
+                                                kind: ButtonKind.ghost;
+                                                clicked => { Shell.activity-cancel(task.cancel-key); }
+                                            }
+                                            if task.cancel-key == "": Text {
+                                                text: task.state;
+                                                color: Theme.text-muted;
+                                                font-size: Theme.font-xs;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                        if task.percent >= 0: Rectangle {
+                                            width: 100%;
+                                            height: 4px;
+                                            border-radius: 2px;
+                                            background: Theme.border;
+                                            clip: true;
+                                            Rectangle {
+                                                x: 0;
+                                                width: parent.width * task.percent / 100;
+                                                height: 100%;
+                                                background: task.state == "paused" ? Theme.warn-yellow : Theme.accent-text;
+                                            }
+                                        }
+                                        if task.meta != "": Text {
+                                            width: 100%;
+                                            text: task.meta;
+                                            color: Theme.text-muted;
+                                            font-size: Theme.font-xs;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+                                    if Shell.activity-open-job-id >= 0: HorizontalLayout {
+                                        width: 100%;
+                                        spacing: Theme.space-1;
+                                        alignment: start;
+                                        Button {
+                                            text: Shell.activity-scan-paused ? @tr("Resume") : @tr("Pause");
+                                            kind: ButtonKind.ghost;
+                                            clicked => {
+                                                if (Shell.activity-scan-paused) { Shell.activity-resume(); }
+                                                else { Shell.activity-pause(); }
+                                            }
+                                        }
+                                        for parked in Shell.activity-parked: Button {
+                                            text: @tr("Resume") + " " + parked.label;
+                                            kind: ButtonKind.ghost;
+                                            clicked => { Shell.activity-resume-stage(parked.stage); }
+                                        }
+                                        Button {
+                                            text: Shell.activity-stopping ? @tr("Stopping…") : @tr("Stop scan");
+                                            kind: ButtonKind.ghost;
+                                            enabled: !Shell.activity-stopping;
+                                            clicked => { Shell.activity-stop(); }
+                                        }
+                                    }
+                                }
+                                // The Scans list: every album, its chip and
+                                // share, its own controls, open on press.
+                                VerticalLayout {
+                                    width: 100%;
+                                    spacing: Theme.space-1;
+                                    HorizontalLayout {
+                                        width: 100%;
+                                        Text {
+                                            horizontal-stretch: 1;
+                                            text: @tr("Scans");
+                                            color: Theme.text-muted;
+                                            font-size: Theme.font-xs;
+                                            font-weight: Theme.weight-medium;
+                                            vertical-alignment: center;
+                                        }
+                                        Text {
+                                            text: "" + Shell.activity-jobs.length;
+                                            color: Theme.text-dim;
+                                            font-size: Theme.font-xs;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                    if Shell.activity-jobs.length == 0: Text {
+                                        width: 100%;
+                                        text: @tr("No albums yet. Import a folder to start one.");
+                                        color: Theme.text-muted;
+                                        font-size: Theme.font-xs;
+                                        wrap: word-wrap;
+                                    }
+                                    for job in Shell.activity-jobs: VerticalLayout {
+                                        width: 100%;
+                                        spacing: 2px;
+                                        HorizontalLayout {
+                                            width: 100%;
+                                            spacing: Theme.space-2;
+                                            cross-axis-alignment: center;
+                                            Rectangle {
+                                                horizontal-stretch: 1;
+                                                height: 20px;
+                                                background: transparent;
+                                                accessible-role: button;
+                                                accessible-label: job.label;
+                                                accessible-action-default => {
+                                                    Shell.activity-open = false;
+                                                    Shell.open-job(job.id);
+                                                }
+                                                HorizontalLayout {
+                                                    spacing: Theme.space-2;
+                                                    cross-axis-alignment: center;
+                                                    Text {
+                                                        horizontal-stretch: 1;
+                                                        text: job.label;
+                                                        color: Theme.text;
+                                                        font-size: Theme.font-xs;
+                                                        font-weight: Theme.weight-medium;
+                                                        vertical-alignment: center;
+                                                        overflow: elide;
+                                                    }
+                                                    if job.percent >= 0 && !job.active && job.percent > 0 && job.percent < 100: Text {
+                                                        text: job.percent + "%";
+                                                        color: Theme.text-muted;
+                                                        font-size: Theme.font-xs;
+                                                        vertical-alignment: center;
+                                                    }
+                                                    Text {
+                                                        text: job.chip;
+                                                        color: job.tone == "error" ? Theme.warn-red
+                                                            : job.tone == "paused" || job.tone == "queued" ? Theme.warn-yellow
+                                                            : job.tone == "running" ? Theme.accent-text
+                                                            : job.tone == "done" ? Theme.ok-green
+                                                            : Theme.text-muted;
+                                                        font-size: Theme.font-xs;
+                                                        vertical-alignment: center;
+                                                    }
+                                                }
+                                                TouchArea {
+                                                    mouse-cursor: MouseCursor.pointer;
+                                                    clicked => {
+                                                        Shell.activity-open = false;
+                                                        Shell.open-job(job.id);
+                                                    }
+                                                }
+                                            }
+                                            if job.active: Button {
+                                                text: Shell.activity-scan-paused ? @tr("Resume") : @tr("Pause");
+                                                kind: ButtonKind.ghost;
+                                                clicked => {
+                                                    if (Shell.activity-scan-paused) { Shell.activity-resume(); }
+                                                    else { Shell.activity-pause(); }
+                                                }
+                                            }
+                                            if job.active: Button {
+                                                text: Shell.activity-stopping ? @tr("Stopping…") : @tr("Stop");
+                                                kind: ButtonKind.ghost;
+                                                enabled: !Shell.activity-stopping;
+                                                clicked => { Shell.activity-stop(); }
+                                            }
+                                            if job.queued: Button {
+                                                text: @tr("Remove");
+                                                kind: ButtonKind.ghost;
+                                                clicked => { Shell.activity-unqueue(job.id); }
+                                            }
+                                        }
+                                        if job.active && job.percent >= 0: Rectangle {
+                                            width: 100%;
+                                            height: 4px;
+                                            border-radius: 2px;
+                                            background: Theme.border;
+                                            clip: true;
+                                            Rectangle {
+                                                x: 0;
+                                                width: parent.width * job.percent / 100;
+                                                height: 100%;
+                                                background: Theme.accent-text;
+                                            }
+                                        }
+                                        if job.meta != "": Text {
+                                            width: 100%;
+                                            text: job.meta;
+                                            color: Theme.text-muted;
+                                            font-size: Theme.font-xs;
+                                            wrap: word-wrap;
+                                        }
+                                        for parked in Shell.activity-parked: HorizontalLayout {
+                                            if job.active: Button {
+                                                text: @tr("Resume") + " " + parked.label;
+                                                kind: ButtonKind.ghost;
+                                                clicked => { Shell.activity-resume-stage(parked.stage); }
+                                            }
+                                        }
+                                    }
+                                }
+                                // Recent activity: the finished tasks, then
+                                // the event log inside it.
+                                VerticalLayout {
+                                    width: 100%;
+                                    spacing: Theme.space-1;
+                                    Rectangle {
+                                        width: 100%;
+                                        height: 22px;
+                                        background: transparent;
+                                        accessible-role: button;
+                                        accessible-label: @tr("Recent activity") + " (" + Shell.activity-finished.length + ")";
+                                        accessible-action-default => { Shell.activity-history-open = !Shell.activity-history-open; }
+                                        HorizontalLayout {
+                                            padding-left: 0px;
+                                            spacing: Theme.space-2;
+                                            cross-axis-alignment: center;
+                                            Text {
+                                                width: 12px;
+                                                text: Shell.activity-history-open ? "–" : "+";
+                                                color: Theme.text-secondary;
+                                                font-size: Theme.font-sm;
+                                                horizontal-alignment: center;
+                                                vertical-alignment: center;
+                                            }
+                                            Text {
+                                                text: @tr("Recent activity") + " (" + Shell.activity-finished.length + ")";
+                                                color: Theme.text-secondary;
+                                                font-size: Theme.font-xs;
+                                                font-weight: Theme.weight-medium;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                        TouchArea {
+                                            mouse-cursor: MouseCursor.pointer;
+                                            clicked => { Shell.activity-history-open = !Shell.activity-history-open; }
+                                        }
+                                    }
+                                    if Shell.activity-history-open && Shell.activity-finished.length == 0: Text {
+                                        width: 100%;
+                                        text: @tr("Nothing finished yet");
+                                        color: Theme.text-muted;
+                                        font-size: Theme.font-xs;
+                                        wrap: word-wrap;
+                                    }
+                                    if Shell.activity-history-open: VerticalLayout {
+                                        width: 100%;
+                                        spacing: Theme.space-1;
+                                        for task in Shell.activity-finished: VerticalLayout {
+                                        width: 100%;
+                                        spacing: 1px;
+                                        HorizontalLayout {
+                                            width: 100%;
+                                            spacing: Theme.space-2;
+                                            cross-axis-alignment: center;
+                                            Text {
+                                                horizontal-stretch: 1;
+                                                text: task.label;
+                                                color: Theme.text;
+                                                font-size: Theme.font-xs;
+                                                font-weight: Theme.weight-medium;
+                                                vertical-alignment: center;
+                                                overflow: elide;
+                                            }
+                                            Text {
+                                                text: task.state;
+                                                color: task.state == "failed" ? Theme.warn-red : Theme.text-muted;
+                                                font-size: Theme.font-xs;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                        if task.meta != "": Text {
+                                            width: 100%;
+                                            text: task.meta;
+                                            color: Theme.text-muted;
+                                            font-size: Theme.font-xs;
+                                            wrap: word-wrap;
+                                        }
+                                        if task.folder != "": Button {
+                                            text: @tr("Show the file");
+                                            kind: ButtonKind.ghost;
+                                            clicked => { Shell.activity-show-file(task.folder); }
+                                        }
+                                        }
+                                    }
+                                    if Shell.activity-history-open: VerticalLayout {
+                                        width: 100%;
+                                        spacing: Theme.space-1;
+                                        Rectangle {
+                                            width: 100%;
+                                            height: 20px;
+                                            background: transparent;
+                                            accessible-role: button;
+                                            accessible-label: @tr("Event log");
+                                            accessible-action-default => { Shell.activity-log-open = !Shell.activity-log-open; }
+                                            HorizontalLayout {
+                                                spacing: Theme.space-2;
+                                                cross-axis-alignment: center;
+                                                Text {
+                                                    width: 12px;
+                                                    text: Shell.activity-log-open ? "–" : "+";
+                                                    color: Theme.text-secondary;
+                                                    font-size: Theme.font-sm;
+                                                    horizontal-alignment: center;
+                                                    vertical-alignment: center;
+                                                }
+                                                Text {
+                                                    text: @tr("Event log");
+                                                    color: Theme.text-secondary;
+                                                    font-size: Theme.font-xs;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
+                                            TouchArea {
+                                                mouse-cursor: MouseCursor.pointer;
+                                                clicked => { Shell.activity-log-open = !Shell.activity-log-open; }
+                                            }
+                                        }
+                                        if Shell.activity-log-open: Text {
+                                            width: 100%;
+                                            text: Shell.activity-log-text != "" ? Shell.activity-log-text : @tr("Nothing yet");
+                                            color: Theme.text-muted;
+                                            font-size: Theme.font-xs;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if Shell.activity-tab == "models": Flickable {
+                            width: 100%;
+                            height: min(act-setup.preferred-height, 400px);
+                            interactive: true;
+                            act-setup := VerticalLayout {
+                                width: parent.width;
+                                spacing: Theme.space-3;
+                                alignment: start;
+                                VerticalLayout {
+                                    width: 100%;
+                                    spacing: Theme.space-1;
+                                    HorizontalLayout {
+                                        width: 100%;
+                                        Text {
+                                            horizontal-stretch: 1;
+                                            text: @tr("Setup models");
+                                            color: Theme.text-muted;
+                                            font-size: Theme.font-xs;
+                                            font-weight: Theme.weight-medium;
+                                            vertical-alignment: center;
+                                        }
+                                        Text {
+                                            text: Shell.activity-local-ready + "/" + Shell.activity-local-total;
+                                            color: Theme.text-dim;
+                                            font-size: Theme.font-xs;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                    if Shell.activity-models-local.length == 0: Text {
+                                        width: 100%;
+                                        text: @tr("Checking model availability…");
+                                        color: Theme.text-muted;
+                                        font-size: Theme.font-xs;
+                                        wrap: word-wrap;
+                                    }
+                                    for model in Shell.activity-models-local: HorizontalLayout {
+                                        width: 100%;
+                                        height: 20px;
+                                        spacing: Theme.space-2;
+                                        cross-axis-alignment: center;
+                                        Rectangle {
+                                            width: 7px;
+                                            height: 7px;
+                                            border-radius: 4px;
+                                            background: model.ready ? Theme.ok-green : Theme.warn-red;
+                                        }
+                                        Text {
+                                            horizontal-stretch: 1;
+                                            height: 20px;
+                                            text: model.name;
+                                            color: Theme.text;
+                                            font-size: Theme.font-xs;
+                                            vertical-alignment: center;
+                                            overflow: elide;
+                                        }
+                                        Text {
+                                            height: 20px;
+                                            text: model.state;
+                                            color: Theme.text-muted;
+                                            font-size: Theme.font-xs;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+                                if Shell.activity-models-vision.length > 0: VerticalLayout {
+                                    width: 100%;
+                                    spacing: Theme.space-1;
+                                    HorizontalLayout {
+                                        width: 100%;
+                                        Text {
+                                            horizontal-stretch: 1;
+                                            text: @tr("Vision services");
+                                            color: Theme.text-muted;
+                                            font-size: Theme.font-xs;
+                                            font-weight: Theme.weight-medium;
+                                            vertical-alignment: center;
+                                        }
+                                        Text {
+                                            text: Shell.activity-vision-ready + "/" + Shell.activity-vision-total;
+                                            color: Theme.text-dim;
+                                            font-size: Theme.font-xs;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                    for model in Shell.activity-models-vision: HorizontalLayout {
+                                        width: 100%;
+                                        height: 20px;
+                                        spacing: Theme.space-2;
+                                        cross-axis-alignment: center;
+                                        Rectangle {
+                                            width: 7px;
+                                            height: 7px;
+                                            border-radius: 4px;
+                                            background: model.ready ? Theme.ok-green : Theme.warn-red;
+                                        }
+                                        Text {
+                                            horizontal-stretch: 1;
+                                            height: 20px;
+                                            text: model.name;
+                                            color: Theme.text;
+                                            font-size: Theme.font-xs;
+                                            vertical-alignment: center;
+                                            overflow: elide;
+                                        }
+                                        Text {
+                                            height: 20px;
+                                            text: model.state;
+                                            color: Theme.text-muted;
+                                            font-size: Theme.font-xs;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+                                if Shell.activity-models-optional.length > 0: VerticalLayout {
+                                    width: 100%;
+                                    spacing: Theme.space-1;
+                                    HorizontalLayout {
+                                        width: 100%;
+                                        Text {
+                                            horizontal-stretch: 1;
+                                            text: @tr("Optional models");
+                                            color: Theme.text-muted;
+                                            font-size: Theme.font-xs;
+                                            font-weight: Theme.weight-medium;
+                                            vertical-alignment: center;
+                                        }
+                                        Text {
+                                            text: Shell.activity-optional-ready + "/" + Shell.activity-optional-total;
+                                            color: Theme.text-dim;
+                                            font-size: Theme.font-xs;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                    for model in Shell.activity-models-optional: HorizontalLayout {
+                                        width: 100%;
+                                        height: 20px;
+                                        spacing: Theme.space-2;
+                                        cross-axis-alignment: center;
+                                        Rectangle {
+                                            width: 7px;
+                                            height: 7px;
+                                            border-radius: 4px;
+                                            background: model.ready ? Theme.ok-green : Theme.text-muted;
+                                        }
+                                        Text {
+                                            horizontal-stretch: 1;
+                                            height: 20px;
+                                            text: model.name;
+                                            color: Theme.text;
+                                            font-size: Theme.font-xs;
+                                            vertical-alignment: center;
+                                            overflow: elide;
+                                        }
+                                        Text {
+                                            height: 20px;
+                                            text: model.state;
+                                            color: Theme.text-muted;
+                                            font-size: Theme.font-xs;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

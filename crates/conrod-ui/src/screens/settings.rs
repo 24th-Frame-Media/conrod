@@ -567,6 +567,14 @@ impl Controller {
     }
 
     fn push(&self, app: &App) {
+        // The window's close behaviour follows the saved setting (the draft
+        // applies on Save): chrome reads it from Shell on every close.
+        app.global::<crate::Shell>().set_close_to_tray(
+            self.saved
+                .get("close_to_tray")
+                .and_then(Value::as_bool)
+                .unwrap_or(true),
+        );
         let state = app.global::<SettingsState>();
         state.set_nav(ModelRc::new(VecModel::from(self.nav_rows())));
         state.set_active(self.active.clone().into());

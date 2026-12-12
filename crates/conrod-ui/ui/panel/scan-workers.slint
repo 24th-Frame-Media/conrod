@@ -73,7 +73,16 @@ export struct ScanLaneRow {
     /// "4 stars", or "Not rated yet", for a screen reader.
     stars-aria: string,
     verdict: string,
+    /// False until the engine has measured this frame: the verdict row
+    /// stays blank at its fixed height instead of guessing a result.
+    has-verdict: bool,
     detections: string,
+    /// False until the engine has found a box on this frame.
+    has-detections: bool,
+    /// A thumbnail decode is genuinely in flight for this lane.
+    thumb-pending: bool,
+    /// The box key is drawn only over a drawn picture with boxes or AF.
+    show-legend: bool,
     legend: [ScanLegendRow],
     /// The one short line centred in an empty frame.
     empty: string,
@@ -194,7 +203,9 @@ component LaneFrameStage inherits Rectangle {
     /// A tile's stage is a fixed height, as React's `.id-lane.tile` is.
     in property <bool> compact: false;
 
-    height: root.compact ? 96px : min(self.width * 9 / 16, 150px);
+    // Fixed in both densities: every card's frame shares one top and bottom
+    // edge, so the rows under it line up across the grid.
+    height: root.compact ? 100px : 150px;
     border-radius: Theme.radius-lg;
     border-width: 1px;
     border-color: Theme.border;
@@ -287,9 +298,13 @@ component LaneSteps inherits VerticalLayout {
     in property <[ScanStepSeg]> steps;
     in property <string> label;
     in property <string> tone: "busy";
-    spacing: Theme.space-1;
+    // Bar and label at fixed heights, spanning the card's full text width:
+    // every card's step bar starts and ends at the same x.
+    height: 22px;
+    spacing: 4px;
     HorizontalLayout {
         width: 100%;
+        height: 4px;
         spacing: 3px;
         for step in root.steps: Rectangle {
             horizontal-stretch: 1;
@@ -301,9 +316,12 @@ component LaneSteps inherits VerticalLayout {
         }
     }
     Text {
+        height: 14px;
+        width: 100%;
         text: root.label;
-        color: Theme.text-dim;
+        color: Theme.text-secondary;
         font-size: Theme.font-xs;
+        vertical-alignment: center;
         overflow: elide;
     }
 }
@@ -311,10 +329,13 @@ component LaneSteps inherits VerticalLayout {
 // The key to the outlines, since the picture itself carries no text.
 component LaneLegend inherits FlexboxLayout {
     in property <[ScanLegendRow]> items;
+    height: 16px;
     spacing: 4px;
     for item in root.items: HorizontalLayout {
+        height: 16px;
         spacing: 5px;
         alignment: start;
+        cross-axis-alignment: center;
         Rectangle {
             width: 12px;
             height: 8px;
@@ -334,37 +355,64 @@ component LaneLegend inherits FlexboxLayout {
 }
 
 // The rating and what the scan measured on the frame: stars, verdict, the
-// detection count and the box legend.
+// detection count and the box legend. Every sub-row is a fixed height and
+// stays blank until the engine has measured that thing, so the rows a card
+// does show sit at the same y on every card.
 component LaneResult inherits HorizontalLayout {
     in property <ScanLaneRow> lane;
     in property <bool> tiles: false;
+    height: 54px;
     spacing: Theme.space-3;
     cross-axis-alignment: center;
-    Text {
-        text: root.lane.stars != "" ? root.lane.stars : "☆☆☆☆☆";
-        color: root.lane.has-stars ? Theme.accent : Theme.text-muted;
-        font-size: Theme.font-md;
-        opacity: root.lane.has-stars ? 1 : 0.55;
-        vertical-alignment: top;
-        accessible-label: root.lane.stars-aria;
+    // Fixed star slot: the facts column starts at the same x whether or not
+    // this frame has been rated yet.
+    Rectangle {
+        width: 58px;
+        height: 20px;
+        background: transparent;
+        Text {
+            x: 0;
+            width: 100%;
+            height: 20px;
+            text: root.lane.has-stars ? root.lane.stars : "";
+            color: Theme.accent;
+            font-size: Theme.font-md;
+            vertical-alignment: center;
+            accessible-label: root.lane.stars-aria;
+        }
     }
     VerticalLayout {
         horizontal-stretch: 1;
         spacing: 1px;
         Text {
-            text: root.lane.verdict;
+            height: 17px;
+            width: 100%;
+            text: root.lane.has-verdict ? root.lane.verdict : "";
             color: Theme.text;
             font-size: Theme.font-sm;
             font-weight: Theme.weight-medium;
-            wrap: word-wrap;
-        }
-        Text {
-            text: root.lane.detections;
-            color: Theme.text-muted;
-            font-size: Theme.font-xs;
+            vertical-alignment: center;
             overflow: elide;
         }
-        if root.lane.legend.length > 0: LaneLegend { items: root.lane.legend; }
+        Text {
+            height: 15px;
+            width: 100%;
+            text: root.lane.has-detections ? root.lane.detections : "";
+            color: Theme.text-secondary;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Rectangle {
+            height: 16px;
+            width: 100%;
+            background: transparent;
+            if root.lane.show-legend: LaneLegend {
+                y: 0;
+                width: 100%;
+                items: root.lane.legend;
+            }
+        }
     }
 }
 
@@ -382,7 +430,11 @@ component LaneCard inherits Rectangle {
     max-width: ScanWorkersState.lanes.length == 1
         ? (root.tiles ? 620px : 520px)
         : 100000px;
-    height: body.preferred-height + 2 * Theme.space-3;
+    // One height for every card in a density: pad 24 + head 18 + gap 8 +
+    // (frame 150 | tile rows 100) + the fixed sub-rows below. Cards in a
+    // grid row therefore share every row's y, whatever each frame has
+    // measured so far.
+    height: root.tiles ? 150px : 316px;
     border-radius: Theme.radius-lg;
     border-width: 1px;
     border-color: root.lane.state == "waiting" ? Theme.border-strong
@@ -399,19 +451,29 @@ component LaneCard inherits Rectangle {
         x: Theme.space-3;
         y: Theme.space-3;
         width: parent.width - 2 * Theme.space-3;
+        height: parent.height - 2 * Theme.space-3;
+        alignment: start;
         spacing: Theme.space-2;
 
-        // Worker number, stage pill, the engine's word and the live dot.
+        // Worker number, stage pill, the engine's word and the live dot —
+        // each in a fixed slot, so the pill starts, the word ends and the
+        // dot sits at the same x on every card.
         HorizontalLayout {
+            height: 18px;
+            width: 100%;
             spacing: Theme.space-2;
             cross-axis-alignment: center;
             Text {
+                width: 62px;
+                height: 18px;
                 text: root.lane.worker-label;
                 color: Theme.text-muted;
                 font-size: Theme.font-xs;
                 vertical-alignment: center;
+                overflow: elide;
             }
             Rectangle {
+                width: 94px;
                 height: 17px;
                 border-radius: Theme.radius-sm;
                 border-width: 1px;
@@ -420,47 +482,48 @@ component LaneCard inherits Rectangle {
                         || root.lane.state == "stalled" ? Theme.warn-yellow.mix(transparent, 0.4)
                     : Theme.border;
                 background: Theme.base;
-                HorizontalLayout {
-                    padding-left: 5px;
-                    padding-right: 6px;
-                    spacing: 5px;
-                    alignment: center;
-                    Rectangle {
-                        width: 5px;
-                        height: 5px;
-                        border-radius: 3px;
-                        background: root.lane.state == "busy" ? Theme.accent
-                            : root.lane.state == "waiting" || root.lane.state == "paused"
-                                || root.lane.state == "stalled" ? Theme.warn-yellow
-                            : Theme.text-muted;
-                    }
-                    Text {
-                        text: root.lane.stage;
-                        color: root.lane.state == "idle" ? Theme.text-muted
-                            : root.lane.state == "waiting" || root.lane.state == "paused"
-                                || root.lane.state == "stalled" ? Theme.warn-yellow
-                            : Theme.text-secondary;
-                        font-size: 10px;
-                        vertical-alignment: center;
-                    }
+                // The stage word alone in the pill, centred: the lane's
+                // state dot is the reserved slot at the header's right edge.
+                Text {
+                    x: 8px;
+                    y: (parent.height - self.height) / 2;
+                    width: parent.width - 22px;
+                    height: 13px;
+                    text: root.lane.stage;
+                    color: root.lane.state == "idle" ? Theme.text-muted
+                        : root.lane.state == "waiting" || root.lane.state == "paused"
+                            || root.lane.state == "stalled" ? Theme.warn-yellow
+                        : Theme.text-secondary;
+                    font-size: 10px;
+                    vertical-alignment: center;
+                    overflow: elide;
                 }
             }
             Text {
                 horizontal-stretch: 1;
+                height: 18px;
                 text: root.lane.state == "busy" ? "" : root.lane.text;
                 color: root.lane.state == "waiting" || root.lane.state == "paused"
-                    || root.lane.state == "stalled" ? Theme.warn-yellow : Theme.text-muted;
+                    || root.lane.state == "stalled" ? Theme.warn-yellow : Theme.text-secondary;
                 font-size: Theme.font-xs;
                 horizontal-alignment: right;
                 vertical-alignment: center;
                 overflow: elide;
             }
+            // The live dot's slot, reserved on every card: busy shows it,
+            // the rest leave it blank at the same x.
+            Rectangle {
+                width: 8px;
+                height: 8px;
+                border-radius: 4px;
+                background: root.lane.state == "busy" ? Theme.accent : transparent;
+            }
         }
 
         if root.tiles: HorizontalLayout {
             width: 100%;
+            height: 100px;
             spacing: Theme.space-3;
-            vertical-stretch: 1;
             LaneFrameStage {
                 width: 152px;
                 picture: root.lane.image;
@@ -478,22 +541,33 @@ component LaneCard inherits Rectangle {
             }
             VerticalLayout {
                 horizontal-stretch: 1;
-                spacing: Theme.space-2;
-                if root.lane.file != "": Text {
+                height: 100px;
+                spacing: 4px;
+                alignment: start;
+                Text {
+                    height: 16px;
+                    width: 100%;
                     text: root.lane.file;
-                    color: Theme.text-muted;
+                    color: Theme.text;
                     font-size: Theme.font-xs;
+                    vertical-alignment: center;
                     overflow: elide;
                 }
                 if root.lane.has-steps: LaneSteps {
+                    width: 100%;
                     steps: root.lane.steps;
                     label: root.lane.step-label;
                     tone: root.lane.state;
                 }
+                if !root.lane.has-steps: Rectangle {
+                    width: 100%;
+                    height: 22px;
+                    background: transparent;
+                }
                 LaneResult {
                     lane: root.lane;
                     tiles: true;
-                    vertical-stretch: 1;
+                    width: 100%;
                 }
             }
         }
@@ -512,18 +586,30 @@ component LaneCard inherits Rectangle {
             busy: root.lane.state == "busy";
             empty: root.lane.empty;
         }
-        if !root.tiles && root.lane.file != "": Text {
+        if !root.tiles: Text {
+            height: 16px;
+            width: 100%;
             text: root.lane.file;
-            color: Theme.text-muted;
+            color: Theme.text;
             font-size: Theme.font-xs;
+            vertical-alignment: center;
             overflow: elide;
         }
         if !root.tiles && root.lane.has-steps: LaneSteps {
+            width: 100%;
             steps: root.lane.steps;
             label: root.lane.step-label;
             tone: root.lane.state;
         }
-        if !root.tiles: LaneResult { lane: root.lane; }
+        if !root.tiles && !root.lane.has-steps: Rectangle {
+            width: 100%;
+            height: 22px;
+            background: transparent;
+        }
+        if !root.tiles: LaneResult {
+            lane: root.lane;
+            width: 100%;
+        }
     }
 }
 
@@ -561,24 +647,13 @@ component RecentCard inherits Rectangle {
                 source: root.frame.image;
                 image-fit: fill;
             }
-            if !root.frame.has-image: VerticalLayout {
+            // No plate for an undecoded frame: the strip only carries cards
+            // whose picture has landed (the controller filters), so this
+            // branch is a blank frame, never a placeholder promise.
+            if !root.frame.has-image: Rectangle {
                 width: 100%;
                 height: 100%;
-                alignment: center;
-                spacing: 2px;
-                Icon {
-                    source: @image-url("../icons/folder.svg");
-                    tint: Theme.text-muted;
-                    icon-size: 14px;
-                }
-                Text {
-                    text: @tr("Making the thumbnail");
-                    color: Theme.text-muted;
-                    font-size: 10px;
-                    horizontal-alignment: center;
-                    wrap: word-wrap;
-                    width: 100%;
-                }
+                background: transparent;
             }
         }
         Text {
@@ -633,7 +708,7 @@ export component ScanRecentStrip inherits VerticalLayout {
     }
     flick := Flickable {
         width: 100%;
-        height: 164px;
+        height: 160px;
         interactive: true;
         HorizontalLayout {
             spacing: Theme.space-2;

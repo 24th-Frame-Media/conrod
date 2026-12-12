@@ -17,7 +17,10 @@ import { Theme } from "../theme.slint";
 import { IconButton } from "../controls.slint";
 import { ScanWorkersState } from "scan-workers.slint";
 
-/// The pool list: "Workers", the note, then one row per pool.
+/// The pool list: "Workers", the note, then one row per pool. Every row is the
+/// same height on the same grid: label and hint in the stretch column, the
+/// − / count / + stepper in one fixed-width slot at the right edge, centred
+/// on the row.
 export component WorkerPanel inherits Rectangle {
     width: 100%;
     visible: ScanWorkersState.has-limits;
@@ -31,13 +34,21 @@ export component WorkerPanel inherits Rectangle {
         x: Theme.space-4;
         y: Theme.space-4;
         width: parent.width - 2 * Theme.space-4;
+        // Fill the card exactly: a layout sized by preferred height alone
+        // dropped its last row's height and clipped that row at the border.
+        height: parent.height - 2 * Theme.space-4;
+        alignment: start;
         spacing: 2px;
 
         Text {
+            height: 20px;
+            width: 100%;
             text: @tr("Workers");
             color: Theme.text;
             font-size: Theme.font-md;
             font-weight: Theme.weight-semibold;
+            vertical-alignment: center;
+            overflow: elide;
         }
         Text {
             width: 100%;
@@ -57,29 +68,38 @@ export component WorkerPanel inherits Rectangle {
             }
             HorizontalLayout {
                 width: 100%;
-                padding-top: Theme.space-2;
-                padding-bottom: Theme.space-2;
+                height: 52px;
                 spacing: Theme.space-3;
                 cross-axis-alignment: center;
                 VerticalLayout {
                     horizontal-stretch: 1;
                     spacing: 1px;
                     Text {
+                        height: 16px;
+                        width: 100%;
                         text: pool.label;
                         color: Theme.text;
                         font-size: Theme.font-sm;
                         font-weight: Theme.weight-medium;
+                        vertical-alignment: center;
                         overflow: elide;
                     }
                     Text {
+                        height: 28px;
                         width: 100%;
                         text: pool.hint;
-                        color: Theme.text-muted;
+                        color: Theme.text-secondary;
                         font-size: Theme.font-xs;
                         wrap: word-wrap;
+                        overflow: elide;
+                        vertical-alignment: top;
                     }
                 }
+                // One fixed stepper slot: −, count and + stand at the same x
+                // in every row, vertically centred on the row.
                 HorizontalLayout {
+                    width: 84px;
+                    height: 28px;
                     spacing: Theme.space-1;
                     alignment: end;
                     cross-axis-alignment: center;
@@ -90,7 +110,8 @@ export component WorkerPanel inherits Rectangle {
                         clicked => { ScanWorkersState.fewer(pool.id); }
                     }
                     Text {
-                        width: 26px;
+                        width: 24px;
+                        height: 28px;
                         text: pool.count;
                         color: Theme.text;
                         font-size: Theme.font-sm;
@@ -105,6 +126,13 @@ export component WorkerPanel inherits Rectangle {
                     }
                 }
             }
+        }
+        // A trailing line so the card's own height always covers its last
+        // row (see the note on `height` above).
+        Rectangle {
+            width: 100%;
+            height: 2px;
+            background: transparent;
         }
     }
 }

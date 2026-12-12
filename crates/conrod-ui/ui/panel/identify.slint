@@ -1023,14 +1023,12 @@ component StripCard inherits Rectangle {
                 source: root.entry.image;
                 image-fit: cover;
             }
-            if !root.entry.has-image: Text {
+            // No plate while the picture decodes: the card's number, make
+            // and confidence are the real read, shown from the first frame.
+            if !root.entry.has-image: Rectangle {
                 width: 100%;
-                y: (parent.height - self.height) / 2;
-                text: @tr("Making the thumbnail");
-                color: Theme.text-muted;
-                font-size: 10px;
-                horizontal-alignment: center;
-                wrap: word-wrap;
+                height: 100%;
+                background: transparent;
             }
         }
         Text {

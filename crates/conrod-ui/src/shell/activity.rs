@@ -1,0 +1,1043 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+//! The sidebar activity block, ported from React's `ActivityBlock.tsx`:
+//! the collapsed health line (dot, album or health label, step and counts,
+//! thin progress bar) and its expanded panel — Activity (running tasks with
+//! Cancel, the scan's Pause/Resume/Stop and per-stage Resume, the Scans
+//! list with its own controls, the finished history and the event log) and
+//! Setup (model readiness groups).
+//!
+//! Everything is fed from the engine's `Status`/`ScanLive` globals, the
+//! `jobs` list and a `models_status` read, through the ported conrod-view
+//! logic (`health_status`, `dropdown_rows`/`job_chip`, `model_groups`,
+//! `parked_stage_ids`, the write-failure split). Every button sends its real
+//! bridge command (`pause`, `resume_scan`, `stop`, `cancel_operation`,
+//! `unqueue`, `stage_pause`) and the panel redraws from the next status
+//! push — no local-only transitions.
+//!
+//! The jobs list is refetched while a scan runs (throttled, on status
+//! revisions): an album created by the running import appears in the
+//! sidebar instead of "All albums 0 / No albums yet".
+
+use std::cell::{Cell, RefCell};
+use std::sync::{Arc, Mutex};
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
+
+use conrod_view::activity_error::{folder_of, job_id_of_task, split_write_failure, ActivityTask};
+use conrod_view::engine_text::engine_text_str;
+use conrod_view::format::eta_text;
+use conrod_view::health::{health_status, is_file_write_failure, is_per_file_failure, model_groups, model_word, work_label, HealthStatus};
+use conrod_view::i18n::{fmt_number, t, tn};
+use conrod_view::progress_words::{left_words, step_name, StepMode};
+use conrod_view::run_snapshot::{dropdown_rows, DropdownOptions};
+use conrod_view::scan::eta_label;
+use conrod_view::scan_status::LiveScan;
+use conrod_view::stage_state::{parked_stage_ids, stage_name};
+use conrod_view::types::{Job, ModelInfo, PipelineStage, ScanOverall, ScanProgress, Task};
+
+use crate::bridge::exec::Exec;
+use crate::{
+    ActivityJobRow, ActivityModelRow, ActivityParkedRow, ActivityTaskRow, AlbumRow, App, IdentifyState,
+    ScanLive, ScanState, Shell, Status,
+};
+
+/// How often the jobs list may refetch while panels change.
+const JOBS_REFETCH: Duration = Duration::from_secs(2);
+/// How often the Setup tab's model rows may refetch.
+const MODELS_REFETCH: Duration = Duration::from_secs(30);
+
+/// The activity controller: the jobs and models it last fetched, and the
+/// stop acknowledgement cleared when the run actually ends.
+pub struct Ctl {
+    weak: RefCell<slint::Weak<App>>,
+    exec: Rc<RefCell<Option<Exec>>>,
+    jobs: Arc<Mutex<Vec<Job>>>,
+    models: Arc<Mutex<Vec<ModelInfo>>>,
+    jobs_at: Cell<Option<Instant>>,
+    models_at: Cell<Option<Instant>>,
+    last_revision: Cell<i32>,
+    stopping: Cell<bool>,
+    was_open: Cell<bool>,
+}
+
+pub fn install(app: &App, exec: Rc<RefCell<Option<Exec>>>) -> Rc<Ctl> {
+    let ctl = Rc::new(Ctl {
+        weak: RefCell::new(app.as_weak()),
+        exec,
+        jobs: Arc::new(Mutex::new(Vec::new())),
+        models: Arc::new(Mutex::new(Vec::new())),
+        jobs_at: Cell::new(None),
+        models_at: Cell::new(None),
+        last_revision: Cell::new(i32::MIN),
+        stopping: Cell::new(false),
+        was_open: Cell::new(false),
+    });
+    wire(&ctl);
+    ctl
+}
+
+fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
+    ModelRc::new(VecModel::from(items))
+}
+
+fn call(app: &App, ctl: &Ctl, action: &str, args: Value) {
+    if let Some(exec) = ctl.exec.borrow().as_ref() {
+        exec.call(app, action.to_string(), args, |_, _| {});
+    }
+}
+
+fn wire(ctl: &Rc<Ctl>) {
+    let weak = ctl.weak.borrow().clone();
+    // Each Shell callback sends its bridge command; state follows Status.
+    macro_rules! simple {
+        ($method:ident, $action:expr) => {{
+            let weak = weak.clone();
+            let ctl = ctl.clone();
+            move || {
+                if let Some(app) = weak.upgrade() {
+                    call(&app, &ctl, $action, json!({}));
+                }
+            }
+        }};
+    }
+    if let Some(app) = weak.upgrade() {
+        let shell = app.global::<Shell>();
+        shell.on_activity_pause(simple!(pause, "pause"));
+        shell.on_activity_resume(simple!(resume, "resume_scan"));
+        {
+            let weak = weak.clone();
+            let ctl = ctl.clone();
+            shell.on_activity_stop(move || {
+                if let Some(app) = weak.upgrade() {
+                    ctl.stopping.set(true);
+                    app.global::<Shell>().set_activity_stopping(true);
+                    call(&app, &ctl, "stop", json!({}));
+                }
+            });
+        }
+        {
+            let weak = weak.clone();
+            let ctl = ctl.clone();
+            shell.on_activity_cancel(move |key| {
+                if let Some(app) = weak.upgrade() {
+                    call(&app, &ctl, "cancel_operation", json!({ "key": key.as_str() }));
+                }
+            });
+        }
+        {
+            let weak = weak.clone();
+            let ctl = ctl.clone();
+            shell.on_activity_unqueue(move |id| {
+                if let Some(app) = weak.upgrade() {
+                    call(&app, &ctl, "unqueue", json!({ "jobId": id }));
+                }
+            });
+        }
+        {
+            let weak = weak.clone();
+            let ctl = ctl.clone();
+            shell.on_activity_resume_stage(move |stage| {
+                if let Some(app) = weak.upgrade() {
+                    let job = shell_job(&app);
+                    call(
+                        &app,
+                        &ctl,
+                        "stage_pause",
+                        json!({ "jobId": job, "stage": stage.as_str(), "paused": false }),
+                    );
+                }
+            });
+        }
+        {
+            let weak = weak.clone();
+            shell.on_activity_show_file(move |folder| {
+                if weak.upgrade().is_some() {
+                    show_folder(folder.as_str());
+                }
+            });
+        }
+    }
+}
+
+/// The album stage controls act on: the live scan's, else the shell's open one.
+fn shell_job(app: &App) -> i64 {
+    let live = app.global::<ScanLive>().get_job_id();
+    if live >= 0 {
+        return live as i64;
+    }
+    app.global::<Shell>().get_job().max(0) as i64
+}
+
+/// Open a folder in the desktop's file manager (React's `openPath(folder)`).
+fn show_folder(folder: &str) {
+    if folder.is_empty() {
+        return;
+    }
+    #[cfg(target_os = "windows")]
+    let program = ("explorer.exe", folder.to_string());
+    #[cfg(target_os = "macos")]
+    let program = ("open", folder.to_string());
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let program = ("xdg-open", folder.to_string());
+    let _ = std::process::Command::new(program.0).arg(program.1).spawn();
+}
+
+impl Ctl {
+    /// One heartbeat from the shell tick: redraw the block from `Status`,
+    /// refetch the jobs/models when due, and clear the stop acknowledgement
+    /// once no run is active.
+    pub fn refresh(&self, app: &App) {
+        let shell = app.global::<Shell>();
+        let status = app.global::<Status>();
+        let revision = status.get_revision();
+        let open = shell.get_activity_open();
+        let opened_now = open && !self.was_open.get();
+        self.was_open.set(open);
+        if status.get_active_job() < 0 {
+            self.stopping.set(false);
+        }
+        self.maybe_refetch_jobs(app, revision, opened_now);
+        self.maybe_refetch_models(app, opened_now);
+        self.publish(app);
+    }
+
+    fn maybe_refetch_jobs(&self, app: &App, revision: i32, opened_now: bool) {
+        let status = app.global::<Status>();
+        let open = app.global::<Shell>().get_activity_open();
+        let busy = status.get_active_job() >= 0
+            || status.get_queue().row_count() > 0
+            || status.get_tasks().iter().any(|task| task.state == "running" || task.state == "paused");
+        let revision_changed = revision != self.last_revision.get();
+        if revision_changed {
+            self.last_revision.set(revision);
+        }
+        let due = match self.jobs_at.get() {
+            None => true,
+            Some(at) => at.elapsed() >= JOBS_REFETCH,
+        };
+        if !due || !(opened_now || (busy && revision_changed) || (open && revision_changed)) {
+            return;
+        }
+        self.jobs_at.set(Some(Instant::now()));
+        if let Some(exec) = self.exec.borrow().as_ref() {
+            let store = self.jobs.clone();
+            exec.call(app, "jobs", json!({}), move |app, reply| {
+                if let Ok(value) = reply {
+                    if let Ok(jobs) = serde_json::from_value::<Vec<Job>>(value) {
+                        *store.lock().unwrap_or_else(|e| e.into_inner()) = jobs;
+                        // Replies land on the window thread, where the
+                        // controller registry lives.
+                        if let Some(ctl) = ACTIVITY.with(|slot| slot.borrow().clone()) {
+                            ctl.publish_albums(app);
+                            ctl.publish(app);
+                        }
+                    }
+                }
+            });
+        }
+    }
+
+    fn maybe_refetch_models(&self, app: &App, opened_now: bool) {
+        let setup_open = app.global::<Shell>().get_activity_open()
+            && app.global::<Shell>().get_activity_tab() == "models";
+        let due = match self.models_at.get() {
+            None => true,
+            Some(at) => at.elapsed() >= MODELS_REFETCH,
+        };
+        if !due || !(opened_now || setup_open) {
+            return;
+        }
+        self.models_at.set(Some(Instant::now()));
+        if let Some(exec) = self.exec.borrow().as_ref() {
+            let store = self.models.clone();
+            exec.call(app, "models_status", json!({}), move |app, reply| {
+                if let Ok(value) = reply {
+                    let rows = value
+                        .get("rows")
+                        .and_then(Value::as_array)
+                        .cloned()
+                        .unwrap_or_default();
+                    if let Ok(models) = serde_json::from_value::<Vec<ModelInfo>>(Value::Array(rows)) {
+                        *store.lock().unwrap_or_else(|e| e.into_inner()) = models;
+                        if let Some(ctl) = ACTIVITY.with(|slot| slot.borrow().clone()) {
+                            ctl.publish(app);
+                        }
+                    }
+                }
+            });
+        }
+    }
+
+    fn publish_albums(&self, app: &App) {
+        let rows = album_rows(&self.jobs.lock().unwrap_or_else(|e| e.into_inner()));
+        let shell = app.global::<Shell>();
+        shell.set_album_count(rows.len() as i32);
+        shell.set_albums(model(rows));
+    }
+
+    fn publish(&self, app: &App) {
+        let shell = app.global::<Shell>();
+        let status = app.global::<Status>();
+        let tasks = status_tasks(app);
+        let models = self.models.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let health = health_status(Some(&tasks), if models.is_empty() { None } else { Some(&models) });
+        let setup_health = health_status(Some(&[]), if models.is_empty() { None } else { Some(&models) });
+        let jobs = self.jobs.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let active_job = status.get_active_job();
+        let queue: Vec<i64> = status.get_queue().iter().map(|id| id as i64).collect();
+        let operations: Vec<String> = status.get_operations().iter().map(|op| op.to_string()).collect();
+        let running_tasks: Vec<&Task> = tasks
+            .iter()
+            .filter(|task| task.state == "running" || task.state == "paused")
+            .collect();
+        let running = !running_tasks.is_empty()
+            || active_job >= 0
+            || operations.iter().any(|op| op.starts_with("Identifying:"));
+        shell.set_activity_stopping(self.stopping.get());
+        shell.set_activity_tone(health.tone.into());
+        // The pill follows the open tab, as React's does.
+        let setup_tab = shell.get_activity_tab() == "models";
+        let pill = if setup_tab { &setup_health } else { &health };
+        shell.set_activity_pill_label(pill.label.clone().into());
+        shell.set_activity_pill_tone(pill.tone.into());
+
+        let album_label = album_of(&jobs, active_job);
+        let page_album = page_album(app);
+        let label = if running && !album_label.is_empty() {
+            album_label.clone()
+        } else if running && active_job >= 0 {
+            health.label.clone()
+        } else if running && !page_album.is_empty() {
+            page_album.clone()
+        } else {
+            health.label.clone()
+        };
+        shell.set_activity_label(label.clone().into());
+
+        let open_job_id = if active_job >= 0 {
+            active_job as i64
+        } else if let Some(id) = identifying_id(&operations) {
+            id
+        } else {
+            -1
+        };
+        shell.set_activity_open_job_id(open_job_id as i32);
+
+        // The step line: the live scan's own stage word and counter when a
+        // scan runs, else the active task's, else the waiting count, else a
+        // failed album's unreadable-frames line.
+        let step = step_line(app, &tasks, &health, &label, &queue, &jobs);
+        shell.set_activity_step(step.into());
+
+        // Parked stages (by their own control) and the scan's own pause.
+        let parked = parked_rows(app, &jobs);
+        let scan_paused = scan_is_paused(&tasks, &operations, active_job, &jobs);
+        shell.set_activity_scan_paused(scan_paused);
+        shell.set_activity_parked(model(
+            parked
+                .iter()
+                .map(|stage| ActivityParkedRow {
+                    stage: stage.clone().into(),
+                    label: stage_name(Some(stage)).into(),
+                })
+                .collect(),
+        ));
+
+        let mut active_sorted: Vec<&Task> = running_tasks.clone();
+        active_sorted.sort_by(|a, b| b.id.cmp(&a.id));
+        let active_job_view = jobs.iter().find(|job| job.id == active_job as i64);
+        let scan_task_id = active_job_view.and_then(|_| scan_task(&tasks, active_job, &jobs).map(|t| t.id));
+        let active_in_scans = open_job_id >= 0 && jobs.iter().any(|job| job.id == open_job_id);
+        let mut shown: Vec<&Task> = active_sorted
+            .iter()
+            .filter(|task| !(active_in_scans && Some(task.id) == scan_task_id))
+            .copied()
+            .collect();
+        let _ = &mut shown;
+        let matched = matched_ops(&shown, &operations);
+        let mut running_rows: Vec<ActivityTaskRow> = shown
+            .iter()
+            .map(|task| task_row(task, matched_op_for(task, &operations), &jobs, app))
+            .collect();
+        for op in &operations {
+            if !matched.contains(op) {
+                running_rows.push(ActivityTaskRow {
+                    id: 0,
+                    label: clean_op_label(op).into(),
+                    state: "running".into(),
+                    detail: "".into(),
+                    meta: "".into(),
+                    percent: -1,
+                    cancel_key: op.clone().into(),
+                    folder: "".into(),
+                });
+            }
+        }
+        shell.set_activity_running(model(running_rows));
+
+        // Scans group rows.
+        shell.set_activity_jobs(model(job_rows(app, &jobs, &tasks, &operations, &queue, &parked, scan_paused)));
+
+        // Finished history, newest first, with failed-write folders.
+        let mut finished: Vec<&Task> = tasks
+            .iter()
+            .filter(|task| task.state != "running" && task.state != "paused")
+            .collect();
+        finished.sort_by(|a, b| b.id.cmp(&a.id));
+        shell.set_activity_finished(model(
+            finished.iter().map(|task| finished_row(task, &jobs)).collect(),
+        ));
+
+        let log = status.get_log();
+        shell.set_activity_log_text(
+            log.iter()
+                .map(|line| line.to_string())
+                .collect::<Vec<_>>()
+                .join("\n")
+                .into(),
+        );
+
+        // Setup groups.
+        let groups = model_groups(if models.is_empty() { None } else { Some(&models) });
+        shell.set_activity_models_local(model(model_rows(&groups.local)));
+        shell.set_activity_models_vision(model(model_rows(&groups.vision)));
+        shell.set_activity_models_optional(model(model_rows(&groups.optional)));
+        shell.set_activity_local_ready(groups.local.iter().filter(|m| m.ready).count() as i32);
+        shell.set_activity_local_total(groups.local.len() as i32);
+        shell.set_activity_vision_ready(groups.vision.iter().filter(|m| m.ready).count() as i32);
+        shell.set_activity_vision_total(groups.vision.len() as i32);
+        shell.set_activity_optional_ready(groups.optional.iter().filter(|m| m.ready).count() as i32);
+        shell.set_activity_optional_total(groups.optional.len() as i32);
+    }
+}
+
+thread_local! {
+    static ACTIVITY: RefCell<Option<Rc<Ctl>>> = const { RefCell::new(None) };
+}
+
+/// Keep the one controller reachable for the async refetch replies.
+pub fn register(ctl: &Rc<Ctl>) {
+    ACTIVITY.with(|slot| *slot.borrow_mut() = Some(ctl.clone()));
+}
+
+fn album_rows(jobs: &[Job]) -> Vec<AlbumRow> {
+    let mut rows: Vec<(f64, AlbumRow)> = jobs
+        .iter()
+        .map(|job| {
+            (
+                job.created_at,
+                AlbumRow {
+                    id: job.id as i32,
+                    label: job.label.clone().into(),
+                    total: job.total.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
+                    total_label: fmt_number(job.total as f64).into(),
+                    status: job.status.clone().into(),
+                },
+            )
+        })
+        .collect();
+    rows.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    rows.into_iter().map(|(_, row)| row).collect()
+}
+
+fn status_tasks(app: &App) -> Vec<Task> {
+    app.global::<Status>()
+        .get_tasks()
+        .iter()
+        .map(|task| Task {
+            id: task.id as i64,
+            label: task.label.to_string(),
+            detail: task.detail.to_string(),
+            state: task.state.to_string(),
+            done: task.done as i64,
+            total: task.total as i64,
+            elapsed: Some(task.elapsed as f64),
+            eta: (task.eta >= 0.0).then_some(task.eta as f64),
+            error: (!task.error.is_empty()).then(|| task.error.to_string()),
+            parked: None,
+            stage_parked: None,
+        })
+        .collect()
+}
+
+fn page_album(app: &App) -> String {
+    match app.global::<crate::AppState>().get_page().as_str() {
+        "scan" => app.global::<ScanState>().get_album().to_string(),
+        "identify" => app.global::<IdentifyState>().get_album().to_string(),
+        _ => String::new(),
+    }
+}
+
+fn album_of(jobs: &[Job], id: i32) -> String {
+    jobs.iter()
+        .find(|job| job.id == id as i64)
+        .map(|job| job.label.clone())
+        .unwrap_or_default()
+}
+
+fn identifying_id(operations: &[String]) -> Option<i64> {
+    operations.iter().find_map(|op| {
+        op.strip_prefix("Identifying:")
+            .and_then(|rest| rest.trim().parse::<i64>().ok())
+    })
+}
+
+fn clean_op_label(key: &str) -> String {
+    key.strip_suffix(|c: char| c.is_ascii_digit())
+        .map(|_| {
+            let cut = key.rfind(':').filter(|i| {
+                *i + 1 < key.len() && key[*i + 1..].chars().all(|c| c.is_ascii_digit())
+            });
+            match cut {
+                Some(i) => key[..i].to_string(),
+                None => key.to_string(),
+            }
+        })
+        .unwrap_or_else(|| key.to_string())
+}
+
+fn is_scan_task(task: &Task, active_job: i32, jobs: &[Job]) -> bool {
+    let Some(job) = jobs.iter().find(|job| job.id == active_job as i64) else {
+        return false;
+    };
+    let label = &task.label;
+    if ["Scanning", "Culling", "Grouping", "Loading", "Indexing"]
+        .iter()
+        .any(|word| label.len() >= word.len() && label[..word.len()].eq_ignore_ascii_case(word))
+    {
+        return true;
+    }
+    if !job.label.is_empty() && label.contains(&job.label) {
+        return true;
+    }
+    album_id_in(label) == Some(job.id)
+}
+
+fn album_id_in(label: &str) -> Option<i64> {
+    let lower = label.to_lowercase();
+    let at = lower.find("album ")?;
+    lower[at + 6..].trim_start_matches(|c: char| !c.is_ascii_digit()).chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse().ok()
+}
+
+fn scan_task<'a>(tasks: &'a [Task], active_job: i32, jobs: &[Job]) -> Option<&'a Task> {
+    tasks
+        .iter()
+        .filter(|task| task.state == "running" || task.state == "paused")
+        .find(|task| is_scan_task(task, active_job, jobs))
+        .or_else(|| {
+            tasks.iter().find(|task| {
+                (task.state == "running" || task.state == "paused")
+                    && !["Writing", "Rerunning", "Exporting", "Importing", "Installing", "Filling"]
+                        .iter()
+                        .any(|word| task.label.to_lowercase().starts_with(&word.to_lowercase()))
+            })
+        })
+}
+
+fn matched_op_for(task: &Task, operations: &[String]) -> Option<String> {
+    let clean = work_label(&task.label).to_lowercase();
+    let raw = task.label.to_lowercase();
+    operations.iter().find(|key| {
+        let base = clean_op_label(key).to_lowercase();
+        base == clean || raw.starts_with(&base)
+    }).cloned()
+}
+
+fn matched_ops(tasks: &[&Task], operations: &[String]) -> Vec<String> {
+    tasks.iter().filter_map(|task| matched_op_for(task, operations)).collect()
+}
+
+fn task_meta(task: &Task) -> String {
+    if let Some(error) = &task.error {
+        if !error.is_empty() {
+            return engine_text_str(error);
+        }
+    }
+    let mut parts: Vec<String> = Vec::new();
+    if task.total > 0 {
+        parts.push(format!(
+            "{} / {}",
+            fmt_number(task.done as f64),
+            fmt_number(task.total as f64)
+        ));
+    } else if !task.detail.is_empty() {
+        parts.push(engine_text_str(&task.detail));
+    }
+    if let Some(eta) = task.eta {
+        let text = eta_text(Some(eta));
+        if !text.is_empty() {
+            parts.push(text);
+        }
+    }
+    parts.join(" · ")
+}
+
+fn task_row(task: &Task, op: Option<String>, _jobs: &[Job], _app: &App) -> ActivityTaskRow {
+    let percent = if task.total > 0 {
+        ((task.done.max(0) * 100) / task.total).clamp(0, 100) as i32
+    } else {
+        -1
+    };
+    ActivityTaskRow {
+        id: task.id as i32,
+        label: engine_text_str(&work_label(&task.label)).into(),
+        state: task.state.clone().into(),
+        detail: task.detail.clone().into(),
+        meta: task_meta(task).into(),
+        percent,
+        cancel_key: op.unwrap_or_default().into(),
+        folder: "".into(),
+    }
+}
+
+fn read_failures(job: Option<&Job>, scan_sample: Option<&str>) -> Option<(i64, String)> {
+    let job = job?;
+    let count = job.errors.unwrap_or(0);
+    if count <= 0 {
+        return None;
+    }
+    let sample = job
+        .error_samples
+        .first()
+        .cloned()
+        .or_else(|| scan_sample.map(str::to_string))
+        .unwrap_or_default();
+    Some((count, engine_text_str(&sample)))
+}
+
+fn finished_row(task: &Task, jobs: &[Job]) -> ActivityTaskRow {
+    let failure = if is_file_write_failure(task) {
+        split_write_failure(task.error.as_deref().or(Some(&task.detail)))
+    } else {
+        split_write_failure(None)
+    };
+    let folder = if failure.path.is_empty() {
+        String::new()
+    } else {
+        folder_of(Some(&failure.path))
+    };
+    let mut meta = if let Some(error) = &task.error {
+        if !error.is_empty() {
+            engine_text_str(error)
+        } else if !task.detail.is_empty() {
+            engine_text_str(&task.detail)
+        } else if task.total > 0 {
+            t(
+                "{done} of {total}",
+                Some(&[
+                    ("done", fmt_number(task.done as f64)),
+                    ("total", fmt_number(task.total as f64)),
+                ]),
+                None,
+            )
+        } else {
+            String::new()
+        }
+    } else if !task.detail.is_empty() {
+        engine_text_str(&task.detail)
+    } else if task.total > 0 {
+        t(
+            "{done} of {total}",
+            Some(&[
+                ("done", fmt_number(task.done as f64)),
+                ("total", fmt_number(task.total as f64)),
+            ]),
+            None,
+        )
+    } else {
+        String::new()
+    };
+    if task.state == "failed" && task.error.as_deref().unwrap_or("").is_empty() && task.detail.is_empty() {
+        let id = job_id_of_task(Some(&ActivityTask::new(&task.label)));
+        if let Some((count, sample)) = read_failures(jobs.iter().find(|job| Some(job.id) == id), None) {
+            let mut line = tn(
+                "{count} file could not be read",
+                "{count} files could not be read",
+                count as f64,
+                Some(&[("count", fmt_number(count as f64))]),
+                None,
+            );
+            if !sample.is_empty() {
+                line.push_str(" · ");
+                line.push_str(&sample);
+            }
+            meta = line;
+        }
+    }
+    ActivityTaskRow {
+        id: task.id as i32,
+        label: engine_text_str(&task.label).into(),
+        state: task.state.clone().into(),
+        detail: task.detail.clone().into(),
+        meta: meta.into(),
+        percent: if task.total > 0 {
+            ((task.done.max(0) * 100) / task.total).clamp(0, 100) as i32
+        } else {
+            -1
+        },
+        cancel_key: "".into(),
+        folder: folder.into(),
+    }
+}
+
+fn step_line(
+    app: &App,
+    tasks: &[Task],
+    health: &HealthStatus,
+    label: &str,
+    queue: &[i64],
+    jobs: &[Job],
+) -> String {
+    let status = app.global::<Status>();
+    let active_job = status.get_active_job();
+    let running = tasks
+        .iter()
+        .any(|task| task.state == "running" || task.state == "paused")
+        || active_job >= 0;
+    if running {
+        // The live scan's own stage word and counter lead, as on the Scan page.
+        let live = app.global::<ScanLive>();
+        if live.get_job_id() == active_job && live.get_job_id() >= 0 && !live.get_state().is_empty() {
+            let step = step_name(Some(&live.get_stage().to_string()), StepMode::Import);
+            let overall = live.get_overall();
+            if overall.total > 0.0 {
+                let counts = format!(
+                    "{} of {}",
+                    fmt_number(overall.done as f64),
+                    fmt_number(overall.total as f64)
+                );
+                let eta = (live.get_eta_s() >= 0.0).then_some(live.get_eta_s() as f64);
+                let left = left_words(Some(&eta_label(eta, overall.eta_confident)));
+                let meta = [counts, left].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
+                return format!("{step} · {meta}");
+            }
+            if !step.is_empty() {
+                return step.to_string();
+            }
+        }
+        let task = tasks
+            .iter()
+            .find(|task| task.state == "running" || task.state == "paused");
+        let counts = task
+            .filter(|task| task.total > 0)
+            .map(|task| format!(
+                "{} of {}",
+                fmt_number(task.done as f64),
+                fmt_number(task.total as f64)
+            ))
+            .unwrap_or_default();
+        return match (health.label.is_empty(), counts.is_empty()) {
+            (false, false) if health.label != label => format!("{} · {}", health.label, counts),
+            (false, true) if health.label != label => health.label.clone(),
+            (_, false) => counts,
+            _ => String::new(),
+        };
+    }
+    if !queue.is_empty() {
+        return tn(
+            "{count} album waiting",
+            "{count} albums waiting",
+            queue.len() as f64,
+            Some(&[("count", queue.len().to_string())]),
+            None,
+        );
+    }
+    // A failed run names its unreadable frames, with the engine's sample.
+    let failed = tasks
+        .iter()
+        .find(|task| task.state == "failed" && !is_per_file_failure(task));
+    if let Some(failed) = failed {
+        let id = job_id_of_task(Some(&ActivityTask::new(&failed.label)));
+        let scan = status.get_scan();
+        let sample = if status.get_has_scan() && scan.error_samples.row_count() > 0 {
+            Some(scan.error_samples.row_data(0).unwrap_or_default().to_string())
+        } else {
+            None
+        };
+        if let Some((count, sample_text)) = read_failures(
+            jobs.iter().find(|job| Some(job.id) == id),
+            sample.as_deref(),
+        ) {
+            let mut line = tn(
+                "{count} file could not be read",
+                "{count} files could not be read",
+                count as f64,
+                Some(&[("count", fmt_number(count as f64))]),
+                None,
+            );
+            if !sample_text.is_empty() {
+                line.push_str(" · ");
+                line.push_str(&sample_text);
+            }
+            return line;
+        }
+    }
+    String::new()
+}
+
+fn parked_rows(app: &App, jobs: &[Job]) -> Vec<String> {
+    let live = app.global::<ScanLive>();
+    if live.get_job_id() < 0 {
+        return Vec::new();
+    }
+    let stages: Vec<PipelineStage> = live
+        .get_stages()
+        .iter()
+        .map(|stage| PipelineStage {
+            id: stage.id.to_string(),
+            parked: Some(stage.parked),
+            ..Default::default()
+        })
+        .collect();
+    let album = jobs.iter().find(|job| job.id == live.get_job_id() as i64);
+    parked_stage_ids(Some(&stages), album, true)
+}
+
+fn scan_is_paused(tasks: &[Task], _operations: &[String], active_job: i32, jobs: &[Job]) -> bool {
+    scan_task(tasks, active_job, jobs).is_some_and(|task| task.state == "paused")
+}
+
+fn job_rows(
+    app: &App,
+    jobs: &[Job],
+    tasks: &[Task],
+    operations: &[String],
+    queue: &[i64],
+    parked: &[String],
+    scan_paused: bool,
+) -> Vec<ActivityJobRow> {
+    let status = app.global::<Status>();
+    let active_job = status.get_active_job();
+    let mut live_by_job: HashMap<i64, LiveScan> = HashMap::new();
+    let live = app.global::<ScanLive>();
+    if live.get_job_id() >= 0 && !live.get_state().is_empty() {
+        let overall = live.get_overall();
+        live_by_job.insert(
+            live.get_job_id() as i64,
+            LiveScan {
+                progress: Some(ScanProgress {
+                    job_id: live.get_job_id() as i64,
+                    done: live.get_done() as i64,
+                    total: live.get_total() as i64,
+                    overall: ScanOverall {
+                        done: overall.done as f64,
+                        total: overall.total as f64,
+                        fraction: overall.fraction as f64,
+                        eta_confident: overall.eta_confident,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                }),
+                at: 0.0,
+            },
+        );
+    }
+    let paused_ids: Vec<i64> = if scan_paused && active_job >= 0 {
+        vec![active_job as i64]
+    } else {
+        Vec::new()
+    };
+    let parked_ids: Vec<i64> = if !parked.is_empty() && active_job >= 0 {
+        vec![active_job as i64]
+    } else {
+        Vec::new()
+    };
+    let _ = operations;
+    let rows = dropdown_rows(
+        Some(jobs),
+        &DropdownOptions {
+            active_job: (active_job >= 0).then_some(active_job as i64),
+            queue,
+            live_by_job: &live_by_job,
+            paused_job_ids: &paused_ids,
+            stage_parked_job_ids: &parked_ids,
+            limit: usize::MAX,
+        },
+    );
+    let finished_writes: Vec<&Task> = tasks
+        .iter()
+        .filter(|task| task.state != "running" && task.state != "paused" && is_file_write_failure(task))
+        .collect();
+    rows.iter()
+        .map(|row| {
+            let job = jobs.iter().find(|job| job.id == row.id);
+            let is_active = (active_job >= 0 && row.id == active_job as i64) || row.chip.state == "running" || row.chip.state == "paused" || row.chip.state == "stage_paused";
+            let is_queued = row.chip.state == "queued";
+            let failed_write = if is_active {
+                None
+            } else {
+                finished_writes.iter().find(|task| {
+                    job_id_of_task(Some(&ActivityTask::new(&task.label))) == Some(row.id)
+                })
+            };
+            let show_failed = failed_write.is_some()
+                && matches!(row.chip.state.as_str(), "done" | "done_errors");
+            let (chip_word, tone) = if show_failed {
+                (t("Failed", None, None), "error".to_string())
+            } else {
+                (row.chip.word.clone(), row.chip.tone.to_string())
+            };
+            let mut meta_parts: Vec<String> = Vec::new();
+            if let Some(task) = failed_write.filter(|_| show_failed) {
+                let reason = split_write_failure(task.error.as_deref().or(Some(&task.detail))).reason;
+                if !reason.is_empty() {
+                    meta_parts.push(engine_text_str(&reason));
+                }
+            }
+            let scan_sample = if status.get_has_scan() && status.get_scan().job == row.id as i32 && status.get_scan().error_samples.row_count() > 0 {
+                Some(status.get_scan().error_samples.row_data(0).unwrap_or_default().to_string())
+            } else {
+                None
+            };
+            if let Some((count, sample)) = read_failures(job, scan_sample.as_deref()) {
+                let mut line = tn(
+                    "{count} file could not be read",
+                    "{count} files could not be read",
+                    count as f64,
+                    Some(&[("count", fmt_number(count as f64))]),
+                    None,
+                );
+                if !sample.is_empty() {
+                    line.push_str(" · ");
+                    line.push_str(&sample);
+                }
+                meta_parts.push(line);
+            }
+            if is_active {
+                if let Some(task) = scan_task(tasks, active_job, jobs) {
+                    let meta = task_meta(task);
+                    if !meta.is_empty() {
+                        meta_parts.insert(0, meta);
+                    }
+                }
+            }
+            ActivityJobRow {
+                id: row.id as i32,
+                label: row.label.clone().into(),
+                chip: chip_word.into(),
+                state: row.chip.state.clone().into(),
+                tone: tone.into(),
+                percent: row.chip.progress.map(|p| (p.clamp(0.0, 1.0) * 100.0).round() as i32).unwrap_or(-1),
+                meta: meta_parts.join(" · ").into(),
+                active: is_active,
+                queued: is_queued,
+            }
+        })
+        .collect()
+}
+
+const HEALTH_NAMES: &[(&str, &str)] = &[
+    ("in_process", "Local (this PC)"),
+    ("opencode-go", "OpenCode (pay-as-you-go credits)"),
+    ("opencode", "OpenCode (pay-as-you-go credits)"),
+    ("openrouter", "OpenRouter"),
+    ("ollama", "Ollama"),
+    ("gemini", "Gemini"),
+    ("anthropic", "Anthropic"),
+    ("openai", "OpenAI"),
+];
+
+fn model_rows(models: &[ModelInfo]) -> Vec<ActivityModelRow> {
+    models
+        .iter()
+        .map(|model| {
+            let name = HEALTH_NAMES
+                .iter()
+                .find(|(id, _)| *id == model.name)
+                .map(|(_, friendly)| t(friendly, None, None))
+                .unwrap_or_else(|| model.name.clone());
+            let word = model_word(model);
+            let state = if word == "Optional" {
+                t("Not downloaded", None, None)
+            } else {
+                word
+            };
+            ActivityModelRow {
+                name: name.into(),
+                state: state.into(),
+                ready: model.ready,
+                tip: model.detail.clone().unwrap_or_default().into(),
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::window;
+
+    #[test]
+    fn the_panel_is_filled_from_status_with_real_controls() {
+        let app = window();
+        app.window().set_size(slint::LogicalSize::new(1440.0, 920.0));
+        let shell0 = app.global::<Shell>();
+        shell0.set_side_live(true);
+        shell0.set_side_hidden(false);
+        let exec_cell: Rc<RefCell<Option<Exec>>> = Rc::new(RefCell::new(None));
+        let ctl = install(&app, exec_cell);
+        register(&ctl);
+        let status = app.global::<Status>();
+        status.set_active_job(7);
+        status.set_tasks(model(vec![
+            crate::Task {
+                id: 3,
+                label: "Scanning Bathurst".into(),
+                detail: "DSC_1.CR3".into(),
+                state: "running".into(),
+                done: 40,
+                total: 100,
+                elapsed: 0.0,
+                eta: 60.0,
+                error: "".into(),
+            },
+            crate::Task {
+                id: 2,
+                label: "Writing metadata · album 7".into(),
+                detail: "".into(),
+                state: "failed".into(),
+                done: 0,
+                total: 0,
+                elapsed: 0.0,
+                eta: -1.0,
+                error: "/photos/DSC_9.CR3: Permission denied".into(),
+            },
+        ]));
+        status.set_operations(model(vec!["Identifying:7".into()]));
+        ctl.publish(&app);
+        let shell = app.global::<Shell>();
+        assert_eq!(shell.get_activity_open_job_id(), 7);
+        assert_eq!(shell.get_activity_running().row_count(), 2, "scan task plus unmatched operation");
+        let cancel = shell
+            .get_activity_running()
+            .iter()
+            .find(|row| row.cancel_key == "Identifying:7")
+            .expect("the operation carries its cancel key");
+        assert_eq!(cancel.label, "Identifying");
+        let finished = shell.get_activity_finished().row_data(0).unwrap();
+        assert_eq!(finished.folder, "/photos");
+        assert_eq!(finished.meta, "/photos/DSC_9.CR3: Permission denied");
+        assert!(shell.get_activity_label().contains("Scanning") || shell.get_activity_tone() == "busy");
+        // Opening the panel draws its tabs and controls by name.
+        shell.set_activity_open(true);
+        settle(&app);
+        for label in ["Activity", "Setup", "Pause", "Stop scan"] {
+            assert!(
+                i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, label).count() > 0,
+                "no control named {label}"
+            );
+        }
+    }
+
+    fn settle(app: &App) {
+        use slint::platform::WindowEvent;
+        app.window().dispatch_event(WindowEvent::PointerMoved {
+            position: slint::LogicalPosition::new(0.0, 0.0),
+        });
+    }
+}

@@ -273,15 +273,53 @@ fn flow_row(node: &SurfaceNode, accepted: bool) -> ScanFlowNode {
         suggestion_note: suggestion_note.into(),
         suggestion_tip: suggestion_tip.into(),
         suggestion_kind: suggestion_kind.into(),
+        card_height: 0.0,
     }
 }
 
+/// Wrapped lines `text` needs at the card's inner width (~29 small chars).
+fn est_lines(text: &str, cap: usize) -> usize {
+    if text.is_empty() {
+        return 0;
+    }
+    ((text.chars().count() + 28) / 29).clamp(1, cap)
+}
+
+/// One node's height need, in the card's own rows: fixed head/title/sub/meta
+/// slots, then whatever its off-reason, controls and suggestion add.
+fn node_height(row: &ScanFlowNode) -> usize {
+    // Padding 20 + top row 16 + gaps + title 18 + sub 30 (2 lines) + meta
+    // 30 (2 lines): the always-present rows.
+    let mut height = 128usize;
+    if row.off {
+        height += 3 + est_lines(&row.off_reason.to_string(), 3) * 15 + 4 + 28;
+    }
+    if row.show_controls {
+        height += 3 + 28 + 4 + 28;
+    }
+    if row.has_suggestion {
+        height += 6 + est_lines(&row.suggestion_title.to_string(), 2) * 15 + 3 + 15 + 3;
+        if row.suggestion_accept_available {
+            height += 28 + 3;
+        }
+        height += est_lines(&row.suggestion_note.to_string(), 2) * 15 + 16;
+    }
+    height
+}
+
 fn rows(surface: &Surface, accepted: bool) -> Vec<ScanFlowNode> {
-    surface
+    let mut out: Vec<ScanFlowNode> = surface
         .nodes
         .iter()
         .map(|node| flow_row(node, accepted))
-        .collect()
+        .collect();
+    // Every card takes the tallest node's height, so the row is one
+    // rectangle: no card spills below its neighbours or clips its rows.
+    let tallest = out.iter().map(node_height).max().unwrap_or(128);
+    for row in &mut out {
+        row.card_height = tallest as f32;
+    }
+    out
 }
 
 /// Send one command through the pool and leave a trace on the page for QA.
@@ -452,7 +490,7 @@ mod tests {
         let recorder = Arc::new(Recorder::default());
         let exec: Rc<RefCell<Option<Exec>>> =
             Rc::new(RefCell::new(Some(Exec::new(recorder.clone()))));
-        crate::screens::scan::install(&app, Some(state));
+        crate::screens::scan::install(&app, Some(state), exec.clone());
         install(&app, Some(state), exec);
         settle(&app);
         (app, recorder)
@@ -613,6 +651,20 @@ mod tests {
             .iter()
             .all(|row| !row.word_label.is_empty()));
         assert!(at(&app, "Reading photos").is_some() || at(&app, "Read").is_some());
+    }
+
+    #[test]
+    fn every_flow_card_takes_the_rows_shared_height() {
+        let (app, _) = page("running-details");
+        let nodes = app.global::<ScanFlowState>().get_nodes();
+        let heights: Vec<f32> = nodes.iter().map(|row| row.card_height).collect();
+        assert!(!heights.is_empty());
+        assert!(
+            heights.windows(2).all(|pair| pair[0] == pair[1]),
+            "all cards one height, got {heights:?}"
+        );
+        assert!(heights[0] >= 160.0, "the shared height fits controls: {}", heights[0]);
+        eprintln!("FLOW card_height={}", heights[0]);
     }
 
     #[test]
