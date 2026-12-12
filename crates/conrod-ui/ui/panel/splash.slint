@@ -30,6 +30,8 @@ export component Splash inherits Rectangle {
     animate opacity { duration: 150ms; }
     accessible-role: AccessibleRole.text;
     accessible-label: @tr("Starting Conrod");
+    // Put down, the splash is gone for a screen reader too, not only faded.
+    accessible-enabled: root.up;
 
     card := Rectangle {
         x: (parent.width - self.width) / 2;
@@ -161,7 +163,16 @@ export component Splash inherits Rectangle {
                 height: 4px;
                 border-radius: 2px;
                 background: Theme.hover;
+                accessible-role: AccessibleRole.progress-indicator;
+                accessible-label: Startup.label != "" ? Startup.label : @tr("Starting Conrod");
+                accessible-value: Startup.total > 0
+                    ? round(100.0 * Startup.done / max(Startup.total, 1)) : 0;
+                accessible-value-minimum: 0;
+                accessible-value-maximum: 100;
                 Rectangle {
+                    // x: 0 - Slint centres a rectangle with no x, so the fill
+                    // grew from the middle out instead of from the left.
+                    x: 0;
                     width: Startup.total > 0
                         ? parent.width * (Startup.done * 1.0 / max(Startup.total, 1))
                         : parent.width * 0.25;

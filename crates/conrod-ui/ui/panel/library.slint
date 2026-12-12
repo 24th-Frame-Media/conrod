@@ -378,6 +378,9 @@ component AlbumCard inherits Rectangle {
             y: 10px;
             open: root.menu-open;
             clicked => {
+                // The page's own scope takes Escape (below): a scope in
+                // this card would be dropped when CardWall redraws the
+                // open card in its second pass.
                 LibraryState.menu-for = root.menu-open ? -1 : root.card.id;
             }
         }
@@ -405,6 +408,9 @@ component AlbumCard inherits Rectangle {
             height: 3px;
             background: #00000059;
             Rectangle {
+                // x: 0 - Slint centres a rectangle with no x, so the fill
+                // grew from the middle out instead of from the left.
+                x: 0;
                 width: parent.width * clamp(root.card.percent, 0, 100) / 100;
                 height: 100%;
                 background: Theme.ok-green;
@@ -467,6 +473,21 @@ component AlbumCard inherits Rectangle {
         wrap: word-wrap;
     }
 
+    // A press anywhere outside the menu closes it, as React's document
+    // listener does. CardWall draws the open card last, so this plate sits
+    // over the cards below it; the menu rect after it keeps its presses.
+    if root.menu-open: Rectangle {
+        x: -2000px;
+        y: -2000px;
+        width: 4000px;
+        height: 4000px;
+        background: transparent;
+        TouchArea {
+            width: 100%;
+            height: 100%;
+            clicked => { LibraryState.menu-for = -1; }
+        }
+    }
     // The menu, below the overflow, clear of the card body so the cover's clip
     // never takes it.
     if root.menu-open: Rectangle {
@@ -537,14 +558,35 @@ component CardWall inherits Rectangle {
     property <int> rows: max(1, Math.floor((root.cards.length + root.cols - 1) / root.cols));
     height: root.rows * root.row-h + (root.rows - 1) * Theme.space-4;
     preferred-height: root.rows * root.row-h + (root.rows - 1) * Theme.space-4;
-    for card[i] in root.cards: AlbumCard {
+    // Two passes: every card but the open one first, then the open card
+    // alone, so its overflow menu (and its outside-press plate) draws over
+    // the cards below it instead of under the next card. Only one pass
+    // instantiates a given card at a time.
+    for card[i] in root.cards: Rectangle {
         x: Math.mod(i, root.cols) * (LibraryState.card-width + Theme.space-4);
         y: Math.floor(i / root.cols) * (root.row-h + Theme.space-4);
-        card: card;
-        card-width: LibraryState.card-width;
-        opened(id) => { root.opened(id); }
-        primary(id) => { root.primary(id); }
-        menu(id, item) => { root.menu(id, item); }
+        width: LibraryState.card-width;
+        height: root.row-h;
+        if LibraryState.menu-for != card.id: AlbumCard {
+            card: card;
+            card-width: LibraryState.card-width;
+            opened(id) => { root.opened(id); }
+            primary(id) => { root.primary(id); }
+            menu(id, item) => { root.menu(id, item); }
+        }
+    }
+    for card[i] in root.cards: Rectangle {
+        x: Math.mod(i, root.cols) * (LibraryState.card-width + Theme.space-4);
+        y: Math.floor(i / root.cols) * (root.row-h + Theme.space-4);
+        width: LibraryState.card-width;
+        height: root.row-h;
+        if LibraryState.menu-for == card.id: AlbumCard {
+            card: card;
+            card-width: LibraryState.card-width;
+            opened(id) => { root.opened(id); }
+            primary(id) => { root.primary(id); }
+            menu(id, item) => { root.menu(id, item); }
+        }
     }
 }
 
@@ -741,6 +783,32 @@ export component LibraryPage inherits Rectangle {
     height: 100%;
     background: Theme.canvas;
     changed width => { LibraryState.resized(self.width); }
+
+    // Escape closes the open overflow menu (and is swallowed, so it
+    // cannot also cancel a sheet or leave the page). The scope lives
+    // here, not in a card: opening a menu redraws its card in
+    // CardWall's second pass, which would drop a card-local focus.
+    // Always present (a conditional scope cannot take the keys the
+    // instant it is created); focused the moment a menu opens.
+    property <int> menu-for-now: LibraryState.menu-for;
+    changed menu-for-now => {
+        if (self.menu-for-now != -1) {
+            page-menu-keys.focus();
+        }
+    }
+    page-menu-keys := FocusScope {
+        x: 0;
+        y: 0;
+        width: 0px;
+        height: 0px;
+        key-pressed(e) => {
+            if (e.text == Key.Escape && LibraryState.menu-for != -1) {
+                LibraryState.menu-for = -1;
+                return accept;
+            }
+            return reject;
+        }
+    }
 
     VerticalLayout {
         width: 100%;
