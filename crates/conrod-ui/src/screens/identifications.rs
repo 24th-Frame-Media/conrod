@@ -221,6 +221,14 @@ impl IdentificationsCtl {
                 let ctl = ctl.clone();
                 state.on_thumb_clicked(move |image_id| ctl.open_frame(image_id));
             }
+            {
+                let weak = ctl.app.clone();
+                state.on_stepped(move |dir| {
+                    if let Some(app) = weak.upgrade() {
+                        crate::dispatch_tab(&app, dir);
+                    }
+                });
+            }
         }
     }
 

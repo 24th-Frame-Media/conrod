@@ -520,6 +520,7 @@ export component IdentifyDetailCard inherits Rectangle {
                                 background: Theme.raised;
                                 clip: true;
                                 Rectangle {
+                                    x: 0;
                                     width: parent.width * IdentifyDetailState.confidence-percent / 100;
                                     height: 100%;
                                     border-radius: Theme.radius-sm;
@@ -1101,6 +1102,7 @@ component MomentAnswer inherits VerticalLayout {
             background: Theme.raised;
             clip: true;
             Rectangle {
+                x: 0;
                 width: parent.width * bar.percent / 100;
                 height: 100%;
                 border-radius: Theme.radius-sm;

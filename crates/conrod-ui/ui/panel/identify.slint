@@ -178,6 +178,10 @@ export global IdentifyState {
     callback pause();
     callback resume();
     callback stop();
+    /// A parked stage's Resume: `stage_pause` with `paused: false`.
+    callback resume-stage(string);
+    /// A skipped stage's Undo: `stage_skip` with `skip: false`.
+    callback undo-skip(string);
     callback skip-toggle();
     callback skip-confirm();
     callback skip-cancel();
@@ -377,9 +381,10 @@ component LaneResult inherits HorizontalLayout {
 
 component IdentifyLaneCard inherits Rectangle {
     in property <IdentifyLaneRow> entry;
-    // A fixed card height keeps the flex grid's width free: a height derived
-    // from the content would loop through the card's own width.
-    height: root.entry.tile ? 320px : 440px;
+    // The card is at least the fixed height its grid rows were measured on,
+    // and taller when its content (failures, the vision action) needs the
+    // room: a fixed 440 px clipped the overflow past the border.
+    height: max(root.entry.tile ? 320px : 440px, body.preferred-height + 2 * Theme.space-3);
     border-radius: Theme.radius-lg;
     border-width: 1px;
     border-color: root.entry.live ? Theme.border-strong : Theme.border;
@@ -393,12 +398,23 @@ component IdentifyLaneCard inherits Rectangle {
 
     // The card's own hand: anywhere the content does not already take the
     // press (the buttons inside sit above it) opens the lane, as React's
-    // clickable card does.
+    // clickable card does. The keyboard reaches it the same way (`fs`): a
+    // card a screen reader can press but Tab cannot is a card half-wired.
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (root.entry.clickable && (e.text == " " || e.text == Key.Return)) {
+                IdentifyState.open-lane(root.entry.worker);
+                return accept;
+            }
+            return reject;
+        }
+    }
     TouchArea {
         width: 100%;
         height: 100%;
         mouse-cursor: root.entry.clickable ? MouseCursor.pointer : MouseCursor.default;
         clicked => {
+            fs.focus();
             if (root.entry.clickable) { IdentifyState.open-lane(root.entry.worker); }
         }
     }
@@ -812,6 +828,10 @@ component HoldsRow inherits FlexboxLayout {
             Button {
                 text: hold.action;
                 kind: ButtonKind.ghost;
+                clicked => {
+                    if (hold.kind == "skipped") { IdentifyState.undo-skip(hold.stage); }
+                    else { IdentifyState.resume-stage(hold.stage); }
+                }
             }
         }
     }
@@ -1054,9 +1074,21 @@ component StripCard inherits Rectangle {
             overflow: elide;
         }
     }
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return) {
+                IdentifyState.open-recent(root.entry.id);
+                return accept;
+            }
+            return reject;
+        }
+    }
     TouchArea {
         mouse-cursor: pointer;
-        clicked => { IdentifyState.open-recent(root.entry.id); }
+        clicked => {
+            fs.focus();
+            IdentifyState.open-recent(root.entry.id);
+        }
     }
 }
 
@@ -1136,10 +1168,22 @@ component DetailsFold inherits VerticalLayout {
                 vertical-alignment: center;
             }
         }
+        fs := FocusScope {
+            key-pressed(e) => {
+                if (e.text == " " || e.text == Key.Return) {
+                    IdentifyState.toggle-details();
+                    return accept;
+                }
+                return reject;
+            }
+        }
         ta := TipArea {
             words: @tr("Details");
             mouse-cursor: MouseCursor.pointer;
-            clicked => { IdentifyState.toggle-details(); }
+            clicked => {
+                fs.focus();
+                IdentifyState.toggle-details();
+            }
         }
     }
     // Instantiated only while shown, never merely `visible: false` inside

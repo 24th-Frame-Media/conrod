@@ -1033,6 +1033,94 @@ mod window_tests {
     }
 
     #[test]
+    fn question_closes_the_shortcuts_sheet_it_opened() {
+        let fix = fixture("shortcuts-toggle", Page::Review, "grid");
+        let app = &fix.app;
+        text(app, "?");
+        assert_eq!(app.global::<Shell>().get_sheet(), "shortcuts");
+        assert!(app.global::<Shell>().get_sheet_shortcuts());
+        // The sheet holds the keyboard while it is up; `?` must reach the
+        // window's toggle from inside it, not be swallowed by its scope.
+        text(app, "?");
+        assert_eq!(app.global::<Shell>().get_sheet(), "");
+        assert!(!app.global::<Shell>().get_sheet_shortcuts());
+    }
+
+    #[test]
+    fn closing_a_sheet_gives_the_page_its_hotkeys_back() {
+        let fix = fixture("sheet-focus", Page::Review, "grid");
+        let app = &fix.app;
+        open_sheet(app, "import");
+        assert_eq!(app.global::<Shell>().get_sheet(), "import");
+        key(app, Key::Escape);
+        assert_eq!(app.global::<Shell>().get_sheet(), "");
+        // The sheet's scope went down with it: F7 reaching the sidebar
+        // proves the root scope has the keyboard again.
+        key(app, Key::F7);
+        assert!(app.global::<Shell>().get_side_hidden());
+        key(app, Key::F7);
+        assert!(!app.global::<Shell>().get_side_hidden());
+        // A backdrop press closes the same way, and the keys come back too.
+        open_sheet(app, "shortcuts");
+        assert_eq!(app.global::<Shell>().get_sheet(), "shortcuts");
+        click(app, 10.0, 60.0);
+        assert_eq!(app.global::<Shell>().get_sheet(), "");
+        key(app, Key::F7);
+        assert!(app.global::<Shell>().get_side_hidden());
+    }
+
+    #[test]
+    fn tab_past_the_shortcuts_sheets_only_control_wraps_back_to_it() {
+        let fix = fixture("sheet-tab-trap", Page::Review, "grid");
+        let app = &fix.app;
+        open_sheet(app, "shortcuts");
+        assert_eq!(app.global::<Shell>().get_sheet(), "shortcuts");
+        // The sheet's only stop is its close cross. Tab well past the end:
+        // without the ring's wrap the focus parks on the invisible tail
+        // scope and the cross can never be reached again.
+        for _ in 0..8 {
+            key(app, Key::Tab);
+        }
+        key(app, Key::Return);
+        assert_eq!(
+            app.global::<Shell>().get_sheet(),
+            "",
+            "Return on the wrapped-to close cross closes the sheet"
+        );
+        assert!(!app.global::<Shell>().get_sheet_shortcuts());
+    }
+
+    #[test]
+    fn closing_whats_new_clears_the_shells_sheet_on_every_path() {
+        let fix = fixture("whats-new-close", Page::Review, "grid");
+        let app = &fix.app;
+        crate::install_whats_new(app, &fix.state, false);
+        assert_eq!(app.global::<Shell>().get_sheet(), "whats-new");
+        assert!(app.global::<crate::WhatsNewState>().get_open());
+        // Escape: the sheet closes itself, and the shell stops claiming it.
+        key(app, Key::Escape);
+        assert!(!app.global::<crate::WhatsNewState>().get_open());
+        assert_eq!(app.global::<Shell>().get_sheet(), "");
+        // The keys are the page's again afterwards.
+        key(app, Key::F7);
+        assert!(app.global::<Shell>().get_side_hidden());
+        // "Got it" (the confirm) clears it too, not only the close cross.
+        crate::open_sheet(app, "whats-new");
+        assert_eq!(app.global::<Shell>().get_sheet(), "whats-new");
+        let got = i_slint_backend_testing::ElementHandle::find_by_accessible_label(
+            app,
+            "Got it",
+        )
+        .next()
+        .expect("the Got it button");
+        let at = got.absolute_position();
+        let size = got.size();
+        click(app, at.x + size.width / 2.0, at.y + size.height / 2.0);
+        assert!(!app.global::<crate::WhatsNewState>().get_open());
+        assert_eq!(app.global::<Shell>().get_sheet(), "");
+    }
+
+    #[test]
     fn escape_closes_the_top_sheet_before_anything_else() {
         let fix = fixture("escape-sheet", Page::Review, "grid");
         let app = &fix.app;

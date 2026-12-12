@@ -10,7 +10,7 @@
 // to Tab.
 
 import { Theme, ScrollBars, LabelColumn, MenuFit } from "theme.slint";
-import { Keys } from "globals.slint";
+import { ChromeKeys, Keys } from "globals.slint";
 
 // The window's one hover text, written by whatever has rested under the
 // pointer (a `TipArea`) and drawn by the window over everything (a
@@ -3693,15 +3693,25 @@ export component Sheet inherits Rectangle {
     }
     property <bool> backing: false;
     property <bool> held-on-backdrop: false;
+    property <bool> was-up: false;
     visible: root.open;
     width: 100%;
     height: 100%;
     background: transparent;
     // The keyboard comes to the sheet's own scope, which takes Escape and
     // passes everything else to the walk: no control shows a focus ring on a
-    // sheet nobody has touched (the close cross used to, in amber).
+    // sheet nobody has touched (the close cross used to, in amber). When the
+    // sheet goes down the scope goes with it, so the host must hand the keys
+    // back to the window's root scope (`ChromeKeys.sheet-closed`); without
+    // that, every page hotkey is dead until something is clicked.
     changed visible => {
-        if (root.visible && root.open && !root.inline) { sheet-keys.focus(); }
+        if (root.visible && root.open && !root.inline) {
+            sheet-keys.focus();
+            root.was-up = true;
+        } else if (!root.visible && root.was-up) {
+            root.was-up = false;
+            ChromeKeys.sheet-closed();
+        }
     }
     if !root.inline: Rectangle {
         width: 100%;
@@ -3754,6 +3764,12 @@ export component Sheet inherits Rectangle {
                     root.close();
                     return accept;
                 }
+                // `?` is the window's own key (the shortcuts list, open or
+                // shut); a sheet must not swallow it.
+                if (e.text == "?") {
+                    ChromeKeys.toggle-help();
+                    return accept;
+                }
                 return reject;
             }
         fs-head := FocusScope {
@@ -3765,6 +3781,10 @@ export component Sheet inherits Rectangle {
             key-pressed(e) => {
                 if (e.text == Key.Escape) {
                     root.close();
+                    return accept;
+                }
+                if (e.text == "?") {
+                    ChromeKeys.toggle-help();
                     return accept;
                 }
                 if (e.text == Key.Backtab || (e.text == Key.Tab && e.modifiers.shift)) {
