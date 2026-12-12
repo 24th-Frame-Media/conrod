@@ -69,6 +69,13 @@ export global GridState {
     /// The picked rows changed (a click, Ctrl+A, S): the row numbers the
     /// multi-select set holds, sorted.
     callback selection-changed([int]);
+    /// The current frame's row changed (a click, an arrow): the Review body
+    /// follows it, so the decide strip names the frame under the cursor.
+    callback current-changed(int);
+    /// A key the sheet does not own, forwarded to the window's root hotkeys:
+    /// after a click took the keys into the sheet, the root verbs (stars,
+    /// undo, `?`, F8) still answer.
+    callback forward-key(string, bool, bool, bool, bool);
 
     /// Where row `i` sits at layout `shape`.
     pure callback place(int, int) -> GridPlace;
@@ -108,7 +115,11 @@ export component PhotoGrid inherits Rectangle {
             if (e.text == "s" || e.text == "S") { GridState.toggle-selecting(); return accept; }
             if (e.text == "+" || e.text == "=") { GridState.size-step(1); return accept; }
             if (e.text == "-" || e.text == "_") { GridState.size-step(-1); return accept; }
-            return reject;
+            // Not the sheet's key: hand it to the window's root hotkeys, so
+            // a click into the sheet does not silence them.
+            GridState.forward-key(e.text, e.modifiers.control || e.modifiers.meta,
+                                  e.modifiers.shift, e.modifiers.alt, e.repeat);
+            return accept;
         }
     }
 

@@ -348,6 +348,9 @@ export global Shell {
     callback activity-unqueue(int);
     callback activity-resume-stage(string);
     callback activity-show-file(string);
+    /// The shell landed on Review: the Review body re-reads its album and
+    /// republishes, however the page was reached (card, crumb, sidebar).
+    callback review-entered();
 }
 
 /// One sidebar row: a dot or an icon, a label, and a count or keycap at the

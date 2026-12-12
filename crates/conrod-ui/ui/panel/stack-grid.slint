@@ -130,6 +130,10 @@ export global StacksState {
     callback mark(bool);
     /// The drawer's preferred height changed: the layout asks again.
     callback expanded-measured(length);
+    /// A key the stacks do not own, forwarded to the window's root hotkeys:
+    /// after a click took the keys into the stacks, the root verbs (stars,
+    /// undo, `?`, F8) still answer.
+    callback forward-key(string, bool, bool, bool, bool);
 
     callback scrolled(length);
     callback resized(length, length);
@@ -205,6 +209,12 @@ component StackCard inherits Rectangle {
     width: root.card.width;
     height: root.card.height;
     background: transparent;
+    accessible-role: button;
+    accessible-label: root.card.title
+        + (root.card.subtitle != "" ? " · " + root.card.subtitle : "")
+        + (root.card.count-text != "" ? " · " + root.card.count-text : "");
+    accessible-description: root.card.culled-text != "" ? root.card.culled-text : root.card.low-stars;
+    accessible-action-default => { root.toggled(); }
 
     property <length> cover-width: root.card.singleton ? root.width : root.width - 8px;
     property <length> cover-height: root.cover-width * 2 / 3;
@@ -553,7 +563,11 @@ export component StackGrid inherits Rectangle {
             }
             if (e.text == "p" || e.text == "P") { StacksState.mark(true); return accept; }
             if (e.text == "x" || e.text == "X") { StacksState.mark(false); return accept; }
-            return reject;
+            // Not the stacks' key: hand it to the window's root hotkeys, so
+            // a click into the stacks does not silence them.
+            StacksState.forward-key(e.text, e.modifiers.control || e.modifiers.meta,
+                                    e.modifiers.shift, e.modifiers.alt, e.repeat);
+            return accept;
         }
     }
 
