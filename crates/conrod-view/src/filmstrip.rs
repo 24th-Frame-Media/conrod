@@ -60,6 +60,55 @@ pub fn burst_head(burst: i64, frames: i64, keepers: i64) -> String {
     )
 }
 
+/// "31 frames · 2 keepers": the head over a strip that spans the album rather
+/// than one burst. The review loupe walks every visible frame, so its strip
+/// must not claim to be a single burst.
+pub fn album_head(frames: i64, keepers: i64) -> String {
+    let n = if frames == 1 {
+        t("1 frame", None, None)
+    } else {
+        t(
+            "{n} frames",
+            Some(&[("n", fmt_number(frames as f64))]),
+            None,
+        )
+    };
+    let k = if keepers == 0 {
+        t("No keeper", None, None)
+    } else if keepers == 1 {
+        t("{n} keeper", Some(&[("n", keepers.to_string())]), None)
+    } else {
+        t("{n} keepers", Some(&[("n", keepers.to_string())]), None)
+    };
+    format!("{n} · {k}")
+}
+
+/// "Frame 3 of 24": where the stage is in the strip.
+pub fn position_label(index: i64, total: i64) -> String {
+    t(
+        "Frame {index} of {total}",
+        Some(&[
+            ("index", fmt_number((index + 1) as f64)),
+            ("total", fmt_number(total as f64)),
+        ]),
+        None,
+    )
+}
+
+/// "Frame 3 of 24 · burst 2 of 5": the same line when the strip is one burst.
+pub fn burst_position_label(index: i64, total: i64, burst: i64, bursts: i64) -> String {
+    t(
+        "Frame {index} of {total} · burst {burst} of {bursts}",
+        Some(&[
+            ("index", fmt_number((index + 1) as f64)),
+            ("total", fmt_number(total as f64)),
+            ("burst", fmt_number(burst as f64)),
+            ("bursts", fmt_number(bursts as f64)),
+        ]),
+        None,
+    )
+}
+
 /// Where the filmstrip scrolls to keep a thumb in view: none when it is already
 /// fully showing.
 pub fn scroll_to_show(
@@ -112,6 +161,28 @@ mod tests {
         assert_eq!(burst_head(2, 4, 0), "Burst 2 · 4 frames · No keeper");
         assert_eq!(burst_head(3, 3, 2), "Burst 3 · 3 frames · 2 keepers");
         assert_eq!(burst_head(4, 1, 1), "Burst 4 · 1 frame");
+    }
+
+    #[test]
+    fn the_album_head_counts_frames_without_claiming_a_burst() {
+        assert_eq!(album_head(31, 2), "31 frames · 2 keepers");
+        assert_eq!(album_head(4, 1), "4 frames · 1 keeper");
+        assert_eq!(album_head(3, 0), "3 frames · No keeper");
+        assert_eq!(album_head(1, 1), "1 frame · 1 keeper");
+    }
+
+    #[test]
+    fn the_position_line_reads_one_based_and_adds_the_burst_when_known() {
+        assert_eq!(position_label(0, 24), "Frame 1 of 24");
+        assert_eq!(position_label(23, 24), "Frame 24 of 24");
+        assert_eq!(
+            burst_position_label(0, 12, 1, 1),
+            "Frame 1 of 12 · burst 1 of 1"
+        );
+        assert_eq!(
+            burst_position_label(7, 12, 2, 5),
+            "Frame 8 of 12 · burst 2 of 5"
+        );
     }
 
     #[test]

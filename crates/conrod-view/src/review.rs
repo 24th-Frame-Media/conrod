@@ -1328,6 +1328,26 @@ pub fn box_of(detection: &Detection, frame: &Frame) -> Option<[f64; 4]> {
     )
 }
 
+/// What a viewer box label says: the plate when one was read, else the class
+/// with the race number, else just the class. The review loupe draws one label
+/// per detection; the inspector's list keeps its own longer words.
+pub fn detection_label(detection: &Detection) -> String {
+    let text = |value: Option<&str>| {
+        value
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned)
+    };
+    if let Some(plate) = text(detection.plate.as_deref()) {
+        return format!("plate {plate}");
+    }
+    let cls = text(detection.cls.as_deref()).unwrap_or_else(|| "subject".to_string());
+    match text(detection.number.as_deref()) {
+        Some(number) => format!("{cls} {number}"),
+        None => cls,
+    }
+}
+
 /// The plate box a vehicle detection's `attributes` carries (full-frame
 /// pixels), or `None` when none was found.
 pub fn plate_box_of(detection: &Detection, frame: &Frame) -> Option<[f64; 4]> {
@@ -1514,6 +1534,42 @@ mod tests {
         let mut ranks = ranks;
         ranks.sort_by_key(|(_, rank)| *rank);
         ranks
+    }
+
+    fn detection(cls: Option<&str>, number: Option<&str>, plate: Option<&str>) -> Detection {
+        Detection {
+            cls: cls.map(str::to_owned),
+            number: number.map(str::to_owned),
+            plate: plate.map(str::to_owned),
+            ..Detection::default()
+        }
+    }
+
+    #[test]
+    fn a_viewer_box_label_prefers_the_plate_then_the_class_with_its_number() {
+        assert_eq!(
+            detection_label(&detection(Some("car"), Some("1234"), None)),
+            "car 1234"
+        );
+        assert_eq!(
+            detection_label(&detection(Some("car"), Some("1234"), Some("AB-12-CD"))),
+            "plate AB-12-CD",
+            "a plate outranks the number: it is what the overlay is read for"
+        );
+        assert_eq!(
+            detection_label(&detection(Some("face"), None, None)),
+            "face"
+        );
+        assert_eq!(
+            detection_label(&detection(None, None, None)),
+            "subject",
+            "an unclassified detection still reads as something"
+        );
+        assert_eq!(
+            detection_label(&detection(Some("car"), Some("  "), Some(" "))),
+            "car",
+            "blank reads are treated as absent"
+        );
     }
 
     #[test]

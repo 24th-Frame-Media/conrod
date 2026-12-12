@@ -53,7 +53,7 @@ use slint::{ComponentHandle, Model as SlintModel, ModelRc, SharedString, VecMode
 use crate::bridge::api::Api;
 use crate::bridge::EngineApi;
 use crate::models::rows::{self, Row};
-use crate::screens::{grid_ctl, stacks_ctl};
+use crate::screens::{compare_ctl, grid_ctl, loupe_ctl, stacks_ctl};
 use crate::{
     App, FacetRow, FacetSection, FilterChip, GridState, InspectorState, ReviewBodyState,
     ReviewTopState, Shell, StacksState, Status,
@@ -543,6 +543,16 @@ pub struct ReviewCtl {
     /// inspector's burst-picked path only when the committed frame changes,
     /// so the pane follows the strip without rebuilding on every publish.
     inspector_sent: std::cell::Cell<Option<i64>>,
+    /// The viewer rows last handed to the loupe and compare: a publish only
+    /// rebuilds them when this moves.
+    viewer_sig: std::cell::Cell<Option<u64>>,
+}
+
+thread_local! {
+    /// The Review page's controller, for the toolbar's view switch: the loupe
+    /// and compare need the album's frames before their first paint.
+    static LIVE: std::cell::RefCell<Option<std::rc::Weak<ReviewCtl>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// A Slint model's items, read one by one.
@@ -550,6 +560,127 @@ fn model_items<T: Clone>(model: &ModelRc<T>) -> Vec<T> {
     (0..model.row_count())
         .filter_map(|at| model.row_data(at))
         .collect()
+}
+
+// ---- the loupe and compare ------------------------------------------------
+
+/// The frame list the loupe and compare walk: their ids and the marks the
+/// cells draw. Cheap (one pass, no allocation) so a publish can compare it on
+/// every key press and only rebuild the subviews when something moved.
+fn viewer_signature(visible: &[Frame], detections: usize) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut add = |value: u64| {
+        hash ^= value;
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    };
+    for frame in visible {
+        add(frame.id as u64);
+        add(frame.rejected as u64);
+        add(frame.picked as u64);
+        add(frame.manual_stars.unwrap_or(0) as u64);
+        add(frame.burst_pick.unwrap_or(0) as u64);
+        // A regroup rewrites the burst key under the same frames: the strip's
+        // burst numbers and compare's burst must follow it.
+        add(frame.burst_key.unwrap_or(-frame.id - 1) as u64);
+    }
+    add(visible.len() as u64);
+    // The box overlay is built in the rows: a scan or identify pass that adds
+    // detections must refresh it even when no mark moved.
+    add(detections as u64);
+    hash
+}
+
+/// The visible frames as the loupe's strip takes them, and the current
+/// frame's burst in shooting order for compare's panes. The boxes and the AF
+/// area are made here, once per feed, from the payload's own detections.
+fn viewer_rows(
+    model: &Model,
+    api: &Api,
+    visible: &[Frame],
+    current: Option<&Frame>,
+) -> (Vec<loupe_ctl::FrameRow>, Vec<i64>) {
+    // The burst numbers, in the order the strip walks them. A frame with no
+    // burst is its own group (the same key `rows::from_review` uses).
+    let burst_key = |frame: &Frame| frame.burst_key.unwrap_or(-frame.id - 1);
+    let mut burst_at: HashMap<i64, i64> = HashMap::new();
+    let mut order: Vec<i64> = Vec::new();
+    for frame in visible {
+        let key = burst_key(frame);
+        if !burst_at.contains_key(&key) {
+            burst_at.insert(key, order.len() as i64);
+            order.push(key);
+        }
+    }
+    let bursts = order.len() as i64;
+    let current_key = current.map(burst_key);
+    // The payload's detections, by frame: one pass for the whole strip.
+    let mut detections: HashMap<i64, Vec<&conrod_view::types::Detection>> = HashMap::new();
+    for detection in &model.review.detections {
+        detections
+            .entry(detection.image_id)
+            .or_default()
+            .push(detection);
+    }
+    let mut rows = Vec::with_capacity(visible.len());
+    for frame in visible {
+        let Some(row) = model.rows.get(&frame.id) else {
+            continue;
+        };
+        let boxes = detections
+            .get(&frame.id)
+            .map(|list| {
+                list.iter()
+                    .filter_map(|detection| {
+                        Some(loupe_ctl::BoxSpec {
+                            id: detection.id,
+                            label: review::detection_label(detection),
+                            frac: review::box_of(detection, frame)?,
+                        })
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let thumb = frame
+            .thumb_path
+            .as_ref()
+            .map(std::path::PathBuf::from)
+            .or_else(|| api.thumb_path(frame.id))
+            .unwrap_or_default();
+        let view = frame
+            .preview_path
+            .as_ref()
+            .map(std::path::PathBuf::from)
+            .or_else(|| api.preview_path(frame.id))
+            .unwrap_or_else(|| thumb.clone());
+        let burst = burst_at.get(&burst_key(frame)).map(|at| (at + 1, bursts));
+        rows.push(loupe_ctl::FrameRow {
+            id: frame.id,
+            name: review::filename(&frame.path).to_string(),
+            view,
+            thumb,
+            aspect: row.aspect,
+            width: frame.width.unwrap_or(0) as f64,
+            height: frame.height.unwrap_or(0) as f64,
+            stars: row.thumb.stars,
+            kept: row.thumb.keeper || row.thumb.suggested,
+            picked: row.thumb.picked,
+            culled: row.thumb.rejected,
+            rank: row.thumb.rank,
+            boxes,
+            af: conrod_view::viewer::af_box(Some(frame)),
+            burst,
+        });
+    }
+    let stack_ids = current_key
+        .map(|key| {
+            visible
+                .iter()
+                .filter(|frame| burst_key(frame) == key)
+                .map(|frame| frame.id)
+                .collect()
+        })
+        .unwrap_or_default();
+    (rows, stack_ids)
 }
 
 impl ReviewCtl {
@@ -957,6 +1088,26 @@ impl ReviewCtl {
         }
     }
 
+    /// A star pressed in compare.
+    pub(crate) fn mark_stars(&self, id: i64, stars: i32) {
+        if !self.can_act() {
+            return;
+        }
+        self.model.borrow_mut().settled.insert(id);
+        self.decide(Change {
+            id,
+            values: MarkValues {
+                stars: Some(stars as i64),
+                ..MarkValues::default()
+            },
+            touched: Touched {
+                stars: true,
+                rejected: false,
+                picked: false,
+            },
+        });
+    }
+
     /// P / X on the current frame, with React's auto-advance.
     fn mark_current(&self, values: MarkValues) {
         let mask = touched(&values);
@@ -1310,7 +1461,8 @@ impl ReviewCtl {
         if let Some(committed) = frame.map(|frame| frame.id) {
             if self.inspector_sent.get() != Some(committed) {
                 self.inspector_sent.set(Some(committed));
-                app.global::<InspectorState>().invoke_burst_frame_picked(committed as i32);
+                app.global::<InspectorState>()
+                    .invoke_burst_frame_picked(committed as i32);
             }
         }
         body.set_stacked(stacked);
@@ -1494,6 +1646,20 @@ impl ReviewCtl {
             .collect::<Vec<SharedString>>(),
         )));
 
+        // The loupe and the compare panes walk the same frames as the grid.
+        // The rows are built now, while the model is in hand; they are
+        // handed over after it is dropped, because a feed opens a frame and
+        // that can ask this body to move its cursor (the same RefCell).
+        let feed = frame.and_then(|frame| {
+            let signature = viewer_signature(&visible, model.review.detections.len());
+            if self.viewer_sig.get() == Some(signature) {
+                return None;
+            }
+            self.viewer_sig.set(Some(signature));
+            let (rows, stack_ids) = viewer_rows(&model, &self.api, &visible, Some(frame));
+            Some((rows, stack_ids, frame.id))
+        });
+
         // The sidebar filters.
         let vehicle = !model.facets.number.is_empty()
             || !model.facets.plate.is_empty()
@@ -1648,6 +1814,12 @@ impl ReviewCtl {
             });
         }
         body.set_facet_sections(ModelRc::new(VecModel::from(sections)));
+
+        drop(model);
+        if let Some((rows, stack_ids, id)) = feed {
+            loupe_ctl::feed(&app, &rows, id);
+            compare_ctl::feed(&app, &rows, id, &stack_ids);
+        }
     }
 
     /// The album's shoot preset, as the toolbar resolves it.
@@ -1732,6 +1904,7 @@ pub fn install(app: &App, engine: Option<Arc<dyn EngineApi>>, state: Option<&str
         settings,
         timer: slint::Timer::default(),
         inspector_sent: std::cell::Cell::new(None),
+        viewer_sig: std::cell::Cell::new(None),
     });
     ctl.api.filling(album).ok();
     mount(&ctl, engine, state);
@@ -1753,6 +1926,70 @@ pub fn install(app: &App, engine: Option<Arc<dyn EngineApi>>, state: Option<&str
     wire(&ctl);
     ctl.publish();
     start_refresh(&ctl);
+    LIVE.with(|live| {
+        *live.borrow_mut() = Some(Rc::downgrade(&ctl));
+    });
+}
+
+/// The live Review controller, if this window has one.
+fn live() -> Option<Rc<ReviewCtl>> {
+    LIVE.with(|live| live.borrow().as_ref().and_then(|weak| weak.upgrade()))
+}
+
+/// The loupe's filmstrip walked to a frame: make it Review's current frame,
+/// so the decide strip, P/X and the inspector follow the viewer.
+pub fn viewer_selected(_app: &App, id: i64) {
+    let Some(ctl) = live() else { return };
+    {
+        // A feed opens a frame from inside a publish that holds this model;
+        // that is not a new selection, so a busy cell is simply left alone.
+        let Ok(mut model) = ctl.model.try_borrow_mut() else {
+            return;
+        };
+        // The loupe may be walking frames Review does not show (a stale feed
+        // or the demo's own burst): never move the cursor off the album.
+        if !model.review.frames.iter().any(|frame| frame.id == id) {
+            return;
+        }
+        if model.selected == Some(id) {
+            return;
+        }
+        model.selected = Some(id);
+    }
+    ctl.publish();
+}
+
+/// A star pressed in compare: marked through the Review queue, so it is
+/// written and survives the next feed (compare holds no engine).
+pub fn viewer_star(_app: &App, id: i64, stars: i32) {
+    let Some(ctl) = live() else { return };
+    ctl.mark_stars(id, stars);
+}
+
+/// The Review page was brought to the loupe or compare view: hand the
+/// subviews the album's frames now. The next publish is not guaranteed to
+/// come, and their first paint must not be the demo's frames.
+pub fn viewers_shown(app: &App) {
+    let Some(ctl) = live() else {
+        return;
+    };
+    let (rows, id, stack_ids) = {
+        let model = ctl.model.borrow();
+        let visible = model.visible();
+        let frame = model
+            .selected
+            .and_then(|id| model.review.frames.iter().find(|frame| frame.id == id));
+        let (rows, stack_ids) = viewer_rows(&model, &ctl.api, &visible, frame);
+        (rows, frame.map(|frame| frame.id), stack_ids)
+    };
+    let Some(id) = id else { return };
+    loupe_ctl::feed(app, &rows, id);
+    compare_ctl::feed(app, &rows, id, &stack_ids);
+    if app.global::<Shell>().get_review_view().as_str() == "loupe" {
+        loupe_ctl::focus(app, Some(id));
+    } else if app.global::<Shell>().get_review_view().as_str() == "compare" {
+        compare_ctl::focus(app);
+    }
 }
 
 /// Mount the two grid controllers over the album.
@@ -1849,6 +2086,47 @@ fn wire(ctl: &Rc<ReviewCtl>) {
                 ctl.sync_grid();
                 ctl.publish();
             });
+    }
+    // The flat grid's pills mark through this body too, so a Keeper/Reject
+    // press on a cell is one undoable decision and the strip, the counters
+    // and the inspector follow it at once (the grid's own handler would
+    // write to the engine behind Review's back).
+    {
+        let ctl = ctl.clone();
+        app.global::<GridState>().on_frame_kept(move |row| {
+            // The id is read before the decide: a borrow held through the
+            // call would meet the decide's own borrow.
+            let id = ctl.model.borrow().row_ids.get(row.max(0) as usize).copied();
+            if let Some(id) = id {
+                let values = from_decisions(&decisions::apply_decision(None, "keep"));
+                ctl.decide(Change::plain(id, values));
+            }
+        });
+    }
+    {
+        let ctl = ctl.clone();
+        app.global::<GridState>().on_frame_culled(move |row| {
+            let id = ctl.model.borrow().row_ids.get(row.max(0) as usize).copied();
+            if let Some(id) = id {
+                let values = from_decisions(&decisions::apply_decision(None, "cull"));
+                ctl.decide(Change::plain(id, values));
+            }
+        });
+    }
+    {
+        let ctl = ctl.clone();
+        app.global::<GridState>().on_pick(move |row| {
+            let id = ctl.model.borrow().row_ids.get(row.max(0) as usize).copied();
+            if let Some(id) = id {
+                ctl.decide(Change::plain(
+                    id,
+                    MarkValues {
+                        picked: Some(true),
+                        ..MarkValues::default()
+                    },
+                ));
+            }
+        });
     }
     // The flat grid's clicks and picks feed the multi-select: the grid keeps
     // its own selection and announces the picked rows after every change.
@@ -2017,10 +2295,14 @@ pub fn install_for_test(app: &App, engine: Arc<dyn EngineApi>, album: i64) -> Rc
         settings: Value::Null,
         timer: slint::Timer::default(),
         inspector_sent: std::cell::Cell::new(None),
+        viewer_sig: std::cell::Cell::new(None),
     });
     mount(&ctl, engine, None);
     wire(&ctl);
     ctl.publish();
+    LIVE.with(|live| {
+        *live.borrow_mut() = Some(Rc::downgrade(&ctl));
+    });
     ctl
 }
 
@@ -2230,6 +2512,211 @@ mod tests {
         let (at, size) = at(app, label).unwrap_or_else(|| panic!("no control named {label}"));
         click(app, at.x + size.width / 2.0, at.y + size.height / 2.0);
         settle(app);
+    }
+
+    #[test]
+    fn the_decide_strip_wraps_and_stays_inside_a_900x620_window() {
+        let app = window();
+        app.window().set_size(LogicalSize::new(900.0, 620.0));
+        app.global::<AppState>().set_page("review".into());
+        app.global::<Shell>().set_side_live(true);
+        app.global::<Shell>().set_insp_live(true);
+        install_for_test(&app, Recorder::new(review()), 1);
+        settle(&app);
+
+        let keeper = at(&app, "Keeper").expect("the Keeper button");
+        let reject = at(&app, "Reject").expect("the Reject button");
+        let select = at(&app, "Select").expect("the Select button");
+        let (window_w, window_h) = (900.0, 620.0);
+        for (name, (pos, size)) in [
+            ("Keeper", keeper),
+            ("Reject", reject),
+            ("Select", select),
+        ] {
+            assert!(
+                pos.x >= 0.0 && pos.x + size.width <= window_w + 0.5,
+                "{name} runs past the window's edge: {pos:?} {size:?}"
+            );
+            assert!(
+                pos.y >= 0.0 && pos.y + size.height <= window_h + 0.5,
+                "{name} falls below the window: {pos:?} {size:?}"
+            );
+        }
+        assert!(
+            keeper.0.y + keeper.1.height <= select.0.y + 0.5,
+            "the narrow strip wraps: Keeper and Reject on the first row, \
+             the stars and Select on the second"
+        );
+        assert_eq!(
+            keeper.0.y, reject.0.y,
+            "Keeper and Reject stay on one row at the minimum size"
+        );
+    }
+
+    #[test]
+    fn a_flat_grid_pill_marks_through_review_so_it_undoes() {
+        let engine = Recorder::new(review());
+        let (app, ctl) = page(engine.clone());
+        app.global::<ReviewTopState>().invoke_filters_changed(
+            "".into(),
+            "flat".into(),
+            "frame".into(),
+            2,
+        );
+        settle(&app);
+        app.global::<GridState>().invoke_frame_kept(1);
+        let marks = engine.marks();
+        assert!(
+            marks
+                .iter()
+                .any(|(id, args)| *id == 2 && args["picked"] == true),
+            "the cell's Keeper pill wrote through the review queue: {marks:?}"
+        );
+        assert_eq!(
+            ctl.model.borrow().past.len(),
+            1,
+            "a pill press is one undo step"
+        );
+    }
+
+    #[test]
+    fn an_empty_filter_leaves_the_loupe_blank_instead_of_panicking() {
+        let (app, _ctl) = page(Recorder::new(review()));
+        let _loupe = crate::screens::loupe_ctl::install(&app, Some(3), None);
+        app.global::<Shell>().set_review_view("loupe".into());
+        app.global::<ReviewTopState>().invoke_filters_changed(
+            "no-such-frame".into(),
+            "bursts".into(),
+            "frame".into(),
+            2,
+        );
+        settle(&app);
+        assert_eq!(
+            app.global::<crate::LoupeState>().get_frames().row_count(),
+            0,
+            "no match: the strip is empty, the stage has nothing to open"
+        );
+        assert_eq!(app.global::<crate::LoupeState>().get_caption(), "");
+    }
+
+    #[test]
+    fn the_loupe_grid_pill_returns_to_review_grid() {
+        let (app, _ctl) = page(Recorder::new(review()));
+        let _loupe = crate::screens::loupe_ctl::install(&app, Some(3), None);
+        app.global::<Shell>().set_review_view("loupe".into());
+        app.global::<crate::LoupeState>().invoke_close();
+        settle(&app);
+        assert_eq!(
+            app.global::<Shell>().get_review_view().as_str(),
+            "grid",
+            "the Grid pill and G go back to the album's grid"
+        );
+        assert_eq!(app.global::<AppState>().get_page().as_str(), "review");
+    }
+
+    #[test]
+    fn a_star_in_compare_and_a_loupe_selection_write_through_review() {
+        let engine = Recorder::new(review());
+        let (app, _ctl) = page(engine.clone());
+
+        // Compare's stars are Review's: the engine is asked and the frame's
+        // stars follow, instead of a local colour the next feed wipes.
+        crate::screens::review::viewer_selected(&app, 2);
+        crate::screens::review::viewer_star(&app, 2, 4);
+        let marks = engine.marks();
+        assert!(
+            marks
+                .iter()
+                .any(|(id, args)| *id == 2 && args["stars"].as_i64() == Some(4)),
+            "the star was written through the review queue: {marks:?}"
+        );
+        settle(&app);
+        assert_eq!(
+            app.global::<ReviewBodyState>().get_frame_stars(),
+            4,
+            "the strip follows the mark at once"
+        );
+
+        // The loupe's filmstrip is Review's current frame too.
+        crate::screens::review::viewer_selected(&app, 4);
+        settle(&app);
+        assert_eq!(
+            app.global::<ReviewBodyState>().get_frame_name(),
+            "IMG_0004.CR3",
+            "a frame picked in the loupe is the decide strip's frame"
+        );
+    }
+
+    #[test]
+    fn p_on_the_current_frame_works_with_the_loupe_open() {
+        let engine = Recorder::new(review());
+        let (app, _ctl) = page(engine.clone());
+        let _loupe = crate::screens::loupe_ctl::install(&app, Some(3), None);
+        app.global::<Shell>().set_review_view("loupe".into());
+        crate::screens::review::viewers_shown(&app);
+        settle(&app);
+        // The publish behind this press feeds the open loupe, which opens the
+        // frame and may ask this body to move: no RefCell re-entry.
+        app.global::<Shell>().invoke_hotkey("keep".into(), 0);
+        settle(&app);
+        assert!(
+            engine
+                .marks()
+                .iter()
+                .any(|(id, args)| *id == 1 && args["picked"] == true),
+            "P marked the album's first frame with the loupe open"
+        );
+    }
+
+    #[test]
+    fn the_loupe_and_compare_get_the_albums_frames_not_the_demo_burst() {
+        use slint::Model;
+
+        let (app, _ctl) = page(Recorder::new(review()));
+        // The window installs the loupe over the demo's mock burst, as main
+        // does on every run.
+        let _loupe = crate::screens::loupe_ctl::install(&app, Some(3), None);
+        let _compare =
+            crate::screens::compare_ctl::install(&app, Some(3), Some(2), &std::env::temp_dir());
+        let loupe = app.global::<crate::LoupeState>();
+        assert_eq!(
+            loupe.get_frames().row_data(0).unwrap().name,
+            "IMG_1000.CR3",
+            "the demo install starts on the mock burst"
+        );
+
+        // The toolbar's view switch hands the album over before the first
+        // paint, so the stage is never the demo's.
+        app.global::<Shell>().set_review_view("loupe".into());
+        crate::screens::review::viewers_shown(&app);
+        settle(&app);
+        let frames = loupe.get_frames();
+        assert_eq!(
+            frames.row_count(),
+            7,
+            "the strip walks the album's visible frames"
+        );
+        assert_eq!(frames.row_data(0).unwrap().name, "IMG_0001.CR3");
+        assert_eq!(loupe.get_caption(), "IMG_0001.CR3");
+        assert_eq!(
+            loupe.get_position(),
+            "Frame 1 of 7 · burst 1 of 3",
+            "the position names the frame and its burst in the album"
+        );
+        assert_eq!(
+            loupe.get_strip_head(),
+            "7 frames · No keeper",
+            "an album-wide strip does not pretend to be one burst"
+        );
+
+        // Compare shows the current frame's burst, not the mock burst.
+        app.global::<Shell>().set_review_view("compare".into());
+        crate::screens::review::viewers_shown(&app);
+        settle(&app);
+        let panes = app.global::<crate::CompareState>().get_panes();
+        assert!(panes.row_count() >= 2);
+        assert_eq!(panes.row_data(0).unwrap().name, "IMG_0001.CR3");
+        assert_eq!(panes.row_data(1).unwrap().name, "IMG_0002.CR3");
     }
 
     #[test]

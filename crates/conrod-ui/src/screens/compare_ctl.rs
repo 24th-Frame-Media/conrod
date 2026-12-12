@@ -16,7 +16,6 @@
 //! be made, and the services are returned in [`Services`] and held by `main`
 //! for the window's life.
 
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
@@ -30,7 +29,7 @@ use crate::color::ColorState;
 use crate::images::mock::Library;
 use crate::images::preview::{PreviewService, PreviewSettings};
 use crate::prefs::Prefs;
-use crate::screens::loupe_ctl::{af_for, boxes_for, dashed_box, rows, BoxSpec, FrameRow, Zoom};
+use crate::screens::loupe_ctl::{dashed_box, rows, BoxSpec, FrameRow, Zoom};
 use crate::{App, ComparePane, CompareState, LoupeBox};
 
 /// The first mock frame id: the same numbering the mock engine uses.
@@ -92,6 +91,9 @@ struct Inner {
     linked: View,
     show_boxes: bool,
     show_labels: bool,
+    /// The fingerprint of the rows last fed in: a feed rebuilds the panes
+    /// only when the marks or the frames moved.
+    signature: u64,
 }
 
 type Shared = Arc<Mutex<Inner>>;
@@ -139,8 +141,8 @@ fn refresh(inner: &mut Inner) {
                 Some(index) => {
                     let row = &inner.frames[index];
                     pane.zoom.rephoto((row.width, row.height));
-                    pane.boxes = boxes_for(row);
-                    pane.af = af_for(row);
+                    pane.boxes = row.boxes.clone();
+                    pane.af = row.af;
                 }
                 None => {
                     pane.boxes.clear();
@@ -429,6 +431,79 @@ fn rebuild(app: &App, shared: &Shared, previews: &[Arc<PreviewService>]) {
     apply(app, shared);
 }
 
+/// The live compare of this window: installed once by [`install`] and handed
+/// the Review page's burst through [`feed`]. A `feed` replaces the demo's mock
+/// rows with the album's.
+#[derive(Clone)]
+struct Live {
+    shared: Shared,
+    previews: Vec<Arc<PreviewService>>,
+}
+
+thread_local! {
+    static LIVE: std::cell::RefCell<Option<Live>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The Review page's frames for compare: the same album rows the loupe walks,
+/// the current frame, and the burst it belongs to in shooting order. The
+/// panes show that burst; the strip's selection is the current frame.
+pub fn feed(app: &App, rows: &[FrameRow], selected: i64, stack_ids: &[i64]) {
+    let Some(live) = LIVE.with(|live| live.borrow().clone()) else {
+        return;
+    };
+    let mut wanted = crate::screens::loupe_ctl::signature(rows);
+    for id in stack_ids {
+        wanted = wanted.rotate_left(7) ^ (*id as u64);
+    }
+    let index = rows.iter().position(|row| row.id == selected);
+    let (changed, same_ids) = {
+        let inner = lock(&live.shared);
+        let same_ids = inner.frames.len() == rows.len()
+            && inner.frames.iter().zip(rows).all(|(a, b)| a.id == b.id);
+        let changed =
+            inner.signature != wanted || inner.selected != index.unwrap_or(inner.selected);
+        (changed, same_ids)
+    };
+    if !changed {
+        return;
+    }
+    {
+        let mut inner = lock(&live.shared);
+        inner.signature = wanted;
+        inner.frames = rows.to_vec();
+        inner.stack_ids = stack_ids.to_vec();
+        if !same_ids {
+            // A new frame list: every pane's picture is a new decode, and a
+            // chosen right pane belongs to the list it was picked from.
+            inner.panes.clear();
+            inner.linked = View::identity();
+            inner.right = None;
+        }
+        if let Some(index) = index {
+            inner.selected = index;
+        }
+    }
+    if crate::screens::loupe_ctl::viewer_shown(app, "compare") {
+        rebuild(app, &live.shared, &live.previews);
+    } else {
+        // The data is ready; nothing decodes until the view is brought up.
+        {
+            let mut inner = lock(&live.shared);
+            refresh(&mut inner);
+        }
+        apply(app, &live.shared);
+    }
+}
+
+/// The compare view was brought forward: decode the panes now, whatever
+/// their last feed did.
+pub fn focus(app: &App) {
+    let Some(live) = LIVE.with(|live| live.borrow().clone()) else {
+        return;
+    };
+    rebuild(app, &live.shared, &live.previews);
+}
+
 /// Fill the models, wire the actions, and start the decoders.
 pub fn install(
     app: &App,
@@ -482,27 +557,25 @@ pub fn install(
         linked: View::identity(),
         show_boxes: true,
         show_labels: true,
+        signature: 0,
     }));
 
     // One preview service per pane: `open` supersedes only its own service's
     // last request, so four panes need four to decode at once.
     let colors = Arc::new(ColorState::new(MonitorProfile::srgb()));
-    let paths: Arc<Vec<(i64, PathBuf)>> = Arc::new(
-        lock(&shared)
-            .frames
-            .iter()
-            .map(|row| (row.id, row.view.clone()))
-            .collect(),
-    );
     let previews: Vec<Arc<PreviewService>> = (0..MOST_PANES)
         .map(|_| {
-            let paths = paths.clone();
+            // The path is read at decode time: the Review page replaces the
+            // demo's rows with the album's after this install.
+            let shared = shared.clone();
             PreviewService::new(
                 move |id| {
-                    paths
+                    lock(&shared)
+                        .frames
                         .iter()
-                        .find(|(frame, _)| *frame == id)
-                        .map(|(_, path)| path.clone())
+                        .find(|row| row.id == id)
+                        .map(|row| row.view.clone())
+                        .filter(|path| !path.as_os_str().is_empty())
                 },
                 PreviewSettings::default(),
                 colors.clone(),
@@ -740,12 +813,19 @@ pub fn install(
         app.global::<CompareState>()
             .on_mark_stars(move |index, stars| {
                 let Some(app) = weak.upgrade() else { return };
-                {
-                    let mut inner = lock(&shared);
-                    let frame = inner.panes.get(index as usize).and_then(|pane| pane.frame);
-                    if let Some(frame) = frame {
-                        inner.frames[frame].stars = stars;
-                    }
+                // Stars are Review's: mark through its queue so the engine
+                // writes them and the grid follows, instead of a colour that
+                // the next feed wipes out.
+                let id = {
+                    let inner = lock(&shared);
+                    inner
+                        .panes
+                        .get(index as usize)
+                        .and_then(|pane| pane.frame)
+                        .map(|frame| inner.frames[frame].id)
+                };
+                if let Some(id) = id {
+                    crate::screens::review::viewer_star(&app, id, stars);
                 }
                 apply(&app, &shared);
             });
@@ -780,6 +860,12 @@ pub fn install(
 
     // The first panes and their previews.
     rebuild(app, &shared, &previews);
+    LIVE.with(|live| {
+        *live.borrow_mut() = Some(Live {
+            shared: shared.clone(),
+            previews: previews.clone(),
+        });
+    });
     Services {
         _previews: previews,
     }
@@ -817,6 +903,7 @@ fn demo_inner(count: i64, frames: usize) -> Inner {
         linked: View::identity(),
         show_boxes: true,
         show_labels: true,
+        signature: 0,
     }
 }
 

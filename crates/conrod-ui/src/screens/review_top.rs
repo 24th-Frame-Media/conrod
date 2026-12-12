@@ -1712,7 +1712,21 @@ fn wire(ctl: &Rc<ReviewCtl>) {
         let weak = ctl.app.clone();
         ui.on_view_picked(move |view| {
             let Some(app) = weak.upgrade() else { return };
+            // Through the shell's own switch, so the layout mode and panes
+            // follow and G/E/C stay live; then the property itself, for a
+            // bare test window with no host handler.
+            app.global::<Shell>().invoke_set_review_view(view.clone());
             app.global::<Shell>().set_review_view(view);
+            // The loupe and compare must paint the album's frames the moment
+            // they show, not the demo's mock burst.
+            crate::screens::review::viewers_shown(&app);
+        });
+    }
+    {
+        let weak = ctl.app.clone();
+        ui.on_rename_edited(move |text| {
+            let Some(app) = weak.upgrade() else { return };
+            app.global::<ReviewTopState>().set_rename_draft(text);
         });
     }
     {
