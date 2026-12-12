@@ -22,7 +22,8 @@ import { ScanWorkersState } from "scan-workers.slint";
 /// − / count / + stepper in one fixed-width slot at the right edge, centred
 /// on the row.
 export component WorkerPanel inherits Rectangle {
-    width: 100%;
+    // No width of its own: the parent layout sizes it (a full-width column
+    // in the rail, a stretch share in the narrow rail row).
     visible: ScanWorkersState.has-limits;
     height: body.preferred-height + 2 * Theme.space-4;
     border-radius: Theme.radius-lg;

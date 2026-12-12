@@ -1123,11 +1123,11 @@ fn fixture_jobs() -> Vec<Job> {
         ..Job::default()
     };
     vec![
-        job(1, "Challenge Bathurst", "done", 1284, 1284, 1_789_000_000.0),
-        job(2, "Island Classic", "done", 612, 612, 1_786_000_000.0),
+        job(1, crate::bridge::mock::FIXTURE_ALBUM_CHALLENGE, "done", 1284, 1284, 1_789_000_000.0),
+        job(2, crate::bridge::mock::FIXTURE_ALBUM_ISLAND, "done", 612, 612, 1_786_000_000.0),
         job(
             3,
-            "Hillclimb Sprint Day",
+            crate::bridge::mock::FIXTURE_ALBUM_HILLCLIMB,
             "scanning",
             120,
             62,
@@ -1135,7 +1135,7 @@ fn fixture_jobs() -> Vec<Job> {
         ),
         job(
             4,
-            "Summer Twilight Meet",
+            crate::bridge::mock::FIXTURE_ALBUM_SUMMER,
             "stopped",
             340,
             118,
@@ -1273,8 +1273,8 @@ mod tests {
         for label in [
             "Challenge Bathurst",
             "Island Classic",
-            "Hillclimb Sprint Day",
-            "Summer Twilight Meet",
+            crate::bridge::mock::FIXTURE_ALBUM_HILLCLIMB,
+            crate::bridge::mock::FIXTURE_ALBUM_SUMMER,
             "Needs attention · 2",
             "Ready to review · 2",
             "Search albums",

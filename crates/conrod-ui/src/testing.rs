@@ -36,6 +36,182 @@ pub fn window() -> App {
     app
 }
 
+/// The fixture literals no UI or controller code may carry (L80): the mock
+/// album and frame names. They live in `bridge/mock.rs` (`FIXTURE_*`
+/// constants) and reach screens through the model; a literal here means a
+/// screen invented fixture data of its own. Test code (`#[cfg(test)]`
+/// items, and this test-only module) may name fixtures to assert on them.
+const BANNED_LITERALS: [&str; 8] = [
+    "Hillclimb",
+    "Bathurst",
+    "Challenge",
+    "Island Classic",
+    "Summer Twilight",
+    "IMG_",
+    "0056",
+    "4204",
+];
+
+/// The source with string contents and comments blanked, line count
+/// preserved: the shape brace counting for `#[cfg(test)]` blocks needs.
+fn skeleton(src: &str) -> String {
+    let mut out = String::with_capacity(src.len());
+    let mut chars = src.chars().peekable();
+    let mut in_string = false;
+    let mut in_line_comment = false;
+    let mut in_block_comment = false;
+    while let Some(c) = chars.next() {
+        if in_line_comment {
+            out.push(if c == '\n' { '\n' } else { ' ' });
+            if c == '\n' {
+                in_line_comment = false;
+            }
+        } else if in_block_comment {
+            if c == '*' && chars.peek() == Some(&'/') {
+                chars.next();
+                out.push_str("  ");
+                in_block_comment = false;
+            } else {
+                out.push(if c == '\n' { '\n' } else { ' ' });
+            }
+        } else if in_string {
+            out.push(if c == '\n' { '\n' } else { ' ' });
+            if c == '\\' {
+                if let Some(escaped) = chars.next() {
+                    out.push(if escaped == '\n' { '\n' } else { ' ' });
+                }
+            } else if c == '"' {
+                in_string = false;
+                out.push('"');
+            }
+        } else if c == '/' && chars.peek() == Some(&'/') {
+            chars.next();
+            out.push_str("  ");
+            in_line_comment = true;
+        } else if c == '/' && chars.peek() == Some(&'*') {
+            chars.next();
+            out.push_str("  ");
+            in_block_comment = true;
+        } else if c == '"' {
+            // A raw string (r#"..."#) opens with r#" — its interior braces
+            // would fool the counter either way, so treat the quote the
+            // same: blank until the closing quote the skeleton can see.
+            in_string = true;
+            out.push('"');
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// The 0-based line ranges a `#[cfg(test)]` item occupies in `src`, from the
+/// skeleton's brace balance (a `;`-terminated item has no block to balance).
+fn test_ranges(src: &str) -> Vec<(usize, usize)> {
+    let skel = skeleton(src);
+    let lines: Vec<&str> = skel.lines().collect();
+    let mut ranges = Vec::new();
+    let mut i = 0;
+    while i < lines.len() {
+        if lines[i].trim_start().starts_with("#[cfg(test)]") {
+            let start = i;
+            let (mut depth, mut opened) = (0i32, false);
+            while i < lines.len() {
+                let line = lines[i];
+                for c in line.chars() {
+                    match c {
+                        '{' => {
+                            depth += 1;
+                            opened = true;
+                        }
+                        '}' => depth -= 1,
+                        _ => {}
+                    }
+                }
+                i += 1;
+                if opened && depth <= 0 {
+                    break;
+                }
+                if !opened && line.contains(';') {
+                    break;
+                }
+            }
+            ranges.push((start, i));
+        } else {
+            i += 1;
+        }
+    }
+    ranges
+}
+
+fn collect_files(dir: &std::path::Path, ext: &str, out: &mut Vec<std::path::PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_files(&path, ext, out);
+        } else if path.extension().is_some_and(|e| e == ext) {
+            out.push(path);
+        }
+    }
+}
+
+#[test]
+fn no_fixture_literal_is_baked_into_the_ui_or_its_controllers() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    // The mock engine owns the fixture names; this module is test-only
+    // (`#[cfg(test)] mod testing`) and must name them to ban them.
+    let whitelisted: [&str; 2] = ["src/bridge/mock.rs", "src/testing.rs"];
+    let mut hits: Vec<String> = Vec::new();
+    let mut check = |path: &std::path::Path, ranges: &[(usize, usize)]| {
+        let Ok(src) = std::fs::read_to_string(path) else {
+            return;
+        };
+        for (n, line) in src.lines().enumerate() {
+            if ranges.iter().any(|&(lo, hi)| n >= lo && n < hi) {
+                continue;
+            }
+            for literal in BANNED_LITERALS {
+                if line.contains(literal) {
+                    hits.push(format!(
+                        "{}:{}: {literal} in: {}",
+                        path.strip_prefix(root).unwrap_or(path).display(),
+                        n + 1,
+                        line.trim()
+                    ));
+                }
+            }
+        }
+    };
+    let mut slint_files = Vec::new();
+    collect_files(&root.join("ui"), "slint", &mut slint_files);
+    for path in &slint_files {
+        check(path, &[]);
+    }
+    let mut rs_files = Vec::new();
+    collect_files(&root.join("src"), "rs", &mut rs_files);
+    for path in &rs_files {
+        let rel = path
+            .strip_prefix(root)
+            .unwrap_or(path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        if whitelisted.iter().any(|w| rel.ends_with(w)) {
+            continue;
+        }
+        let src = std::fs::read_to_string(path).unwrap_or_default();
+        check(path, &test_ranges(&src));
+    }
+    assert!(
+        hits.is_empty(),
+        "fixture literals baked into UI/controller code (take the name from \
+         the model, or from a `bridge::mock::FIXTURE_*` constant):\n{}",
+        hits.join("\n")
+    );
+}
+
 #[test]
 fn the_window_builds_and_the_splash_is_found_by_its_accessible_label() {
     let app = window();

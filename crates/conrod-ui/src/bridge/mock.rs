@@ -33,6 +33,29 @@ use serde_json::{json, Map, Value};
 use super::{EngineApi, Snapshots};
 use crate::images::mock::Library;
 
+/// The invented album names, shared by every screen's `--mock` / `--state`
+/// fixture builder. Fixture names live here and nowhere else in the UI
+/// crate: screen controllers read them from these constants, and
+/// `testing.rs`'s banned-literals test fails the build if one appears in
+/// UI or controller code.
+pub const FIXTURE_ALBUM_CHALLENGE: &str = "Challenge Bathurst";
+pub const FIXTURE_ALBUM_HILLCLIMB: &str = "Hillclimb Sprint Day";
+pub const FIXTURE_ALBUM_ISLAND: &str = "Island Classic";
+pub const FIXTURE_ALBUM_SUMMER: &str = "Summer Twilight Meet";
+
+/// The invented frame-file prefix every fixture builder names its frames
+/// with (`IMG_4200.CR3` and kin).
+pub const FIXTURE_FRAME_PREFIX: &str = "IMG_";
+
+/// The invented subjects the Identify screen's fixture reads: make, model,
+/// colour, team, race number, plate.
+pub const FIXTURE_SUBJECTS: [(&str, &str, &str, &str, &str, &str); 4] = [
+    ("Porsche", "911 GT3", "White", "Manthey", "911", "WP0ZZZ99Z"),
+    ("BMW", "M4 GT3", "Blue", "WRT", "32", "BMW32"),
+    ("Ferrari", "296 GT3", "Red", "AF Corse", "51", "FER51"),
+    ("Audi", "R8 LMS", "Grey", "Phoenix", "7", "AUD7"),
+];
+
 /// The invented cars, exactly as the browser mock lists them.
 const CARS: [[&str; 6]; 6] = [
     [

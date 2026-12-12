@@ -222,13 +222,8 @@ fn mock_picture(kind: &str, id: i64) -> String {
 /// One invented subject, shaped like the browser mock's: the first few cars
 /// answered, the rest still being read.
 fn fixture_item(k: usize, stage: &str, worker: Option<i64>) -> IdentifyItemView {
-    const CARS: [(&str, &str, &str, &str, &str, &str); 4] = [
-        ("Porsche", "911 GT3", "White", "Manthey", "911", "WP0ZZZ99Z"),
-        ("BMW", "M4 GT3", "Blue", "WRT", "32", "BMW32"),
-        ("Ferrari", "296 GT3", "Red", "AF Corse", "51", "FER51"),
-        ("Audi", "R8 LMS", "Grey", "Phoenix", "7", "AUD7"),
-    ];
-    let (make, model, colour, team, no, plate) = CARS[k % CARS.len()];
+    let (make, model, colour, team, no, plate) =
+        crate::bridge::mock::FIXTURE_SUBJECTS[k % crate::bridge::mock::FIXTURE_SUBJECTS.len()];
     let answered = stage == "done";
     let lines = match stage {
         "read" => 1,
@@ -242,7 +237,11 @@ fn fixture_item(k: usize, stage: &str, worker: Option<i64>) -> IdentifyItemView 
         "queued"
     };
     let trace = vec![
-        format!("read IMG_{:04}.CR3 · RAW preview 1920 px", k + 1),
+        format!(
+            "read {}{:04}.CR3 · RAW preview 1920 px",
+            crate::bridge::mock::FIXTURE_FRAME_PREFIX,
+            k + 1
+        ),
         format!("crop subject · {model}"),
         format!("vlm 1 ask(s): {question}"),
         format!("entry list: 26 candidates · best match #{no}"),
@@ -250,7 +249,11 @@ fn fixture_item(k: usize, stage: &str, worker: Option<i64>) -> IdentifyItemView 
     IdentifyItemView {
         detection_id: 9000 + k as i64,
         image_id: 1000 + k as i64,
-        path: format!("/photos/meet/IMG_{:04}.CR3", k + 1),
+        path: format!(
+            "/photos/meet/{}{:04}.CR3",
+            crate::bridge::mock::FIXTURE_FRAME_PREFIX,
+            k + 1
+        ),
         thumb_path: Some(mock_picture("thumb", 1000 + k as i64)),
         preview_path: Some(mock_picture("view", 1000 + k as i64)),
         crop_path: Some(mock_picture("crop", 1000 + k as i64)),
@@ -291,7 +294,7 @@ fn fixture_item(k: usize, stage: &str, worker: Option<i64>) -> IdentifyItemView 
 
 impl Fixture {
     fn of(name: &str) -> Fixture {
-        let album = "Challenge Bathurst".to_string();
+        let album = crate::bridge::mock::FIXTURE_ALBUM_CHALLENGE.to_string();
         let mut live = IdentifySnapshot {
             job_id: 1,
             state: "running".into(),
@@ -323,7 +326,7 @@ impl Fixture {
                 model: Some("Conrod Decider".into()),
                 device: Some("RTX 3070 Ti".into()),
                 current: Some(DeciderCurrent {
-                    label: "IMG_0006.CR3".into(),
+                    label: format!("{}0006.CR3", crate::bridge::mock::FIXTURE_FRAME_PREFIX).into(),
                     thumb: Some(mock_picture("view", 1005)),
                     queued: false,
                     elapsed_ms: 640.0,
@@ -335,7 +338,7 @@ impl Fixture {
                     }],
                 }),
                 recent: vec![DeciderResult {
-                    label: "IMG_0005.CR3".into(),
+                    label: format!("{}0005.CR3", crate::bridge::mock::FIXTURE_FRAME_PREFIX).into(),
                     thumb: Some(mock_picture("view", 1004)),
                     ms: 820.0,
                     tokens: 244,
@@ -452,7 +455,7 @@ impl Fixture {
             "holds" => {
                 fixture.job = Some(Job {
                     id: 1,
-                    label: "Challenge Bathurst".into(),
+                    label: crate::bridge::mock::FIXTURE_ALBUM_CHALLENGE.into(),
                     settings_json: Some(
                         r#"{"native_stage_pause":["identify:vision"],"native_stage_skip":["identify:ocr"]}"#
                             .into(),
