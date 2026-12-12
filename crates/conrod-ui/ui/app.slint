@@ -708,6 +708,9 @@ export component App inherits Window {
                                 background: Theme.raised;
                                 clip: true;
                                 Rectangle {
+                                    // x: 0 - Slint centres a rectangle with no x,
+                                    // which made the bar grow from the middle out.
+                                    x: 0;
                                     width: parent.width * root.task-progress / 100;
                                     height: 100%;
                                     background: Theme.accent-text;
