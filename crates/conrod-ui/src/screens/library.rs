@@ -1528,4 +1528,54 @@ mod tests {
         settle(&app);
         assert_eq!(count(&app, "Forget this album?"), 0, "Escape cancels");
     }
+
+    /// One element by its qualified id (`Component::id`), as Slint's debug
+    /// info names it.
+    fn id_at(app: &App, id: &str) -> Option<(LogicalPosition, LogicalSize)> {
+        use i_slint_backend_testing::ElementHandle;
+        settle(app);
+        let found = ElementHandle::find_by_element_id(app, id).next()?;
+        Some((found.absolute_position(), found.size()))
+    }
+
+    /// L70final library S1: the status chip's dot was drawn on the chip's top
+    /// border because its row was a plain HorizontalLayout (main-axis
+    /// alignment only). It now centres across the 24 px chip, beside the
+    /// words, and the chip itself is announced instead of only being painted.
+    #[test]
+    fn the_status_chip_centres_its_dot_and_is_announced() {
+        let app = page(None);
+        let state = app.global::<LibraryState>();
+        let chip_words = state
+            .get_attention()
+            .iter()
+            .chain(state.get_ready().iter())
+            .find(|row| row.show_chip)
+            .map(|row| row.chip.to_string())
+            .expect("the mock wall has a card whose chip differs from its group");
+        let (chip_at, chip_size) = at(&app, &chip_words)
+            .unwrap_or_else(|| panic!("the chip “{chip_words}” is not announced"));
+        let (dot_at, dot_size) =
+            id_at(&app, "StatusChip::chip-dot").expect("the chip draws its dot");
+        assert!((dot_size.width - 6.0).abs() < 0.5, "dot is 6 px");
+        assert!((chip_size.height - 24.0).abs() < 0.5, "chip is 24 px");
+        // Inside the chip, not on its border, and on the text's centre line.
+        assert!(
+            dot_at.y >= chip_at.y + 1.0 && dot_at.y + dot_size.height <= chip_at.y + chip_size.height - 1.0,
+            "the dot is inside the chip: dot y {} chip y {} h {}",
+            dot_at.y,
+            chip_at.y,
+            chip_size.height
+        );
+        let dot_middle = dot_at.y + dot_size.height / 2.0;
+        let chip_middle = chip_at.y + chip_size.height / 2.0;
+        assert!(
+            (dot_middle - chip_middle).abs() <= 0.51,
+            "the dot is centred on the chip: dot {dot_middle}, chip {chip_middle}"
+        );
+        assert!(
+            dot_at.x >= chip_at.x + 1.0,
+            "the dot sits after the chip's left edge"
+        );
+    }
 }

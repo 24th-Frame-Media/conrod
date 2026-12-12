@@ -160,12 +160,21 @@ component StatusChip inherits Rectangle {
     background: LibraryOverlay.plate;
     border-width: 1px;
     border-color: LibraryOverlay.line;
+    // The chip's words are the status ("Scanning · 52%"), so a screen reader
+    // hears the chip itself; the dot is only a tone and says nothing.
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.text;
     HorizontalLayout {
+        width: 100%;
         padding-left: 8px;
         padding-right: 8px;
         spacing: 6px;
         alignment: center;
-        Rectangle {
+        // The dot centres on the text's line (L70final library S1): the
+        // horizontal layout centres along its main axis only, so without this
+        // a fixed-height dot sat on the chip's top edge.
+        cross-axis-alignment: center;
+        chip-dot := Rectangle {
             width: 6px;
             height: 6px;
             border-radius: 3px;

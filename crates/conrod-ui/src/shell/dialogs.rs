@@ -243,6 +243,28 @@ mod tests {
     }
 
     #[test]
+    fn the_confirms_plate_is_reacts_440_px_small_dialog() {
+        // The comment said 440 px while the default was 520 (L70 cleanup).
+        let app = crate::testing::window();
+        install(&app);
+        app.window().set_size(slint::LogicalSize::new(1440.0, 920.0));
+        confirm(&app, "Reset library data", "This removes albums.", "Reset", true, |_| {});
+        app.window()
+            .dispatch_event(slint::platform::WindowEvent::PointerMoved {
+                position: slint::LogicalPosition::new(0.0, 0.0),
+            });
+        let panel =
+            i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, "Reset library data")
+                .next()
+                .expect("the confirm plate is named by its title");
+        assert!(
+            (panel.size().width - 440.0).abs() < 0.5,
+            "the small dialog is 440 px wide, not {}",
+            panel.size().width
+        );
+    }
+
+    #[test]
     fn the_filters_name_their_extensions() {
         assert_eq!(CSV.extensions, ["csv"]);
         assert_eq!(CSV_JSON.extensions, ["csv", "json"]);

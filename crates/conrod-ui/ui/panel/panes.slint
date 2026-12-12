@@ -40,6 +40,25 @@ export component PaneEdge inherits Rectangle {
     height: 100%;
     background: transparent;
 
+    // The drag, under the arrow plate: a press on the plate must reach the
+    // arrow (it shows or hides the pane), not the drag. Declared before the
+    // plate for that reason; with the plate first the drag covered its whole
+    // 16 px, so clicking the arrow started a drag that never moved and the
+    // pane could only be put away by F7.
+    if !root.hidden: DragEdge {
+        along-y: false;
+        live: true;
+        label: root.label;
+        started => { root.from = root.size; }
+        dragged(dx) => {
+            root.resized(clamp(
+                root.from + (root.left-pane ? dx : -dx),
+                root.least,
+                root.most));
+        }
+        evened => { root.reset(); }
+    }
+
     // The arrow plate: a 16 × 40 tab centred on the gap, so a hand finds it
     // with the pane either showing or away.
     plate := Rectangle {
@@ -85,20 +104,6 @@ export component PaneEdge inherits Rectangle {
                 root.toggled();
             }
         }
-    }
-
-    if !root.hidden: DragEdge {
-        along-y: false;
-        live: true;
-        label: root.label;
-        started => { root.from = root.size; }
-        dragged(dx) => {
-            root.resized(clamp(
-                root.from + (root.left-pane ? dx : -dx),
-                root.least,
-                root.most));
-        }
-        evened => { root.reset(); }
     }
 }
 

@@ -348,8 +348,12 @@ export component WorkflowSettings inherits VerticalLayout {
                             height: self.preferred-height;
                         }
                     }
+                    // No `alignment: start` here (L74b): it packs the pills at
+                    // their preferred one-line width and ignores the stretch,
+                    // so a narrow card pushed them past its right edge. The
+                    // default (stretch) gives the row the card's width and
+                    // `PillOptions` wraps inside it.
                     HorizontalLayout {
-                        alignment: start;
                         PillOptions {
                             horizontal-stretch: 1;
                             options: root.preset-options;
