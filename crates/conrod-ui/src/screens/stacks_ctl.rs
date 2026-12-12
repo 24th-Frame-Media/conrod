@@ -101,6 +101,10 @@ pub struct StacksCtl {
     generation: Cell<u64>,
     exec: Option<Exec>,
     timer: slint::Timer,
+    /// Mounted inside Review (not the demo page): keep/cull verbs go to the
+    /// Review body, which owns the strip, the undo step and the advance, so
+    /// P/X act on the visible stack through the one model.
+    review_mode: Cell<bool>,
 }
 
 impl StacksCtl {
@@ -177,6 +181,7 @@ impl StacksCtl {
             generation: Cell::new(0),
             exec: engine.map(Exec::new),
             timer: slint::Timer::default(),
+            review_mode: Cell::new(false),
         })
     }
 
@@ -248,6 +253,17 @@ impl StacksCtl {
         {
             let ctl = ctl.clone();
             state.on_expanded_measured(move |height| ctl.expanded_measured(height));
+        }
+        // A key the stacks do not own (stars, undo, `?`, F8) goes to the
+        // window's root hotkeys, so a click into the stacks cannot silence
+        // them: the stacks' scope forwards what it rejects.
+        {
+            let ctl = ctl.clone();
+            state.on_forward_key(move |text, control, shift, alt, repeat| {
+                if let Some(app) = ctl.app.upgrade() {
+                    app.invoke_hotkey(text, control, shift, alt, repeat);
+                }
+            });
         }
 
         // The delivery drain: decoder threads leave events in the channel.
@@ -1040,14 +1056,31 @@ impl StacksCtl {
         }
     }
 
-    /// P / X on the selected frame.
+    /// P / X on the selected frame. Inside Review the Review body answers:
+    /// it marks its current frame (the visible stack's lead or drawer
+    /// frame), records one undo step and advances the cursor.
     fn mark_selected(&self, keep: bool) {
+        if self.review_mode.get() {
+            self.review_verb(if keep { "keep" } else { "cull" }, 0);
+            return;
+        }
         self.decide(self.selected.get(), keep);
+    }
+
+    /// Hand a verb to the Review body over the shell's hotkey callback.
+    fn review_verb(&self, name: &str, arg: i32) {
+        if let Some(app) = self.app.upgrade() {
+            app.global::<crate::Shell>().invoke_hotkey(name.into(), arg);
+        }
     }
 
     /// The drawer's two bulk buttons: keep the focused frame and cull the rest,
     /// or cull every frame of the stack.
     fn stack_action(&self, keep: bool) {
+        if self.review_mode.get() {
+            self.review_verb(if keep { "stack-keep" } else { "stack-cull" }, 0);
+            return;
+        }
         let Some(index) = self.expanded.borrow().as_ref().and_then(|key| {
             self.stacks
                 .borrow()
@@ -1103,8 +1136,13 @@ impl StacksCtl {
         }
     }
 
-    /// Take the suggested keeper of a card.
+    /// Take the suggested keeper of a card. Inside Review the Review body
+    /// stores it as one undoable decision, as the strip would.
     fn pick(&self, id: i64) {
+        if self.review_mode.get() {
+            self.review_verb("pick-frame", id as i32);
+            return;
+        }
         self.apply(id, true, false);
         if let Some(exec) = &self.exec {
             if let Some(app) = self.app.upgrade() {
@@ -1179,6 +1217,12 @@ impl StacksCtl {
 
     /// The least card width, from the Review toolbar's cell slider
     /// (React's `minW={cell}` at `Review.tsx:1356`).
+    /// This grid is Review's stacked view: its decide verbs belong to the
+    /// Review body (see `review_mode`).
+    pub fn set_review_mode(&self, on: bool) {
+        self.review_mode.set(on);
+    }
+
     pub fn set_min_w(&self, min_w: f32) {
         if (min_w - self.min_w.get()).abs() < 0.5 {
             return;
@@ -1603,4 +1647,68 @@ mod tests {
         }
         assert_eq!(ctl.expanded.borrow().as_deref(), Some("b1"));
     }
+    #[test]
+    fn inside_review_the_stacks_decide_verbs_belong_to_the_body() {
+        let (app, ctl) = grid();
+        ctl.set_review_mode(true);
+        let verbs: Rc<std::cell::RefCell<Vec<(String, i32)>>> =
+            Rc::new(std::cell::RefCell::new(Vec::new()));
+        let recorded = verbs.clone();
+        app.global::<crate::Shell>()
+            .on_hotkey(move |name, arg| recorded.borrow_mut().push((name.to_string(), arg)));
+        app.global::<StacksState>().invoke_mark(true);
+        app.global::<StacksState>().invoke_mark(false);
+        app.global::<StacksState>().invoke_stack_action(true);
+        app.global::<StacksState>().invoke_picked(6);
+        assert_eq!(
+            *verbs.borrow(),
+            vec![
+                ("keep".to_string(), 0),
+                ("cull".to_string(), 0),
+                ("stack-keep".to_string(), 0),
+                ("pick-frame".to_string(), 6),
+            ],
+            "P/X, the drawer bulk and the suggestion go to the Review body"
+        );
+    }
+
+    #[test]
+    fn a_key_the_stacks_reject_reaches_the_window_hotkeys() {
+        let (app, _ctl) = grid();
+        let seen: Rc<std::cell::RefCell<Vec<String>>> =
+            Rc::new(std::cell::RefCell::new(Vec::new()));
+        let recorded = seen.clone();
+        app.on_hotkey(move |text, _, _, _, _| recorded.borrow_mut().push(text.to_string()));
+        app.window().dispatch_event(WindowEvent::KeyPressed {
+            text: "3".into(),
+        });
+        app.window().dispatch_event(WindowEvent::KeyReleased {
+            text: "3".into(),
+        });
+        assert_eq!(*seen.borrow(), vec!["3"]);
+    }
+
+    #[test]
+    fn stack_cards_carry_accessible_labels() {
+        use slint::Model;
+        let (app, _ctl) = grid();
+        let cards = app.global::<StacksState>().get_cards();
+        let card = cards.row_data(0).expect("a card in the window");
+        let mut label = card.title.to_string();
+        if !card.subtitle.is_empty() {
+            label.push_str(" · ");
+            label.push_str(&card.subtitle);
+        }
+        if !card.count_text.is_empty() {
+            label.push_str(" · ");
+            label.push_str(&card.count_text);
+        }
+        assert!(
+            i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, &label)
+                .count()
+                >= 1,
+            "the first card is found by its label {label:?}"
+        );
+    }
+
 }

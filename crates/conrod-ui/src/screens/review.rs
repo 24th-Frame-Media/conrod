@@ -1208,6 +1208,23 @@ impl ReviewCtl {
             "next-undecided" => self.jump_undecided(),
             "stack-keep" => self.stack_action(true),
             "stack-cull" => self.stack_action(false),
+            // P / X from the root hotkeys: the strip's own toggle on the
+            // current frame, whichever grid is showing (stacked or flat),
+            // so the decision, the toast and the advance are one path.
+            "keep" => self.strip("keep"),
+            "cull" => self.strip("cull"),
+            "pick-frame" => {
+                let id = arg as i64;
+                if self.can_act() && self.model.borrow().frame(id).is_some() {
+                    self.decide(Change::plain(
+                        id,
+                        MarkValues {
+                            picked: Some(true),
+                            ..MarkValues::default()
+                        },
+                    ));
+                }
+            }
             "stars" => self.mark_current(MarkValues {
                 stars: Some(arg as i64),
                 ..MarkValues::default()
@@ -1670,10 +1687,12 @@ impl ReviewCtl {
 
 // ---- install --------------------------------------------------------------
 
-/// Install the Review body on `--page review`: the album's model, the decide
-/// strip, the filters, and the two grids over the same payload. `state` is
-/// the command line's `--state`: "flat" opens the photo grid, "expanded" the
-/// first burst's drawer.
+/// Install the Review body (on every run, at engine adoption, like the bar
+/// and inspector): the album's model, the decide strip, the filters, and
+/// the two grids over the same payload, so a Library card, a crumb or the
+/// sidebar can land on a whole Review without a `--page review` start.
+/// `state` is the command line's `--state`: "flat" opens the photo grid,
+/// "expanded" the first burst's drawer.
 pub fn install(app: &App, engine: Option<Arc<dyn EngineApi>>, state: Option<&str>) {
     let Some(engine) = engine else {
         return;
@@ -1762,6 +1781,9 @@ fn mount(ctl: &Rc<ReviewCtl>, engine: Arc<dyn EngineApi>, state: Option<&str>) {
             None
         },
     );
+    // Inside Review the stacks' decide verbs are this body's: P/X and the
+    // drawer buttons mark through here, never through the hidden flat grid.
+    stacks.set_review_mode(true);
     *ctl.grid.borrow_mut() = Some(grid);
     *ctl.stacks.borrow_mut() = Some(stacks);
     // The stack grid leads: the decide strip follows the frame it is on.
@@ -1789,6 +1811,15 @@ fn wire(ctl: &Rc<ReviewCtl>) {
         let ctl = ctl.clone();
         app.global::<Shell>().on_hotkey(move |name, arg| {
             ctl.hotkey(&name.to_string(), arg);
+        });
+    }
+    // Landing on Review however it was reached (Library card, crumb,
+    // sidebar): re-read the album and republish, so the strip and both
+    // grids are whole the moment the page shows.
+    {
+        let ctl = ctl.clone();
+        app.global::<Shell>().on_review_entered(move || {
+            ctl.refresh();
         });
     }
     // The toolbar's four consumers: search, group, order and cell size.
@@ -1835,6 +1866,26 @@ fn wire(ctl: &Rc<ReviewCtl>) {
                 model.picking = !model.picked.is_empty();
             }
             ctl.publish();
+        });
+    }
+    // The flat grid's current row is the decide strip's current frame: a
+    // click or an arrow there moves `selected` here and republishes, so
+    // the strip names the frame under the cursor at once.
+    {
+        let ctl = ctl.clone();
+        app.global::<GridState>().on_current_changed(move |row| {
+            let id = ctl
+                .model
+                .borrow()
+                .row_ids
+                .get(row.max(0) as usize)
+                .copied();
+            if let Some(id) = id {
+                if ctl.model.borrow().selected != Some(id) {
+                    ctl.model.borrow_mut().selected = Some(id);
+                    ctl.publish();
+                }
+            }
         });
     }
     // The stack grid's selection is the decide strip's current frame.
@@ -2389,4 +2440,71 @@ mod tests {
         assert_eq!(model.visible().len(), 1);
         assert_eq!(model.visible()[0].id, 4);
     }
+    #[test]
+    fn starting_on_library_still_populates_review_when_it_is_entered() {
+        // The body is installed at adoption on every run, not only on a
+        // `--page review` start: installed over a Library start, the strip
+        // and the stacks are whole before any navigation.
+        let app = window();
+        app.window().set_size(LogicalSize::new(1440.0, 920.0));
+        app.global::<AppState>().set_page("library".into());
+        app.global::<Shell>().set_review_view("grid".into());
+        app.global::<Shell>().set_side_live(true);
+        app.global::<Shell>().set_insp_live(true);
+        let ctl = install_for_test(&app, Recorder::new(review()), 1);
+        settle(&app);
+        let body = app.global::<ReviewBodyState>();
+        assert!(body.get_has_frame(), "the strip has its frame");
+        assert_eq!(body.get_frame_name().as_str(), "IMG_0001.CR3");
+        assert!(
+            app.global::<crate::StacksState>().get_count() > 0,
+            "the stack grid is populated"
+        );
+        // Landing on Review re-reads and republishes (the shell's
+        // review-entered), restoring the strip after a lost selection.
+        ctl.model.borrow_mut().selected = None;
+        ctl.publish();
+        assert!(!body.get_has_frame());
+        app.global::<Shell>().invoke_review_entered();
+        assert!(body.get_has_frame(), "entering Review republishes the strip");
+        assert_eq!(body.get_frame_name().as_str(), "IMG_0001.CR3");
+    }
+
+    #[test]
+    fn a_flat_grid_arrow_moves_the_decide_strip_with_the_cursor() {
+        let (app, ctl) = page(Recorder::new(review()));
+        app.global::<ReviewTopState>().invoke_filters_changed(
+            "".into(),
+            "flat".into(),
+            "frame".into(),
+            2,
+        );
+        settle(&app);
+        assert_eq!(ctl.current(), Some(1));
+        app.global::<GridState>().invoke_arrow(1, 0, false);
+        settle(&app);
+        assert_eq!(ctl.current(), Some(2), "the flat row reached the body");
+        assert_eq!(
+            app.global::<ReviewBodyState>().get_frame_name().as_str(),
+            "IMG_0002.CR3",
+            "and the strip names that frame"
+        );
+    }
+
+    #[test]
+    fn p_and_x_on_the_stacked_view_mark_through_the_body() {
+        let (app, ctl) = page(Recorder::new(review()));
+        // Stacked by default: P keeps the stack's lead and advances to the
+        // next burst, through the body's one undoable decision.
+        app.global::<Shell>().invoke_hotkey("keep".into(), 0);
+        assert_eq!(ctl.model.borrow().frame(1).unwrap().picked, 1);
+        assert_eq!(ctl.current(), Some(4), "P advanced to the next burst");
+        assert_eq!(ctl.model.borrow().past.len(), 1);
+        // X on a fresh page rejects the lead and stays inside its burst.
+        let (app, ctl) = page(Recorder::new(review()));
+        app.global::<Shell>().invoke_hotkey("cull".into(), 0);
+        assert_eq!(ctl.model.borrow().frame(1).unwrap().rejected, 1);
+        assert_eq!(ctl.current(), Some(2), "X advanced within the burst");
+    }
+
 }

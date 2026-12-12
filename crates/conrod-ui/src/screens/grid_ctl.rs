@@ -221,6 +221,17 @@ impl GridCtl {
             let ctl = ctl.clone();
             state.on_scroll_to(move |to| ctl.scroll_to(to));
         }
+        // A key the sheet does not own (stars, undo, `?`, F8) goes to the
+        // window's root hotkeys, so a click into the sheet cannot silence
+        // them: the sheet's scope forwards what it rejects.
+        {
+            let ctl = ctl.clone();
+            state.on_forward_key(move |text, control, shift, alt, repeat| {
+                if let Some(app) = ctl.app.upgrade() {
+                    app.invoke_hotkey(text, control, shift, alt, repeat);
+                }
+            });
+        }
         // The delivery drain: decoder threads leave events in the channel,
         // and the retries of a thumbnail whose file is not written yet.
         let weak = Rc::downgrade(ctl);
@@ -676,12 +687,14 @@ impl GridCtl {
         self.announce();
     }
 
-    /// Tell the Review body which rows the multi-select holds now.
+    /// Tell the Review body which rows the multi-select holds now, and which
+    /// row is current: the strip follows the cursor, not only the set.
     fn announce(&self) {
         if let Some(app) = self.app.upgrade() {
             let chosen: Vec<i32> = self.chosen.borrow().clone();
-            app.global::<GridState>()
-                .invoke_selection_changed(ModelRc::new(VecModel::from(chosen)));
+            let state = app.global::<GridState>();
+            state.invoke_selection_changed(ModelRc::new(VecModel::from(chosen)));
+            state.invoke_current_changed(self.selected.get());
         }
     }
 
@@ -1082,4 +1095,42 @@ mod tests {
         assert_eq!(*ctl.chosen.borrow(), vec![0, 1]);
         assert!(columns > 1);
     }
+    #[test]
+    fn a_key_the_sheet_rejects_reaches_the_window_hotkeys_after_a_click() {
+        let (app, ctl) = grid(40);
+        let seen: Rc<std::cell::RefCell<Vec<String>>> =
+            Rc::new(std::cell::RefCell::new(Vec::new()));
+        let recorded = seen.clone();
+        app.on_hotkey(move |text, _, _, _, _| recorded.borrow_mut().push(text.to_string()));
+        // Click the second cell: the sheet takes the keys, as it does on
+        // Review. The root verbs must still answer from there.
+        let place = ctl.place(1);
+        let position = LogicalPosition::new(place.x + 10.0, place.y + 10.0 + 40.0);
+        for event in [
+            WindowEvent::PointerMoved { position },
+            WindowEvent::PointerPressed {
+                position,
+                button: PointerEventButton::Left,
+            },
+            WindowEvent::PointerReleased {
+                position,
+                button: PointerEventButton::Left,
+            },
+        ] {
+            app.window().dispatch_event(event);
+        }
+        for text in ["3", "?", "u"] {
+            app.window().dispatch_event(WindowEvent::KeyPressed {
+                text: text.into(),
+            });
+            app.window().dispatch_event(WindowEvent::KeyReleased {
+                text: text.into(),
+            });
+        }
+        assert_eq!(*seen.borrow(), vec!["3", "?", "u"]);
+        // And the sheet's own keys still work from the same focus.
+        press(&app, Key::RightArrow);
+        assert_eq!(ctl.focused.get(), 2);
+    }
+
 }

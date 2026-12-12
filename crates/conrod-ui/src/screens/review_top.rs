@@ -54,7 +54,8 @@ use serde_json::{json, Value};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
 use crate::bridge::api::Api;
-use crate::bridge::EngineApi;
+use crate::prefs::Prefs;
+use crate::EngineApi;
 use crate::{App, ReviewBodyState, ReviewMenuRow, ReviewStepSeg, ReviewTopState, Shell, Status};
 
 /// What the primary split button does when its main half is pressed. React
@@ -94,6 +95,18 @@ pub struct ReviewCtl {
     api: Api,
     album: i64,
     state: RefCell<State>,
+    /// The prefs file, for the burst cell size (`conrod.cell.bursts`): the
+    /// slider reads it at install and writes it on every step, so the size
+    /// survives a restart and stays in step with Settings and `+`/`-`.
+    prefs: Option<Rc<RefCell<Prefs>>>,
+}
+
+/// The stored burst cell's index (React's `cellIndex(cell)`), or the
+/// default step 2 when no prefs were handed over.
+fn stored_cell(prefs: &Option<Rc<RefCell<Prefs>>>) -> usize {
+    prefs.as_ref().map_or(2, |prefs| {
+        conrod_view::layout::cell_index(prefs.borrow().cell("bursts"))
+    })
 }
 
 // ---- the album's own values ----------------------------------------------
@@ -1133,6 +1146,97 @@ impl ReviewCtl {
         ui.set_last_action(state.last_action.clone().into());
     }
 
+    /// The open menu's keyboard tour: "down"/"up" walk the actionable rows
+    /// (items, checks and radios that are enabled), "enter" presses the
+    /// row under the cursor exactly as a click would — an item closes its
+    /// menu (the Shoot menu's staying rows excepted, as in the plate), a
+    /// check or radio flips where it stands.
+    fn menu_key(&self, app: &App, key: &str) {
+        let ui = app.global::<ReviewTopState>();
+        let open = ui.get_open_menu().to_string();
+        if open.is_empty() {
+            return;
+        }
+        let items = match open.as_str() {
+            "steps" => ui.get_step_items(),
+            "actions" => ui.get_action_items(),
+            "manage" => ui.get_manage_items(),
+            _ => ui.get_view_items(),
+        };
+        let rows: Vec<ReviewMenuRow> = (0..items.row_count())
+            .filter_map(|at| items.row_data(at))
+            .collect();
+        let actionable: Vec<i32> = rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| {
+                row.enabled && matches!(row.kind.as_str(), "item" | "check" | "radio")
+            })
+            .map(|(at, _)| at as i32)
+            .collect();
+        if actionable.is_empty() {
+            return;
+        }
+        let cursor = ui.get_menu_cursor();
+        match key {
+            "down" => {
+                let next = actionable
+                    .iter()
+                    .copied()
+                    .find(|at| *at > cursor)
+                    .unwrap_or(actionable[0]);
+                ui.set_menu_cursor(next);
+            }
+            "up" => {
+                let next = actionable
+                    .iter()
+                    .copied()
+                    .rev()
+                    .find(|at| *at < cursor)
+                    .unwrap_or(*actionable.last().unwrap());
+                ui.set_menu_cursor(next);
+            }
+            "enter" => {
+                if !actionable.contains(&cursor) {
+                    return;
+                }
+                let Some(row) = rows.get(cursor.max(0) as usize) else {
+                    return;
+                };
+                let (kind, id, checked) = (
+                    row.kind.to_string(),
+                    row.id.to_string(),
+                    row.checked,
+                );
+                if kind == "item" {
+                    // The Shoot menu keeps its plate up for the rows that
+                    // replace it in place, as its plate handler does.
+                    let stays = open == "manage"
+                        && matches!(
+                            id.as_str(),
+                            "confirm"
+                                | "cancel"
+                                | "rename-go"
+                                | "rename-cancel"
+                                | "rename"
+                                | "reset_ratings"
+                                | "reset_identifications"
+                                | "reset_detections"
+                                | "reset_album"
+                        );
+                    if !stays {
+                        ui.set_open_menu("".into());
+                    }
+                    ui.set_menu_cursor(if stays { cursor } else { -1 });
+                    ui.invoke_menu_picked(id.into());
+                } else {
+                    ui.invoke_menu_toggled(id.into(), !checked);
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// A menu row was pressed. `id` is the row's own id.
     fn pick(&self, app: &App, id: &str) {
         let album = self.album;
@@ -1414,9 +1518,15 @@ impl ReviewCtl {
 
 // ---- install -------------------------------------------------------------
 
-/// Install the bar on `--page review`. The first album in the engine's list is
-/// the album on screen, as the mock's Library would open it.
-pub fn install(app: &App, engine: Option<Arc<dyn EngineApi>>) {
+/// Install the bar (on every run, at engine adoption). The first album in
+/// the engine's list is the album on screen, as the mock's Library would
+/// open it. `prefs` carries the stored burst cell size, when the host has
+/// a data root to read it from.
+pub fn install(
+    app: &App,
+    engine: Option<Arc<dyn EngineApi>>,
+    prefs: Option<Rc<RefCell<Prefs>>>,
+) {
     let Some(engine) = engine else {
         return;
     };
@@ -1437,10 +1547,12 @@ pub fn install(app: &App, engine: Option<Arc<dyn EngineApi>>) {
         .ok()
         .and_then(|value| value.get("settings").cloned())
         .unwrap_or(Value::Null);
+    let cell = stored_cell(&prefs);
     let ctl = Rc::new(ReviewCtl {
         app: app.as_weak(),
         api,
         album,
+        prefs,
         state: RefCell::new(State {
             job,
             settings,
@@ -1451,7 +1563,7 @@ pub fn install(app: &App, engine: Option<Arc<dyn EngineApi>>) {
             grouping: "bursts".into(),
             sort: "frame".into(),
             search: String::new(),
-            cell: 2,
+            cell,
             auto_advance: true,
             cross_stacks: true,
             reset: String::new(),
@@ -1505,7 +1617,21 @@ fn wire(ctl: &Rc<ReviewCtl>) {
         let ctl = ctl.clone();
         let weak = ctl.app.clone();
         ui.on_cell_changed(move |index| {
-            ctl.state().cell = index.clamp(0, 4) as usize;
+            let at = index.clamp(0, 4) as usize;
+            ctl.state().cell = at;
+            // Persist the step (`conrod.cell.bursts`), as Settings and the
+            // `+`/`-` keys do, so the slider opens where it was left.
+            if let Some(prefs) = &ctl.prefs {
+                let width = conrod_view::layout::CELL_STEPS
+                    .get(at)
+                    .copied()
+                    .unwrap_or(conrod_view::layout::DEFAULT_CELL_BURSTS);
+                let mut prefs = prefs.borrow_mut();
+                prefs.set_cell("bursts", width);
+                if let Err(error) = prefs.flush() {
+                    eprintln!("Conrod: saving the burst thumbnail size: {error}");
+                }
+            }
             if let Some(app) = weak.upgrade() {
                 ctl.notify_filters(&app);
             }
@@ -1562,6 +1688,14 @@ fn wire(ctl: &Rc<ReviewCtl>) {
     {
         let ctl = ctl.clone();
         let weak = ctl.app.clone();
+        ui.on_menu_key(move |key| {
+            let Some(app) = weak.upgrade() else { return };
+            ctl.menu_key(&app, &key);
+        });
+    }
+    {
+        let ctl = ctl.clone();
+        let weak = ctl.app.clone();
         ui.on_menu_toggled(move |id, on| {
             let Some(app) = weak.upgrade() else { return };
             ctl.toggle(&app, &id, on);
@@ -1605,12 +1739,15 @@ pub fn install_for_test(
     engine: Arc<dyn EngineApi>,
     job: Value,
     settings: Value,
+    prefs: Option<Rc<RefCell<Prefs>>>,
 ) -> Rc<ReviewCtl> {
     let album = job.get("id").and_then(Value::as_i64).unwrap_or(1);
+    let cell = stored_cell(&prefs);
     let ctl = Rc::new(ReviewCtl {
         app: app.as_weak(),
         api: Api::new(engine.clone()),
         album,
+        prefs,
         state: RefCell::new(State {
             job,
             settings,
@@ -1621,7 +1758,7 @@ pub fn install_for_test(
             grouping: "bursts".into(),
             sort: "frame".into(),
             search: String::new(),
-            cell: 2,
+            cell,
             auto_advance: true,
             cross_stacks: true,
             reset: String::new(),
@@ -1799,7 +1936,7 @@ mod tests {
         app.global::<Shell>().set_review_view("grid".into());
         let job = album("done", 2, 2);
         let engine = Recorder::new(album("done", 2, 2), review);
-        let ctl = install_for_test(&app, engine.clone(), job, settings());
+        let ctl = install_for_test(&app, engine.clone(), job, settings(), None);
         settle(&app);
         (app, engine, ctl)
     }
@@ -1998,4 +2135,81 @@ mod tests {
             .iter()
             .any(|action| action == "reset_ratings"));
     }
+    #[test]
+    fn the_menu_keys_walk_and_press_rows() {
+        let (app, _engine, _ctl) = bar(read_album());
+        let ui = app.global::<ReviewTopState>();
+        ui.set_open_menu("steps".into());
+        ui.set_menu_cursor(-1);
+        ui.invoke_menu_key("down".into());
+        let first = ui.get_menu_cursor();
+        assert!(first >= 0, "down lands on an actionable row");
+        let row = ui.get_step_items().row_data(first as usize).unwrap();
+        assert!(
+            row.enabled && matches!(row.kind.as_str(), "item" | "check" | "radio"),
+            "the cursor skips headers and notes: {:?}",
+            row.kind
+        );
+        ui.invoke_menu_key("down".into());
+        assert!(ui.get_menu_cursor() > first, "and walks on");
+        ui.invoke_menu_key("up".into());
+        assert_eq!(ui.get_menu_cursor(), first, "and back");
+        // Back on the first actionable row: enter presses it as a click
+        // would — an item closes its menu, a check or radio flips in place.
+        let pressed = ui.get_step_items().row_data(first as usize).unwrap();
+        let (kind, id, was_checked) = (
+            pressed.kind.to_string(),
+            pressed.id.to_string(),
+            pressed.checked,
+        );
+        ui.invoke_menu_key("enter".into());
+        if kind == "item" {
+            assert_eq!(
+                ui.get_open_menu().as_str(),
+                "",
+                "enter presses the row and closes its menu"
+            );
+        } else {
+            assert_eq!(ui.get_open_menu().as_str(), "steps", "a {kind} row stays open");
+            let now = ui.get_step_items().row_data(first as usize).unwrap();
+            assert_eq!(now.id.as_str(), id.as_str());
+            if kind == "radio" {
+                assert!(now.checked, "a radio pressed again stays checked");
+            } else {
+                assert_eq!(now.checked, !was_checked, "and the {kind} flipped");
+            }
+        }
+    }
+
+    #[test]
+    fn the_cell_slider_persists_and_reopens_at_the_stored_step() {
+        let file = std::env::temp_dir().join(format!(
+            "conrod-l77-cell-{}.json",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&file);
+        let mut prefs = Prefs::load(&file);
+        prefs.set_cell("bursts", 420.0);
+        prefs.flush().unwrap();
+        let prefs = Rc::new(RefCell::new(Prefs::load(&file)));
+        let app = window();
+        app.window().set_size(LogicalSize::new(1440.0, 920.0));
+        app.global::<AppState>().set_page("review".into());
+        let job = album("done", 2, 2);
+        let engine = Recorder::new(album("done", 2, 2), read_album());
+        let _ctl = install_for_test(&app, engine, job, settings(), Some(prefs));
+        assert_eq!(
+            app.global::<ReviewTopState>().get_cell(),
+            4.0,
+            "the slider opens at the stored step"
+        );
+        app.global::<ReviewTopState>().invoke_cell_changed(0);
+        assert_eq!(
+            Prefs::load(&file).cell("bursts"),
+            200.0,
+            "and a step writes it back"
+        );
+        let _ = std::fs::remove_file(&file);
+    }
+
 }

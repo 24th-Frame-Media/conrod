@@ -122,6 +122,9 @@ export global ReviewTopState {
     in-out property <string> view: "grid";
     /// Which menu is up: "", "steps", "view", "actions" or "manage".
     in-out property <string> open-menu: "";
+    /// The row the menu's keys are on (-1 for none yet): Up/Down move it,
+    /// Enter or Space presses it, as the pointer would.
+    in-out property <int> menu-cursor: -1;
     /// The last command this bar asked for, for a test and the dev slot.
     in-out property <string> last-action: "";
 
@@ -144,6 +147,8 @@ export global ReviewTopState {
     callback confirm-typed(string);
     /// A menu closed without a choice.
     callback closed();
+    /// The open menu's key tour: "down", "up" or "enter".
+    callback menu-key(string);
 }
 
 /// One trigger of the bar: a ghost word and a caret, 28 px tall.
@@ -298,6 +303,8 @@ component StepsPill inherits Rectangle {
 /// `MenuRowRadio`, or a plain row with no role at all).
 component MenuRowBody inherits Rectangle {
     in property <ReviewMenuRow> data;
+    /// The keyboard cursor is on this row (the menu's Up/Down tour).
+    in property <bool> active: false;
     in property <bool> hovered: false;
     in property <bool> pressed: false;
     out property <length> wanted: root.data.kind == "divider" ? 9px
@@ -308,7 +315,7 @@ component MenuRowBody inherits Rectangle {
     height: root.wanted;
     border-radius: Theme.radius-sm;
     background: (root.data.kind == "item" || root.data.kind == "check" || root.data.kind == "radio") && root.data.enabled && root.pressed ? Theme.pressed
-        : (root.data.kind == "item" || root.data.kind == "check" || root.data.kind == "radio") && root.data.enabled && root.hovered ? Theme.hover
+        : (root.data.kind == "item" || root.data.kind == "check" || root.data.kind == "radio") && root.data.enabled && (root.hovered || root.active) ? Theme.hover
         : transparent;
     // The mark of a ticked choice sits where React's checkbox does.
     property <length> words-left: root.data.kind == "check" || root.data.kind == "radio" ? 36px : Theme.space-3;
@@ -427,6 +434,7 @@ component MenuRowBody inherits Rectangle {
 /// An action row: pressing it runs the row's command.
 component MenuRowButton inherits Rectangle {
     in property <ReviewMenuRow> data;
+    in property <bool> active: false;
     callback picked(string);
     width: 100%;
     height: body.wanted;
@@ -439,6 +447,7 @@ component MenuRowButton inherits Rectangle {
     };
     body := MenuRowBody {
         data: root.data;
+        active: root.active;
         hovered: area.has-hover;
         pressed: area.pressed;
     }
@@ -452,6 +461,7 @@ component MenuRowButton inherits Rectangle {
 /// A checkbox row: a menu setting that flips where it stands.
 component MenuRowCheck inherits Rectangle {
     in property <ReviewMenuRow> data;
+    in property <bool> active: false;
     callback toggled(string, bool);
     width: 100%;
     height: body.wanted;
@@ -466,6 +476,7 @@ component MenuRowCheck inherits Rectangle {
     };
     body := MenuRowBody {
         data: root.data;
+        active: root.active;
         hovered: area.has-hover;
         pressed: area.pressed;
     }
@@ -479,6 +490,7 @@ component MenuRowCheck inherits Rectangle {
 /// A radio row: one choice of the menu's group.
 component MenuRowRadio inherits Rectangle {
     in property <ReviewMenuRow> data;
+    in property <bool> active: false;
     callback toggled(string, bool);
     width: 100%;
     height: body.wanted;
@@ -493,6 +505,7 @@ component MenuRowRadio inherits Rectangle {
     };
     body := MenuRowBody {
         data: root.data;
+        active: root.active;
         hovered: area.has-hover;
         pressed: area.pressed;
     }
@@ -527,18 +540,21 @@ component MenuList inherits ScrollPane {
             spacing: 2px;
             // One cell per row: only its matching kind is instantiated, and a
             // hidden child takes no room, so the rows keep the model's order.
-            for entry in root.rows: VerticalLayout {
+            for entry[at] in root.rows: VerticalLayout {
                 width: 100%;
                 if entry.kind == "item": MenuRowButton {
                     data: entry;
+                    active: at == ReviewTopState.menu-cursor;
                     picked(id) => { root.picked(id); }
                 }
                 if entry.kind == "check": MenuRowCheck {
                     data: entry;
+                    active: at == ReviewTopState.menu-cursor;
                     toggled(id, on) => { root.toggled(id, on); }
                 }
                 if entry.kind == "radio": MenuRowRadio {
                     data: entry;
+                    active: at == ReviewTopState.menu-cursor;
                     toggled(id, on) => { root.toggled(id, on); }
                 }
                 if entry.kind == "header" || entry.kind == "note" || entry.kind == "divider": MenuRowPlain {
@@ -574,6 +590,7 @@ export component ReviewTop inherits Rectangle {
     }
     function open-id(id: string, up: bool) {
         ReviewTopState.open-menu = up ? id : "";
+        ReviewTopState.menu-cursor = -1;
         if (up) {
             menu-keys.focus();
         } else {
@@ -582,6 +599,7 @@ export component ReviewTop inherits Rectangle {
     }
     function close-menus() {
         ReviewTopState.open-menu = "";
+        ReviewTopState.menu-cursor = -1;
         ReviewTopState.confirm-kind = "";
         ReviewTopState.renaming = false;
         ReviewTopState.closed();
@@ -837,6 +855,18 @@ export component ReviewTop inherits Rectangle {
         key-pressed(e) => {
             if (e.text == Key.Escape) {
                 root.close-menus();
+                return accept;
+            }
+            if (ReviewTopState.open-menu != "" && e.text == Key.DownArrow) {
+                ReviewTopState.menu-key("down");
+                return accept;
+            }
+            if (ReviewTopState.open-menu != "" && e.text == Key.UpArrow) {
+                ReviewTopState.menu-key("up");
+                return accept;
+            }
+            if (ReviewTopState.open-menu != "" && (e.text == Key.Return || e.text == " ")) {
+                ReviewTopState.menu-key("enter");
                 return accept;
             }
             return reject;

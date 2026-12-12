@@ -144,8 +144,9 @@ fn run() -> Result<(), String> {
     } else {
         cli.page.clone()
     };
-    // The Review body (L41) is installed only when the window starts on Review.
-    let review_page = page == "review";
+    // The Review body (L41) is installed at engine adoption on every run,
+    // like the bar and inspector: a Library card, a crumb or the sidebar
+    // can land on Review without the window having started there.
     {
         let state = app.global::<AppState>();
         // `--sheet import` / `--page import` show the Import sheet's demo page;
@@ -471,6 +472,23 @@ fn run() -> Result<(), String> {
         .prefs
         .get(conrod_view::benchmark::TRUTH_KEY)
         .map(str::to_string);
+    // The loupe and compare subviews inside Review (E/C): their demo-frame
+    // controllers are installed at adoption on every run, so reaching them
+    // from the Review grid finds their data and callbacks wired, not only a
+    // `--page loupe|compare` start. The demo pages keep their own installs
+    // above (whole on the first frame); these slots live for the run.
+    let loupe_live: std::rc::Rc<std::cell::RefCell<Option<screens::loupe_ctl::Services>>> =
+        std::rc::Rc::new(std::cell::RefCell::new(None));
+    let compare_live: std::rc::Rc<std::cell::RefCell<Option<screens::compare_ctl::Services>>> =
+        std::rc::Rc::new(std::cell::RefCell::new(None));
+    let loupe_demo_page = cli.page == "loupe-demo" || cli.page == "loupe";
+    let compare_demo_page = cli.page == "compare-demo" || cli.page == "compare";
+    let loupe_frames = cli.frames;
+    let loupe_zoom = cli.zoom.clone();
+    let compare_frames = cli.frames;
+    let compare_panes = cli.panes;
+    let compare_root = root.clone();
+    let review_root = root.clone();
     {
         let adopted = adopted.clone();
         let weak = app.as_weak();
@@ -490,6 +508,11 @@ fn run() -> Result<(), String> {
         let export = export.clone();
         let identifications = identifications.clone();
         let inspector_state = inspector_state.clone();
+        let loupe_live = loupe_live.clone();
+        let compare_live = compare_live.clone();
+        let loupe_zoom = loupe_zoom.clone();
+        let compare_root = compare_root.clone();
+        let review_root = review_root.clone();
         adopt.start(
             slint::TimerMode::Repeated,
             Duration::from_millis(50),
@@ -554,7 +577,13 @@ fn run() -> Result<(), String> {
                         // (L42) are installed on every run (L36a): a Library
                         // card, a crumb or the sidebar can land on Review
                         // without the window having started there.
-                        screens::review_top::install(&app, Some(engine.clone()));
+                        screens::review_top::install(
+                            &app,
+                            Some(engine.clone()),
+                            Some(std::rc::Rc::new(std::cell::RefCell::new(
+                                prefs::Prefs::in_root(&review_root),
+                            ))),
+                        );
                         screens::inspector::install(
                             &app,
                             Some(engine.clone()),
@@ -562,14 +591,33 @@ fn run() -> Result<(), String> {
                             inspector_force,
                         );
                         // The Review body (L41): the useReview loop, the decide
-                        // strip and the filtered grid, only when the window
-                        // starts on Review.
-                        if review_page {
-                            screens::review::install(
+                        // strip and the filtered grid, on every run (L36a).
+                        // Landing on Review from a Library card, a crumb or
+                        // the sidebar (`set_page`'s review-entered) then
+                        // re-reads and republishes over this model.
+                        screens::review::install(
+                            &app,
+                            Some(engine.clone()),
+                            review_state.as_deref(),
+                        );
+                        // The loupe/compare subviews of Review: installed
+                        // here on every run (the demo pages already have
+                        // theirs above), so E/C from the grid reaches wired
+                        // viewers with their frames in hand.
+                        if !loupe_demo_page {
+                            *loupe_live.borrow_mut() = Some(screens::loupe_ctl::install(
                                 &app,
-                                Some(engine.clone()),
-                                review_state.as_deref(),
-                            );
+                                loupe_frames,
+                                loupe_zoom.as_deref(),
+                            ));
+                        }
+                        if !compare_demo_page {
+                            *compare_live.borrow_mut() = Some(screens::compare_ctl::install(
+                                &app,
+                                compare_frames,
+                                compare_panes,
+                                &compare_root,
+                            ));
                         }
                         // The stack grid's demo page: the mock album as
                         // bursts, with the drawer (`--page stacks-demo`).
@@ -1040,6 +1088,11 @@ fn set_page(app: &App, state: &mut ShellState, page: Page) {
     }
     app.global::<AppState>().set_page(page.id().into());
     app.global::<Shell>().set_review_view(state.view.into());
+    // Review's body re-reads and republishes on landing, however the page
+    // was reached; before adoption there is no handler and it is a no-op.
+    if page == Page::Review {
+        app.global::<Shell>().invoke_review_entered();
+    }
     // The loupe's Grid pill on the demo page and on Review's loupe view.
     app.global::<LoupeState>().set_closable(
         page == Page::LoupeDemo || (page == Page::Review && state.view == "loupe"),
@@ -1835,7 +1888,7 @@ fn install_hotkeys(app: &App, shell: Rc<RefCell<ShellState>>) {
             hotkeys::Action::SelectAll => app.global::<GridState>().invoke_select_all(),
             hotkeys::Action::CloseOverlays => close_overlays(&app, &mut state),
             hotkeys::Action::ToggleHelp => toggle_shortcuts(&app),
-            hotkeys::Action::StepSize(delta) => step_size(&mut state, &page, &view, delta),
+            hotkeys::Action::StepSize(delta) => step_size(&app, &mut state, &page, &view, delta),
             hotkeys::Action::TogglePanel(panel) => toggle_one_panel(&app, &mut state, panel),
             hotkeys::Action::ToggleAllPanels => toggle_every_panel(&app, &mut state),
             hotkeys::Action::StepFrame { delta, .. } => {
@@ -1911,8 +1964,9 @@ fn toggle_shortcuts(app: &App) {
 }
 
 /// `+`, `=`, `-`, `_`: the album grid on Library, the burst grid in Review,
-/// stored like the size slider's own steps (`conrod.cell.<kind>`).
-fn step_size(state: &mut ShellState, page: &str, view: &str, delta: i32) {
+/// stored like the size slider's own steps (`conrod.cell.<kind>`), and on
+/// Review the slider and both grids step with the keys.
+fn step_size(app: &App, state: &mut ShellState, page: &str, view: &str, delta: i32) {
     let kind = if hotkeys::is_library(page) {
         "albums"
     } else if hotkeys::is_review(page) && view == "grid" {
@@ -1922,12 +1976,31 @@ fn step_size(state: &mut ShellState, page: &str, view: &str, delta: i32) {
     };
     let width = conrod_view::layout::step_cell(state.prefs.cell(kind), delta as f64);
     state.prefs.set_cell(kind, width);
+    if kind == "bursts" {
+        let at = conrod_view::layout::cell_index(width) as i32;
+        let ui = app.global::<ReviewTopState>();
+        ui.set_cell(at as f32);
+        ui.invoke_filters_changed(ui.get_search(), ui.get_group(), ui.get_order(), at);
+    }
 }
 
-/// P, X and Delete: the focused frame's mark. The grid answers keep and cull
-/// itself; the stars and the stack action go to the Review surface.
+/// P, X and Delete: the focused frame's mark. On Review the body answers
+/// for its current frame — the flat row or the visible stack's frame — as
+/// one undoable decision with the auto-advance; the flat grid's own mark
+/// would act on its hidden row while the stacks show. Elsewhere (the grid
+/// demo) the grid answers keep and cull itself; the stars and the stack
+/// action go to the Review surface.
 fn apply_mark(app: &App, mark: hotkeys::Mark) {
     if let hotkeys::Mark::Keep | hotkeys::Mark::Cull = mark {
+        if hotkeys::is_review(&app.global::<AppState>().get_page()) {
+            let name = if matches!(mark, hotkeys::Mark::Keep) {
+                "keep"
+            } else {
+                "cull"
+            };
+            app.global::<Shell>().invoke_hotkey(name.into(), 0);
+            return;
+        }
         let grid = app.global::<GridState>();
         let row = grid.get_selected();
         if row < 0 {
