@@ -394,12 +394,15 @@ component SideRow inherits Rectangle {
         padding-left: Theme.space-2;
         padding-right: Theme.space-2;
         spacing: Theme.space-2;
-        alignment: start;
+        // No `alignment: start`: in a layout that setting packs every child at
+        // its preferred width and puts the slack at the end, so the reading
+        // ("1,284", the keycap) never reached the row's right edge. The
+        // default (stretch) lets the label's stretch take the slack instead.
+        cross-axis-alignment: center;
         if root.dot != "": Rectangle {
             width: 6px;
             height: 6px;
             border-radius: 3px;
-            y: (parent.height - self.height) / 2;
             background: root.dot == "update"
                 ? Theme.accent
                 : root.dot == "scanning" || root.dot == "done" || root.dot == "indexed"
@@ -414,7 +417,6 @@ component SideRow inherits Rectangle {
             source: root.icon;
             icon-size: 15px;
             tint: root.active ? Theme.text : Theme.text-secondary;
-            y: (parent.height - self.height) / 2;
         }
         Text {
             text: root.label;
@@ -424,7 +426,9 @@ component SideRow inherits Rectangle {
             overflow: elide;
             horizontal-stretch: 1;
         }
-        if root.note != "" && !root.keycap: Text {
+        if root.note != "" && !root.keycap: note-words := Text {
+            // Said once, by the row's description; the words are also drawn.
+            accessible-role: none;
             text: root.note;
             color: Theme.text-muted;
             font-size: Theme.font-sm;
@@ -437,7 +441,6 @@ component SideRow inherits Rectangle {
             background: Theme.raised;
             border-width: 1px;
             border-color: Theme.border-strong;
-            y: (parent.height - self.height) / 2;
             key-words := Text {
                 accessible-role: none;
                 x: Theme.space-1;
@@ -494,12 +497,14 @@ component SideFold inherits Rectangle {
         padding-left: Theme.space-2;
         padding-right: Theme.space-2;
         spacing: 6px;
-        alignment: start;
+        // Not `alignment: start`: that packs the title, the count and the
+        // (unused) slack at the left. The spacer sends the count to the
+        // section header's right edge, as React's `SideSection` has it.
+        cross-axis-alignment: center;
         Icon {
             source: @image-url("icons/chevron-down.svg");
             icon-size: 12px;
             tint: Theme.text-secondary;
-            y: (parent.height - self.height) / 2;
             transform-rotation: root.open ? 0deg : -90deg;
             animate transform-rotation { duration: Theme.quick; }
         }
@@ -510,6 +515,7 @@ component SideFold inherits Rectangle {
             font-weight: Theme.weight-medium;
             vertical-alignment: center;
         }
+        Rectangle { horizontal-stretch: 1; }
         if root.count >= 0: Text {
             text: "" + root.count;
             color: Theme.text-muted;
@@ -786,6 +792,19 @@ export component App inherits Window {
                     border-width: act-fs.has-focus ? 2px : 0px;
                     border-color: Theme.focus-ring;
                     forward-focus: act-fs;
+                    // The collapsed block's main press opens the running
+                    // album's page (or opens the panel), so it is a button to
+                    // a screen reader too; its step line is the description.
+                    accessible-role: button;
+                    accessible-label: Shell.activity-label;
+                    accessible-description: Shell.activity-step;
+                    accessible-action-default => {
+                        if (Shell.activity-open-job-id >= 0) {
+                            Shell.open-job(Shell.activity-open-job-id);
+                        } else {
+                            Shell.activity-open = !Shell.activity-open;
+                        }
+                    }
                     act-fs := FocusScope {
                         key-pressed(e) => {
                             if (e.text == " " || e.text == Key.Return) {
@@ -811,6 +830,7 @@ export component App inherits Window {
                         }
                     }
                     act-col := VerticalLayout {
+                        width: 100%;
                         padding-left: Theme.space-2;
                         padding-right: Theme.space-1;
                         spacing: 2px;
@@ -827,8 +847,8 @@ export component App inherits Window {
                                     : Theme.ok-green;
                             }
                             Text {
-                                accessible-role: text;
-                                accessible-label: Shell.activity-label;
+                                // Said once, by the block's button.
+                                accessible-role: none;
                                 text: Shell.activity-label;
                                 color: Theme.text;
                                 font-size: Theme.font-sm;
@@ -1986,8 +2006,13 @@ export component App inherits Window {
 
     // The splash is React's overlay, mounted last over the shell: the shell is
     // already Library under it, and it goes when start-up and the engine are
-    // done.
+    // done. It starts under the 40 px title strip: React's splash covered its
+    // topbar, but that window had an OS frame, and this one is frameless, so
+    // the strip (drag, minimise, close) must stay reachable while the splash
+    // runs. It also makes the "Starting" crumb mean something.
     Splash {
+        y: 40px;
+        height: parent.height - 40px;
         up: Shell.splash;
         version: Shell.version;
         dev: AppState.dev;
@@ -2033,8 +2058,6 @@ export component App inherits Window {
 
     /// The Library sidebar's Status section is folded away.
     in-out property <bool> status-folded: false;
-    /// The activity block's task list is up.
-    in-out property <bool> activity-open: false;
 
     /// A folder or photo is hovering: the drop overlay shows.
     in-out property <bool> drop-over: false;

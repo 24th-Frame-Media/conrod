@@ -323,9 +323,32 @@ mod tests {
         assert_eq!(request_close(&app), CloseAction::Quit, "with the setting off it quits");
     }
 
+    /// The strip's moon/sun button: Charcoal ⇄ Light, and any other dark
+    /// palette (Grey) is the one it returns to from Light.
     #[test]
-    fn the_title_bar_and_its_window_controls_are_found_by_accessible_label() {
+    fn the_theme_toggle_switches_the_last_dark_palette_with_light() {
+        use crate::Theme;
         let app = crate::testing::window();
+        super::install(&app);
+        let theme = app.global::<Theme>();
+        assert_eq!(theme.get_name(), "charcoal");
+        app.invoke_theme_toggled();
+        assert_eq!(theme.get_name(), "light", "Charcoal toggles to Light");
+        app.invoke_theme_toggled();
+        assert_eq!(theme.get_name(), "charcoal", "and back again");
+        theme.set_name("grey".into());
+        app.invoke_theme_toggled();
+        assert_eq!(theme.get_name(), "light");
+        app.invoke_theme_toggled();
+        assert_eq!(
+            theme.get_name(),
+            "grey",
+            "the dark palette last chosen comes back, not Charcoal"
+        );
+    }
+
+    #[test]
+    fn the_title_bar_and_its_window_controls_are_found_by_accessible_label() {        let app = crate::testing::window();
         let bar =
             i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, "You are here")
                 .count();

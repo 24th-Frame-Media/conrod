@@ -44,3 +44,37 @@ fn the_window_builds_and_the_splash_is_found_by_its_accessible_label() {
             .count();
     assert_eq!(found, 1, "the splash carries its accessible label");
 }
+
+/// The frameless window has no OS close button, so the splash must not cover
+/// the title strip: start-up would otherwise show the window controls but put
+/// them out of sight, and the "Starting" crumb would be painted under the
+/// splash. The overlay starts at the strip's bottom edge.
+#[test]
+fn the_splash_starts_under_the_title_strip() {
+    use i_slint_backend_testing::{AccessibleRole, ElementHandle};
+    let app = window();
+    app.window().set_size(slint::LogicalSize::new(1440.0, 920.0));
+    app.window()
+        .dispatch_event(slint::platform::WindowEvent::PointerMoved {
+            position: slint::LogicalPosition::new(0.0, 0.0),
+        });
+    let splash = ElementHandle::find_by_accessible_label(&app, "Starting Conrod")
+        .find(|element| element.accessible_role() == Some(AccessibleRole::Text))
+        .expect("the splash is up");
+    let at = splash.absolute_position();
+    let size = splash.size();
+    assert!((at.y - 40.0).abs() < 0.5, "the splash starts below the strip: y {}", at.y);
+    assert!(
+        (size.height - 880.0).abs() < 0.5,
+        "the splash covers the stage, not the strip: h {}",
+        size.height
+    );
+    let minimise = ElementHandle::find_by_accessible_label(&app, "Minimise")
+        .next()
+        .expect("the window controls are drawn");
+    assert!(
+        minimise.absolute_position().y < 40.0,
+        "the strip stays above the splash: Minimise y {}",
+        minimise.absolute_position().y
+    );
+}

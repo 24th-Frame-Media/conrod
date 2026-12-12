@@ -2797,6 +2797,78 @@ mod tests {
     }
 
     #[test]
+    fn sidebar_rows_put_their_count_at_the_right_edge() {
+        let app = shell_window();
+        app.global::<Shell>().set_albums(model(vec![AlbumRow {
+            id: 1,
+            label: "Bathurst".into(),
+            total: 1284,
+            total_label: "1,284".into(),
+            status: "done".into(),
+        }]));
+        settle(&app);
+        // The row's label stretches and the reading sits at the row's inner
+        // right edge (232 px: a 248 px pane, its 8 px padding either side).
+        // With `alignment: start` on the row, every count crowded the label
+        // and the notes did not share one right edge (L74).
+        let notes: Vec<_> =
+            i_slint_backend_testing::ElementHandle::find_by_element_id(&app, "SideRow::note-words")
+                .collect();
+        assert!(!notes.is_empty(), "the rows draw their readings");
+        let right = |note: &i_slint_backend_testing::ElementHandle| {
+            note.absolute_position().x + note.size().width
+        };
+        let edge = right(&notes[0]);
+        for note in &notes {
+            assert!(
+                (right(note) - edge).abs() < 0.5,
+                "every reading ends on one edge: {edge} vs {}",
+                right(note)
+            );
+            assert!(
+                note.absolute_position().x > 180.0,
+                "the reading is at the row's right, not after its label: x {}",
+                note.absolute_position().x
+            );
+        }
+        assert!(
+            (edge - 232.0).abs() <= 1.0,
+            "the edge is the pane's inner right: {edge}"
+        );
+    }
+
+    #[test]
+    fn the_activity_block_is_a_named_button_that_opens_its_panel() {
+        let app = shell_window();
+        let shell = app.global::<Shell>();
+        shell.set_activity_label("Bathurst".into());
+        shell.set_activity_step("Scanning · 52%".into());
+        settle(&app);
+        let named = i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, "Bathurst")
+            .find(|element| {
+                element.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Button)
+            });
+        assert!(named.is_some(), "the collapsed block is a button named by its health line");
+        assert!(!shell.get_activity_open());
+        click_label(&app, "Bathurst");
+        assert!(shell.get_activity_open(), "its main press opens the panel");
+    }
+
+    #[test]
+    fn the_pane_arrow_shows_and_hides_the_pane() {
+        let app = shell_window();
+        let shell = app.global::<Shell>();
+        assert!(!shell.get_side_hidden());
+        // The arrow is drawn over the pane's drag edge: with the drag declared
+        // last it took every press on the 16 px strip, so the arrow only ever
+        // started a drag and F7 was the only way to put the pane away.
+        click_label(&app, "Hide the sidebar");
+        assert!(shell.get_side_hidden(), "the arrow put the sidebar away");
+        click_label(&app, "Show the sidebar");
+        assert!(!shell.get_side_hidden(), "and brought it back");
+    }
+
+    #[test]
     fn every_sheet_is_drawn_after_every_page_slot() {
         // Slint draws later siblings on top: a sheet slot before a page is
         // covered by it (the global-stats bug, L49b). The window's own

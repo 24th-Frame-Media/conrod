@@ -3318,6 +3318,9 @@ export component ScrollPane {
     property <length> max-x: max(0px, flick.content-width - flick.width);
     property <length> max-y: max(0px, flick.content-height - flick.height);
     in property <bool> keep-in-reach: true;
+    /// Whether the bar fades at rest (React's overlay scrollbar, which a sheet
+    /// draws) or stays fully drawn with its track.
+    in property <bool> fades: false;
     in property <length> band-width: ScrollBars.band;
     in property <length> bar-track-inset: 2px;
     in property <length> bar-thumb-inset: 4px;
@@ -3355,7 +3358,7 @@ export component ScrollPane {
         thumb-inset: root.bar-thumb-inset;
         most: root.bar-most;
         height: root.max-x > 0 ? parent.height - ScrollBars.band : parent.height;
-        fades: false;
+        fades: root.fades;
         label: @tr("Scroll");
         scroll: -flick.content-y;
         max: root.max-y;
@@ -3386,7 +3389,7 @@ export component ScrollPane {
         y: parent.height - self.height;
         height: ScrollBars.band;
         width: root.max-y > 0 ? parent.width - ScrollBars.band : parent.width;
-        fades: false;
+        fades: root.fades;
         label: @tr("Scroll");
         scroll: -flick.content-x;
         max: root.max-x;
@@ -3823,6 +3826,10 @@ export component Sheet inherits Rectangle {
                 }
             }
             body-scroll := ScrollPane {
+                // A sheet's bar is React's overlay scrollbar: hidden at rest,
+                // so it is not a bright line down the sheet's inner edge
+                // (L70final sheets N1).
+                fades: true;
                 preferred-height: body.preferred-height;
                 min-height: 0px;
                 content-height: body.preferred-height;
@@ -3888,8 +3895,10 @@ export component Sheet inherits Rectangle {
 export component ConfirmSheet inherits Rectangle {
     in-out property <bool> open: false;
     in property <bool> inline: false;
-    /// The plate's width, as React's `.small-dialog` 440 px is.
-    in property <length> sheet-width: 520px;
+    /// The plate's width, React's `.small-dialog`: 440 px, where the general
+    /// Sheet's 520 is React's `.dialog` (L70 cleanup: the value and this
+    /// comment disagreed).
+    in property <length> sheet-width: 440px;
     in property <string> title;
     in property <string> text;
     in property <string> confirm-text: @tr("OK");

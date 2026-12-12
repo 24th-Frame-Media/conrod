@@ -601,13 +601,19 @@ impl Controller {
         } else {
             let nav = catalog::resolve_nav(&self.active);
             state.set_heading(nav.label.into());
-            state.set_show_lede(nav.id != "about" && nav.id != "maintenance");
+            // The one lede the page carries is the import/culling sentence;
+            // React draws no lede under Maintenance, About, Advanced or the
+            // AI models card (L70final settings S1: the Culling sentence used
+            // to appear under every heading but the first two).
+            state.set_show_lede(!matches!(
+                nav.id,
+                "about" | "maintenance" | "advanced" | "photo-reading"
+            ));
             state.set_search_empty(false);
             state.set_search_title("".into());
         }
         state.set_cards(ModelRc::new(VecModel::from(self.cards())));
         state.set_dev_home(self.dev_home.clone().into());
-        state.set_dev_path(self.dev_path.clone().into());
         self.refresh(app);
     }
 
@@ -1115,5 +1121,31 @@ mod tests {
         assert_eq!(ctl.draft["burst_gap"], json!(2.25));
         ctl.set_text("keyword_prefix", "gold");
         assert_eq!(ctl.draft["keyword_prefix"], json!("gold"));
+    }
+
+    /// L70final settings S1: the Culling lede ("Defaults for new imports…")
+    /// appeared under every heading. React draws it on the catalogue tabs that
+    /// start a new album, and no lede at all on About, Maintenance, Advanced or
+    /// the AI models card.
+    #[test]
+    fn the_lede_belongs_to_the_catalogue_tabs_only() {
+        let app = page();
+        let state = app.global::<SettingsState>();
+        for tab in ["culling", "new-imports", "files", "lightroom"] {
+            state.invoke_pick_section(tab.into());
+            settle(&app);
+            assert!(state.get_show_lede(), "{tab} keeps the lede");
+        }
+        for tab in ["advanced", "photo-reading", "about", "maintenance"] {
+            state.invoke_pick_section(tab.into());
+            settle(&app);
+            assert!(!state.get_show_lede(), "{tab} draws no lede");
+        }
+        // A search has its own header and no lede either.
+        state.invoke_pick_section("culling".into());
+        settle(&app);
+        state.invoke_find_a_setting("burst".into());
+        settle(&app);
+        assert!(!state.get_show_lede(), "a search draws no lede");
     }
 }
