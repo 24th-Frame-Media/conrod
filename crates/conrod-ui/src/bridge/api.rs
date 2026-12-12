@@ -19,6 +19,7 @@ use serde_json::{json, Map, Value};
 
 use super::EngineApi;
 
+#[derive(Clone)]
 pub struct Api {
     engine: Arc<dyn EngineApi>,
 }
@@ -591,6 +592,12 @@ impl Api {
     /// A frame's loupe preview (made on demand), for `images::PreviewService`.
     pub fn preview_path(&self, image_id: i64) -> Option<PathBuf> {
         self.engine.preview_path(image_id)
+    }
+
+    /// A frame's loupe preview when one already exists, without making
+    /// one (see the trait's `preview_path_cached`).
+    pub fn preview_path_cached(&self, image_id: i64) -> Option<PathBuf> {
+        self.engine.preview_path_cached(image_id)
     }
 
     /// A detection's subject crop, for `images::CropService`.

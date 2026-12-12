@@ -100,6 +100,10 @@ impl EngineApi for Real {
             .and_then(|path| path.as_str().map(PathBuf::from))
     }
 
+    fn preview_path_cached(&self, image: i64) -> Option<PathBuf> {
+        self.desktop.preview_cached_path(image)
+    }
+
     fn crop_path(&self, detection: i64) -> Option<PathBuf> {
         self.desktop.crop_path(detection)
     }

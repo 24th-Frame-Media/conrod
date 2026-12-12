@@ -37,6 +37,12 @@ pub trait EngineApi: Send + Sync + 'static {
     fn thumb_path(&self, image: i64) -> Option<PathBuf>;
     /// A frame's loupe preview, made on demand when missing.
     fn preview_path(&self, image: i64) -> Option<PathBuf>;
+    /// A frame's loupe preview when one already exists, without making
+    /// one. Row builders use this on the window's thread; the default is
+    /// no cached preview.
+    fn preview_path_cached(&self, _image: i64) -> Option<PathBuf> {
+        None
+    }
     /// A detection's subject crop.
     fn crop_path(&self, detection: i64) -> Option<PathBuf>;
     /// An album card's picture; `full` prefers the cached loupe view.

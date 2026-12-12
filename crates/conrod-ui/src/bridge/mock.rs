@@ -2997,6 +2997,11 @@ impl EngineApi for Mock {
         Some(PathBuf::from(self.images.view(image)))
     }
 
+    fn preview_path_cached(&self, image: i64) -> Option<PathBuf> {
+        let path = PathBuf::from(self.images.view(image));
+        path.is_file().then_some(path)
+    }
+
     fn crop_path(&self, detection: i64) -> Option<PathBuf> {
         // A detection's crop is painted per frame (`crop-{frame}.jpg`), the
         // path `edit_detection` and the review payload carry.

@@ -622,6 +622,7 @@ fn viewer_rows(
             .push(detection);
     }
     let mut rows = Vec::with_capacity(visible.len());
+    let mut missing_previews: Vec<i64> = Vec::new();
     for frame in visible {
         let Some(row) = model.rows.get(&frame.id) else {
             continue;
@@ -646,12 +647,24 @@ fn viewer_rows(
             .map(std::path::PathBuf::from)
             .or_else(|| api.thumb_path(frame.id))
             .unwrap_or_default();
+        // The cached preview only, never a made one: `preview_path`
+        // generates missing previews synchronously (a RAW decode and a
+        // JPEG encode per frame), and running that here for every frame
+        // in a real album parked the window's thread for minutes at
+        // start-up — before the first frame was ever drawn, so no window
+        // showed at all (L81). Missing previews are queued for a
+        // background pass below; until one lands the loupe shows the
+        // thumbnail, and its resolver upgrades to the cached view once
+        // the file exists.
         let view = frame
             .preview_path
             .as_ref()
             .map(std::path::PathBuf::from)
-            .or_else(|| api.preview_path(frame.id))
+            .or_else(|| api.preview_path_cached(frame.id))
             .unwrap_or_else(|| thumb.clone());
+        if frame.preview_path.is_none() && view == thumb {
+            missing_previews.push(frame.id);
+        }
         let burst = burst_at.get(&burst_key(frame)).map(|at| (at + 1, bursts));
         rows.push(loupe_ctl::FrameRow {
             id: frame.id,
@@ -680,6 +693,20 @@ fn viewer_rows(
                 .collect()
         })
         .unwrap_or_default();
+    // Make the missing previews in the background (see the row loop):
+    // one detached pass over the album, generating and caching each, so
+    // the loupe's resolver finds the cached view on a later open. A
+    // repeat pass is a stat per frame in the engine.
+    if !missing_previews.is_empty() {
+        let api = api.clone();
+        let _ = std::thread::Builder::new()
+            .name("conrod-preview-gen".into())
+            .spawn(move || {
+                for id in missing_previews {
+                    let _ = api.preview_path(id);
+                }
+            });
+    }
     (rows, stack_ids)
 }
 

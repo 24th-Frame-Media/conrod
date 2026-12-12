@@ -9,6 +9,9 @@
 //! of its own, only the icon, its menu and its tooltip. The tooltip's words are
 //! `tray_tooltip(&worker)` from that file, ported here as [`tooltip`].
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use slint::{ComponentHandle, Model};
 
 use crate::{App, Shell, Status, Tray};
@@ -227,6 +230,82 @@ pub fn install(app: &App) -> Option<TrayGuard> {
     Some(TrayGuard { tray, timer })
 }
 
+/// Where the deferred tray and taskbar guards land: keep the slot for the
+/// run, dropping it drops the guards and with them the tray icon.
+pub type OsPiecesSlot = Rc<RefCell<Option<(Option<TrayGuard>, crate::taskbar::Taskbar)>>>;
+
+/// A tray and taskbar install deferred until the window exists: the slot
+/// the guards land in, and the timer that watches for the window. Keep both
+/// for the run; dropping the timer before it fires cancels the install.
+pub struct DeferredInstall {
+    slot: OsPiecesSlot,
+    /// Held for the run: dropping it cancels the deferred install.
+    #[allow(dead_code)]
+    timer: Rc<slint::Timer>,
+}
+
+impl DeferredInstall {
+    /// No install pending (a snapshot run takes no tray).
+    pub fn empty() -> DeferredInstall {
+        DeferredInstall {
+            slot: Default::default(),
+            timer: Rc::new(slint::Timer::default()),
+        }
+    }
+
+    /// The slot the guards land in once installed.
+    pub fn slot(&self) -> OsPiecesSlot {
+        self.slot.clone()
+    }
+}
+
+/// Install the tray icon and the taskbar button once the winit window
+/// exists, not now.
+///
+/// Creating the tray before the window is created leaves the winit
+/// backend's one-time appearance query (xdg-desktop-settings, spawned when
+/// the platform is bound) never finishing on Linux, and that backend holds
+/// the first window uncreated while the query is pending: the process runs
+/// and the tray icon even appears, but no window is ever mapped, and
+/// asking the tray to show it cannot help because there is no window to
+/// show (L81, verified live against KWin: `appearance_pending` stuck true
+/// and window creation never reached with the tray installed before the
+/// loop or on its first turn; the same run with no tray maps normally).
+/// So the install waits until the winit window exists — by then the query
+/// has finished and the window is created — polling on a short timer and
+/// stopping it once installed. The tray icon appears well under a second
+/// after the window instead of before it.
+pub fn install_deferred(app: &App) -> DeferredInstall {
+    use slint::winit_030::WinitWindowAccessor;
+
+    let slot: OsPiecesSlot = Default::default();
+    let timer = Rc::new(slint::Timer::default());
+    let weak = app.as_weak();
+    let inner = slot.clone();
+    let watch = timer.clone();
+    timer.start(
+        slint::TimerMode::Repeated,
+        std::time::Duration::from_millis(250),
+        move || {
+            if inner.borrow().is_some() {
+                watch.stop();
+                return;
+            }
+            let Some(app) = weak.upgrade() else {
+                watch.stop();
+                return;
+            };
+            if app.window().with_winit_window(|_| ()).is_some() {
+                let tray = install(&app);
+                let taskbar = crate::taskbar::install(&app);
+                *inner.borrow_mut() = Some((tray, taskbar));
+                watch.stop();
+            }
+        },
+    );
+    DeferredInstall { slot, timer }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -297,6 +376,20 @@ mod tests {
         assert_eq!(menu[1].action, MenuAction::Quit);
         assert!(menu.iter().all(|entry| !entry.label.is_empty()));
         assert_ne!(menu[0].action, menu[1].action);
+    }
+
+    #[test]
+    fn deferred_install_waits_for_the_window() {
+        // The tray must not be created before the winit window exists: on
+        // Linux that wedges the backend's appearance query and the main
+        // window is then never created (L81). The guard lands in the slot
+        // only once a tick sees the window, so nothing is installed here.
+        let app = crate::testing::window();
+        let deferred = install_deferred(&app);
+        assert!(
+            deferred.slot().borrow().is_none(),
+            "the tray waits for the window"
+        );
     }
 
     #[test]

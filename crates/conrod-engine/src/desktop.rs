@@ -3802,6 +3802,16 @@ impl Desktop {
         Ok(json!(output))
     }
 
+    /// The cached loupe preview of one frame, when one has been made:
+    /// the path `preview` writes, without making it. Row builders on the
+    /// window's thread use this so a missing preview never turns into a
+    /// synchronous decode-and-encode of every frame in an album (L81);
+    /// generation stays with `preview`, called off that thread.
+    pub fn preview_cached_path(&self, image: i64) -> Option<PathBuf> {
+        let output = self.root.join(format!("cache/native/view-{image}.jpg"));
+        output.is_file().then_some(output)
+    }
+
     /// The cached thumbnail of one frame, for the window's thumbnail service.
     pub fn thumb_path(&self, image: i64) -> Option<PathBuf> {
         cached_path(
