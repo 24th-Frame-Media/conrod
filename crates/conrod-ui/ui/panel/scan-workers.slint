@@ -125,6 +125,8 @@ export global ScanWorkersState {
     /// "newest first", shown beside the strip's title once it has a card.
     in-out property <string> recent-note;
     in-out property <int> live-count: 0;
+    /// "Stalled": lanes past their report window, for the reading summary.
+    in-out property <int> stalled-count: 0;
     in-out property <int> shown-count: 0;
     in-out property <int> hidden: 0;
 
@@ -423,7 +425,9 @@ component LaneCard inherits Rectangle {
     in property <bool> tiles: false;
     in property <bool> paused-run: false;
 
-    property <length> least: root.tiles ? 370px : 280px;
+    // The tile floor is 320 px in the Studio layout's centre column: picture
+    // 152 + gap + the facts column at its narrowest honest width.
+    property <length> least: root.tiles ? 320px : 280px;
     min-width: self.least;
     preferred-width: self.least;
     // A solo lane keeps React's `.single` cap; a row of them fills its share.

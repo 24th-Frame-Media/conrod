@@ -1,9 +1,10 @@
 //! The Scan page (`--page scan`), split lane L47a.
 //!
 //! It draws the notice cards a non-running album gets (queued, stopped, done,
-//! failed) and, while a run is live, the hero, the step strip, the holds, the
-//! queue, the failed stages and the summary. The flowchart (L47b) and the
-//! worker lanes with their rail (L47c) are the handoff slot below.
+//! failed) and, while a run is live, the Studio header (L80), the vertical
+//! stage list, the holds, the queue, the failed stages and the summary, with
+//! the worker lanes (L47c) in the centre column and their rail at the right.
+//! The flowchart (L47b) is the Details fold at the bottom.
 //!
 //! Every decision comes from the ported conrod-view modules: `scan_view` picks
 //! the notice, `ingest_phase` names the phase, `overall_count`/`estimate_eta`
@@ -53,7 +54,7 @@ pub fn install(app: &App, state: Option<&str>, exec: Rc<RefCell<Option<Exec>>>) 
     wire(app, exec);
     match state.unwrap_or("running") {
         "queued" => show_queued(app),
-        "stopped" => show_stopped_notice(app, "Summer Twilight Meet", 35, 222, false),
+        "stopped" => show_stopped_notice(app, crate::bridge::mock::FIXTURE_ALBUM_SUMMER, 35, 222, false),
         "done" => show_done(app),
         "error" => show_error(app),
         "holds" => show_running(app, true),
@@ -128,6 +129,11 @@ fn clear_notice(scan: &ScanState) {
 fn clear_live(scan: &ScanState) {
     scan.set_eyebrow(translate("Import").into());
     scan.set_sentence("".into());
+    scan.set_current_stage("".into());
+    scan.set_sub_line("".into());
+    scan.set_eta_line("".into());
+    scan.set_rate_line("".into());
+    scan.set_has_rate(false);
     scan.set_review_note("".into());
     scan.set_vision_note("".into());
     scan.set_shared_note("".into());
@@ -159,7 +165,7 @@ fn clear_live(scan: &ScanState) {
 fn show_queued(app: &App) {
     let job = Job {
         id: 4,
-        label: "Summer Twilight Meet".into(),
+        label: crate::bridge::mock::FIXTURE_ALBUM_SUMMER.into(),
         status: "queued".into(),
         total: 340,
         done: 0,
@@ -254,7 +260,7 @@ fn show_stopped_notice(app: &App, album: &str, percent: i64, left: i64, indexed:
 fn show_done(app: &App) {
     let job = Job {
         id: 1,
-        label: "Challenge Bathurst".into(),
+        label: crate::bridge::mock::FIXTURE_ALBUM_CHALLENGE.into(),
         status: "done".into(),
         total: 1284,
         done: 1284,
@@ -286,8 +292,8 @@ fn show_done(app: &App) {
 fn show_error(app: &App) {
     let job = Job {
         id: 3,
-        label: "Hillclimb Sprint Day".into(),
-        root: "D:\\Photos\\Hillclimb Sprint".into(),
+        label: crate::bridge::mock::FIXTURE_ALBUM_HILLCLIMB.into(),
+        root: format!("D:\\Photos\\{}", crate::bridge::mock::FIXTURE_ALBUM_HILLCLIMB).into(),
         status: "error".into(),
         total: 120,
         done: 62,
@@ -439,7 +445,7 @@ pub(crate) fn running_progress(with_more: bool) -> ScanProgress {
 fn running_job() -> Job {
     Job {
         id: 3,
-        label: "Hillclimb Sprint Day".into(),
+        label: crate::bridge::mock::FIXTURE_ALBUM_HILLCLIMB.into(),
         status: "scanning".into(),
         total: 120,
         done: 62,
@@ -477,6 +483,41 @@ fn show_running(app: &App, with_more: bool) {
         20_000.0,
         0.0,
     );
+}
+
+/// One stage's count line for the vertical stage list: its own done/total,
+/// how many of its workers are busy, or the plain word for a stage that has
+/// not started or is switched off. Every word is the engine's count through
+/// the shared i18n patterns; nothing here is invented per stage.
+fn stage_detail(stage: &PipelineStage, state: &str, off: bool) -> String {
+    if off {
+        return translate("off for this album");
+    }
+    let mut parts: Vec<String> = Vec::new();
+    if stage.total > 0 {
+        parts.push(format!(
+            "{} / {}",
+            count_text(stage.done),
+            count_text(stage.total)
+        ));
+    }
+    let busy = stage.workers_busy.max(0);
+    if state == "done" {
+        parts.push(translate("done"));
+    } else if busy > 0 {
+        parts.push(conrod_view::i18n::tn(
+            "1 busy",
+            "{n} busy",
+            busy as f64,
+            Some(&[("n", count_text(busy))]),
+            None,
+        ));
+    } else if stage.done <= 0 {
+        // Nothing of this stage has been read yet: the word alone, no
+        // "0 / 18" counting over work not started.
+        return translate("queued");
+    }
+    parts.join(" · ")
 }
 
 /// Shared by the fixture and the live follow: turn one `ScanProgress` into the
@@ -593,11 +634,24 @@ fn apply_progress(
     let steps: Vec<ScanStepRow> = step_strip_states(&base_steps, Some(current))
         .into_iter()
         .enumerate()
-        .map(|(i, step)| ScanStepRow {
-            number: format!("{:02}", i + 1).into(),
-            name: step.name.into(),
-            state: step.state.into(),
-            off: step.off,
+        .map(|(i, step)| {
+            // The step strip and the pipeline stages are the same list in the
+            // same order (photo_steps only drops a trailing "done" node), so
+            // the stage at this index owns this step's counts.
+            let detail = progress
+                .pipeline
+                .stages
+                .iter()
+                .find(|stage| stage.id == step.id)
+                .map(|stage| stage_detail(stage, &step.state, step.off))
+                .unwrap_or_default();
+            ScanStepRow {
+                number: format!("{:02}", i + 1).into(),
+                name: step.name.into(),
+                state: step.state.into(),
+                off: step.off,
+                detail: detail.into(),
+            }
         })
         .collect();
 
@@ -635,10 +689,10 @@ fn apply_progress(
     if with_more {
         queue.push(ScanQueueRow {
             id: 4,
-            label: "Summer Twilight Meet".into(),
+            label: crate::bridge::mock::FIXTURE_ALBUM_SUMMER.into(),
             action: conrod_view::i18n::t(
                 "Remove {album}",
-                Some(&[("album", "Summer Twilight Meet".to_string())]),
+                Some(&[("album", crate::bridge::mock::FIXTURE_ALBUM_SUMMER.to_string())]),
                 None,
             )
             .into(),
@@ -714,14 +768,56 @@ fn apply_progress(
     }
     let has_summary = phase == "done" || phase == "stopped";
 
+    // The Studio header's second line and the rail's throughput: the album,
+    // how many photos are read of how many, the time left, and how many
+    // photos a minute the run is managing. All from the same counts and ETA
+    // the sentence already carries.
+    let eta_text = left.clone().unwrap_or_default();
+    let album_label = job
+        .map(|job| job.label.clone())
+        .unwrap_or_else(|| app.global::<ScanState>().get_album().to_string());
+    let counts_phrase = if hero_total > 0 {
+        conrod_view::i18n::t(
+            "{done} of {total} photos",
+            Some(&[
+                ("done", count_text(hero_done)),
+                ("total", count_text(hero_total)),
+            ]),
+            None,
+        )
+    } else {
+        String::new()
+    };
+    let sub_line = [album_label.as_str(), counts_phrase.as_str(), eta_text.as_str()]
+        .iter()
+        .filter(|part| !part.is_empty())
+        .copied()
+        .collect::<Vec<_>>()
+        .join(" · ");
+    let rate = if progress.overall.rate_per_s > 0.0 {
+        progress.overall.rate_per_s
+    } else {
+        progress.rate_per_s
+    };
+    let per_minute = rate * 60.0;
+    let has_rate = per_minute >= 0.5 && !matches!(phase, "done" | "stopped" | "idle");
+
     let scan = app.global::<ScanState>();
-    scan.set_album(
-        job.map(|job| job.label.clone())
-            .unwrap_or_else(|| scan.get_album().to_string())
-            .into(),
-    );
+    scan.set_album(album_label.into());
     scan.set_eyebrow(translate("Import").into());
     scan.set_sentence(sentence.into());
+    scan.set_current_stage(current_step.into());
+    scan.set_sub_line(sub_line.into());
+    scan.set_eta_line(eta_text.into());
+    scan.set_has_rate(has_rate);
+    scan.set_rate_line(
+        if has_rate {
+            conrod_view::i18n::fmt_number(per_minute.round())
+        } else {
+            String::new()
+        }
+        .into(),
+    );
     scan.set_review_note(review_note.into());
     scan.set_drive_note(drive.into());
     scan.set_state_word(status_word(phase, paused).into());
@@ -1467,26 +1563,62 @@ mod tests {
     }
 
     #[test]
-    fn the_page_sits_under_the_bar_and_the_found_line_stays_in_its_card() {
+    fn the_page_sits_under_the_bar_and_the_found_line_stays_in_the_rail() {
         let app = page("running");
-        // The stack starts 24 px under the bar, inside the hero's own 18 px
-        // top padding: the page is anchored at the top, not centred.
-        let eyebrow = at(&app, "Import").expect("the hero's eyebrow");
+        // The stack starts 24 px under the bar, inside the header card's own
+        // 12 px top padding: the page is anchored at the top, not centred.
+        let eyebrow = at(&app, "Import").expect("the header's eyebrow");
         assert!(
-            (eyebrow.0.y - 82.0).abs() < 0.5,
-            "the hero starts at y=82, found {}",
+            (eyebrow.0.y - 76.0).abs() < 0.5,
+            "the header starts at y=76, found {}",
             eyebrow.0.y
         );
-        // The last figure of "Found so far" ends above the card's 16 px bottom
-        // padding, and never reaches the step strip below it.
+        // "Found so far" moved into the rail's throughput card (L80): its
+        // last label sits beside the stage list, below the header, never
+        // inside the header card.
         let found = at(&app, "Plates").expect("the last found figure");
-        let step = at(&app, "Reading photos").expect("the first step's title");
-        let card_bottom = step.0.y - 24.0 - 16.0;
+        let step = at(&app, "Reading photos").expect("the first stage's name");
         assert!(
-            found.0.y + found.1.height <= card_bottom,
-            "the found line ends at {}, past the card bottom {card_bottom}",
-            found.0.y + found.1.height
+            found.0.y > eyebrow.0.y,
+            "the found line at {}, above the header's eyebrow {}",
+            found.0.y,
+            eyebrow.0.y
         );
+        assert!(
+            step.0.y > eyebrow.0.y,
+            "the stage list at {}, above the header's eyebrow {}",
+            step.0.y,
+            eyebrow.0.y
+        );
+    }
+
+    #[test]
+    fn the_studio_header_and_stage_details_carry_the_runs_counts() {
+        let app = page("running");
+        let scan = app.global::<ScanState>();
+        // The header titles the stage the run is on and lines the album,
+        // the photo counts and the time left under it.
+        assert_eq!(scan.get_current_stage().as_str(), "Finding subjects");
+        let sub = scan.get_sub_line().to_string();
+        assert!(sub.contains("of 1,200 photos"), "{sub}");
+        assert!(!scan.get_eta_line().is_empty(), "the ETA line is filled");
+        assert!(sub.contains(scan.get_eta_line().as_str()), "{sub}");
+        // Throughput comes from the run's measured rate: 9/s is 540 a minute.
+        assert!(scan.get_has_rate());
+        assert_eq!(scan.get_rate_line().as_str(), "540");
+        // Each stage carries its own count line into the vertical list.
+        let steps = scan.get_steps();
+        let detail_of = |name: &str| {
+            (0..steps.row_count())
+                .map(|i| steps.row_data(i).unwrap())
+                .find(|row| row.name.as_str() == name)
+                .map(|row| row.detail.to_string())
+                .expect(name)
+        };
+        assert_eq!(detail_of("Reading photos"), "120 / 120 · done");
+        assert_eq!(detail_of("Finding subjects"), "104 / 120 · 2 busy");
+        assert_eq!(detail_of("Grouping bursts"), "off for this album");
+        assert_eq!(detail_of("Picking keepers"), "queued");
     }
 
     #[test]

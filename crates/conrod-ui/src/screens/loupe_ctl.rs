@@ -347,7 +347,7 @@ pub(crate) fn rows(library: &Library, count: usize) -> Vec<FrameRow> {
             let id = FIRST_ID + i as i64;
             FrameRow {
                 id,
-                name: format!("IMG_{id}.CR3"),
+                name: format!("{}{id}.CR3", crate::bridge::mock::FIXTURE_FRAME_PREFIX),
                 view: PathBuf::from(library.view(id)),
                 thumb: PathBuf::from(library.thumb(id)),
                 aspect: 2000.0 / 3000.0,

@@ -272,7 +272,7 @@ mod tests {
             "1 star",
             "BUTTONS",
             "Panel tabs",
-            "Bathurst 108",
+            "Sample album",
             "No album open",
             "Row 1",
             "Resize list",

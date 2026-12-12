@@ -285,7 +285,7 @@ export component KitPage inherits Rectangle {
                         TextField {
                             label: @tr("Frame name");
                             placeholder-text: @tr("Frame name");
-                            text: "Bathurst 108";
+                            text: "Sample album";
                         }
                         HorizontalLayout {
                             spacing: Theme.space-2;
@@ -554,7 +554,7 @@ export component KitPage inherits Rectangle {
                     VerticalLayout {
                         spacing: Theme.space-2;
                         Card {
-                            title: @tr("Bathurst 108");
+                            title: @tr("Sample album");
                             note: @tr("Day one · 6,912 frames · 28% kept");
                             interactive: true;
                             clicked => { KitState.act("open card"); }

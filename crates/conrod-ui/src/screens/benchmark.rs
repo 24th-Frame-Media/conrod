@@ -876,16 +876,15 @@ impl BenchCtl {
 /// finds a fresh photo. The frame ids are the mock album's own, so the
 /// thumbnail service has files to decode.
 fn sample_items() -> Vec<BenchItem> {
-    [
-        (1000, "IMG_4200.CR3"),
-        (1001, "IMG_4201.CR3"),
-        (1002, "IMG_4202.CR3"),
-        (1003, "IMG_4203.CR3"),
-    ]
-    .into_iter()
-    .map(|(id, name)| BenchItem {
+    (1000..1004)
+    .map(|id| BenchItem {
         image_id: id,
-        path: format!("/home/photographer/Pictures/2026/10/Challenge Bathurst/{name}"),
+        path: format!(
+            "/home/photographer/Pictures/2026/10/{}/{}{}.CR3",
+            crate::bridge::mock::FIXTURE_ALBUM_CHALLENGE,
+            crate::bridge::mock::FIXTURE_FRAME_PREFIX,
+            4200 + (id - 1000)
+        ),
         thumb: String::new(),
         sharp: true,
     })

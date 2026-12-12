@@ -21,7 +21,7 @@ import {
 /// Everything the sheet draws. The controller fills it from the ported
 /// shoot-statistics view; the Slint tree only lays it out.
 export global ShootStatsState {
-    /// "For “Challenge Bathurst”", or "This shoot" before the album is known.
+    /// "For “<album>”", or "This shoot" before the album is known.
     in-out property <string> lede: @tr("This shoot");
     in-out property <bool> loading: false;
     in-out property <bool> failed: false;

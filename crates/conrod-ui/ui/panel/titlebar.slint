@@ -148,7 +148,7 @@ export component TitleBar inherits Rectangle {
         }
     }
 
-    // The breadcrumbs: `Library › Bathurst 108 › _DSC1234.NEF`, the last one
+    // The breadcrumbs: `Library › <album> › <photo file>`, the last one
     // the current page. A crumb that is not last and is clickable is a link.
     crumbs-area := Rectangle {
         x: root.dev && root.dev-text != "" ? 122px + dev-cluster.width + 16px : 126px;

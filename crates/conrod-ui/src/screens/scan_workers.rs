@@ -480,7 +480,7 @@ fn fixture_recent() -> Vec<ScanRecentFrame> {
             "DSC_1046.CR3",
             "sharp",
             Some(5),
-            "Hillclimb Sprint Day",
+            crate::bridge::mock::FIXTURE_ALBUM_HILLCLIMB,
             Some(box_of("plate", 0.90, [0.28, 0.55, 0.46, 0.63])),
         ),
         frame(
@@ -488,7 +488,7 @@ fn fixture_recent() -> Vec<ScanRecentFrame> {
             "DSC_1045.CR3",
             "sharp",
             Some(4),
-            "Hillclimb Sprint Day",
+            crate::bridge::mock::FIXTURE_ALBUM_HILLCLIMB,
             None,
         ),
         frame(1003, "DSC_1044.CR3", "blurred", None, "Not read", None),
@@ -497,7 +497,7 @@ fn fixture_recent() -> Vec<ScanRecentFrame> {
             "DSC_1043.CR3",
             "soft",
             Some(3),
-            "Hillclimb Sprint Day",
+            crate::bridge::mock::FIXTURE_ALBUM_HILLCLIMB,
             None,
         ),
         frame(
@@ -505,7 +505,7 @@ fn fixture_recent() -> Vec<ScanRecentFrame> {
             "DSC_1042.CR3",
             "sharp",
             Some(4),
-            "Hillclimb Sprint Day",
+            crate::bridge::mock::FIXTURE_ALBUM_HILLCLIMB,
             None,
         ),
         frame(
@@ -513,7 +513,7 @@ fn fixture_recent() -> Vec<ScanRecentFrame> {
             "DSC_1041.CR3",
             "sharp",
             Some(4),
-            "Hillclimb Sprint Day",
+            crate::bridge::mock::FIXTURE_ALBUM_HILLCLIMB,
             None,
         ),
     ]
@@ -1039,6 +1039,12 @@ impl Ctl {
             .count();
         scan.set_shown_count(shown as i32);
         scan.set_live_count(live as i32);
+        let stalled = active
+            .lanes
+            .iter()
+            .filter(|worker| lane_state(Some(*worker), self.paused.get()) == "stalled")
+            .count();
+        scan.set_stalled_count(stalled as i32);
         scan.set_counts_text(
             if live > 0 {
                 format!(
@@ -1395,9 +1401,11 @@ fn grid_key(app: &App) -> f64 {
         }
 }
 
-/// How many cards a row holds and where the rail sits: React's auto-fit of the
-/// lanes area beside the 264 px rail, inside the page column and the fold's
-/// padding; under 1000 px the rail stacks under the lanes, as React does.
+/// How many cards a row holds and where the rail sits, for the Studio body
+/// (L80): the stage list takes 200 px beside the lanes (156 px on a mid
+/// page, 48 px as a dot column on a narrow one, each plus the 12 px gap),
+/// and the 224 px rail sits beside the lanes from a 1080 px page up, under
+/// them below that. The widths mirror `scan.slint`'s breakpoints exactly.
 fn grid_columns(app: &App, tiles: bool) -> (i32, bool) {
     let shell = app.global::<Shell>();
     let side = if shell.get_side_live() && !shell.get_side_hidden() {
@@ -1406,14 +1414,21 @@ fn grid_columns(app: &App, tiles: bool) -> (i32, bool) {
         0.0
     };
     let page = (shell.get_window_width() - side - 56.0).clamp(320.0, 1680.0);
-    let rail_under = page < 1000.0;
+    let rail_under = page < 1080.0;
+    let stages = if page >= 1080.0 {
+        200.0
+    } else if page >= 700.0 {
+        156.0
+    } else {
+        48.0
+    };
     let content = page - 2.0 * 12.0;
     let workers = if rail_under {
-        content
+        (content - stages - 12.0).max(280.0)
     } else {
-        (content - 264.0 - 16.0).max(280.0)
+        (content - stages - 12.0 - 224.0 - 12.0).max(280.0)
     };
-    let least = if tiles { 370.0 } else { 280.0 };
+    let least = if tiles { 320.0 } else { 280.0 };
     (
         (((workers + 12.0) / (least + 12.0)).floor() as i32).max(1),
         rail_under,

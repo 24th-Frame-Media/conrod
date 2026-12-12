@@ -1,13 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// The Scan page, split lane L47a: the notice cards (queued, stopped, done,
-// failed), the live hero, the found line, the step strip, stage holds, the
-// queue lock, failed stages and the scan summary. The flowchart (L47b) and the
-// worker lanes with their rail (L47c) own the handoff slot below the summary.
+// The Scan page, split lane L47a, redesigned as direction A ("Studio") in
+// L80: a compact header row (the stage the run is on, its album and counts,
+// the state pill, Pause/Stop and the overall bar), a three-column body —
+// the pipeline as a vertical stage list on the left, the worker lanes'
+// contact sheet in the centre, throughput / pools / reading rail on the
+// right — and the recent strip with the Details fold (the flowchart) at the
+// bottom. The notice cards (queued, stopped, done, failed) are unchanged.
 //
 // React is the content reference (`Scan.tsx`, `Ingest.tsx:401-541`) and the
 // look follows the shared tokens in `theme.slint`; the controller in
 // `src/screens/scan.rs` fills every model from the ported conrod-view logic.
+// Below 1080 px the rail drops under the body; below 700 px the stage list
+// narrows to a dot-and-number column. The page scrolls, so the 900x620
+// minimum window loses nothing.
 
 import { Theme } from "../theme.slint";
 import {
@@ -31,6 +37,9 @@ export struct ScanStepRow {
     name: string,
     state: string,
     off: bool,
+    /// The stage's own count line: "104 / 120 · 2 busy", "120 / 120 · done",
+    /// "queued", or "off for this album".
+    detail: string,
 }
 
 /// A parked or skipped stage and the way back.
@@ -77,6 +86,17 @@ export global ScanState {
     in-out property <string> album;
     in-out property <string> eyebrow: "Import";
     in-out property <string> sentence;
+    /// The header's title: the name of the stage the run is on.
+    in-out property <string> current-stage;
+    /// The header's second line: the album, how many photos are read and
+    /// how many there are, and the time left when it is known.
+    in-out property <string> sub-line;
+    /// "about 1 min left", or "" while the run cannot say yet.
+    in-out property <string> eta-line;
+    /// Photos a minute, as the rail's throughput row shows it; `has-rate`
+    /// hides the row until the engine measures one.
+    in-out property <string> rate-line;
+    in-out property <bool> has-rate: false;
     in-out property <string> review-note;
     in-out property <string> vision-note;
     in-out property <string> shared-note;
@@ -107,7 +127,7 @@ export global ScanState {
     in-out property <string> summary-title;
     in-out property <string> summary-note;
 
-    /// The Details fold; its body is the L47b / L47c handoff.
+    /// The Details fold; its body is the flowchart.
     in-out property <bool> details-open: false;
     in-out property <string> last-action;
 
@@ -212,95 +232,69 @@ component NoticeCard inherits Rectangle {
     }
 }
 
-// The hero card: eyebrow, album, one sentence, the state and its actions, the
-// overall bar and the counts the run already has.
-component HeroCard inherits Rectangle {
-    // Found-row cells per line: 7 on a wide card, 4 (a second row) narrow.
-    property <int> found-cols: self.width >= 1000px ? 7 : 4;
-    height: body.preferred-height + 34px;
+// The compact header card: the stage the run is on as its title, the album
+// and counts under it, then the state pill, Pause/Stop and the overall bar
+// at the right. The run's side notes keep their own quiet lines under it.
+component HeaderCard inherits Rectangle {
+    height: body.preferred-height + 2 * Theme.space-4;
     border-radius: Theme.radius-lg;
     border-width: 1px;
     border-color: Theme.border;
     background: Theme.surface;
 
     body := VerticalLayout {
-        x: 20px;
-        y: 18px;
-        width: parent.width - 40px;
-        // Exactly the room the card reserves: 18 px above, 16 below. A
-        // layout that filled the card instead would push its last row past
-        // the bottom edge.
-        height: parent.height - 34px;
-        spacing: 14px;
+        x: Theme.space-4;
+        y: Theme.space-3;
+        width: parent.width - 2 * Theme.space-4;
+        height: parent.height - 2 * Theme.space-3;
+        spacing: Theme.space-2;
 
         HorizontalLayout {
-            spacing: 24px;
+            spacing: Theme.space-3;
+            cross-axis-alignment: center;
             VerticalLayout {
                 horizontal-stretch: 1;
-                spacing: 3px;
+                spacing: 2px;
                 Text {
                     text: ScanState.eyebrow;
                     color: Theme.text-muted;
-                    font-size: Theme.font-sm;
+                    font-size: Theme.font-xs;
                 }
                 Text {
-                    text: ScanState.album;
+                    text: ScanState.current-stage != "" ? ScanState.current-stage : ScanState.album;
                     color: Theme.text;
-                    font-size: Theme.font-xl;
+                    font-size: Theme.font-lg;
                     font-weight: Theme.weight-semibold;
                     overflow: elide;
                 }
-                if ScanState.sentence != "": Text {
+                if ScanState.sub-line != "": Text {
+                    text: ScanState.sub-line;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-sm;
+                    wrap: word-wrap;
+                }
+                if ScanState.sub-line == "" && ScanState.sentence != "": Text {
                     text: ScanState.sentence;
-                    color: Theme.text;
-                    font-size: 16px;
-                    wrap: word-wrap;
-                }
-                if ScanState.vision-note != "": Text {
-                    text: ScanState.vision-note;
                     color: Theme.text-secondary;
                     font-size: Theme.font-sm;
                     wrap: word-wrap;
-                }
-                if ScanState.shared-note != "": Text {
-                    text: ScanState.shared-note;
-                    color: Theme.text-secondary;
-                    font-size: Theme.font-sm;
-                    wrap: word-wrap;
-                }
-                if ScanState.drive-note != "": Text {
-                    text: ScanState.drive-note;
-                    color: Theme.text-secondary;
-                    font-size: Theme.font-sm;
-                    wrap: word-wrap;
-                }
-                // The eye the React note leads with: the review opens only when
-                // the run is done.
-                if ScanState.review-note != "": HorizontalLayout {
-                    spacing: 8px;
-                    cross-axis-alignment: start;
-                    Icon {
-                        source: @image-url("../icons/eye.svg");
-                        tint: Theme.text-muted;
-                        icon-size: 13px;
-                    }
-                    Text {
-                        horizontal-stretch: 1;
-                        text: ScanState.review-note;
-                        color: Theme.text-secondary;
-                        font-size: Theme.font-sm;
-                        wrap: word-wrap;
-                    }
                 }
             }
-            VerticalLayout {
-                alignment: end;
-                spacing: 10px;
-                // A plain dot and its word, right-aligned on the title row, as
-                // the React header's `state` line is; no pill around it.
+            // The state as a pill: its dot and its word, as the mock draws it.
+            Rectangle {
+                horizontal-stretch: 0;
+                height: 22px;
+                border-radius: 11px;
+                border-width: 1px;
+                border-color: Theme.border-strong;
+                background: transparent;
+                accessible-role: AccessibleRole.groupbox;
+                accessible-label: ScanState.state-word;
                 HorizontalLayout {
-                    alignment: end;
+                    padding-left: 9px;
+                    padding-right: 9px;
                     spacing: 7px;
+                    alignment: center;
                     cross-axis-alignment: center;
                     Rectangle {
                         width: 7px;
@@ -315,151 +309,310 @@ component HeroCard inherits Rectangle {
                     Text {
                         text: ScanState.state-word;
                         color: Theme.text-secondary;
-                        font-size: Theme.font-sm;
+                        font-size: Theme.font-xs;
                         vertical-alignment: center;
                     }
                 }
+            }
+            if ScanState.live: Button {
+                text: ScanState.paused ? @tr("Resume") : @tr("Pause");
+                clicked => {
+                    if (ScanState.paused) { ScanState.resume(); }
+                    else { ScanState.pause(); }
+                }
+            }
+            if ScanState.live: Button {
+                text: ScanState.stopping ? @tr("Stopping…") : @tr("Stop");
+                kind: ButtonKind.danger;
+                enabled: !ScanState.stopping;
+                tip: @tr("Stop this run. Anything already read is kept and can be resumed.");
+                clicked => { ScanState.stop(); }
+            }
+            // The overall bar with its percent, at the header's right edge.
+            VerticalLayout {
+                width: 150px;
+                spacing: 4px;
                 HorizontalLayout {
-                    spacing: Theme.space-2;
-                    alignment: end;
-                    if ScanState.live: Button {
-                        text: ScanState.paused ? @tr("Resume") : @tr("Pause");
-                        clicked => {
-                            if (ScanState.paused) { ScanState.resume(); }
-                            else { ScanState.pause(); }
-                        }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: @tr("Overall");
+                        color: Theme.text-muted;
+                        font-size: Theme.font-xs;
+                        vertical-alignment: center;
                     }
-                    if ScanState.live: Button {
-                        text: ScanState.stopping ? @tr("Stopping…") : @tr("Stop");
-                        kind: ButtonKind.danger;
-                        enabled: !ScanState.stopping;
-                        tip: @tr("Stop this run. Anything already read is kept and can be resumed.");
-                        clicked => { ScanState.stop(); }
+                    Text {
+                        text: ScanState.starting ? "" : ScanState.percent + "%";
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-xs;
+                        vertical-alignment: center;
                     }
+                }
+                ProgressBar {
+                    label: @tr("Overall progress");
+                    value: ScanState.starting ? 0.35 : ScanState.fraction;
+                    bar-height: 6px;
+                    tint: Theme.accent;
                 }
             }
         }
 
-        // `Overall` at the card's left edge, the bar taking the room between,
-        // the percent right-aligned at its right edge, as React's bar row is.
-        HorizontalLayout {
-            spacing: 14px;
-            cross-axis-alignment: center;
-            Text {
-                text: @tr("Overall");
-                color: Theme.text-muted;
-                font-size: Theme.font-xs;
-                vertical-alignment: center;
+        if ScanState.vision-note != "": Text {
+            text: ScanState.vision-note;
+            color: Theme.text-secondary;
+            font-size: Theme.font-sm;
+            wrap: word-wrap;
+        }
+        if ScanState.shared-note != "": Text {
+            text: ScanState.shared-note;
+            color: Theme.text-secondary;
+            font-size: Theme.font-sm;
+            wrap: word-wrap;
+        }
+        if ScanState.drive-note != "": Text {
+            text: ScanState.drive-note;
+            color: Theme.text-secondary;
+            font-size: Theme.font-sm;
+            wrap: word-wrap;
+        }
+        if ScanState.review-note != "": HorizontalLayout {
+            spacing: 8px;
+            cross-axis-alignment: start;
+            Icon {
+                source: @image-url("../icons/eye.svg");
+                tint: Theme.text-muted;
+                icon-size: 13px;
             }
-            ProgressBar {
+            Text {
                 horizontal-stretch: 1;
-                label: @tr("Overall progress");
-                value: ScanState.starting ? 0.35 : ScanState.fraction;
-                bar-height: 10px;
-                tint: Theme.accent;
-            }
-            Text {
-                text: ScanState.starting ? "" : ScanState.percent + "%";
-                width: 44px;
+                text: ScanState.review-note;
                 color: Theme.text-secondary;
-                font-size: Theme.font-md;
-                horizontal-alignment: right;
-                vertical-alignment: center;
-            }
-        }
-
-        // The counts the run already has, one quiet line under a
-        // hairline, label first, entirely inside the card.
-        if ScanState.found.length > 0: Rectangle {
-            height: 1px;
-            background: Theme.border;
-        }
-        // One grid of equal cells: every pair starts on the same column x,
-        // label and value baseline-aligned at the cell's bottom. Seven
-        // columns on a wide card, four (two rows) on a narrow one — measured
-        // from the card itself (`root.found-cols`), so it tracks the window.
-        if ScanState.found.length > 0: GridLayout {
-            width: 100%;
-            spacing: 16px;
-            Text {
-                col: 0;
-                row: 0;
-                height: 24px;
-                text: @tr("Found so far");
-                color: Theme.text-muted;
                 font-size: Theme.font-sm;
-                vertical-alignment: bottom;
-                overflow: elide;
-            }
-            for item[i] in ScanState.found: HorizontalLayout {
-                col: Math.mod(i + 1, root.found-cols);
-                row: (i + 1) / root.found-cols;
-                height: 24px;
-                spacing: 8px;
-                alignment: start;
-                cross-axis-alignment: end;
-                Text {
-                    height: 24px;
-                    text: item.label;
-                    color: Theme.text-muted;
-                    font-size: Theme.font-sm;
-                    vertical-alignment: bottom;
-                    overflow: elide;
-                }
-                Text {
-                    height: 24px;
-                    text: item.value;
-                    color: item.zero ? Theme.text-muted : Theme.text;
-                    font-size: Theme.font-xl;
-                    font-weight: Theme.weight-medium;
-                    vertical-alignment: bottom;
-                }
+                wrap: word-wrap;
             }
         }
     }
 }
 
-// The run's numbered steps, one line, coloured by what the engine says. Each
-// is a bar on top, then the number, then the title straight below it, as the
-// React strip draws it. One vertical layout per step, bar first: the old
-// free-floating bar sat on the title line (its y was never honoured), so the
-// accent segment struck through the active step's name.
-component StepStrip inherits HorizontalLayout {
-    spacing: 4px;
-    for step in ScanState.steps: VerticalLayout {
-        horizontal-stretch: 1;
-        // React's `flex: 1 0 96px`: a step never squeezes its name into an
-        // ellipsis; the strip scrolls sideways instead (see LivePage).
-        min-width: 92px;
+// One stage in the left column: its state dot, name and count line, and its
+// number at the right edge. The stage the run is on carries the hover plate.
+// At the narrowest width (`mini`) only the dot and the number survive.
+component StageRow inherits Rectangle {
+    in property <ScanStepRow> step;
+    in property <bool> mini: false;
+
+    height: root.mini ? 44px : 38px;
+    border-radius: Theme.radius-sm;
+    background: root.step.state == "active" ? Theme.hover : transparent;
+    opacity: root.step.off ? 0.55 : 1;
+    accessible-role: AccessibleRole.groupbox;
+    accessible-label: root.step.name + (root.step.detail != "" ? ", " + root.step.detail : "");
+
+    if root.mini: VerticalLayout {
+        x: 0;
+        y: 6px;
+        width: 100%;
         spacing: 3px;
-        // A skipped step still has to be read: dim it, never hide it.
-        opacity: step.off ? 0.55 : 1;
+        alignment: center;
         Rectangle {
-            height: 3px;
-            background: step.state == "done" ? Theme.ok-green.mix(transparent, 0.45)
-                : step.state == "active" ? Theme.accent
-                : step.state == "failed" ? Theme.warn-red
-                : Theme.border-strong;
+            width: 7px;
+            height: 7px;
+            border-radius: 4px;
+            x: (parent.width - self.width) / 2;
+            background: root.step.state == "done" ? Theme.ok-green
+                : root.step.state == "active" ? Theme.accent
+                : root.step.state == "failed" ? Theme.warn-red
+                : Theme.text-muted;
         }
         Text {
             height: 12px;
-            text: step.number;
+            text: root.step.number;
             color: Theme.text-muted;
             font-size: Theme.font-xs;
-        }
-        // Two lines of 11 px at the narrowest window: a long stage name
-        // wraps instead of turning into "Checking shar…".
-        Text {
-            height: 30px;
-            text: step.name;
-            color: step.state == "active" ? Theme.text
-                : step.state == "failed" ? Theme.warn-red
-                : Theme.text-secondary;
-            font-size: Theme.font-xs;
-            wrap: word-wrap;
-            overflow: elide;
+            horizontal-alignment: center;
         }
     }
+    if !root.mini: HorizontalLayout {
+        padding-left: Theme.space-2;
+        padding-right: Theme.space-2;
+        spacing: Theme.space-2;
+        alignment: center;
+        cross-axis-alignment: center;
+        Rectangle {
+            width: 7px;
+            height: 7px;
+            border-radius: 4px;
+            background: root.step.state == "done" ? Theme.ok-green
+                : root.step.state == "active" ? Theme.accent
+                : root.step.state == "failed" ? Theme.warn-red
+                : Theme.text-muted;
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 1px;
+            Text {
+                height: 15px;
+                text: root.step.name;
+                color: root.step.state == "active" ? Theme.text
+                    : root.step.state == "failed" ? Theme.warn-red
+                    : Theme.text-secondary;
+                font-size: Theme.font-sm;
+                font-weight: Theme.weight-medium;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if root.step.detail != "": Text {
+                height: 13px;
+                text: root.step.detail;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+        Text {
+            text: root.step.number;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// The pipeline as a vertical list on the page's left, replacing the old
+// horizontal step strip. One card, one row per stage.
+component StageListCard inherits Rectangle {
+    in property <bool> mini: false;
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: Theme.surface;
+    accessible-role: AccessibleRole.groupbox;
+    VerticalLayout {
+        padding: Theme.space-3;
+        spacing: 2px;
+        for step in ScanState.steps: StageRow {
+            step: step;
+            mini: root.mini;
+        }
+    }
+}
+
+// One label/value line of the rail, label muted on the left, value on the right.
+component RailKv inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> value;
+    in property <bool> dim-value: false;
+    height: 18px;
+    spacing: Theme.space-3;
+    Text {
+        horizontal-stretch: 1;
+        text: root.label;
+        color: Theme.text-secondary;
+        font-size: Theme.font-sm;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Text {
+        text: root.value;
+        color: root.dim-value ? Theme.text-muted : Theme.text;
+        font-size: Theme.font-sm;
+        font-weight: Theme.weight-medium;
+        vertical-alignment: center;
+    }
+}
+
+// The rail's first card: how fast the run is going, how long is left, and
+// what it has found so far.
+component ThroughputCard inherits Rectangle {
+    visible: ScanState.has-rate || ScanState.eta-line != "" || ScanState.found.length > 0;
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: Theme.raised;
+    VerticalLayout {
+        padding: Theme.space-4;
+        spacing: 6px;
+        Text {
+            height: 16px;
+            text: @tr("Throughput");
+            color: Theme.text-secondary;
+            font-size: Theme.font-sm;
+            font-weight: Theme.weight-medium;
+            vertical-alignment: center;
+        }
+        if ScanState.has-rate: RailKv {
+            label: @tr("Photos a minute");
+            value: ScanState.rate-line;
+        }
+        if ScanState.eta-line != "": RailKv {
+            label: @tr("Time left");
+            value: ScanState.eta-line;
+        }
+        if ScanState.found.length > 0: Rectangle {
+            height: 1px;
+            background: Theme.border;
+        }
+        if ScanState.found.length > 0: Text {
+            height: 16px;
+            text: @tr("Found so far");
+            color: Theme.text-secondary;
+            font-size: Theme.font-sm;
+            font-weight: Theme.weight-medium;
+            vertical-alignment: center;
+        }
+        for item in ScanState.found: RailKv {
+            label: item.label;
+            value: item.value;
+            dim-value: item.zero;
+        }
+    }
+}
+
+// The rail's reading summary: how many workers are live and how many have
+// gone quiet past their report window.
+component ReadingCard inherits Rectangle {
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: Theme.raised;
+    VerticalLayout {
+        padding: Theme.space-4;
+        spacing: 6px;
+        Text {
+            height: 16px;
+            text: @tr("Reading");
+            color: Theme.text-secondary;
+            font-size: Theme.font-sm;
+            font-weight: Theme.weight-medium;
+            vertical-alignment: center;
+        }
+        RailKv {
+            label: @tr("Workers live");
+            value: "\{ScanWorkersState.live-count}";
+        }
+        RailKv {
+            label: @tr("Stalled");
+            value: "\{ScanWorkersState.stalled-count}";
+        }
+    }
+}
+
+// The right rail as one column: throughput, the worker pools, the reading
+// summary. Under the body (the narrow layouts) the same three cards sit in
+// a row instead, via `RailRow`.
+component RailColumn inherits VerticalLayout {
+    spacing: Theme.space-3;
+    ThroughputCard {}
+    WorkerPanel { width: 100%; }
+    ReadingCard {}
+}
+
+component RailRow inherits HorizontalLayout {
+    spacing: Theme.space-3;
+    cross-axis-alignment: start;
+    ThroughputCard { horizontal-stretch: 1; }
+    WorkerPanel { horizontal-stretch: 1; }
+    ReadingCard { horizontal-stretch: 1; }
 }
 
 component HoldsRow inherits FlexboxLayout {
@@ -627,36 +780,17 @@ component DetailsFold inherits VerticalLayout {
     }
 }
 
-// The workers section in React's place: directly under the summary, its
-// heading and grid on the left sharing the top edge with the worker-count
-// rail on the right (stacked under the grid on a narrow page). A picked
-// frame opens its own page here, as React's picked detail replaces the grid.
+// The centre of the body: the worker lanes' contact sheet. A picked frame
+// opens its own page here, as React's picked detail replaces the grid. The
+// rail is no longer part of this section: the page's right column (or the
+// row under the body) carries it.
 component WorkersSection inherits VerticalLayout {
     spacing: Theme.space-4;
-    width: 100%;
     if IdentifyDetailState.picked == "frame": FrameDetailCard {
         width: 100%;
     }
-    if IdentifyDetailState.picked != "frame" && ScanWorkersState.rail-under: VerticalLayout {
+    if IdentifyDetailState.picked != "frame": ScanWorkers {
         width: 100%;
-        spacing: Theme.space-4;
-        ScanWorkers {
-            width: 100%;
-        }
-        WorkerPanel {
-            width: 100%;
-        }
-    }
-    if IdentifyDetailState.picked != "frame" && !ScanWorkersState.rail-under: HorizontalLayout {
-        width: 100%;
-        spacing: Theme.space-4;
-        cross-axis-alignment: start;
-        ScanWorkers {
-            horizontal-stretch: 1;
-        }
-        WorkerPanel {
-            width: 264px;
-        }
     }
 }
 
@@ -676,6 +810,11 @@ component LivePage inherits Rectangle {
             width: min(parent.width - 56px, 1680px);
             height: max(stack.preferred-height, parent.height);
             background: transparent;
+            // The three-column body holds from 1080 px of page width; under
+            // it the rail drops under the body, and under 700 px the stage
+            // list narrows to its dot-and-number column.
+            property <bool> wide: self.width >= 1080px;
+            property <bool> mini: self.width < 700px;
             stack := VerticalLayout {
                 x: 0;
                 y: 0;
@@ -683,19 +822,7 @@ component LivePage inherits Rectangle {
                 padding-top: 24px;
                 padding-bottom: 24px;
                 spacing: Theme.space-4;
-                HeroCard {}
-                // The strip scrolls sideways on a narrow window instead of
-                // ellipsising step names (React's `overflow-x: auto`).
-                Flickable {
-                    width: 100%;
-                    height: 52px;
-                    interactive: true;
-                    StepStrip {
-                        x: 0px;
-                        width: max(parent.width, 920px);
-                        height: 52px;
-                    }
-                }
+                HeaderCard {}
                 if ScanState.holds.length > 0: HoldsRow {}
                 if ScanState.has-queue: QueueLock {}
                 if ScanState.has-failed: BannerCard {
@@ -714,11 +841,33 @@ component LivePage inherits Rectangle {
                     primary-action: true;
                     acted => { ScanState.review(); }
                 }
-                // React's order (`Ingest.tsx`): the workers grid with its
-                // rail, then the finished strip, then the Details fold.
+                // The body: stages left, the lanes' contact sheet centre,
+                // the rail right. Narrower pages stack the rail under.
+                if column.wide: HorizontalLayout {
+                    width: 100%;
+                    spacing: Theme.space-3;
+                    cross-axis-alignment: start;
+                    StageListCard { width: 200px; }
+                    WorkersSection { horizontal-stretch: 1; }
+                    RailColumn { width: 224px; }
+                }
+                if !column.wide: VerticalLayout {
+                    width: 100%;
+                    spacing: Theme.space-3;
+                    HorizontalLayout {
+                        width: 100%;
+                        spacing: Theme.space-3;
+                        cross-axis-alignment: start;
+                        StageListCard {
+                            width: column.mini ? 48px : 156px;
+                            mini: column.mini;
+                        }
+                        WorkersSection { horizontal-stretch: 1; }
+                    }
+                    RailRow { width: 100%; }
+                }
                 // The strip is instantiated only once decoded frames exist,
                 // so an empty strip leaves no void in the stack.
-                WorkersSection {}
                 if ScanWorkersState.has-recent: ScanRecentStrip {
                     width: 100%;
                 }
