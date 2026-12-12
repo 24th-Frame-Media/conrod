@@ -23,8 +23,10 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde_json::{json, Map, Value};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
@@ -175,6 +177,15 @@ struct ImportCtl {
     app: slint::Weak<App>,
     draft: RefCell<Draft>,
     exec: Option<Exec>,
+    /// The window's own native pickers, called on this thread the moment
+    /// their button is pressed — never queued on the command pool behind
+    /// engine work, which is what made Browse… appear to do nothing. A
+    /// test stands in for the dialog by replacing these.
+    pick_folder: RefCell<Rc<dyn Fn() -> Option<PathBuf>>>,
+    pick_entry_file: RefCell<Rc<dyn Fn() -> Option<PathBuf>>>,
+    /// Opens the picker one turn after the press, so the button's busy
+    /// words ("Opening…") are painted before the dialog blocks the loop.
+    pick_timer: RefCell<slint::Timer>,
 }
 
 pub fn install(app: &App, engine: Option<Arc<dyn EngineApi>>, sample: bool, state: Option<&str>) {
@@ -319,6 +330,11 @@ impl ImportCtl {
                 summary,
             }),
             exec: engine.map(Exec::new),
+            pick_folder: RefCell::new(Rc::new(crate::dialogs::pick_folder)),
+            pick_entry_file: RefCell::new(Rc::new(|| {
+                crate::dialogs::pick_file("Import entry list", &[crate::dialogs::CSV_JSON])
+            })),
+            pick_timer: RefCell::new(slint::Timer::default()),
         })
     }
 
@@ -663,34 +679,103 @@ impl ImportCtl {
         self.sync();
     }
 
-    /// `Browse…`: the engine's folder picker, off the window's thread. The
-    /// reply lands on the loop, where the one controller for this window is
-    /// reachable again (the pool's closure must be `Send`, and an `Rc` is not).
+    /// `Browse…`: the window's own folder dialog, opened at once on this
+    /// thread. It used to ride the command pool as the `choose_folder`
+    /// action, so the dialog waited behind whatever engine work was
+    /// queued ahead of it and the press looked dead. The button says
+    /// "Opening…" from the press until the dialog answers; the picker
+    /// itself opens one short timer later so those words are painted
+    /// before the (blocking) dialog takes the loop.
     fn browse(ctl: &Rc<ImportCtl>) {
-        let (Some(exec), Some(app)) = (&ctl.exec, ctl.app.upgrade()) else {
+        let Some(app) = ctl.app.upgrade() else {
             return;
         };
-        exec.call(&app, "choose_folder", json!({}), |_, reply| {
-            let Ok(value) = reply else { return };
-            let Some(path) = value.as_str().filter(|path| !path.is_empty()) else {
-                return;
-            };
-            if let Some(ctl) = installed() {
-                ctl.edit_folder(path);
-            }
-        });
+        let state = app.global::<ImportState>();
+        if state.get_picking_folder() || state.get_picking_entries() {
+            return;
+        }
+        state.set_picking_folder(true);
+        let weak = Rc::downgrade(ctl);
+        ctl.pick_timer.borrow().start(
+            slint::TimerMode::SingleShot,
+            Duration::ZERO,
+            move || {
+                if let Some(ctl) = weak.upgrade() {
+                    ctl.open_folder_picker();
+                }
+            },
+        );
     }
 
-    /// `Entry list (CSV or JSON)…`: the bridge's file picker reads the file and
-    /// the engine's `import_entries` counts it. The reply lands on the loop,
-    /// where the one controller for this window is reachable again.
+    /// The folder dialog itself, and what its answer does to the draft.
+    fn open_folder_picker(&self) {
+        let picker = self.pick_folder.borrow().clone();
+        let picked = picker();
+        if let Some(app) = self.app.upgrade() {
+            app.global::<ImportState>().set_picking_folder(false);
+        }
+        if let Some(path) = picked {
+            self.edit_folder(&path.to_string_lossy());
+        }
+    }
+
+    /// `Entry list (CSV or JSON)…`: the window's own file dialog at once,
+    /// as for the folder; the picked file is then read and handed to the
+    /// engine's `import_entries`, which counts it — that counting is
+    /// engine work and does ride the pool. The button says "Opening…"
+    /// until the count (or a cancellation) lands.
     fn pick_entries(ctl: &Rc<ImportCtl>) {
-        let (Some(exec), Some(app)) = (&ctl.exec, ctl.app.upgrade()) else {
+        let Some(app) = ctl.app.upgrade() else {
             return;
         };
-        exec.call(&app, "import_entries_file", json!({}), |_app, reply| {
+        let state = app.global::<ImportState>();
+        if state.get_picking_folder() || state.get_picking_entries() {
+            return;
+        }
+        state.set_picking_entries(true);
+        let weak = Rc::downgrade(ctl);
+        ctl.pick_timer.borrow().start(
+            slint::TimerMode::SingleShot,
+            Duration::ZERO,
+            move || {
+                if let Some(ctl) = weak.upgrade() {
+                    ctl.open_entry_picker();
+                }
+            },
+        );
+    }
+
+    /// The entry-list dialog itself, and the counting that follows it.
+    fn open_entry_picker(&self) {
+        fn clear(app: &App) {
+            app.global::<ImportState>().set_picking_entries(false);
+        }
+        let picker = self.pick_entry_file.borrow().clone();
+        let Some(path) = picker() else {
+            // A cancelled dialog leaves the last count alone.
+            if let Some(app) = self.app.upgrade() {
+                clear(&app);
+            }
+            return;
+        };
+        let csv = match std::fs::read_to_string(&path) {
+            Ok(csv) => csv,
+            Err(_) => {
+                if let Some(app) = self.app.upgrade() {
+                    clear(&app);
+                }
+                return;
+            }
+        };
+        let (Some(exec), Some(app)) = (&self.exec, self.app.upgrade()) else {
+            if let Some(app) = self.app.upgrade() {
+                clear(&app);
+            }
+            return;
+        };
+        exec.call(&app, "import_entries", json!({ "csv": csv }), |app, reply| {
+            clear(app);
             let Ok(value) = reply else { return };
-            // A cancelled dialog answers null; leave the last count alone.
             let Some(words) = entry_count_words(&value) else {
                 return;
             };
@@ -1264,6 +1349,7 @@ mod tests {
                     "settings": { "scan_profile": "motorsport", "burst_gap": 1.5 },
                     "status": { "activeJob": null, "queue": [] },
                 })),
+                "import_entries" => Ok(json!({ "count": self.entries })),
                 "import_entries_file" => Ok(json!({ "count": self.entries })),
                 _ => Ok(Value::Null),
             }
@@ -1431,23 +1517,104 @@ mod tests {
         assert!(!state.get_policy_open());
     }
 
+    /// Stand-ins for the native dialogs: the folder and entry-list
+    /// pickers answer with the given paths instead of opening a window.
+    fn stand_in_pickers(folder: Option<PathBuf>, entry: Option<PathBuf>) {
+        let ctl = installed().expect("the sheet is installed");
+        *ctl.pick_folder.borrow_mut() = Rc::new(move || folder.clone());
+        *ctl.pick_entry_file.borrow_mut() = Rc::new(move || entry.clone());
+    }
+
     #[test]
-    fn the_entry_list_button_asks_the_bridge_and_reads_the_count() {
+    fn browse_opens_the_dialog_without_the_engine_pool() {
+        let (app, stub) = page_engine(None);
+        tall(&app);
+        let state = app.global::<ImportState>();
+        stand_in_pickers(
+            Some(PathBuf::from("/photos/2026/12/Bathurst 108")),
+            None,
+        );
+        let before = stub.calls.lock().unwrap().len();
+
+        click_label(&app, "Browse…");
+        // The press itself only raises the busy words: the dialog opens
+        // one turn later, and nothing has reached the engine.
+        assert!(state.get_picking_folder());
+        assert_eq!(stub.calls.lock().unwrap().len(), before);
+
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(10));
+        settle(&app);
+        assert!(!state.get_picking_folder(), "the busy words clear");
+        assert_eq!(state.get_folder(), "/photos/2026/12/Bathurst 108");
+        assert_eq!(state.get_album(), "Bathurst 108");
+        assert_eq!(
+            stub.calls.lock().unwrap().len(),
+            before,
+            "Browse never touches the command pool: {:?}",
+            stub.calls.lock().unwrap()
+        );
+    }
+
+    #[test]
+    fn the_entry_list_button_picks_on_the_window_and_counts_on_the_engine() {
         assert_eq!(
             entry_count_words(&json!({ "count": 12 })).as_deref(),
             Some("12 entries loaded")
         );
         assert_eq!(entry_count_words(&Value::Null), None);
 
+        let list = std::env::temp_dir().join(format!(
+            "conrod-entry-list-{}.csv",
+            std::process::id()
+        ));
+        std::fs::write(&list, "7,Norris\n8,Smith\n").expect("the entry list file");
         let (app, stub) = page_engine(None);
         tall(&app);
         let state = app.global::<ImportState>();
         state.invoke_advanced_toggled(true);
         settle(&app);
         assert_eq!(state.get_entries_label(), "");
+        // The stand-in records that the dialog ran on this thread. The
+        // busy words clear when the engine's count lands back on the
+        // loop; the no-event-loop test backend drops pool replies, so
+        // the clearing itself is proven by the Browse test above, whose
+        // whole path stays on the window.
+        let picked = Arc::new(Mutex::new(false));
+        {
+            let ctl = installed().expect("the sheet is installed");
+            let seen = picked.clone();
+            let file = list.clone();
+            *ctl.pick_entry_file.borrow_mut() = Rc::new(move || {
+                *seen.lock().unwrap() = true;
+                Some(file.clone())
+            });
+        }
 
         click_label(&app, "Entry list (CSV or JSON)…");
-        wait_for(&stub, "import_entries_file");
+        assert!(state.get_picking_entries());
+
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(10));
+        settle(&app);
+        assert!(*picked.lock().unwrap(), "the picker ran on the window");
+        // The dialog is the window's own: the file the sheet picked is
+        // what the engine is asked to count, never a pool-side picker.
+        let calls = wait_for(&stub, "import_entries");
+        let (_, args) = calls
+            .iter()
+            .find(|(name, _)| name == "import_entries")
+            .expect("the count");
+        assert_eq!(args["csv"], json!("7,Norris\n8,Smith\n"));
+        assert!(
+            !stub
+                .calls
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(name, _)| name == "import_entries_file"),
+            "no dialog was queued on the pool"
+        );
+
+        let _ = std::fs::remove_file(&list);
     }
 
     #[test]

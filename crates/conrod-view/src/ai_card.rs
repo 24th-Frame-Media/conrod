@@ -1648,7 +1648,7 @@ pub struct HelperFacts {
     pub online: Vec<OnlineHelper>,
     /// The decision model on this PC will answer.
     pub pc_judge: bool,
-    /// The engine falls back to the photo reader, and it works.
+    /// The engine falls back to the vision model, and it works.
     pub car_reader: bool,
     pub unreleased: bool,
     pub vram: Option<VramWarn>,
@@ -1846,12 +1846,20 @@ pub fn helper_view(helper_id: &str, facts: &HelperFacts) -> HelperView {
                 ),
                 None => String::new(),
             };
+            // No Decider is judging: the vision model covers moments as a
+            // stand-in, and its readings stay unverified (the same words
+            // as the `moments_vlm_fallback` setting), until a Decider —
+            // on this PC or online — takes the job over.
             return view(
-                &t("Uses photo reader", None, None),
+                &t("Vision stands in", None, None),
                 "ok",
                 format!(
                     "{}{later}{key}",
-                    t("The photo reader judges moments for now.", None, None)
+                    t(
+                        "No Decider is judging moments yet, so the vision model steps in. Its moments are unverified until a Decider takes over.",
+                        None,
+                        None
+                    )
                 ),
                 None,
                 true,
@@ -3804,7 +3812,8 @@ mod tests {
             helper_view("moments", &facts(false, ready.clone())).reason,
             "Judged by OpenCode."
         );
-        // No moments helper anywhere: the photo reader stands in, green.
+        // No moments helper anywhere: the vision model stands in, green,
+        // and the row says which model, why, and what replaces it.
         let fallback = helper_view(
             "moments",
             &HelperFacts {
@@ -3816,7 +3825,14 @@ mod tests {
         );
         assert_eq!(
             (fallback.word.as_str(), fallback.tone, fallback.action),
-            ("Uses photo reader", "ok", None)
+            ("Vision stands in", "ok", None)
+        );
+        assert!(
+            fallback
+                .reason
+                .contains("the vision model steps in. Its moments are unverified until a Decider takes over."),
+            "{}",
+            fallback.reason
         );
         assert!(fallback.reason.contains("not out yet"));
         let with_key = helper_view(

@@ -84,13 +84,15 @@ export global AdvancedState {
 }
 
 /// A full-width row inside a card, with the card's own side margins.
+/// Padding inside the layout, symmetric top and bottom (L74b).
 component Padding inherits Rectangle {
     background: transparent;
-    preferred-height: pad.preferred-height + 2 * Theme.space-2;
+    preferred-height: pad.preferred-height;
     min-height: self.preferred-height;
     max-height: self.preferred-height;
     pad := VerticalLayout {
-        y: Theme.space-2;
+        padding-top: Theme.space-2;
+        padding-bottom: Theme.space-2;
         width: 100%;
         @children
     }
@@ -103,7 +105,8 @@ component DevField inherits Rectangle {
     background: data.changed
         ? Theme.accent.mix(transparent, 0.04)
         : transparent;
-    preferred-height: field-row.preferred-height + 2 * Theme.space-2;
+    // Padding inside the row, symmetric top and bottom (L74b).
+    preferred-height: field-row.preferred-height;
     min-height: self.preferred-height;
     max-height: self.preferred-height;
     if data.changed: Rectangle {
@@ -116,7 +119,8 @@ component DevField inherits Rectangle {
         background: Theme.accent;
     }
     field-row := HorizontalLayout {
-        y: Theme.space-2;
+        padding-top: Theme.space-2;
+        padding-bottom: Theme.space-2;
         width: parent.width;
         spacing: Theme.space-5;
         VerticalLayout {
@@ -156,6 +160,11 @@ export component AdvancedTab inherits VerticalLayout {
             label: @tr("Theme");
             hint: @tr("Charcoal is the dark workspace, Grey the mid one, Light for a bright room. The title bar's moon toggles Charcoal and Light.");
             PillOptions {
+                // The row's control room (280 px above), stated as the
+                // width too (L74b): a wrapping flex row's preferred width
+                // measured short in this slot and put "Light" on a second
+                // line. The three theme words fit one line in 280 px.
+                width: 280px;
                 options: ["charcoal", "grey", "light"];
                 labels: [@tr("Charcoal"), @tr("Grey"), @tr("Light")];
                 current: Theme.name;
