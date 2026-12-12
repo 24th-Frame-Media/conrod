@@ -21,7 +21,7 @@ use std::rc::Rc;
 
 use slint::{ComponentHandle, SharedString};
 
-use crate::{App, Chrome, Theme};
+use crate::{App, Chrome, Shell, Theme};
 
 /// Install the chrome's actions. Call once after the window is shown: the
 /// winit window exists from then on, so the first maximize state is real and
@@ -48,7 +48,23 @@ pub fn install(app: &App) {
         let weak = app.as_weak();
         app.on_close_window(move || {
             if let Some(app) = weak.upgrade() {
-                quit(&app);
+                request_close(&app);
+            }
+        });
+    }
+    {
+        // The window manager's close (the frameless window still receives
+        // it) takes exactly the title bar's path: hide to the tray when the
+        // setting is on and a tray icon is up, quit otherwise.
+        let weak = app.as_weak();
+        app.window().on_close_requested(move || {
+            use slint::CloseRequestResponse;
+            match weak.upgrade() {
+                Some(app) => {
+                    request_close(&app);
+                    CloseRequestResponse::HideWindow
+                }
+                None => CloseRequestResponse::HideWindow,
             }
         });
     }
@@ -245,8 +261,68 @@ pub(crate) fn quit(app: &App) {
     let _ = slint::quit_event_loop();
 }
 
+/// What a close request does: hide to the tray and keep running, or quit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CloseAction {
+    HideToTray,
+    Quit,
+}
+
+/// The close decision: the engine's `close_to_tray` setting, but only when a
+/// tray icon is actually up to bring the window back (the setting's own
+/// hint: "Only if your desktop shows a tray icon").
+pub fn close_action(close_to_tray: bool, tray_live: bool) -> CloseAction {
+    if close_to_tray && tray_live {
+        CloseAction::HideToTray
+    } else {
+        CloseAction::Quit
+    }
+}
+
+/// One close, whichever path asked (title-bar button or window manager):
+/// hide to the tray and keep the event loop alive, or end the run. The
+/// tray's Open/left-click and the single-instance focus show it again
+/// (`tray::focus`).
+pub(crate) fn request_close(app: &App) -> CloseAction {
+    let shell = app.global::<Shell>();
+    let action = close_action(shell.get_close_to_tray(), shell.get_tray_live());
+    match action {
+        CloseAction::HideToTray => {
+            let _ = app.hide();
+        }
+        CloseAction::Quit => quit(app),
+    }
+    action
+}
+
 #[cfg(test)]
 mod tests {
+    use super::{close_action, request_close, CloseAction};
+    use crate::Shell;
+    use slint::ComponentHandle;
+
+    #[test]
+    fn close_hides_to_tray_only_when_the_setting_is_on_and_a_tray_is_live() {
+        assert_eq!(close_action(true, true), CloseAction::HideToTray);
+        assert_eq!(close_action(true, false), CloseAction::Quit, "no tray, no hiding");
+        assert_eq!(close_action(false, true), CloseAction::Quit, "setting off quits");
+        assert_eq!(close_action(false, false), CloseAction::Quit);
+    }
+
+    #[test]
+    fn both_close_paths_take_the_same_decision() {
+        let app = crate::testing::window();
+        let shell = app.global::<Shell>();
+        shell.set_close_to_tray(true);
+        shell.set_tray_live(true);
+        assert_eq!(request_close(&app), CloseAction::HideToTray, "title-bar/WM close hides");
+        assert!(!app.window().is_visible(), "the window hid to the tray");
+        // Showing again (tray click / second instance) brings it back.
+        let _ = app.show();
+        shell.set_close_to_tray(false);
+        assert_eq!(request_close(&app), CloseAction::Quit, "with the setting off it quits");
+    }
+
     #[test]
     fn the_title_bar_and_its_window_controls_are_found_by_accessible_label() {
         let app = crate::testing::window();

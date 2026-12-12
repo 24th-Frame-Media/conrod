@@ -14,9 +14,11 @@
 //! into Slint rows and sends the pool changes to the engine's `save_settings`.
 //!
 //! Frame thumbnails go through the bridge's `thumb_path` and L30's
-//! `ThumbService`, exactly as the review grid does: a decode that has not landed
-//! keeps React's "Making the thumbnail" plate, and the snapshot's idle test waits
-//! for every decode.
+//! `ThumbService`, exactly as the review grid does, with the payload's own
+//! on-disk thumbnail preferred when the engine has written it ahead of its
+//! database row. A lane says "Preparing the frame…" only while that decode is
+//! genuinely pending, and the recent strip carries a frame only once its
+//! picture has landed — no placeholder plates.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -73,6 +75,10 @@ pub struct Ctl {
     thumbs: Arc<ThumbService>,
     events: crossbeam_channel::Receiver<ThumbEvent>,
     images: RefCell<HashMap<i64, slint::Image>>,
+    /// The payload's own thumbnail path per frame, when that file is already
+    /// on disk: the engine writes the live thumb before the database row
+    /// names it, so the lane need not wait for the row.
+    thumb_paths: RefCell<HashMap<i64, PathBuf>>,
     held: RefCell<HashMap<i64, Pending>>,
     asked: RefCell<HashSet<i64>>,
     tries: RefCell<HashMap<i64, u32>>,
@@ -114,6 +120,7 @@ pub fn install(app: &App, state: Option<&str>, exec: Rc<RefCell<Option<Exec>>>) 
         thumbs,
         events,
         images: RefCell::new(HashMap::new()),
+        thumb_paths: RefCell::new(HashMap::new()),
         held: RefCell::new(HashMap::new()),
         asked: RefCell::new(HashSet::new()),
         tries: RefCell::new(HashMap::new()),
@@ -524,15 +531,21 @@ fn frac_box(box_: &[f64; 4]) -> (f32, f32, f32, f32) {
     )
 }
 
-fn empty_line(state: &str, text: &str, file: &str) -> String {
+/// The one line centred in a lane with no picture yet. "Preparing the frame…"
+/// is said only while a decode is genuinely pending (the payload named a
+/// thumbnail, or the decoder holds the frame); a lane whose picture failed to
+/// land says the file it holds — real data, never a guessed state.
+fn empty_line(state: &str, text: &str, file: &str, thumb_pending: bool) -> String {
     if state == "idle" {
         translate("No frame yet")
     } else if state == "paused" {
         translate("Paused")
     } else if state == "waiting" {
         text.to_string()
-    } else if !file.is_empty() {
+    } else if thumb_pending {
         translate("Preparing the frame…")
+    } else if !file.is_empty() {
+        file.to_string()
     } else {
         translate("Waiting for a frame…")
     }
@@ -540,7 +553,7 @@ fn empty_line(state: &str, text: &str, file: &str) -> String {
 
 fn detections_line(count: usize) -> String {
     if count == 0 {
-        return translate("no detections yet");
+        return String::new();
     }
     tn(
         "1 detection",
@@ -566,6 +579,7 @@ fn lane_rows(
     lanes: &[PipelineWorker],
     recent: &[ScanRecentFrame],
     images: &HashMap<i64, slint::Image>,
+    pending: &HashSet<i64>,
     paused: bool,
 ) -> Vec<ScanLaneRow> {
     lanes
@@ -588,7 +602,12 @@ fn lane_rows(
                 })
                 .unwrap_or(0);
             let image = images.get(&image_id).cloned().unwrap_or_default();
-            let has_image = images.contains_key(&image_id) && !frame.thumb_url.is_empty();
+            // A decoded picture stands on its own: the payload's `thumb_url`
+            // is empty through the early steps, but the decoder only lands a
+            // picture it was handed a real path for.
+            let has_image = image_id > 0 && images.contains_key(&image_id);
+            let thumb_pending =
+                image_id > 0 && (pending.contains(&image_id) || !frame.thumb_url.is_empty());
             let boxes: Vec<ScanBoxRowLocal> = frame
                 .boxes
                 .iter()
@@ -631,13 +650,21 @@ fn lane_rows(
                 ),
                 None => (false, Vec::new(), String::new()),
             };
-            let legend = box_legend(&frame.boxes, frame.af)
-                .into_iter()
-                .map(|item| ScanLegendRow {
-                    kind: item.kind.into(),
-                    label: item.label.into(),
-                })
-                .collect::<Vec<_>>();
+            // The legend keys the outlines on the picture: with no picture
+            // drawn there is nothing to key, and with no boxes or AF area
+            // there is nothing to say.
+            let show_legend = has_image && (!frame.boxes.is_empty() || frame.af.is_some());
+            let legend = if show_legend {
+                box_legend(&frame.boxes, frame.af)
+                    .into_iter()
+                    .map(|item| ScanLegendRow {
+                        kind: item.kind.into(),
+                        label: item.label.into(),
+                    })
+                    .collect::<Vec<_>>()
+            } else {
+                Vec::new()
+            };
             let stage = stage_name(Some(&worker.stage));
             let worker_label = t("Worker {n}", Some(&[("n", format!("{number:02}"))]), None);
             let file_part = if frame.file.is_empty() {
@@ -655,14 +682,10 @@ fn lane_rows(
                 ]),
                 None,
             );
-            let verdict = {
-                let text = verdict_text(frame.verdict.as_deref(), frame.panning);
-                if text.is_empty() {
-                    translate("Not measured yet")
-                } else {
-                    text
-                }
-            };
+            // No verdict yet is shown as no verdict (the row keeps its fixed
+            // height, blank): a guessed "Not measured yet" read as a result.
+            let verdict = verdict_text(frame.verdict.as_deref(), frame.panning);
+            let has_verdict = !verdict.is_empty();
             ScanLaneRow {
                 key: lane_key(worker).into(),
                 worker_label: worker_label.into(),
@@ -687,9 +710,18 @@ fn lane_rows(
                 has_stars: frame.stars.is_some(),
                 stars_aria: stars_aria(frame.stars).into(),
                 verdict: verdict.into(),
+                has_verdict,
                 detections: detections_line(frame.boxes.len()).into(),
+                has_detections: !frame.boxes.is_empty(),
+                thumb_pending,
+                show_legend,
                 legend: model(legend),
-                empty: empty_line(lane_state, &lane_text, &frame.file).into(),
+                empty: if has_image {
+                    String::new()
+                } else {
+                    empty_line(lane_state, &lane_text, &frame.file, thumb_pending)
+                }
+                .into(),
                 aria: aria.into(),
             }
         })
@@ -725,6 +757,10 @@ fn recent_rows(
     strip_items(&[], recent, STRIP)
         .into_iter()
         .filter_map(|item| item.frame)
+        // A finished frame joins the strip only once its picture has decoded:
+        // a "Making the thumbnail" plate would sit there for the whole scan
+        // whenever the decode lagged, so the slot waits for the frame itself.
+        .filter(|frame| images.contains_key(&frame.image_id))
         .map(|frame| {
             let image = images.get(&frame.image_id).cloned().unwrap_or_default();
             let verdict = verdict_text(Some(&frame.verdict), frame.panning.unwrap_or(false));
@@ -746,7 +782,7 @@ fn recent_rows(
             ScanRecentRow {
                 image_id: frame.image_id as i32,
                 image: image.clone(),
-                has_image: images.contains_key(&frame.image_id) && !frame.thumb_url.is_empty(),
+                has_image: images.contains_key(&frame.image_id),
                 verdict: verdict_line.into(),
                 label: frame
                     .label
@@ -911,6 +947,27 @@ impl Ctl {
         phase: String,
         waiting: String,
     ) {
+        // Remember every payload thumbnail that is already a real file: the
+        // engine writes the live JPEG before its database row names it.
+        {
+            let mut paths = self.thumb_paths.borrow_mut();
+            for worker in &workers {
+                if let Some(current) = &worker.current {
+                    if let Some(url) = current.thumb_url.as_deref() {
+                        let path = PathBuf::from(url);
+                        if current.image_id > 0 && path.is_file() {
+                            paths.insert(current.image_id, path);
+                        }
+                    }
+                }
+            }
+            for frame in &recent {
+                let path = PathBuf::from(&frame.thumb_url);
+                if frame.image_id > 0 && path.is_file() {
+                    paths.insert(frame.image_id, path);
+                }
+            }
+        }
         *self.workers.borrow_mut() = workers;
         *self.recent.borrow_mut() = recent;
         self.paused.set(paused);
@@ -955,7 +1012,8 @@ impl Ctl {
             },
         );
         let images = self.images.borrow();
-        let rows = lane_rows(&active.lanes, &recent, &images, self.paused.get());
+        let pending: HashSet<i64> = self.held.borrow().keys().copied().collect();
+        let rows = lane_rows(&active.lanes, &recent, &images, &pending, self.paused.get());
         let recent_rows = recent_rows(&recent, &images);
         let tiles = worker_grid_mode(rows.len() as f64, false, density) == "tiles";
         let (columns, rail_under) = grid_columns(app, tiles);
@@ -1090,24 +1148,29 @@ impl Ctl {
             .unwrap_or(0);
         scan.set_cores(cores as i32);
         scan.set_has_limits(cores > 0);
+        // Ask for every frame the run holds — from the raw lanes and recent
+        // list, not the drawn rows: the strip now waits for decoded frames,
+        // and its decoders must still be fed.
+        let mut ids: Vec<i64> = active
+            .lanes
+            .iter()
+            .filter_map(|worker| {
+                worker.current.as_ref().map(|current| current.image_id).or_else(|| {
+                    let file = worker.file.as_deref()?;
+                    recent
+                        .iter()
+                        .find(|frame| frame.file.as_deref() == Some(file))
+                        .map(|frame| frame.image_id)
+                })
+            })
+            .chain(recent.iter().map(|frame| frame.image_id))
+            .filter(|id| *id > 0)
+            .collect();
         drop(images);
         drop(recent);
         drop(workers);
-        // Ask for every frame the new rows name, so a lane that arrives decodes
-        // its picture without waiting for the next run.
-        let ids: Vec<i64> = app
-            .global::<ScanWorkersState>()
-            .get_lanes()
-            .iter()
-            .map(|lane| lane.image_id as i64)
-            .chain(
-                app.global::<ScanWorkersState>()
-                    .get_recent()
-                    .iter()
-                    .map(|frame| frame.image_id as i64),
-            )
-            .filter(|id| *id > 0)
-            .collect();
+        ids.sort_unstable();
+        ids.dedup();
         if on_scan(app) {
             for id in ids {
                 self.request_thumb(id);
@@ -1132,6 +1195,14 @@ impl Ctl {
     }
 
     fn thumb_path(&self, id: i64) -> Option<PathBuf> {
+        // The payload's own file first (written live, before the row names
+        // it), then the engine's recorded path, asked again each time so a
+        // row that lands late is picked up on the next refresh.
+        if let Some(path) = self.thumb_paths.borrow().get(&id) {
+            if path.is_file() {
+                return Some(path.clone());
+            }
+        }
         self.engine
             .borrow()
             .as_ref()
@@ -1225,12 +1296,45 @@ impl Ctl {
             worker.file.hash(&mut hasher);
             worker.step.hash(&mut hasher);
             worker.waiting_for.hash(&mut hasher);
+            worker.lane.hash(&mut hasher);
+            worker.has_current.hash(&mut hasher);
+            // The frame the lane holds: thumb, boxes, AF and verdict land
+            // within one step while stage/file/step stand still, and the old
+            // fingerprint missed every one of them — lanes sat on
+            // "Preparing the frame…" with the thumbnail already on disk.
+            let current = &worker.current;
+            current.image_id.hash(&mut hasher);
+            current.file.hash(&mut hasher);
+            current.step.hash(&mut hasher);
+            current.thumb_url.hash(&mut hasher);
+            current.boxes.row_count().hash(&mut hasher);
+            for land_box in current.boxes.iter() {
+                land_box.cls.hash(&mut hasher);
+                land_box.conf.to_bits().hash(&mut hasher);
+                land_box.x1.to_bits().hash(&mut hasher);
+                land_box.y1.to_bits().hash(&mut hasher);
+                land_box.x2.to_bits().hash(&mut hasher);
+                land_box.y2.to_bits().hash(&mut hasher);
+            }
+            current.has_af.hash(&mut hasher);
+            current.af_x1.to_bits().hash(&mut hasher);
+            current.af_y1.to_bits().hash(&mut hasher);
+            current.af_x2.to_bits().hash(&mut hasher);
+            current.af_y2.to_bits().hash(&mut hasher);
+            current.af_kind.hash(&mut hasher);
+            current.stars.hash(&mut hasher);
+            current.verdict.hash(&mut hasher);
+            current.panning.hash(&mut hasher);
         }
         live.get_recent().row_count().hash(&mut hasher);
         for frame in live.get_recent().iter() {
             frame.image_id.hash(&mut hasher);
+            frame.thumb_url.hash(&mut hasher);
+            frame.file.hash(&mut hasher);
+            frame.label.hash(&mut hasher);
             frame.verdict.hash(&mut hasher);
             frame.stars.hash(&mut hasher);
+            frame.boxes.row_count().hash(&mut hasher);
         }
         (((now / 1_000.0) as u64) * 31).hash(&mut hasher);
         let fingerprint = hasher.finish();
@@ -1584,7 +1688,7 @@ mod tests {
         let recorder = Arc::new(Recorder::default());
         let exec: Rc<RefCell<Option<Exec>>> =
             Rc::new(RefCell::new(Some(Exec::new(recorder.clone()))));
-        crate::screens::scan::install(&app, Some(state));
+        crate::screens::scan::install(&app, Some(state), exec.clone());
         crate::screens::scan_flow::install(&app, Some(state), exec.clone());
         let ctl = install(&app, Some(state), exec);
         settle(&app);
@@ -1649,7 +1753,7 @@ mod tests {
         shell.set_side_hidden(false);
         shell.set_side_width(248.0);
         let exec: Rc<RefCell<Option<Exec>>> = Rc::new(RefCell::new(None));
-        crate::screens::scan::install(&app, Some("running-details"));
+        crate::screens::scan::install(&app, Some("running-details"), exec.clone());
         crate::screens::scan_flow::install(&app, Some("running-details"), exec.clone());
         let ctl = install(&app, Some("running-details"), exec);
         ctl.sync(&app);
@@ -1728,6 +1832,123 @@ mod tests {
         let first = scan.get_lanes().row_data(0).unwrap();
         assert!(at(&app, &first.aria).is_some(), "the first lane is named");
         assert!(ctl.limits.borrow().is_some());
+    }
+
+    #[test]
+    fn unmeasured_lanes_carry_no_placeholder_verdict_stars_or_legend() {
+        let (app, ctl, _) = page("running-details");
+        let scan = app.global::<ScanWorkersState>();
+        // Worker 06 (read, busy, no frame picked up yet): no verdict, no
+        // stars, no detections and no legend — blank fixed rows, never
+        // guessed results.
+        let first = scan
+            .get_lanes()
+            .iter()
+            .find(|lane| lane.worker_label == "Worker 06")
+            .expect("the read lane with no frame yet");
+        assert!(!first.has_verdict);
+        assert_eq!(first.verdict, "");
+        assert!(!first.has_stars);
+        assert_eq!(first.stars, "");
+        assert!(!first.has_detections);
+        assert_eq!(first.detections, "");
+        assert!(!first.show_legend, "no picture, no legend");
+        assert_eq!(first.legend.row_count(), 0);
+        assert!(!first.has_image);
+        // The waiting lane holds no frame at all.
+        let waiting = scan
+            .get_lanes()
+            .iter()
+            .find(|lane| lane.state == "waiting")
+            .expect("the fixture has a waiting lane");
+        assert_eq!(waiting.file, "");
+        assert!(!waiting.has_detections);
+        assert_eq!(waiting.detections, "");
+        // Once Worker 01's picture lands (it has boxes), its legend appears.
+        let detect = scan
+            .get_lanes()
+            .iter()
+            .find(|lane| lane.worker_label == "Worker 01")
+            .expect("the detect lane");
+        assert!(detect.has_detections);
+        assert!(!detect.show_legend, "still no picture, still no legend");
+        ctl.images
+            .borrow_mut()
+            .insert(detect.image_id as i64, slint::Image::default());
+        ctl.sync(&app);
+        settle(&app);
+        let decoded = scan
+            .get_lanes()
+            .iter()
+            .find(|lane| lane.worker_label == "Worker 01")
+            .expect("the detect lane");
+        assert!(decoded.has_image);
+        assert!(decoded.show_legend);
+        assert!(decoded.legend.row_count() > 0);
+    }
+
+    /// Alignment audit: every lane card in a grid row shares one height and
+    /// one set of sub-row offsets (stars row measured here), so the file,
+    /// step bar and result rows line up card to card.
+    #[test]
+    fn lane_cards_share_one_height_and_sub_row_offsets() {
+        use i_slint_backend_testing::ElementRoot;
+        use std::ops::ControlFlow;
+        let (app, ctl, _) = page("running-details");
+        // Tiles at 8 lanes; give every lane a picture so all rows draw.
+        for lane in app.global::<ScanWorkersState>().get_lanes().iter() {
+            if lane.image_id > 0 {
+                ctl.images
+                    .borrow_mut()
+                    .insert(lane.image_id as i64, slint::Image::default());
+            }
+        }
+        ctl.sync(&app);
+        settle(&app);
+        let scan = app.global::<ScanWorkersState>();
+        let cards: Vec<(String, (LogicalPosition, LogicalSize))> = scan
+            .get_lanes()
+            .iter()
+            .map(|lane| (lane.worker_label.to_string(), at(&app, &lane.aria).unwrap()))
+            .collect();
+        let heights: Vec<f32> = cards.iter().map(|(_, (_, size))| size.height).collect();
+        assert!(
+            heights.windows(2).all(|pair| (pair[0] - pair[1]).abs() < 0.5),
+            "every card one height, got {heights:?} for {cards:?}"
+        );
+        // Stars rows: accessible label is the stars word or "Not rated yet".
+        let mut star_offsets: Vec<(String, f32, f32)> = Vec::new();
+        app.root_element().visit_descendants(|element| {
+            if let Some(label) = element.accessible_label() {
+                if label == "Not rated yet" || label.ends_with(" stars") {
+                    let pos = element.absolute_position();
+                    // Offset from the card that contains it (nearest card top <= pos.y).
+                    let card = cards
+                        .iter()
+                        .filter(|(_, (top, size))| {
+                            pos.x >= top.x - 1.0
+                                && pos.x <= top.x + size.width
+                                && pos.y >= top.y - 1.0
+                                && pos.y <= top.y + size.height
+                        })
+                        .max_by_key(|(_, (top, _))| (top.y * 1000.0) as i64);
+                    if let Some((name, (top, _))) = card {
+                        star_offsets.push((name.clone(), pos.x - top.x, pos.y - top.y));
+                    }
+                }
+            }
+            ControlFlow::<()>::Continue(())
+        });
+        assert!(star_offsets.len() >= 4, "star rows found: {star_offsets:?}");
+        let y0 = star_offsets[0].2;
+        let x0 = star_offsets[0].1;
+        for (name, dx, dy) in &star_offsets {
+            assert!(
+                (dy - y0).abs() < 0.5 && (dx - x0).abs() < 0.5,
+                "{name} stars at offset ({dx},{dy}), expected ({x0},{y0}); all {star_offsets:?}"
+            );
+        }
+        eprintln!("ALIGN heights={heights:?} stars={star_offsets:?}");
     }
 
     #[test]
@@ -1835,8 +2056,18 @@ mod tests {
 
     #[test]
     fn the_recent_strip_lists_the_finished_frames_newest_first() {
-        let (app, _, _) = page("running-details");
+        let (app, ctl, _) = page("running-details");
         let scan = app.global::<ScanWorkersState>();
+        // Frames join the strip only once their picture has decoded: with
+        // no thumbnails landed the strip is absent, not a row of plates.
+        assert!(!scan.get_has_recent(), "undecoded frames leave the slot out");
+        for frame in fixture_recent() {
+            ctl.images
+                .borrow_mut()
+                .insert(frame.image_id, slint::Image::default());
+        }
+        ctl.sync(&app);
+        settle(&app);
         assert!(scan.get_has_recent());
         assert_eq!(scan.get_recent().row_count(), 6);
         assert_eq!(scan.get_recent_note(), "newest first");

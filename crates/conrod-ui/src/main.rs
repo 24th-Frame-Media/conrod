@@ -17,6 +17,8 @@ slint::include_modules!();
 
 mod bridge;
 mod capture;
+#[path = "shell/activity.rs"]
+mod activity;
 #[path = "shell/chrome.rs"]
 mod chrome;
 mod color;
@@ -240,7 +242,7 @@ fn run() -> Result<(), String> {
             &app, cli.frames, cli.panes, &root,
         ));
     }
-    screens::scan::install(&app, cli.state.as_deref());
+    screens::scan::install(&app, cli.state.as_deref(), exec.clone());
     screens::scan_flow::install(&app, cli.state.as_deref(), exec.clone());
     // The Library page (L49a) is installed on every run (L36a): start-up
     // lands there without `--page`, and its cards navigate from there. Its
@@ -264,6 +266,10 @@ fn run() -> Result<(), String> {
     // fixture states as the flow, and the live feed once the engine opens.
     let scan_workers = screens::scan_workers::install(&app, cli.state.as_deref(), exec.clone());
     screens::identify::install(&app, cli.state.as_deref(), exec.clone());
+    // The sidebar activity block: fed from Status every tick by the shell
+    // heartbeat below.
+    let activity_ctl = activity::install(&app, exec.clone());
+    activity::register(&activity_ctl);
 
     // Frames drawn, for the snapshot's idle test.
     capture::install(&app);
@@ -654,6 +660,7 @@ fn run() -> Result<(), String> {
         let weak = app.as_weak();
         let shell = shell.clone();
         let adopted = adopted.clone();
+        let activity_ctl = activity_ctl.clone();
         tick.start(
             slint::TimerMode::Repeated,
             Duration::from_millis(250),
@@ -717,114 +724,7 @@ fn run() -> Result<(), String> {
                 // model readiness is not in `Status`, so an idle badge
                 // reads Ready until a setup lane feeds it the model rows).
                 refresh_crumbs(&app, &mut state);
-                {
-                    let shell = app.global::<Shell>();
-                    let tasks: Vec<conrod_view::types::Task> = status
-                        .get_tasks()
-                        .iter()
-                        .map(|task| conrod_view::types::Task {
-                            id: task.id as i64,
-                            label: task.label.to_string(),
-                            detail: task.detail.to_string(),
-                            state: task.state.to_string(),
-                            done: task.done as i64,
-                            total: task.total as i64,
-                            elapsed: Some(task.elapsed as f64),
-                            eta: (task.eta >= 0.0).then_some(task.eta as f64),
-                            error: (!task.error.is_empty()).then(|| task.error.to_string()),
-                            parked: None,
-                            stage_parked: None,
-                        })
-                        .collect();
-                    let health = conrod_view::health::health_status(Some(&tasks), None);
-                    let running = tasks
-                        .iter()
-                        .any(|task| task.state == "running" || task.state == "paused");
-                    let active_job = status.get_active_job();
-                    // While a run is up the block names its album: the
-                    // shell's active job, or the worker page's own album
-                    // word (an identify run has no shell active job, and
-                    // the block used to read "Identifying · Identifying").
-                    let page_album = match state.page {
-                        Page::Scan => app.global::<ScanState>().get_album().to_string(),
-                        Page::Identify => app.global::<IdentifyState>().get_album().to_string(),
-                        _ => String::new(),
-                    };
-                    let label = if running && active_job >= 0 {
-                        shell
-                            .get_albums()
-                            .iter()
-                            .find(|album| album.id == active_job)
-                            .map(|album| album.label.to_string())
-                            .unwrap_or_else(|| health.label.clone())
-                    } else if running && !page_album.is_empty() {
-                        page_album
-                    } else {
-                        health.label.clone()
-                    };
-                    let waiting = status.get_queue().row_count();
-                    // The second line: the stage word with the run's
-                    // counts, or just the counts when the album word is
-                    // absent (never the same word twice).
-                    let task = tasks
-                        .iter()
-                        .find(|task| task.state == "running" || task.state == "paused");
-                    let counts = task
-                        .filter(|task| task.total > 0)
-                        .map(|task| {
-                            format!(
-                                "{} of {}",
-                                conrod_view::i18n::fmt_number(task.done as f64),
-                                conrod_view::i18n::fmt_number(task.total as f64)
-                            )
-                        })
-                        .unwrap_or_default();
-                    let label_now = label.clone();
-                    let step = if running {
-                        match (health.label.is_empty(), counts.is_empty()) {
-                            (false, false) if health.label != label_now => {
-                                format!("{} · {}", health.label, counts)
-                            }
-                            (false, true) if health.label != label_now => health.label.clone(),
-                            (_, false) => counts,
-                            _ => String::new(),
-                        }
-                    } else if waiting > 0 {
-                        conrod_view::i18n::tn(
-                            "{count} album waiting",
-                            "{count} albums waiting",
-                            waiting as f64,
-                            Some(&[("count", waiting.to_string())]),
-                            None,
-                        )
-                    } else {
-                        String::new()
-                    };
-                    shell.set_activity_label(label.into());
-                    shell.set_activity_step(step.into());
-                    shell.set_activity_tone(health.tone.into());
-                    let lines: Vec<ActivityLine> = tasks
-                        .iter()
-                        .map(|task| {
-                            let detail = match &task.error {
-                                Some(error) if !error.is_empty() => error.clone(),
-                                _ if !task.detail.is_empty() => task.detail.clone(),
-                                _ if task.total > 0 => format!(
-                                    "{} of {}",
-                                    conrod_view::i18n::fmt_number(task.done as f64),
-                                    conrod_view::i18n::fmt_number(task.total as f64)
-                                ),
-                                _ => String::new(),
-                            };
-                            ActivityLine {
-                                label: conrod_view::health::work_label(&task.label).into(),
-                                state: task.state.clone().into(),
-                                detail: detail.into(),
-                            }
-                        })
-                        .collect();
-                    shell.set_activity_lines(model(lines));
-                }
+                activity_ctl.refresh(&app);
                 state.prefs.flush_if_due(Instant::now());
             },
         );

@@ -215,6 +215,8 @@ component NoticeCard inherits Rectangle {
 // The hero card: eyebrow, album, one sentence, the state and its actions, the
 // overall bar and the counts the run already has.
 component HeroCard inherits Rectangle {
+    // Found-row cells per line: 7 on a wide card, 4 (a second row) narrow.
+    property <int> found-cols: self.width >= 1000px ? 7 : 4;
     height: body.preferred-height + 34px;
     border-radius: Theme.radius-lg;
     border-width: 1px;
@@ -372,19 +374,27 @@ component HeroCard inherits Rectangle {
             height: 1px;
             background: Theme.border;
         }
-        if ScanState.found.length > 0: HorizontalLayout {
+        // One grid of equal cells: every pair starts on the same column x,
+        // label and value baseline-aligned at the cell's bottom. Seven
+        // columns on a wide card, four (two rows) on a narrow one — measured
+        // from the card itself (`root.found-cols`), so it tracks the window.
+        if ScanState.found.length > 0: GridLayout {
             width: 100%;
-            spacing: 24px;
-            alignment: start;
-            cross-axis-alignment: end;
+            spacing: 16px;
             Text {
+                col: 0;
+                row: 0;
                 height: 24px;
                 text: @tr("Found so far");
                 color: Theme.text-muted;
                 font-size: Theme.font-sm;
                 vertical-alignment: bottom;
+                overflow: elide;
             }
-            for item in ScanState.found: HorizontalLayout {
+            for item[i] in ScanState.found: HorizontalLayout {
+                col: Math.mod(i + 1, root.found-cols);
+                row: (i + 1) / root.found-cols;
+                height: 24px;
                 spacing: 8px;
                 alignment: start;
                 cross-axis-alignment: end;
@@ -394,6 +404,7 @@ component HeroCard inherits Rectangle {
                     color: Theme.text-muted;
                     font-size: Theme.font-sm;
                     vertical-alignment: bottom;
+                    overflow: elide;
                 }
                 Text {
                     height: 24px;
@@ -417,7 +428,9 @@ component StepStrip inherits HorizontalLayout {
     spacing: 4px;
     for step in ScanState.steps: VerticalLayout {
         horizontal-stretch: 1;
-        min-width: 46px;
+        // React's `flex: 1 0 96px`: a step never squeezes its name into an
+        // ellipsis; the strip scrolls sideways instead (see LivePage).
+        min-width: 92px;
         spacing: 3px;
         // A skipped step still has to be read: dim it, never hide it.
         opacity: step.off ? 0.55 : 1;
@@ -563,8 +576,9 @@ component BannerCard inherits Rectangle {
     }
 }
 
-// Closed by default, as the React `<details>` is. Its body is the handoff for
-// the two other lanes and draws no content here.
+// Closed by default, as the React `<details>` is. Its body is the flowchart
+// alone, as React draws it: the workers and the recent strip sit above the
+// fold, in the page's own stack.
 component DetailsFold inherits VerticalLayout {
     spacing: 0px;
     Rectangle {
@@ -610,29 +624,38 @@ component DetailsFold inherits VerticalLayout {
         ScanFlow { // L47b: the flowchart column
             width: 100%;
         }
-        // L48b: a recent card's frame opens its own page in place of the grid.
-        if IdentifyDetailState.picked == "frame": FrameDetailCard {
+    }
+}
+
+// The workers section in React's place: directly under the summary, its
+// heading and grid on the left sharing the top edge with the worker-count
+// rail on the right (stacked under the grid on a narrow page). A picked
+// frame opens its own page here, as React's picked detail replaces the grid.
+component WorkersSection inherits VerticalLayout {
+    spacing: Theme.space-4;
+    width: 100%;
+    if IdentifyDetailState.picked == "frame": FrameDetailCard {
+        width: 100%;
+    }
+    if IdentifyDetailState.picked != "frame" && ScanWorkersState.rail-under: VerticalLayout {
+        width: 100%;
+        spacing: Theme.space-4;
+        ScanWorkers {
             width: 100%;
         }
-        if IdentifyDetailState.picked != "frame" && ScanWorkersState.rail-under: VerticalLayout { // L47c: the worker lanes, the rail under them
+        WorkerPanel {
             width: 100%;
-            spacing: Theme.space-4;
-            ScanWorkers {
-                width: 100%;
-            }
-            WorkerPanel {
-                width: 100%;
-            }
         }
-        if IdentifyDetailState.picked != "frame" && !ScanWorkersState.rail-under: HorizontalLayout { // L47c: the worker lanes and the worker-count rail
-            width: 100%;
-            spacing: Theme.space-4;
-            ScanWorkers {
-                horizontal-stretch: 1;
-            }
-            WorkerPanel {
-                width: 264px;
-            }
+    }
+    if IdentifyDetailState.picked != "frame" && !ScanWorkersState.rail-under: HorizontalLayout {
+        width: 100%;
+        spacing: Theme.space-4;
+        cross-axis-alignment: start;
+        ScanWorkers {
+            horizontal-stretch: 1;
+        }
+        WorkerPanel {
+            width: 264px;
         }
     }
 }
@@ -661,7 +684,18 @@ component LivePage inherits Rectangle {
                 padding-bottom: 24px;
                 spacing: Theme.space-4;
                 HeroCard {}
-                StepStrip {}
+                // The strip scrolls sideways on a narrow window instead of
+                // ellipsising step names (React's `overflow-x: auto`).
+                Flickable {
+                    width: 100%;
+                    height: 52px;
+                    interactive: true;
+                    StepStrip {
+                        x: 0px;
+                        width: max(parent.width, 920px);
+                        height: 52px;
+                    }
+                }
                 if ScanState.holds.length > 0: HoldsRow {}
                 if ScanState.has-queue: QueueLock {}
                 if ScanState.has-failed: BannerCard {
@@ -680,9 +714,14 @@ component LivePage inherits Rectangle {
                     primary-action: true;
                     acted => { ScanState.review(); }
                 }
-                // L47c: the "Just finished" recent strip sits between the
-                // summary and the fold, as React draws it.
-                ScanRecentStrip {}
+                // React's order (`Ingest.tsx`): the workers grid with its
+                // rail, then the finished strip, then the Details fold.
+                // The strip is instantiated only once decoded frames exist,
+                // so an empty strip leaves no void in the stack.
+                WorkersSection {}
+                if ScanWorkersState.has-recent: ScanRecentStrip {
+                    width: 100%;
+                }
                 DetailsFold {}
             }
         }
