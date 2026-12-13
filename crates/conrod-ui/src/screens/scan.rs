@@ -1,10 +1,11 @@
 //! The Scan page (`--page scan`), split lane L47a.
 //!
 //! It draws the notice cards a non-running album gets (queued, stopped, done,
-//! failed) and, while a run is live, the Studio header (L80), the vertical
-//! stage list, the holds, the queue, the failed stages and the summary, with
-//! the worker lanes (L47c) in the centre column and their rail at the right.
-//! The flowchart (L47b) is the Details fold at the bottom.
+//! failed), the idle empty state before any run exists, and, while a run is
+//! live, the Studio header (L80), the vertical stage list, the holds, the
+//! queue, the failed stages and the summary, with the worker lanes (L47c) in
+//! the centre column and their rail at the right. The flowchart (L47b) is the
+//! Details fold at the bottom.
 //!
 //! Every decision comes from the ported conrod-view modules: `scan_view` picks
 //! the notice, `ingest_phase` names the phase, `overall_count`/`estimate_eta`
@@ -48,14 +49,15 @@ use std::rc::Rc;
 
 /// Fill the page's model and wire its controls. `state` is `--state`: a notice
 /// name (`queued`, `stopped`, `done`, `error`), the running fixture (`running`),
-/// or the fixture with the holds/queue/failure blocks (`holds`). `demo` is a
-/// `--mock` run (no `--state`) or any explicit `--state` snapshot: only a demo
-/// may draw the fixture. A real run (no `--mock`, no `--state`) starts on the
-/// idle engine's empty page and then follows the engine's `ScanLive`.
+/// the idle page (`idle`), or the fixture with the holds/queue/failure blocks
+/// (`holds`). `demo` is a `--mock` run (no `--state`) or any explicit `--state`
+/// snapshot: only a demo may draw the fixture. A real run (no `--mock`, no
+/// `--state`) starts on the idle page and then follows the engine's `ScanLive`.
 pub fn install(app: &App, state: Option<&str>, exec: Rc<RefCell<Option<Exec>>>, demo: bool) {
     wire(app, exec);
     if demo {
         match state.unwrap_or("running") {
+            "idle" => show_idle(app),
             "queued" => show_queued(app),
             "stopped" => show_stopped_notice(
                 app,
@@ -77,17 +79,33 @@ pub fn install(app: &App, state: Option<&str>, exec: Rc<RefCell<Option<Exec>>>, 
     }
 }
 
-/// The idle engine's page: a live-shaped page with no run on it. No album, no
-/// counts, no stages — the follow loop fills it only from a real `ScanLive`.
+/// The idle engine's page: no run at all, so the page is the idle empty state
+/// — a title, one sentence and the way back to the Library. No album, no
+/// counts, no stages, no worker lanes. The follow loop fills a live page only
+/// from a real `ScanLive`.
 fn show_idle(app: &App) {
     let scan = app.global::<ScanState>();
-    scan.set_mode("live".into());
+    scan.set_mode("idle".into());
     clear_notice(&scan);
     clear_live(&scan);
+    clear_idle(&scan);
     scan.set_live(false);
     scan.set_album("".into());
     scan.set_done_count(0);
     scan.set_total_count(0);
+}
+
+fn clear_idle(scan: &ScanState) {
+    scan.set_idle_title(translate("No scan is running").into());
+    scan.set_idle_note(
+        conrod_view::i18n::t(
+            "Start one from an album with {action}, or open a finished album to review what it measured.",
+            Some(&[("action", translate("Scan"))]),
+            None,
+        )
+        .into(),
+    );
+    scan.set_idle_action(translate("Back to Library").into());
 }
 
 fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
@@ -828,6 +846,12 @@ fn apply_progress(
     let has_rate = per_minute >= 0.5 && !matches!(phase, "done" | "stopped" | "idle");
 
     let scan = app.global::<ScanState>();
+    // A run arriving on the idle page replaces it. A notice page keeps its
+    // notice: only an explicit Retry/Resume leaves it (its own callback sets
+    // the mode), so a stale tick never flips a stopped album back to live.
+    if scan.get_mode() == "idle" {
+        scan.set_mode("live".into());
+    }
     scan.set_album(album_label.into());
     scan.set_eyebrow(translate("Import").into());
     scan.set_sentence(sentence.into());
@@ -1243,6 +1267,15 @@ fn wire(app: &App, exec: Rc<RefCell<Option<Exec>>>) {
             app.global::<Shell>().invoke_set_page("library".into());
         }
     });
+    // The idle page's only control. It leaves the page the same way the
+    // notices' Library button does, so a dead end never needs the sidebar.
+    let weak = app.as_weak();
+    app.global::<ScanState>().on_idle_action_clicked(move || {
+        if let Some(app) = weak.upgrade() {
+            app.global::<ScanState>().set_last_action("library".into());
+            app.global::<Shell>().invoke_set_page("library".into());
+        }
+    });
     let weak = app.as_weak();
     {
         let exec = exec.clone();
@@ -1487,7 +1520,7 @@ mod tests {
             AccessibleRole::Tab,
             AccessibleRole::TextInput,
         ];
-        for state in ["running", "holds", "queued", "stopped", "done", "error"] {
+        for state in ["idle", "running", "holds", "queued", "stopped", "done", "error"] {
             let app = page(state);
             let mut counted = 0;
             let mut unnamed = Vec::new();
@@ -1511,7 +1544,10 @@ mod tests {
                 }
                 ControlFlow::Continue(())
             });
-            assert!(counted >= 2, "{state}: only {counted} controls");
+            // The idle page carries one control (the way back to the Library);
+            // every other state carries the run or notice actions.
+            let least = if state == "idle" { 1 } else { 2 };
+            assert!(counted >= least, "{state}: only {counted} controls");
             assert!(unnamed.is_empty(), "controls with no name: {unnamed:#?}");
         }
     }
@@ -1722,7 +1758,7 @@ mod tests {
         install(&app, None, exec, false);
         settle(&app);
         let scan = app.global::<ScanState>();
-        assert_eq!(scan.get_mode(), "live");
+        assert_eq!(scan.get_mode(), "idle");
         assert_eq!(scan.get_album(), "", "the idle page names no fixture album");
         assert!(!scan.get_live(), "no Pause/Stop for a run that is not live");
         assert_eq!(scan.get_sentence(), "");
@@ -1732,6 +1768,14 @@ mod tests {
         assert_eq!(scan.get_steps().row_count(), 0);
         assert_eq!(scan.get_found().row_count(), 0);
         assert_eq!(scan.get_holds().row_count(), 0);
+        assert!(
+            at(&app, "Pause").is_none() && at(&app, "Stop").is_none(),
+            "the idle page has no run controls"
+        );
+        assert!(
+            at(&app, "Details").is_none(),
+            "the idle page has no details fold"
+        );
         // The follow loop on the still-idle engine changes nothing.
         let history = Arc::new(Mutex::new(Vec::new()));
         let started = Arc::new(Mutex::new(None));
@@ -1748,6 +1792,67 @@ mod tests {
         assert!(!applied);
         assert_eq!(app.global::<ScanState>().get_album(), "");
         assert_eq!(app.global::<ScanState>().get_steps().row_count(), 0);
+    }
+
+    /// The idle page is a single, titled empty state: no header card, no
+    /// stage list, no worker lanes and no blank controls, and its one action
+    /// goes back to the Library.
+    #[test]
+    fn the_idle_page_points_back_to_the_library() {
+        let app = page("idle");
+        let scan = app.global::<ScanState>();
+        assert_eq!(scan.get_mode(), "idle");
+        assert!(
+            scan.get_idle_title().contains("No scan is running"),
+            "{}",
+            scan.get_idle_title()
+        );
+        assert!(
+            scan.get_idle_note().contains("album"),
+            "{}",
+            scan.get_idle_note()
+        );
+        assert!(at(&app, "Back to Library").is_some());
+        assert!(
+            at(&app, "Reading").is_none() && at(&app, "Throughput").is_none(),
+            "the idle page draws no empty live cards"
+        );
+        click_label(&app, "Back to Library");
+        assert_eq!(scan.get_last_action(), "library");
+    }
+
+    /// A real run that starts after the idle page replaces it with the live
+    /// page, so idle is a state the page leaves, not a hidden live page.
+    #[test]
+    fn a_live_run_replaces_the_idle_page() {
+        let app = page("idle");
+        assert_eq!(app.global::<ScanState>().get_mode(), "idle");
+        let history = Arc::new(Mutex::new(Vec::new()));
+        let started = Arc::new(Mutex::new(None));
+        let (mut applied, mut last_job) = (false, -1);
+        let live = app.global::<ScanLive>();
+        live.set_job_id(7);
+        live.set_state("running".into());
+        live.set_stage("detect".into());
+        live.set_stage_index(1);
+        live.set_stage_count(2);
+        live.set_done(25);
+        live.set_total(100);
+        drop(live);
+        follow_tick(
+            &app,
+            &history,
+            &started,
+            &mut applied,
+            &mut last_job,
+            1_000.0,
+            true,
+        );
+        let scan = app.global::<ScanState>();
+        assert!(applied);
+        assert_eq!(scan.get_mode(), "live");
+        assert!(at(&app, "Pause").is_some());
+        assert!(at(&app, "Stop").is_some());
     }
 
     /// The demo path is unchanged: `--mock` with no `--state` still draws the
@@ -1912,6 +2017,7 @@ mod tests {
         assert_eq!(scan.get_total_count(), 0);
         assert_eq!(scan.get_steps().row_count(), 0);
         assert!(!scan.get_live());
+        assert_eq!(scan.get_mode(), "idle");
     }
 
     #[test]

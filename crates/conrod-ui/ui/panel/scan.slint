@@ -13,11 +13,12 @@
 // `src/screens/scan.rs` fills every model from the ported conrod-view logic.
 // Below 1080 px the rail drops under the body; below 700 px the stage list
 // narrows to a dot-and-number column. The page scrolls, so the 900x620
-// minimum window loses nothing.
+// minimum window loses nothing. With no run at all the page is the idle
+// empty state: one sentence and the way back to the Library.
 
 import { Theme } from "../theme.slint";
 import {
-    Button, ButtonKind, Icon, ProgressBar, ScrollPane, TipArea,
+    Button, ButtonKind, EmptyState, Icon, ProgressBar, ScrollPane, TipArea,
 } from "../controls.slint";
 import { ScanFlow } from "scan-flow.slint";
 import { ScanRecentStrip, ScanWorkers, ScanWorkersState } from "scan-workers.slint";
@@ -66,9 +67,13 @@ export struct ScanFailedRow {
 /// Everything L47a draws. The controller fills it from the ported scan view,
 /// phase, sentence and ETA logic; the Slint tree only lays it out.
 export global ScanState {
-    /// "live" for the running page, "notice" for a queued, stopped, done or
-    /// failed album.
-    in-out property <string> mode: "live";
+    /// "idle" when no scan is running, "live" for the running page, "notice"
+    /// for a queued, stopped, done or failed album.
+    in-out property <string> mode: "idle";
+    /// The idle page, before any run exists.
+    in-out property <string> idle-title: "No scan is running";
+    in-out property <string> idle-note;
+    in-out property <string> idle-action: "Back to Library";
     /// "queued" | "stopped" | "done" | "error".
     in-out property <string> notice-tone: "queued";
     in-out property <string> notice-title;
@@ -137,6 +142,7 @@ export global ScanState {
     callback retry();
     callback review();
     callback library();
+    callback idle-action-clicked();
     callback unqueue(int);
     callback resume-stage(string);
     callback undo-skip(string);
@@ -903,10 +909,30 @@ component NoticePage inherits Rectangle {
     }
 }
 
+// The idle page: no run, no album, no workers. One centred sentence and the
+// way back to the Library, as Identify's idle page does for Review.
+component IdlePage inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: Theme.canvas;
+    EmptyState {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        icon: @image-url("../icons/images.svg");
+        title: ScanState.idle-title;
+        text: ScanState.idle-note;
+        action-text: ScanState.idle-action;
+        action => { ScanState.idle-action-clicked(); }
+    }
+}
+
 export component ScanPage inherits Rectangle {
     width: 100%;
     height: 100%;
     background: Theme.canvas;
+    if ScanState.mode == "idle": IdlePage {}
     if ScanState.mode == "notice": NoticePage {}
-    if ScanState.mode != "notice": LivePage {}
+    if ScanState.mode == "live": LivePage {}
 }
