@@ -1687,9 +1687,10 @@ fn install_shell(app: &App, shell: Rc<RefCell<ShellState>>) {
     }
 
     {
-        // React's `openJob`: the page comes from `openJobPage`, which sends a
-        // live, queued, stopped or errored album to Scan and the rest to
-        // Review.
+        // React's `openJob`: the page comes from `openJobPage`. A live,
+        // waiting or empty album opens its worker screen; a stopped album
+        // with frames already read opens what those frames are for, Review.
+        // Its "Resume scan" action still goes to Scan (`on_open_scan`).
         let weak = app.as_weak();
         let state = shell.clone();
         app.global::<Shell>().on_open_job(move |id| {
@@ -1700,16 +1701,20 @@ fn install_shell(app: &App, shell: Rc<RefCell<ShellState>>) {
             // engine's now, not the list as it stood at start-up.
             let mut state = state.borrow_mut();
             refresh_albums(&app, &mut state, true);
-            let status = app
+            let album = app
                 .global::<Shell>()
                 .get_albums()
                 .iter()
-                .find(|album| album.id == id)
+                .find(|album| album.id == id);
+            let status = album
+                .as_ref()
                 .map(|album| album.status.to_string())
                 .unwrap_or_else(|| "done".to_string());
+            let total = album.as_ref().map_or(0, |album| album.total as i64);
             let job = conrod_view::types::Job {
                 id: id as i64,
                 status,
+                total,
                 ..conrod_view::types::Job::default()
             };
             let active = app.global::<Status>().get_active_job();
@@ -2061,6 +2066,18 @@ fn toggle_every_panel(app: &App, state: &mut ShellState) {
 
 // ── The window's hotkeys ───────────────────────────────────────────
 
+/// Whether a sheet, a modal prompt/confirm, What's new or a text field owns
+/// the keyboard right now. The window's root scope must not take the keys
+/// while one does, or the top layer stops hearing Escape and the field
+/// stops taking letters.
+fn keys_held(app: &App) -> bool {
+    app.global::<Keys>().get_typing()
+        || !app.global::<Shell>().get_sheet().is_empty()
+        || app.get_confirm_open()
+        || app.get_prompt_open()
+        || app.global::<WhatsNewState>().get_open()
+}
+
 /// Wire the root `FocusScope` (`ui/app.slint`) to [`hotkeys`]: ask the table
 /// what the key means and perform the answer. The scope only sends a key that
 /// no page or sheet took; this is React's `useHotkeys` and nothing else.
@@ -2187,7 +2204,9 @@ fn install_hotkeys(app: &App, shell: Rc<RefCell<ShellState>>) {
             }
         }
     });
-    app.invoke_take_hotkeys();
+    if !keys_held(&app) {
+        app.invoke_take_hotkeys();
+    }
 
     // A sheet holding the keyboard asks for `?` (`ChromeKeys`): the same
     // toggle the root scope's own `?` row performs, so the shortcuts sheet
@@ -2203,7 +2222,9 @@ fn install_hotkeys(app: &App, shell: Rc<RefCell<ShellState>>) {
     let weak = app.as_weak();
     app.global::<ChromeKeys>().on_sheet_closed(move || {
         if let Some(app) = weak.upgrade() {
-            app.invoke_take_hotkeys();
+            if !keys_held(&app) {
+                app.invoke_take_hotkeys();
+            }
         }
     });
     // The sheets without a state global of their own (shortcuts, the two
@@ -2775,6 +2796,20 @@ mod tests {
         let app = shell_window();
         let _ctl = screens::library::install(&app, None, None, true);
         // The fixture's done album opens its Review (`openJobPage`).
+        click_label(&app, "Island Classic");
+        assert_eq!(app.global::<AppState>().get_page(), "review");
+        assert_eq!(app.global::<Shell>().get_job(), 2);
+    }
+
+    #[test]
+    fn a_stopped_album_with_frames_opens_review_from_its_card() {
+        // The engine says album 2 is stopped but has read 2141 frames; the
+        // demo wall's card for it must open Review, where the frames are,
+        // not the idle Scan screen. The explicit Resume scan action still
+        // goes to Scan.
+        let (app, _, _) =
+            shell_with_jobs(vec![job_json(2, "Island Classic", "stopped", 2141, 1.0)]);
+        let _ctl = screens::library::install(&app, None, None, true);
         click_label(&app, "Island Classic");
         assert_eq!(app.global::<AppState>().get_page(), "review");
         assert_eq!(app.global::<Shell>().get_job(), 2);

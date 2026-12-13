@@ -1640,6 +1640,10 @@ export component App inherits Window {
                     LibraryPage {
                         width: 100%;
                         height: 100%;
+                        // A sheet, the prompt/confirm or What's new is the
+                        // top layer and owns the keys; the wall stands down.
+                        modal: root.confirm-open || root.prompt-open
+                            || Shell.sheet != "" || WhatsNewState.open;
                     }
                 }
 

@@ -29,14 +29,20 @@ impl Direction {
     }
 }
 
-/// The page a Library card opens on: a live, waiting, stopped or failed scan
-/// opens its worker screen; everything else opens Review.
+/// The page a Library card opens on: a live, waiting or still-empty scan
+/// opens its worker screen; a stopped album that already read frames opens
+/// Review, where those frames are. A stopped album with nothing read opens
+/// Scan, as does an error or an incomplete scan. The card's explicit
+/// "Resume scan" action goes through `on_open_scan` either way.
 pub fn open_job_page(job: Option<&Job>, active_job: Option<i64>) -> &'static str {
     let Some(job) = job else {
         return "Review";
     };
     if active_job == Some(job.id) {
         return "Scan";
+    }
+    if job.status == "stopped" && job.total > 0 {
+        return "Review";
     }
     if ["queued", "scanning", "stopped", "error", "incomplete"].contains(&job.status.as_str()) {
         "Scan"
@@ -344,5 +350,31 @@ mod tests {
             ..job
         };
         assert_eq!(open_job_page(Some(&queued), None), "Scan");
+    }
+
+    #[test]
+    fn a_stopped_album_with_frames_opens_review_but_an_empty_one_opens_scan() {
+        let read = Job {
+            id: 7,
+            status: "stopped".into(),
+            total: 2141,
+            ..Job::default()
+        };
+        // The card body and Enter open what the frames are for, not the
+        // worker screen again; an album stopped before it read anything
+        // still opens Scan, as the explicit "Resume scan" action does.
+        assert_eq!(open_job_page(Some(&read), None), "Review");
+        let empty = Job {
+            total: 0,
+            ..read.clone()
+        };
+        assert_eq!(open_job_page(Some(&empty), None), "Scan");
+        // A stopped album that is scanning again is live, whatever it read.
+        assert_eq!(open_job_page(Some(&read), Some(7)), "Scan");
+        let queued_read = Job {
+            status: "queued".into(),
+            ..read
+        };
+        assert_eq!(open_job_page(Some(&queued_read), None), "Scan");
     }
 }

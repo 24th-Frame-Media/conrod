@@ -16,7 +16,7 @@
 // this file is the page body alone. The global statistics sheet is L49b, so
 // the Statistics button only raises its callback here.
 
-import { AppState } from "../globals.slint";
+import { AppState, Keys } from "../globals.slint";
 import { Theme } from "../theme.slint";
 import {
     Button, ButtonKind, EmptyState, Icon, ScrollPane,
@@ -856,6 +856,18 @@ export component LibraryPage inherits Rectangle {
     width: 100%;
     height: 100%;
     background: Theme.canvas;
+    /// A shell sheet, the prompt, the confirm or What's new is up: the
+    /// modal owns the keyboard, and the wall must not take it back from
+    /// under it. `app.slint` binds this from the window's own flags.
+    in property <bool> modal: false;
+    /// Give the wall the keys only when nothing above it is using them:
+    /// no modal, no text field, and this page actually showing albums.
+    function hand-keys-to-wall() {
+        if (!root.modal && !Keys.typing
+                && AppState.page == "library" && LibraryState.has-albums) {
+            page-keys.focus();
+        }
+    }
     changed width => { LibraryState.resized(self.width, self.height); }
     changed height => { LibraryState.resized(self.width, self.height); }
 
@@ -872,8 +884,8 @@ export component LibraryPage inherits Rectangle {
     changed menu-for-now => {
         if (self.menu-for-now != -1) {
             page-menu-keys.focus();
-        } else if (AppState.page == "library") {
-            page-keys.focus();
+        } else {
+            root.hand-keys-to-wall();
         }
     }
     page-menu-keys := FocusScope {
@@ -905,19 +917,15 @@ export component LibraryPage inherits Rectangle {
     property <string> page-now: AppState.page;
     property <int> grab-now: LibraryState.keys-grab;
     changed page-now => {
-        if (self.page-now == "library" && LibraryState.has-albums) {
-            page-keys.focus();
-        }
+        root.hand-keys-to-wall();
     }
     changed grab-now => {
         if (self.grab-now != 0) {
-            page-keys.focus();
+            root.hand-keys-to-wall();
         }
     }
     init => {
-        if (AppState.page == "library" && LibraryState.has-albums) {
-            page-keys.focus();
-        }
+        root.hand-keys-to-wall();
     }
     page-keys := FocusScope {
         x: 0;
