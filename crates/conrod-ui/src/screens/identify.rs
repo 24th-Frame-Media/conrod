@@ -130,23 +130,16 @@ fn t(text: &str, pairs: &[(&str, String)]) -> String {
     conrod_view::i18n::t(text, Some(pairs), None)
 }
 
-/// Install the fixture or wire the page. `state` is `--state`.
+/// Install the fixture or wire the page. `state` is `--state`, `mock` is
+/// the caller's `--mock` flag.
 ///
-/// The fixture is seeded only on a mock run or under an explicit `--state`
-/// (see [`install_with_seed`]). A live run (`state` unset, not mock) starts
-/// idle -- "no identification is running" -- and lets the live feed fill the
-/// page: seeding the fixture there drew the invented album and subjects over
-/// the real library, and the feed's early return on an idle snapshot never
-/// cleared it. No `conrod-mock` picture is requested on that path.
-pub fn install(app: &App, state: Option<&str>, exec: Rc<RefCell<Option<Exec>>>) {
-    install_with_seed(app, state, false, exec);
-}
-
-/// [`install`] with the seed gate spelled out: `mock` is the caller's
-/// `--mock` flag, so a mock run seeds the fixture even without a `--state`,
-/// and an explicit `--state` always seeds it (a snapshot fixture). The
-/// shell's one-line switch is passing its `cli.mock` here.
-pub fn install_with_seed(
+/// The fixture is seeded only on a mock run or under an explicit `--state`.
+/// A live run (`state` unset, not mock) starts idle -- "no identification
+/// is running" -- and lets the live feed fill the page: seeding the fixture
+/// there drew the invented album and subjects over the real library, and
+/// the feed's early return on an idle snapshot never cleared it. No
+/// `conrod-mock` picture is requested on that path.
+pub fn install(
     app: &App,
     state: Option<&str>,
     mock: bool,
@@ -957,61 +950,27 @@ fn grid_columns(app: &App, tile: bool) -> i32 {
     (((page + 12.0) / (least + 12.0)).floor() as i32).max(1)
 }
 
-/// The picture a lane card shows and its width/height: React's `displayPath`
-/// order (crop, preview, thumbnail), but the first of those that is actually
-/// on disk. A crop file that has not landed yet (the mock album paints crops
-/// in its second pass) must not leave the card on its black placeholder when
-/// the thumbnail -- the same frame -- is already there. A crop is square
-/// (aspect 1, subject centred in it); a preview or thumbnail is the upright
-/// frame at 3:2. The viewfinder cover-centres from this aspect.
-fn lane_picture(item: &IdentifyItemView) -> (String, f32) {
-    for (path, aspect) in [
-        (item.crop_path.as_deref(), 1.0f32),
-        (item.preview_path.as_deref(), 1.5),
-        (item.thumb_path.as_deref(), 1.5),
+/// The picture a lane card shows: React's `displayPath` order (crop, preview,
+/// thumbnail), but the first of those that is actually on disk. A crop file
+/// that has not landed yet (the mock album paints crops in its second pass)
+/// must not leave the card on its black placeholder when the thumbnail --
+/// the same frame -- is already there. No aspect is assumed here: the
+/// viewfinder lets Slint's `cover` fit centre from the decoded picture's
+/// real size, whatever its shape.
+fn picture_of(item: &IdentifyItemView) -> String {
+    for path in [
+        item.crop_path.as_deref(),
+        item.preview_path.as_deref(),
+        item.thumb_path.as_deref(),
     ]
     .into_iter()
-    .filter_map(|(path, aspect)| path.map(|path| (path, aspect)))
+    .flatten()
     {
         if !path.is_empty() && std::path::Path::new(path).exists() {
-            return (path.to_string(), aspect);
+            return path.to_string();
         }
     }
-    let fallback = display_path(Some(item));
-    let aspect = if item.crop_path.as_deref() == Some(fallback.as_str()) {
-        1.0
-    } else {
-        1.5
-    };
-    (fallback, aspect)
-}
-
-/// The centred cover rectangle for a picture of `src_aspect` (width/height)
-/// in a stage: the picture scaled until it covers the stage, centred on
-/// both axes, returned as `(x, y, width, height)` in stage coordinates
-/// (negative origins are the clipped overflow). The viewfinder's Slint
-/// maths mirrors this; `stage_height` below is the stage it fills.
-fn cover_frame(stage_w: f32, stage_h: f32, src_aspect: f32) -> (f32, f32, f32, f32) {
-    let aspect = if src_aspect > 0.0 { src_aspect } else { 1.5 };
-    let stage_h = stage_h.max(1.0);
-    let (width, height) = if aspect >= stage_w / stage_h {
-        (stage_h * aspect, stage_h)
-    } else {
-        (stage_w, stage_w / aspect)
-    };
-    (
-        (stage_w - width) / 2.0,
-        (stage_h - height) / 2.0,
-        width,
-        height,
-    )
-}
-
-/// A lane stage's height for its width: always 16:9, 62 px at the least.
-/// No upper cap -- capping it made wide cards draw an ever-wider slice of
-/// the picture and cut the subject's top and bottom off.
-fn lane_stage_height(stage_w: f32) -> f32 {
-    (stage_w * 9.0 / 16.0).max(62.0)
+    display_path(Some(item))
 }
 
 fn lane_row(
@@ -1193,9 +1152,6 @@ fn lane_row(
     } else {
         translate("Vision")
     };
-    let (picture_path, picture_aspect) = item
-        .map(lane_picture)
-        .unwrap_or_else(|| (String::new(), 1.5));
     IdentifyLaneRow {
         worker: lane.worker as i32,
         label: format!("{} {:02}", role, lane.worker + 1).into(),
@@ -1220,8 +1176,7 @@ fn lane_row(
         file: file.into(),
         has_image: false,
         image: slint::Image::default(),
-        picture_path: picture_path.into(),
-        picture_aspect,
+        picture_path: item.map(picture_of).unwrap_or_default().into(),
         empty: empty.into(),
         fields: model(fields),
         actions: model(actions),
@@ -2049,7 +2004,7 @@ mod tests {
         // lands on nothing (or on whatever the backend clamps to).
         app.window().set_size(LogicalSize::new(1440.0, 3200.0));
         app.global::<AppState>().set_page("identify".into());
-        install(&app, Some(state), Rc::new(RefCell::new(None)));
+        install(&app, Some(state), true, Rc::new(RefCell::new(None)));
         settle(&app);
         app
     }
@@ -2061,7 +2016,7 @@ mod tests {
         let recorder = std::sync::Arc::new(Recorder::default());
         let exec: Rc<RefCell<Option<Exec>>> =
             Rc::new(RefCell::new(Some(Exec::new(recorder.clone()))));
-        install(&app, Some(state), exec);
+        install(&app, Some(state), true, exec);
         settle(&app);
         (app, recorder)
     }
@@ -2596,7 +2551,7 @@ mod tests {
         let exec = Rc::new(RefCell::new(Some(crate::bridge::exec::Exec::new(
             recorder.clone(),
         ))));
-        install(&app, Some("running-details"), exec);
+        install(&app, Some("running-details"), true, exec);
         settle(&app);
         app.global::<IdentifyDetailState>()
             .invoke_seat_changed("identify_vision_workers".into(), 3.0);
@@ -2624,73 +2579,53 @@ mod tests {
     }
 
     #[test]
-    fn cover_frame_centres_the_picture_and_covers_the_stage() {
-        // A 3:2 frame in a 16:9 stage: full width, centred overflow above
-        // and below, aspect preserved.
-        let (x, y, w, h) = cover_frame(340.0, 192.0, 1.5);
-        assert_eq!((x, w), (0.0, 340.0));
-        assert!((h - 340.0 / 1.5).abs() < 1e-4, "height {h}");
-        assert!((y - (192.0 - h) / 2.0).abs() < 1e-4, "centred y {y}");
-        // A square crop in the same stage: same centred maths, taller frame.
-        let (x, y, w, h) = cover_frame(340.0, 192.0, 1.0);
-        assert_eq!((x, w, h), (0.0, 340.0, 340.0));
-        assert_eq!(y, -74.0);
-        // A wide picture in a square stage overflows left/right, centred.
-        let (x, y, w, h) = cover_frame(100.0, 100.0, 1.5);
-        assert_eq!((y, h), (0.0, 100.0));
-        assert_eq!((x, w), (-25.0, 150.0));
-        // The invariants the viewfinder relies on, at both window sizes'
-        // stage shapes: centred, covering, aspect kept.
-        for (stage_w, stage_h, aspect) in [
-            (340.0, 192.0, 1.0),
-            (340.0, 192.0, 1.5),
-            (530.0, 298.125, 1.5),
-            (152.0, 85.5, 1.0),
-        ] {
-            let (x, y, w, h) = cover_frame(stage_w, stage_h, aspect);
-            assert!((x + w / 2.0 - stage_w / 2.0).abs() < 1e-4, "x centred");
-            assert!((y + h / 2.0 - stage_h / 2.0).abs() < 1e-4, "y centred");
-            assert!(w >= stage_w - 1e-4 && h >= stage_h - 1e-4, "covers");
-            assert!((w / h - aspect).abs() < 1e-4, "aspect kept");
+    fn the_worker_stage_is_16_9_at_both_window_sizes() {
+        // The stage keeps its shape at card widths from both windows: the
+        // old 200 px cap squeezed a wide card's stage to a 2.7:1 slice and
+        // cut the subject's top and bottom off inside the cover fit.
+        let app = page("running");
+        let stage = at(&app, "Worker stage").expect("a worker stage");
+        assert!(
+            (stage.1.height - stage.1.width * 9.0 / 16.0).abs() < 1.5,
+            "1440 stage {}x{} is not 16:9",
+            stage.1.width,
+            stage.1.height
+        );
+        app.window().set_size(LogicalSize::new(900.0, 620.0));
+        settle(&app);
+        let stage = at(&app, "Worker stage").expect("a worker stage");
+        assert!(
+            (stage.1.height - stage.1.width * 9.0 / 16.0).abs() < 1.5,
+            "900 stage {}x{} is not 16:9",
+            stage.1.width,
+            stage.1.height
+        );
+    }
+
+    #[test]
+    fn the_viewfinder_uses_slint_cover_not_an_assumed_aspect() {
+        // Crops are not all square and previews are not all 3:2 (portrait
+        // frames exist), so the page must not hand-code a source aspect:
+        // Slint's `cover` centres from the decoded picture's real size.
+        // The testing backend lays the Image out at the stage size either
+        // way, so the fit itself is asserted on the source, the stage
+        // shape above on the layout.
+        let source = include_str!("../../ui/panel/identify.slint");
+        let code: String = source
+            .lines()
+            .map(|line| line.split("//").next().unwrap_or(""))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            code.contains("image-fit: cover"),
+            "the viewfinder keeps Slint's centred cover fit"
+        );
+        for assumed in ["picture-aspect", "src-aspect", "fit-w"] {
+            assert!(
+                !code.contains(assumed),
+                "no assumed source aspect ({assumed}) in identify.slint"
+            );
         }
-    }
-
-    #[test]
-    fn the_stage_stays_16_9_at_any_card_width() {
-        // Tile and card widths at 1440, and a wide single-column card at 900:
-        // the old 200 px cap squeezed the last of these to a 2.7:1 slice.
-        assert_eq!(lane_stage_height(152.0), 85.5);
-        assert!((lane_stage_height(342.0) - 192.375).abs() < 1e-4);
-        assert!((lane_stage_height(530.0) - 298.125).abs() < 1e-4);
-        assert_eq!(lane_stage_height(40.0), 62.0, "the floor holds");
-    }
-
-    #[test]
-    fn the_lane_picture_reports_its_aspect() {
-        let dir = std::env::temp_dir().join(format!(
-            "conrod-identify-aspect-{}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&dir).expect("a temp folder");
-        let thumb = dir.join("thumb-9.jpg");
-        let crop = dir.join("crop-9.jpg");
-        std::fs::write(&thumb, b"x").expect("a thumb file");
-        let mut item = IdentifyItemView {
-            thumb_path: Some(thumb.to_string_lossy().into_owned()),
-            crop_path: Some(crop.to_string_lossy().into_owned()),
-            ..Default::default()
-        };
-        // No crop on disk yet: the frame thumbnail, at 3:2.
-        let (path, aspect) = lane_picture(&item);
-        assert_eq!(path, thumb.to_string_lossy());
-        assert_eq!(aspect, 1.5);
-        // The crop lands: square, subject-centred, aspect 1.
-        std::fs::write(&crop, b"x").expect("a crop file");
-        let (path, aspect) = lane_picture(&item);
-        assert_eq!(path, crop.to_string_lossy());
-        assert_eq!(aspect, 1.0);
-        item.crop_path = None;
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -2706,49 +2641,6 @@ mod tests {
             "number bottom {} vs title bottom {}",
             number.0.y + number.1.height,
             title.0.y + title.1.height
-        );
-    }
-
-    #[test]
-    fn the_worker_stage_is_16_9_and_its_picture_is_centred_on_it() {
-        let app = page("running");
-        let stage = at(&app, "Worker stage").expect("a worker stage");
-        assert!(
-            (stage.1.height - stage.1.width * 9.0 / 16.0).abs() < 1.5,
-            "stage {}x{} is not 16:9",
-            stage.1.width,
-            stage.1.height
-        );
-        // Show the first lane's square-crop picture: the cover frame must
-        // centre on the stage and cover it.
-        let state = app.global::<IdentifyState>();
-        let mut first = state.get_lanes().row_data(0).expect("a first lane");
-        first.has_image = true;
-        first.picture_aspect = 1.0;
-        state.set_lanes(model(vec![first]));
-        settle(&app);
-        let stage = at(&app, "Worker stage").expect("the stage");
-        let frame = at(&app, "Worker picture").expect("the cover frame");
-        assert!(
-            (frame.0.x + frame.1.width / 2.0 - (stage.0.x + stage.1.width / 2.0)).abs() < 1.5,
-            "frame centred x: frame {:?} stage {:?}",
-            frame.0,
-            stage.0
-        );
-        assert!(
-            (frame.0.y + frame.1.height / 2.0 - (stage.0.y + stage.1.height / 2.0)).abs() < 1.5,
-            "frame centred y"
-        );
-        assert!(
-            frame.1.width >= stage.1.width - 1.5 && frame.1.height >= stage.1.height - 1.5,
-            "frame {:?} covers stage {:?}",
-            frame.1,
-            stage.1
-        );
-        assert!(
-            (frame.1.width / frame.1.height - 1.0).abs() < 0.02,
-            "square crop kept square: {:?}",
-            frame.1
         );
     }
 
@@ -2794,7 +2686,7 @@ mod tests {
         let app = window();
         app.window().set_size(LogicalSize::new(1440.0, 920.0));
         app.global::<AppState>().set_page("identify".into());
-        install(&app, None, Rc::new(RefCell::new(None)));
+        install(&app, None, false, Rc::new(RefCell::new(None)));
         settle(&app);
         let state = app.global::<IdentifyState>();
         assert_eq!(state.get_mode(), "idle");
@@ -2816,7 +2708,7 @@ mod tests {
         let app = window();
         app.window().set_size(LogicalSize::new(1440.0, 920.0));
         app.global::<AppState>().set_page("identify".into());
-        install_with_seed(&app, None, true, Rc::new(RefCell::new(None)));
+        install(&app, None, true, Rc::new(RefCell::new(None)));
         settle(&app);
         let state = app.global::<IdentifyState>();
         assert_eq!(state.get_mode(), "live");

@@ -271,7 +271,7 @@ fn run() -> Result<(), String> {
     // The worker lanes, their recent strip and the worker-count rail: the same
     // fixture states as the flow, and the live feed once the engine opens.
     let scan_workers = screens::scan_workers::install(&app, cli.state.as_deref(), exec.clone());
-    screens::identify::install(&app, cli.state.as_deref(), exec.clone());
+    screens::identify::install(&app, cli.state.as_deref(), cli.mock, exec.clone());
     // The sidebar activity block: fed from Status every tick by the shell
     // heartbeat below.
     let activity_ctl = activity::install(&app, exec.clone());
