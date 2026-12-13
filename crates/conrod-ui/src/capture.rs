@@ -375,7 +375,7 @@ fn named_key(name: &str) -> Option<slint::platform::Key> {
 /// The moves a drag makes between its ends: eight equal steps into the
 /// `to` end, so what is dragged across gets its pointer moves.
 fn drag_path(from: (f32, f32), to: (f32, f32)) -> Vec<(f32, f32)> {
-    (1..=8)
+    (1u8..=8)
         .map(|step| {
             let t = f32::from(step) / 8.0;
             (from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t)
