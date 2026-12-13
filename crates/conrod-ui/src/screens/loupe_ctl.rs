@@ -640,6 +640,7 @@ pub fn feed(app: &App, rows: &[FrameRow], selected: i64) -> bool {
         let state = app.global::<LoupeState>();
         state.set_frames(ModelRc::new(VecModel::from(Vec::<FilmFrame>::new())));
         state.set_boxes(ModelRc::new(VecModel::from(Vec::<LoupeBox>::new())));
+        state.set_picture(slint::Image::default());
         state.set_caption("".into());
         state.set_position("".into());
         state.set_strip_head("".into());
@@ -664,6 +665,10 @@ pub fn feed(app: &App, rows: &[FrameRow], selected: i64) -> bool {
         );
         inner.shown = None;
         inner.opening = None;
+        // The old album's boxes and AF belong to frames this list no longer
+        // has; the stage is either hidden or about to open the new frame.
+        inner.boxes.clear();
+        inner.af = None;
     }
     let (generation, px, requests) = {
         let inner = lock(&live.shared);
@@ -680,6 +685,12 @@ pub fn feed(app: &App, rows: &[FrameRow], selected: i64) -> bool {
         ask_thumbs(&live.thumbs, requests, generation, px);
         let index = lock(&live.shared).selected;
         open_frame(app, &live.shared, index, &live.preview);
+    } else {
+        // The loupe is hidden, but its words, marks and picture were the old
+        // album's until now. Clear the picture and name the new selection
+        // without decoding: the stage opens it when the loupe is shown.
+        app.global::<LoupeState>().set_picture(slint::Image::default());
+        show_frame_words(app, &live.shared);
     }
     true
 }
