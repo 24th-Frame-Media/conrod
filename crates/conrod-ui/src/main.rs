@@ -2640,6 +2640,84 @@ mod tests {
         }
     }
 
+    /// The journey engine: one album (2, the Library fixture's Island
+    /// Classic) whose frames are 41..47 in three bursts, so a viewer fed
+    /// from anywhere else (the demo burst is 1000+) cannot pass by accident.
+    /// Every `review` call's album is recorded.
+    struct JourneyEngine {
+        payload: conrod_view::review_types::ReviewPayload,
+        albums: std::sync::Mutex<Vec<i64>>,
+    }
+
+    fn journey_frame(id: i64, burst: i64) -> conrod_view::types::Frame {
+        conrod_view::types::Frame {
+            id,
+            path: format!("/photos/journey/IMG_{id:04}.CR3"),
+            status: "done".into(),
+            width: Some(6000),
+            height: Some(4000),
+            rating: Some(0.9),
+            burst_key: Some(burst),
+            ..conrod_view::types::Frame::default()
+        }
+    }
+
+    impl JourneyEngine {
+        fn new() -> Arc<Self> {
+            Arc::new(JourneyEngine {
+                payload: conrod_view::review_types::ReviewPayload {
+                    frames: vec![
+                        journey_frame(41, 1),
+                        journey_frame(42, 1),
+                        journey_frame(43, 1),
+                        journey_frame(44, 2),
+                        journey_frame(45, 2),
+                        journey_frame(46, 2),
+                        journey_frame(47, 7),
+                    ],
+                    detections: Vec::new(),
+                    taste_head: false,
+                },
+                albums: std::sync::Mutex::new(Vec::new()),
+            })
+        }
+
+        fn reviewed(&self) -> Vec<i64> {
+            self.albums
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone()
+        }
+    }
+
+    impl EngineApi for JourneyEngine {
+        fn call(&self, _action: &str, _args: serde_json::Value) -> anyhow::Result<serde_json::Value> {
+            Ok(serde_json::json!({}))
+        }
+        fn thumb_path(&self, _image: i64) -> Option<PathBuf> {
+            None
+        }
+        fn preview_path(&self, _image: i64) -> Option<PathBuf> {
+            None
+        }
+        fn crop_path(&self, _detection: i64) -> Option<PathBuf> {
+            None
+        }
+        fn cover_path(&self, _job: i64, _full: bool) -> Option<PathBuf> {
+            None
+        }
+        fn review(&self, job: i64) -> anyhow::Result<conrod_view::review_types::ReviewPayload> {
+            self.albums
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(job);
+            Ok(self.payload.clone())
+        }
+        fn snapshots(&self) -> Snapshots {
+            Snapshots::default()
+        }
+    }
+
     fn job_json(id: i64, label: &str, status: &str, total: i64, created: f64) -> serde_json::Value {
         serde_json::json!({
             "id": id, "label": label, "root": "/photos/x", "status": status,
@@ -2675,6 +2753,126 @@ mod tests {
         click_label(&app, "Island Classic");
         assert_eq!(app.global::<AppState>().get_page(), "review");
         assert_eq!(app.global::<Shell>().get_job(), 2);
+    }
+
+    /// L82 journey: Library card (real pointer input) -> Review grid ->
+    /// Loupe (stepped to its second frame) -> Compare -> back to the grid.
+    /// One album (2) and one frame (42, after the loupe step) must name
+    /// every surface, and neither viewer may ever show the demo burst.
+    #[test]
+    fn library_to_review_to_loupe_to_compare_to_grid_keeps_one_album_and_frame() {
+        let app = shell_window();
+        // Live viewers, installed empty exactly as a live run installs them.
+        let _loupe = screens::loupe_ctl::install(&app, None, None, false);
+        let _compare =
+            screens::compare_ctl::install(&app, None, Some(2), &std::env::temp_dir(), false);
+        let loupe = app.global::<LoupeState>();
+        let compare = app.global::<CompareState>();
+        assert_eq!(
+            loupe.get_frames().row_count(),
+            0,
+            "a live loupe starts empty: no demo burst"
+        );
+        assert_eq!(
+            compare.get_panes().row_count(),
+            0,
+            "a live compare starts with no panes, not the demo burst"
+        );
+
+        let engine = JourneyEngine::new();
+        let engine_api: Arc<dyn EngineApi> = engine.clone();
+        let _review = screens::review::install_for_test(&app, engine_api, 2);
+        let _library = screens::library::install(&app, None, None);
+        settle(&app);
+
+        let album_names = [
+            "IMG_0041.CR3",
+            "IMG_0042.CR3",
+            "IMG_0043.CR3",
+            "IMG_0044.CR3",
+            "IMG_0045.CR3",
+            "IMG_0046.CR3",
+            "IMG_0047.CR3",
+        ];
+        let strip_ids = |loupe: &LoupeState| -> Vec<i64> {
+            (0..loupe.get_frames().row_count())
+                .filter_map(|at| loupe.get_frames().row_data(at))
+                .map(|frame| frame.id as i64)
+                .collect()
+        };
+        let pane_names = |compare: &CompareState| -> Vec<String> {
+            (0..compare.get_panes().row_count())
+                .filter_map(|at| compare.get_panes().row_data(at))
+                .map(|pane| pane.name.to_string())
+                .collect()
+        };
+        let assert_album_frames = |strip: &[i64], panes: &[String]| {
+            assert_eq!(strip, [41, 42, 43, 44, 45, 46, 47], "the strip walks album 2 only");
+            for name in panes {
+                assert!(
+                    album_names.contains(&name.as_str()),
+                    "compare pane {name} is an album frame, not a demo frame"
+                );
+            }
+        };
+
+        // Library -> Review: a real pointer press on the Island Classic card.
+        click_label(&app, "Island Classic");
+        assert_eq!(app.global::<AppState>().get_page(), "review");
+        assert_eq!(app.global::<Shell>().get_job(), 2);
+        assert_eq!(app.global::<LibraryState>().get_last_action(), "open:2");
+        let body = app.global::<ReviewBodyState>();
+        assert_eq!(body.get_frame_name(), "IMG_0041.CR3", "the grid's first frame");
+        assert_eq!(app.global::<Shell>().get_review_view(), "grid");
+        assert_album_frames(&strip_ids(&loupe), &pane_names(&compare));
+
+        // Review -> Loupe through the shell's view switch, then one step
+        // in the loupe: the strip, the loupe and the decide strip follow.
+        app.global::<Shell>().invoke_set_review_view("loupe".into());
+        settle(&app);
+        assert_eq!(app.global::<Shell>().get_review_view(), "loupe");
+        assert_eq!(app.global::<Shell>().get_job(), 2, "the loupe is album 2");
+        assert_eq!(loupe.get_caption(), "IMG_0041.CR3");
+        assert_eq!(loupe.get_selected(), 0);
+        assert_eq!(body.get_frame_name(), "IMG_0041.CR3");
+        loupe.invoke_step_frame(1);
+        settle(&app);
+        assert_eq!(loupe.get_caption(), "IMG_0042.CR3", "the loupe stepped to frame 42");
+        assert_eq!(loupe.get_selected(), 1);
+        assert_eq!(body.get_frame_name(), "IMG_0042.CR3", "the strip followed the loupe");
+        assert_album_frames(&strip_ids(&loupe), &pane_names(&compare));
+
+        // Loupe -> Compare through the same switch: the left pane is the
+        // frame the loupe left on, the right pane its burst neighbour.
+        app.global::<Shell>().invoke_set_review_view("compare".into());
+        settle(&app);
+        assert_eq!(app.global::<Shell>().get_review_view(), "compare");
+        assert_eq!(app.global::<Shell>().get_job(), 2, "compare is album 2");
+        assert_eq!(
+            pane_names(&compare),
+            ["IMG_0042.CR3", "IMG_0043.CR3"],
+            "compare's panes are frame 42 and its burst neighbour"
+        );
+        assert_eq!(body.get_frame_name(), "IMG_0042.CR3", "the strip still names frame 42");
+        assert_eq!(loupe.get_caption(), "IMG_0042.CR3", "the loupe still names frame 42");
+        assert_album_frames(&strip_ids(&loupe), &pane_names(&compare));
+
+        // Compare -> grid through the same switch: back on the grid, the
+        // cursor is still frame 42 of album 2, and no surface ever showed
+        // a demo frame.
+        app.global::<Shell>().invoke_set_review_view("grid".into());
+        settle(&app);
+        assert_eq!(app.global::<AppState>().get_page(), "review");
+        assert_eq!(app.global::<Shell>().get_review_view(), "grid");
+        assert_eq!(app.global::<Shell>().get_job(), 2, "the grid is album 2 again");
+        assert_eq!(body.get_frame_name(), "IMG_0042.CR3", "the grid kept frame 42");
+        assert_album_frames(&strip_ids(&loupe), &pane_names(&compare));
+        let reviewed = engine.reviewed();
+        assert!(!reviewed.is_empty(), "Review read its album from the engine");
+        assert!(
+            reviewed.iter().all(|album| *album == 2),
+            "every Review read was album 2: {reviewed:?}"
+        );
     }
 
     #[test]
