@@ -15,7 +15,9 @@
 //! The frame count comes through [`crate::window_events`]: Slint keeps one
 //! winit event filter per window, and the chrome wants the same events.
 
+use std::cell::Cell;
 use std::path::Path;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
@@ -34,6 +36,11 @@ pub static FAILED: AtomicBool = AtomicBool::new(false);
 /// spare, so a one-shot transition has finished drawing.
 const SETTLE: Duration = Duration::from_millis(800);
 
+/// How long a snapshot run waits for start-up to hand over before it
+/// reports failure instead of hanging: the same bound the idle test
+/// has always had.
+const STARTUP_TIMEOUT: Duration = Duration::from_secs(20);
+
 /// Count the frames the backend draws, for the idle test.
 pub fn install(app: &App) {
     crate::window_events::on_window_event(app, |_window, event| {
@@ -44,11 +51,131 @@ pub fn install(app: &App) {
     });
 }
 
+/// The start-up hand-over a snapshot run's scripted steps wait on, handed
+/// over by `main` when it schedules the capture: whether the engine and
+/// the controllers that ride on it have been adopted, and whether
+/// start-up failed instead. A run whose page is a self-contained demo
+/// (`needs_engine == false`: the loupe/compare demos, the splash, the
+/// shell/kit gallery) passes `false` and neither waits on the engine nor
+/// fails with it; every other run waits for adoption and reports a
+/// failed start-up at once rather than hanging.
+pub struct Gate {
+    adopted: Rc<Cell<bool>>,
+    failed: Rc<Cell<bool>>,
+    needs_engine: bool,
+}
+
+impl Gate {
+    pub fn new(adopted: Rc<Cell<bool>>, failed: Rc<Cell<bool>>, needs_engine: bool) -> Gate {
+        Gate {
+            adopted,
+            failed,
+            needs_engine,
+        }
+    }
+
+    fn readiness(&self, layout_ready: bool, focus_ready: bool) -> Readiness {
+        gate_readiness(
+            self.needs_engine,
+            self.adopted.get(),
+            self.failed.get(),
+            layout_ready,
+            focus_ready,
+        )
+    }
+}
+
+/// What the gate says about sending the next scripted step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Readiness {
+    /// Start-up has not handed over yet: send nothing this tick.
+    Pending,
+    /// Adopted (or a no-engine demo), laid out, and able to take keys.
+    Ready,
+    /// The engine never started: report it, bounded, and send nothing.
+    Failed,
+}
+
+fn gate_readiness(
+    needs_engine: bool,
+    adopted: bool,
+    failed: bool,
+    layout_ready: bool,
+    focus_ready: bool,
+) -> Readiness {
+    if needs_engine && failed {
+        return Readiness::Failed;
+    }
+    if needs_engine && !adopted {
+        return Readiness::Pending;
+    }
+    if layout_ready && focus_ready {
+        Readiness::Ready
+    } else {
+        Readiness::Pending
+    }
+}
+
+/// Whether the window has a size and has drawn a frame: the layout the
+/// scripted steps' coordinates and focus scopes are aimed at exists.
+fn layout_ready(app: &App) -> bool {
+    if RENDERED.load(Ordering::Relaxed) == 0 {
+        return false;
+    }
+    let window = app.window();
+    let size = window.size().to_logical(window.scale_factor());
+    size.width > 0.0 && size.height > 0.0
+}
+
+/// Whether the surface the scripted steps are aimed at can take keys
+/// yet. Only the Library wall has a readiness signal of its own: its
+/// one-shot start-up grab (`screens/library.rs`'s `grab_keys_once`)
+/// asks Slint for the wall's key scope once the albums are published,
+/// and a `down` sent before that lands on the root scope and is lost.
+/// The grab stands down while a sheet, a dialog or a text field owns
+/// the keys, while a card menu is up, and while there are no albums to
+/// focus; in those states there is no wall focus to wait for and the
+/// steps belong to whatever surface owns the keys instead. Every other
+/// page's controllers focus themselves at adoption, which the gate has
+/// already waited for, so they are ready here.
+fn focus_ready(app: &App) -> bool {
+    if app.global::<crate::AppState>().get_page().as_str() != "library" {
+        return true;
+    }
+    if library_keys_busy(app) {
+        return true;
+    }
+    let state = app.global::<crate::LibraryState>();
+    if !state.get_has_albums() || state.get_menu_for() != -1 {
+        return true;
+    }
+    state.get_keys_grab() > 0 || state.get_focused_id() >= 0
+}
+
+/// Whether a sheet, a dialog or a text field owns the keys right now:
+/// the library's own start-up grab stands down then, as in
+/// `screens/library.rs`'s `keys_busy`.
+fn library_keys_busy(app: &App) -> bool {
+    app.global::<crate::Keys>().get_typing()
+        || !app.global::<crate::Shell>().get_sheet().is_empty()
+        || app.get_confirm_open()
+        || app.get_prompt_open()
+        || app.global::<crate::WhatsNewState>().get_open()
+}
+
 /// Write `path` once the window is idle, then end the run.
 ///
 /// `keys` are sent first, one step every 200 ms, exactly as greycard's
 /// `--keys` does. They run on the loop, so a step's handler sees the same
-/// window a person would. Each entry is one whitespace-separated step:
+/// window a person would. Before the first step, the gate must say
+/// start-up has handed over: the engine adopted and its controllers
+/// installed, a first frame drawn at a real window size, and (on the
+/// Library wall) the wall's one-shot key grab fired. A step sent ahead
+/// of that lands on a surface that is not taking keys yet and is simply
+/// lost, which is how `down enter` used to stay on Library. A failed
+/// start-up, or a gate still pending after STARTUP_TIMEOUT, ends the
+/// run as a failed capture instead of hanging. Each entry is one
+/// whitespace-separated step:
 ///
 /// - a plain key: a single character (`p`, `?`, `\`) or a name (`down`,
 ///   `enter`, `esc`, `tab`, `f6` …; also `arrowdown`, `escape`, `return`,
@@ -77,7 +204,12 @@ pub fn install(app: &App) {
 /// space would end the step. A mouse step whose coordinates do not parse
 /// is warned about and skipped rather than sent as key text; a token whose
 /// first `+` part is no modifier (`a+b`) stays a literal key, as before.
-pub fn schedule(app: &App, path: std::path::PathBuf, keys: Vec<String>) -> slint::Timer {
+pub fn schedule(
+    app: &App,
+    path: std::path::PathBuf,
+    keys: Vec<String>,
+    gate: Gate,
+) -> slint::Timer {
     let weak = app.as_weak();
     let started = Instant::now();
     let mut last = 0usize;
@@ -101,8 +233,36 @@ pub fn schedule(app: &App, path: std::path::PathBuf, keys: Vec<String>) -> slint
                 return;
             };
             // Steps first, a fifth of a second apart, so the last one's
-            // frame has landed before the idle test starts.
+            // frame has landed before the idle test starts. No step is
+            // sent until the gate says start-up has handed over (see
+            // `Gate`): adoption, layout and key focus are signals, not
+            // a guessed delay, so a step cannot land on the empty
+            // pre-adoption window and vanish.
             if !keys.is_empty() {
+                match gate.readiness(layout_ready(&app), focus_ready(&app)) {
+                    Readiness::Failed => {
+                        eprintln!(
+                            "Conrod: --keys: the engine did not start, so no scripted step was sent and no snapshot was taken"
+                        );
+                        FAILED.store(true, Ordering::Relaxed);
+                        done = true;
+                        let _ = slint::quit_event_loop();
+                        return;
+                    }
+                    Readiness::Pending => {
+                        if started.elapsed() >= STARTUP_TIMEOUT {
+                            eprintln!(
+                                "Conrod: --keys: still not adopted and ready after {}s, so no snapshot was taken",
+                                STARTUP_TIMEOUT.as_secs()
+                            );
+                            FAILED.store(true, Ordering::Relaxed);
+                            done = true;
+                            let _ = slint::quit_event_loop();
+                        }
+                        return;
+                    }
+                    Readiness::Ready => {}
+                }
                 if keys_sent_at.is_none_or(|at| at.elapsed() >= Duration::from_millis(200)) {
                     if let Some(key) = keys.pop_front() {
                         send_step(&app, &key);
@@ -129,7 +289,7 @@ pub fn schedule(app: &App, path: std::path::PathBuf, keys: Vec<String>) -> slint
             // the frames' way.
             let quiet = idle >= 2 && rendered > 0;
             let settled = quiet_since.is_some_and(|at| at.elapsed() >= SETTLE);
-            if !quiet && !settled && started.elapsed() < Duration::from_secs(20) {
+            if !quiet && !settled && started.elapsed() < STARTUP_TIMEOUT {
                 return;
             }
             done = true;
@@ -798,5 +958,77 @@ mod tests {
             );
             assert!(events(&parse_step(token)).is_empty(), "{token}");
         }
+    }
+
+    #[test]
+    fn gate_waits_for_adoption_then_layout_and_focus() {
+        // Before adoption a `down` lands on the empty pre-attach window
+        // and is lost; after adoption it still waits for a drawn frame
+        // at a real size and for the surface to be able to take keys.
+        assert_eq!(
+            gate_readiness(true, false, false, true, true),
+            Readiness::Pending,
+            "not adopted yet"
+        );
+        assert_eq!(
+            gate_readiness(true, true, false, false, true),
+            Readiness::Pending,
+            "adopted but not laid out"
+        );
+        assert_eq!(
+            gate_readiness(true, true, false, true, false),
+            Readiness::Pending,
+            "adopted and laid out but the key grab has not fired"
+        );
+        assert_eq!(
+            gate_readiness(true, true, false, true, true),
+            Readiness::Ready
+        );
+    }
+
+    #[test]
+    fn gate_fails_fast_on_a_failed_startup() {
+        // `main` also marks adoption on the error path, so the failure
+        // signal wins over both adoption and a missing layout: the run
+        // reports at once instead of waiting out the timeout.
+        assert_eq!(
+            gate_readiness(true, true, true, true, true),
+            Readiness::Failed
+        );
+        assert_eq!(
+            gate_readiness(true, false, true, false, false),
+            Readiness::Failed
+        );
+    }
+
+    #[test]
+    fn no_engine_demos_do_not_wait_on_the_engine() {
+        assert_eq!(
+            gate_readiness(false, false, false, true, true),
+            Readiness::Ready,
+            "a self-contained demo never waits for adoption"
+        );
+        assert_eq!(
+            gate_readiness(false, false, true, true, true),
+            Readiness::Ready,
+            "a failed library open does not fail a demo that takes no engine"
+        );
+        assert_eq!(
+            gate_readiness(false, true, false, false, true),
+            Readiness::Pending,
+            "layout readiness still applies to a demo"
+        );
+    }
+
+    #[test]
+    fn gate_reads_the_shared_handoff_cells() {
+        let adopted = std::rc::Rc::new(std::cell::Cell::new(false));
+        let failed = std::rc::Rc::new(std::cell::Cell::new(false));
+        let gate = Gate::new(adopted.clone(), failed.clone(), true);
+        assert_eq!(gate.readiness(true, true), Readiness::Pending);
+        adopted.set(true);
+        assert_eq!(gate.readiness(true, true), Readiness::Ready);
+        failed.set(true);
+        assert_eq!(gate.readiness(true, true), Readiness::Failed);
     }
 }

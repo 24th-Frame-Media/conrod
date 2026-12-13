@@ -461,6 +461,10 @@ fn run() -> Result<(), String> {
     let wizard_step = cli.step.unwrap_or(0);
     let adopt = slint::Timer::default();
     let adopted = std::rc::Rc::new(std::cell::Cell::new(false));
+    // The snapshot gate's other half: `adopted` is also set on the
+    // start-up error path below, so a failed engine open needs its own
+    // signal for scripted steps to fail on instead of being sent.
+    let startup_failed = std::rc::Rc::new(std::cell::Cell::new(false));
     let grid_demo = cli.page == "grid-demo";
     let ai_state = cli.state.clone();
     let import_demo = page == "import";
@@ -514,6 +518,7 @@ fn run() -> Result<(), String> {
     let embedded_demo = false;
     {
         let adopted = adopted.clone();
+        let startup_failed = startup_failed.clone();
         let weak = app.as_weak();
         let startup_slot = startup_slot.clone();
         let error_slot = error_slot.clone();
@@ -562,6 +567,11 @@ fn run() -> Result<(), String> {
                     let startup = app.global::<Startup>();
                     startup.set_label("Could not start".into());
                     startup.set_error(error.into());
+                    // Adoption on this path is a failure, not a hand-over:
+                    // the snapshot gate fails bounded on this signal
+                    // instead of sending scripted steps at a splash
+                    // that never lands.
+                    startup_failed.set(true);
                     adopted.set(true);
                 }
                 if pump.borrow().is_none() {
@@ -876,7 +886,22 @@ fn run() -> Result<(), String> {
     if let Some(press) = &cli.press {
         keys.push(press.clone());
     }
-    let capture_timer = snapshot.map(|path| capture::schedule(&app, path, keys));
+    // The snapshot gate: scripted steps wait until this run's engine and
+    // controllers are adopted (and, on Library, its key grab has fired),
+    // so a step cannot land on the empty pre-adoption window. The demo
+    // pages installed whole before the window showed, the loupe and
+    // compare demos with their mock frames, the held splash, and the
+    // shell/kit gallery, take no engine: their steps wait only for
+    // layout and focus, and a failed library open does not fail them.
+    let no_engine_demo = {
+        let page = cli.page.to_ascii_lowercase();
+        matches!(
+            page.as_str(),
+            "loupe-demo" | "loupe" | "compare-demo" | "compare" | "splash" | "kit" | "shell"
+        )
+    };
+    let gate = capture::Gate::new(adopted.clone(), startup_failed.clone(), !no_engine_demo);
+    let capture_timer = snapshot.map(|path| capture::schedule(&app, path, keys, gate));
 
     slint::run_event_loop().map_err(|error| format!("the event loop: {error}"))?;
 
