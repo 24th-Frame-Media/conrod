@@ -2591,7 +2591,14 @@ mod tests {
             stage.1.width,
             stage.1.height
         );
-        app.window().set_size(LogicalSize::new(900.0, 620.0));
+        // Keep the tall height `page` uses: at 620 px the worker grid sits
+        // below the ScrollPane fold, so the testing backend finds no stage
+        // there at all, though the real page scrolls to it. The 900 px
+        // width is what drives the card (and stage) width; redraw
+        // recomputes the grid columns for it, as the next live snapshot
+        // would after a real resize.
+        app.window().set_size(LogicalSize::new(900.0, 3200.0));
+        redraw(&app);
         settle(&app);
         let stage = at(&app, "Worker stage").expect("a worker stage");
         assert!(
