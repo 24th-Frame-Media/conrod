@@ -1826,7 +1826,7 @@ mod tests {
             0,
             "both groups are empty"
         );
-        attach(&ctl, Arc::new(FakeEngine { fail: false }));
+        attach(&ctl, Arc::new(FakeEngine { fail: false }), None);
         settle(&app);
         assert!(count(&app, "Live Album One") > 0, "attach fills the real album");
         assert_eq!(count(&app, "No albums yet"), 0, "the empty state stands down");
@@ -1835,7 +1835,7 @@ mod tests {
     #[test]
     fn a_failed_attach_on_a_live_page_never_surfaces_fixture_albums() {
         let (app, ctl) = live_page();
-        attach(&ctl, Arc::new(FakeEngine { fail: true }));
+        attach(&ctl, Arc::new(FakeEngine { fail: true }), None);
         settle(&app);
         assert_eq!(count(&app, "Live Album One"), 0, "the failed engine contributed nothing");
         assert_eq!(
