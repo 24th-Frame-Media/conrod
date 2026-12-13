@@ -515,6 +515,25 @@ impl Model {
         }
     }
 
+    /// Keep the selected frame id only while the filter still shows it;
+    /// otherwise the first visible frame becomes current. Selection is
+    /// an id in the visible list, never a row index in some other grid.
+    /// An empty filter keeps the id (nothing is displayed or markable —
+    /// `can_act` gates every verb — and clearing the filter restores
+    /// the frame the user was on).
+    fn fixup_selection(&mut self) {
+        let shown = self.visible();
+        if shown.is_empty() {
+            return;
+        }
+        if self
+            .selected
+            .is_none_or(|id| !shown.iter().any(|frame| frame.id == id))
+        {
+            self.selected = shown.first().map(|frame| frame.id);
+        }
+    }
+
     /// Drop picked frames the filter no longer shows.
     fn prune(&mut self, shown: &[Frame]) {
         let ids: Vec<i64> = shown.iter().map(|frame| frame.id).collect();
@@ -773,13 +792,8 @@ impl ReviewCtl {
             let mut model = self.model.borrow_mut();
             model.review = payload;
             model.rebuild();
+            model.fixup_selection();
             let shown = model.visible();
-            if model
-                .selected
-                .is_none_or(|id| !shown.iter().any(|f| f.id == id))
-            {
-                model.selected = shown.first().map(|frame| frame.id);
-            }
             model.prune(&shown);
             model.new_scope();
         }
@@ -1016,7 +1030,21 @@ impl ReviewCtl {
             .unwrap_or_else(|| "photo".to_string())
     }
 
-    /// Move the cursor and both grids.
+    /// Push frame `id` to both grids' cursors, quietly. The hidden grid
+    /// follows too, so switching mode or view never resurrects the row
+    /// it was left on — the stale-cursor half of R3.
+    fn sync_cursors(&self, id: i64) {
+        if let Some(grid) = self.grid.borrow().as_ref() {
+            grid.sync_to_id(id);
+        }
+        if let Some(stacks) = self.stacks.borrow().as_ref() {
+            stacks.sync_to_id(id);
+        }
+    }
+
+    /// Move the cursor and both grids. `Model.selected` (a frame id) is
+    /// authoritative: every writer goes through here, and both grids
+    /// follow it without announcing back.
     fn go_to(&self, id: Option<i64>, keep_strip: bool) {
         let Some(id) = id else { return };
         {
@@ -1029,23 +1057,88 @@ impl ReviewCtl {
                 model.expanded = Some(id);
             }
         }
-        if self.model.borrow().stacked() {
-            if let Some(stacks) = self.stacks.borrow().as_ref() {
-                stacks.select_id(id);
-            }
-        } else if let Some(grid) = self.grid.borrow().as_ref() {
-            let row = self
-                .model
-                .borrow()
-                .row_ids
-                .iter()
-                .position(|row| *row == id)
-                .map(|at| at as i32);
-            if let Some(row) = row {
-                grid.select_row(row);
-            }
-        }
+        self.sync_cursors(id);
         self.publish();
+    }
+
+    /// ← / → from the current frame, whichever surface has the keys:
+    /// the stacks' own step in the stacked grid, the flat grid's step
+    /// (from a cursor synced to `selected` first) in the flat grid, and
+    /// the visible order in the loupe/compare. The root hotkeys used to
+    /// drive the flat grid's stale focused row in every mode.
+    fn step_frame(&self, delta: i32) {
+        if !self.can_act() {
+            return;
+        }
+        let Some(id) = self.current() else { return };
+        let view = self
+            .app()
+            .map(|app| app.global::<Shell>().get_review_view().to_string())
+            .unwrap_or_default();
+        let in_grid = view.is_empty() || view == "grid";
+        if in_grid && self.model.borrow().stacked() {
+            if let Some(stacks) = self.stacks.borrow().as_ref() {
+                stacks.step_from_id(id, delta);
+            }
+            return;
+        }
+        if in_grid {
+            if let Some(grid) = self.grid.borrow().as_ref() {
+                if grid.sync_to_id(id) {
+                    if let Some(app) = self.app() {
+                        app.global::<GridState>().invoke_arrow(delta, 0, false);
+                    }
+                }
+            }
+            return;
+        }
+        let next = {
+            let model = self.model.borrow();
+            let visible = model.visible();
+            visible
+                .iter()
+                .position(|frame| frame.id == id)
+                .and_then(|at| {
+                    let to = at as i64 + delta as i64;
+                    if to < 0 || to as usize >= visible.len() {
+                        None
+                    } else {
+                        Some(visible[to as usize].id)
+                    }
+                })
+        };
+        self.go_to(next, false);
+    }
+
+    /// ↑ / ↓: the next or previous burst in the stacked grid, one column
+    /// step in the flat grid, the next burst in a viewer.
+    fn step_burst(&self, delta: i32) {
+        if !self.can_act() {
+            return;
+        }
+        let Some(id) = self.current() else { return };
+        let view = self
+            .app()
+            .map(|app| app.global::<Shell>().get_review_view().to_string())
+            .unwrap_or_default();
+        let in_grid = view.is_empty() || view == "grid";
+        if in_grid && self.model.borrow().stacked() {
+            if let Some(stacks) = self.stacks.borrow().as_ref() {
+                stacks.burst_step_from_id(id, delta);
+            }
+            return;
+        }
+        if in_grid {
+            if let Some(grid) = self.grid.borrow().as_ref() {
+                if grid.sync_to_id(id) {
+                    if let Some(app) = self.app() {
+                        app.global::<GridState>().invoke_arrow(0, delta, false);
+                    }
+                }
+            }
+            return;
+        }
+        self.jump_stack(delta as i64);
     }
 
     fn jump_stack(&self, delta: i64) {
@@ -1411,6 +1504,8 @@ impl ReviewCtl {
                     self.after_history(id, "Redone · {photo}");
                 }
             }
+            "step-frame" => self.step_frame(arg),
+            "step-burst" => self.step_burst(arg),
             "next-burst" => self.jump_stack(arg as i64),
             "next-undecided" => self.jump_undecided(),
             "stack-keep" => self.stack_action(true),
@@ -1452,9 +1547,16 @@ impl ReviewCtl {
     // ---- the grids ---------------------------------------------------
 
     /// Push the filtered model into the grids and remember the flat row order.
+    ///
+    /// Both grids are fed, with `selected` (a frame id, fixed up here to
+    /// a visible frame) as the keep id: the hidden grid's cursor must
+    /// never be left on the row it last showed, or returning to it —
+    /// mode switch, view switch — starts arrows from a stale row. Both
+    /// feeds are quiet; neither announces a selection back.
     fn sync_grid(&self) {
-        let (rows, stacked, selected, filtered) = {
+        let (rows, selected, filtered) = {
             let mut model = self.model.borrow_mut();
+            model.fixup_selection();
             let visible = model.visible();
             model.prune(&visible);
             let ids: Vec<i64> = visible.iter().map(|frame| frame.id).collect();
@@ -1465,17 +1567,13 @@ impl ReviewCtl {
             let mut filtered = model.review.clone();
             filtered.frames = visible.clone();
             model.row_ids = ids;
-            (rows, model.stacked(), model.selected, filtered)
+            (rows, model.selected, filtered)
         };
-        if stacked {
-            if let Some(stacks) = self.stacks.borrow().as_ref() {
-                stacks.reload(filtered);
-                if let Some(id) = selected {
-                    stacks.select_id(id);
-                }
-            }
-        } else if let Some(grid) = self.grid.borrow().as_ref() {
+        if let Some(grid) = self.grid.borrow().as_ref() {
             grid.set_rows(rows, selected);
+        }
+        if let Some(stacks) = self.stacks.borrow().as_ref() {
+            stacks.reload(filtered, selected);
         }
     }
 
@@ -2023,18 +2121,20 @@ fn live() -> Option<Rc<ReviewCtl>> {
 }
 
 /// The loupe's filmstrip walked to a frame: make it Review's current frame,
-/// so the decide strip, P/X and the inspector follow the viewer.
+/// so the decide strip, P/X and the inspector follow the viewer — and
+/// both grids' cursors follow it too, through `go_to`'s quiet sync.
 pub fn viewer_selected(_app: &App, id: i64) {
     let Some(ctl) = live() else { return };
     {
         // A feed opens a frame from inside a publish that holds this model;
         // that is not a new selection, so a busy cell is simply left alone.
-        let Ok(model) = ctl.model.try_borrow() else {
+        let Ok(model) = ctl.model.try_borrow_mut() else {
             return;
         };
         // The loupe may be walking frames Review does not show (a stale feed
-        // or the demo's own burst): never move the cursor off the album.
-        if !model.review.frames.iter().any(|frame| frame.id == id) {
+        // or the demo's own burst): never move the cursor off the visible
+        // album, and never by a row index this id does not resolve to.
+        if !model.visible().iter().any(|frame| frame.id == id) {
             return;
         }
         if model.selected == Some(id) {
@@ -2127,12 +2227,23 @@ fn mount(ctl: &Rc<ReviewCtl>, engine: Arc<dyn EngineApi>, state: Option<&str>) {
     // Inside Review the stacks' decide verbs are this body's: P/X and the
     // drawer buttons mark through here, never through the hidden flat grid.
     stacks.set_review_mode(true);
+    // The stack grid leads: the decide strip follows the frame it is on.
+    // Read the lead id off the controller itself (not the i32 global),
+    // and adopt it only while the filter shows it.
+    let lead = stacks.selected_id();
     *ctl.grid.borrow_mut() = Some(grid);
     *ctl.stacks.borrow_mut() = Some(stacks);
-    // The stack grid leads: the decide strip follows the frame it is on.
-    let lead = app.global::<StacksState>().get_selected_id();
-    if lead >= 0 {
-        ctl.model.borrow_mut().selected = Some(lead as i64);
+    if let Some(lead) = lead {
+        let mut model = ctl.model.borrow_mut();
+        if model.visible().iter().any(|frame| frame.id == lead) {
+            model.selected = Some(lead);
+        }
+    }
+    // Both cursors start on the adopted frame: the flat grid used to be
+    // left at row 0 under a stacked start, and the first arrow (then P)
+    // acted on that stale row's frame instead (R3).
+    if let Some(id) = ctl.model.borrow().selected {
+        ctl.sync_cursors(id);
     }
 }
 
@@ -2253,8 +2364,10 @@ fn wire(ctl: &Rc<ReviewCtl>) {
         });
     }
     // The flat grid's current row is the decide strip's current frame: a
-    // click or an arrow there moves `selected` here and republishes, so
-    // the strip names the frame under the cursor at once.
+    // click or an arrow there moves `selected` here through `go_to` (so
+    // the stacks' cursor follows too) and republishes, so the strip names
+    // the frame under the cursor at once. Programmatic grid syncs are
+    // quiet and never reach this handler.
     {
         let ctl = ctl.clone();
         app.global::<GridState>().on_current_changed(move |row| {
@@ -2264,20 +2377,21 @@ fn wire(ctl: &Rc<ReviewCtl>) {
                 .row_ids
                 .get(row.max(0) as usize)
                 .copied();
-            if let Some(id) = id {
-                if ctl.model.borrow().selected != Some(id) {
-                    ctl.model.borrow_mut().selected = Some(id);
-                    ctl.publish();
-                }
+            let stale = id.is_some_and(|id| ctl.model.borrow().selected != Some(id));
+            if let Some(id) = id.filter(|_| stale) {
+                ctl.go_to(Some(id), false);
             }
         });
     }
-    // The stack grid's selection is the decide strip's current frame.
+    // The stack grid's selection is the decide strip's current frame,
+    // adopted through `go_to` so the flat grid's cursor follows too.
     {
         let ctl = ctl.clone();
         app.global::<StacksState>().on_selected_changed(move |id| {
-            ctl.model.borrow_mut().selected = Some(id as i64);
-            ctl.publish();
+            let stale = ctl.model.borrow().selected != Some(id as i64);
+            if stale {
+                ctl.go_to(Some(id as i64), false);
+            }
         });
     }
     let body = app.global::<ReviewBodyState>();
@@ -3298,6 +3412,135 @@ mod tests {
         app.global::<Shell>().invoke_hotkey("cull".into(), 0);
         assert_eq!(ctl.model.borrow().frame(1).unwrap().rejected, 1);
         assert_eq!(ctl.current(), Some(2), "X advanced within the burst");
+    }
+
+    /// Bursts whose stack leads are not their first frames: the first
+    /// burst leads on 12 (its keeper), the second on 20.
+    fn stacked_start_review() -> Review {
+        let mut keeper = frame(12, 1, 0.9);
+        keeper.burst_pick = Some(1);
+        Review {
+            frames: vec![
+                frame(10, 1, 0.7),
+                frame(11, 1, 0.8),
+                keeper,
+                frame(20, 2, 0.9),
+                frame(21, 2, 0.8),
+                frame(22, 2, 0.7),
+                frame(30, 3, 0.9),
+            ],
+            detections: vec![],
+            taste_head: false,
+        }
+    }
+
+    fn grid_id(ctl: &ReviewCtl) -> Option<i64> {
+        ctl.grid
+            .borrow()
+            .as_ref()
+            .and_then(|grid| grid.selected_id())
+    }
+
+    fn stacks_id(ctl: &ReviewCtl) -> Option<i64> {
+        ctl.stacks
+            .borrow()
+            .as_ref()
+            .and_then(|stacks| stacks.selected_id())
+            .filter(|id| *id >= 0)
+    }
+
+    #[test]
+    fn right_right_p_marks_the_displayed_frame_from_a_stacked_start() {
+        // R3 regression: at a stacked start the current frame is the
+        // stack lead (12), not visible row 0 (10). Arrows used to step
+        // the hidden flat grid from row 0 and P marked that stale row's
+        // frame. Every surface must agree on the frame id throughout.
+        let engine = Recorder::new(stacked_start_review());
+        let app = window();
+        app.window().set_size(LogicalSize::new(1440.0, 920.0));
+        app.global::<AppState>().set_page("review".into());
+        app.global::<Shell>().set_review_view("grid".into());
+        app.global::<Shell>().set_side_live(true);
+        app.global::<Shell>().set_insp_live(true);
+        let ctl = install_for_test(&app, engine.clone(), 1);
+        settle(&app);
+
+        assert_eq!(ctl.current(), Some(12), "the stacked start is the lead");
+        assert_eq!(grid_id(&ctl), Some(12), "flat cursor synced at mount");
+        assert_eq!(stacks_id(&ctl), Some(12));
+        assert_eq!(
+            app.global::<ReviewBodyState>().get_frame_name().as_str(),
+            "IMG_0012.CR3"
+        );
+
+        // Right, right (the root review keys, as main now routes them):
+        // into the open burst at its first frame, then along it.
+        app.global::<Shell>().invoke_hotkey("step-frame".into(), 1);
+        settle(&app);
+        assert_eq!(ctl.current(), Some(10));
+        app.global::<Shell>().invoke_hotkey("step-frame".into(), 1);
+        settle(&app);
+        assert_eq!(ctl.current(), Some(11), "the displayed frame is 11");
+        assert_eq!(grid_id(&ctl), Some(11));
+        assert_eq!(stacks_id(&ctl), Some(11));
+        assert_eq!(
+            app.global::<ReviewBodyState>().get_frame_name().as_str(),
+            "IMG_0011.CR3"
+        );
+
+        // P marks the displayed frame — and only it — then advances.
+        app.global::<Shell>().invoke_hotkey("keep".into(), 0);
+        settle(&app);
+        let picked: Vec<i64> = engine
+            .marks()
+            .iter()
+            .filter(|(_, args)| args.get("picked") == Some(&json!(true)))
+            .map(|(id, _)| *id)
+            .collect();
+        assert_eq!(picked, vec![11], "P kept IMG_0011, not a stale row");
+        assert_eq!(ctl.current(), Some(20), "P advanced to the next burst");
+        assert_eq!(grid_id(&ctl), Some(20));
+        assert_eq!(stacks_id(&ctl), Some(20));
+
+        // Switching to flat keeps the same frame on every surface.
+        app.global::<ReviewTopState>().invoke_filters_changed(
+            "".into(),
+            "flat".into(),
+            "frame".into(),
+            2,
+        );
+        settle(&app);
+        assert_eq!(ctl.current(), Some(20));
+        assert_eq!(grid_id(&ctl), Some(20));
+        assert_eq!(stacks_id(&ctl), Some(20));
+
+        // Flat arrows continue from there, and stars/undo target the
+        // frame they land on.
+        app.global::<GridState>().invoke_arrow(1, 0, false);
+        app.global::<GridState>().invoke_arrow(1, 0, false);
+        settle(&app);
+        assert_eq!(ctl.current(), Some(22));
+        assert_eq!(grid_id(&ctl), Some(22));
+        assert_eq!(stacks_id(&ctl), Some(22));
+        app.global::<Shell>().invoke_hotkey("stars".into(), 5);
+        settle(&app);
+        assert_eq!(ctl.model.borrow().frame(22).unwrap().manual_stars, Some(5));
+        app.global::<Shell>().invoke_hotkey("undo".into(), 0);
+        settle(&app);
+        assert_eq!(ctl.model.borrow().frame(22).unwrap().manual_stars, None);
+        assert_eq!(ctl.current(), Some(22));
+
+        // And back to stacked: still the same frame everywhere.
+        app.global::<ReviewTopState>().invoke_filters_changed(
+            "".into(),
+            "bursts".into(),
+            "frame".into(),
+            2,
+        );
+        settle(&app);
+        assert_eq!(ctl.current(), Some(22));
+        assert_eq!(grid_id(&ctl), Some(22));
+        assert_eq!(stacks_id(&ctl), Some(22));
     }
 
 }

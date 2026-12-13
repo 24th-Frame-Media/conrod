@@ -2048,11 +2048,26 @@ fn install_hotkeys(app: &App, shell: Rc<RefCell<ShellState>>) {
             hotkeys::Action::StepSize(delta) => step_size(&app, &mut state, &page, &view, delta),
             hotkeys::Action::TogglePanel(panel) => toggle_one_panel(&app, &mut state, panel),
             hotkeys::Action::ToggleAllPanels => toggle_every_panel(&app, &mut state),
+            // On Review the arrows step from the body's selected frame —
+            // the stacked grid's step there, the flat grid's in flat
+            // mode — never from the flat grid's focused row, which is
+            // stale whenever another surface moved the cursor (R3).
+            // Elsewhere (the grid demo) the grid answers itself.
             hotkeys::Action::StepFrame { delta, .. } => {
-                app.global::<GridState>().invoke_arrow(delta, 0, false);
+                if hotkeys::is_review(&page) {
+                    app.global::<Shell>()
+                        .invoke_hotkey("step-frame".into(), delta);
+                } else {
+                    app.global::<GridState>().invoke_arrow(delta, 0, false);
+                }
             }
             hotkeys::Action::StepBurst(delta) => {
-                app.global::<GridState>().invoke_arrow(0, delta, false);
+                if hotkeys::is_review(&page) {
+                    app.global::<Shell>()
+                        .invoke_hotkey("step-burst".into(), delta);
+                } else {
+                    app.global::<GridState>().invoke_arrow(0, delta, false);
+                }
             }
             hotkeys::Action::Mark(mark) => apply_mark(&app, mark),
             hotkeys::Action::ToggleSelection => {

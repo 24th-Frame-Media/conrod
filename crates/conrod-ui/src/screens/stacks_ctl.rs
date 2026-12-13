@@ -889,6 +889,76 @@ impl StacksCtl {
         }
     }
 
+    /// Move the selection to `id` without announcing it: Review already
+    /// set its selected frame, and an announcement here would write this
+    /// grid's id back over Review's as if the user had just moved.
+    /// Returns whether a shown stack holds `id`.
+    fn select_quiet(&self, id: i64) -> bool {
+        let index = self
+            .stacks
+            .borrow()
+            .iter()
+            .position(|stack| stack.frames.iter().any(|frame| frame.id == id));
+        let Some(index) = index else {
+            return false;
+        };
+        self.selected.set(id);
+        if let Some(app) = self.app.upgrade() {
+            let state = app.global::<StacksState>();
+            state.set_selected_id(id as i32);
+            if let Some(at) = self
+                .strip_ids
+                .borrow()
+                .iter()
+                .position(|frame| *frame == id)
+            {
+                state.set_strip_selected(at as i32);
+            }
+        }
+        self.reveal(index);
+        true
+    }
+
+    /// Sync the cursor to frame `id` without announcing it (Review's
+    /// selected frame is authoritative; the cards only follow). A no-op
+    /// when already on `id`. Returns whether a shown stack holds `id`.
+    pub fn sync_to_id(&self, id: i64) -> bool {
+        if self.selected.get() == id {
+            return self
+                .stacks
+                .borrow()
+                .iter()
+                .any(|stack| stack.frames.iter().any(|frame| frame.id == id));
+        }
+        self.select_quiet(id)
+    }
+
+    /// The frame id at the cursor, if a stack is current.
+    pub fn selected_id(&self) -> Option<i64> {
+        let id = self.selected.get();
+        if id < 0 {
+            None
+        } else {
+            Some(id)
+        }
+    }
+
+    /// ← / → starting from frame `id` (Review's current frame), not from
+    /// wherever this hidden grid was left: sync first, then take the
+    /// stack step, which announces the frame it lands on.
+    pub fn step_from_id(&self, id: i64, delta: i32) {
+        if self.sync_to_id(id) {
+            self.step(delta, false);
+        }
+    }
+
+    /// Up / down bursts starting from frame `id`: sync, then burst-step.
+    pub fn burst_step_from_id(&self, id: i64, delta: i32) {
+        if self.sync_to_id(id) {
+            self.burst_step(delta);
+        }
+    }
+
     /// The open stack's place in the list, if it is a real burst.
     fn expanded_stack(&self) -> Option<usize> {
         let key = self.expanded.borrow();
@@ -1252,17 +1322,18 @@ impl StacksCtl {
     }
 
     /// Move the grid to `id` from another control (the Review body).
+    /// Quiet, like `sync_to_id`: Review set the frame already.
     pub fn select_id(&self, id: i64) {
-        if self.selected.get() == id {
-            return;
-        }
-        self.select(id);
+        self.sync_to_id(id);
         self.settle();
     }
 
     /// Replace the album under the grid (a filter, a mark): the frames,
-    /// their rows and facts are made again and the selection follows.
-    pub fn reload(&self, review: Review) {
+    /// their rows and facts are made again and the selection follows
+    /// `keep` — Review's selected frame id — when it is still shown,
+    /// else the first stack's lead. Quiet: no `selected-changed` is
+    /// announced back over Review's selection.
+    pub fn reload(&self, review: Review, keep: Option<i64>) {
         let facts = review::build_facts(&review);
         let rows = rows::from_review(&review);
         let by_id: HashMap<i64, Row> = rows.into_iter().map(|row| (row.id, row)).collect();
@@ -1271,17 +1342,16 @@ impl StacksCtl {
         self.rows.replace(by_id);
         self.asked.borrow_mut().clear();
         self.rebuild();
-        let shown = self.stacks.borrow().iter().any(|stack| {
-            stack
-                .frames
-                .iter()
-                .any(|frame| frame.id == self.selected.get())
-        });
-        if !shown {
-            if let Some(lead) = self.stacks.borrow().first().map(|stack| stack.lead.id) {
-                self.select(lead);
-            }
-        }
+        let target = {
+            let stacks = self.stacks.borrow();
+            keep.filter(|id| {
+                stacks
+                    .iter()
+                    .any(|stack| stack.frames.iter().any(|frame| frame.id == *id))
+            })
+            .or_else(|| stacks.first().map(|stack| stack.lead.id))
+        };
+        self.selected.set(target.unwrap_or(-1));
         self.settle();
     }
 }
@@ -1745,6 +1815,31 @@ mod tests {
                 >= 1,
             "the first card is found by its label {label:?}"
         );
+    }
+
+    #[test]
+    fn a_programmatic_cursor_sync_does_not_announce_back() {
+        // Review's selected frame is authoritative: syncing this
+        // (possibly hidden) grid to it must not announce a new selection.
+        let (app, ctl) = grid();
+        let seen: Rc<std::cell::RefCell<Vec<i32>>> = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let recorded = seen.clone();
+        app.global::<StacksState>()
+            .on_selected_changed(move |id| recorded.borrow_mut().push(id));
+
+        assert!(ctl.sync_to_id(6));
+        assert!(seen.borrow().is_empty(), "sync_to_id stays quiet");
+        assert_eq!(ctl.selected_id(), Some(6));
+        assert_eq!(app.global::<StacksState>().get_selected_id(), 6);
+
+        ctl.reload(review(), Some(2));
+        assert!(seen.borrow().is_empty(), "reload stays quiet");
+        assert_eq!(ctl.selected_id(), Some(2), "reload follows Review's id");
+
+        // A step from a given frame syncs first, then announces its landing.
+        ctl.step_from_id(2, 1);
+        assert_eq!(*seen.borrow(), vec![3]);
+        assert_eq!(ctl.selected_id(), Some(3));
     }
 
 }

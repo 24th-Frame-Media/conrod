@@ -659,8 +659,20 @@ impl GridCtl {
     }
 
     /// The selection's set, as rows: every row whose flag changed is told
-    /// to its cell.
+    /// to its cell. A user move announces the change to Review; a
+    /// programmatic sync from Review does not (see `set_chosen_quiet`).
     fn set_chosen(&self, rows: Vec<i32>) {
+        self.set_chosen_inner(rows, true);
+    }
+
+    /// Set the chosen rows without announcing them: Review already owns
+    /// this cursor move, and an announcement would write the grid's row
+    /// index back over Review's frame id as if it were a fresh user move.
+    fn set_chosen_quiet(&self, rows: Vec<i32>) {
+        self.set_chosen_inner(rows, false);
+    }
+
+    fn set_chosen_inner(&self, rows: Vec<i32>, announce: bool) {
         let mut rows = rows;
         rows.sort_unstable();
         rows.dedup();
@@ -684,7 +696,9 @@ impl GridCtl {
             };
             self.store.set_row(row.max(0) as usize, thumb);
         }
-        self.announce();
+        if announce {
+            self.announce();
+        }
     }
 
     /// Tell the Review body which rows the multi-select holds now, and which
@@ -704,6 +718,10 @@ impl GridCtl {
     }
 
     /// Move the cursor to `row` from another control (the Review body).
+    /// Quiet: the caller already set Review's selected frame, so no
+    /// `current-changed`/`selection-changed` is announced back — an
+    /// announcement here is what overwrote Review's frame with the row
+    /// the hidden grid happened to sit on.
     pub fn select_row(&self, row: i32) {
         if row < 0 || row >= self.count() {
             return;
@@ -711,8 +729,38 @@ impl GridCtl {
         self.selected.set(row);
         self.focused.set(row);
         self.anchor.set(row);
-        self.set_chosen(vec![row]);
+        self.set_chosen_quiet(vec![row]);
         self.reveal(row);
+    }
+
+    /// The row index of frame `id`, if the sheet shows it.
+    pub fn row_of_id(&self, id: i64) -> Option<i32> {
+        self.by_id.borrow().get(&id).map(|row| *row as i32)
+    }
+
+    /// The frame id at the cursor row, if any row is current.
+    pub fn selected_id(&self) -> Option<i64> {
+        let row = self.selected.get();
+        if row < 0 {
+            return None;
+        }
+        self.rows.borrow().get(row as usize).map(|row| row.id)
+    }
+
+    /// Sync the cursor to frame `id` without announcing it (Review's
+    /// selected frame is authoritative; the grid only follows). A no-op
+    /// when the cursor is already on that row, so a Shift-extended user
+    /// selection the grid just announced is not collapsed by the sync
+    /// that follows it. Returns whether the sheet shows `id`.
+    pub fn sync_to_id(&self, id: i64) -> bool {
+        let Some(row) = self.row_of_id(id) else {
+            return false;
+        };
+        if self.selected.get() == row && self.focused.get() == row {
+            return true;
+        }
+        self.select_row(row);
+        true
     }
 
     /// Set the least cell width from the toolbar's size slider.
@@ -728,6 +776,8 @@ impl GridCtl {
 
     /// Replace the rows under the sheet (a filter, a mark): the window, the
     /// selection and the scroll follow, keeping the frame when it is shown.
+    /// Quiet, like `select_row`: `keep` is Review's selected frame id, and
+    /// the sheet must not announce its row back as a new selection.
     pub fn set_rows(&self, rows: Vec<Row>, keep: Option<i64>) {
         let by_id: HashMap<i64, usize> = rows
             .iter()
@@ -739,18 +789,14 @@ impl GridCtl {
         let at = keep
             .and_then(|id| by_id.get(&id).copied())
             .map(|at| at as i32)
-            .unwrap_or(0);
+            .unwrap_or(if rows.is_empty() { -1 } else { 0 });
         self.rows.replace(rows);
         *self.by_id.borrow_mut() = by_id;
         self.selected.set(at);
         self.focused.set(at);
         self.anchor.set(at);
         self.chosen.borrow_mut().clear();
-        self.set_chosen(if self.count() > 0 {
-            vec![at]
-        } else {
-            Vec::new()
-        });
+        self.set_chosen_quiet(if at >= 0 { vec![at] } else { Vec::new() });
         self.renumber();
         self.refresh();
     }
@@ -1131,6 +1177,34 @@ mod tests {
         // And the sheet's own keys still work from the same focus.
         press(&app, Key::RightArrow);
         assert_eq!(ctl.focused.get(), 2);
+    }
+
+    #[test]
+    fn a_programmatic_cursor_sync_does_not_announce_back() {
+        // Review's selected frame is authoritative: when it syncs this
+        // (possibly hidden) grid, the grid must not announce its row as
+        // a new user selection — that announcement overwrote Review's
+        // frame with whatever row the grid sat on (R3).
+        let (app, ctl) = grid(40);
+        let seen: Rc<std::cell::RefCell<Vec<i32>>> = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let recorded = seen.clone();
+        app.global::<GridState>()
+            .on_current_changed(move |row| recorded.borrow_mut().push(row));
+
+        ctl.select_row(3);
+        assert!(seen.borrow().is_empty(), "select_row stays quiet");
+        assert_eq!(ctl.selected_id(), Some(4), "row 3 is frame id 4 here");
+        assert_eq!(ctl.row_of_id(4), Some(3));
+
+        ctl.set_rows(rows::from_review(&review(40)), Some(5));
+        assert!(seen.borrow().is_empty(), "set_rows stays quiet");
+        assert_eq!(ctl.selected_id(), Some(5));
+        assert_eq!(ctl.focused.get(), 4);
+
+        // A real user move still announces, from the synced row.
+        press(&app, Key::RightArrow);
+        assert_eq!(*seen.borrow(), vec![5]);
+        assert_eq!(ctl.selected_id(), Some(6));
     }
 
 }
