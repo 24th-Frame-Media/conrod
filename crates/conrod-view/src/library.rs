@@ -148,6 +148,113 @@ pub fn grid_card_width(content_width: f64, cell: i64, gap: f64) -> i64 {
     ((content_width - gap * (columns as f64 - 1.0)) / columns as f64).round() as i64
 }
 
+/// How many columns one group actually uses: as many whole tracks as fit the
+/// content width, but no more than the group holds, so a short group fills
+/// its row instead of stopping one or more tracks short of the right edge
+/// (audit R5: at 1440 px a two-album group in a three-track row left the
+/// last ~400 px of the stage empty). An empty group reports the fit count;
+/// nothing draws for it either way.
+pub fn grid_group_columns(content_width: f64, cell: i64, gap: f64, group_len: usize) -> usize {
+    let fit = grid_columns(content_width, cell, gap);
+    if group_len == 0 {
+        fit
+    } else {
+        fit.min(group_len)
+    }
+}
+
+/// The width one card gets in a group of `group_len` albums: an equal share
+/// of the content at the group's columns. A group shorter than the fit
+/// count stretches toward filling its row but is capped at one and a half
+/// cells ([`lone_card_width`]): the slider's cell is the size the person
+/// chose, and an uncapped stretch turns a two-album group at 1440 px into
+/// 568 px billboards whose second group starts below the fold. A lone
+/// album is capped the same way (the shell centres it).
+pub fn grid_group_card_width(content_width: f64, cell: i64, gap: f64, group_len: usize) -> i64 {
+    let fit = grid_columns(content_width, cell, gap);
+    let columns = grid_group_columns(content_width, cell, gap, group_len);
+    let share = ((content_width - gap * (columns as f64 - 1.0)) / columns as f64).round() as i64;
+    if group_len == 1 || (group_len > 0 && group_len < fit) {
+        share.min(lone_card_width(cell).round() as i64)
+    } else {
+        share
+    }
+    .max(1)
+}
+
+/// Where one arrow step lands on the album cards, as album ids per group
+/// (attention first, then ready, as drawn) with each group's column count.
+/// Left and right step through the flattened wall and stop at its ends.
+/// Down and up move by rows within the group and cross into the next or
+/// previous group at the same column (clamped to that group's last card).
+/// With no current card (or a stale id) any arrow enters at the first card.
+/// `None` when the wall holds no album.
+pub fn card_nav_target(
+    groups: &[&[i64]],
+    columns: &[usize],
+    current: i64,
+    dx: i32,
+    dy: i32,
+) -> Option<i64> {
+    let flat: Vec<i64> = groups.iter().flat_map(|group| group.iter().copied()).collect();
+    let first = *flat.first()?;
+    let at = flat.iter().position(|id| *id == current);
+    let Some(at) = at else {
+        return Some(first);
+    };
+    if dx != 0 {
+        let next = (at as i32 + dx.signum()).clamp(0, flat.len() as i32 - 1);
+        return Some(flat[next as usize]);
+    }
+    if dy == 0 {
+        return Some(flat[at]);
+    }
+    // The current card's group, row and column.
+    let mut base = 0usize;
+    let mut group_at = 0usize;
+    let mut index = 0usize;
+    for (g, group) in groups.iter().enumerate() {
+        if at < base + group.len() {
+            group_at = g;
+            index = at - base;
+            break;
+        }
+        base += group.len();
+    }
+    let cols_here = columns.get(group_at).copied().unwrap_or(1).max(1);
+    let col = index % cols_here;
+    if dy > 0 {
+        let below = index + cols_here;
+        if below < groups[group_at].len() {
+            return Some(groups[group_at][below]);
+        }
+        // Cross into the next non-empty group at the same column.
+        for next in (group_at + 1)..groups.len() {
+            if groups[next].is_empty() {
+                continue;
+            }
+            return Some(groups[next][col.min(groups[next].len() - 1)]);
+        }
+        Some(flat[at])
+    } else {
+        if index >= cols_here {
+            return Some(groups[group_at][index - cols_here]);
+        }
+        // Cross into the previous non-empty group's last row, same column.
+        for prev in (0..group_at).rev() {
+            let group = groups[prev];
+            if group.is_empty() {
+                continue;
+            }
+            let cols_prev = columns.get(prev).copied().unwrap_or(1).max(1);
+            let last_row = (group.len() - 1) / cols_prev;
+            let target = (last_row * cols_prev + col).min(group.len() - 1);
+            return Some(group[target]);
+        }
+        Some(flat[at])
+    }
+}
+
 /// The cap for a group holding one album: at most one and a half cells, centred.
 pub fn lone_card_width(cell: i64) -> f64 {
     cell as f64 * LONE_SCALE
@@ -1270,6 +1377,82 @@ mod tests {
         assert_eq!(grid_card_width(1086.0, 340, 16.0), 351);
         assert_eq!(grid_card_width(1640.0, 340, 16.0), 398);
         assert_eq!(grid_card_width(2280.0, 340, 16.0), 367);
+    }
+
+    #[test]
+    fn a_short_group_fills_the_row_at_1440_and_one_card_fills_the_row_at_900() {
+        // Content widths are the stage's (window minus the 248 px sidebar
+        // and the zone's 16 px pipes): 1440 -> 1160-ish, 900 -> 620-ish;
+        // the exact stage figures are not load-bearing, the fill is.
+        let wide = 1152.0;
+        let narrow = 610.0;
+        // 1440: three tracks fit, a two-album group uses two columns and
+        // stretches past the cell toward filling the row, capped at one
+        // and a half cells so the cards stay billboard-free (510 px).
+        assert_eq!(grid_columns(wide, 340, 16.0), 3);
+        assert_eq!(grid_group_columns(wide, 340, 16.0, 2), 2);
+        assert_eq!(grid_group_card_width(wide, 340, 16.0, 2), 510);
+        // A fuller group keeps the fit count and the equal share.
+        assert_eq!(grid_group_columns(wide, 340, 16.0, 5), 3);
+        assert_eq!(grid_group_card_width(wide, 340, 16.0, 5), 373);
+        // 900: one track fits at the default cell, so the group is one
+        // full-width column however many albums it holds.
+        assert_eq!(grid_columns(narrow, 340, 16.0), 1);
+        assert_eq!(grid_group_columns(narrow, 340, 16.0, 2), 1);
+        assert_eq!(grid_group_card_width(narrow, 340, 16.0, 2), 610);
+        // A lone album is capped at one and a half cells at either width.
+        assert_eq!(grid_group_columns(wide, 340, 16.0, 1), 1);
+        assert_eq!(grid_group_card_width(wide, 340, 16.0, 1), 510);
+        assert_eq!(grid_group_card_width(narrow, 340, 16.0, 1), 510);
+        // A full group rebuilds the content width from its columns, cards
+        // and gaps; a capped short group rebuilds to less, never more.
+        for (content, group) in [(wide, 5usize), (narrow, 2), (narrow, 4)] {
+            let cols = grid_group_columns(content, 340, 16.0, group);
+            let card = grid_group_card_width(content, 340, 16.0, group);
+            let rebuilt = cols as i64 * card + (cols as i64 - 1) * 16;
+            assert!(
+                (rebuilt as f64 - content).abs() <= cols as f64,
+                "content {content} group {group}: {cols} x {card} rebuilds to {rebuilt}"
+            );
+        }
+        let short_cols = grid_group_columns(wide, 340, 16.0, 2);
+        let short_card = grid_group_card_width(wide, 340, 16.0, 2);
+        assert!(
+            short_cols as i64 * short_card + (short_cols as i64 - 1) * 16 <= wide as i64,
+            "a capped short group never overflows the content"
+        );
+    }
+
+    #[test]
+    fn arrow_steps_cross_groups_by_column_and_stop_at_the_ends() {
+        let attention: &[i64] = &[3, 4];
+        let ready: &[i64] = &[1, 2];
+        let groups: &[&[i64]] = &[attention, ready];
+        let cols = &[2usize, 2];
+        // Any arrow enters at the first card.
+        assert_eq!(card_nav_target(&groups, cols, -1, 0, 1), Some(3));
+        assert_eq!(card_nav_target(&groups, cols, 99, 1, 0), Some(3));
+        // Down crosses into the next group at the same column.
+        assert_eq!(card_nav_target(&groups, cols, 3, 0, 1), Some(1));
+        assert_eq!(card_nav_target(&groups, cols, 4, 0, 1), Some(2));
+        // Up crosses back at the same column, into the last row there.
+        assert_eq!(card_nav_target(&groups, cols, 1, 0, -1), Some(3));
+        assert_eq!(card_nav_target(&groups, cols, 2, 0, -1), Some(4));
+        // Left and right walk the flattened wall and stop at the ends.
+        assert_eq!(card_nav_target(&groups, cols, 4, 1, 0), Some(1));
+        assert_eq!(card_nav_target(&groups, cols, 1, -1, 0), Some(4));
+        assert_eq!(card_nav_target(&groups, cols, 3, -1, 0), Some(3));
+        assert_eq!(card_nav_target(&groups, cols, 2, 1, 0), Some(2));
+        // Down and up within a taller group move by its rows.
+        let tall: &[i64] = &[10, 11, 12, 13, 14];
+        let tall_groups: &[&[i64]] = &[tall, ready];
+        assert_eq!(card_nav_target(tall_groups, &[2, 2], 11, 0, 1), Some(13));
+        assert_eq!(card_nav_target(tall_groups, &[2, 2], 13, 0, -1), Some(11));
+        // From the short last row, down crosses at the same column.
+        assert_eq!(card_nav_target(tall_groups, &[2, 2], 14, 0, 1), Some(1));
+        // An empty wall has nowhere to land.
+        let empty: &[&[i64]] = &[&[], &[]];
+        assert_eq!(card_nav_target(empty, &[2, 2], -1, 0, 1), None);
     }
 
     #[test]

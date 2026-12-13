@@ -16,6 +16,7 @@
 // this file is the page body alone. The global statistics sheet is L49b, so
 // the Statistics button only raises its callback here.
 
+import { AppState } from "../globals.slint";
 import { Theme } from "../theme.slint";
 import {
     Button, ButtonKind, EmptyState, Icon, ScrollPane,
@@ -79,19 +80,39 @@ export global LibraryState {
     /// The card grid's cell, one of `conrod_view::library::CELL_STEPS`.
     in-out property <int> cell: 340;
     in-out property <int> cell-index: 3;
-    /// One column's width, `grid_card_width` at the page's content width.
+    /// One column's width at the fit count, `grid_card_width` at the page's
+    /// content width. The walls draw at their group's own width below.
     in-out property <length> card-width: 340px;
-    /// How many whole columns fit, `grid_columns` at the same width.
+    /// How many whole columns fit, `grid_columns` at the same width: the
+    /// keyboard's row step and the track count before a short group fills
+    /// its row instead of leaving an empty track (audit R5).
     in-out property <int> columns: 4;
-    /// One card's whole height at that width (3:2 cover, name, meta, action).
-    in-out property <length> card-height: 332px;
+    /// Each group's share (`grid_group_card_width`): its column count, its
+    /// card width and one card's whole height at that width (3:2 cover,
+    /// name, meta, action). A group with fewer albums than tracks fills
+    /// the row; a lone album is capped and centred.
+    in-out property <int> attention-columns: 4;
+    in-out property <length> attention-card-width: 340px;
+    in-out property <length> attention-card-height: 332px;
+    in-out property <int> ready-columns: 4;
+    in-out property <length> ready-card-width: 340px;
+    in-out property <length> ready-card-height: 332px;
+    /// The card the keyboard is on (-1 for none), for its ring. The
+    /// controller moves it on arrows; Enter opens it. A clicked card
+    /// rings through its own scope instead.
+    in-out property <int> focused-id: -1;
+    /// Bumped by the controller once at start-up to hand the page's key
+    /// scope the keys (the shell's root scope takes them after this page
+    /// is first published, so the page must ask again on its first tick).
+    in-out property <int> keys-grab: 0;
     /// Where each group's heading starts in the scrolled column.
     in-out property <length> attention-y: 16px;
     in-out property <length> ready-y: 16px;
     /// The scrolled column's height: the groups plus the zone's padding.
     in-out property <length> content-height: 600px;
-    /// Window under 1000 px: the size slider steps aside, as React's media
-    /// query does.
+    /// Page under 1000 px: the search field narrows. The size slider used
+    /// to step aside here too (React's media query); at the 900x620
+    /// minimum it must stay reachable, so the bar wraps instead (audit R5).
     in-out property <bool> narrow: false;
     /// Window under 760 px: the bar wraps to two rows instead of overflowing.
     in-out property <bool> cramped: false;
@@ -129,6 +150,12 @@ export global LibraryState {
     /// The shell's sidebar selects a status. The page filters by it.
     callback status-filter(string);
     callback card-opened(int);
+    /// An arrow on the wall: its x and y steps (one of them 0). The
+    /// controller moves `focused-id`; the card it lands on takes the keys.
+    callback card-nav(int, int);
+    /// A key the wall does not own, forwarded to the window's root hotkeys
+    /// (the grid's pattern: a sibling scope never hears a rejection).
+    callback forward-key(string, bool, bool, bool, bool);
     callback primary-picked(int);
     callback menu-picked(int, string);
     /// L49b's sheet opens from here; the shell forwards the callback.
@@ -305,31 +332,49 @@ component CardAction inherits Rectangle {
 component AlbumCard inherits Rectangle {
     in property <LibraryCardRow> card;
     in property <length> card-width: 340px;
+    in property <length> card-height: 332px;
     callback opened(int);
     callback primary(int);
     callback menu(int, string);
     width: root.card-width;
     property <length> cover-h: root.card-width * 2 / 3;
     // Every card in a row is the same height, as a CSS grid row is.
-    height: LibraryState.card-height;
-    preferred-height: LibraryState.card-height;
+    height: root.card-height;
+    preferred-height: root.card-height;
     // React's `.lib-card:focus-visible` outline: the keyboard's ring around the
-    // whole card.
-    border-width: fs.has-focus ? 2px : 0px;
+    // whole card. It follows the controller's focused card as well as this
+    // card's own scope, so the ring survives the menu's redraw pass.
+    border-width: fs.has-focus || LibraryState.focused-id == root.card.id ? 2px : 0px;
     border-color: Theme.accent;
     border-radius: Theme.radius-md;
     background: transparent;
     property <bool> menu-open: LibraryState.menu-for == root.card.id;
+    // The keyboard landed on this card (an arrow, worked out by the
+    // controller): take its keys, or the arrows would die on the page scope.
+    property <bool> kb-focused: LibraryState.focused-id == root.card.id;
+    changed kb-focused => {
+        if (self.kb-focused) {
+            fs.focus();
+        }
+    }
 
     // The card's own press and keys sit behind the body, so the primary
     // action, the overflow and the menu rows take their own presses first.
+    // Arrows move the wall's focus (the controller answers where to), Enter
+    // and Space open, and anything else goes on to the window's hotkeys.
     fs := FocusScope {
         key-pressed(e) => {
+            if (e.text == Key.RightArrow) { LibraryState.card-nav(1, 0); return accept; }
+            if (e.text == Key.LeftArrow) { LibraryState.card-nav(-1, 0); return accept; }
+            if (e.text == Key.DownArrow) { LibraryState.card-nav(0, 1); return accept; }
+            if (e.text == Key.UpArrow) { LibraryState.card-nav(0, -1); return accept; }
             if (e.text == " " || e.text == Key.Return) {
                 root.opened(root.card.id);
                 return accept;
             }
-            return reject;
+            LibraryState.forward-key(e.text, e.modifiers.control || e.modifiers.meta,
+                                      e.modifiers.shift, e.modifiers.alt, e.repeat);
+            return accept;
         }
     }
     ta := TouchArea {
@@ -469,7 +514,9 @@ component AlbumCard inherits Rectangle {
         width: 100%;
         text: root.card.primary;
         hint: root.card.hint;
-        clicked => { root.primary(root.card.id); }
+        clicked => {
+            root.primary(root.card.id);
+        }
     }
     if root.card.hint != "": Text {
         accessible-role: none;
@@ -554,17 +601,25 @@ component AlbumCard inherits Rectangle {
     accessible-action-default => { root.opened(root.card.id); }
 }
 
-// One group's wall of cards, as many equal columns as the controller measured.
-// The cards are placed by hand: a Flexbox row was squeezing the 3:2 cover to
-// its own line height when the window was not at its preferred size.
+// One group's wall of cards, at the group's own measured columns and card
+// width: a short group fills its row, a lone card is centred under its
+// heading. The cards are placed by hand: a Flexbox row was squeezing the
+// 3:2 cover to its own line height when the window was not at its
+// preferred size.
 component CardWall inherits Rectangle {
     in property <[LibraryCardRow]> cards;
+    in property <int> cols: 1;
+    in property <length> card-w: 340px;
+    in property <length> row-h: 332px;
     callback opened(int);
     callback primary(int);
     callback menu(int, string);
-    property <int> cols: max(1, LibraryState.columns);
-    property <length> row-h: LibraryState.card-height;
-    property <int> rows: max(1, Math.floor((root.cards.length + root.cols - 1) / root.cols));
+    property <int> columns: max(1, root.cols);
+    property <int> rows: max(1, Math.floor((root.cards.length + root.columns - 1) / root.columns));
+    // A lone album is capped narrower than the row (the controller's
+    // `lone_card_width`): centre it in the wall's width.
+    property <length> lone-x: root.cards.length == 1
+        ? max(0px, (root.width - root.card-w) / 2) : 0px;
     height: root.rows * root.row-h + (root.rows - 1) * Theme.space-4;
     preferred-height: root.rows * root.row-h + (root.rows - 1) * Theme.space-4;
     // Two passes: every card but the open one first, then the open card
@@ -572,26 +627,28 @@ component CardWall inherits Rectangle {
     // the cards below it instead of under the next card. Only one pass
     // instantiates a given card at a time.
     for card[i] in root.cards: Rectangle {
-        x: Math.mod(i, root.cols) * (LibraryState.card-width + Theme.space-4);
-        y: Math.floor(i / root.cols) * (root.row-h + Theme.space-4);
-        width: LibraryState.card-width;
+        x: root.lone-x + Math.mod(i, root.columns) * (root.card-w + Theme.space-4);
+        y: Math.floor(i / root.columns) * (root.row-h + Theme.space-4);
+        width: root.card-w;
         height: root.row-h;
         if LibraryState.menu-for != card.id: AlbumCard {
             card: card;
-            card-width: LibraryState.card-width;
+            card-width: root.card-w;
+            card-height: root.row-h;
             opened(id) => { root.opened(id); }
             primary(id) => { root.primary(id); }
             menu(id, item) => { root.menu(id, item); }
         }
     }
     for card[i] in root.cards: Rectangle {
-        x: Math.mod(i, root.cols) * (LibraryState.card-width + Theme.space-4);
-        y: Math.floor(i / root.cols) * (root.row-h + Theme.space-4);
-        width: LibraryState.card-width;
+        x: root.lone-x + Math.mod(i, root.columns) * (root.card-w + Theme.space-4);
+        y: Math.floor(i / root.columns) * (root.row-h + Theme.space-4);
+        width: root.card-w;
         height: root.row-h;
         if LibraryState.menu-for == card.id: AlbumCard {
             card: card;
-            card-width: LibraryState.card-width;
+            card-width: root.card-w;
+            card-height: root.row-h;
             opened(id) => { root.opened(id); }
             primary(id) => { root.primary(id); }
             menu(id, item) => { root.menu(id, item); }
@@ -670,21 +727,24 @@ component ScreenBar inherits Rectangle {
             spacing: Theme.space-2;
             alignment: center;
             if LibraryState.has-albums: TextField {
-                width: LibraryState.narrow ? 170px : 220px;
+                width: LibraryState.cramped ? 130px : LibraryState.narrow ? 170px : 220px;
                 label: @tr("Search albums");
                 placeholder-text: @tr("Search albums");
                 text <=> LibraryState.search;
                 edited(words) => { LibraryState.search-edited(words); }
             }
             if LibraryState.has-albums: Select {
-                width: 128px;
+                width: LibraryState.cramped ? 112px : 128px;
                 label: @tr("Sort albums");
                 options: LibraryState.sort-labels;
                 labels: LibraryState.sort-labels;
                 current <=> LibraryState.sort-current;
                 picked(index) => { LibraryState.sort-picked(index); }
             }
-            if LibraryState.has-albums && !LibraryState.narrow: HorizontalLayout {
+            // The cover-size slider stays reachable at the 900x620 minimum
+            // (audit R5): the bar wraps to two rows there and every control
+            // narrows to fit its row, instead of the slider disappearing.
+            if LibraryState.has-albums: HorizontalLayout {
                 spacing: 6px;
                 alignment: center;
                 Icon {
@@ -693,7 +753,7 @@ component ScreenBar inherits Rectangle {
                     tint: Theme.text-muted;
                 }
                 Slider {
-                    width: 96px;
+                    width: LibraryState.cramped ? 72px : 96px;
                     label: @tr("Thumbnail size");
                     label-width: 0px;
                     value-width: 0px;
@@ -798,11 +858,16 @@ export component LibraryPage inherits Rectangle {
     // here, not in a card: opening a menu redraws its card in
     // CardWall's second pass, which would drop a card-local focus.
     // Always present (a conditional scope cannot take the keys the
-    // instant it is created); focused the moment a menu opens.
+    // instant it is created); focused the moment a menu opens. When the
+    // menu closes the wall's own keys take over again below, so the
+    // arrows keep working after Escape. Keys the menu does not own go
+    // on to the window's hotkeys, as a focused card's do.
     property <int> menu-for-now: LibraryState.menu-for;
     changed menu-for-now => {
         if (self.menu-for-now != -1) {
             page-menu-keys.focus();
+        } else if (AppState.page == "library") {
+            page-keys.focus();
         }
     }
     page-menu-keys := FocusScope {
@@ -815,7 +880,56 @@ export component LibraryPage inherits Rectangle {
                 LibraryState.menu-for = -1;
                 return accept;
             }
-            return reject;
+            LibraryState.forward-key(e.text, e.modifiers.control || e.modifiers.meta,
+                                      e.modifiers.shift, e.modifiers.alt, e.repeat);
+            return accept;
+        }
+    }
+
+    // The wall's keys before any card holds them: the first arrow enters
+    // the wall (the controller lands it on the first card, or keeps the
+    // card it is on), and Enter or Space opens the focused card. Focused
+    // whenever the library page opens with albums and once at start-up
+    // when the controller bumps `keys-grab` (the shell hands the window's
+    // keys to its root scope after this page is first published, and the
+    // controller's grab is sheet-aware, so it never steals from a dialog
+    // the page raises during start-up). A click into a card, the search
+    // field or a bar control takes the keys from here in the usual way.
+    // Anything else is forwarded to the window's hotkeys.
+    property <string> page-now: AppState.page;
+    property <int> grab-now: LibraryState.keys-grab;
+    changed page-now => {
+        if (self.page-now == "library" && LibraryState.has-albums) {
+            page-keys.focus();
+        }
+    }
+    changed grab-now => {
+        if (self.grab-now != 0) {
+            page-keys.focus();
+        }
+    }
+    init => {
+        if (AppState.page == "library" && LibraryState.has-albums) {
+            page-keys.focus();
+        }
+    }
+    page-keys := FocusScope {
+        x: 0;
+        y: 0;
+        width: 0px;
+        height: 0px;
+        key-pressed(e) => {
+            if (e.text == Key.RightArrow) { LibraryState.card-nav(1, 0); return accept; }
+            if (e.text == Key.LeftArrow) { LibraryState.card-nav(-1, 0); return accept; }
+            if (e.text == Key.DownArrow) { LibraryState.card-nav(0, 1); return accept; }
+            if (e.text == Key.UpArrow) { LibraryState.card-nav(0, -1); return accept; }
+            if ((e.text == " " || e.text == Key.Return) && LibraryState.focused-id != -1) {
+                LibraryState.card-opened(LibraryState.focused-id);
+                return accept;
+            }
+            LibraryState.forward-key(e.text, e.modifiers.control || e.modifiers.meta,
+                                      e.modifiers.shift, e.modifiers.alt, e.repeat);
+            return accept;
         }
     }
 
@@ -885,7 +999,11 @@ export component LibraryPage inherits Rectangle {
                     if LibraryState.attention-count > 0: CardWall {
                         x: Theme.space-4;
                         y: LibraryState.attention-y + 32px;
+                        width: parent.width - 2 * Theme.space-4;
                         cards: LibraryState.attention;
+                        cols: LibraryState.attention-columns;
+                        card-w: LibraryState.attention-card-width;
+                        row-h: LibraryState.attention-card-height;
                         opened(id) => { LibraryState.card-opened(id); }
                         primary(id) => { LibraryState.primary-picked(id); }
                         menu(id, item) => { LibraryState.menu-picked(id, item); }
@@ -900,7 +1018,11 @@ export component LibraryPage inherits Rectangle {
                     if LibraryState.ready-count > 0: CardWall {
                         x: Theme.space-4;
                         y: LibraryState.ready-y + 32px;
+                        width: parent.width - 2 * Theme.space-4;
                         cards: LibraryState.ready;
+                        cols: LibraryState.ready-columns;
+                        card-w: LibraryState.ready-card-width;
+                        row-h: LibraryState.ready-card-height;
                         opened(id) => { LibraryState.card-opened(id); }
                         primary(id) => { LibraryState.primary-picked(id); }
                         menu(id, item) => { LibraryState.menu-picked(id, item); }

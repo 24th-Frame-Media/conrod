@@ -115,6 +115,11 @@ pub struct LibraryCtl {
     failed: RefCell<HashSet<i64>>,
     confirm_job: Cell<i64>,
     prompt_job: Cell<i64>,
+    /// The card the keyboard is on (-1 for none), mirrored to the global
+    /// so its ring and real focus follow arrows and clicks (audit R5).
+    focused: Cell<i64>,
+    /// Whether the one start-up key grab has fired (see `drain`).
+    grabbed: Cell<bool>,
     /// The engine's own active slot (`status.activeJob`) and queue, as React
     /// trusts them (`Library.tsx:150-152`): a stale `scanning` row in the
     /// album list is not a running scan. None until the engine is attached.
@@ -161,6 +166,8 @@ impl LibraryCtl {
             failed: RefCell::new(HashSet::new()),
             confirm_job: Cell::new(-1),
             prompt_job: Cell::new(-1),
+            focused: Cell::new(-1),
+            grabbed: Cell::new(false),
             active_job: RefCell::new(None),
             queue: RefCell::new(Vec::new()),
             engine: RefCell::new(None),
@@ -195,25 +202,47 @@ impl LibraryCtl {
         self.publish_size();
     }
 
+    /// One group's columns and card width at the page's content width: as
+    /// many tracks as fit, but no more than the group holds, so a short
+    /// group fills its row (audit R5). `group_len` 0 draws nothing.
+    fn group_size(&self, group_len: usize) -> (usize, i64) {
+        let content = self.content_width();
+        let cell = self.cell.get();
+        (
+            view::grid_group_columns(content, cell, GRID_GAP, group_len),
+            view::grid_group_card_width(content, cell, GRID_GAP, group_len),
+        )
+    }
+
+    /// One card's whole height at a card width: the 3:2 cover, the name,
+    /// the meta line, the action and its hint.
+    fn card_height_at(card_width: i64) -> f64 {
+        (card_width.max(1) as f64 * 2.0 / 3.0 + 106.0).round()
+    }
+
     /// Where the groups and the cards sit in the scrolled column, worked out
     /// here rather than by nested layouts: a window that starts at one size
-    /// and is given another leaves the scroll content's layout stale.
+    /// and is given another leaves the scroll content's layout stale. Each
+    /// group sits at its own columns and card height.
     fn publish_geometry(&self, state: &LibraryState) {
-        let card_width = self.card_width().max(1) as f64;
-        let card_h = (card_width * 2.0 / 3.0 + 106.0).round();
-        let columns = self.columns().max(1) as f64;
-        let rows = |n: usize| (n as f64 / columns).ceil();
-        let block = |h: f64, n: usize| -> f64 {
+        let attention = self.attention_len.get();
+        let ready = self.ready_len.get();
+        let (attention_cols, attention_w) = self.group_size(attention);
+        let (ready_cols, ready_w) = self.group_size(ready);
+        let attention_h_full = Self::card_height_at(attention_w);
+        let ready_h_full = Self::card_height_at(ready_w);
+        let rows = |n: usize, cols: usize| -> f64 {
+            (n as f64 / cols.max(1) as f64).ceil()
+        };
+        let block = |card_h: f64, n: usize, cols: usize| -> f64 {
             if n == 0 {
                 0.0
             } else {
-                32.0 + h + (rows(n) - 1.0) * GRID_GAP
+                32.0 + card_h * rows(n, cols) + (rows(n, cols) - 1.0) * GRID_GAP
             }
         };
-        let attention = self.attention_len.get();
-        let ready = self.ready_len.get();
-        let attention_h = block(card_h * rows(attention.max(1)), attention);
-        let ready_h = block(card_h * rows(ready.max(1)), ready);
+        let attention_h = block(attention_h_full, attention, attention_cols);
+        let ready_h = block(ready_h_full, ready, ready_cols);
         let gap = if attention > 0 && ready > 0 {
             GRID_GAP + 8.0
         } else {
@@ -226,7 +255,8 @@ impl LibraryCtl {
         } else {
             16.0 + attention_h + gap + ready_h + 32.0
         };
-        state.set_card_height(card_h as f32);
+        state.set_attention_card_height(attention_h_full as f32);
+        state.set_ready_card_height(ready_h_full as f32);
         state.set_attention_y(attention_y as f32);
         state.set_ready_y(ready_y as f32);
         state.set_content_height(content.max(600.0) as f32);
@@ -246,10 +276,58 @@ impl LibraryCtl {
         state.set_cell(self.cell.get() as i32);
         state.set_cell_index(view::cell_index(self.cell.get()) as i32);
         state.set_card_width(self.card_width() as f32);
-        state.set_columns(
-            view::grid_columns(self.content_width(), self.cell.get(), GRID_GAP) as i32,
-        );
+        state.set_columns(self.columns() as i32);
+        let (attention_cols, attention_w) = self.group_size(self.attention_len.get());
+        state.set_attention_columns(attention_cols as i32);
+        state.set_attention_card_width(attention_w as f32);
+        let (ready_cols, ready_w) = self.group_size(self.ready_len.get());
+        state.set_ready_columns(ready_cols as i32);
+        state.set_ready_card_width(ready_w as f32);
         self.publish_geometry(&state);
+    }
+
+    /// The visible groups' album ids, attention first: the wall's order,
+    /// for the keyboard and for keeping its focus on a card that remains.
+    fn group_orders(&self) -> (Vec<i64>, Vec<i64>) {
+        let jobs = self.jobs.borrow().clone();
+        let ctx = self.jobs_context();
+        let search = self.search.borrow().clone();
+        let status = self.status.borrow().clone();
+        let sort_options = view::sort_options();
+        let sort = sort_options
+            .get(self.sort.get())
+            .map(|(value, _)| *value)
+            .unwrap_or("newest");
+        let visible = view::visible_jobs(&jobs, &search, &status, &ctx);
+        let groups = view::group_albums(&visible, &ctx, sort);
+        (
+            groups.attention.iter().map(|job| job.id).collect(),
+            groups.ready.iter().map(|job| job.id).collect(),
+        )
+    }
+
+    /// Put the keyboard on one card (or nowhere, for -1): the global moves,
+    /// and the card whose id it becomes takes the keys in Slint.
+    fn focus_card(&self, id: i64) {
+        self.focused.set(id);
+        if let Some(app) = self.app.upgrade() {
+            app.global::<LibraryState>().set_focused_id(id as i32);
+        }
+    }
+
+    /// One arrow on the wall: work out the next card from the groups as
+    /// drawn and put the keyboard on it (audit R5: the cards were
+    /// unreachable by keys; only a click focused one).
+    fn card_nav(&self, dx: i32, dy: i32) {
+        let (attention, ready) = self.group_orders();
+        let groups: [&[i64]; 2] = [&attention, &ready];
+        let columns = [
+            self.group_size(attention.len()).0,
+            self.group_size(ready.len()).0,
+        ];
+        if let Some(id) = view::card_nav_target(&groups, &columns, self.focused.get(), dx, dy) {
+            self.focus_card(id);
+        }
     }
 
     /// The albums, grouped and filtered, onto the global.
@@ -343,6 +421,15 @@ impl LibraryCtl {
         });
         self.attention_len.set(attention_rows.len());
         self.ready_len.set(ready_rows.len());
+        // The keyboard's card survives a republish only while its album is
+        // still on the wall; a filtered or forgotten card drops the focus
+        // instead of leaving the ring on a card that is gone.
+        let focused = self.focused.get();
+        if focused >= 0
+            && !attention_rows.iter().chain(ready_rows.iter()).any(|row| row.id as i64 == focused)
+        {
+            self.focus_card(-1);
+        }
         self.empty_page.set(jobs.is_empty());
         state.set_attention_title(attention_label.into());
         state.set_attention_count(attention_rows.len() as i32);
@@ -477,8 +564,42 @@ impl LibraryCtl {
         }
     }
 
+    /// Hand the wall's key scope the keys once, at start-up. The shell
+    /// gives the window's keys to its root scope after this page is first
+    /// published (`main.rs`'s `take_hotkeys`), which would leave the
+    /// arrows dead on the library; the page's own scopes ask for them
+    /// back on the first tick the library is up with albums, not typing
+    /// and no sheet over it. One shot only: afterwards clicks and Tab
+    /// move focus as they always did.
+    fn grab_keys_once(&self) {
+        if self.grabbed.get() {
+            return;
+        }
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        if app.global::<crate::AppState>().get_page().as_str() != "library" {
+            return;
+        }
+        let state = app.global::<LibraryState>();
+        if !state.get_has_albums()
+            || state.get_focused_id() != -1
+            || state.get_menu_for() != -1
+            || app.global::<crate::Keys>().get_typing()
+            || !app.global::<crate::Shell>().get_sheet().is_empty()
+            || app.get_confirm_open()
+            || app.get_prompt_open()
+            || app.global::<crate::WhatsNewState>().get_open()
+        {
+            return;
+        }
+        state.set_keys_grab(state.get_keys_grab() + 1);
+        self.grabbed.set(true);
+    }
+
     /// Take what the decoders have left, and retry the files not written yet.
     fn drain(&self) {
+        self.grab_keys_once();
         while let Ok(event) = self.events.try_recv() {
             self.deliver(event);
         }
@@ -965,6 +1086,23 @@ impl LibraryCtl {
                 });
             }
             {
+                // The wall's arrows and Enter (audit R5): a card's own
+                // scope and the page's entry scope both land here.
+                let ctl = ctl.clone();
+                state.on_card_nav(move |dx, dy| ctl.card_nav(dx, dy));
+            }
+            {
+                // A key the wall does not own goes to the window's root
+                // hotkeys, as the Review grid forwards its rejects, so a
+                // focused card cannot silence F6, `?` or Ctrl+I.
+                let weak = ctl.app.clone();
+                state.on_forward_key(move |text, control, shift, alt, repeat| {
+                    if let Some(app) = weak.upgrade() {
+                        app.invoke_hotkey(text, control, shift, alt, repeat);
+                    }
+                });
+            }
+            {
                 let ctl = ctl.clone();
                 state.on_primary_picked(move |id| {
                     let id = id as i64;
@@ -1356,6 +1494,126 @@ mod tests {
             app.global::<LibraryState>().get_last_action(),
             SharedString::from("open:3")
         );
+    }
+
+    /// The library at a chosen window size (no shell panes, so the stage
+    /// is the whole window): the geometry tests' stand-in for `--size`.
+    fn page_sized(width: f32, height: f32) -> App {
+        let app = window();
+        app.window().set_size(LogicalSize::new(width, height));
+        crate::dialogs::install(&app);
+        app.global::<crate::AppState>().set_page("library".into());
+        install(&app, None, None);
+        settle(&app);
+        app
+    }
+
+    #[test]
+    fn arrows_walk_the_wall_and_enter_opens_the_focused_album() {
+        let app = page(None);
+        let state = app.global::<LibraryState>();
+        let attention: Vec<i32> = state.get_attention().iter().map(|row| row.id).collect();
+        let ready: Vec<i32> = state.get_ready().iter().map(|row| row.id).collect();
+        assert!(
+            !attention.is_empty() && !ready.is_empty(),
+            "both groups are on the wall"
+        );
+        assert_eq!(state.get_focused_id(), -1, "no card is the keyboard's yet");
+        // The first arrow enters the wall at its first card: until now
+        // "down down enter" from a cold page did nothing at all (R5).
+        press(&app, Key::DownArrow);
+        settle(&app);
+        assert_eq!(state.get_focused_id(), attention[0], "down enters at the first card");
+        // Down again crosses into the next group at the same column (each
+        // mock group is one row at this width), right and left then walk
+        // the flattened wall, and up crosses back.
+        press(&app, Key::DownArrow);
+        settle(&app);
+        assert_eq!(state.get_focused_id(), ready[0], "down crosses groups by column");
+        if ready.len() > 1 {
+            press(&app, Key::RightArrow);
+            settle(&app);
+            assert_eq!(state.get_focused_id(), ready[1], "right steps along the wall");
+            press(&app, Key::LeftArrow);
+            settle(&app);
+            assert_eq!(state.get_focused_id(), ready[0], "left steps back");
+        }
+        press(&app, Key::UpArrow);
+        settle(&app);
+        assert_eq!(state.get_focused_id(), attention[0], "up crosses back by column");
+        press(&app, Key::Return);
+        settle(&app);
+        assert_eq!(
+            state.get_last_action(),
+            SharedString::from(format!("open:{}", attention[0])),
+            "enter opens the focused album"
+        );
+    }
+
+    #[test]
+    fn the_groups_fill_the_stage_at_1440_without_leaving_an_empty_track() {
+        let app = page_sized(1440.0, 920.0);
+        let state = app.global::<LibraryState>();
+        // No sidebar in this harness: the stage is the window, so the
+        // content is 1440 - 32. Four tracks fit at the default cell; each
+        // two-album group uses two columns and stretches past the cell
+        // toward filling its row, capped at one and a half cells (510 px)
+        // instead of stopping at 340 px with tracks to spare (R5). The
+        // cap keeps the second group's cards on screen at 1440x920.
+        assert_eq!(state.get_columns(), 4, "four tracks fit the stage");
+        assert_eq!(state.get_attention_columns(), 2, "the group holds two albums");
+        assert_eq!(state.get_ready_columns(), 2, "the group holds two albums");
+        for card in [
+            state.get_attention_card_width(),
+            state.get_ready_card_width(),
+        ] {
+            assert_eq!(card, 510.0, "a short group stretches to the 1.5-cell cap");
+            assert!(card > 340.0, "past the cell, toward filling the row");
+        }
+        // The drawn cards agree: the last card of the ready group ends
+        // inside the window, not past its right edge.
+        let keys: Vec<String> = state
+            .get_ready()
+            .iter()
+            .map(|row| row.label.to_string())
+            .collect();
+        let (at, size) = at(&app, keys.last().expect("a ready card")).expect("the card is drawn");
+        assert!(
+            at.x + size.width <= 1440.5,
+            "the last card ends past the right edge: x {} w {}",
+            at.x,
+            size.width
+        );
+    }
+
+    #[test]
+    fn at_900_the_slider_stays_and_no_card_clips_off_the_right() {
+        let app = page_sized(900.0, 620.0);
+        let state = app.global::<LibraryState>();
+        // The cover-size control used to vanish under 1000 px (R5); the
+        // bar wraps instead, so it is here and named at the minimum size.
+        assert_eq!(count(&app, "Thumbnail size"), 1, "the size slider is reachable");
+        assert_eq!(count(&app, "Search albums"), 1, "the search field is reachable");
+        // Every drawn card sits inside the window: the columns come from
+        // the stage width, so nothing runs past the right edge with no
+        // scroll path to it.
+        let labels: Vec<String> = state
+            .get_attention()
+            .iter()
+            .chain(state.get_ready().iter())
+            .map(|row| row.label.to_string())
+            .collect();
+        assert_eq!(labels.len(), 4, "the whole mock wall is drawn");
+        for label in &labels {
+            let (at, size) = at(&app, label).unwrap_or_else(|| panic!("no card named {label}"));
+            assert!(at.x >= 0.0, "{label} starts off the left edge at {at:?}");
+            assert!(
+                at.x + size.width <= 900.5,
+                "{label} ends past the right edge: x {} w {}",
+                at.x,
+                size.width
+            );
+        }
     }
 
     #[test]
