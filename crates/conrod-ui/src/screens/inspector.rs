@@ -337,9 +337,58 @@ impl InspectorCtl {
         *self.detections.borrow_mut() = Some(ctl);
     }
 
+    /// The album on show: the shell's open one (`Shell.job`, as every Review
+    /// sheet reads it), else the job this controller was installed with.
+    fn selected_job(&self) -> Option<i64> {
+        let app = self.app.upgrade();
+        if let Some(app) = app {
+            let shell = app.global::<Shell>().get_job();
+            if shell >= 0 {
+                return Some(i64::from(shell));
+            }
+        }
+        self.state().job.get("id").and_then(Value::as_i64)
+    }
+
+    /// Whether the shell has opened an album this controller is not showing.
+    fn album_moved(&self) -> bool {
+        let Some(wanted) = self.selected_job() else {
+            return false;
+        };
+        self.state().job.get("id").and_then(Value::as_i64) != Some(wanted)
+    }
+
+    /// The engine's row for `job_id`, when the one in hand is another album's.
+    fn job_row(&self, job_id: i64) -> Option<Value> {
+        let state = self.state();
+        if state.job.get("id").and_then(Value::as_i64) == Some(job_id) {
+            return Some(state.job.clone());
+        }
+        drop(state);
+        let engine = self.engine.clone()?;
+        Api::new(engine)
+            .jobs()
+            .ok()
+            .as_ref()
+            .and_then(Value::as_array)
+            .and_then(|jobs| {
+                jobs.iter()
+                    .find(|job| job.get("id").and_then(Value::as_i64) == Some(job_id))
+                    .cloned()
+            })
+    }
+
     /// Follow another frame (a burst row, or the host's selection).
     fn set_frame(&self, id: i64) {
-        if id < 0 || self.frame(id).is_none() {
+        if id < 0 {
+            return;
+        }
+        if self.frame(id).is_none() {
+            // The pick may belong to the album the shell has just opened,
+            // arriving before the throttled re-read below noticed the move.
+            self.refresh_payload();
+        }
+        if self.frame(id).is_none() {
             return;
         }
         self.state.borrow_mut().selected = id;
@@ -473,39 +522,55 @@ impl InspectorCtl {
 
     // ── draw ───────────────────────────────────────────────────────────────
 
-    /// Re-read the album payload for the job on show and redraw, keeping
+    /// Re-read the album payload for the shell's open job and redraw, keeping
     /// the frame on show while it still exists. Called on
-    /// `Shell.review-entered` and throttled on the thumb timer: the install
-    /// payload alone left a live inspector on "Select a photo" whenever it
-    /// was read empty or for another album.
+    /// `Shell.review-entered`, on a thumb tick that sees `Shell.job` move,
+    /// and throttled on the thumb timer: the install payload alone left a live
+    /// inspector on "Select a photo" whenever it was read empty, and it kept
+    /// the job captured at install (always the first album) after a switch.
     fn refresh_payload(&self) {
         let Some(engine) = self.engine.clone() else {
             return;
         };
-        let Some(job_id) = self
-            .state()
-            .job
-            .get("id")
-            .and_then(Value::as_i64)
-        else {
+        let Some(job_id) = self.selected_job() else {
             return;
         };
+        let row = self.job_row(job_id);
         let Ok(review) = engine.review(job_id) else {
             return;
         };
+        // The album can move on while this read runs; a payload for the one
+        // that was on show a moment ago must not overwrite the new one.
+        if self.selected_job() != Some(job_id) {
+            return;
+        }
         let facts = review::build_facts(&review);
         let keepers = stacks::keeper_ids(&review.frames, &facts);
         let all_stacks =
             stacks::build_stacks(&review.frames, &facts, &keepers, &review.frames, false);
+        let mut reinstall = false;
         {
             let mut state = self.state.borrow_mut();
+            // Keep the row in hand when the album has not changed; otherwise
+            // the engine's row for the new one. An album the list does not
+            // know still moves the pane, so the tick cannot spin on it.
+            let job = row.unwrap_or_else(|| json!({ "id": job_id }));
+            let kind = kind_of(&job, &state.settings);
+            reinstall |= state.job.get("id").and_then(Value::as_i64) != Some(job_id);
+            reinstall |= kind != state.kind;
+            state.kind = kind;
+            state.job = job;
             state.facts = facts;
             state.keepers = keepers;
             state.stacks = all_stacks;
             if !review.frames.iter().any(|frame| frame.id == state.selected) {
                 state.selected = review.frames.first().map(|frame| frame.id).unwrap_or(-1);
+                reinstall = true;
             }
             state.review = review;
+        }
+        if reinstall {
+            self.install_detections();
         }
         self.payload_at.set(Instant::now());
         self.rebuild();
@@ -889,6 +954,11 @@ impl InspectorCtl {
     }
 
     fn drain(&self) {
+        // Follow the shell's open album at once: waiting for PAYLOAD_REFRESH
+        // left the pane on the previous album's first frame for up to 4 s.
+        if self.album_moved() {
+            self.refresh_payload();
+        }
         if self.payload_at.get().elapsed() >= PAYLOAD_REFRESH {
             self.payload_at.set(Instant::now());
             self.refresh_payload();
@@ -978,9 +1048,9 @@ fn wire(ctl: &Rc<InspectorCtl>) {
     {
         // `Shell.review-entered` has one owner at a time: in the shell the
         // Review body's handler is installed after this one and replaces
-        // it, so the throttled drain refresh above is the live path and
-        // this handler covers installs that own the callback (tests, a
-        // host without the Review body).
+        // it, so the drain's album-move check and throttled re-read are the
+        // live path and this handler covers installs that own the callback
+        // (tests, a host without the Review body).
         let ctl = ctl.clone();
         app.global::<Shell>()
             .on_review_entered(move || ctl.refresh_payload());
@@ -1031,7 +1101,18 @@ fn wire(ctl: &Rc<InspectorCtl>) {
     }
     {
         let ctl = ctl.clone();
-        ui.on_burst_frame_picked(move |id| ctl.set_frame(id as i64));
+        ui.on_burst_frame_picked(move |id| {
+            let id = i64::from(id);
+            ctl.set_frame(id);
+            // A press in the burst box is a selection in Review too: the
+            // grid, the strip and the pane share one cursor, and only this
+            // callback used to move the pane (`L82`). Hand it over through
+            // Review's existing selection contract, which ignores a frame
+            // that album does not show.
+            if let Some(app) = ctl.app.upgrade() {
+                crate::screens::review::viewer_selected(&app, id);
+            }
+        });
     }
     let weak = Rc::downgrade(ctl);
     ctl.timer.start(slint::TimerMode::Repeated, TICK, move || {
@@ -1357,6 +1438,127 @@ mod tests {
         fn snapshots(&self) -> crate::bridge::Snapshots {
             crate::bridge::Snapshots::default()
         }
+    }
+
+    /// An engine with two albums: job 1 is the one install picks, job 42 the
+    /// one the shell opens from the sidebar. Their frames share no ids.
+    struct TwoAlbums {
+        first: Review,
+        second: Review,
+    }
+
+    impl EngineApi for TwoAlbums {
+        fn call(&self, action: &str, _args: Value) -> anyhow::Result<Value> {
+            Ok(match action {
+                "jobs" => json!([
+                    {
+                        "id": 1, "label": "Bathurst", "status": "done",
+                        "scan_profile": "motorsport"
+                    },
+                    {
+                        "id": 42, "label": "Night race", "status": "done",
+                        "scan_profile": "motorsport"
+                    },
+                ]),
+                "bootstrap" => json!({
+                    "settings": { "scan_profile": "motorsport", "include_people": false }
+                }),
+                _ => json!({}),
+            })
+        }
+        fn thumb_path(&self, _image: i64) -> Option<PathBuf> {
+            None
+        }
+        fn preview_path(&self, _image: i64) -> Option<PathBuf> {
+            None
+        }
+        fn crop_path(&self, _detection: i64) -> Option<PathBuf> {
+            None
+        }
+        fn cover_path(&self, _job: i64, _full: bool) -> Option<PathBuf> {
+            None
+        }
+        fn review(&self, job: i64) -> anyhow::Result<Review> {
+            Ok(match job {
+                1 => self.first.clone(),
+                42 => self.second.clone(),
+                _ => Review::default(),
+            })
+        }
+        fn snapshots(&self) -> crate::bridge::Snapshots {
+            crate::bridge::Snapshots::default()
+        }
+    }
+
+    /// The second album: two frames of its own, neither id in the first.
+    fn second_album() -> Review {
+        Review {
+            frames: vec![frame(9, 3, 0), frame(10, 3, 0)],
+            detections: vec![det(503, 9, "car", Some("23"))],
+            taste_head: false,
+        }
+    }
+
+    #[test]
+    fn opening_another_album_moves_the_pane_off_the_first_jobs_payload() {
+        let engine = Arc::new(TwoAlbums {
+            first: review(),
+            second: second_album(),
+        });
+        let app = testing::window();
+        app.global::<Shell>().set_insp_live(true);
+        app.global::<Shell>().set_insp_hidden(false);
+        let ctl = install_over(&app, job(), settings(), review(), Some(engine), None, false);
+        let ui = app.global::<InspectorState>();
+        assert_eq!(ui.get_title().as_str(), "#17 Ford Mustang GT");
+
+        // The sidebar/Library opens the other album: `Shell.job` moves, and
+        // the very next thumb tick reads that album, not the install's job.
+        app.global::<Shell>().set_job(42);
+        ctl.drain();
+        assert_eq!(
+            ctl.state().job.get("id").and_then(Value::as_i64),
+            Some(42),
+            "the pane follows the shell's album"
+        );
+        assert_eq!(ctl.state().selected, 9);
+        assert_eq!(ui.get_title().as_str(), "#23 Ford Mustang GT");
+        assert!(ui.get_file_line().as_str().contains("IMG_4208.CR3"));
+
+        // A frame picked on the new album stays picked through the 4 s
+        // re-read: a late payload for the old album must not overwrite it.
+        ui.invoke_burst_frame_picked(10);
+        assert_eq!(ctl.state().selected, 10);
+        ctl.refresh_payload();
+        assert_eq!(ctl.state().selected, 10);
+        assert_eq!(
+            ctl.state().job.get("id").and_then(Value::as_i64),
+            Some(42)
+        );
+        assert_eq!(ui.get_title().as_str(), "#23 Ford Mustang GT");
+    }
+
+    #[test]
+    fn a_burst_pick_moves_the_review_cursor_with_the_pane() {
+        let fake = Arc::new(RealIdOnly {
+            payload: std::sync::Mutex::new(review()),
+        });
+        let app = testing::window();
+        let _review = crate::screens::review::install_for_test(&app, fake.clone(), 42);
+        let ctl = install_over(&app, job(), settings(), review(), Some(fake), None, false);
+        let ui = app.global::<InspectorState>();
+        assert_eq!(ctl.state().selected, 1);
+
+        ui.invoke_burst_frame_picked(3);
+        assert_eq!(ctl.state().selected, 3);
+        // The burst box and the grid share one cursor: Review's strip moved
+        // with the press instead of the pane only moving itself.
+        assert_eq!(
+            app.global::<crate::ReviewBodyState>()
+                .get_frame_name()
+                .as_str(),
+            "IMG_4202.CR3"
+        );
     }
 
     #[test]
