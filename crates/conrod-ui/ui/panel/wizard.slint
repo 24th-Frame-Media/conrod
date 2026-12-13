@@ -171,6 +171,8 @@ export global WizardState {
     callback open-settings();
     /// A note for the window's toast host (the shell owns the host).
     callback toast(string, bool);
+    /// The sheet's focus ring stepped past its tail (1) or before its head (-1).
+    callback stepped(int);
 }
 
 /// A legend over a group of answers: the kit's quiet small caps line.
@@ -217,6 +219,21 @@ export component WizardSheet inherits Rectangle {
     height: 100%;
     background: transparent;
     visible: root.open;
+    // The kit Sheet's focus ring, by hand: this plate draws its own, so the
+    // head and tail scopes below do its Tab trap. Tab past the last control
+    // lands on the tail, which asks `stepped(1)` from the head; Shift+Tab on
+    // the head asks `stepped(-1)` from the tail. Without it Tab walks the
+    // focus out of the modal to the page behind it.
+    function forward() {
+        fs-head.focus();
+        WizardState.stepped(1);
+    }
+    function back() {
+        root.backing = true;
+        fs-tail.focus();
+        WizardState.stepped(-1);
+    }
+    property <bool> backing: false;
 
     // The dimming over the page, as the import sheet dims it.
     Rectangle {
@@ -272,6 +289,33 @@ export component WizardSheet inherits Rectangle {
         }
         changed tick => {
             if (root.visible) { self.focus(); }
+        }
+
+        // The ring's head: Shift+Tab here wraps to the tail. Escape and
+        // Return are repeated from the keys scope above because a focused
+        // head does not pass them up to it.
+        fs-head := FocusScope {
+            enabled: root.open;
+            x: 0;
+            y: 0;
+            width: 0px;
+            height: 0px;
+            key-pressed(e) => {
+                if (e.text == Key.Backtab || (e.text == Key.Tab && e.modifiers.shift)) {
+                    root.back();
+                    return accept;
+                }
+                if (WizardState.saving) { return reject; }
+                if (e.text == Key.Escape) {
+                    WizardState.skip();
+                    return accept;
+                }
+                if (e.text == Key.Return) {
+                    WizardState.next();
+                    return accept;
+                }
+                return reject;
+            }
         }
 
         plate := Rectangle {
@@ -832,6 +876,24 @@ export component WizardSheet inherits Rectangle {
                         enabled: !WizardState.saving;
                         clicked => { WizardState.next(); }
                     }
+                }
+            }
+        }
+
+        // The ring's tail: Tab past the last control lands here and wraps
+        // to the head, unless the walk is backward (then the host's
+        // dispatched Shift+Tab from here reaches the last control).
+        fs-tail := FocusScope {
+            enabled: root.open;
+            x: 0;
+            y: 0;
+            width: 0px;
+            height: 0px;
+            focus-gained(reason) => {
+                if (root.backing) {
+                    root.backing = false;
+                } else {
+                    root.forward();
                 }
             }
         }

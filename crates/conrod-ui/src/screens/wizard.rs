@@ -1424,6 +1424,17 @@ fn wire(app: &App) {
             save(&app, false, true);
         });
     }
+
+    {
+        // The wizard draws its own plate, so its focus ring's wrap is
+        // wired here like the kit sheets' hosts wire theirs.
+        let weak = app.as_weak();
+        state.on_stepped(move |dir| {
+            if let Some(app) = weak.upgrade() {
+                crate::dispatch_tab(&app, dir);
+            }
+        });
+    }
 }
 
 fn list<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
@@ -1663,6 +1674,46 @@ mod tests {
             app.global::<AppState>().get_page(),
             "library",
             "and leaves for the library"
+        );
+    }
+
+    /// Tab past the last control wraps to the first and Shift+Tab before
+    /// the first wraps to the last: the wizard is a modal, so its ring
+    /// never walks the focus out to the page behind it. The `stepped`
+    /// callback is counted instead of dispatched, so the walk itself is
+    /// what is under test (the dispatch is `dispatch_tab`'s, covered by
+    /// the kit sheets' tests).
+    #[test]
+    fn tab_and_backtab_wrap_inside_the_wizard() {
+        let app = wizard_at(0);
+        let stepped = Rc::new(RefCell::new(Vec::new()));
+        let got = stepped.clone();
+        app.global::<WizardState>()
+            .on_stepped(move |dir| got.borrow_mut().push(dir));
+
+        for _ in 0..60 {
+            press(&app, Key::Tab);
+        }
+        settle(&app);
+        assert!(
+            stepped.borrow().contains(&1),
+            "Tab past the tail asked for a wrap to the head: {:?}",
+            stepped.borrow()
+        );
+
+        let backward = |v: &Vec<i32>| v.iter().filter(|d| **d == -1).count();
+        let before = backward(&stepped.borrow());
+        for _ in 0..80 {
+            press(&app, Key::Backtab);
+            if backward(&stepped.borrow()) > before {
+                break;
+            }
+        }
+        settle(&app);
+        assert!(
+            backward(&stepped.borrow()) > before,
+            "Shift+Tab at the head asked for a wrap to the tail: {:?}",
+            stepped.borrow()
         );
     }
 

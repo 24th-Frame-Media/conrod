@@ -74,50 +74,78 @@ thread_local! {
     static CONFIRM: RefCell<Option<Box<dyn FnOnce(bool)>>> = const { RefCell::new(None) };
 }
 
+/// Settle the prompt: take its answer out of the slot, put the sheet down,
+/// and only then call the answer. Closing first means an answer that asks a
+/// fresh prompt is not put down again by this sheet's own closing, and the
+/// slot is never borrowed while the answer runs.
+fn settle_prompt(app: &App, accepted: bool, text: String) {
+    let answer = PROMPT.with(|slot| slot.borrow_mut().take());
+    app.set_prompt_open(false);
+    app.global::<crate::Keys>().set_typing(false);
+    if let Some(answer) = answer {
+        answer(accepted, text);
+    }
+}
+
+/// Settle the confirm the same way: sheet down first, answer after.
+fn settle_confirm(app: &App, go: bool) {
+    let answer = CONFIRM.with(|slot| slot.borrow_mut().take());
+    app.set_confirm_open(false);
+    if let Some(answer) = answer {
+        answer(go);
+    }
+}
+
+/// Dismiss the prompt as if its Cancel had been pressed: no answer, no words,
+/// and the keyboard handed back. The shell calls this when its sheets go down
+/// under a modal prompt, so no prompt is left standing over the page with its
+/// typing flag cleared and its answer never called.
+pub fn dismiss_prompt(app: &App) {
+    if app.get_prompt_open() {
+        settle_prompt(app, false, String::new());
+    }
+}
+
+/// Dismiss the confirm as a Cancel: the action is not taken.
+pub fn dismiss_confirm(app: &App) {
+    if app.get_confirm_open() {
+        settle_confirm(app, false);
+    }
+}
+
+/// Put both modal dialogs down, prompt first: they are drawn over every
+/// sheet, so they are the top layer and go first.
+pub fn dismiss_all(app: &App) {
+    dismiss_prompt(app);
+    dismiss_confirm(app);
+}
+
 /// Wire the prompt and confirm sheets' answers. Call once, after the window is
 /// built; `prompt` and `confirm` are the only ways in.
 pub fn install(app: &App) {
     let weak = app.as_weak();
     app.on_prompt_answered(move |text| {
-        let answer = PROMPT.with(|slot| slot.borrow_mut().take());
-        if let Some(answer) = answer {
-            answer(true, text.to_string());
-        }
         if let Some(app) = weak.upgrade() {
-            app.global::<crate::Keys>().set_typing(false);
-            app.set_prompt_open(false);
+            settle_prompt(&app, true, text.to_string());
         }
     });
     let weak = app.as_weak();
     app.on_prompt_dismissed(move || {
-        let answer = PROMPT.with(|slot| slot.borrow_mut().take());
-        if let Some(answer) = answer {
-            answer(false, String::new());
-        }
         if let Some(app) = weak.upgrade() {
-            app.global::<crate::Keys>().set_typing(false);
-            app.set_prompt_open(false);
+            settle_prompt(&app, false, String::new());
         }
     });
 
     let weak = app.as_weak();
     app.on_confirm_answered(move |go| {
-        let answer = CONFIRM.with(|slot| slot.borrow_mut().take());
-        if let Some(answer) = answer {
-            answer(go);
-        }
         if let Some(app) = weak.upgrade() {
-            app.set_confirm_open(false);
+            settle_confirm(&app, go);
         }
     });
     let weak = app.as_weak();
     app.on_confirm_dismissed(move || {
-        let answer = CONFIRM.with(|slot| slot.borrow_mut().take());
-        if let Some(answer) = answer {
-            answer(false);
-        }
         if let Some(app) = weak.upgrade() {
-            app.set_confirm_open(false);
+            settle_confirm(&app, false);
         }
     });
 }
@@ -262,6 +290,47 @@ mod tests {
             "the small dialog is 440 px wide, not {}",
             panel.size().width
         );
+    }
+
+    #[test]
+    fn dismiss_all_puts_both_modals_down_as_a_no() {
+        let app = crate::testing::window();
+        install(&app);
+        let answers = Rc::new(RefCell::new(Vec::new()));
+        let got = answers.clone();
+        prompt(
+            &app,
+            "Rename album",
+            "Album name",
+            "old",
+            "Rename",
+            move |accepted, text| got.borrow_mut().push((accepted, text)),
+        );
+        assert!(app.global::<crate::Keys>().get_typing());
+        dismiss_all(&app);
+        assert!(!app.get_prompt_open(), "the prompt goes down with the sheets");
+        assert!(
+            !app.global::<crate::Keys>().get_typing(),
+            "the keyboard is handed back with it"
+        );
+        assert_eq!(*answers.borrow(), vec![(false, String::new())]);
+
+        let got = answers.clone();
+        confirm(
+            &app,
+            "Forget this album?",
+            "This cannot be undone.",
+            "Forget album",
+            true,
+            move |go| got.borrow_mut().push((go, String::new())),
+        );
+        dismiss_all(&app);
+        assert!(!app.get_confirm_open());
+        assert_eq!(answers.borrow().len(), 2, "each modal answers exactly once");
+        assert_eq!(answers.borrow()[1], (false, String::new()));
+        // Nothing up: a second sweep answers nothing again.
+        dismiss_all(&app);
+        assert_eq!(answers.borrow().len(), 2);
     }
 
     #[test]

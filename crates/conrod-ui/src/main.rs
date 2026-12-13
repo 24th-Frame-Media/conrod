@@ -816,12 +816,22 @@ fn run() -> Result<(), String> {
                         );
                     }
                 }
-                land(&app, &mut state, adopted.get());
+                // The wizard raise goes through `open_sheet`, whose sheet
+                // closing may borrow the shell state (the What's new close,
+                // a dialog answer): it runs with the tick's borrow dropped.
+                let raise_wizard = land(&app, &mut state, adopted.get());
+                if raise_wizard {
+                    drop(state);
+                    open_sheet(&app, "wizard");
+                    state = shell.borrow_mut();
+                }
                 watch_scans(&app, &mut state);
                 if app.global::<UpdateState>().get_confirm_needed()
                     && !app.global::<Shell>().get_sheet_confirm()
                 {
+                    drop(state);
                     open_sheet(&app, "confirm");
+                    state = shell.borrow_mut();
                 }
                 // The title bar's toggle is chrome.rs's; the choice is this
                 // lane's to remember (`conrod-theme`).
@@ -1094,7 +1104,10 @@ fn refresh_crumbs(app: &App, state: &mut ShellState) {
 fn set_page(app: &App, state: &mut ShellState, page: Page) {
     state.page = page;
     // The page's fields are gone with the old screen: no text field holds the
-    // keyboard any more.
+    // keyboard any more. A modal prompt or confirm standing over the old page
+    // goes down with it (answered as a no), or it would keep the keyboard
+    // taken over a page it was never asked about.
+    dialogs::dismiss_all(app);
     app.global::<Keys>().set_typing(false);
     state.mode = layout_mode(page.id(), state.view);
     // A page that is not a Review view leaves the view at the grid, as
@@ -1317,6 +1330,22 @@ pub(crate) fn open_sheet(app: &App, id: &str) {
 }
 
 fn close_sheets(app: &App) {
+    // The modal prompt and confirm are drawn over every sheet, so they are
+    // the top layer: they go down first, answered as a no, or they would
+    // stand over whatever comes next with their answers never called and
+    // (for the prompt) `typing` cleared under a still-focused field.
+    // Callers must not hold the shell state here: the answers and the
+    // What's new close below may borrow it (see `install_hotkeys` and the
+    // shell tick, which drop their borrow around `open_sheet`).
+    dialogs::dismiss_all(app);
+    // What's new's own close marks this build's notes as seen and flushes
+    // the prefs; setting `open` false here directly would skip that on
+    // every path that reaches this function (a root Escape, another sheet
+    // raised over it) instead of only the sheet's own buttons. A sheet that
+    // never opened (a snapshot's quiet run) is not marked.
+    if app.global::<WhatsNewState>().get_open() {
+        app.global::<WhatsNewState>().invoke_close();
+    }
     let shell = app.global::<Shell>();
     shell.set_sheet("".into());
     shell.set_sheet_import(false);
@@ -1359,31 +1388,35 @@ pub(crate) fn toast(app: &App, text: &str, bad: bool) {
 }
 
 /// Start-up's hand-over: splash until the engine is ready, then the wizard on
-/// a first run, then Library.
-fn land(app: &App, state: &mut ShellState, settled: bool) {
+/// a first run, then Library. Returns true when the caller should raise the
+/// wizard next: raising goes through `open_sheet`, whose closing paths may
+/// borrow the shell state this function is called with, so the tick drops
+/// its borrow first (see the tick in `run`).
+fn land(app: &App, state: &mut ShellState, settled: bool) -> bool {
     if !state.auto_page || state.landed {
-        return;
+        return false;
     }
     let Some(needed) = state.wizard_needed else {
-        return;
+        return false;
     };
     if !settled || !app.global::<Startup>().get_ready() {
-        return;
+        return false;
     }
     let seen = state.prefs.get(WHATS_NEW_SEEN).is_some();
     match navigation::landing(true, true, needed, seen) {
-        Landing::Splash => {}
+        Landing::Splash => false,
         Landing::Library => {
             state.landed = true;
             app.global::<Shell>().set_splash(false);
+            false
         }
         Landing::Wizard => {
             state.landed = true;
             app.global::<Shell>().set_splash(false);
-            open_sheet(app, "wizard");
             // The wizard takes this build's release notes' place, as
             // `useWizard`'s `markSeen` does: the sheet stays quiet after.
             mark_seen(app, state);
+            true
         }
     }
 }
@@ -2029,7 +2062,13 @@ fn install_hotkeys(app: &App, shell: Rc<RefCell<ShellState>>) {
         let scope = hotkeys::Scope {
             page: page.as_str(),
             view: view.as_str(),
-            sheet_open: !sheet.is_empty() || app.global::<WhatsNewState>().get_open(),
+            // The prompt and confirm dialogs are sheets too, and the topmost:
+            // the decision keys stand down while one is up, not only while a
+            // shell sheet is.
+            sheet_open: !sheet.is_empty()
+                || app.global::<WhatsNewState>().get_open()
+                || app.get_prompt_open()
+                || app.get_confirm_open(),
             typing,
             // A chrome control presses itself on Enter and Space before the
             // key ever reaches the root scope, as `ownsActivationKeys` says.
@@ -2041,10 +2080,23 @@ fn install_hotkeys(app: &App, shell: Rc<RefCell<ShellState>>) {
         app.global::<Shell>().set_key_taken(true);
         let mut state = shell.borrow_mut();
         match action {
-            hotkeys::Action::OpenImport => open_sheet(&app, "import"),
+            // Raising or putting down a sheet runs the closing paths in
+            // `close_sheets`: a dialog answer and the What's new close both
+            // borrow the shell state, so this handler's borrow is dropped
+            // first (a `RefCell` already borrowed would panic).
+            hotkeys::Action::OpenImport => {
+                drop(state);
+                open_sheet(&app, "import");
+            }
             hotkeys::Action::SelectAll => app.global::<GridState>().invoke_select_all(),
-            hotkeys::Action::CloseOverlays => close_overlays(&app, &mut state),
-            hotkeys::Action::ToggleHelp => toggle_shortcuts(&app),
+            hotkeys::Action::CloseOverlays => {
+                drop(state);
+                close_overlays(&app, &shell);
+            }
+            hotkeys::Action::ToggleHelp => {
+                drop(state);
+                toggle_shortcuts(&app);
+            }
             hotkeys::Action::StepSize(delta) => step_size(&app, &mut state, &page, &view, delta),
             hotkeys::Action::TogglePanel(panel) => toggle_one_panel(&app, &mut state, panel),
             hotkeys::Action::ToggleAllPanels => toggle_every_panel(&app, &mut state),
@@ -2139,8 +2191,20 @@ fn install_hotkeys(app: &App, shell: Rc<RefCell<ShellState>>) {
     });
 }
 
-/// Escape: the top sheet first, then the loupe/compare back to the grid.
-fn close_overlays(app: &App, state: &mut ShellState) {
+/// Escape: the topmost layer first (a modal prompt or confirm, then a
+/// sheet), then the loupe/compare back to the grid. The shell state is
+/// borrowed only for the view fallback, after every closing path has run:
+/// those paths' dialog answers and the What's new close borrow it too, so
+/// holding it across them would panic.
+fn close_overlays(app: &App, shell: &Rc<RefCell<ShellState>>) {
+    if app.get_prompt_open() {
+        dialogs::dismiss_prompt(app);
+        return;
+    }
+    if app.get_confirm_open() {
+        dialogs::dismiss_confirm(app);
+        return;
+    }
     let open_sheet =
         !app.global::<Shell>().get_sheet().is_empty() || app.global::<WhatsNewState>().get_open();
     if open_sheet {
@@ -2151,8 +2215,9 @@ fn close_overlays(app: &App, state: &mut ShellState) {
         app.global::<LibraryState>().set_menu_for(-1);
         return;
     }
+    let mut state = shell.borrow_mut();
     if state.page == Page::Review && state.view != "grid" {
-        set_review_view(app, state, hotkeys::View::Grid);
+        set_review_view(app, &mut state, hotkeys::View::Grid);
     }
 }
 

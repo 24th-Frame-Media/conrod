@@ -2097,7 +2097,12 @@ export component ValueField inherits Rectangle {
         }
     }
     function finish() {
-        if (root.editing) { root.editing = false; }
+        if (root.editing) {
+            // Ending the edit destroys the focused field below; do not rely
+            // on its `changed has-focus` firing for a destroyed item.
+            Keys.typing = false;
+            root.editing = false;
+        }
     }
     height: Theme.control-height;
     border-radius: Theme.radius-sm;
@@ -2135,11 +2140,16 @@ export component ValueField inherits Rectangle {
         init => { self.focus(); self.select-all(); Keys.typing = true; }
         accepted => {
             let typed = self.text;
+            // The field is destroyed with the edit: clear `typing` here,
+            // before the host hears about it, instead of trusting a
+            // `changed has-focus` on an item that is going away.
+            Keys.typing = false;
             root.editing = false;
             if (typed != root.shown) { root.committed(typed); }
         }
         key-pressed(e) => {
             if (e.text == Key.Escape) {
+                Keys.typing = false;
                 root.draft = root.shown;
                 root.editing = false;
                 return accept;
@@ -2255,11 +2265,15 @@ export component NumberField inherits Rectangle {
         vertical-alignment: center;
         init => { self.focus(); self.select-all(); Keys.typing = true; }
         accepted => {
+            // As in ValueField: the edit destroys this field, so `typing`
+            // is cleared here rather than by a focus change on it.
+            Keys.typing = false;
             root.take(self.text);
             root.editing = false;
         }
         key-pressed(e) => {
             if (e.text == Key.Escape) {
+                Keys.typing = false;
                 root.draft = root.value.to-fixed(root.decimals);
                 root.editing = false;
                 return accept;
@@ -2358,6 +2372,7 @@ export component Select inherits Rectangle {
         vertical-alignment: center;
         init => { self.focus(); self.select-all(); Keys.typing = true; }
         accepted => {
+            Keys.typing = false;
             root.editing-other = false;
             root.other-text = self.text;
             root.current = -1;
@@ -2366,6 +2381,7 @@ export component Select inherits Rectangle {
         }
         key-pressed(e) => {
             if (e.text == Key.Escape) {
+                Keys.typing = false;
                 root.editing-other = false;
                 fs.focus();
                 return accept;

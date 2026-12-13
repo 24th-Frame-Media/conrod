@@ -1121,6 +1121,141 @@ mod window_tests {
     }
 
     #[test]
+    fn whats_new_is_marked_seen_when_the_sheets_close_under_it() {
+        let fix = fixture("whats-new-close-sheets", Page::Review, "grid");
+        let app = &fix.app;
+        crate::install_whats_new(app, &fix.state, false);
+        assert_eq!(app.global::<Shell>().get_sheet(), "whats-new");
+        assert!(app.global::<crate::WhatsNewState>().get_open());
+        // The root path: `close_sheets` (a root Escape, or another sheet
+        // raised over it) puts the sheet down through its own close, which
+        // is what marks this build's notes as seen.
+        crate::close_sheets(app);
+        assert!(!app.global::<crate::WhatsNewState>().get_open());
+        assert_eq!(app.global::<Shell>().get_sheet(), "");
+        assert_eq!(
+            app.global::<crate::WhatsNewState>().get_seen(),
+            env!("CARGO_PKG_VERSION")
+        );
+        assert_eq!(
+            fix.state
+                .borrow()
+                .prefs
+                .get(crate::WHATS_NEW_SEEN),
+            Some(env!("CARGO_PKG_VERSION"))
+        );
+        // Raising another sheet over a reopened What's new marks it too
+        // (it was already marked; the point is the close still runs).
+        crate::open_sheet(app, "whats-new");
+        assert!(app.global::<crate::WhatsNewState>().get_open());
+        crate::open_sheet(app, "import");
+        assert_eq!(app.global::<Shell>().get_sheet(), "import");
+        assert!(!app.global::<crate::WhatsNewState>().get_open());
+    }
+
+    #[test]
+    fn closing_the_sheets_does_not_mark_a_whats_new_that_never_opened() {
+        let fix = fixture("whats-new-never-opened", Page::Review, "grid");
+        let app = &fix.app;
+        crate::close_sheets(app);
+        assert_eq!(app.global::<crate::WhatsNewState>().get_seen(), "");
+        assert!(
+            fix.state
+                .borrow()
+                .prefs
+                .get(crate::WHATS_NEW_SEEN)
+                .is_none(),
+            "a quiet run (a snapshot) does not spend the seen mark"
+        );
+    }
+
+    #[test]
+    fn closing_the_sheets_puts_a_prompt_down_as_a_no() {
+        let fix = fixture("prompt-close-sheets", Page::Review, "grid");
+        let app = &fix.app;
+        crate::dialogs::install(app);
+        let answers = Rc::new(RefCell::new(Vec::new()));
+        let got = answers.clone();
+        crate::dialogs::prompt(
+            app,
+            "Rename album to:",
+            "Album name",
+            "old",
+            "Rename",
+            move |accepted, text| got.borrow_mut().push((accepted, text)),
+        );
+        assert!(app.get_prompt_open());
+        assert!(app.global::<Keys>().get_typing());
+        crate::close_sheets(app);
+        assert!(!app.get_prompt_open(), "no modal stands over the next sheet");
+        assert!(
+            !app.global::<Keys>().get_typing(),
+            "the prompt's field no longer owns the keyboard"
+        );
+        assert_eq!(*answers.borrow(), vec![(false, String::new())]);
+    }
+
+    #[test]
+    fn escape_at_the_root_dismisses_a_confirm_before_any_sheet() {
+        let fix = fixture("confirm-root-escape", Page::Review, "grid");
+        let app = &fix.app;
+        crate::dialogs::install(app);
+        let answers = Rc::new(RefCell::new(Vec::new()));
+        let got = answers.clone();
+        crate::dialogs::confirm(
+            app,
+            "Forget this album?",
+            "This cannot be undone.",
+            "Forget album",
+            true,
+            move |go| got.borrow_mut().push(go),
+        );
+        assert!(app.get_confirm_open());
+        // The focus back at the root scope, as if it had leaked there: the
+        // confirm is the top layer, so Escape answers it and nothing else.
+        app.invoke_take_hotkeys();
+        key(app, Key::Escape);
+        assert!(!app.get_confirm_open());
+        assert_eq!(*answers.borrow(), vec![false]);
+    }
+
+    #[test]
+    fn ending_a_value_or_number_edit_hands_the_keyboard_back() {
+        let fix = fixture("field-destroy-typing", Page::Kit, "");
+        let app = &fix.app;
+        let click_label = |label: &str| {
+            let field = i_slint_backend_testing::ElementHandle::find_by_accessible_label(app, label)
+                .next()
+                .unwrap_or_else(|| panic!("the {label} field"));
+            let at = field.absolute_position();
+            let size = field.size();
+            click(app, at.x + size.width / 2.0, at.y + size.height / 2.0);
+        };
+        for label in ["Camera", "Sequence"] {
+            click_label(label);
+            assert!(
+                app.global::<Keys>().get_typing(),
+                "{} editing owns the keyboard",
+                label
+            );
+            key(app, Key::Escape);
+            assert!(
+                !app.global::<Keys>().get_typing(),
+                "{} Escape ends the edit (its field is destroyed) and hands the keyboard back",
+                label
+            );
+            click_label(label);
+            assert!(app.global::<Keys>().get_typing(), "{} editing again", label);
+            key(app, Key::Return);
+            assert!(
+                !app.global::<Keys>().get_typing(),
+                "{} Enter ends the edit and hands the keyboard back",
+                label
+            );
+        }
+    }
+
+    #[test]
     fn escape_closes_the_top_sheet_before_anything_else() {
         let fix = fixture("escape-sheet", Page::Review, "grid");
         let app = &fix.app;
