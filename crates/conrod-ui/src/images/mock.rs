@@ -226,7 +226,13 @@ fn paint_number(image: &mut RgbImage, number: i64) {
     // Five columns per digit, one blank column between digits.
     let columns = glyphs * 6 - 1;
     let (width, height) = (image.width(), image.height());
-    let scale = (height as f64 * 0.42 / 7.0).floor().max(1.0) as u32;
+    // As tall as the picture allows while staying inside it -- in both
+    // directions: a height-only scale overflowed a square crop's width, so
+    // the last digits fell off the canvas and the crop showed only "100",
+    // hard against its left edge.
+    let by_height = (height as f64 * 0.42 / 7.0).floor().max(1.0);
+    let by_width = ((width as f64 * 0.86).floor() / columns as f64).floor().max(1.0);
+    let scale = by_height.min(by_width) as u32;
     let text_width = columns * scale;
     let text_height = 7 * scale;
     let left = width.saturating_sub(text_width) / 2;
@@ -333,6 +339,44 @@ mod tests {
         assert_ne!(colour(1001), colour(1002));
         // The same id always paints the same colour, so snapshots repeat.
         assert_eq!(colour(1000), colour(1000));
+    }
+
+    #[test]
+    fn the_number_stays_inside_and_centred_on_a_square_crop() {
+        // The square subject crop: a height-only scale put every digit past
+        // the right edge but the first three, hard against the left.
+        let mut image = canvas(CROP_EDGE, CROP_EDGE, 1000);
+        paint_number(&mut image, 1000);
+        let ink = [250, 250, 245];
+        let mut bounds = (u32::MAX, 0u32);
+        let mut right_third_ink = 0u32;
+        for y in 0..CROP_EDGE {
+            for x in 0..CROP_EDGE {
+                if image.get_pixel(x, y).0 == ink {
+                    bounds.0 = bounds.0.min(x);
+                    bounds.1 = bounds.1.max(x);
+                    if x > CROP_EDGE * 2 / 3 {
+                        right_third_ink += 1;
+                    }
+                }
+            }
+        }
+        assert!(bounds.1 > bounds.0, "the digits leave ink on the crop");
+        assert!(
+            bounds.1 < CROP_EDGE,
+            "no ink is clipped at the right edge: {}..={}",
+            bounds.0,
+            bounds.1
+        );
+        let centre = (bounds.0 + bounds.1) as f64 / 2.0;
+        assert!(
+            (centre - CROP_EDGE as f64 / 2.0).abs() <= 12.0,
+            "the number is centred horizontally, ink centre {centre}"
+        );
+        assert!(
+            right_third_ink > 0,
+            "the last digit is on the canvas, not past its right edge"
+        );
     }
 
     #[test]

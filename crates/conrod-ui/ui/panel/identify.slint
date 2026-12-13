@@ -14,7 +14,7 @@
 
 import { Theme } from "../theme.slint";
 import {
-    Button, ButtonKind, EmptyState, Icon, ProgressBar, ScrollPane, Segmented, TipArea,
+    Button, ButtonKind, EmptyState, Icon, ProgressBar, ScrollPane, Segmented,
 } from "../controls.slint";
 import {
     DeciderLaneCard, IdentifyConcurrencyView, IdentifyDetailCard, IdentifyDetailState,
@@ -73,6 +73,11 @@ export struct IdentifyLaneRow {
     image: image,
     /// The file the picture comes from, so the page can ask again until it lands.
     picture-path: string,
+    /// Width/height of that picture: 1 for a square subject crop, 3/2 for an
+    /// upright frame's thumbnail or preview. The viewfinder cover-centres
+    /// with explicit maths from this, so the subject stays centred whatever
+    /// file the page ended up showing.
+    picture-aspect: float,
     empty: string,
     fields: [IdentifyFieldRow],
     actions: [string],
@@ -257,21 +262,43 @@ component CornerMark inherits Rectangle {
 }
 
 // The viewfinder: a dark stage with corner marks, the subject picture, or the
-// words for why it is empty.
+// words for why it is empty. The stage is always 16:9 (62 px at the least):
+// the old 200 px cap made wide cards (a narrow window's single column) draw
+// a 2.7:1 slice that cut the subject's top and bottom off. The picture is
+// cover-centred with explicit maths (as the scan lanes' stage does): a frame
+// at the picture's own aspect, centred on the stage and clipped by it, so a
+// square crop and a 3:2 frame both centre their subject instead of whichever
+// band a fit mode happened to pick.
 component Viewfinder inherits Rectangle {
     in property <IdentifyLaneRow> entry;
-    height: min(max(self.width * 9 / 16, 62px), root.entry.tile ? 102px : 200px);
+    height: max(self.width * 9 / 16, 62px);
     border-radius: Theme.radius-md;
     border-width: 1px;
     border-color: Theme.border;
     background: #0a0b0c;
     clip: true;
+    accessible-role: image;
+    accessible-label: "Worker stage";
 
-    if root.entry.has-image: Image {
-        width: 100%;
-        height: 100%;
-        source: root.entry.image;
-        image-fit: cover;
+    if root.entry.has-image: frame := Rectangle {
+        accessible-role: image;
+        accessible-label: "Worker picture";
+        property <float> src-aspect: root.entry.picture-aspect > 0.1 ? root.entry.picture-aspect : 1.5;
+        property <bool> wide: self.src-aspect >= parent.width / parent.height;
+        property <length> fit-w: self.wide ? parent.height * self.src-aspect : parent.width;
+        property <length> fit-h: self.wide ? parent.height : parent.width / self.src-aspect;
+        x: (parent.width - self.fit-w) / 2;
+        y: (parent.height - self.fit-h) / 2;
+        width: self.fit-w;
+        height: self.fit-h;
+        background: transparent;
+        clip: true;
+        Image {
+            width: 100%;
+            height: 100%;
+            source: root.entry.image;
+            image-fit: fill;
+        }
     }
     if !root.entry.has-image: Text {
         width: parent.width - 2 * Theme.space-4;
@@ -338,25 +365,41 @@ component LaneFields inherits VerticalLayout {
     }
 }
 
-// The number, the model's words and the confidence, one row.
+// The number, the model's words and the confidence, one row. Number, title
+// and confidence share one baseline box (`baseline-h`, bottom-aligned), and
+// the number and confidence columns carry an empty second row matching the
+// detail line, so the first row's boxes line up across the columns: centring
+// the whole row instead put the big number's baseline a line below the
+// title's ("No number" against "Reading…").
 component LaneResult inherits HorizontalLayout {
     in property <IdentifyLaneRow> entry;
+    property <length> baseline-h: 24px;
     spacing: Theme.space-2;
-    cross-axis-alignment: center;
-    Text {
-        text: root.entry.number;
-        color: Theme.text;
-        font-size: root.entry.tile ? 18px : Theme.font-xl;
-        font-weight: Theme.weight-semibold;
+    VerticalLayout {
+        spacing: 1px;
+        Text {
+            height: root.baseline-h;
+            text: root.entry.number;
+            accessible-label: root.entry.number;
+            color: Theme.text;
+            font-size: Theme.font-xl;
+            font-weight: Theme.weight-semibold;
+            vertical-alignment: bottom;
+            overflow: elide;
+        }
+        Rectangle { height: 14px; }
     }
     VerticalLayout {
         horizontal-stretch: 1;
         spacing: 1px;
         Text {
+            height: root.baseline-h;
             text: root.entry.title;
+            accessible-label: root.entry.title;
             color: Theme.text;
             font-size: Theme.font-sm;
             font-weight: Theme.weight-medium;
+            vertical-alignment: bottom;
             overflow: elide;
         }
         Text {
@@ -366,14 +409,19 @@ component LaneResult inherits HorizontalLayout {
             overflow: elide;
         }
     }
-    Text {
-        text: root.entry.confidence;
-        color: root.entry.confidence-tone == "good" ? Theme.ok-green
-            : root.entry.confidence-tone == "warn" ? Theme.warn-yellow
-            : root.entry.confidence-tone == "bad" ? Theme.warn-red
-            : Theme.text-muted;
-        font-size: Theme.font-xs;
-        vertical-alignment: center;
+    VerticalLayout {
+        spacing: 1px;
+        Text {
+            height: root.baseline-h;
+            text: root.entry.confidence;
+            color: root.entry.confidence-tone == "good" ? Theme.ok-green
+                : root.entry.confidence-tone == "warn" ? Theme.warn-yellow
+                : root.entry.confidence-tone == "bad" ? Theme.warn-red
+                : Theme.text-muted;
+            font-size: Theme.font-xs;
+            vertical-alignment: bottom;
+        }
+        Rectangle { height: 14px; }
     }
 }
 
@@ -1167,6 +1215,17 @@ component DetailsFold inherits VerticalLayout {
                 font-size: Theme.font-md;
                 vertical-alignment: center;
             }
+            // What the fold holds, so the closed bar is not an empty row:
+            // the words sit beside the label it describes.
+            Text {
+                horizontal-stretch: 1;
+                text: @tr("Flowchart, one read and the decision model");
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+                overflow: elide;
+            }
         }
         fs := FocusScope {
             key-pressed(e) => {
@@ -1177,8 +1236,12 @@ component DetailsFold inherits VerticalLayout {
                 return reject;
             }
         }
-        ta := TipArea {
-            words: @tr("Details");
+        // A plain press area, not a TipArea: the header's label is already
+        // on screen, so a tooltip repeating it only ever duplicated it --
+        // and once shown at the header's captured position it stayed
+        // floating over the workers when the page scrolled or the fold
+        // moved below it.
+        TouchArea {
             mouse-cursor: MouseCursor.pointer;
             clicked => {
                 fs.focus();
@@ -1201,6 +1264,18 @@ component DetailsFold inherits VerticalLayout {
         if IdentifyDetailState.picked == "subject": IdentifyDetailCard {}
         if IdentifyDetailState.decider-visible: DeciderLaneCard { width: min(480px, parent.width); }
         if IdentifyDetailState.concurrency-visible: IdentifyConcurrencyView {}
+        // Open with nothing to show (no flow yet, nothing picked): say so
+        // instead of leaving a blank padded gap under the bar.
+        if IdentifyDetailState.flow-nodes.length == 0
+            && IdentifyDetailState.picked != "subject"
+            && !IdentifyDetailState.decider-visible
+            && !IdentifyDetailState.concurrency-visible: Text {
+            accessible-label: @tr("Pick a worker card or a recent result to see its read here.");
+            text: @tr("Pick a worker card or a recent result to see its read here.");
+            color: Theme.text-muted;
+            font-size: Theme.font-sm;
+            wrap: word-wrap;
+        }
     }
 }
 
