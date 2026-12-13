@@ -260,6 +260,39 @@ pub fn lone_card_width(cell: i64) -> f64 {
     cell as f64 * LONE_SCALE
 }
 
+/// How far the scrolled column must move to reveal a card, scrolling just
+/// enough and no further. `current` is the scrolled amount (0 at the top,
+/// growing downward); the card sits at `card_y` with height `card_h` in the
+/// content, the viewport shows `viewport_h`, and the content is
+/// `content_h` tall. A card already in view keeps `current`; a card below
+/// the fold scrolls up by the missing amount, a card above scrolls back
+/// down to its top. A card at least as tall as the viewport aligns its top.
+/// The result never scrolls past either end of the content.
+pub fn reveal_scroll(
+    current: f64,
+    card_y: f64,
+    card_h: f64,
+    viewport_h: f64,
+    content_h: f64,
+) -> f64 {
+    let max = (content_h - viewport_h).max(0.0);
+    let clamped = current.clamp(0.0, max);
+    if viewport_h <= 0.0 || content_h <= 0.0 {
+        return 0.0;
+    }
+    let card_h = card_h.max(0.0);
+    let target = if card_h >= viewport_h {
+        card_y
+    } else if card_y < clamped {
+        card_y
+    } else if card_y + card_h > clamped + viewport_h {
+        card_y + card_h - viewport_h
+    } else {
+        clamped
+    };
+    target.clamp(0.0, max)
+}
+
 /// What the Library screen knows about the running scan and the queue.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LibraryContext {
@@ -1453,6 +1486,25 @@ mod tests {
         // An empty wall has nowhere to land.
         let empty: &[&[i64]] = &[&[], &[]];
         assert_eq!(card_nav_target(empty, &[2, 2], -1, 0, 1), None);
+    }
+
+    #[test]
+    fn reveal_scrolls_just_enough_for_an_offscreen_card_and_never_past_the_ends() {
+        // A 532 px viewport (900x620's body) over 916 px of wall, cards of
+        // 390 px: the second group's card at y 494 is below the fold.
+        assert_eq!(reveal_scroll(0.0, 494.0, 390.0, 532.0, 916.0), 352.0);
+        // Already visible: no movement, in either direction.
+        assert_eq!(reveal_scroll(352.0, 494.0, 390.0, 532.0, 916.0), 352.0);
+        assert_eq!(reveal_scroll(352.0, 400.0, 390.0, 532.0, 916.0), 352.0);
+        // Above the fold: back up to its top, no further.
+        assert_eq!(reveal_scroll(352.0, 48.0, 390.0, 532.0, 916.0), 48.0);
+        // The last card clamps at the content's end, not past it.
+        assert_eq!(reveal_scroll(0.0, 526.0, 390.0, 532.0, 916.0), 384.0);
+        // A card taller than the viewport aligns its top.
+        assert_eq!(reveal_scroll(0.0, 300.0, 700.0, 532.0, 916.0), 300.0);
+        // Degenerate geometry scrolls nowhere.
+        assert_eq!(reveal_scroll(10.0, 494.0, 390.0, 0.0, 916.0), 0.0);
+        assert_eq!(reveal_scroll(10.0, 494.0, 390.0, 532.0, 400.0), 0.0);
     }
 
     #[test]

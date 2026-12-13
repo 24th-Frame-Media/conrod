@@ -95,6 +95,9 @@ pub struct LibraryCtl {
     sort: Cell<usize>,
     cell: Cell<i64>,
     width: Cell<f64>,
+    /// The page's own height (the window minus the title strip): the
+    /// viewport arrow navigation reveals cards against.
+    height: Cell<f64>,
     attention_len: Cell<usize>,
     ready_len: Cell<usize>,
     empty_page: Cell<bool>,
@@ -148,6 +151,7 @@ impl LibraryCtl {
             sort: Cell::new(0),
             cell: Cell::new(view::DEFAULT_CELL),
             width: Cell::new(1440.0),
+            height: Cell::new(0.0),
             attention_len: Cell::new(0),
             ready_len: Cell::new(0),
             empty_page: Cell::new(false),
@@ -193,8 +197,12 @@ impl LibraryCtl {
         view::grid_card_width(self.content_width(), self.cell.get(), GRID_GAP)
     }
 
-    /// The page's size changed: the card width and the narrow layout follow.
-    fn resized(&self, width: f64) {
+    /// The page's size changed: the card width and the narrow layout follow
+    /// the width; the height is kept for scroll-into-view.
+    fn resized(&self, width: f64, height: f64) {
+        if height > 0.0 {
+            self.height.set(height);
+        }
         if width <= 0.0 {
             return;
         }
@@ -316,8 +324,9 @@ impl LibraryCtl {
     }
 
     /// One arrow on the wall: work out the next card from the groups as
-    /// drawn and put the keyboard on it (audit R5: the cards were
-    /// unreachable by keys; only a click focused one).
+    /// drawn, put the keyboard on it, and scroll just enough to reveal it
+    /// (audit R5: the cards were unreachable by keys; only a click focused
+    /// one).
     fn card_nav(&self, dx: i32, dy: i32) {
         let (attention, ready) = self.group_orders();
         let groups: [&[i64]; 2] = [&attention, &ready];
@@ -327,7 +336,69 @@ impl LibraryCtl {
         ];
         if let Some(id) = view::card_nav_target(&groups, &columns, self.focused.get(), dx, dy) {
             self.focus_card(id);
+            self.reveal(id, &attention, &ready);
         }
+    }
+
+    /// Whether a sheet or a text field owns the keyboard right now: the
+    /// start-up grab and scroll-into-view both stand down then, so neither
+    /// steals from a dialog or a half-typed search.
+    fn keys_busy(app: &App) -> bool {
+        app.global::<crate::Keys>().get_typing()
+            || !app.global::<crate::Shell>().get_sheet().is_empty()
+            || app.get_confirm_open()
+            || app.get_prompt_open()
+            || app.global::<crate::WhatsNewState>().get_open()
+    }
+
+    /// One card's top and height in the scrolled column, from the geometry
+    /// `publish_geometry` published (headings are 32 px, the gap 16 px).
+    fn card_rect(
+        &self,
+        state: &LibraryState,
+        attention: &[i64],
+        ready: &[i64],
+        id: i64,
+    ) -> Option<(f64, f64)> {
+        let group = |ids: &[i64], top: f32, height: f32| -> Option<(f64, f64)> {
+            let at = ids.iter().position(|candidate| *candidate == id)?;
+            let cols = self.group_size(ids.len()).0.max(1);
+            let row = at / cols;
+            Some((
+                top as f64 + 32.0 + row as f64 * (height as f64 + GRID_GAP),
+                height as f64,
+            ))
+        };
+        group(attention, state.get_attention_y(), state.get_attention_card_height())
+            .or_else(|| group(ready, state.get_ready_y(), state.get_ready_card_height()))
+    }
+
+    /// Scroll the wall just enough to reveal the focused card in the
+    /// pane's actual viewport (the page height less the bar and any alert
+    /// line). Sets only the scroll global: focus itself never moves here,
+    /// and nothing happens while a sheet or field owns the keys.
+    fn reveal(&self, id: i64, attention: &[i64], ready: &[i64]) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        if Self::keys_busy(&app) {
+            return;
+        }
+        let page_h = self.height.get();
+        if page_h <= 0.0 {
+            return;
+        }
+        let state = app.global::<LibraryState>();
+        let Some((card_y, card_h)) = self.card_rect(&state, attention, ready, id) else {
+            return;
+        };
+        let bar_h = if self.width.get() < 760.0 { 84.0 } else { 48.0 };
+        let alert_h = if state.get_alert().is_empty() { 0.0 } else { 30.0 };
+        let viewport_h = page_h - bar_h - alert_h;
+        let content_h = state.get_content_height() as f64;
+        let current = -(state.get_scroll_y() as f64);
+        let target = view::reveal_scroll(current, card_y, card_h, viewport_h, content_h);
+        state.set_scroll_y((-(target as f32)).into());
     }
 
     /// The albums, grouped and filtered, onto the global.
@@ -585,11 +656,7 @@ impl LibraryCtl {
         if !state.get_has_albums()
             || state.get_focused_id() != -1
             || state.get_menu_for() != -1
-            || app.global::<crate::Keys>().get_typing()
-            || !app.global::<crate::Shell>().get_sheet().is_empty()
-            || app.get_confirm_open()
-            || app.get_prompt_open()
-            || app.global::<crate::WhatsNewState>().get_open()
+            || Self::keys_busy(&app)
         {
             return;
         }
@@ -1009,16 +1076,20 @@ impl LibraryCtl {
             .map(|job| job.id)
     }
 
-    /// Fill the page with the browser mock's four albums (or none for
-    /// `--state empty`) and wire the controls.
-    fn seed(&self, state: Option<&str>, sheet: Option<&str>) {
+    /// Fill the page before the engine attaches: the browser mock's four
+    /// albums in a demo (`--mock` or an explicit demo state), none for
+    /// `--state empty`, and the real empty library on a live run — its
+    /// albums arrive with `attach`, never as fixtures.
+    fn seed(&self, state: Option<&str>, sheet: Option<&str>, demo: bool) {
         let overlay = sheet.or(state);
         self.overlay.replace(overlay.map(str::to_owned));
         if state == Some("empty") {
             self.empty.set(true);
             self.jobs.replace(Vec::new());
-        } else {
+        } else if demo {
             self.jobs.replace(fixture_jobs());
+        } else {
+            self.jobs.replace(Vec::new());
         }
     }
 
@@ -1027,7 +1098,7 @@ impl LibraryCtl {
             let state = app.global::<LibraryState>();
             {
                 let ctl = ctl.clone();
-                state.on_resized(move |width| ctl.resized(width as f64));
+                state.on_resized(move |width, height| ctl.resized(width as f64, height as f64));
             }
             {
                 let ctl = ctl.clone();
@@ -1195,12 +1266,19 @@ impl LibraryCtl {
 }
 
 /// Fill the page and return its controller (the tests hold it too).
-pub fn install(app: &App, state: Option<&str>, sheet: Option<&str>) -> Rc<LibraryCtl> {
+/// `demo` is the caller's `--mock` (or an explicit library demo state):
+/// only then does the page seed the mock albums. A live install starts
+/// with the real empty library and `attach` fills it — fixture albums are
+/// never actionable on a live page, before the engine lands or if the
+/// attach fails.
+pub fn install(app: &App, state: Option<&str>, sheet: Option<&str>, demo: bool) -> Rc<LibraryCtl> {
     let ctl = LibraryCtl::new(app);
     LibraryCtl::wire(&ctl);
-    ctl.seed(state, sheet);
+    ctl.seed(state, sheet, demo);
     let size = app.window().size().to_logical(app.window().scale_factor());
-    ctl.resized(size.width as f64);
+    // The page is the stage below the 40 px title strip, as `changed
+    // height` will report it once layout settles.
+    ctl.resized(size.width as f64, (size.height - 40.0).max(0.0) as f64);
     ctl.publish();
     ctl.apply_overlay(ctl.overlay.borrow().as_deref());
     ctl
@@ -1247,8 +1325,9 @@ fn photo_count(n: i64) -> String {
     )
 }
 
-/// The browser mock's four albums, as `bridge/mock.rs` seeds them, so the
-/// page has a stable wall before the shell attaches an engine.
+/// The browser mock's four albums, as `bridge/mock.rs` seeds them: the
+/// demo wall (`--mock` or an explicit demo state) only. A live install
+/// starts empty and `attach` fills it from the engine.
 fn fixture_jobs() -> Vec<Job> {
     let job = |id: i64, label: &str, status: &str, total: i64, done: i64, created_at: f64| Job {
         id,
@@ -1340,7 +1419,7 @@ mod tests {
         // their answers are wired like the real window's.
         crate::dialogs::install(&app);
         app.global::<crate::AppState>().set_page("library".into());
-        install(&app, state, None);
+        install(&app, state, None, true);
         settle(&app);
         app
     }
@@ -1503,7 +1582,7 @@ mod tests {
         app.window().set_size(LogicalSize::new(width, height));
         crate::dialogs::install(&app);
         app.global::<crate::AppState>().set_page("library".into());
-        install(&app, None, None);
+        install(&app, None, None, true);
         settle(&app);
         app
     }
@@ -1614,6 +1693,146 @@ mod tests {
                 size.width
             );
         }
+    }
+
+    #[test]
+    fn arrows_scroll_an_offscreen_card_into_the_viewport_at_900() {
+        let app = page_sized(900.0, 620.0);
+        let state = app.global::<LibraryState>();
+        let attention0 = state.get_attention().iter().next().expect("an attention card");
+        let ready0 = state.get_ready().iter().next().expect("a ready card");
+        let (ready_id, ready_label) = (ready0.id, ready0.label.to_string());
+        // The ready card starts below the fold at the minimum size: its
+        // centre (what a click would need) is outside the window.
+        let (at, size) = at(&app, &ready_label).expect("the ready card is drawn");
+        assert!(
+            at.y + size.height > 620.0,
+            "the ready card starts offscreen: y {} h {}",
+            at.y,
+            size.height
+        );
+        press(&app, Key::DownArrow);
+        settle(&app);
+        assert_eq!(state.get_focused_id(), attention0.id, "first down enters the wall");
+        press(&app, Key::DownArrow);
+        settle(&app);
+        assert_eq!(state.get_focused_id(), ready_id, "second down crosses to the ready group");
+        // The wall scrolled just enough: the card is inside the window now.
+        assert!(state.get_scroll_y() < 0.0, "the wall scrolled to reveal the card");
+        let (at, size) = at(&app, &ready_label).expect("the ready card is drawn");
+        assert!(
+            at.y >= 40.0 && at.y + size.height <= 620.5,
+            "the focused card is revealed in the viewport: y {} h {}",
+            at.y,
+            size.height
+        );
+        // Back up: the first card comes back into view above it.
+        press(&app, Key::UpArrow);
+        settle(&app);
+        assert_eq!(state.get_focused_id(), attention0.id);
+        let (at, size) = at(&app, &attention0.label.to_string()).expect("the attention card is drawn");
+        assert!(
+            at.y >= 40.0 && at.y + size.height <= 620.5,
+            "the first card is revealed again: y {} h {}",
+            at.y,
+            size.height
+        );
+    }
+
+    /// An engine stand-in for the attach tests: one real job, or failure.
+    struct FakeEngine {
+        fail: bool,
+    }
+
+    impl EngineApi for FakeEngine {
+        fn call(&self, action: &str, _args: Value) -> anyhow::Result<Value> {
+            if self.fail {
+                anyhow::bail!("the engine is down");
+            }
+            Ok(match action {
+                "jobs" => serde_json::json!([{
+                    "id": 7,
+                    "label": "Live Album One",
+                    "root": "/photos/live",
+                    "status": "done",
+                    "total": 42,
+                    "done": 42,
+                    "created_at": 1_700_000_000.0
+                }]),
+                "status" => serde_json::json!({ "activeJob": null, "queue": [] }),
+                _ => serde_json::json!({}),
+            })
+        }
+
+        fn thumb_path(&self, _image: i64) -> Option<std::path::PathBuf> {
+            None
+        }
+
+        fn preview_path(&self, _image: i64) -> Option<std::path::PathBuf> {
+            None
+        }
+
+        fn crop_path(&self, _detection: i64) -> Option<std::path::PathBuf> {
+            None
+        }
+
+        fn cover_path(&self, _job: i64, _full: bool) -> Option<std::path::PathBuf> {
+            None
+        }
+
+        fn review(&self, _job: i64) -> anyhow::Result<conrod_view::review_types::ReviewPayload> {
+            Ok(conrod_view::review_types::ReviewPayload::default())
+        }
+
+        fn snapshots(&self) -> crate::bridge::Snapshots {
+            crate::bridge::Snapshots::default()
+        }
+    }
+
+    fn live_page() -> (App, Rc<LibraryCtl>) {
+        let app = window();
+        crate::dialogs::install(&app);
+        app.global::<crate::AppState>().set_page("library".into());
+        let ctl = install(&app, None, None, false);
+        settle(&app);
+        (app, ctl)
+    }
+
+    #[test]
+    fn a_live_page_starts_with_no_albums_and_attach_fills_the_real_ones() {
+        let (app, ctl) = live_page();
+        // No fixture wall on a live page: not before attach, not ever.
+        assert_eq!(count(&app, "Live Album One"), 0, "nothing before the engine lands");
+        assert_eq!(
+            count(&app, crate::bridge::mock::FIXTURE_ALBUM_ISLAND),
+            0,
+            "no mock album is actionable on a live page"
+        );
+        assert!(count(&app, "No albums yet") > 0, "the real empty library shows");
+        assert_eq!(
+            app.global::<LibraryState>().get_attention().row_count()
+                + app.global::<LibraryState>().get_ready().row_count(),
+            0,
+            "both groups are empty"
+        );
+        attach(&ctl, Arc::new(FakeEngine { fail: false }));
+        settle(&app);
+        assert!(count(&app, "Live Album One") > 0, "attach fills the real album");
+        assert_eq!(count(&app, "No albums yet"), 0, "the empty state stands down");
+    }
+
+    #[test]
+    fn a_failed_attach_on_a_live_page_never_surfaces_fixture_albums() {
+        let (app, ctl) = live_page();
+        attach(&ctl, Arc::new(FakeEngine { fail: true }));
+        settle(&app);
+        assert_eq!(count(&app, "Live Album One"), 0, "the failed engine contributed nothing");
+        assert_eq!(
+            count(&app, crate::bridge::mock::FIXTURE_ALBUM_ISLAND),
+            0,
+            "no mock album appears when attach fails"
+        );
+        assert!(count(&app, "No albums yet") > 0, "the page stays on the real empty library");
     }
 
     #[test]

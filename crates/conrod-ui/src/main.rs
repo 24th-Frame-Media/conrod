@@ -255,13 +255,21 @@ fn run() -> Result<(), String> {
     screens::scan::install(&app, cli.state.as_deref(), exec.clone(), scan_demo);
     screens::scan_flow::install(&app, cli.state.as_deref(), exec.clone(), scan_demo);
     // The Library page (L49a) is installed on every run (L36a): start-up
-    // lands there without `--page`, and its cards navigate from there. Its
-    // albums are the browser mock's until the engine thread attaches the
-    // real list a few ticks below.
+    // lands there without `--page`, and its cards navigate from there.
+    // Only a demo run (`--mock`, or an explicit library demo state) seeds
+    // the mock albums; a live page starts with the real empty library and
+    // the engine thread's attach fills it a few ticks below, so no fake
+    // album is ever actionable on a live page.
+    let library_demo = cli.mock
+        || matches!(
+            cli.state.as_deref(),
+            Some("confirm" | "forget" | "rename" | "prompt" | "menu")
+        );
     let library = Some(screens::library::install(
         &app,
         cli.state.as_deref(),
         cli.sheet.as_deref(),
+        library_demo,
     ));
     // The Library statistics sheet (L49b) is part of the window from the start;
     // its engine arrives below.
@@ -2526,7 +2534,7 @@ mod tests {
     #[test]
     fn a_library_card_click_navigates_to_review() {
         let app = shell_window();
-        let _ctl = screens::library::install(&app, None, None);
+        let _ctl = screens::library::install(&app, None, None, true);
         // The fixture's done album opens its Review (`openJobPage`).
         click_label(&app, "Island Classic");
         assert_eq!(app.global::<AppState>().get_page(), "review");
@@ -2815,7 +2823,7 @@ mod tests {
     #[test]
     fn leaving_library_closes_an_open_album_menu() {
         let app = shell_window();
-        let _ctl = screens::library::install(&app, None, None);
+        let _ctl = screens::library::install(&app, None, None, true);
         app.global::<LibraryState>().set_menu_for(3);
         app.global::<Shell>().invoke_set_page("settings".into());
         settle(&app);
