@@ -2686,12 +2686,12 @@ mod tests {
         }
     }
 
-    /// The journey engine: one album (2, the Library fixture's Island
-    /// Classic) whose frames are 41..47 in three bursts, so a viewer fed
-    /// from anywhere else (the demo burst is 1000+) cannot pass by accident.
-    /// Every `review` call's album is recorded.
+    /// The journey engine: two albums, so a Library card for either can open
+    /// its Review. Album 2 (the Library fixture's Island Classic) is frames
+    /// 41..47 in three bursts, album 1 (Challenge Bathurst) is frames 51..53
+    /// in two, so a viewer fed from anywhere else (the demo burst is 1000+)
+    /// cannot pass by accident. Every `review` call's album is recorded.
     struct JourneyEngine {
-        payload: conrod_view::review_types::ReviewPayload,
         albums: std::sync::Mutex<Vec<i64>>,
     }
 
@@ -2708,22 +2708,31 @@ mod tests {
         }
     }
 
+    /// The payload of the album a Library card opens in the journey test.
+    fn journey_payload(album: i64) -> conrod_view::review_types::ReviewPayload {
+        let frames = match album {
+            1 => vec![journey_frame(51, 1), journey_frame(52, 1), journey_frame(53, 2)],
+            2 => vec![
+                journey_frame(41, 1),
+                journey_frame(42, 1),
+                journey_frame(43, 1),
+                journey_frame(44, 2),
+                journey_frame(45, 2),
+                journey_frame(46, 2),
+                journey_frame(47, 7),
+            ],
+            _ => Vec::new(),
+        };
+        conrod_view::review_types::ReviewPayload {
+            frames,
+            detections: Vec::new(),
+            taste_head: false,
+        }
+    }
+
     impl JourneyEngine {
         fn new() -> Arc<Self> {
             Arc::new(JourneyEngine {
-                payload: conrod_view::review_types::ReviewPayload {
-                    frames: vec![
-                        journey_frame(41, 1),
-                        journey_frame(42, 1),
-                        journey_frame(43, 1),
-                        journey_frame(44, 2),
-                        journey_frame(45, 2),
-                        journey_frame(46, 2),
-                        journey_frame(47, 7),
-                    ],
-                    detections: Vec::new(),
-                    taste_head: false,
-                },
                 albums: std::sync::Mutex::new(Vec::new()),
             })
         }
@@ -2757,7 +2766,7 @@ mod tests {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .push(job);
-            Ok(self.payload.clone())
+            Ok(journey_payload(job))
         }
         fn snapshots(&self) -> Snapshots {
             Snapshots::default()
@@ -2816,9 +2825,12 @@ mod tests {
     }
 
     /// L82 journey: Library card (real pointer input) -> Review grid ->
-    /// Loupe (stepped to its second frame) -> Compare -> back to the grid.
-    /// One album (2) and one frame (42, after the loupe step) must name
-    /// every surface, and neither viewer may ever show the demo burst.
+    /// Loupe (stepped to its second frame) -> Compare -> back to the grid,
+    /// then a Library card for another album through the same open path.
+    /// One album and one frame must name every surface at each stop, neither
+    /// viewer may ever show the demo burst, and the switch must drop the old
+    /// album's selection, undo history and feed. It rides this harness rather
+    /// than a second one for the album switch.
     #[test]
     fn library_to_review_to_loupe_to_compare_to_grid_keeps_one_album_and_frame() {
         let app = shell_window();
@@ -2841,7 +2853,19 @@ mod tests {
 
         let engine = JourneyEngine::new();
         let engine_api: Arc<dyn EngineApi> = engine.clone();
-        let _review = screens::review::install_for_test(&app, engine_api, 2);
+        // Same install order as the live shell: the pane takes
+        // `review-entered` first, then the Review body replaces it, so the
+        // body owns the callback and the pane rides its publish.
+        let _insp = screens::inspector::install_over(
+            &app,
+            serde_json::json!({ "id": 2, "label": "Island Classic", "status": "done" }),
+            serde_json::json!({}),
+            journey_payload(2),
+            Some(engine_api.clone()),
+            None,
+            false,
+        );
+        let review = screens::review::install_for_test(&app, engine_api, 2);
         let _library = screens::library::install(&app, None, None, true);
         settle(&app);
 
@@ -2932,6 +2956,53 @@ mod tests {
         assert!(
             reviewed.iter().all(|album| *album == 2),
             "every Review read was album 2: {reviewed:?}"
+        );
+
+        // Library -> another album through the real `open_job` ->
+        // `review_entered` path: the body, both viewers and the pane move to
+        // album 1, and none of album 2's selection, undo history or feed
+        // survives.
+        let ui = app.global::<InspectorState>();
+        assert!(
+            ui.get_file_line().as_str().contains("IMG_0042.CR3"),
+            "the pane still names album 2's frame: {}",
+            ui.get_file_line().as_str()
+        );
+        // Back to Library through the shell, then the other album's card: a
+        // real pointer press whose click runs `open_job` -> `review_entered`.
+        app.global::<Shell>().invoke_set_page("library".into());
+        settle(&app);
+        assert_eq!(app.global::<AppState>().get_page(), "library");
+        click_label(&app, "Challenge Bathurst");
+        assert_eq!(app.global::<AppState>().get_page(), "review");
+        assert_eq!(app.global::<Shell>().get_job(), 1, "album 1 is open");
+        assert_eq!(app.global::<LibraryState>().get_last_action(), "open:1");
+        assert_eq!(body.get_frame_name(), "IMG_0051.CR3", "album 1's first frame");
+        assert_eq!(loupe.get_caption(), "IMG_0051.CR3", "the loupe followed");
+        assert_eq!(strip_ids(&loupe), [51, 52, 53], "the strip walks album 1 only");
+        let new_names = ["IMG_0051.CR3", "IMG_0052.CR3", "IMG_0053.CR3"];
+        for name in pane_names(&compare) {
+            assert!(
+                new_names.contains(&name.as_str()),
+                "compare pane {name} came from album 1"
+            );
+        }
+        assert!(
+            ui.get_file_line().as_str().contains("IMG_0051.CR3"),
+            "the pane followed the album: {}",
+            ui.get_file_line().as_str()
+        );
+        let (album, selected, past, future, picked, picking) = review.album_state();
+        assert_eq!(album, 1);
+        assert_eq!(selected, Some(51));
+        assert_eq!((past, future, picked), (0, 0, 0), "album 2's history is gone");
+        assert!(!picking, "album 2's multi-select is gone");
+        let reviewed = engine.reviewed();
+        assert!(reviewed.contains(&1), "the switch read album 1: {reviewed:?}");
+        assert_eq!(
+            reviewed.last().copied(),
+            Some(1),
+            "the last read was album 1: {reviewed:?}"
         );
     }
 

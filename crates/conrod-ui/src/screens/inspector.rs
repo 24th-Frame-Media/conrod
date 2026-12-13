@@ -1535,7 +1535,10 @@ mod tests {
             ctl.state().job.get("id").and_then(Value::as_i64),
             Some(42)
         );
-        assert_eq!(ui.get_title().as_str(), "#23 Ford Mustang GT");
+        // Frame 10 has no detection of its own: its head falls back to the
+        // file name. The first album's #17 must not come back either.
+        assert_eq!(ui.get_title().as_str(), "IMG_4209.CR3");
+        assert!(ui.get_file_line().as_str().contains("IMG_4209.CR3"));
     }
 
     #[test]

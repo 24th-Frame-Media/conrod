@@ -550,12 +550,15 @@ pub struct ReviewCtl {
     app: slint::Weak<App>,
     api: Api,
     engine: Arc<dyn EngineApi>,
-    album: i64,
+    /// The album on show: follows `Shell.job` on entry and on the refresh
+    /// tick. A `Cell` because the shell can open another album on a page the
+    /// body is already installed over.
+    album: std::cell::Cell<i64>,
     model: RefCell<Model>,
     grid: RefCell<Option<Rc<grid_ctl::GridCtl>>>,
     stacks: RefCell<Option<Rc<stacks_ctl::StacksCtl>>>,
     /// The album's job row and the engine's settings, for the shoot type.
-    job: Value,
+    job: RefCell<Value>,
     settings: Value,
     timer: slint::Timer,
     /// The frame the inspector was last told about: `publish` fires the
@@ -782,10 +785,119 @@ impl ReviewCtl {
             .unwrap_or(true)
     }
 
+    /// The album the shell has open, else the engine's real first job when
+    /// the shell names none (`-1`), else the album this body was installed
+    /// over (a test host with no `jobs` list).
+    fn wanted_album(&self) -> Option<i64> {
+        if let Some(app) = self.app() {
+            let open = app.global::<Shell>().get_job();
+            if open >= 0 {
+                return Some(i64::from(open));
+            }
+        }
+        let first = self
+            .api
+            .jobs()
+            .ok()
+            .as_ref()
+            .and_then(Value::as_array)
+            .and_then(|jobs| jobs.first())
+            .and_then(|job| job.get("id").and_then(Value::as_i64));
+        first.or_else(|| Some(self.album.get()).filter(|id| *id >= 0))
+    }
+
+    /// Move the body to the shell's album when it changed. The old album's
+    /// selection, multi-select, undo/redo history, settled set and viewer
+    /// feed all name frames the new payload does not show, so they go with
+    /// it; the queue is left alone, because its pending marks name their own
+    /// frames and must still reach the engine for that album.
+    fn follow_album(&self) -> bool {
+        let Some(wanted) = self.wanted_album() else {
+            return false;
+        };
+        if wanted == self.album.get() {
+            return false;
+        }
+        // An error still moves the pane off the old album's payload (a stale
+        // read must not stand in for the new one); the next poll fills it.
+        let review = self.engine.review(wanted).unwrap_or_default();
+        let job = self
+            .api
+            .jobs()
+            .ok()
+            .as_ref()
+            .and_then(Value::as_array)
+            .and_then(|jobs| {
+                jobs.iter()
+                    .find(|job| job.get("id").and_then(Value::as_i64) == Some(wanted))
+                    .cloned()
+            });
+        self.album.set(wanted);
+        if let Some(job) = job {
+            *self.job.borrow_mut() = job;
+        }
+        {
+            let mut model = self.model.borrow_mut();
+            model.album = wanted;
+            model.review = review;
+            model.selected = None;
+            model.expanded = None;
+            model.picked.clear();
+            model.picking = false;
+            model.anchor = None;
+            model.past.clear();
+            model.future.clear();
+            model.settled.clear();
+            model.undo_limit_hit = 0;
+            model.warned_limit = false;
+            model.rebuild();
+            model.fixup_selection();
+            let shown = model.visible();
+            model.prune(&shown);
+            model.new_scope();
+        }
+        // The previous album's cursor and feed are stale: forget them so the
+        // publish below re-feeds the loupe and compare and re-tells the pane.
+        self.inspector_sent.set(None);
+        self.viewer_sig.set(None);
+        self.viewer_sel.set(None);
+        *self.viewer_cache.borrow_mut() = None;
+        self.sync_grid();
+        self.publish();
+        // An empty album has no frame for `publish` to feed: clear the old
+        // album out of the viewers explicitly, or their strips keep it.
+        if self.model.borrow().selected.is_none() {
+            if let Some(app) = self.app() {
+                loupe_ctl::feed(&app, &[], -1);
+                compare_ctl::feed(&app, &[], -1, &[]);
+            }
+        }
+        true
+    }
+
+    /// The album, cursor and the selection/undo sizes a test asserts after an
+    /// album switch.
+    #[cfg(test)]
+    pub fn album_state(&self) -> (i64, Option<i64>, usize, usize, usize, bool) {
+        let model = self.model.borrow();
+        (
+            model.album,
+            model.selected,
+            model.past.len(),
+            model.future.len(),
+            model.picked.len(),
+            model.picking,
+        )
+    }
+
     /// Re-read the album from the engine, keeping the session's selection,
-    /// picked frames and history.
+    /// picked frames and history. When the shell has opened another album,
+    /// move to it instead of re-reading the one installed over.
     fn refresh(&self) {
-        let Ok(payload) = self.engine.review(self.album) else {
+        if self.follow_album() {
+            return;
+        }
+        let Ok(payload) = self.engine.review(self.album.get()) else {
             return;
         };
         {
@@ -2008,6 +2120,7 @@ impl ReviewCtl {
     fn shoot_preset(&self) -> String {
         let own = self
             .job
+            .borrow()
             .get("settings_json")
             .and_then(Value::as_str)
             .and_then(|text| serde_json::from_str::<Value>(text).ok())
@@ -2030,6 +2143,7 @@ impl ReviewCtl {
     fn album_overrides(&self) -> conrod_core::profile::Overrides {
         let map = self
             .job
+            .borrow()
             .get("settings_json")
             .and_then(Value::as_str)
             .and_then(|text| serde_json::from_str::<Value>(text).ok())
@@ -2052,13 +2166,23 @@ pub fn install(app: &App, engine: Option<Arc<dyn EngineApi>>, state: Option<&str
         return;
     };
     let api = Api::new(engine.clone());
-    let job = api
+    let jobs = api
         .jobs()
         .ok()
-        .as_ref()
-        .and_then(Value::as_array)
-        .and_then(|jobs| jobs.first().cloned())
-        .unwrap_or(Value::Null);
+        .and_then(|jobs| jobs.as_array().cloned())
+        .unwrap_or_default();
+    // The shell's open album when it has one (Review is installed after the
+    // toolbar, which names the first job); the real first job only when the
+    // shell has not named one.
+    let open = app.global::<Shell>().get_job();
+    let job = if open >= 0 {
+        jobs.iter()
+            .find(|job| job.get("id").and_then(Value::as_i64) == Some(i64::from(open)))
+            .cloned()
+    } else {
+        jobs.first().cloned()
+    }
+    .unwrap_or(Value::Null);
     let album = job.get("id").and_then(Value::as_i64).unwrap_or(-1);
     if album < 0 {
         return;
@@ -2078,11 +2202,11 @@ pub fn install(app: &App, engine: Option<Arc<dyn EngineApi>>, state: Option<&str
         app: app.as_weak(),
         api,
         engine: engine.clone(),
-        album,
+        album: std::cell::Cell::new(album),
         model: RefCell::new(Model::new(album, review, grouping, "frame")),
         grid: RefCell::new(None),
         stacks: RefCell::new(None),
-        job,
+        job: RefCell::new(job),
         settings,
         timer: slint::Timer::default(),
         inspector_sent: std::cell::Cell::new(None),
@@ -2471,7 +2595,7 @@ fn wire(ctl: &Rc<ReviewCtl>) {
                     app.global::<Shell>().invoke_set_page("scan".into());
                 }
                 "skip-identify" => {
-                    ctl.api.skip_identify(ctl.album).ok();
+                    ctl.api.skip_identify(ctl.album.get()).ok();
                     ctl.refresh();
                 }
                 _ => {}
@@ -2507,11 +2631,11 @@ pub fn install_for_test(app: &App, engine: Arc<dyn EngineApi>, album: i64) -> Rc
         app: app.as_weak(),
         api,
         engine: engine.clone(),
-        album,
+        album: std::cell::Cell::new(album),
         model: RefCell::new(Model::new(album, review, "bursts", "frame")),
         grid: RefCell::new(None),
         stacks: RefCell::new(None),
-        job: Value::Null,
+        job: RefCell::new(Value::Null),
         settings: Value::Null,
         timer: slint::Timer::default(),
         inspector_sent: std::cell::Cell::new(None),
