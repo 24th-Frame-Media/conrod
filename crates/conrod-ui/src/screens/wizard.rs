@@ -1518,7 +1518,7 @@ mod tests {
         fn crop_path(&self, _detection: i64) -> Option<std::path::PathBuf> {
             None
         }
-        fn cover_path(&self, _job: i64) -> Option<std::path::PathBuf> {
+        fn cover_path(&self, _job: i64, _full: bool) -> Option<std::path::PathBuf> {
             None
         }
         fn review(&self, _job: i64) -> anyhow::Result<conrod_view::review_types::ReviewPayload> {
