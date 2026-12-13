@@ -93,12 +93,26 @@ struct State {
 pub struct ReviewCtl {
     app: slint::Weak<App>,
     api: Api,
-    album: i64,
+    /// The album on show: follows the Review body's switch (one shared
+    /// `Shell.job` path for the page), not only the job read at install.
+    album: std::cell::Cell<i64>,
     state: RefCell<State>,
     /// The prefs file, for the burst cell size (`conrod.cell.bursts`): the
     /// slider reads it at install and writes it on every step, so the size
     /// survives a restart and stays in step with Settings and `+`/`-`.
     prefs: Option<Rc<RefCell<Prefs>>>,
+}
+
+thread_local! {
+    /// The installed bar, so the Review body can hand an album switch (and
+    /// the payload it already read) over without a second callback owner or
+    /// another engine query.
+    static LIVE: RefCell<Option<std::rc::Weak<ReviewCtl>>> =
+        const { RefCell::new(None) };
+}
+
+fn live() -> Option<Rc<ReviewCtl>> {
+    LIVE.with(|live| live.borrow().as_ref().and_then(|weak| weak.upgrade()))
 }
 
 /// The stored burst cell's index (React's `cellIndex(cell)`), or the
@@ -900,7 +914,13 @@ impl ReviewCtl {
     /// Read the album's payload and the derived facts. L41 owns the refresh
     /// loop; this reads once when the page opens.
     fn analyse(&self, engine: &Arc<dyn EngineApi>) {
-        let payload = engine.review(self.album).unwrap_or_default();
+        let payload = engine.review(self.album.get()).unwrap_or_default();
+        self.analyse_payload(payload);
+    }
+
+    /// The derived facts of a payload already in hand (the Review body hands
+    /// its switch over this way, so the bar reads nothing twice).
+    fn analyse_payload(&self, payload: Review) {
         let mut dets: HashMap<i64, Vec<ReviewDetection>> = HashMap::new();
         for detection in &payload.detections {
             dets.entry(detection.image_id)
@@ -916,16 +936,27 @@ impl ReviewCtl {
         state.keepers = keepers;
     }
 
+    /// Follow the Review body to another album: its job row (or none when
+    /// the jobs list does not know the album, so no previous album's
+    /// overrides linger) and the payload the body just read.
+    fn follow(&self, album: i64, job: Option<Value>, payload: Review) {
+        self.album.set(album);
+        self.state().job = job.unwrap_or(Value::Null);
+        self.analyse_payload(payload);
+        self.push();
+    }
+
     /// Re-read the album's row in the jobs list (a rename, a settings save).
+    /// An album missing from the list keeps no previous row.
     fn refresh_job(&self) {
         let Ok(jobs) = self.api.jobs() else { return };
-        let id = self.album;
-        if let Some(job) = jobs.as_array().and_then(|jobs| {
+        let id = self.album.get();
+        let job = jobs.as_array().and_then(|jobs| {
             jobs.iter()
                 .find(|job| job.get("id").and_then(Value::as_i64) == Some(id))
-        }) {
-            self.state().job = job.clone();
-        }
+                .cloned()
+        });
+        self.state().job = job.unwrap_or(Value::Null);
     }
 
     fn set_last(&self, app: &App, action: &str) {
@@ -964,7 +995,7 @@ impl ReviewCtl {
             .iter()
             .map(|key| key.to_string())
             .collect();
-        let running = running_rerun(Some(&operations), self.album);
+        let running = running_rerun(Some(&operations), self.album.get());
         let label = job_str(&state, "label");
         let label = if label.is_empty() {
             t("Album", None, None)
@@ -1239,7 +1270,7 @@ impl ReviewCtl {
 
     /// A menu row was pressed. `id` is the row's own id.
     fn pick(&self, app: &App, id: &str) {
-        let album = self.album;
+        let album = self.album.get();
         // What every branch may need, read once so no borrow is held while a
         // command runs.
         let (subject_removed, subject_removed_done) = {
@@ -1499,7 +1530,7 @@ impl ReviewCtl {
     /// React's `pickWorkflow` (`Review.tsx:824-830`).
     fn pick_workflow(&self, app: &App, mode: &str) {
         self.api
-            .update_job_settings(self.album, json!({ "workflow_mode": mode }))
+            .update_job_settings(self.album.get(), json!({ "workflow_mode": mode }))
             .ok();
         self.set_last(app, &format!("workflow_{mode}"));
         self.refresh_job();
@@ -1518,10 +1549,10 @@ impl ReviewCtl {
 
 // ---- install -------------------------------------------------------------
 
-/// Install the bar (on every run, at engine adoption). The first album in
-/// the engine's list is the album on screen, as the mock's Library would
-/// open it. `prefs` carries the stored burst cell size, when the host has
-/// a data root to read it from.
+/// Install the bar (on every run, at engine adoption). The album the shell
+/// has open is the album on screen, else the engine list's first, as the
+/// mock's Library would open it. `prefs` carries the stored burst cell size,
+/// when the host has a data root to read it from.
 pub fn install(
     app: &App,
     engine: Option<Arc<dyn EngineApi>>,
@@ -1531,13 +1562,12 @@ pub fn install(
         return;
     };
     let api = Api::new(engine.clone());
-    let job = api
+    let jobs = api
         .jobs()
         .ok()
-        .as_ref()
-        .and_then(Value::as_array)
-        .and_then(|jobs| jobs.first().cloned())
-        .unwrap_or(Value::Null);
+        .and_then(|jobs| jobs.as_array().cloned())
+        .unwrap_or_default();
+    let job = crate::screens::review_sheets::selected_job(app, &jobs).unwrap_or(Value::Null);
     let album = job.get("id").and_then(Value::as_i64).unwrap_or(-1);
     if album < 0 {
         return;
@@ -1551,7 +1581,7 @@ pub fn install(
     let ctl = Rc::new(ReviewCtl {
         app: app.as_weak(),
         api,
-        album,
+        album: std::cell::Cell::new(album),
         prefs,
         state: RefCell::new(State {
             job,
@@ -1574,6 +1604,19 @@ pub fn install(
     ctl.analyse(&engine);
     wire(&ctl);
     ctl.push();
+    LIVE.with(|live| {
+        *live.borrow_mut() = Some(Rc::downgrade(&ctl));
+    });
+}
+
+/// The Review body moved to another album: hand the bar that album's row and
+/// the payload the body already read, so the title, shoot type, crumb and
+/// menus follow the same `Shell.job` switch without a second `review-entered`
+/// owner or another engine query.
+pub fn album_changed(_app: &App, album: i64, job: Option<Value>, payload: Review) {
+    if let Some(ctl) = live() {
+        ctl.follow(album, job, payload);
+    }
 }
 
 fn wire(ctl: &Rc<ReviewCtl>) {
@@ -1649,11 +1692,11 @@ fn wire(ctl: &Rc<ReviewCtl>) {
             match kind {
                 Primary::Cull => {
                     ctl.set_last(&app, "cull");
-                    ctl.api.scan(json!({ "jobId": ctl.album })).ok();
+                    ctl.api.scan(json!({ "jobId": ctl.album.get() })).ok();
                 }
                 Primary::Identify => {
                     ctl.set_last(&app, "identify");
-                    ctl.api.identify(ctl.album, Some(json!(scope)), true).ok();
+                    ctl.api.identify(ctl.album.get(), Some(json!(scope)), true).ok();
                 }
                 Primary::Accept => ctl.pick(&app, "accept_all"),
                 Primary::Export => crate::open_sheet(&app, "export"),
@@ -1678,7 +1721,7 @@ fn wire(ctl: &Rc<ReviewCtl>) {
             } else if let Some(stage) = id.strip_prefix("rerun_") {
                 let stage = stage.to_string();
                 ctl.set_last(&app, &id);
-                ctl.api.rerun_stage(ctl.album, &stage, false, None).ok();
+                ctl.api.rerun_stage(ctl.album.get(), &stage, false, None).ok();
                 crate::toast(&app, &rerun_started_text(&stage), false);
             } else {
                 ctl.pick(&app, &id);
@@ -1760,7 +1803,7 @@ pub fn install_for_test(
     let ctl = Rc::new(ReviewCtl {
         app: app.as_weak(),
         api: Api::new(engine.clone()),
-        album,
+        album: std::cell::Cell::new(album),
         prefs,
         state: RefCell::new(State {
             job,
@@ -1782,6 +1825,9 @@ pub fn install_for_test(
     ctl.analyse(&engine);
     wire(&ctl);
     ctl.push();
+    LIVE.with(|live| {
+        *live.borrow_mut() = Some(Rc::downgrade(&ctl));
+    });
     ctl
 }
 

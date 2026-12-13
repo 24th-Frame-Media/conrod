@@ -2746,8 +2746,21 @@ mod tests {
     }
 
     impl EngineApi for JourneyEngine {
-        fn call(&self, _action: &str, _args: serde_json::Value) -> anyhow::Result<serde_json::Value> {
-            Ok(serde_json::json!({}))
+        fn call(&self, action: &str, _args: serde_json::Value) -> anyhow::Result<serde_json::Value> {
+            // The toolbar and the Library's fresh routing read this list; the
+            // first row is the album Review installs over (2). Album 4 is an
+            // empty, done album, so a card for it still opens Review.
+            Ok(match action {
+                "jobs" => serde_json::json!([
+                    job_json(2, "Island Classic", "done", 7, 2.0),
+                    job_json(1, "Challenge Bathurst", "done", 3, 1.0),
+                    job_json(4, "Summer Twilight Meet", "done", 0, 0.0),
+                ]),
+                "bootstrap" => serde_json::json!({
+                    "settings": { "scan_profile": "motorsport" }
+                }),
+                _ => serde_json::json!({}),
+            })
         }
         fn thumb_path(&self, _image: i64) -> Option<PathBuf> {
             None
@@ -2826,11 +2839,11 @@ mod tests {
 
     /// L82 journey: Library card (real pointer input) -> Review grid ->
     /// Loupe (stepped to its second frame) -> Compare -> back to the grid,
-    /// then a Library card for another album through the same open path.
-    /// One album and one frame must name every surface at each stop, neither
-    /// viewer may ever show the demo burst, and the switch must drop the old
-    /// album's selection, undo history and feed. It rides this harness rather
-    /// than a second one for the album switch.
+    /// a Library card for another album through the same open path, then a
+    /// done but empty album. The toolbar, crumb and every Review surface must
+    /// follow each switch, the old album's selection, undo history and feed
+    /// must not survive, and neither viewer may ever show the demo burst. It
+    /// rides this harness rather than a second one.
     #[test]
     fn library_to_review_to_loupe_to_compare_to_grid_keeps_one_album_and_frame() {
         let app = shell_window();
@@ -2853,6 +2866,10 @@ mod tests {
 
         let engine = JourneyEngine::new();
         let engine_api: Arc<dyn EngineApi> = engine.clone();
+        // The live order: toolbar (names the first job), then the pane, then
+        // the body that owns `review-entered` and hands switches back to the
+        // bar.
+        screens::review_top::install(&app, Some(engine_api.clone()), None);
         // Same install order as the live shell: the pane takes
         // `review-entered` first, then the Review body replaces it, so the
         // body owns the callback and the pane rides its publish.
@@ -2908,6 +2925,11 @@ mod tests {
         let body = app.global::<ReviewBodyState>();
         assert_eq!(body.get_frame_name(), "IMG_0041.CR3", "the grid's first frame");
         assert_eq!(app.global::<Shell>().get_review_view(), "grid");
+        assert_eq!(
+            app.global::<ReviewTopState>().get_album(),
+            "Island Classic",
+            "the toolbar names the album Review shows"
+        );
         assert_album_frames(&strip_ids(&loupe), &pane_names(&compare));
 
         // Review -> Loupe through the shell's view switch, then one step
@@ -2992,17 +3014,55 @@ mod tests {
             "the pane followed the album: {}",
             ui.get_file_line().as_str()
         );
+        assert_eq!(
+            app.global::<ReviewTopState>().get_album(),
+            "Challenge Bathurst",
+            "the toolbar followed the switch"
+        );
+        assert_eq!(
+            app.get_crumbs()
+                .row_data(1)
+                .map(|crumb| crumb.label.to_string()),
+            Some("Challenge Bathurst".to_string()),
+            "the title bar's album crumb followed too"
+        );
         let (album, selected, past, future, picked, picking) = review.album_state();
         assert_eq!(album, 1);
         assert_eq!(selected, Some(51));
         assert_eq!((past, future, picked), (0, 0, 0), "album 2's history is gone");
         assert!(!picking, "album 2's multi-select is gone");
+
+        // A done but empty album: Review opens it, the bar names it, and no
+        // surface keeps the previous album's frame or history.
+        app.global::<Shell>().invoke_set_page("library".into());
+        settle(&app);
+        click_label(&app, "Summer Twilight Meet");
+        assert_eq!(app.global::<Shell>().get_job(), 4, "album 4 is open");
+        assert_eq!(
+            app.global::<ReviewTopState>().get_album(),
+            "Summer Twilight Meet",
+            "the toolbar names the empty album"
+        );
+        assert!(!body.get_has_frame(), "no frame on show");
+        assert_eq!(body.get_frame_name(), "", "the strip is empty");
+        assert_eq!(loupe.get_frames().row_count(), 0, "the loupe dropped album 1's strip");
+        assert_eq!(loupe.get_caption(), "", "the loupe has no frame");
+        assert_eq!(
+            compare.get_panes().row_count(),
+            0,
+            "compare dropped album 1's panes"
+        );
+        let (album, selected, past, future, picked, _) = review.album_state();
+        assert_eq!(album, 4);
+        assert_eq!(selected, None, "the empty album has no cursor");
+        assert_eq!((past, future, picked), (0, 0, 0));
+
         let reviewed = engine.reviewed();
         assert!(reviewed.contains(&1), "the switch read album 1: {reviewed:?}");
         assert_eq!(
             reviewed.last().copied(),
-            Some(1),
-            "the last read was album 1: {reviewed:?}"
+            Some(4),
+            "the last read was the empty album: {reviewed:?}"
         );
     }
 

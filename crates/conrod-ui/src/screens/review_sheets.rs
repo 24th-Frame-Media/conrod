@@ -36,6 +36,22 @@ pub fn album_of(app: &App, jobs: &[Job]) -> (i64, String) {
     )
 }
 
+/// The raw job row the shell has open, else the first: the one selection rule
+/// the Review bar, body and sheets share. `None` for an empty list, and a
+/// `Shell.job` the list does not know falls back to the first as `album_of`.
+pub fn selected_job(app: &App, jobs: &[Value]) -> Option<Value> {
+    let wanted = app.global::<crate::Shell>().get_job();
+    if wanted >= 0 {
+        let found = jobs.iter().find(|job| {
+            job.get("id").and_then(Value::as_i64) == Some(i64::from(wanted))
+        });
+        if let Some(job) = found {
+            return Some(job.clone());
+        }
+    }
+    jobs.first().cloned()
+}
+
 /// A Slint model from a vector.
 pub fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
     ModelRc::new(VecModel::from(items))

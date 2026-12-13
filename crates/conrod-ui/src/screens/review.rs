@@ -833,13 +833,13 @@ impl ReviewCtl {
                     .cloned()
             });
         self.album.set(wanted);
-        if let Some(job) = job {
-            *self.job.borrow_mut() = job;
-        }
+        // An album the list does not know clears the old row: no previous
+        // album's shoot type or overrides may stand in for it.
+        *self.job.borrow_mut() = job.clone().unwrap_or(Value::Null);
         {
             let mut model = self.model.borrow_mut();
             model.album = wanted;
-            model.review = review;
+            model.review = review.clone();
             model.selected = None;
             model.expanded = None;
             model.picked.clear();
@@ -871,6 +871,11 @@ impl ReviewCtl {
                 loupe_ctl::feed(&app, &[], -1);
                 compare_ctl::feed(&app, &[], -1, &[]);
             }
+        }
+        // The bar shares this switch: job row and payload in hand, no second
+        // `review-entered` owner and no second payload read.
+        if let Some(app) = self.app() {
+            crate::screens::review_top::album_changed(&app, wanted, job, review);
         }
         true
     }
