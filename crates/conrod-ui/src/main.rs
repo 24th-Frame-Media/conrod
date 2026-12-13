@@ -248,8 +248,12 @@ fn run() -> Result<(), String> {
             true,
         ));
     }
-    screens::scan::install(&app, cli.state.as_deref(), exec.clone());
-    screens::scan_flow::install(&app, cli.state.as_deref(), exec.clone());
+    // The Scan page's fixture is for demos only: `--mock` or an explicit
+    // `--state`. A real run starts on the idle engine's empty page and
+    // follows `ScanLive`, never the Hillclimb fixture.
+    let scan_demo = cli.mock || cli.state.is_some();
+    screens::scan::install(&app, cli.state.as_deref(), exec.clone(), scan_demo);
+    screens::scan_flow::install(&app, cli.state.as_deref(), exec.clone(), scan_demo);
     // The Library page (L49a) is installed on every run (L36a): start-up
     // lands there without `--page`, and its cards navigate from there. Its
     // albums are the browser mock's until the engine thread attaches the
@@ -270,7 +274,8 @@ fn run() -> Result<(), String> {
     let identifications = screens::identifications::install(&app);
     // The worker lanes, their recent strip and the worker-count rail: the same
     // fixture states as the flow, and the live feed once the engine opens.
-    let scan_workers = screens::scan_workers::install(&app, cli.state.as_deref(), exec.clone());
+    let scan_workers =
+        screens::scan_workers::install(&app, cli.state.as_deref(), exec.clone(), scan_demo);
     screens::identify::install(&app, cli.state.as_deref(), cli.mock, exec.clone());
     // The sidebar activity block: fed from Status every tick by the shell
     // heartbeat below.

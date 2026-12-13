@@ -87,6 +87,9 @@ pub struct Ctl {
     workers: RefCell<Vec<PipelineWorker>>,
     recent: RefCell<Vec<ScanRecentFrame>>,
     paused: Cell<bool>,
+    /// A `--mock` run or an explicit `--state` snapshot: only then may the
+    /// fixture lanes, frames and pool caps be drawn.
+    demo: bool,
     run_active: Cell<bool>,
     phase: RefCell<String>,
     waiting: RefCell<String>,
@@ -102,8 +105,17 @@ pub struct Ctl {
 
 /// Fill the page's models and wire its controls. `state` is `--state`: the
 /// running fixture (`running`, `running-details`, `holds`) draws the fixture and
-/// stays still; with no state the grid follows `ScanLive`.
-pub fn install(app: &App, state: Option<&str>, exec: Rc<RefCell<Option<Exec>>>) -> Rc<Ctl> {
+/// stays still; with no state the grid follows `ScanLive`. `demo` is a
+/// `--mock` run or any explicit `--state` snapshot: only a demo draws the
+/// fixture lanes, recent frames, settings and pool caps. A real run starts
+/// empty — no fake workers, no fixture clock — and the rail fills only from
+/// the engine's own `worker_limits` answer in `attach`.
+pub fn install(
+    app: &App,
+    state: Option<&str>,
+    exec: Rc<RefCell<Option<Exec>>>,
+    demo: bool,
+) -> Rc<Ctl> {
     let (sender, events) = crossbeam_channel::unbounded();
     let colors = Arc::new(crate::color::ColorState::new(
         crate::color::monitor::MonitorProfile::srgb(),
@@ -111,8 +123,12 @@ pub fn install(app: &App, state: Option<&str>, exec: Rc<RefCell<Option<Exec>>>) 
     let thumbs = ThumbService::new(ThumbSettings::default(), colors, move |event| {
         let _ = sender.send(event);
     });
-    let settings = fixture_settings();
-    let limits = fixture_limits();
+    let settings = if demo {
+        fixture_settings()
+    } else {
+        Settings::new()
+    };
+    let limits = if demo { Some(fixture_limits()) } else { None };
     let ctl = Rc::new(Ctl {
         app: app.as_weak(),
         exec,
@@ -129,28 +145,33 @@ pub fn install(app: &App, state: Option<&str>, exec: Rc<RefCell<Option<Exec>>>) 
         workers: RefCell::new(Vec::new()),
         recent: RefCell::new(Vec::new()),
         paused: Cell::new(false),
-        run_active: Cell::new(true),
-        phase: RefCell::new("detect".into()),
+        demo,
+        run_active: Cell::new(demo),
+        phase: RefCell::new(if demo { "detect".into() } else { String::new() }),
         waiting: RefCell::new(String::new()),
-        limits: RefCell::new(Some(limits)),
+        limits: RefCell::new(limits),
         settings: RefCell::new(settings),
         follow: Cell::new(state.is_none()),
-        clock: Cell::new(Some(FIXTURE_NOW)),
+        clock: Cell::new(demo.then_some(FIXTURE_NOW)),
         fingerprint: Cell::new(0),
         width: Cell::new(-1.0),
         last_filter: RefCell::new(String::new()),
         timer: slint::Timer::default(),
     });
     wire(&ctl);
-    ctl.set_run(
-        app,
-        fixture_workers(),
-        fixture_recent(),
-        false,
-        true,
-        "detect".into(),
-        String::new(),
-    );
+    if demo {
+        ctl.set_run(
+            app,
+            fixture_workers(),
+            fixture_recent(),
+            false,
+            true,
+            "detect".into(),
+            String::new(),
+        );
+    } else {
+        ctl.refresh(app);
+    }
     start_timer(&ctl);
     ctl
 }
@@ -173,8 +194,9 @@ pub fn attach(app: &App, ctl: &Rc<Ctl>, engine: Arc<dyn EngineApi>) {
     // The fixture's frames have ids in the mock album's own range, so the
     // attach asks for their pictures here; a live run asks in `refresh`.
     // Only the Scan page draws them: another page's snapshot must not wait on
-    // a lane thumbnail.
-    if on_scan(app) {
+    // a lane thumbnail. A real run never asks: those ids are the mock
+    // album's, and a real engine's frames 1000+ are its own.
+    if ctl.demo && on_scan(app) {
         for id in fixture_image_ids() {
             ctl.request_thumb(id);
         }
@@ -1137,7 +1159,13 @@ impl Ctl {
             } else {
                 let waiting = self.waiting.borrow().clone();
                 if waiting.is_empty() {
-                    waiting_line(Some(&self.phase.borrow()), 0.0, 0.0)
+                    // No phase names no waiting run (the idle real page):
+                    // the waiting sentence belongs to a run in flight.
+                    if self.phase.borrow().is_empty() {
+                        String::new()
+                    } else {
+                        waiting_line(Some(&self.phase.borrow()), 0.0, 0.0)
+                    }
                 } else {
                     waiting
                 }
@@ -1288,6 +1316,25 @@ impl Ctl {
             return;
         }
         let live = app.global::<ScanLive>();
+        if live.get_job_id() < 0 || live.get_state().is_empty() {
+            // Idle engine. A demo page keeps its fixture (a `--mock` run has
+            // no live run of its own to show); a real run that had one clears
+            // its lanes and recent frames instead of leaving the last — or
+            // any fixture — workers on screen.
+            if !self.demo && self.run_active.get() {
+                self.clock.set(None);
+                self.set_run(
+                    app,
+                    Vec::new(),
+                    Vec::new(),
+                    false,
+                    false,
+                    String::new(),
+                    String::new(),
+                );
+            }
+            return;
+        }
         let now = now_ms();
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         live.get_job_id().hash(&mut hasher);
@@ -1703,9 +1750,9 @@ mod tests {
         let recorder = Arc::new(Recorder::default());
         let exec: Rc<RefCell<Option<Exec>>> =
             Rc::new(RefCell::new(Some(Exec::new(recorder.clone()))));
-        crate::screens::scan::install(&app, Some(state), exec.clone());
-        crate::screens::scan_flow::install(&app, Some(state), exec.clone());
-        let ctl = install(&app, Some(state), exec);
+        crate::screens::scan::install(&app, Some(state), exec.clone(), true);
+        crate::screens::scan_flow::install(&app, Some(state), exec.clone(), true);
+        let ctl = install(&app, Some(state), exec, true);
         settle(&app);
         (app, ctl, recorder)
     }
@@ -1768,9 +1815,9 @@ mod tests {
         shell.set_side_hidden(false);
         shell.set_side_width(248.0);
         let exec: Rc<RefCell<Option<Exec>>> = Rc::new(RefCell::new(None));
-        crate::screens::scan::install(&app, Some("running-details"), exec.clone());
-        crate::screens::scan_flow::install(&app, Some("running-details"), exec.clone());
-        let ctl = install(&app, Some("running-details"), exec);
+        crate::screens::scan::install(&app, Some("running-details"), exec.clone(), true);
+        crate::screens::scan_flow::install(&app, Some("running-details"), exec.clone(), true);
+        let ctl = install(&app, Some("running-details"), exec, true);
         ctl.sync(&app);
         settle(&app);
         let scan = app.global::<ScanWorkersState>();
@@ -2112,6 +2159,94 @@ mod tests {
         assert_eq!(detail.get_frame_facts().row_count(), 6);
         assert!(!detail.get_autofocus().is_empty());
         assert!(at(&app, "Back to workers").is_some());
+    }
+
+    /// A real run on an idle engine draws no fixture lanes, frames, settings
+    /// or pool caps; the follow tick draws the engine's own worker, and an
+    /// engine that goes idle again clears the grid.
+    #[test]
+    fn a_real_run_has_no_fixture_workers_and_follows_live_then_clears() {
+        let app = window();
+        app.window().set_size(LogicalSize::new(2600.0, 4200.0));
+        app.global::<AppState>().set_page("scan".into());
+        let exec: Rc<RefCell<Option<Exec>>> = Rc::new(RefCell::new(None));
+        let ctl = install(&app, None, exec, false);
+        settle(&app);
+        let scan = app.global::<ScanWorkersState>();
+        assert_eq!(scan.get_lanes().row_count(), 0, "no fixture lanes");
+        assert_eq!(scan.get_recent().row_count(), 0);
+        assert_eq!(scan.get_pools().row_count(), 0, "no fixture pool caps");
+        assert!(!scan.get_has_limits());
+        assert_eq!(scan.get_panel_note(), "");
+        assert!(ctl.limits.borrow().is_none());
+        assert!(ctl.clock.get().is_none(), "no fixture clock");
+        assert!(scan.get_empty());
+        assert_eq!(scan.get_empty_note(), "", "no waiting run to describe");
+
+        // Idle ticks settle the width key and still draw nothing.
+        ctl.tick(&app);
+        ctl.tick(&app);
+        settle(&app);
+        assert_eq!(scan.get_lanes().row_count(), 0);
+
+        let live = app.global::<ScanLive>();
+        live.set_job_id(7);
+        live.set_state("running".into());
+        live.set_stage("detect".into());
+        live.set_done(25);
+        live.set_total(100);
+        live.set_workers(model(vec![crate::WorkerLane {
+            stage: "detect".into(),
+            worker_index: 0,
+            lane: 0,
+            state: "busy".into(),
+            waiting_for: "".into(),
+            last_report_at: now_ms() as f32,
+            file: "REAL_9001.CR3".into(),
+            step: "detect".into(),
+            ms_in_step: 10.0,
+            has_current: true,
+            current: crate::LiveFrame {
+                image_id: 9001,
+                file: "REAL_9001.CR3".into(),
+                step: "detect".into(),
+                thumb_url: "".into(),
+                boxes: model(Vec::new()),
+                has_af: false,
+                af_x1: 0.0,
+                af_y1: 0.0,
+                af_x2: 0.0,
+                af_y2: 0.0,
+                af_kind: "".into(),
+                stars: 0,
+                verdict: "".into(),
+                panning: false,
+            },
+        }]));
+        drop(live);
+        ctl.tick(&app);
+        settle(&app);
+        assert_eq!(scan.get_lanes().row_count(), 1, "the real worker is drawn");
+        let lane = scan.get_lanes().row_data(0).unwrap();
+        assert_eq!(lane.file.as_str(), "REAL_9001.CR3");
+        assert!(
+            lane.aria.contains("REAL_9001.CR3"),
+            "no fixture frame: {}",
+            lane.aria
+        );
+        assert!(ctl.run_active.get());
+
+        let live = app.global::<ScanLive>();
+        live.set_job_id(-1);
+        live.set_state("".into());
+        drop(live);
+        ctl.tick(&app);
+        settle(&app);
+        assert_eq!(scan.get_lanes().row_count(), 0, "idle clears the grid");
+        assert!(ctl.workers.borrow().is_empty());
+        assert!(!ctl.run_active.get());
+        ctl.tick(&app);
+        assert_eq!(scan.get_lanes().row_count(), 0);
     }
 
     #[test]

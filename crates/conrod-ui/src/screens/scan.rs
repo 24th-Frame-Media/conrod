@@ -43,26 +43,52 @@ use crate::{
     ScanStepRow, Shell,
 };
 use serde_json::{json, Value};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 /// Fill the page's model and wire its controls. `state` is `--state`: a notice
 /// name (`queued`, `stopped`, `done`, `error`), the running fixture (`running`),
-/// or the fixture with the holds/queue/failure blocks (`holds`). With no state
-/// the running fixture is shown and then follows the engine's `ScanLive`.
-pub fn install(app: &App, state: Option<&str>, exec: Rc<RefCell<Option<Exec>>>) {
+/// or the fixture with the holds/queue/failure blocks (`holds`). `demo` is a
+/// `--mock` run (no `--state`) or any explicit `--state` snapshot: only a demo
+/// may draw the fixture. A real run (no `--mock`, no `--state`) starts on the
+/// idle engine's empty page — never the Hillclimb fixture — and then follows
+/// the engine's `ScanLive`.
+pub fn install(app: &App, state: Option<&str>, exec: Rc<RefCell<Option<Exec>>>, demo: bool) {
     wire(app, exec);
-    match state.unwrap_or("running") {
-        "queued" => show_queued(app),
-        "stopped" => show_stopped_notice(app, crate::bridge::mock::FIXTURE_ALBUM_SUMMER, 35, 222, false),
-        "done" => show_done(app),
-        "error" => show_error(app),
-        "holds" => show_running(app, true),
-        _ => show_running(app, false),
+    if demo {
+        match state.unwrap_or("running") {
+            "queued" => show_queued(app),
+            "stopped" => show_stopped_notice(
+                app,
+                crate::bridge::mock::FIXTURE_ALBUM_SUMMER,
+                35,
+                222,
+                false,
+            ),
+            "done" => show_done(app),
+            "error" => show_error(app),
+            "holds" => show_running(app, true),
+            _ => show_running(app, false),
+        }
+    } else {
+        show_idle(app);
     }
     if state.is_none() {
-        follow_live(app);
+        follow_live(app, !demo);
     }
+}
+
+/// The idle engine's page: a live-shaped page with no run on it. No album, no
+/// counts, no stages — the follow loop fills it only from a real `ScanLive`.
+fn show_idle(app: &App) {
+    let scan = app.global::<ScanState>();
+    scan.set_mode("live".into());
+    clear_notice(&scan);
+    clear_live(&scan);
+    scan.set_live(false);
+    scan.set_album("".into());
+    scan.set_done_count(0);
+    scan.set_total_count(0);
 }
 
 fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
@@ -864,11 +890,16 @@ fn apply_progress(
 }
 
 /// Mirror the engine's `ScanLive` on the page while it runs. A snapshot taken
-/// with `--state` never starts this loop, so its page is still.
-fn follow_live(app: &App) {
+/// with `--state` never starts this loop, so its page is still. On a real run
+/// (`clear_on_idle`) an engine that goes idle clears the page back to empty
+/// and drops the ETA history; on a `--mock` run the fixture stays until the
+/// mock engine publishes a run of its own.
+fn follow_live(app: &App, clear_on_idle: bool) {
     let weak = app.as_weak();
     let history: Arc<Mutex<Vec<EtaPoint>>> = Arc::new(Mutex::new(Vec::new()));
     let started: Arc<Mutex<Option<f64>>> = Arc::new(Mutex::new(None));
+    let applied = Rc::new(Cell::new(false));
+    let last_job = Rc::new(Cell::new(-1));
     let clock = std::time::Instant::now();
     let timer = slint::Timer::default();
     timer.start(
@@ -876,42 +907,20 @@ fn follow_live(app: &App) {
         Duration::from_millis(400),
         move || {
             let Some(app) = weak.upgrade() else { return };
-            if app.global::<AppState>().get_page() != "scan" {
-                return;
-            }
-            let live = app.global::<ScanLive>();
-            if live.get_job_id() < 0 || live.get_state().is_empty() {
-                return;
-            }
-            let progress = progress_from_live(&live);
             let now = clock.elapsed().as_secs_f64() * 1000.0;
-            let mut started = started.lock().unwrap_or_else(|error| error.into_inner());
-            let begin = *started.get_or_insert(now);
-            let counts = overall_count(Some(&progress));
-            let mut history = history.lock().unwrap_or_else(|error| error.into_inner());
-            let next = push_eta_sample(
-                Some(&history),
-                now,
-                progress.eta_s,
-                counts.done as f64,
-                counts.total as f64,
-                &progress.stage,
-            );
-            if next.is_empty() {
-                history.clear();
-            } else {
-                *history = next;
-            }
-            apply_progress(
+            let mut applied_flag = applied.get();
+            let mut job = last_job.get();
+            follow_tick(
                 &app,
-                &progress,
-                app.global::<ScanState>().get_paused(),
-                false,
-                None,
-                Some(&history),
+                &history,
+                &started,
+                &mut applied_flag,
+                &mut job,
                 now,
-                begin,
+                clear_on_idle,
             );
+            applied.set(applied_flag);
+            last_job.set(job);
         },
     );
     // The window keeps this Timer for the process's life; a local one would
@@ -919,7 +928,89 @@ fn follow_live(app: &App) {
     std::mem::forget(timer);
 }
 
-fn progress_from_live(live: &ScanLive) -> ScanProgress {
+/// One follow-loop turn, split out so a test can drive it with a fabricated
+/// `ScanLive` instead of waiting on the timer. The ETA history holds only
+/// samples this loop measured from the live counts, and a new job starts a
+/// fresh history — never the previous run's, and never a fixture's.
+#[allow(clippy::too_many_arguments)]
+fn follow_tick(
+    app: &App,
+    history: &Arc<Mutex<Vec<EtaPoint>>>,
+    started: &Arc<Mutex<Option<f64>>>,
+    applied: &mut bool,
+    last_job: &mut i64,
+    now: f64,
+    clear_on_idle: bool,
+) {
+    if app.global::<AppState>().get_page() != "scan" {
+        return;
+    }
+    let live = app.global::<ScanLive>();
+    if live.get_job_id() < 0 || live.get_state().is_empty() {
+        if clear_on_idle && *applied {
+            *applied = false;
+            *last_job = -1;
+            history
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .clear();
+            *started.lock().unwrap_or_else(|error| error.into_inner()) = None;
+            show_idle(app);
+        }
+        return;
+    }
+    let progress = progress_from_live(&live);
+    if *last_job != progress.job_id {
+        *last_job = progress.job_id;
+        history
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clear();
+        *started.lock().unwrap_or_else(|error| error.into_inner()) = None;
+    }
+    let mut started = started.lock().unwrap_or_else(|error| error.into_inner());
+    let begin = *started.get_or_insert(now);
+    let counts = overall_count(Some(&progress));
+    let mut history = history.lock().unwrap_or_else(|error| error.into_inner());
+    let next = push_eta_sample(
+        Some(&history),
+        now,
+        progress.eta_s,
+        counts.done as f64,
+        counts.total as f64,
+        &progress.stage,
+    );
+    if next.is_empty() {
+        history.clear();
+    } else {
+        *history = next;
+    }
+    // The album's name is the shell list's own row for this job, so a real
+    // run never inherits the previous page's (or a fixture's) album.
+    let album_job = app
+        .global::<Shell>()
+        .get_albums()
+        .iter()
+        .find(|row| row.id as i64 == progress.job_id)
+        .map(|row| Job {
+            id: progress.job_id,
+            label: row.label.to_string(),
+            ..Default::default()
+        });
+    apply_progress(
+        app,
+        &progress,
+        app.global::<ScanState>().get_paused(),
+        false,
+        album_job.as_ref(),
+        Some(&history),
+        now,
+        begin,
+    );
+    *applied = true;
+}
+
+pub(crate) fn progress_from_live(live: &ScanLive) -> ScanProgress {
     let stages: Vec<PipelineStage> = live
         .get_stages()
         .iter()
@@ -1314,7 +1405,7 @@ mod tests {
         app.global::<AppState>().set_page("scan".into());
         let recorder = std::sync::Arc::new(Recorder::default());
         let exec = Rc::new(RefCell::new(Some(Exec::new(recorder.clone()))));
-        install(&app, Some(state), exec);
+        install(&app, Some(state), exec, true);
         settle(&app);
         (app, recorder)
     }
@@ -1619,6 +1710,209 @@ mod tests {
         assert_eq!(detail_of("Finding subjects"), "104 / 120 · 2 busy");
         assert_eq!(detail_of("Grouping bursts"), "off for this album");
         assert_eq!(detail_of("Picking keepers"), "queued");
+    }
+
+    /// A real run on an idle engine (`window()`, `ScanLive` at its -1/""
+    /// defaults, no `--mock`, no `--state`) must not draw the Hillclimb
+    /// running fixture: no album, no counts, no stages, no live buttons.
+    #[test]
+    fn a_real_run_on_an_idle_engine_shows_no_fixture() {
+        let app = window();
+        app.global::<AppState>().set_page("scan".into());
+        let exec = Rc::new(RefCell::new(None));
+        install(&app, None, exec, false);
+        settle(&app);
+        let scan = app.global::<ScanState>();
+        assert_eq!(scan.get_mode(), "live");
+        assert_eq!(scan.get_album(), "", "the idle page names no fixture album");
+        assert!(!scan.get_live(), "no Pause/Stop for a run that is not live");
+        assert_eq!(scan.get_sentence(), "");
+        assert_eq!(scan.get_percent(), 0);
+        assert_eq!(scan.get_done_count(), 0);
+        assert_eq!(scan.get_total_count(), 0);
+        assert_eq!(scan.get_steps().row_count(), 0);
+        assert_eq!(scan.get_found().row_count(), 0);
+        assert_eq!(scan.get_holds().row_count(), 0);
+        // The follow loop on the still-idle engine changes nothing.
+        let history = Arc::new(Mutex::new(Vec::new()));
+        let started = Arc::new(Mutex::new(None));
+        let (mut applied, mut last_job) = (false, -1);
+        follow_tick(
+            &app,
+            &history,
+            &started,
+            &mut applied,
+            &mut last_job,
+            1_000.0,
+            true,
+        );
+        assert!(!applied);
+        assert_eq!(app.global::<ScanState>().get_album(), "");
+        assert_eq!(app.global::<ScanState>().get_steps().row_count(), 0);
+    }
+
+    /// The demo path is unchanged: `--mock` with no `--state` still draws the
+    /// running fixture the snapshots are taken against.
+    #[test]
+    fn a_mock_run_still_shows_the_running_fixture() {
+        let app = window();
+        app.global::<AppState>().set_page("scan".into());
+        let exec = Rc::new(RefCell::new(None));
+        install(&app, None, exec, true);
+        settle(&app);
+        let scan = app.global::<ScanState>();
+        assert_eq!(
+            scan.get_album().as_str(),
+            crate::bridge::mock::FIXTURE_ALBUM_HILLCLIMB
+        );
+        assert!(
+            scan.get_sentence().contains("480 of 1,200"),
+            "{}",
+            scan.get_sentence()
+        );
+        assert!(scan.get_steps().row_count() > 0);
+    }
+
+    /// The follow loop applies the engine's real progress (its own job, its
+    /// own album row, its own counts), and an engine that goes idle again
+    /// clears the page and its measured history instead of leaving the last
+    /// run — or any fixture — on screen.
+    #[test]
+    fn follow_live_applies_real_progress_then_clears_on_idle() {
+        let app = window();
+        app.global::<AppState>().set_page("scan".into());
+        let exec = Rc::new(RefCell::new(None));
+        install(&app, None, exec, false);
+        settle(&app);
+        app.global::<Shell>()
+            .set_albums(model(vec![crate::AlbumRow {
+                id: 7,
+                label: "Real Harvest Day".into(),
+                total: 100,
+                total_label: "100".into(),
+                status: "scanning".into(),
+            }]));
+        let live = app.global::<ScanLive>();
+        live.set_job_id(7);
+        live.set_state("running".into());
+        live.set_stage("detect".into());
+        live.set_stage_index(1);
+        live.set_stage_count(2);
+        live.set_done(25);
+        live.set_total(100);
+        live.set_rate_per_s(5.0);
+        live.set_eta_s(75.0);
+        live.set_stages(model(vec![
+            crate::StageNode {
+                id: "read".into(),
+                label: "Read".into(),
+                model: "".into(),
+                device: "".into(),
+                workers_total: 6,
+                workers_busy: 0,
+                queue_len: 0,
+                done: 100,
+                total: 100,
+                errors: 0,
+                status: "done".into(),
+                error: "".into(),
+                skip_consequence: "".into(),
+                parked: false,
+                rate_per_s: 0.0,
+                eta_s: -1.0,
+            },
+            crate::StageNode {
+                id: "detect".into(),
+                label: "Detect".into(),
+                model: "".into(),
+                device: "".into(),
+                workers_total: 2,
+                workers_busy: 1,
+                queue_len: 0,
+                done: 25,
+                total: 100,
+                errors: 0,
+                status: "running".into(),
+                error: "".into(),
+                skip_consequence: "".into(),
+                parked: false,
+                rate_per_s: 5.0,
+                eta_s: -1.0,
+            },
+        ]));
+        live.set_found(crate::Found {
+            subjects: 3,
+            soft: 1,
+            closed_eyes: 0,
+            numbers: 0,
+            plates: 0,
+            bursts: 0,
+            keepers: 2,
+        });
+        live.set_overall(crate::Overall {
+            done: 25.0,
+            total: 100.0,
+            fraction: 0.25,
+            rate_per_s: 5.0,
+            eta_s: 75.0,
+            eta_confident: false,
+        });
+        drop(live);
+
+        let history = Arc::new(Mutex::new(Vec::new()));
+        let started = Arc::new(Mutex::new(None));
+        let (mut applied, mut last_job) = (false, -1);
+        follow_tick(
+            &app,
+            &history,
+            &started,
+            &mut applied,
+            &mut last_job,
+            1_000.0,
+            true,
+        );
+        assert!(applied);
+        settle(&app);
+        let scan = app.global::<ScanState>();
+        assert_eq!(scan.get_album().as_str(), "Real Harvest Day");
+        assert_eq!(scan.get_percent(), 25);
+        assert_eq!(scan.get_done_count(), 25);
+        assert_eq!(scan.get_total_count(), 100);
+        assert!(
+            scan.get_sentence().contains("25 of 100"),
+            "{}",
+            scan.get_sentence()
+        );
+        assert!(
+            !scan.get_sentence().contains("480"),
+            "no fixture counts: {}",
+            scan.get_sentence()
+        );
+        assert!(scan.get_steps().row_count() >= 2, "the real stages render");
+        assert!(!history.lock().unwrap().is_empty(), "samples are measured");
+
+        let live = app.global::<ScanLive>();
+        live.set_job_id(-1);
+        live.set_state("".into());
+        drop(live);
+        follow_tick(
+            &app,
+            &history,
+            &started,
+            &mut applied,
+            &mut last_job,
+            2_000.0,
+            true,
+        );
+        assert!(!applied);
+        assert!(history.lock().unwrap().is_empty(), "history is dropped");
+        let scan = app.global::<ScanState>();
+        assert_eq!(scan.get_album(), "");
+        assert_eq!(scan.get_percent(), 0);
+        assert_eq!(scan.get_done_count(), 0);
+        assert_eq!(scan.get_total_count(), 0);
+        assert_eq!(scan.get_steps().row_count(), 0);
+        assert!(!scan.get_live());
     }
 
     #[test]

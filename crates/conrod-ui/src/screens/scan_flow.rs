@@ -14,7 +14,10 @@
 //! Run again and Accept type all reach the engine.
 
 use std::cell::{Cell, RefCell};
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use std::rc::Rc;
+use std::time::Duration;
 
 use serde_json::{json, Value};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
@@ -27,42 +30,157 @@ use conrod_view::types::Settings;
 
 use crate::bridge::exec::Exec;
 use crate::screens::scan;
-use crate::{App, ScanFlowNode, ScanFlowState, ScanState};
+use crate::{App, AppState, ScanFlowNode, ScanFlowState, ScanLive, ScanState};
 
 /// Fill the flow and wire its controls. `state` is `--state`: the running
 /// fixture (`running`), the same page with the Details fold already open
 /// (`running-details`), or the fixture with the holds and failures (`holds`).
+/// `demo` is a `--mock` run or any explicit `--state` snapshot: only a demo
+/// draws the fixture surface. A real run starts with no nodes at all and
+/// follows the engine's `ScanLive` stages instead.
 /// `exec` is the shared command pool; it stays empty until the engine opens, and
 /// every control waits for it.
-pub fn install(app: &App, state: Option<&str>, exec: Rc<RefCell<Option<Exec>>>) {
-    let with_more = state == Some("holds");
-    let progress = scan::running_progress(with_more);
-    let settings = fixture_settings();
-    let album = fixture_album();
+pub fn install(app: &App, state: Option<&str>, exec: Rc<RefCell<Option<Exec>>>, demo: bool) {
+    let accepted = Rc::new(Cell::new(false));
+    let filter = Rc::new(RefCell::new(String::new()));
+    let surface_cell: Rc<RefCell<Option<Surface>>> = Rc::new(RefCell::new(None));
+    if demo {
+        let with_more = state == Some("holds");
+        let progress = scan::running_progress(with_more);
+        let settings = fixture_settings();
+        let album = fixture_album();
+        let surface = build_surface(
+            &RunSnapshot {
+                stages: progress.pipeline.stages.clone(),
+                paused: false,
+                view_state: None,
+            },
+            &SurfaceContext {
+                settings: Some(&settings),
+                album: Some(&album),
+                identify_vram: None,
+                decision_service: None,
+                subject: None,
+                job_id: Some(progress.job_id),
+            },
+        );
+        *surface_cell.borrow_mut() = Some(surface.clone());
+        show(app, &surface);
+    } else {
+        clear(app);
+    }
+    wire(app, exec, surface_cell.clone(), accepted.clone(), filter);
+
+    if !demo && state.is_none() {
+        follow_live(app, surface_cell, accepted, Rc::new(Cell::new(0)));
+    }
+    if state == Some("running-details") {
+        app.global::<ScanState>().set_details_open(true);
+    }
+}
+
+/// No run to draw: the flow's globals empty, as `show` leaves them for a
+/// surface with no nodes.
+fn clear(app: &App) {
+    let flow = app.global::<ScanFlowState>();
+    flow.set_nodes(model(Vec::new()));
+    flow.set_job_id(-1);
+    flow.set_parallel(false);
+    flow.set_parallel_note("".into());
+    flow.set_filter("".into());
+    flow.set_filter_label("".into());
+    flow.set_confirm_stage("".into());
+    flow.set_confirm_action("".into());
+    flow.set_confirm_title("".into());
+    flow.set_confirm_consequence("".into());
+}
+
+/// Mirror the engine's `ScanLive` stages in the fold. A snapshot taken with
+/// `--state` (or a `--mock` fixture page) never starts this loop, so its
+/// surface is still; a real engine that goes idle clears the fold again.
+fn follow_live(
+    app: &App,
+    surface_cell: Rc<RefCell<Option<Surface>>>,
+    accepted: Rc<Cell<bool>>,
+    fingerprint: Rc<Cell<u64>>,
+) {
+    let weak = app.as_weak();
+    let timer = slint::Timer::default();
+    timer.start(
+        slint::TimerMode::Repeated,
+        Duration::from_millis(400),
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            follow_tick(&app, &surface_cell, &accepted, &fingerprint);
+        },
+    );
+    // The window keeps this Timer for the process's life; a local one would
+    // stop when this function returns.
+    std::mem::forget(timer);
+}
+
+/// One follow-loop turn, split out so a test can drive it with a fabricated
+/// `ScanLive`. The surface is rebuilt only when the live stages change, and
+/// the rebuild keeps the page's filter instead of resetting it.
+fn follow_tick(
+    app: &App,
+    surface_cell: &Rc<RefCell<Option<Surface>>>,
+    accepted: &Rc<Cell<bool>>,
+    fingerprint: &Cell<u64>,
+) {
+    if app.global::<AppState>().get_page() != "scan" {
+        return;
+    }
+    let live = app.global::<ScanLive>();
+    if live.get_job_id() < 0 || live.get_state().is_empty() {
+        if surface_cell.borrow().is_some() {
+            *surface_cell.borrow_mut() = None;
+            fingerprint.set(0);
+            clear(app);
+        }
+        return;
+    }
+    let progress = scan::progress_from_live(&live);
+    let paused = app.global::<ScanState>().get_paused();
+    let mut hasher = DefaultHasher::new();
+    progress.job_id.hash(&mut hasher);
+    progress.state.hash(&mut hasher);
+    progress.stage.hash(&mut hasher);
+    paused.hash(&mut hasher);
+    for stage in &progress.pipeline.stages {
+        stage.id.hash(&mut hasher);
+        stage.label.hash(&mut hasher);
+        stage.status.hash(&mut hasher);
+        stage.reason.hash(&mut hasher);
+        stage.done.hash(&mut hasher);
+        stage.total.hash(&mut hasher);
+        stage.workers_total.hash(&mut hasher);
+        stage.workers_busy.hash(&mut hasher);
+        stage.parked.hash(&mut hasher);
+        stage.failed.hash(&mut hasher);
+    }
+    let hash = hasher.finish();
+    if hash == fingerprint.get() {
+        return;
+    }
+    fingerprint.set(hash);
     let surface = build_surface(
         &RunSnapshot {
             stages: progress.pipeline.stages.clone(),
-            paused: false,
-            view_state: None,
+            paused,
+            view_state: Some(progress.state.clone()),
         },
         &SurfaceContext {
-            settings: Some(&settings),
-            album: Some(&album),
+            settings: None,
+            album: None,
             identify_vram: None,
             decision_service: None,
             subject: None,
             job_id: Some(progress.job_id),
         },
     );
-    show(app, &surface);
-
-    let accepted = Rc::new(Cell::new(false));
-    let filter = Rc::new(RefCell::new(String::new()));
-    wire(app, exec, surface, accepted, filter);
-
-    if state == Some("running-details") {
-        app.global::<ScanState>().set_details_open(true);
-    }
+    *surface_cell.borrow_mut() = Some(surface.clone());
+    show_live(app, &surface, accepted.get());
 }
 
 /// The resolved settings the fixture's nodes are drawn against: every identify
@@ -102,8 +220,18 @@ fn fixture_album() -> Value {
 /// Put one built surface into the global. A sheet or a test can call this with
 /// another snapshot without rewiring the controls.
 pub(crate) fn show(app: &App, surface: &Surface) {
+    render(app, surface, false, true);
+}
+
+/// A live surface: the same rows, but the fold's filter (and an accepted
+/// suggestion) survive the rebuild instead of resetting every tick.
+fn show_live(app: &App, surface: &Surface, accepted: bool) {
+    render(app, surface, accepted, false);
+}
+
+fn render(app: &App, surface: &Surface, accepted: bool, reset_filter: bool) {
     let flow = app.global::<ScanFlowState>();
-    flow.set_nodes(model(rows(surface, false)));
+    flow.set_nodes(model(rows(surface, accepted)));
     flow.set_job_id(surface.job_id.unwrap_or(-1) as i32);
     flow.set_parallel(surface.parallel);
     flow.set_parallel_note(
@@ -116,12 +244,14 @@ pub(crate) fn show(app: &App, surface: &Surface) {
         }
         .into(),
     );
-    flow.set_filter("".into());
-    flow.set_filter_label("".into());
-    flow.set_confirm_stage("".into());
-    flow.set_confirm_action("".into());
-    flow.set_confirm_title("".into());
-    flow.set_confirm_consequence("".into());
+    if reset_filter {
+        flow.set_filter("".into());
+        flow.set_filter_label("".into());
+        flow.set_confirm_stage("".into());
+        flow.set_confirm_action("".into());
+        flow.set_confirm_title("".into());
+        flow.set_confirm_consequence("".into());
+    }
 }
 
 fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
@@ -341,7 +471,7 @@ fn call(app: &App, exec: &Rc<RefCell<Option<Exec>>>, action: &str, args: Value) 
 fn wire(
     app: &App,
     exec: Rc<RefCell<Option<Exec>>>,
-    surface: Surface,
+    surface: Rc<RefCell<Option<Surface>>>,
     accepted: Rc<Cell<bool>>,
     filter: Rc<RefCell<String>>,
 ) {
@@ -384,7 +514,11 @@ fn wire(
             accepted.set(true);
             let filter_now = filter.borrow().clone();
             let flow = app.global::<ScanFlowState>();
-            flow.set_nodes(model(rows(&surface, true)));
+            // Redraw from the surface currently on the page — a live surface
+            // the follow loop rebuilt, not the one install captured.
+            if let Some(current) = surface.borrow().as_ref() {
+                flow.set_nodes(model(rows(current, true)));
+            }
             flow.set_filter(filter_now.into());
         });
     }
@@ -490,8 +624,8 @@ mod tests {
         let recorder = Arc::new(Recorder::default());
         let exec: Rc<RefCell<Option<Exec>>> =
             Rc::new(RefCell::new(Some(Exec::new(recorder.clone()))));
-        crate::screens::scan::install(&app, Some(state), exec.clone());
-        install(&app, Some(state), exec);
+        crate::screens::scan::install(&app, Some(state), exec.clone(), true);
+        install(&app, Some(state), exec, true);
         settle(&app);
         (app, recorder)
     }
@@ -856,6 +990,95 @@ mod tests {
             ControlFlow::Continue(())
         });
         assert!(unnamed.is_empty(), "controls with no name: {unnamed:#?}");
+    }
+
+    /// A real run starts with no fixture nodes (no Hillclimb job 3 flow), the
+    /// follow loop draws the engine's own stages under its own job id, and
+    /// an engine that goes idle again clears the fold.
+    #[test]
+    fn a_real_run_has_no_fixture_flow_and_follows_live_stages() {
+        let app = window();
+        app.window().set_size(LogicalSize::new(2200.0, 1400.0));
+        app.global::<AppState>().set_page("scan".into());
+        let exec: Rc<RefCell<Option<Exec>>> = Rc::new(RefCell::new(None));
+        install(&app, None, exec, false);
+        settle(&app);
+        let flow = app.global::<ScanFlowState>();
+        assert_eq!(flow.get_nodes().row_count(), 0);
+        assert_eq!(flow.get_job_id(), -1);
+
+        let cell: Rc<RefCell<Option<Surface>>> = Rc::new(RefCell::new(None));
+        let accepted = Rc::new(Cell::new(false));
+        let fingerprint = Cell::new(0);
+        // Idle engine: still nothing drawn.
+        follow_tick(&app, &cell, &accepted, &fingerprint);
+        assert_eq!(flow.get_nodes().row_count(), 0);
+        assert!(cell.borrow().is_none());
+
+        let live = app.global::<ScanLive>();
+        live.set_job_id(7);
+        live.set_state("running".into());
+        live.set_stage("detect".into());
+        live.set_stages(model(vec![
+            crate::StageNode {
+                id: "read".into(),
+                label: "Read".into(),
+                model: "".into(),
+                device: "".into(),
+                workers_total: 6,
+                workers_busy: 0,
+                queue_len: 0,
+                done: 100,
+                total: 100,
+                errors: 0,
+                status: "done".into(),
+                error: "".into(),
+                skip_consequence: "".into(),
+                parked: false,
+                rate_per_s: 0.0,
+                eta_s: -1.0,
+            },
+            crate::StageNode {
+                id: "detect".into(),
+                label: "Detect".into(),
+                model: "".into(),
+                device: "".into(),
+                workers_total: 2,
+                workers_busy: 1,
+                queue_len: 0,
+                done: 25,
+                total: 100,
+                errors: 0,
+                status: "running".into(),
+                error: "".into(),
+                skip_consequence: "".into(),
+                parked: false,
+                rate_per_s: 5.0,
+                eta_s: -1.0,
+            },
+        ]));
+        drop(live);
+        follow_tick(&app, &cell, &accepted, &fingerprint);
+        settle(&app);
+        assert_eq!(flow.get_job_id(), 7);
+        let ids: Vec<String> = flow
+            .get_nodes()
+            .iter()
+            .map(|row| row.stage.to_string())
+            .collect();
+        assert!(ids.iter().any(|id| id == "detect"), "real stages: {ids:?}");
+        assert!(ids.iter().any(|id| id == "read"), "real stages: {ids:?}");
+        assert!(cell.borrow().is_some());
+
+        let live = app.global::<ScanLive>();
+        live.set_job_id(-1);
+        live.set_state("".into());
+        drop(live);
+        follow_tick(&app, &cell, &accepted, &fingerprint);
+        settle(&app);
+        assert_eq!(flow.get_nodes().row_count(), 0);
+        assert_eq!(flow.get_job_id(), -1);
+        assert!(cell.borrow().is_none());
     }
 
     /// The React suite's `bannedLiterals.test.mjs`, mirrored onto the Slint
