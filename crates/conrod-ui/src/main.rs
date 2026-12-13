@@ -246,7 +246,7 @@ fn run() -> Result<(), String> {
     }
     // The Scan page's fixture is for demos only: `--mock` or an explicit
     // `--state`. A real run starts on the idle engine's empty page and
-    // follows `ScanLive`, never the Hillclimb fixture.
+    // follows `ScanLive`.
     let scan_demo = cli.mock || cli.state.is_some();
     screens::scan::install(&app, cli.state.as_deref(), exec.clone(), scan_demo);
     screens::scan_flow::install(&app, cli.state.as_deref(), exec.clone(), scan_demo);

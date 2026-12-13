@@ -51,8 +51,7 @@ use std::rc::Rc;
 /// or the fixture with the holds/queue/failure blocks (`holds`). `demo` is a
 /// `--mock` run (no `--state`) or any explicit `--state` snapshot: only a demo
 /// may draw the fixture. A real run (no `--mock`, no `--state`) starts on the
-/// idle engine's empty page — never the Hillclimb fixture — and then follows
-/// the engine's `ScanLive`.
+/// idle engine's empty page and then follows the engine's `ScanLive`.
 pub fn install(app: &App, state: Option<&str>, exec: Rc<RefCell<Option<Exec>>>, demo: bool) {
     wire(app, exec);
     if demo {
