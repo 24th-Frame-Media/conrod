@@ -216,6 +216,13 @@ pub fn schedule(
     let mut idle = 0u32;
     // When nothing was pending: the settle clock behind the frames' own idle.
     let mut quiet_since: Option<Instant> = None;
+    // When the scripted steps ran out: the never-settles bound below runs
+    // from here, not from `started`. Start-up (adoption, layout) is
+    // already bounded by the gate's own STARTUP_TIMEOUT while keys are
+    // outstanding; counting the same seconds again against the decodes
+    // a step just asked for snapshot the window mid-decode - blank
+    // panes that a moment longer would have filled.
+    let mut settle_started: Option<Instant> = None;
     let mut done = false;
     let mut keys: std::collections::VecDeque<String> = keys.into();
     let mut keys_sent_at: Option<Instant> = None;
@@ -271,6 +278,7 @@ pub fn schedule(
                 }
                 return;
             }
+            let settle_started = settle_started.get_or_insert_with(Instant::now);
             let rendered = RENDERED.load(Ordering::Relaxed);
             let pending = crate::images::PENDING.load(Ordering::Relaxed);
             if pending == 0 {
@@ -289,7 +297,7 @@ pub fn schedule(
             // the frames' way.
             let quiet = idle >= 2 && rendered > 0;
             let settled = quiet_since.is_some_and(|at| at.elapsed() >= SETTLE);
-            if !quiet && !settled && started.elapsed() < STARTUP_TIMEOUT {
+            if !quiet && !settled && settle_started.elapsed() < STARTUP_TIMEOUT {
                 return;
             }
             done = true;

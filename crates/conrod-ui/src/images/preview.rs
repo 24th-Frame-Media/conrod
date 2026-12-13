@@ -194,14 +194,21 @@ impl PreviewService {
         self.inner.current.store(token, Ordering::SeqCst);
         let key = Key::new(id, 0);
         // The lock is released before the callbacks: a callback that opens
-        // another frame must not find the cache held.
-        let cached = lock(&self.inner.lru).get(key);
+        // another frame must not find the cache held. Scoped so the guard
+        // is dropped here whichever way this toolchain scopes a let
+        // temporary - held over the resolve/enqueue below it would invert
+        // the inflight-then-lru order `prefetch` takes.
+        let cached = { lock(&self.inner.lru).get(key) };
         if let Some(picture) = cached {
-            // In hand: both callbacks at once, nothing queued.
+            // In hand: both callbacks at once, nothing queued. The fit
+            // delivery carries a ticket of its own: the events are only
+            // queued on the event loop at this point, and the capture's
+            // idle test must not see PENDING at zero (and snapshot a
+            // pane with no picture yet) while they are still in flight.
             self.inner.post(PreviewEvent::Fit {
                 token,
                 picture: picture.clone(),
-                pending: Pending::none(),
+                pending: Pending::new(),
             });
             self.inner.post(PreviewEvent::Full { token, picture });
             return;
@@ -276,14 +283,27 @@ impl Inner {
         let slot = Arc::new(Mutex::new(Some(event)));
         let taken = slot.clone();
         let inner = self.clone();
+        // The event is taken out of its slot in a scope of its own, so
+        // the slot's lock is never held across `apply` - a delivery's
+        // callback may open another preview, and a scrutinee temporary
+        // would keep the slot locked for the whole delivery.
         let result = slint::invoke_from_event_loop(move || {
-            if let Some(event) = lock(&taken).take() {
+            let event = { lock(&taken).take() };
+            if let Some(event) = event {
                 inner.apply(event);
             }
         });
         if result.is_err() {
-            if let Some(event) = lock(&slot).take() {
-                self.apply(event);
+            let event = { lock(&slot).take() };
+            if let Some(event) = event {
+                // No loop to apply on. While the service is being torn
+                // down (its threads are about to be joined) the event
+                // is dropped instead: its ticket releases itself, and
+                // no worker is left calling into the window from the
+                // wrong thread while the join waits for it.
+                if !self.closed.load(Ordering::Relaxed) {
+                    self.apply(event);
+                }
             }
         }
     }
@@ -299,15 +319,21 @@ impl Inner {
                 pending,
             } => {
                 // Taken out for the call, so a callback that opens another
-                // preview does not deadlock on the map's lock.
-                let mut held = lock(&self.callbacks).remove(&token);
+                // preview does not deadlock on the map's lock. The remove
+                // is scoped: the guard must be gone before the callback
+                // runs and before the re-insert below re-locks the map,
+                // whichever way this toolchain scopes a let temporary -
+                // held across either, the re-lock blocks on itself and
+                // the thread applying the delivery (the event loop, or a
+                // worker at teardown) never comes back.
+                let held = { lock(&self.callbacks).remove(&token) };
                 if self.is_current(token) {
                     if let Some(callbacks) = held.as_ref() {
                         (callbacks.fit)(picture.to_image());
                     }
                 }
                 let still_current = self.is_current(token);
-                if let Some(callbacks) = held.take() {
+                if let Some(callbacks) = held {
                     if still_current {
                         lock(&self.callbacks).insert(token, callbacks);
                     }
@@ -315,7 +341,7 @@ impl Inner {
                 pending.done();
             }
             PreviewEvent::Full { token, picture } => {
-                let callbacks = lock(&self.callbacks).remove(&token);
+                let callbacks = { lock(&self.callbacks).remove(&token) };
                 if self.is_current(token) {
                     if let Some(callbacks) = callbacks {
                         (callbacks.full)(picture.to_image());
@@ -327,7 +353,7 @@ impl Inner {
                 error,
                 pending,
             } => {
-                let callbacks = lock(&self.callbacks).remove(&token);
+                let callbacks = { lock(&self.callbacks).remove(&token) };
                 if self.is_current(token) {
                     eprintln!("Conrod preview: {error}");
                     if let Some(callbacks) = callbacks {
@@ -440,7 +466,7 @@ fn run(inner: &Arc<Inner>, job: Job) {
     match full {
         Ok(picture) => {
             let picture = Arc::new(picture);
-            lock(&inner.lru).put(key, picture.clone());
+            { lock(&inner.lru).put(key, picture.clone()); }
             if inner.is_current(job.token) {
                 inner.post(PreviewEvent::Full {
                     token: job.token,
@@ -635,6 +661,65 @@ mod tests {
         assert!(
             events.contains(&(0, 9, 600, 450)) && events.contains(&(1, 9, 1200, 900)),
             "frame 9 arrives whole: {events:?}"
+        );
+        drop(service);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The fit delivery takes its callbacks out of the map before calling
+    /// them, so a callback that itself opens another frame (a landing
+    /// that triggers a rebuild asks the same service again) must not
+    /// find the map - or any lock on the way to it - still held: that
+    /// wedged the applying thread inside the re-insert afterwards,
+    /// leaving the pane blank and the service unjoinable at teardown.
+    #[test]
+    fn a_fit_callback_that_opens_another_frame_does_not_deadlock() {
+        let _serial = test_serial();
+        let dir = std::env::temp_dir().join(format!("conrod-preview-reopen-{}", std::process::id()));
+        let one = view_jpeg(&dir, "view-8.jpg", 800, 600);
+        let two = view_jpeg(&dir, "view-9.jpg", 800, 600);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let service = PreviewService::new(
+            move |id| match id {
+                8 => Some(one.clone()),
+                _ => Some(two.clone()),
+            },
+            settings(400),
+            colors(),
+        );
+        let weak = Arc::downgrade(&service);
+        let fit_tx = tx.clone();
+        let reopen_tx = tx.clone();
+        let reopen_full_tx = tx.clone();
+        service.open(
+            8,
+            move |image: slint::Image| {
+                let size = image.size();
+                let _ = fit_tx.send((0, 8, size.width, size.height));
+                // Re-open from inside the delivery, on the applying thread.
+                if let Some(service) = weak.upgrade() {
+                    service.open(
+                        9,
+                        watch(0, 9, reopen_tx.clone()),
+                        watch(1, 9, reopen_full_tx.clone()),
+                        || {},
+                    );
+                }
+            },
+            watch(1, 8, tx.clone()),
+            || {},
+        );
+        let events = stages(&rx);
+        if !events.contains(&(0, 9, 400, 300)) || !events.contains(&(1, 9, 800, 600)) {
+            // A wedged worker would hang the join in drop: leak the
+            // service instead, so the failure reports and the binary
+            // still exits (the thread dies with the process).
+            std::mem::forget(service);
+            panic!("the re-opened frame never landed: {events:?}");
+        }
+        assert!(
+            !events.iter().any(|(stage, id, ..)| *stage == 1 && *id == 8),
+            "frame 8's full picture is superseded by the re-open: {events:?}"
         );
         drop(service);
         let _ = std::fs::remove_dir_all(&dir);

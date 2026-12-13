@@ -56,6 +56,13 @@ struct Pane {
     focus_box: i32,
     /// What this pane shows now: the frame and how sharp its picture is.
     shown: Option<(i64, bool)>,
+    /// The frame whose decode is in flight for this pane, if any. A
+    /// rebuild must not open it again while it is: `PreviewService::open`
+    /// supersedes the in-flight request, dropping its delivery and
+    /// queueing the replacement behind the first decode and the
+    /// prefetches - which is how a pane stayed blank while its neighbour
+    /// (opened second, queued luckier) landed.
+    opening: Option<i64>,
     /// A preset or a key glides; a wheel or a drag does not.
     animate: bool,
 }
@@ -69,6 +76,7 @@ impl Pane {
             af: None,
             focus_box: -1,
             shown: None,
+            opening: None,
             animate: false,
         }
     }
@@ -136,6 +144,7 @@ fn refresh(inner: &mut Inner) {
         if pane.frame != frame {
             pane.frame = frame;
             pane.shown = None;
+            pane.opening = None;
             pane.focus_box = -1;
             match frame {
                 Some(index) => {
@@ -288,7 +297,13 @@ fn snapshot(inner: &Inner) -> Shown {
 /// set from. A pane's picture is kept across the rebuild - the model owns it,
 /// not this state - so a zoom tick never blanks a photo.
 fn apply(app: &App, shared: &Shared) {
-    let shown = snapshot(&lock(shared));
+    // Scoped, so the lock is released before the model is written below
+    // (writing it can call back in through a pane's size report, which
+    // takes the same lock) whichever way a let temporary is scoped.
+    let shown = {
+        let inner = lock(shared);
+        snapshot(&inner)
+    };
     let state = app.global::<CompareState>();
     let model = state.get_panes();
     let rows = shown.rows;
@@ -336,25 +351,43 @@ fn open_pane(app: &App, shared: &Shared, previews: &[Arc<PreviewService>], index
     let Some(preview) = previews.get(index) else {
         return;
     };
+    // Mark the decode in flight before it starts, so a rebuild that
+    // lands before the delivery (the view is fed, then focused, in one
+    // breath) does not open the pane again and supersede this request.
+    {
+        let mut inner = lock(shared);
+        let current = inner
+            .panes
+            .get(index)
+            .and_then(|pane| pane.frame)
+            .map(|frame| inner.frames[frame].id);
+        if current == Some(id) {
+            if let Some(pane) = inner.panes.get_mut(index) {
+                pane.opening = Some(id);
+            }
+        }
+    }
     let fit_weak = app.as_weak();
     let fit_shared = shared.clone();
     let full_weak = app.as_weak();
     let full_shared = shared.clone();
+    let failed_shared = shared.clone();
     preview.open(
         id,
         move |image| {
             if let Some(app) = fit_weak.upgrade() {
-                picture_landed(&app, &fit_shared, index, image, false);
+                picture_landed(&app, &fit_shared, index, id, image, false);
             }
         },
         move |image| {
             if let Some(app) = full_weak.upgrade() {
-                picture_landed(&app, &full_shared, index, image, true);
+                picture_landed(&app, &full_shared, index, id, image, true);
             }
         },
-        // A pane has no opening gate to clear: its `shown` stays unset,
-        // so the next open of the pane asks again.
-        || {},
+        // A failed decode forgets it ever asked: `shown` stays unset
+        // and the opening mark clears, so the next rebuild asks again
+        // instead of believing this frame is still on its way.
+        move || clear_opening(&failed_shared, index, id),
     );
     let neighbours: Vec<i64> = {
         let inner = lock(shared);
@@ -369,20 +402,44 @@ fn open_pane(app: &App, shared: &Shared, previews: &[Arc<PreviewService>], index
     preview.prefetch(&neighbours);
 }
 
+/// Forget a pane's in-flight mark for `id` (a decode that landed nowhere
+/// or failed): the next rebuild may ask for the frame again.
+fn clear_opening(shared: &Shared, index: usize, id: i64) {
+    let mut inner = lock(shared);
+    if let Some(pane) = inner.panes.get_mut(index) {
+        if pane.opening == Some(id) {
+            pane.opening = None;
+        }
+    }
+}
+
+/// The panes a rebuild must open: they show a frame, have not landed it,
+/// and are not already decoding it.
+fn fresh_panes(inner: &Inner) -> Vec<usize> {
+    (0..inner.panes.len())
+        .filter(|&index| {
+            let pane = &inner.panes[index];
+            let current = pane.frame.map(|frame| inner.frames[frame].id);
+            pane.frame.is_some() && pane.shown.is_none() && pane.opening != current
+        })
+        .collect()
+}
+
 /// A preview arrived: show it, unless the pane already shows this frame at
 /// this sharpness (an unchanged Image is never set, so an idle redraw stalls).
-fn picture_landed(app: &App, shared: &Shared, index: usize, image: slint::Image, full: bool) {
+/// `expected` is the frame the decode was asked for, carried by the
+/// callback: a delivery that arrives after the pane moved to another
+/// frame is stale and lands nowhere, instead of being booked against
+/// whatever frame the pane shows now.
+fn picture_landed(
+    app: &App,
+    shared: &Shared,
+    index: usize,
+    expected: i64,
+    image: slint::Image,
+    full: bool,
+) {
     let size = image.size();
-    let id = {
-        let inner = lock(shared);
-        let Some(pane) = inner.panes.get(index) else {
-            return;
-        };
-        let Some(frame) = pane.frame else {
-            return;
-        };
-        inner.frames[frame].id
-    };
     {
         let mut inner = lock(shared);
         // The pane may have been rebuilt (or dropped) since this decode
@@ -390,12 +447,12 @@ fn picture_landed(app: &App, shared: &Shared, index: usize, image: slint::Image,
         let Some(frame_index) = inner.panes.get(index).and_then(|pane| pane.frame) else {
             return;
         };
-        if inner.frames.get(frame_index).map(|row| row.id) != Some(id) {
+        if inner.frames.get(frame_index).map(|row| row.id) != Some(expected) {
             return;
         }
         let row_size = (inner.frames[frame_index].width, inner.frames[frame_index].height);
         let pane = &mut inner.panes[index];
-        if pane.shown == Some((id, full)) {
+        if pane.shown == Some((expected, true)) || pane.shown == Some((expected, full)) {
             return;
         }
         if full
@@ -412,12 +469,30 @@ fn picture_landed(app: &App, shared: &Shared, index: usize, image: slint::Image,
             let stage = pane.zoom.stage;
             pane.zoom.resize(stage);
         }
-        pane.shown = Some((id, full));
+        pane.shown = Some((expected, full));
+        if pane.opening == Some(expected) {
+            pane.opening = None;
+        }
     }
     let model = app.global::<CompareState>().get_panes();
-    if let Some(mut row) = model.row_data(index) {
-        row.image = image;
-        model.set_row_data(index, row);
+    match model.row_data(index) {
+        Some(mut row) if row.frame_id == expected as i32 => {
+            row.image = image;
+            model.set_row_data(index, row);
+        }
+        // The model on the window is not this pane any more (or has no
+        // such row): the picture would land nowhere, so forget the
+        // landing instead of marking the pane shown - the next rebuild
+        // asks again rather than leaving the pane blank for good.
+        _ => {
+            let mut inner = lock(shared);
+            if let Some(pane) = inner.panes.get_mut(index) {
+                if pane.shown == Some((expected, full)) {
+                    pane.shown = None;
+                }
+            }
+            return;
+        }
     }
     apply(app, shared);
 }
@@ -430,11 +505,7 @@ fn rebuild(app: &App, shared: &Shared, previews: &[Arc<PreviewService>]) {
     }
     let fresh: Vec<usize> = {
         let inner = lock(shared);
-        (0..inner.panes.len())
-            .filter(|index| {
-                inner.panes[*index].shown.is_none() && inner.panes[*index].frame.is_some()
-            })
-            .collect()
+        fresh_panes(&inner)
     };
     for index in fresh {
         open_pane(app, shared, previews, index);
@@ -1061,6 +1132,50 @@ mod tests {
         state.count = 1;
         refresh(&mut state);
         assert_eq!(state.focus, 0);
+    }
+
+    /// Entering compare feeds it and then focuses it, two rebuilds back
+    /// to back. The second must not open a pane whose decode is already
+    /// in flight: `open` supersedes, dropping the first delivery and
+    /// queueing the replacement behind it and the prefetches, which left
+    /// the first pane blank while the second landed. A failed decode
+    /// clears the mark (by its own id only), and moving the pane to a
+    /// new frame clears it too, so the next rebuild asks again.
+    #[test]
+    fn a_rebuild_never_reopens_a_pane_whose_decode_is_in_flight() {
+        let shared = Arc::new(Mutex::new(inner(2, 4)));
+        {
+            let mut state = lock(&shared);
+            refresh(&mut state);
+            assert_eq!(fresh_panes(&state), [0, 1]);
+            state.panes[0].opening = Some(FIRST_ID);
+        }
+        {
+            let state = lock(&shared);
+            assert_eq!(
+                fresh_panes(&state),
+                [1],
+                "pane 0 is decoding; a second rebuild leaves it alone"
+            );
+        }
+        clear_opening(&shared, 0, FIRST_ID + 99);
+        {
+            let state = lock(&shared);
+            assert_eq!(fresh_panes(&state), [1], "another frame's mark is not pane 0's");
+        }
+        clear_opening(&shared, 0, FIRST_ID);
+        {
+            let mut state = lock(&shared);
+            assert_eq!(fresh_panes(&state), [0, 1], "the failure forgot the ask");
+            state.panes[0].opening = Some(FIRST_ID);
+            state.selected = 2;
+            refresh(&mut state);
+            assert_eq!(state.panes[0].opening, None, "a new frame starts unopened");
+            assert!(
+                fresh_panes(&state).contains(&0),
+                "pane 0's new frame is asked for"
+            );
+        }
     }
 }
 
