@@ -265,6 +265,13 @@ export component WizardSheet inherits Rectangle {
     keys := FocusScope {
         width: 100%;
         height: 100%;
+        // Bound to `open` itself, not inherited-hoped-for: a manual
+        // relaunch (Settings, the Library overflow) flips only the slot,
+        // with no render and no focus-tick bump, so this scope's own
+        // `changed visible` below is what brings the keys back — without
+        // it the focus stays on the page behind and Escape never reaches
+        // the sheet (the kit Sheet binds its root the same way).
+        visible: root.open;
         // The controller moves this on every render, so the sheet's keys come
         // back after a rebuild of the screen (Slint has no focus-next a
         // component can call).

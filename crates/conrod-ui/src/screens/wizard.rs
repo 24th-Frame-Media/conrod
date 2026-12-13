@@ -1541,18 +1541,23 @@ mod tests {
         (app, recorder)
     }
 
-    /// Poll until `cond` holds, settling (pumping the test backend)
-    /// between tries: pool replies land on the event loop, a few ms on.
-    fn wait_until(app: &App, what: &str, mut cond: impl FnMut() -> bool) {
+    /// Poll the recorder until the pool's `save_settings` lands there.
+    /// The recording happens on the pool's worker thread, so it needs no
+    /// event loop — unlike the reply, which `Exec` delivers through
+    /// `upgrade_in_event_loop` and the no-event-loop testing backend
+    /// (`init_no_event_loop`) never runs. That is the pattern the scan
+    /// workers' save test uses too: assert on what reached the engine
+    /// and on the synchronous UI state, not on the reply's effects.
+    fn wait_for_saved_patch(recorder: &Recorder) -> Value {
         let limit = std::time::Instant::now() + std::time::Duration::from_secs(5);
         loop {
-            settle(app);
-            if cond() {
-                return;
+            if let Some(patch) = saved_patch(recorder) {
+                return patch;
             }
             assert!(
                 std::time::Instant::now() < limit,
-                "timed out waiting for {what}"
+                "no save_settings reached the engine: {:?}",
+                recorder.calls.lock().unwrap()
             );
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
@@ -1844,40 +1849,50 @@ mod tests {
     }
 
     /// The explicit Skip cross is the deliberate path: it still saves,
-    /// marking the kept profile done, and closes to Library.
+    /// marking the kept profile done. The sheet-close on the save reply
+    /// runs on the real event loop, which this backend never runs (see
+    /// `wait_for_saved_patch`), so what is pinned here is the synchronous
+    /// saving state and the patch that reached the engine; the close
+    /// itself is pinned by the no-engine last-screen test below.
     #[test]
     fn the_skip_cross_still_marks_setup_done() {
         let (app, recorder) = wizard_at_engine(0);
         click(&app, "Skip setup");
-        wait_until(&app, "the sheet to close", || {
-            !app.global::<crate::Shell>().get_sheet_wizard()
-        });
-        let patch = saved_patch(&recorder).expect("Skip saves through the engine");
+        settle(&app);
+        assert!(
+            app.global::<WizardState>().get_saving(),
+            "the save is in flight, sheet held up for its reply"
+        );
+        assert!(
+            app.global::<crate::Shell>().get_sheet_wizard(),
+            "and the sheet stays up until that reply"
+        );
+        let patch = wait_for_saved_patch(&recorder);
         assert_eq!(
             patch["user_profile"]["done"],
             json!(true),
             "Skip marks setup done: {patch}"
         );
-        assert_eq!(app.global::<AppState>().get_page(), "library");
     }
 
     /// Finish on the last screen still saves completion (the answers,
-    /// here none) and closes to Library.
+    /// here none), under the same harness rule as Skip above.
     #[test]
     fn finish_still_saves_completion() {
         let (app, recorder) = wizard_at_engine(4);
         assert!(at(&app, "Finish").is_some(), "no picks: Finish");
         click(&app, "Finish");
-        wait_until(&app, "the sheet to close", || {
-            !app.global::<crate::Shell>().get_sheet_wizard()
-        });
-        let patch = saved_patch(&recorder).expect("Finish saves through the engine");
+        settle(&app);
+        assert!(
+            app.global::<WizardState>().get_saving(),
+            "the save is in flight, sheet held up for its reply"
+        );
+        let patch = wait_for_saved_patch(&recorder);
         assert_eq!(
             patch["user_profile"]["done"],
             json!(true),
             "Finish marks setup done: {patch}"
         );
-        assert_eq!(app.global::<AppState>().get_page(), "library");
     }
 
     /// Tab past the last control wraps to the first and Shift+Tab before
