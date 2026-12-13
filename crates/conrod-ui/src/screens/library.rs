@@ -1704,11 +1704,11 @@ mod tests {
         let (ready_id, ready_label) = (ready0.id, ready0.label.to_string());
         // The ready card starts below the fold at the minimum size: its
         // centre (what a click would need) is outside the window.
-        let (at, size) = at(&app, &ready_label).expect("the ready card is drawn");
+        let (position, size) = at(&app, &ready_label).expect("the ready card is drawn");
         assert!(
-            at.y + size.height > 620.0,
+            position.y + size.height > 620.0,
             "the ready card starts offscreen: y {} h {}",
-            at.y,
+            position.y,
             size.height
         );
         press(&app, Key::DownArrow);
@@ -1719,22 +1719,22 @@ mod tests {
         assert_eq!(state.get_focused_id(), ready_id, "second down crosses to the ready group");
         // The wall scrolled just enough: the card is inside the window now.
         assert!(state.get_scroll_y() < 0.0, "the wall scrolled to reveal the card");
-        let (at, size) = at(&app, &ready_label).expect("the ready card is drawn");
+        let (position, size) = at(&app, &ready_label).expect("the ready card is drawn");
         assert!(
-            at.y >= 40.0 && at.y + size.height <= 620.5,
+            position.y >= 40.0 && position.y + size.height <= 620.5,
             "the focused card is revealed in the viewport: y {} h {}",
-            at.y,
+            position.y,
             size.height
         );
         // Back up: the first card comes back into view above it.
         press(&app, Key::UpArrow);
         settle(&app);
         assert_eq!(state.get_focused_id(), attention0.id);
-        let (at, size) = at(&app, &attention0.label.to_string()).expect("the attention card is drawn");
+        let (position, size) = at(&app, &attention0.label.to_string()).expect("the attention card is drawn");
         assert!(
-            at.y >= 40.0 && at.y + size.height <= 620.5,
+            position.y >= 40.0 && position.y + size.height <= 620.5,
             "the first card is revealed again: y {} h {}",
-            at.y,
+            position.y,
             size.height
         );
     }
