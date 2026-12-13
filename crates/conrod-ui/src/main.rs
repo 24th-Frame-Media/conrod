@@ -216,8 +216,8 @@ fn run() -> Result<(), String> {
     // The wizard is a sheet: `--sheet wizard` (or `--page wizard`) opens it over
     // the page the shell routes to, on the mock's settings and card. Install
     // it now, before the window shows, so the sheet is whole on the first
-    // frame (the engine-adopt timer below installs it again with its pool,
-    // and the answers are still empty then); the pool cell it holds fills in
+    // frame (the engine-adopt timer below refreshes its pool then, without
+    // a second install); the pool cell it holds fills in
     // when the engine opens, so its save finds it.
     let wizard_demo =
         cli.sheet.as_deref() == Some("wizard") || cli.page.eq_ignore_ascii_case("wizard");
@@ -241,11 +241,7 @@ fn run() -> Result<(), String> {
     let mut compare: Option<screens::compare_ctl::Services> = None;
     if cli.page == "compare-demo" || cli.page == "compare" {
         compare = Some(screens::compare_ctl::install(
-            &app,
-            cli.frames,
-            cli.panes,
-            &root,
-            true,
+            &app, cli.frames, cli.panes, &root, true,
         ));
     }
     // The Scan page's fixture is for demos only: `--mock` or an explicit
@@ -512,6 +508,10 @@ fn run() -> Result<(), String> {
     let compare_panes = cli.panes;
     let compare_root = root.clone();
     let review_root = root.clone();
+    // Embedded loupe/compare never seed demo frames (finding D): the Review
+    // feed below supplies the album's frames, on a mock run too. Only the
+    // explicit `--page loupe|compare` demo branches above pass `true`.
+    let embedded_demo = false;
     {
         let adopted = adopted.clone();
         let weak = app.as_weak();
@@ -536,6 +536,8 @@ fn run() -> Result<(), String> {
         let loupe_zoom = loupe_zoom.clone();
         let compare_root = compare_root.clone();
         let review_root = review_root.clone();
+        let embedded_demo = embedded_demo;
+        let wizard_demo = wizard_demo;
         let shell_state = shell.clone();
         adopt.start(
             slint::TimerMode::Repeated,
@@ -593,13 +595,36 @@ fn run() -> Result<(), String> {
                         if let Some(exec) = exec.borrow().as_ref() {
                             settings.load(&app, exec);
                         }
+                        // The same bootstrap `settings.load` asks for
+                        // asynchronously, read here synchronously as the
+                        // attaches below do, so the stored profile is in hand
+                        // before the tick may decide on the wizard (finding 1:
+                        // deciding with an unloaded `None` reopened it for
+                        // anyone who had finished it but had no albums yet).
+                        if let Ok(boot) = engine.call("bootstrap", serde_json::json!({})) {
+                            let profile = boot
+                                .get("settings")
+                                .and_then(|settings| settings.get("user_profile"))
+                                .cloned();
+                            let mut state = shell_state.borrow_mut();
+                            state.user_profile = profile;
+                            state.settings_loaded = true;
+                        }
                         // The Scan page's worker lanes: their thumbs come from
                         // this engine, and its `worker_limits` answer sizes the
                         // rail.
                         screens::scan_workers::attach(&app, &scan_workers, engine.clone());
                         // The wizard's controller: its answers, the card it
-                        // asks about, and the one save.
-                        screens::wizard::install(&app, Some(exec.clone()), wizard_step);
+                        // asks about, and the one save. Installed exactly
+                        // once per window (finding 4): a demo install above
+                        // already wired it (with this same pool cell, still
+                        // empty then), so adoption only refreshes the pool
+                        // and re-asks for the settings.
+                        if wizard_demo {
+                            screens::wizard::refresh(&app, Some(exec.clone()));
+                        } else {
+                            screens::wizard::install(&app, Some(exec.clone()), wizard_step);
+                        }
                         // The Library page's real album list and covers
                         // (L49a); `--state empty` keeps it empty.
                         if let Some(ctl) = &library {
@@ -634,6 +659,34 @@ fn run() -> Result<(), String> {
                             inspector_state.as_deref(),
                             inspector_force,
                         );
+                        // The loupe/compare subviews of Review BEFORE the
+                        // Review body (finding E): `review::install` publishes
+                        // the viewer feed at once, and their `feed` early-
+                        // returns while their live slot is `None` — after
+                        // which the publisher's signature is already marked
+                        // seen and the first real feed is dropped for good.
+                        // Installed here on every run (the demo pages already
+                        // have theirs above), unseeded (finding D): the feed
+                        // from `review::install` below fills them, so E/C
+                        // from the grid reaches wired viewers showing the
+                        // album, not the demo burst.
+                        if !loupe_demo_page {
+                            *loupe_live.borrow_mut() = Some(screens::loupe_ctl::install(
+                                &app,
+                                loupe_frames,
+                                loupe_zoom.as_deref(),
+                                embedded_demo,
+                            ));
+                        }
+                        if !compare_demo_page {
+                            *compare_live.borrow_mut() = Some(screens::compare_ctl::install(
+                                &app,
+                                compare_frames,
+                                compare_panes,
+                                &compare_root,
+                                embedded_demo,
+                            ));
+                        }
                         // The Review body (L41): the useReview loop, the decide
                         // strip and the filtered grid, on every run (L36a).
                         // Landing on Review from a Library card, a crumb or
@@ -644,30 +697,6 @@ fn run() -> Result<(), String> {
                             Some(engine.clone()),
                             review_state.as_deref(),
                         );
-                        // The loupe/compare subviews of Review: installed
-                        // here on every run (the demo pages already have
-                        // theirs above), so E/C from the grid reaches wired
-                        // viewers with their frames in hand. Not demo: they
-                        // start empty and are fed the album's frames (a feed
-                        // dropped before this install is not recorded as
-                        // sent, so the next publish delivers).
-                        if !loupe_demo_page {
-                            *loupe_live.borrow_mut() = Some(screens::loupe_ctl::install(
-                                &app,
-                                loupe_frames,
-                                loupe_zoom.as_deref(),
-                                false,
-                            ));
-                        }
-                        if !compare_demo_page {
-                            *compare_live.borrow_mut() = Some(screens::compare_ctl::install(
-                                &app,
-                                compare_frames,
-                                compare_panes,
-                                &compare_root,
-                                false,
-                            ));
-                        }
                         // The stack grid's demo page: the mock album as
                         // bursts, with the drawer (`--page stacks-demo`).
                         if stacks_demo {
@@ -726,9 +755,10 @@ fn run() -> Result<(), String> {
                         }
                         adopted.set(true);
                         // The album count decides the first-run wizard, as
-                        // `useWizard`'s `albums` does: no albums, no profile,
-                        // release notes never seen. The profile is not in a
-                        // Slint global yet, so `None` means "not finished".
+                        // `useWizard`'s `albums` does: no albums, no finished
+                        // profile, release notes never seen. The real profile
+                        // was stored from bootstrap above; the tick computes
+                        // `wizard_needed` from it only once settings loaded.
                         if let Some(exec) = exec.borrow().as_ref() {
                             exec.call(&app, "jobs", serde_json::json!({}), move |app, reply| {
                                 let albums = album_rows(reply.ok().as_ref());
@@ -778,11 +808,12 @@ fn run() -> Result<(), String> {
                     let albums = app.global::<Shell>().get_album_count();
                     if albums >= 0 {
                         let seen = state.prefs.get(WHATS_NEW_SEEN).map(str::to_string);
-                        state.wizard_needed = Some(conrod_view::wizard::should_auto_open_wizard(
-                            None,
+                        state.wizard_needed = wizard_decision(
+                            state.settings_loaded,
+                            state.user_profile.as_ref(),
                             albums as i64,
                             seen.as_deref(),
-                        ));
+                        );
                     }
                 }
                 land(&app, &mut state, adopted.get());
@@ -904,6 +935,12 @@ struct ShellState {
     landed: bool,
     /// The first-run wizard's decision, once the album count is in.
     wizard_needed: Option<bool>,
+    /// Bootstrap settings have been read at adoption: only then may
+    /// `wizard_needed` be computed, from the real stored profile.
+    settings_loaded: bool,
+    /// `settings.user_profile` from that read; `None` when the stored
+    /// profile is absent or empty (not the same as "not loaded yet").
+    user_profile: Option<serde_json::Value>,
     /// The last live scan the tick saw: its album and state.
     last_scan: Option<(i64, String)>,
     /// The running engine, once start-up attaches it: the sidebar's album
@@ -940,12 +977,31 @@ impl ShellState {
             splash: splash_hold || auto_page,
             landed: !auto_page,
             wizard_needed: None,
+            settings_loaded: false,
+            user_profile: None,
             last_scan: None,
             engine: None,
             albums_at: None,
             strip_hidden_sync: None,
         }
     }
+}
+
+/// The first-run decision, once settings have loaded: `None` until then (or
+/// until the album count is in), so an unloaded profile can never read as
+/// "not finished". `profile` is the stored `user_profile` itself.
+fn wizard_decision(
+    settings_loaded: bool,
+    profile: Option<&serde_json::Value>,
+    albums: i64,
+    seen: Option<&str>,
+) -> Option<bool> {
+    if !settings_loaded || albums < 0 {
+        return None;
+    }
+    Some(conrod_view::wizard::should_auto_open_wizard(
+        profile, albums, seen,
+    ))
 }
 
 fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
@@ -2987,5 +3043,20 @@ mod tests {
                 n = window.matches(component).count()
             );
         }
+    }
+
+    #[test]
+    fn wizard_decision_waits_for_the_loaded_profile() {
+        let done = serde_json::json!({ "done": true });
+        // Finished profile, no albums, What's New missing: stays closed.
+        assert_eq!(wizard_decision(true, Some(&done), 0, None), Some(false));
+        assert_eq!(wizard_decision(true, Some(&done), 0, Some("")), Some(false));
+        // Not done (or no profile stored): opens.
+        let undone = serde_json::json!({ "done": false });
+        assert_eq!(wizard_decision(true, Some(&undone), 0, None), Some(true));
+        assert_eq!(wizard_decision(true, None, 0, None), Some(true));
+        // Before settings load (or the album count), no decision at all.
+        assert_eq!(wizard_decision(false, Some(&done), 0, None), None);
+        assert_eq!(wizard_decision(true, Some(&done), -1, None), None);
     }
 }

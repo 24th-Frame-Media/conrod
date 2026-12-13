@@ -60,6 +60,9 @@ use crate::{
 const TICK: Duration = Duration::from_millis(16);
 /// How long a thumbnail waits for its file to appear before asking again.
 const RETRY: Duration = Duration::from_millis(250);
+/// How often the payload is re-read on the thumb timer (the Review body's
+/// own refresh cadence), so a payload installed empty cannot stay empty.
+const PAYLOAD_REFRESH: Duration = Duration::from_secs(4);
 /// How many tries a thumbnail gets, a few seconds' worth.
 const TRIES: u32 = 40;
 /// The burst thumb's long edge: the cell is 54 px wide, two on a high-DPI
@@ -203,6 +206,8 @@ pub struct InspectorCtl {
     /// layout applies just after install (its first heartbeat), so one
     /// write would be overwritten before the snapshot.
     force_ticks: Cell<u32>,
+    /// When the album payload was last re-read from the engine.
+    payload_at: Cell<Instant>,
 
     // Burst thumbnails.
     thumbs: Arc<ThumbService>,
@@ -258,6 +263,7 @@ impl InspectorCtl {
             detections: RefCell::new(None),
             identify_busy: Cell::new(false),
             force_ticks: Cell::new(0),
+            payload_at: Cell::new(Instant::now()),
             thumbs,
             events,
             held: RefCell::new(HashMap::new()),
@@ -466,6 +472,44 @@ impl InspectorCtl {
     }
 
     // ── draw ───────────────────────────────────────────────────────────────
+
+    /// Re-read the album payload for the job on show and redraw, keeping
+    /// the frame on show while it still exists. Called on
+    /// `Shell.review-entered` and throttled on the thumb timer: the install
+    /// payload alone left a live inspector on "Select a photo" whenever it
+    /// was read empty or for another album.
+    fn refresh_payload(&self) {
+        let Some(engine) = self.engine.clone() else {
+            return;
+        };
+        let Some(job_id) = self
+            .state()
+            .job
+            .get("id")
+            .and_then(Value::as_i64)
+        else {
+            return;
+        };
+        let Ok(review) = engine.review(job_id) else {
+            return;
+        };
+        let facts = review::build_facts(&review);
+        let keepers = stacks::keeper_ids(&review.frames, &facts);
+        let all_stacks =
+            stacks::build_stacks(&review.frames, &facts, &keepers, &review.frames, false);
+        {
+            let mut state = self.state.borrow_mut();
+            state.facts = facts;
+            state.keepers = keepers;
+            state.stacks = all_stacks;
+            if !review.frames.iter().any(|frame| frame.id == state.selected) {
+                state.selected = review.frames.first().map(|frame| frame.id).unwrap_or(-1);
+            }
+            state.review = review;
+        }
+        self.payload_at.set(Instant::now());
+        self.rebuild();
+    }
 
     /// Fill the global from the frame on show. React recomputes the same
     /// words per render; the call order below follows `Inspector.tsx`.
@@ -845,6 +889,10 @@ impl InspectorCtl {
     }
 
     fn drain(&self) {
+        if self.payload_at.get().elapsed() >= PAYLOAD_REFRESH {
+            self.payload_at.set(Instant::now());
+            self.refresh_payload();
+        }
         let left = self.force_ticks.get();
         if left > 0 {
             self.force_ticks.set(left - 1);
@@ -928,6 +976,16 @@ fn wire(ctl: &Rc<InspectorCtl>) {
     let ui = app.global::<InspectorState>();
     ui.set_burst_frames(slint::ModelRc::new(ctl.burst_model.clone()));
     {
+        // `Shell.review-entered` has one owner at a time: in the shell the
+        // Review body's handler is installed after this one and replaces
+        // it, so the throttled drain refresh above is the live path and
+        // this handler covers installs that own the callback (tests, a
+        // host without the Review body).
+        let ctl = ctl.clone();
+        app.global::<Shell>()
+            .on_review_entered(move || ctl.refresh_payload());
+    }
+    {
         let ctl = ctl.clone();
         let weak = ctl.app.clone();
         ui.on_tab_picked(move |word| {
@@ -1005,7 +1063,10 @@ pub fn install(
         .and_then(Value::as_array)
         .and_then(|jobs| jobs.first().cloned())
         .unwrap_or(Value::Null);
-    if job.get("id").and_then(Value::as_i64).is_none() {
+    // The first job's id, as the Review body reads its album: the mock
+    // ignores the id, the real engine answers empty for job 0.
+    let album = job.get("id").and_then(Value::as_i64).unwrap_or(-1);
+    if album < 0 {
         return;
     }
     let settings = api
@@ -1013,7 +1074,7 @@ pub fn install(
         .ok()
         .and_then(|value| value.get("settings").cloned())
         .unwrap_or(Value::Null);
-    let review = engine.review(0).unwrap_or_default();
+    let review = engine.review(album).unwrap_or_default();
     let ctl = install_over(
         app,
         job,
@@ -1249,5 +1310,75 @@ mod tests {
                     .count();
             assert!(found >= 1, "{label} must be findable");
         }
+    }
+
+    /// An engine that only answers the real first job's id (job 42): job 0
+    /// reads empty, as the real engine does live.
+    struct RealIdOnly {
+        payload: std::sync::Mutex<Review>,
+    }
+
+    impl EngineApi for RealIdOnly {
+        fn call(&self, action: &str, _args: Value) -> anyhow::Result<Value> {
+            Ok(match action {
+                "jobs" => json!([{
+                    "id": 42, "label": "Live album", "status": "done",
+                    "scan_profile": "motorsport"
+                }]),
+                "bootstrap" => json!({
+                    "settings": { "scan_profile": "motorsport", "include_people": false }
+                }),
+                _ => json!({}),
+            })
+        }
+        fn thumb_path(&self, _image: i64) -> Option<PathBuf> {
+            None
+        }
+        fn preview_path(&self, _image: i64) -> Option<PathBuf> {
+            None
+        }
+        fn crop_path(&self, _detection: i64) -> Option<PathBuf> {
+            None
+        }
+        fn cover_path(&self, _job: i64, _full: bool) -> Option<PathBuf> {
+            None
+        }
+        fn review(&self, job: i64) -> anyhow::Result<Review> {
+            if job == 42 {
+                Ok(self
+                    .payload
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .clone())
+            } else {
+                Ok(Review::default())
+            }
+        }
+        fn snapshots(&self) -> crate::bridge::Snapshots {
+            crate::bridge::Snapshots::default()
+        }
+    }
+
+    #[test]
+    fn install_reads_the_first_jobs_payload_and_refresh_follows_it() {
+        let fake = Arc::new(RealIdOnly {
+            payload: std::sync::Mutex::new(review()),
+        });
+        let app = testing::window();
+        app.global::<Shell>().set_insp_live(true);
+        app.global::<Shell>().set_insp_hidden(false);
+        crate::screens::inspector::install(&app, Some(fake.clone()), None, false);
+        let ui = app.global::<InspectorState>();
+        assert!(ui.get_has_frame(), "job 42's payload, not job 0's empty read");
+        assert_eq!(ui.get_title().as_str(), "#17 Ford Mustang GT");
+        // The album moves on: entering Review re-reads the payload.
+        *fake.payload.lock().unwrap_or_else(|e| e.into_inner()) = Review {
+            frames: vec![frame(9, 3, 0)],
+            detections: vec![det(503, 9, "car", Some("23"))],
+            taste_head: false,
+        };
+        app.global::<Shell>().invoke_review_entered();
+        assert!(ui.get_has_frame());
+        assert_eq!(ui.get_title().as_str(), "#23 Ford Mustang GT");
     }
 }

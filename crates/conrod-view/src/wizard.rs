@@ -1181,6 +1181,29 @@ mod tests {
         assert!(!should_auto_open_wizard(None, 0, Some("0.9.0")));
     }
 
+    /// Audit finding 1 regression: a finished profile must stay closed even
+    /// with no albums and What's New never seen (missing or empty), and a
+    /// profile that is not done must still open.
+    #[test]
+    fn a_finished_profile_is_not_reopened_by_missing_seen_or_no_albums() {
+        assert!(!should_auto_open_wizard(
+            Some(&json!({ "done": true })),
+            0,
+            None
+        ));
+        assert!(!should_auto_open_wizard(
+            Some(&json!({ "done": true })),
+            0,
+            Some("")
+        ));
+        assert!(should_auto_open_wizard(
+            Some(&json!({ "done": false })),
+            0,
+            None
+        ));
+        assert!(should_auto_open_wizard(Some(&json!({})), 0, None));
+    }
+
     #[test]
     fn a_skipped_wizard_changes_nothing_but_remembers_it_was_skipped() {
         assert_eq!(

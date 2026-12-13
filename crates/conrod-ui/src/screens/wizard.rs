@@ -105,6 +105,18 @@ pub fn install(app: &App, exec: Option<Rc<RefCell<Option<Exec>>>>, step: usize) 
     load_settings(app);
 }
 
+/// Adoption's second touch on a window the demo install already wired
+/// (finding 4): point the pool at the now-open engine and re-ask for the
+/// settings and the computer screen's card. Unlike [`install`] it does not
+/// reset the answers or rewire the handlers — `main` calls `install`
+/// exactly once per window and `refresh` where adoption would have
+/// installed again. This controller owns no timer and spawns no thread.
+pub fn refresh(app: &App, exec: Option<Rc<RefCell<Option<Exec>>>>) {
+    POOL.with(|slot| *slot.borrow_mut() = exec);
+    maybe_ask_hardware(app);
+    load_settings(app);
+}
+
 /// The fourth screen asks the engine once, whether it is reached by Next or
 /// opened straight on (`--step 3`).
 fn maybe_ask_hardware(app: &App) {
@@ -1612,6 +1624,25 @@ mod tests {
         click(&app, "Back");
         settle(&app);
         assert_eq!(step(&app), 0);
+    }
+
+    /// Finding 4: adoption's second touch is `refresh`, not a second
+    /// install: the step the photographer is on survives it, and the
+    /// handlers the one install wired still answer.
+    #[test]
+    fn refreshing_after_install_does_not_reset_the_wizard() {
+        let app = wizard_at(0);
+        click(&app, "Track days");
+        settle(&app);
+        click(&app, "Next");
+        settle(&app);
+        assert_eq!(step(&app), 1, "setup: Next reached step 2");
+        refresh(&app, None);
+        settle(&app);
+        assert_eq!(step(&app), 1, "refresh kept the step");
+        click(&app, "Back");
+        settle(&app);
+        assert_eq!(step(&app), 0, "the original handlers still answer");
     }
 
     /// Enter goes on, Escape skips the whole setup (and closes the sheet).
