@@ -3362,4 +3362,35 @@ mod tests {
         assert_eq!(wizard_decision(false, Some(&done), 0, None), None);
         assert_eq!(wizard_decision(true, Some(&done), -1, None), None);
     }
+
+    /// Item 5: Escape dismisses the first-run wizard for this session
+    /// without saving completion, so `wizard_needed` stays true — but the
+    /// auto-raise is spent by the first `land`, so the shell tick must not
+    /// raise it again straight away. A manual launch sets the sheet slot
+    /// directly and is unaffected.
+    #[test]
+    fn land_raises_the_first_run_wizard_only_once() {
+        let app = testing::window();
+        app.global::<Startup>().set_ready(true);
+        let path =
+            std::env::temp_dir().join(format!("conrod-wizard-land-{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let prefs = Prefs::load(path);
+        let mut state = ShellState::new(Page::Library, "grid", true, false, prefs);
+        state.wizard_needed = Some(true);
+        assert!(
+            land(&app, &mut state, true),
+            "first landing raises the wizard"
+        );
+        assert!(state.landed);
+        assert!(
+            state.prefs.get(WHATS_NEW_SEEN).is_some(),
+            "raising it marks What's New seen, as before"
+        );
+        assert!(
+            !land(&app, &mut state, true),
+            "later ticks do not re-raise a dismissed wizard"
+        );
+        assert!(!land(&app, &mut state, true), "nor on any later tick");
+    }
 }

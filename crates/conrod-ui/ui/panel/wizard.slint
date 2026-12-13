@@ -167,6 +167,10 @@ export global WizardState {
     callback back();
     callback next();
     callback skip();
+    /// Escape: put the sheet down to Library for this session only. Nothing
+    /// is saved, so a later launch offers the setup again; the skip cross
+    /// is the deliberate "never ask again".
+    callback dismiss();
     /// Save, close, and open Settings for the vision services.
     callback open-settings();
     /// A note for the window's toast host (the shell owns the host).
@@ -245,7 +249,8 @@ export component WizardSheet inherits Rectangle {
     // The modal's backdrop takes presses outside the plate (the kit Sheet's
     // pattern): without it a press on the dim area falls through to the page
     // behind the sheet and works there while the wizard is up. It has no
-    // action of its own: the way out is the skip cross or Escape. It starts
+    // action of its own: the way out is the skip cross (marks setup done)
+    // or Escape (dismisses for this session only). It starts
     // below the 40 px title strip, so the window chrome (drag, double-click,
     // window buttons) stays live while the wizard is up; a full-height area
     // would grab the strip's presses itself and the window could not be
@@ -264,12 +269,14 @@ export component WizardSheet inherits Rectangle {
         // back after a rebuild of the screen (Slint has no focus-next a
         // component can call).
         property <int> tick: WizardState.focus-tick;
-        // Enter goes on, Escape skips the whole setup, exactly as React's
-        // window listener does. A focused button or select keeps its own keys.
+        // Enter goes on; Escape dismisses the setup for this session
+        // without saving completion (an accidental press must not mark
+        // first-run setup done). A focused button or select keeps its own
+        // keys.
         key-pressed(e) => {
             if (WizardState.saving) { return reject; }
             if (e.text == Key.Escape) {
-                WizardState.skip();
+                WizardState.dismiss();
                 return accept;
             }
             if (e.text == Key.Return) {
@@ -307,7 +314,7 @@ export component WizardSheet inherits Rectangle {
                 }
                 if (WizardState.saving) { return reject; }
                 if (e.text == Key.Escape) {
-                    WizardState.skip();
+                    WizardState.dismiss();
                     return accept;
                 }
                 if (e.text == Key.Return) {
@@ -341,7 +348,6 @@ export component WizardSheet inherits Rectangle {
                 y: 14px;
                 icon: @image-url("../icons/x.svg");
                 label: @tr("Skip setup");
-                shortcut: @tr("Esc");
                 enabled: !WizardState.saving;
                 clicked => { WizardState.skip(); }
             }

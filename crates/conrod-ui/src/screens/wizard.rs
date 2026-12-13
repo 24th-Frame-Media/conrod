@@ -6,7 +6,9 @@
 //! lines come from `conrod_view::model_size` and `conrod_view::ai_card`; the
 //! save is the one `save_settings` call the React sheet made, in the same
 //! shape. Nothing is saved until the last screen, and Skip keeps whatever
-//! profile there was.
+//! profile there was. Escape is neither: it dismisses the sheet to Library
+//! for this session only, saving nothing, so the next launch offers the
+//! setup again (start-up raises it once per launch — see `land` in main).
 //!
 //! Every word on screen is built here and handed to the global as a model, so
 //! the Slint file draws and does not decide. The state lives on the event
@@ -1094,6 +1096,26 @@ fn back(app: &App) {
     });
 }
 
+/// Escape: dismiss to Library for this session, saving nothing. Unlike
+/// Skip (which marks the stored profile done) and Finish (which saves the
+/// answers), an accidental Escape leaves completion unsaved, so the setup
+/// is offered again on the next launch. Start-up's `land` has already
+/// spent its one auto-raise for this launch, so the sheet does not come
+/// straight back; a manual launch (Settings, the Library overflow) still
+/// opens it, as it sets the sheet slot directly.
+fn dismiss(app: &App) {
+    let saving = WIZARD.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .map(|wizard| wizard.saving)
+            .unwrap_or(false)
+    });
+    if saving {
+        return;
+    }
+    close(app, false);
+}
+
 fn close(app: &App, to_settings: bool) {
     update(app, |wizard| wizard.saving = false);
     // The shell's sheet slot goes down, and the page behind it is where React
@@ -1419,6 +1441,14 @@ fn wire(app: &App) {
 
     {
         let weak = app.as_weak();
+        state.on_dismiss(move || {
+            let Some(app) = weak.upgrade() else { return };
+            dismiss(&app);
+        });
+    }
+
+    {
+        let weak = app.as_weak();
         state.on_open_settings(move || {
             let Some(app) = weak.upgrade() else { return };
             save(&app, false, true);
@@ -1462,6 +1492,81 @@ mod tests {
         app.window().dispatch_event(WindowEvent::PointerMoved {
             position: LogicalPosition::new(0.0, 0.0),
         });
+    }
+
+    /// An engine that only records: every command the pool sends lands
+    /// here, so a test can say whether completion was saved or not.
+    #[derive(Default)]
+    struct Recorder {
+        calls: std::sync::Mutex<Vec<(String, Value)>>,
+    }
+
+    impl crate::bridge::EngineApi for Recorder {
+        fn call(&self, action: &str, args: Value) -> anyhow::Result<Value> {
+            self.calls.lock().unwrap().push((action.to_string(), args));
+            if action == "bootstrap" {
+                return Ok(json!({ "settings": {} }));
+            }
+            Ok(Value::Null)
+        }
+        fn thumb_path(&self, _image: i64) -> Option<std::path::PathBuf> {
+            None
+        }
+        fn preview_path(&self, _image: i64) -> Option<std::path::PathBuf> {
+            None
+        }
+        fn crop_path(&self, _detection: i64) -> Option<std::path::PathBuf> {
+            None
+        }
+        fn cover_path(&self, _job: i64) -> Option<std::path::PathBuf> {
+            None
+        }
+        fn review(&self, _job: i64) -> anyhow::Result<conrod_view::review_types::ReviewPayload> {
+            Ok(conrod_view::review_types::ReviewPayload::default())
+        }
+        fn snapshots(&self) -> crate::bridge::Snapshots {
+            crate::bridge::Snapshots::default()
+        }
+    }
+
+    /// The wizard, shown, at `step`, over a recording engine.
+    fn wizard_at_engine(step: usize) -> (App, std::sync::Arc<Recorder>) {
+        let app = window();
+        app.global::<crate::Shell>().set_sheet_wizard(true);
+        let recorder = std::sync::Arc::new(Recorder::default());
+        let engine: std::sync::Arc<dyn crate::bridge::EngineApi> = recorder.clone();
+        let exec = Rc::new(RefCell::new(Some(Exec::new(engine))));
+        install(&app, Some(exec), step);
+        settle(&app);
+        (app, recorder)
+    }
+
+    /// Poll until `cond` holds, settling (pumping the test backend)
+    /// between tries: pool replies land on the event loop, a few ms on.
+    fn wait_until(app: &App, what: &str, mut cond: impl FnMut() -> bool) {
+        let limit = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            settle(app);
+            if cond() {
+                return;
+            }
+            assert!(
+                std::time::Instant::now() < limit,
+                "timed out waiting for {what}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    /// The first `save_settings` patch the engine was sent, if any.
+    fn saved_patch(recorder: &Recorder) -> Option<Value> {
+        recorder
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(action, _)| action == "save_settings")
+            .map(|(_, args)| args.clone())
     }
 
     fn at(app: &App, label: &str) -> Option<(LogicalPosition, LogicalSize)> {
@@ -1656,9 +1761,11 @@ mod tests {
         assert_eq!(step(&app), 0, "the original handlers still answer");
     }
 
-    /// Enter goes on, Escape skips the whole setup (and closes the sheet).
+    /// Enter goes on; Escape dismisses the setup for this session (and
+    /// closes the sheet) without saving completion. The engine-backed
+    /// tests below pin that no `save_settings` leaves on this path.
     #[test]
-    fn enter_advances_and_escape_skips() {
+    fn enter_advances_and_escape_dismisses() {
         let app = wizard_at(0);
         press(&app, Key::Return);
         settle(&app);
@@ -1668,13 +1775,109 @@ mod tests {
         settle(&app);
         assert!(
             !app.global::<crate::Shell>().get_sheet_wizard(),
-            "Escape skips the setup and puts the sheet down"
+            "Escape dismisses the setup and puts the sheet down"
         );
         assert_eq!(
             app.global::<AppState>().get_page(),
             "library",
             "and leaves for the library"
         );
+    }
+
+    /// Item 5: an accidental Escape must not permanently mark first-run
+    /// setup done. A real Escape key press dismisses to Library for this
+    /// session, sends no save at all, and a manual relaunch (the slots
+    /// Settings and the Library overflow set directly) still opens the
+    /// sheet — and Escape dismisses that showing too, still unsaved.
+    #[test]
+    fn escape_dismisses_without_saving_and_a_manual_relaunch_still_opens() {
+        let (app, recorder) = wizard_at_engine(0);
+        click(&app, "Track days");
+        settle(&app);
+
+        press(&app, Key::Escape);
+        settle(&app);
+        assert!(
+            !app.global::<crate::Shell>().get_sheet_wizard(),
+            "Escape puts the sheet down"
+        );
+        assert_eq!(
+            app.global::<AppState>().get_page(),
+            "library",
+            "and dismisses to Library"
+        );
+        // Give any wrongly-sent save a chance to reach the recorder: had
+        // Escape taken the Skip path, `save_settings` would be queued
+        // before the sheet could close.
+        for _ in 0..20 {
+            settle(&app);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(
+            saved_patch(&recorder),
+            None,
+            "Escape saved nothing: {:?}",
+            recorder.calls.lock().unwrap()
+        );
+        assert!(
+            !app.global::<crate::Shell>().get_sheet_wizard(),
+            "the sheet stays down this session (no immediate reopen)"
+        );
+
+        // Manual launch preserved: Settings and the Library overflow set
+        // the sheet id and its switch directly.
+        let shell = app.global::<crate::Shell>();
+        shell.set_sheet("wizard".into());
+        shell.set_sheet_wizard(true);
+        settle(&app);
+        assert!(
+            shell.get_sheet_wizard(),
+            "a manual launch reopens the sheet"
+        );
+        let title = app.global::<WizardState>().get_title().to_string();
+        assert!(at(&app, &title).is_some(), "the plate is back up");
+
+        press(&app, Key::Escape);
+        settle(&app);
+        assert!(!shell.get_sheet_wizard(), "Escape dismisses it again");
+        assert_eq!(saved_patch(&recorder), None, "still nothing saved");
+    }
+
+    /// The explicit Skip cross is the deliberate path: it still saves,
+    /// marking the kept profile done, and closes to Library.
+    #[test]
+    fn the_skip_cross_still_marks_setup_done() {
+        let (app, recorder) = wizard_at_engine(0);
+        click(&app, "Skip setup");
+        wait_until(&app, "the sheet to close", || {
+            !app.global::<crate::Shell>().get_sheet_wizard()
+        });
+        let patch = saved_patch(&recorder).expect("Skip saves through the engine");
+        assert_eq!(
+            patch["user_profile"]["done"],
+            json!(true),
+            "Skip marks setup done: {patch}"
+        );
+        assert_eq!(app.global::<AppState>().get_page(), "library");
+    }
+
+    /// Finish on the last screen still saves completion (the answers,
+    /// here none) and closes to Library.
+    #[test]
+    fn finish_still_saves_completion() {
+        let (app, recorder) = wizard_at_engine(4);
+        assert!(at(&app, "Finish").is_some(), "no picks: Finish");
+        click(&app, "Finish");
+        wait_until(&app, "the sheet to close", || {
+            !app.global::<crate::Shell>().get_sheet_wizard()
+        });
+        let patch = saved_patch(&recorder).expect("Finish saves through the engine");
+        assert_eq!(
+            patch["user_profile"]["done"],
+            json!(true),
+            "Finish marks setup done: {patch}"
+        );
+        assert_eq!(app.global::<AppState>().get_page(), "library");
     }
 
     /// Tab past the last control wraps to the first and Shift+Tab before
