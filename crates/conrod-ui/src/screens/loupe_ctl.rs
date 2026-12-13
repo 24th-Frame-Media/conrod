@@ -604,10 +604,12 @@ fn thumb_px(inner: &Inner) -> u32 {
 
 /// Hand the Review page's visible frames and current frame to the loupe. The
 /// strip and the stage are rebuilt only when the rows or their marks change;
-/// a publish that only moved the selection re-opens one frame.
-pub fn feed(app: &App, rows: &[FrameRow], selected: i64) {
+/// a publish that only moved the selection re-opens one frame. Returns
+/// false when the loupe is not installed yet, so the caller does not record
+/// the rows as fed and suppress the next real feed.
+pub fn feed(app: &App, rows: &[FrameRow], selected: i64) -> bool {
     let Some(live) = LIVE.with(|live| live.borrow().clone()) else {
-        return;
+        return false;
     };
     let wanted = signature(rows);
     let rebuild = {
@@ -616,7 +618,7 @@ pub fn feed(app: &App, rows: &[FrameRow], selected: i64) {
     };
     if !rebuild {
         show_frame(app, &live, selected, false);
-        return;
+        return true;
     }
     // A filter that matches nothing: the strip is empty and the stage has no
     // frame to open (the empty state over the grid names it).
@@ -636,7 +638,7 @@ pub fn feed(app: &App, rows: &[FrameRow], selected: i64) {
         state.set_caption("".into());
         state.set_position("".into());
         state.set_strip_head("".into());
-        return;
+        return true;
     }
     let shown = viewer_shown(app, "loupe");
     {
@@ -664,11 +666,16 @@ pub fn feed(app: &App, rows: &[FrameRow], selected: i64) {
     live.thumbs.cancel_below(generation);
     app.global::<LoupeState>()
         .set_frames(ModelRc::new(VecModel::from(frame_model(rows))));
+    // The strip's section (head, shape, scroll) is published even while the
+    // loupe itself is not the shown view: compare's filmstrip region reads
+    // the same LoupeState strip properties.
+    apply(app, &live.shared);
     if shown {
         ask_thumbs(&live.thumbs, requests, generation, px);
         let index = lock(&live.shared).selected;
         open_frame(app, &live.shared, index, &live.preview);
     }
+    true
 }
 
 /// The frame the strip walked to: the Review page's current frame. A no-op
@@ -707,6 +714,41 @@ pub fn focus(app: &App, id: Option<i64>) {
     if let Some(id) = id {
         show_frame(app, &live, id, true);
     }
+}
+
+/// Move only the strip's selection to a frame Review names — its ring, its
+/// words and its scroll, plus the thumbnails of the window it reveals —
+/// without decoding the stage's picture or opening the frame. Compare's
+/// filmstrip region reads this same strip state, so an arrow move there
+/// re-rings the strip at once while compare owns the pictures.
+pub fn select_only(app: &App, id: i64) {
+    let Some(live) = LIVE.with(|live| live.borrow().clone()) else {
+        return;
+    };
+    let moved = {
+        let mut inner = lock(&live.shared);
+        let Some(index) = inner.frames.iter().position(|row| row.id == id) else {
+            return;
+        };
+        if inner.selected == index {
+            false
+        } else {
+            inner.selected = index;
+            inner.strip_x = -inner
+                .strip
+                .reveal(-inner.strip_x, inner.strip_view, index as i32);
+            true
+        }
+    };
+    let (generation, px, requests) = {
+        let inner = lock(&live.shared);
+        (inner.generation, thumb_px(&inner), thumb_requests(&inner))
+    };
+    ask_thumbs(&live.thumbs, requests, generation, px);
+    if moved {
+        show_frame_words(app, &live.shared);
+    }
+    apply(app, &live.shared);
 }
 
 /// The strip's head: one burst's words when every frame is in the same
@@ -950,6 +992,29 @@ fn open_frame(app: &App, shared: &Shared, index: usize, preview: &Arc<PreviewSer
     preview.prefetch(&neighbours);
 }
 
+/// Whether a decoded "full" picture really is the photo at its own size,
+/// against the row's recorded size (either dimension 0 = unknown).
+///
+/// On a real library most frames have a thumbnail but no cached preview
+/// yet (`preview_path` empty), so `viewer_rows` falls back to the thumb
+/// file and the preview service decodes that small picture twice — as
+/// "fit" and as "full". Trusting the second decode as the photo's true
+/// size shrank the stage's natural size to the thumb's, and Fit (which
+/// never enlarges) then drew a small block in the corner instead of
+/// filling the stage. The thumb still renders — stretched to the fit
+/// size the row's real dimensions give — and only a decode at (near) the
+/// row's own pixels may replace the natural size, so a real full preview
+/// still takes over the moment one exists.
+pub(crate) fn is_full_size(decoded: (f64, f64), row: (f64, f64)) -> bool {
+    if decoded.0 <= 0.0 || decoded.1 <= 0.0 {
+        return false;
+    }
+    if row.0 <= 0.0 || row.1 <= 0.0 {
+        return true;
+    }
+    decoded.0 >= row.0 * 0.9 && decoded.1 >= row.1 * 0.9
+}
+
 /// A preview arrived: show it, unless the stage already shows this frame at
 /// this sharpness (the idle-redraw gotcha: an unchanged Image is never set).
 fn picture_landed(app: &App, shared: &Shared, image: slint::Image, full: bool) {
@@ -963,9 +1028,16 @@ fn picture_landed(app: &App, shared: &Shared, image: slint::Image, full: bool) {
         if inner.shown == Some((id, full)) {
             return;
         }
-        if full && size.width > 0 && size.height > 0 {
+        if full
+            && is_full_size(
+                (size.width as f64, size.height as f64),
+                (row.width, row.height),
+            )
+        {
             // The full picture is the photo's true size: the stage's 1:1
-            // scale is read from it from now on.
+            // scale is read from it from now on. A thumbnail fallback (no
+            // cached preview yet) is shown at the fit size instead and
+            // leaves the row's own size in charge.
             inner.zoom.natural = (size.width as f64, size.height as f64);
             let stage = inner.zoom.stage;
             inner.zoom.resize(stage);
@@ -1029,8 +1101,26 @@ pub(crate) fn decoded_view(view: &std::path::Path, id: i64) -> std::path::PathBu
 }
 
 /// Fill the gallery's models, wire its actions, and start its decoders.
-pub fn install(app: &App, frames: Option<usize>, zoom_preset: Option<&str>) -> Services {
-    let count = frames.unwrap_or(12).clamp(3, MOST_FRAMES);
+///
+/// With `demo` the loupe seeds its own mock burst and opens its first
+/// frame (the `--page loupe-demo` page). Without it — Review's embedded
+/// loupe on every live run — it starts empty: no painters, no demo
+/// thumbnail or preview requests, nothing opened, until the Review page
+/// feeds it the album's frames through [`feed`]. Seeding the burst on a
+/// live run was the fixture leak (P0): demo frames 1000+ decoded ahead of
+/// the album's first feed.
+pub fn install(
+    app: &App,
+    frames: Option<usize>,
+    zoom_preset: Option<&str>,
+    demo: bool,
+) -> Services {
+    let demo_frames = demo.then(|| frames.unwrap_or(12).clamp(3, MOST_FRAMES));
+    install_inner(app, demo_frames, zoom_preset)
+}
+
+fn install_inner(app: &App, demo_frames: Option<usize>, zoom_preset: Option<&str>) -> Services {
+    let count = demo_frames.unwrap_or(0);
     // The loupe's own folder: the mock engine paints `conrod-mock/images`
     // for the other demo pages, and two painters of one JPEG would race.
     let dir = std::env::temp_dir().join("conrod-mock").join("loupe");
@@ -1086,12 +1176,18 @@ pub fn install(app: &App, frames: Option<usize>, zoom_preset: Option<&str>) -> S
     // The stage can always go back to a grid from here: the Grid pill
     // and G, as on the integrated review loupe.
     state.set_closable(true);
-    state.set_strip_head(strip_head(&frames_rows).into());
+    if !frames_rows.is_empty() {
+        state.set_strip_head(strip_head(&frames_rows).into());
+    }
     state.set_strip_next("".into());
 
-    let first = &frames_rows[0];
-    let first_zoom = Zoom::new((0.0, 0.0), (first.width, first.height));
+    let (first_w, first_h) = frames_rows
+        .first()
+        .map(|row| (row.width, row.height))
+        .unwrap_or((0.0, 0.0));
+    let first_zoom = Zoom::new((0.0, 0.0), (first_w, first_h));
     let strip = strip::Layout::new(0, 70.0, |_| 0.0);
+    let has_frames = !frames_rows.is_empty();
     let initial = signature(&frames_rows);
     let shared: Shared = Arc::new(Mutex::new(Inner {
         frames: frames_rows,
@@ -1320,7 +1416,11 @@ pub fn install(app: &App, frames: Option<usize>, zoom_preset: Option<&str>) -> S
         app.global::<LoupeState>()
             .on_stage_sized(move |width, height| {
                 let Some(app) = weak.upgrade() else { return };
-                let (width, height) = (width.max(1.0), height.max(1.0));
+                // A report from before layout (0x0) must not shrink the
+                // stage: the real size follows as the window settles.
+                if width <= 0.0 || height <= 0.0 {
+                    return;
+                }
                 {
                     let mut inner = lock(&shared);
                     inner.zoom.resize((width as f64, height as f64));
@@ -1492,6 +1592,9 @@ pub fn install(app: &App, frames: Option<usize>, zoom_preset: Option<&str>) -> S
         app.global::<LoupeState>()
             .on_strip_view_changed(move |width| {
                 let Some(app) = weak.upgrade() else { return };
+                if width <= 0.0 {
+                    return;
+                }
                 let (generation, px, requests) = {
                     let mut inner = lock(&shared);
                     inner.strip_view = width;
@@ -1527,7 +1630,11 @@ pub fn install(app: &App, frames: Option<usize>, zoom_preset: Option<&str>) -> S
         });
     });
 
-    open_frame(app, &shared, 0, &preview);
+    // The demo opens on its first frame; the live loupe opens nothing until
+    // the Review page feeds it the album's frames.
+    if has_frames {
+        open_frame(app, &shared, 0, &preview);
+    }
     Services {
         _thumbs: thumbs,
         _preview: preview,
@@ -1656,6 +1763,39 @@ mod tests {
         let (image, scale1to1) = fit((1000.0, 800.0), (6000.0, 4000.0));
         assert!((image.0 - 1000.0).abs() < 1e-9 && (image.1 - 2000.0 / 3.0).abs() < 1e-9);
         assert!((scale1to1 - 6.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_thumbnail_fallback_never_shrinks_the_stage() {
+        // The real library shape: every frame has a thumb file, none has a
+        // cached preview, so the picture that lands as "full" is the
+        // 320 px thumbnail. It must render (at the row's fit size) without
+        // ever becoming the photo's natural size.
+        assert!(!is_full_size((320.0, 213.0), (6000.0, 4000.0)));
+        assert!(is_full_size((6000.0, 4000.0), (6000.0, 4000.0)));
+        assert!(
+            is_full_size((320.0, 213.0), (0.0, 0.0)),
+            "an unknown row size trusts the decode"
+        );
+        assert!(!is_full_size((0.0, 0.0), (6000.0, 4000.0)));
+        // Through the guard, a thumb landing leaves the fit untouched: the
+        // picture fills the stage width instead of shrinking to 320 px.
+        let mut zoom = Zoom::new((1000.0, 700.0), (6000.0, 4000.0));
+        if is_full_size((320.0, 213.0), zoom.natural) {
+            zoom.natural = (320.0, 213.0);
+            zoom.resize((1000.0, 700.0));
+        }
+        let (_, _, w, h) = zoom.rect();
+        assert!(
+            (w - 1000.0).abs() < 1e-9 && (h - 2000.0 / 3.0).abs() < 1e-9,
+            "fit fills the stage: {w}x{h}"
+        );
+        // And a real full-size decode still takes over when one exists.
+        if is_full_size((6000.0, 4000.0), zoom.natural) {
+            zoom.natural = (6000.0, 4000.0);
+            zoom.resize((1000.0, 700.0));
+        }
+        assert_eq!(zoom.natural, (6000.0, 4000.0));
     }
 
     #[test]

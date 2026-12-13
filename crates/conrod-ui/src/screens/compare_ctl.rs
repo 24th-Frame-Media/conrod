@@ -390,13 +390,21 @@ fn picture_landed(app: &App, shared: &Shared, index: usize, image: slint::Image,
         if inner.frames.get(frame_index).map(|row| row.id) != Some(id) {
             return;
         }
+        let row_size = (inner.frames[frame_index].width, inner.frames[frame_index].height);
         let pane = &mut inner.panes[index];
         if pane.shown == Some((id, full)) {
             return;
         }
-        if full && size.width > 0 && size.height > 0 {
+        if full
+            && crate::screens::loupe_ctl::is_full_size(
+                (size.width as f64, size.height as f64),
+                row_size,
+            )
+        {
             // The full picture is the photo's true size: the stage's 1:1
-            // scale is read from it from now on.
+            // scale is read from it from now on. A thumbnail fallback (no
+            // cached preview yet on a real library) renders at the pane's
+            // fit size and leaves the row's own size in charge.
             pane.zoom.natural = (size.width as f64, size.height as f64);
             let stage = pane.zoom.stage;
             pane.zoom.resize(stage);
@@ -447,9 +455,11 @@ thread_local! {
 /// The Review page's frames for compare: the same album rows the loupe walks,
 /// the current frame, and the burst it belongs to in shooting order. The
 /// panes show that burst; the strip's selection is the current frame.
-pub fn feed(app: &App, rows: &[FrameRow], selected: i64, stack_ids: &[i64]) {
+/// Returns false when compare is not installed yet, so the caller does not
+/// record the rows as fed and suppress the next real feed.
+pub fn feed(app: &App, rows: &[FrameRow], selected: i64, stack_ids: &[i64]) -> bool {
     let Some(live) = LIVE.with(|live| live.borrow().clone()) else {
-        return;
+        return false;
     };
     let mut wanted = crate::screens::loupe_ctl::signature(rows);
     for id in stack_ids {
@@ -465,7 +475,7 @@ pub fn feed(app: &App, rows: &[FrameRow], selected: i64, stack_ids: &[i64]) {
         (changed, same_ids)
     };
     if !changed {
-        return;
+        return true;
     }
     {
         let mut inner = lock(&live.shared);
@@ -493,6 +503,7 @@ pub fn feed(app: &App, rows: &[FrameRow], selected: i64, stack_ids: &[i64]) {
         }
         apply(app, &live.shared);
     }
+    true
 }
 
 /// The compare view was brought forward: decode the panes now, whatever
@@ -505,13 +516,34 @@ pub fn focus(app: &App) {
 }
 
 /// Fill the models, wire the actions, and start the decoders.
+///
+/// With `demo` compare seeds its own mock burst and opens its first panes
+/// (the `--page compare-demo` page). Without it — Review's embedded
+/// compare on every live run — it starts with no frames and no panes: no
+/// painters, no demo previews, no install-time rebuild, until the Review
+/// page feeds it the album's burst through [`feed`] (the P0 fixture leak).
 pub fn install(
     app: &App,
     frames: Option<usize>,
     panes: Option<i64>,
     root: &std::path::Path,
+    demo: bool,
 ) -> Services {
-    let count = frames.unwrap_or(12).clamp(3, MOST_FRAMES);
+    install_inner(
+        app,
+        demo.then(|| frames.unwrap_or(12).clamp(3, MOST_FRAMES)),
+        panes,
+        root,
+    )
+}
+
+fn install_inner(
+    app: &App,
+    demo_frames: Option<usize>,
+    panes: Option<i64>,
+    root: &std::path::Path,
+) -> Services {
+    let count = demo_frames.unwrap_or(0);
     // Compare's own folder: the mock engine paints `conrod-mock/images` for
     // other demo pages, and two painters of one JPEG would race.
     let dir = std::env::temp_dir().join("conrod-mock").join("compare");
@@ -554,7 +586,7 @@ pub fn install(
         frames: frame_rows,
         stack_ids,
         selected: 0,
-        right: Some(1),
+        right: if demo_frames.is_some() { Some(1) } else { None },
         count: count_panes,
         focus: 0,
         panes: Vec::new(),
@@ -834,6 +866,23 @@ pub fn install(
                 apply(&app, &shared);
             });
     }
+    // The filmstrip region under compare picked a frame: it is Review's
+    // current frame now, through the same door the loupe's strip uses, so
+    // the panes, the strip and the decide strip all follow it.
+    {
+        let weak = app.as_weak();
+        let shared = shared.clone();
+        app.global::<CompareState>().on_select_frame(move |index| {
+            let Some(app) = weak.upgrade() else { return };
+            let id = {
+                let inner = lock(&shared);
+                inner.frames.get(index.max(0) as usize).map(|row| row.id)
+            };
+            if let Some(id) = id {
+                crate::screens::review::viewer_selected(&app, id);
+            }
+        });
+    }
     // The panes' stages report their sizes: the zoom's stage, per pane.
     {
         let weak = app.as_weak();
@@ -841,6 +890,9 @@ pub fn install(
         app.global::<CompareState>()
             .on_pane_sized(move |index, width, height| {
                 let Some(app) = weak.upgrade() else { return };
+                if width <= 0.0 || height <= 0.0 {
+                    return;
+                }
                 {
                     let mut inner = lock(&shared);
                     if let Some(pane) = inner.panes.get_mut(index as usize) {
@@ -862,8 +914,11 @@ pub fn install(
         });
     }
 
-    // The first panes and their previews.
-    rebuild(app, &shared, &previews);
+    // The demo's first panes and their previews; the live compare opens
+    // nothing until the Review page feeds it the album's burst.
+    if demo_frames.is_some() {
+        rebuild(app, &shared, &previews);
+    }
     LIVE.with(|live| {
         *live.borrow_mut() = Some(Live {
             shared: shared.clone(),

@@ -1776,7 +1776,9 @@ export component App inherits Window {
         // One filmstrip in Review -> Loupe: the loupe carries its own
         // (frames, collapse, resize) inside the stage, so the shell's
         // region stands down there; main.rs keeps the two hide states
-        // (LoupeState's and the shell's F6) one state.
+        // (LoupeState's and the shell's F6) one state. In compare the
+        // region itself hosts the filmstrip (panes.slint), fed by the same
+        // frames the panes show.
         if Shell.strip-live && !(AppState.page == "review" && Shell.review-view == "loupe"): FilmstripRegion {
             hidden: Shell.strip-hidden;
             room: Shell.strip-height;
@@ -1786,6 +1788,7 @@ export component App inherits Window {
             resized(h) => { Shell.pane-size("strip", h); }
             reset => { Shell.pane-reset("strip"); }
             toggled => { Shell.toggle-panel("strip"); }
+            frame-picked(i) => { CompareState.select-frame(i); }
         }
     }
 

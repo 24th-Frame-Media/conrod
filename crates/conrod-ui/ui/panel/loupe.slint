@@ -210,11 +210,13 @@ export component Loupe inherits Rectangle {
     accessible-role: image;
     accessible-label: @tr("Photo stage");
 
-    // A compact stage is made after the window has its size (a compare pane
-    // appears with its frame): its width and height are born final, so
-    // `changed` never fires and the host would never learn the stage. Report
-    // once at creation too.
-    init => { if (root.compact) { root.stage-sized(self.width, self.height); } }
+    // A stage can be made after the window has its size (a compare pane
+    // appears with its frame; the Review loupe is created at the window's
+    // final size): its width and height are then born final, so `changed`
+    // never fires and the host would never learn the stage — the zoom
+    // state kept a 0x0 stage and the fit fell back to a fixed 800x600
+    // block pinned at the corner. Report once at creation too.
+    init => { root.stage-sized(self.width, self.height); }
     changed width => { root.stage-sized(self.width, self.height); }
     changed height => { root.stage-sized(self.width, self.height); }
 

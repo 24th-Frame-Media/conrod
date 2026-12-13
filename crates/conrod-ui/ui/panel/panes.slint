@@ -10,6 +10,8 @@
 
 import { Theme } from "../theme.slint";
 import { DragEdge, Icon } from "../controls.slint";
+import { Filmstrip } from "filmstrip.slint";
+import { LoupeState } from "loupe.slint";
 
 /// The gap between a side pane and the stage. Shown, it is a 6 px hot zone
 /// with a small arrow plate on it; put away, it narrows to the arrow alone,
@@ -143,6 +145,9 @@ export component FilmstripRegion inherits Rectangle {
     callback resized(length);
     callback reset();
     callback toggled();
+    /// A frame in the strip was picked, by its row: the host makes it the
+    /// current frame (compare's strip; the loupe carries its own).
+    callback frame-picked(int);
     property <length> from;
     width: 100%;
     height: root.hidden ? 20px : root.room;
@@ -214,7 +219,12 @@ export component FilmstripRegion inherits Rectangle {
                 }
             }
         }
-        Text {
+        // The frames themselves, in the same strip state the loupe walks
+        // (Review feeds both viewers one frame list): compare's filmstrip
+        // shows the burst with the current frame ringed, and picking a
+        // cell makes it Review's current frame. The placeholder words stay
+        // only for a genuinely empty frame list.
+        if LoupeState.frames.length == 0: Text {
             x: Theme.space-1 + 24px;
             width: parent.width - Theme.space-2 - 24px;
             height: parent.height;
@@ -223,6 +233,27 @@ export component FilmstripRegion inherits Rectangle {
             font-size: Theme.font-xs;
             vertical-alignment: center;
             overflow: elide;
+        }
+        if LoupeState.frames.length > 0: Filmstrip {
+            x: 28px;
+            y: 0;
+            width: parent.width - 28px;
+            height: parent.height;
+            frames: LoupeState.frames;
+            selected: LoupeState.selected;
+            photo: LoupeState.strip-photo;
+            shape: LoupeState.strip-shape;
+            content-x: LoupeState.strip-content-x;
+            head: LoupeState.strip-head;
+            next: LoupeState.strip-next;
+            frame-clicked(i) => { root.frame-picked(i); }
+            resized(d) => { root.resized(root.room - d); }
+            reset => { root.reset(); }
+            collapse => { root.toggled(); }
+            scrolled(x) => { LoupeState.strip-scrolled(x); }
+            view-changed(w) => { LoupeState.strip-view-changed(w); }
+            strip-place(row, shape) => { return LoupeState.strip-place(row, shape); }
+            strip-length(shape) => { return LoupeState.strip-length(shape); }
         }
     }
 

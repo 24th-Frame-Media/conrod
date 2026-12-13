@@ -76,6 +76,9 @@ export global CompareState {
     callback cycle-box();
     /// The foot's stars: the pane and its new rating.
     callback mark-stars(int, int);
+    /// The filmstrip region picked a frame by its row: that frame becomes
+    /// Review's current frame (and this view's left pane).
+    callback select-frame(int);
 
     // The shared zoom tools and keys act on the focused pane.
     callback preset(string);

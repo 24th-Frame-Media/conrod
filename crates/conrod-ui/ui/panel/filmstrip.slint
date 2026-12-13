@@ -436,6 +436,10 @@ export component Filmstrip inherits Rectangle {
     // The page's content offset lands in the Flickable. Written as a handler,
     // not a binding: the Flickable owns its offset while the hand drags it.
     changed content-x => { strip.content-x = root.content-x; }
+    // Born at its final width (the loupe slot is made with the window), the
+    // Flickable's `changed width` never fires, so the host would never ask
+    // for the visible cells' thumbnails. Report once at creation too.
+    init => { root.view-changed(strip.width); }
     // The row's scroll thumb along the foot, drawn at rest as the grid's is.
     bar := Rectangle {
         visible: strip.content-width > strip.width;

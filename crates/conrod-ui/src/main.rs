@@ -233,6 +233,7 @@ fn run() -> Result<(), String> {
             &app,
             cli.frames,
             cli.zoom.as_deref(),
+            true,
         ));
     }
     // The compare demo (L45): the same mock frames in 1, 2 or 4 panes with one
@@ -240,7 +241,11 @@ fn run() -> Result<(), String> {
     let mut compare: Option<screens::compare_ctl::Services> = None;
     if cli.page == "compare-demo" || cli.page == "compare" {
         compare = Some(screens::compare_ctl::install(
-            &app, cli.frames, cli.panes, &root,
+            &app,
+            cli.frames,
+            cli.panes,
+            &root,
+            true,
         ));
     }
     screens::scan::install(&app, cli.state.as_deref(), exec.clone());
@@ -629,12 +634,16 @@ fn run() -> Result<(), String> {
                         // The loupe/compare subviews of Review: installed
                         // here on every run (the demo pages already have
                         // theirs above), so E/C from the grid reaches wired
-                        // viewers with their frames in hand.
+                        // viewers with their frames in hand. Not demo: they
+                        // start empty and are fed the album's frames (a feed
+                        // dropped before this install is not recorded as
+                        // sent, so the next publish delivers).
                         if !loupe_demo_page {
                             *loupe_live.borrow_mut() = Some(screens::loupe_ctl::install(
                                 &app,
                                 loupe_frames,
                                 loupe_zoom.as_deref(),
+                                false,
                             ));
                         }
                         if !compare_demo_page {
@@ -643,6 +652,7 @@ fn run() -> Result<(), String> {
                                 compare_frames,
                                 compare_panes,
                                 &compare_root,
+                                false,
                             ));
                         }
                         // The stack grid's demo page: the mock album as
@@ -2174,6 +2184,12 @@ fn set_review_view(app: &App, state: &mut ShellState, chosen: hotkeys::View) {
     // The loupe and compare paint the album's frames, not the demo's burst:
     // a key (E/C) switches the view without a publish in between.
     screens::review::viewers_shown(app);
+    // Back on the grid, the grid's cursor returns to the committed frame:
+    // the grid element is rebuilt by the switch and must not resurrect the
+    // row it held before the viewer was opened (R1).
+    if view == "grid" {
+        screens::review::grid_shown(app);
+    }
     apply_layout(app, state);
 }
 
