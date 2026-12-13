@@ -46,6 +46,7 @@ use conrod_view::wizard::WIZARD_GROUPS;
 use serde_json::{json, Value};
 use slint::{ComponentHandle, Image, Model, VecModel};
 
+use crate::bridge::adoption::{self, Adoption};
 use crate::bridge::api::Api;
 use crate::bridge::exec::Exec;
 use crate::bridge::EngineApi;
@@ -1122,40 +1123,57 @@ fn wire(ctl: &Rc<InspectorCtl>) {
     });
 }
 
-/// Install the inspector over the album `engine` opens (the Review page's
+/// Install the inspector over the album the shell opens (the Review page's
 /// right pane). `state` is the command line's `--state`: `subjects` or
 /// `burst` opens that tab. `force_visible` shows the pane for the demo and
 /// snapshot runs (`--mock`, or any `--state`), where the compact-window
-/// default would hide it.
+/// default would hide it. `adopt` is adoption's shared `bootstrap` and
+/// album payload; without it (a direct install) the pane reads its own.
 pub fn install(
     app: &App,
     engine: Option<Arc<dyn EngineApi>>,
     state: Option<&str>,
     force_visible: bool,
+    adopt: Option<&Adoption>,
 ) {
     let Some(engine) = engine else {
         return;
     };
-    let api = Api::new(engine.clone());
-    let job = api
-        .jobs()
-        .ok()
-        .as_ref()
-        .and_then(Value::as_array)
-        .and_then(|jobs| jobs.first().cloned())
-        .unwrap_or(Value::Null);
-    // The first job's id, as the Review body reads its album: the mock
-    // ignores the id, the real engine answers empty for job 0.
+    // Only a snapshot with the album list can stand in for `jobs`; a
+    // hand-made one without it takes the pane's own read.
+    let adopt = adopt.filter(|adopt| adopt.jobs().is_some());
+    let jobs: Vec<Value> = match adopt {
+        Some(adopt) => adopt.jobs().unwrap_or_default().to_vec(),
+        None => Api::new(engine.clone())
+            .jobs()
+            .ok()
+            .and_then(|jobs| jobs.as_array().cloned())
+            .unwrap_or_default(),
+    };
+    // The shell's open album when it names one (the toolbar installs before
+    // this and names the first job), else the first. A named album the list
+    // no longer holds installs nothing, as the Review body does.
+    let open = app.global::<Shell>().get_job();
+    let wanted = (open >= 0).then(|| i64::from(open));
+    let job = adoption::job_row(&jobs, wanted).unwrap_or(Value::Null);
     let album = job.get("id").and_then(Value::as_i64).unwrap_or(-1);
     if album < 0 {
         return;
     }
-    let settings = api
-        .bootstrap()
-        .ok()
-        .and_then(|value| value.get("settings").cloned())
-        .unwrap_or(Value::Null);
-    let review = engine.review(album).unwrap_or_default();
+    let settings = match adopt {
+        Some(adopt) => adopt.settings(),
+        None => Api::new(engine.clone())
+            .bootstrap()
+            .ok()
+            .and_then(|value| value.get("settings").cloned())
+            .unwrap_or(Value::Null),
+    };
+    // The shared payload only stands for the album it was read for; a
+    // differing shell job is read here, once.
+    let review = match adopt {
+        Some(adopt) => adopt.review_for(album, &engine),
+        None => engine.review(album).unwrap_or_default(),
+    };
     let ctl = install_over(
         app,
         job,
@@ -1572,7 +1590,7 @@ mod tests {
         let app = testing::window();
         app.global::<Shell>().set_insp_live(true);
         app.global::<Shell>().set_insp_hidden(false);
-        crate::screens::inspector::install(&app, Some(fake.clone()), None, false);
+        crate::screens::inspector::install(&app, Some(fake.clone()), None, false, None);
         let ui = app.global::<InspectorState>();
         assert!(ui.get_has_frame(), "job 42's payload, not job 0's empty read");
         assert_eq!(ui.get_title().as_str(), "#17 Ford Mustang GT");

@@ -331,12 +331,20 @@ fn run() -> Result<(), String> {
     let startup_slot: Arc<Mutex<Option<serde_json::Value>>> = Arc::new(Mutex::new(None));
     let error_slot: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
     let engine_slot: Arc<Mutex<Option<Arc<dyn EngineApi>>>> = Arc::new(Mutex::new(None));
+    // Adoption's shared reads, taken on the engine-opening worker before the
+    // engine is published: one `bootstrap` and the first album's review. The
+    // window's thread never runs that query and adoption cannot race the
+    // worker, because nothing can read this until `engine_slot` is set too.
+    // `None` (a refused bootstrap) makes adoption take its old synchronous
+    // path.
+    let adopt_slot: Arc<Mutex<Option<bridge::adoption::Adoption>>> = Arc::new(Mutex::new(None));
     // Only a real run has a `Desktop` to stop at exit; `--mock` has none.
     let desktop_slot: Arc<Mutex<Option<Arc<Desktop>>>> = Arc::new(Mutex::new(None));
     {
         let startup_slot = startup_slot.clone();
         let error_slot = error_slot.clone();
         let engine_slot = engine_slot.clone();
+        let adopt_slot = adopt_slot.clone();
         let desktop_slot = desktop_slot.clone();
         let root = root.clone();
         // `--mock` opens the invented album instead of the database (L26).
@@ -347,8 +355,11 @@ fn run() -> Result<(), String> {
             .name("conrod-engine-open".into())
             .spawn(move || {
                 if mock {
-                    *engine_slot.lock().unwrap_or_else(|e| e.into_inner()) =
-                        Some(bridge::mock::Mock::new(mock_frames, &mock_page));
+                    let engine: Arc<dyn EngineApi> =
+                        bridge::mock::Mock::new(mock_frames, &mock_page);
+                    *adopt_slot.lock().unwrap_or_else(|e| e.into_inner()) =
+                        bridge::adoption::Adoption::prefetch(&engine, None);
+                    *engine_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(engine);
                     return;
                 }
                 match Desktop::open(root) {
@@ -375,8 +386,13 @@ fn run() -> Result<(), String> {
                             .name("conrod-startup".into())
                             .spawn(move || conrod_engine::startup::run(&steps, true))
                             .expect("a thread for the start-up steps");
-                        *engine_slot.lock().unwrap_or_else(|e| e.into_inner()) =
-                            Some(Real::new(desktop.clone()));
+                        let engine: Arc<dyn EngineApi> = Real::new(desktop.clone());
+                        // Start-up reads before the engine is handed over:
+                        // the boot thread only checks models and never writes
+                        // the album rows this reads, so this does not race it.
+                        *adopt_slot.lock().unwrap_or_else(|e| e.into_inner()) =
+                            bridge::adoption::Adoption::prefetch(&engine, None);
+                        *engine_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(engine);
                         *desktop_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(desktop);
                     }
                     Err(error) => {
@@ -523,6 +539,7 @@ fn run() -> Result<(), String> {
         let startup_slot = startup_slot.clone();
         let error_slot = error_slot.clone();
         let engine_slot = engine_slot.clone();
+        let adopt_slot = adopt_slot.clone();
         let pump = pump.clone();
         let exec = exec.clone();
         let settings = settings.clone();
@@ -606,12 +623,25 @@ fn run() -> Result<(), String> {
                             settings.load(&app, exec);
                         }
                         // The same bootstrap `settings.load` asks for
-                        // asynchronously, read here synchronously as the
-                        // attaches below do, so the stored profile is in hand
-                        // before the tick may decide on the wizard (finding 1:
-                        // deciding with an unloaded `None` reopened it for
-                        // anyone who had finished it but had no albums yet).
-                        if let Ok(boot) = engine.call("bootstrap", serde_json::json!({})) {
+                        // asynchronously: take the engine-opening worker's
+                        // shared read (one `bootstrap` and the first album's
+                        // whole review) when it landed, or read bootstrap here
+                        // as the attaches below do, so the stored profile is
+                        // in hand before the tick may decide on the wizard
+                        // (finding 1: deciding with an unloaded `None`
+                        // reopened it for anyone who had finished it but had
+                        // no albums yet). A refused bootstrap leaves no
+                        // snapshot, and the sync read below then behaves
+                        // exactly as it always did.
+                        let prefetched = adopt_slot
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .take();
+                        let boot = prefetched
+                            .as_ref()
+                            .map(|adopt| adopt.bootstrap.clone())
+                            .or_else(|| engine.call("bootstrap", serde_json::json!({})).ok());
+                        if let Some(boot) = &boot {
                             let profile = boot
                                 .get("settings")
                                 .and_then(|settings| settings.get("user_profile"))
@@ -620,6 +650,29 @@ fn run() -> Result<(), String> {
                             state.user_profile = profile;
                             state.settings_loaded = true;
                         }
+                        // One snapshot of that bootstrap and the first album's
+                        // review, shared below by the Library page, the Review
+                        // body and the inspector. Each used to ask again for
+                        // `jobs`, `status` and `bootstrap` (which itself reads
+                        // `jobs`), and the body and inspector each read the
+                        // album's whole `review` payload; on a real library
+                        // that repeated the same seconds-long queries on this
+                        // thread. The worker's read is used when it landed; a
+                        // failed bootstrap falls back to one sync read, and a
+                        // failure there leaves the screens their own reads.
+                        let adopt_reads = match prefetched {
+                            Some(adopt) => Some(adopt),
+                            None => boot
+                                .filter(|boot| {
+                                    boot.get("jobs")
+                                        .is_some_and(serde_json::Value::is_array)
+                                })
+                                .map(|boot| {
+                                    bridge::adoption::Adoption::from_bootstrap(
+                                        boot, &engine, None,
+                                    )
+                                }),
+                        };
                         // The Scan page's worker lanes: their thumbs come from
                         // this engine, and its `worker_limits` answer sizes the
                         // rail.
@@ -638,7 +691,7 @@ fn run() -> Result<(), String> {
                         // The Library page's real album list and covers
                         // (L49a); `--state empty` keeps it empty.
                         if let Some(ctl) = &library {
-                            screens::library::attach(ctl, engine.clone());
+                            screens::library::attach(ctl, engine.clone(), adopt_reads.as_ref());
                         }
                         // The Library statistics sheet reads once its engine is here.
                         screens::global_stats::attach(&global_stats, engine.clone());
@@ -668,6 +721,7 @@ fn run() -> Result<(), String> {
                             Some(engine.clone()),
                             inspector_state.as_deref(),
                             inspector_force,
+                            adopt_reads.as_ref(),
                         );
                         // The loupe/compare subviews of Review BEFORE the
                         // Review body (finding E): `review::install` publishes
@@ -706,6 +760,7 @@ fn run() -> Result<(), String> {
                             &app,
                             Some(engine.clone()),
                             review_state.as_deref(),
+                            adopt_reads.as_ref(),
                         );
                         // The stack grid's demo page: the mock album as
                         // bursts, with the drawer (`--page stacks-demo`).

@@ -34,6 +34,7 @@ use conrod_view::types::Job;
 use serde_json::{json, Value};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
+use crate::bridge::adoption::Adoption;
 use crate::bridge::EngineApi;
 use crate::color::monitor::MonitorProfile;
 use crate::color::ColorState;
@@ -1285,10 +1286,16 @@ pub fn install(app: &App, state: Option<&str>, sheet: Option<&str>, demo: bool) 
 }
 
 /// Attach the running engine: the real album list, the cover files and the
-/// menu's commands. `--state empty` keeps the page empty.
-pub fn attach(ctl: &Rc<LibraryCtl>, engine: Arc<dyn EngineApi>) {
+/// menu's commands. `--state empty` keeps the page empty. `adopt` is
+/// adoption's shared `bootstrap` reply, whose `jobs` and `status` are the
+/// reads this page used to make itself; without one, it asks the engine.
+pub fn attach(ctl: &Rc<LibraryCtl>, engine: Arc<dyn EngineApi>, adopt: Option<&Adoption>) {
     if !ctl.empty.get() {
-        if let Ok(Value::Array(items)) = engine.call("jobs", json!({})) {
+        let jobs = match adopt.and_then(|adopt| adopt.bootstrap.get("jobs")) {
+            Some(jobs) => Some(jobs.clone()),
+            None => engine.call("jobs", json!({})).ok(),
+        };
+        if let Some(Value::Array(items)) = jobs {
             if let Ok(jobs) = serde_json::from_value::<Vec<Job>>(Value::Array(items)) {
                 ctl.jobs.replace(jobs);
             }
@@ -1297,7 +1304,11 @@ pub fn attach(ctl: &Rc<LibraryCtl>, engine: Arc<dyn EngineApi>) {
     // The engine's active slot and queue, as React reads them from `status`
     // (`App.tsx`'s `activeJob`/`queue`): a stopped album then offers "Resume
     // scan" unless a scan is truly running elsewhere.
-    if let Ok(status) = engine.call("status", json!({})) {
+    let status = match adopt.and_then(|adopt| adopt.bootstrap.get("status")) {
+        Some(status) => Some(status.clone()),
+        None => engine.call("status", json!({})).ok(),
+    };
+    if let Some(status) = status {
         if let Some(active) = status.get("activeJob").and_then(Value::as_i64) {
             ctl.active_job.replace(Some(active));
         }

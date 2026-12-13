@@ -50,6 +50,7 @@ use conrod_view::undo::{
 use serde_json::{json, Value};
 use slint::{ComponentHandle, Model as SlintModel, ModelRc, SharedString, VecModel};
 
+use crate::bridge::adoption::{self, Adoption};
 use crate::bridge::api::Api;
 use crate::bridge::EngineApi;
 use crate::models::rows::{self, Row};
@@ -2165,39 +2166,54 @@ impl ReviewCtl {
 /// the two grids over the same payload, so a Library card, a crumb or the
 /// sidebar can land on a whole Review without a `--page review` start.
 /// `state` is the command line's `--state`: "flat" opens the photo grid,
-/// "expanded" the first burst's drawer.
-pub fn install(app: &App, engine: Option<Arc<dyn EngineApi>>, state: Option<&str>) {
+/// "expanded" the first burst's drawer. `adopt` is adoption's shared
+/// `bootstrap` and album payload; without it (a direct install) the body
+/// reads its own.
+pub fn install(
+    app: &App,
+    engine: Option<Arc<dyn EngineApi>>,
+    state: Option<&str>,
+    adopt: Option<&Adoption>,
+) {
     let Some(engine) = engine else {
         return;
     };
     let api = Api::new(engine.clone());
-    let jobs = api
-        .jobs()
-        .ok()
-        .and_then(|jobs| jobs.as_array().cloned())
-        .unwrap_or_default();
+    // Only a snapshot with the album list can stand in for `jobs`; a
+    // hand-made one without it takes the body's own read.
+    let adopt = adopt.filter(|adopt| adopt.jobs().is_some());
+    let jobs: Vec<Value> = match adopt {
+        Some(adopt) => adopt.jobs().unwrap_or_default().to_vec(),
+        None => api
+            .jobs()
+            .ok()
+            .and_then(|jobs| jobs.as_array().cloned())
+            .unwrap_or_default(),
+    };
     // The shell's open album when it has one (Review is installed after the
     // toolbar, which names the first job); the real first job only when the
     // shell has not named one.
     let open = app.global::<Shell>().get_job();
-    let job = if open >= 0 {
-        jobs.iter()
-            .find(|job| job.get("id").and_then(Value::as_i64) == Some(i64::from(open)))
-            .cloned()
-    } else {
-        jobs.first().cloned()
-    }
-    .unwrap_or(Value::Null);
+    let wanted = (open >= 0).then(|| i64::from(open));
+    let job = adoption::job_row(&jobs, wanted).unwrap_or(Value::Null);
     let album = job.get("id").and_then(Value::as_i64).unwrap_or(-1);
     if album < 0 {
         return;
     }
-    let settings = api
-        .bootstrap()
-        .ok()
-        .and_then(|value| value.get("settings").cloned())
-        .unwrap_or(Value::Null);
-    let review = engine.review(album).unwrap_or_default();
+    let settings = match adopt {
+        Some(adopt) => adopt.settings(),
+        None => api
+            .bootstrap()
+            .ok()
+            .and_then(|value| value.get("settings").cloned())
+            .unwrap_or(Value::Null),
+    };
+    // The shared payload only stands for the album it was read for; a
+    // differing shell job is read here, once.
+    let review = match adopt {
+        Some(adopt) => adopt.review_for(album, &engine),
+        None => engine.review(album).unwrap_or_default(),
+    };
     let grouping = if state == Some("flat") {
         "flat"
     } else {
@@ -2661,6 +2677,7 @@ pub fn install_for_test(app: &App, engine: Arc<dyn EngineApi>, album: i64) -> Rc
 mod tests {
     use super::*;
     use std::path::PathBuf;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Mutex;
 
     use conrod_view::review_types::ReviewDetection;
@@ -3670,6 +3687,152 @@ mod tests {
         assert_eq!(ctl.current(), Some(22));
         assert_eq!(grid_id(&ctl), Some(22));
         assert_eq!(stacks_id(&ctl), Some(22));
+    }
+
+    /// Counts the reads an adoption snapshot is meant to replace: `jobs`,
+    /// `bootstrap` and `review`. The list holds two albums so the shell's
+    /// pick is a real one, not the mock's empty answer.
+    struct SharedReads {
+        jobs: AtomicUsize,
+        bootstrap: AtomicUsize,
+        reviews: Mutex<Vec<i64>>,
+    }
+
+    impl SharedReads {
+        fn new() -> Arc<SharedReads> {
+            Arc::new(SharedReads {
+                jobs: AtomicUsize::new(0),
+                bootstrap: AtomicUsize::new(0),
+                reviews: Mutex::new(Vec::new()),
+            })
+        }
+
+        fn counts(&self) -> (usize, usize, Vec<i64>) {
+            (
+                self.jobs.load(Ordering::SeqCst),
+                self.bootstrap.load(Ordering::SeqCst),
+                self.reviews
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone(),
+            )
+        }
+    }
+
+    fn album_row(id: i64) -> Value {
+        json!({ "id": id, "label": format!("Album {id}"), "status": "done" })
+    }
+
+    fn album_list() -> Value {
+        json!([album_row(2), album_row(1)])
+    }
+
+    impl EngineApi for SharedReads {
+        fn call(&self, action: &str, _args: Value) -> anyhow::Result<Value> {
+            match action {
+                "jobs" => {
+                    self.jobs.fetch_add(1, Ordering::SeqCst);
+                    Ok(album_list())
+                }
+                "bootstrap" => {
+                    self.bootstrap.fetch_add(1, Ordering::SeqCst);
+                    Ok(json!({ "settings": {}, "jobs": album_list(), "status": {} }))
+                }
+                _ => Ok(json!({})),
+            }
+        }
+        fn thumb_path(&self, _image: i64) -> Option<PathBuf> {
+            None
+        }
+        fn preview_path(&self, _image: i64) -> Option<PathBuf> {
+            None
+        }
+        fn crop_path(&self, _detection: i64) -> Option<PathBuf> {
+            None
+        }
+        fn cover_path(&self, _job: i64, _full: bool) -> Option<PathBuf> {
+            None
+        }
+        fn review(&self, job: i64) -> anyhow::Result<Review> {
+            self.reviews
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(job);
+            Ok(review())
+        }
+        fn snapshots(&self) -> Snapshots {
+            Snapshots::default()
+        }
+    }
+
+    /// An adoption snapshot as `main` hands it over: the engine's bootstrap
+    /// and the review prefetched for `album`.
+    fn adopted(album: i64) -> Adoption {
+        Adoption {
+            bootstrap: json!({ "settings": {}, "jobs": album_list(), "status": {} }),
+            album,
+            review: review(),
+        }
+    }
+
+    /// A bare Review window whose shell names `job` (`-1` names none).
+    fn review_page_with(job: i32) -> App {
+        let app = window();
+        app.window().set_size(LogicalSize::new(1440.0, 920.0));
+        app.global::<AppState>().set_page("review".into());
+        app.global::<Shell>().set_review_view("grid".into());
+        app.global::<Shell>().set_side_live(true);
+        app.global::<Shell>().set_insp_live(true);
+        app.global::<Shell>().set_job(job);
+        app
+    }
+
+    #[test]
+    fn an_adoption_snapshot_serves_the_body_without_reading_again() {
+        let engine = SharedReads::new();
+        let app = review_page_with(2);
+        install(&app, Some(engine.clone()), None, Some(&adopted(2)));
+        settle(&app);
+        assert_eq!(
+            engine.counts(),
+            (0, 0, Vec::new()),
+            "the shared jobs, settings and payload cost no engine read"
+        );
+        assert_eq!(
+            app.global::<ReviewBodyState>().get_frame_name().as_str(),
+            "IMG_0001.CR3",
+            "the body drew the snapshot's album"
+        );
+    }
+
+    #[test]
+    fn a_snapshot_for_another_album_is_not_drawn() {
+        let engine = SharedReads::new();
+        let app = review_page_with(1);
+        install(&app, Some(engine.clone()), None, Some(&adopted(2)));
+        settle(&app);
+        assert_eq!(
+            engine.counts(),
+            (0, 0, vec![1]),
+            "the shell's differing album is read once, not jobs[0]'s payload"
+        );
+        assert_eq!(
+            app.global::<ReviewBodyState>().get_frame_name().as_str(),
+            "IMG_0001.CR3"
+        );
+    }
+
+    #[test]
+    fn without_a_snapshot_the_body_still_reads_its_own_three() {
+        let engine = SharedReads::new();
+        let app = review_page_with(-1);
+        install(&app, Some(engine.clone()), None, None);
+        settle(&app);
+        assert_eq!(
+            engine.counts(),
+            (1, 1, vec![2]),
+            "jobs, bootstrap and the first album, once each"
+        );
     }
 
 }

@@ -3,9 +3,13 @@
 //! One trait, [`EngineApi`], is all the window knows: the real engine and the
 //! mock engine (L26) are interchangeable behind it. `real.rs` wraps the
 //! `Desktop`; `exec.rs` runs commands off the UI thread; `api.rs` gives each
-//! frontend API method a typed Rust function; `pump.rs` carries the four live
+//! frontend API method a typed Rust function; `adoption.rs` holds the reads
+//! start-up makes once and shares; `pump.rs` carries the four live
 //! snapshots into the Slint globals at 4 Hz.
 
+/// What adoption reads once (bootstrap and the first album's review) and
+/// hands to every screen installed with the engine.
+pub mod adoption;
 /// The complete frontend API surface. The screens' lanes call it from L12;
 /// until then none of it is reached from `main`.
 #[allow(dead_code)]
