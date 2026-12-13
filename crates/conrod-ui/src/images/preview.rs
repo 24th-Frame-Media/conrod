@@ -36,10 +36,17 @@ pub const FIT_PX: u32 = 2560;
 /// ever called behind the callback map's lock, so it needs no `Sync`.
 type Callback = Box<dyn Fn(slint::Image) + Send>;
 
-/// The two callbacks of one open preview.
+/// The failure callback of one open preview: called (once, on the event
+/// loop like the picture callbacks) when neither picture could be
+/// decoded, so the caller can forget it ever asked — a failed open must
+/// not leave the frame marked as opening forever.
+type FailedCallback = Box<dyn Fn() + Send>;
+
+/// The callbacks of one open preview.
 struct Callbacks {
     fit: Callback,
     full: Callback,
+    failed: FailedCallback,
 }
 
 /// What a preview is decoded at, and how much of it is kept.
@@ -162,12 +169,14 @@ impl PreviewService {
     }
 
     /// Open frame `id`: `on_fit` is called with the fit picture, then
-    /// `on_full` with the whole one. A call to `open` supersedes the one
-    /// before it.
-    pub fn open<F, G>(&self, id: i64, on_fit: F, on_full: G)
+    /// `on_full` with the whole one; if neither can be decoded (no file,
+    /// no readable picture), `on_failed` is called instead. A call to
+    /// `open` supersedes the one before it.
+    pub fn open<F, G, H>(&self, id: i64, on_fit: F, on_full: G, on_failed: H)
     where
         F: Fn(slint::Image) + Send + 'static,
         G: Fn(slint::Image) + Send + 'static,
+        H: Fn() + Send + 'static,
     {
         let token = self.inner.next_token.fetch_add(1, Ordering::SeqCst) + 1;
         {
@@ -178,6 +187,7 @@ impl PreviewService {
                 Callbacks {
                     fit: Box::new(on_fit),
                     full: Box::new(on_full),
+                    failed: Box::new(on_failed),
                 },
             );
         }
@@ -317,9 +327,12 @@ impl Inner {
                 error,
                 pending,
             } => {
-                lock(&self.callbacks).remove(&token);
+                let callbacks = lock(&self.callbacks).remove(&token);
                 if self.is_current(token) {
                     eprintln!("Conrod preview: {error}");
+                    if let Some(callbacks) = callbacks {
+                        (callbacks.failed)();
+                    }
                 }
                 pending.done();
             }
@@ -509,7 +522,7 @@ mod tests {
         let path = view_jpeg(&dir, "view-5.jpg", 800, 600);
         let (tx, rx) = std::sync::mpsc::channel();
         let service = PreviewService::new(move |_id| Some(path.clone()), settings(400), colors());
-        service.open(5, watch(0, 5, tx.clone()), watch(1, 5, tx));
+        service.open(5, watch(0, 5, tx.clone()), watch(1, 5, tx), || {});
         let events = stages(&rx);
         assert_eq!(events, vec![(0, 5, 400, 300), (1, 5, 800, 600)]);
         assert!(
@@ -527,10 +540,10 @@ mod tests {
         let path = view_jpeg(&dir, "view-6.jpg", 640, 480);
         let (tx, rx) = std::sync::mpsc::channel();
         let service = PreviewService::new(move |_id| Some(path.clone()), settings(320), colors());
-        service.open(6, watch(0, 6, tx.clone()), watch(1, 6, tx.clone()));
+        service.open(6, watch(0, 6, tx.clone()), watch(1, 6, tx.clone()), || {});
         let _ = stages(&rx);
         // In hand now: both callbacks fire from the cache, at native size.
-        service.open(6, watch(0, 6, tx.clone()), watch(1, 6, tx));
+        service.open(6, watch(0, 6, tx.clone()), watch(1, 6, tx), || {});
         let events = stages(&rx);
         assert_eq!(events, vec![(0, 6, 640, 480), (1, 6, 640, 480)]);
         drop(service);
@@ -553,7 +566,7 @@ mod tests {
             "the prefetch fills the cache"
         );
         let (tx, rx) = std::sync::mpsc::channel();
-        service.open(7, watch(0, 7, tx.clone()), watch(1, 7, tx));
+        service.open(7, watch(0, 7, tx.clone()), watch(1, 7, tx), || {});
         let events = stages(&rx);
         assert_eq!(
             events,
@@ -599,13 +612,14 @@ mod tests {
                 }
             },
             watch(1, 8, tx.clone()),
+            || {},
         );
         reached
             .recv_timeout(Duration::from_secs(5))
             .expect("frame 8's fit is on the window");
 
         // Frame 9 opens while frame 8 is held before its full delivery.
-        service.open(9, watch(0, 9, tx.clone()), watch(1, 9, tx));
+        service.open(9, watch(0, 9, tx.clone()), watch(1, 9, tx), || {});
         *hold.0.lock().unwrap_or_else(|e| e.into_inner()) = true;
         hold.1.notify_all();
 
@@ -631,11 +645,19 @@ mod tests {
         let _serial = test_serial();
         let before = crate::images::pending();
         let (tx, rx) = std::sync::mpsc::channel();
+        let (fail_tx, fail_rx) = std::sync::mpsc::channel();
         let service = PreviewService::new(|_id| None, settings(400), colors());
-        service.open(10, watch(0, 10, tx.clone()), watch(1, 10, tx));
+        service.open(10, watch(0, 10, tx.clone()), watch(1, 10, tx), move || {
+            let _ = fail_tx.send(());
+        });
         assert!(
             rx.recv_timeout(Duration::from_millis(400)).is_err(),
             "no file, no picture"
+        );
+        assert!(
+            fail_rx.recv_timeout(Duration::from_secs(5)).is_ok(),
+            "the failure is reported, so the caller can ask again \
+             instead of believing this frame is still opening"
         );
         let started = std::time::Instant::now();
         while crate::images::pending() != before && started.elapsed() < Duration::from_secs(5) {

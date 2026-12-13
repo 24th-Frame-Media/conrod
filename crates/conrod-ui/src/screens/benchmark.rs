@@ -795,7 +795,9 @@ impl BenchCtl {
                 }
             }
         };
-        self.preview.open(id, open.clone(), open);
+        // The thumbnail is already on the zoom, so a failed preview
+        // leaves that showing and the next zoom asks again.
+        self.preview.open(id, open.clone(), open, || {});
     }
 
     fn close_zoom(&self) {

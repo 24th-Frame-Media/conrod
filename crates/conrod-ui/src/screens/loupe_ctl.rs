@@ -1004,6 +1004,7 @@ fn open_frame(app: &App, shared: &Shared, index: usize, preview: &Arc<PreviewSer
     let fit_shared = shared.clone();
     let full_weak = app.as_weak();
     let full_shared = shared.clone();
+    let fail_shared = shared.clone();
     preview.open(
         id,
         move |image| {
@@ -1016,6 +1017,7 @@ fn open_frame(app: &App, shared: &Shared, index: usize, preview: &Arc<PreviewSer
                 picture_landed(&app, &full_shared, id, image, true);
             }
         },
+        move || picture_failed(&fail_shared, id),
     );
     preview.prefetch(&neighbours);
 }
@@ -1086,6 +1088,20 @@ fn picture_landed(app: &App, shared: &Shared, expected: i64, image: slint::Image
     maybe_preset(app, shared);
 }
 
+/// The preview for `id` could not be decoded at all (its file does not
+/// exist yet — a cold mock album whose painter has not reached this
+/// frame, a preview the background pass has not made). Forget that the
+/// frame is opening: otherwise `frame_needs_open` would keep believing
+/// a decode is in flight and no later entry, feed or focus would ever
+/// ask again. The next such ask reopens it, by then usually with the
+/// file painted (or the thumbnail fallback in `decoded_view`).
+fn picture_failed(shared: &Shared, id: i64) {
+    let mut inner = lock(shared);
+    if inner.opening == Some(id) {
+        inner.opening = None;
+    }
+}
+
 /// Apply a `--zoom` once the stage has a size and the picture is on it: the
 /// layout has settled by the time a decode lands, so 1:1 is the final 1:1 and
 /// not the scale of a stage that is about to change.
@@ -1123,6 +1139,15 @@ fn deliver_thumb(app: &App, shared: &Shared, id: i64, picture: &Picture) {
 /// has been made since the row was built (row builders no longer generate
 /// previews on the window's thread, L81 — the background pass makes them,
 /// and this is where a made preview replaces the thumbnail fallback).
+///
+/// The mirror case matters just as much: the row names a view that does
+/// not exist yet and the thumbnail beside it does (a cold mock album
+/// whose painters do the thumbs first, a real preview the background
+/// pass has not made). Decoding that thumbnail — stretched to the fit
+/// size, with `is_full_size` keeping the row's own size in charge —
+/// shows the frame now instead of failing the open outright. When
+/// neither exists the row path stands and the decode fails (and the
+/// failure clears the loupe's `opening`, so a later ask retries).
 pub(crate) fn decoded_view(view: &std::path::Path, id: i64) -> std::path::PathBuf {
     let is_thumb = view
         .file_name()
@@ -1133,6 +1158,13 @@ pub(crate) fn decoded_view(view: &std::path::Path, id: i64) -> std::path::PathBu
         if cached.is_file() {
             return cached;
         }
+    }
+    if view.is_file() {
+        return view.to_path_buf();
+    }
+    let thumb = view.with_file_name(format!("thumb-{id}.jpg"));
+    if thumb.is_file() {
+        return thumb;
     }
     view.to_path_buf()
 }
@@ -1857,6 +1889,33 @@ mod tests {
             frame_needs_open(Some((7, true)), Some(7), 42),
             "a different frame is up: open the selected one"
         );
+    }
+
+    #[test]
+    fn a_missing_view_falls_back_to_the_thumbnail_beside_it() {
+        // The cold mock album: painters write every thumbnail before any
+        // loupe view, so the first `e` can name view-1004.jpg while only
+        // thumb-1004.jpg exists. Decoding the thumbnail shows the frame
+        // (stretched to fit) instead of failing the open black.
+        let dir = std::env::temp_dir().join(format!("conrod-decoded-view-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let view = dir.join("view-1004.jpg");
+        let thumb = dir.join("thumb-1004.jpg");
+        assert_eq!(
+            decoded_view(&view, 1004),
+            view,
+            "neither painted: the row path stands (the decode fails, \
+             and that failure is reported so a later ask retries)"
+        );
+        std::fs::write(&thumb, b"x").unwrap();
+        assert_eq!(decoded_view(&view, 1004), thumb, "the painted thumbnail serves");
+        // A thumb-named row still upgrades once its view is painted.
+        assert_eq!(decoded_view(&thumb, 1004), thumb);
+        std::fs::write(&view, b"x").unwrap();
+        assert_eq!(decoded_view(&view, 1004), view, "the painted view wins");
+        assert_eq!(decoded_view(&thumb, 1004), view, "and upgrades the thumbnail row");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

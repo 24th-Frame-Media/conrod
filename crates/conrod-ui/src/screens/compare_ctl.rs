@@ -352,6 +352,9 @@ fn open_pane(app: &App, shared: &Shared, previews: &[Arc<PreviewService>], index
                 picture_landed(&app, &full_shared, index, image, true);
             }
         },
+        // A pane has no opening gate to clear: its `shown` stays unset,
+        // so the next open of the pane asks again.
+        || {},
     );
     let neighbours: Vec<i64> = {
         let inner = lock(shared);
