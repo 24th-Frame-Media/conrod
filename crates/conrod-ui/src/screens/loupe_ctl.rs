@@ -349,6 +349,10 @@ struct Inner {
     preset: Option<String>,
     /// What the stage shows now: the frame and how sharp its picture is.
     shown: Option<(i64, bool)>,
+    /// The frame whose picture was asked for and has not landed yet. A
+    /// same-frame re-entry must neither ask again while this stands nor
+    /// mistake "selected" for "shown" while it does (see `show_frame`).
+    opening: Option<i64>,
     /// The fingerprint of the rows last fed in: a feed rebuilds only when it
     /// moves, so a publish on every key press costs one scan.
     signature: u64,
@@ -631,6 +635,7 @@ pub fn feed(app: &App, rows: &[FrameRow], selected: i64) -> bool {
             inner.boxes.clear();
             inner.af = None;
             inner.shown = None;
+            inner.opening = None;
         }
         let state = app.global::<LoupeState>();
         state.set_frames(ModelRc::new(VecModel::from(Vec::<FilmFrame>::new())));
@@ -658,6 +663,7 @@ pub fn feed(app: &App, rows: &[FrameRow], selected: i64) -> bool {
             inner.selected as i32,
         );
         inner.shown = None;
+        inner.opening = None;
     }
     let (generation, px, requests) = {
         let inner = lock(&live.shared);
@@ -678,6 +684,16 @@ pub fn feed(app: &App, rows: &[FrameRow], selected: i64) -> bool {
     true
 }
 
+/// Whether the stage still has to open `id`: not shown yet, and not
+/// already being decoded. Selection alone is not showing — the strip's
+/// selection is synced while the grid is up, so entering the loupe on
+/// that same frame must still ask for its picture, or the stage stays
+/// black (no picture, no boxes, fit over a 0-sized natural) until a
+/// frame step happens to force an open.
+fn frame_needs_open(shown: Option<(i64, bool)>, opening: Option<i64>, id: i64) -> bool {
+    shown.map(|(shown, _)| shown) != Some(id) && opening != Some(id)
+}
+
 /// The frame the strip walked to: the Review page's current frame. A no-op
 /// when the strip already shows it.
 fn show_frame(app: &App, live: &Live, id: i64, force: bool) {
@@ -690,9 +706,20 @@ fn show_frame(app: &App, live: &Live, id: i64, force: bool) {
     };
     let Some(index) = index else { return };
     if lock(&live.shared).selected == index {
-        // Marks may have moved even when the frame did not.
-        show_frame_words(app, &live.shared);
-        apply(app, &live.shared);
+        let needs_open = {
+            let inner = lock(&live.shared);
+            match inner.frames.get(index) {
+                Some(row) => frame_needs_open(inner.shown, inner.opening, row.id),
+                None => false,
+            }
+        };
+        if needs_open {
+            open_frame(app, &live.shared, index, &live.preview);
+        } else {
+            // Marks may have moved even when the frame did not.
+            show_frame_words(app, &live.shared);
+            apply(app, &live.shared);
+        }
         return;
     }
     open_frame(app, &live.shared, index, &live.preview);
@@ -951,6 +978,7 @@ fn open_frame(app: &App, shared: &Shared, index: usize, preview: &Arc<PreviewSer
         inner.selected = index;
         inner.focus = -1;
         inner.shown = None;
+        inner.opening = Some(inner.frames[index].id);
         let row = inner.frames[index].clone();
         inner.zoom.rephoto((row.width, row.height));
         inner.boxes = row.boxes.clone();
@@ -980,12 +1008,12 @@ fn open_frame(app: &App, shared: &Shared, index: usize, preview: &Arc<PreviewSer
         id,
         move |image| {
             if let Some(app) = fit_weak.upgrade() {
-                picture_landed(&app, &fit_shared, image, false);
+                picture_landed(&app, &fit_shared, id, image, false);
             }
         },
         move |image| {
             if let Some(app) = full_weak.upgrade() {
-                picture_landed(&app, &full_shared, image, true);
+                picture_landed(&app, &full_shared, id, image, true);
             }
         },
     );
@@ -1015,9 +1043,12 @@ pub(crate) fn is_full_size(decoded: (f64, f64), row: (f64, f64)) -> bool {
     decoded.0 >= row.0 * 0.9 && decoded.1 >= row.1 * 0.9
 }
 
-/// A preview arrived: show it, unless the stage already shows this frame at
-/// this sharpness (the idle-redraw gotcha: an unchanged Image is never set).
-fn picture_landed(app: &App, shared: &Shared, image: slint::Image, full: bool) {
+/// A preview arrived for `expected`: show it, unless the stage has
+/// already moved on to another frame (a stale decode landing late must
+/// not be marked as the current frame's picture, or the current frame
+/// would never be shown) or already shows this frame at this sharpness
+/// (the idle-redraw gotcha: an unchanged Image is never set).
+fn picture_landed(app: &App, shared: &Shared, expected: i64, image: slint::Image, full: bool) {
     let size = image.size();
     {
         let mut inner = lock(shared);
@@ -1025,6 +1056,9 @@ fn picture_landed(app: &App, shared: &Shared, image: slint::Image, full: bool) {
             return;
         };
         let id = row.id;
+        if id != expected {
+            return;
+        }
         if inner.shown == Some((id, full)) {
             return;
         }
@@ -1043,6 +1077,9 @@ fn picture_landed(app: &App, shared: &Shared, image: slint::Image, full: bool) {
             inner.zoom.resize(stage);
         }
         inner.shown = Some((id, full));
+        if inner.opening == Some(id) {
+            inner.opening = None;
+        }
     }
     app.global::<LoupeState>().set_picture(image);
     apply(app, shared);
@@ -1208,6 +1245,7 @@ fn install_inner(app: &App, demo_frames: Option<usize>, zoom_preset: Option<&str
         sized: false,
         preset: zoom_preset.map(str::to_owned),
         shown: None,
+        opening: None,
         signature: initial,
         generation: 0,
     }));
@@ -1423,6 +1461,13 @@ fn install_inner(app: &App, demo_frames: Option<usize>, zoom_preset: Option<&str
                 }
                 {
                     let mut inner = lock(&shared);
+                    // The stage re-reports its size when a picture lands
+                    // (see `loupe.slint`); the same size again changes
+                    // nothing — and `apply` below must not feed the
+                    // report back into another report.
+                    if inner.sized && inner.zoom.stage == (width as f64, height as f64) {
+                        return;
+                    }
                     inner.zoom.resize((width as f64, height as f64));
                     let most = strip_most(height, inner.strip_height);
                     if !inner.sized {
@@ -1763,6 +1808,55 @@ mod tests {
         let (image, scale1to1) = fit((1000.0, 800.0), (6000.0, 4000.0));
         assert!((image.0 - 1000.0).abs() < 1e-9 && (image.1 - 2000.0 / 3.0).abs() < 1e-9);
         assert!((scale1to1 - 6.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_stage_reported_after_the_picture_refits_and_recentres_it() {
+        // The screenshot geometry: the picture landed while the zoom
+        // stage was still 0x0 (the stage's creation report reached
+        // nobody — the controller's handler was not installed yet, and
+        // a born-final size never changes again). Fit fell back to
+        // 800x600 centred on 0x0, so only its bottom-right quadrant
+        // showed, pinned to the stage's top-left corner.
+        let mut zoom = Zoom::new((0.0, 0.0), (6000.0, 4000.0));
+        zoom.rephoto((6000.0, 4000.0));
+        assert_eq!(zoom.rect(), (-400.0, -300.0, 800.0, 600.0));
+        // The late report (the stage re-reports when a picture lands)
+        // resizes the zoom to the real stage: at fit the whole photo
+        // fills the stage's width and is centred in both axes.
+        zoom.resize((1000.0, 700.0));
+        let (x, y, w, h) = zoom.rect();
+        assert!((w - 1000.0).abs() < 1e-9, "fit fills the width: {w}x{h}");
+        assert!((h - 2000.0 / 3.0).abs() < 1e-9, "fit keeps the shape: {w}x{h}");
+        assert!(
+            x.abs() < 1e-9 && ((y + h / 2.0) - 350.0).abs() < 1e-9,
+            "centred: x={x} y={y} {w}x{h}"
+        );
+        assert!(x >= 0.0 && y >= 0.0, "nothing clipped: {x},{y}");
+    }
+
+    #[test]
+    fn entering_the_loupe_opens_the_selected_frame_even_if_already_selected() {
+        // The strip's selection is synced while the grid is up, so the
+        // frame `e` lands on is already `selected` — but nothing has
+        // opened it: no picture, no boxes, fit over a 0 natural size
+        // (the black stage at 100%). It must still be opened.
+        assert!(
+            frame_needs_open(None, None, 42),
+            "selected but never opened: open it"
+        );
+        assert!(
+            !frame_needs_open(Some((42, false)), None, 42),
+            "already shown: leave it (marks only)"
+        );
+        assert!(
+            !frame_needs_open(None, Some(42), 42),
+            "already decoding: do not ask twice"
+        );
+        assert!(
+            frame_needs_open(Some((7, true)), Some(7), 42),
+            "a different frame is up: open the selected one"
+        );
     }
 
     #[test]

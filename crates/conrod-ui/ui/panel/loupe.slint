@@ -216,9 +216,18 @@ export component Loupe inherits Rectangle {
     // never fires and the host would never learn the stage — the zoom
     // state kept a 0x0 stage and the fit fell back to a fixed 800x600
     // block pinned at the corner. Report once at creation too.
+    //
+    // The creation report is not enough on its own: the Review loupe is
+    // built with the window, before the Rust controller installs its
+    // handler, so that one report goes nowhere and a born-final size
+    // never changes again. The picture only ever changes when the
+    // controller sets it (after its handler is in, and after layout has
+    // given this stage its size), so re-report then too: the first
+    // landed picture is what triggers the fit that needs the stage.
     init => { root.stage-sized(self.width, self.height); }
     changed width => { root.stage-sized(self.width, self.height); }
     changed height => { root.stage-sized(self.width, self.height); }
+    changed source => { root.stage-sized(self.width, self.height); }
 
     // The photo, placed at the scale and offset the zoom state holds. Its
     // size changes only when zoom or stage does, so no frame re-sets it.
