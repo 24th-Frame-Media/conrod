@@ -734,11 +734,14 @@ export component InspectorPanel inherits Rectangle {
                             label: InspectorState.low-star;
                         }
                     }
-                    if InspectorState.burst-actions-shown: HorizontalLayout {
+                    // Wrapping, not one row: the two actions together are
+                    // wider than a narrow pane, and a row that cannot
+                    // shrink would run past the pane's right edge.
+                    if InspectorState.burst-actions-shown: FlexboxLayout {
+                        flex-wrap: wrap;
                         alignment: start;
                         spacing: Theme.space-2;
                         Button {
-                            horizontal-stretch: 0;
                             text: @tr("Keep this, cull the rest");
                             kind: ButtonKind.ghost;
                             tip: @tr("Keep this photo and cull the rest of the burst (B)");

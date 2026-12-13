@@ -630,7 +630,11 @@ export component ReviewTop inherits Rectangle {
                 // React's title block shrinks (`flex: 0 1 auto`, min 96 px,
                 // `screens.css:106`) so the bar stays one row beside the
                 // inspector pane; at the default cell it elides instead.
-                width: root.roomy ? 320px : root.width >= 760px ? 192px : 120px;
+                // Below 480 px of page the stepper and the rest wrap under
+                // it anyway, so the title takes the whole line: capping it
+                // at 120 px there elided the album name beside empty bar
+                // space (R4, at the 900x620 minimum).
+                width: root.roomy ? 320px : root.width >= 480px ? 192px : max(120px, root.width - 2 * Theme.space-4);
                 height: 34px;
                 background: transparent;
                 album-name := Text {

@@ -675,7 +675,11 @@ export component App inherits Window {
             spacing: 0px;
 
             if Shell.side-live && !Shell.side-hidden: SidePane {
-                width: Shell.side-width;
+                // Min 0 (and the width clamp): a pane restored wider than a
+                // small window can hold must shrink the pane, never push
+                // the inspector past the window's right edge (R4).
+                min-width: 0px;
+                width: min(Shell.side-width, max(200px, Shell.window-width - 32px - 240px - Shell.insp-width));
                 title: @tr("Albums and filters");
 
                 // The screen's top slot is the screen's (Review's mode tabs,
@@ -696,10 +700,14 @@ export component App inherits Window {
                     selected(option) => { Shell.set-review-view(option); }
                 }
 
-                // React's `.side-scroll`: the album navigation scrolls when
-                // the window is short (900x620 included); the footer below
-                // (activity, Import, Settings, Shortcuts) stays pinned
-                // (`.side-foot`), so every destination stays reachable.
+                // React's `.side-scroll`: the album navigation and, on
+                // Review, the filter sections below it share ONE scroll
+                // region, so the leftover height is never split between
+                // two stretch regions (that left a dead gap under the
+                // navigation and clipped the filters under the footer,
+                // R4). The footer below (activity, Import, Settings,
+                // Shortcuts) stays pinned (`.side-foot`), so every
+                // destination stays reachable at any window height.
                 side-scroll := ScrollPane {
                     vertical-stretch: 1;
                     min-height: 0px;
@@ -765,22 +773,18 @@ export component App inherits Window {
                                     clicked => { LibraryState.status-filter(row.value); }
                                 }
                             }
+
+                            // The screen's filter slot (Review's facets,
+                            // L41): plain content inside this same scroll,
+                            // directly under the navigation, so scrolling
+                            // the sidebar reaches every section.
+                            if AppState.page == "review": ReviewFilters {
+                                width: 100%;
+                            }
                         }
                     }
                 }
 
-                // The screen's filter slot (Review's facets, L41): its own
-                // stretch region under the scrolling navigation, then the
-                // footer pinned low.
-                if AppState.page == "review": Rectangle {
-                    vertical-stretch: 1;
-                    min-height: 0px;
-                    background: transparent;
-                    ReviewFilters {
-                        width: 100%;
-                        height: 100%;
-                    }
-                }
                 // The activity block, pinned above the footer (React's
                 // `ActivityBlock` collapsed form): a tone dot, the health
                 // label, the running step or the waiting count, and the
@@ -1618,6 +1622,12 @@ export component App inherits Window {
 
             stage := Rectangle {
                 horizontal-stretch: 1;
+                // The stage takes what the panes leave, even below its
+                // content's preferred width (the Review toolbar wraps
+                // instead): without this floor at 0 the toolbar's widest
+                // pill held the stage wide and pushed the inspector pane
+                // past the window's right edge at 900x620 (R4).
+                min-width: 0px;
                 background: Theme.canvas;
                 clip: true;
 
@@ -1760,7 +1770,8 @@ export component App inherits Window {
                 toggled => { Shell.toggle-panel("insp"); }
             }
             if Shell.insp-live && !Shell.insp-hidden: SidePane {
-                width: Shell.insp-width;
+                min-width: 0px;
+                width: min(Shell.insp-width, max(260px, Shell.window-width - 32px - 240px - Shell.side-width));
                 title: @tr("Photo details");
                 // PAGE:inspector — the Review inspector (L42) in the shell's
                 // right pane: head, decide, stars and its three tabs.

@@ -21,7 +21,7 @@
 
 import { ScrollBars, Theme } from "../theme.slint";
 import {
-    Button, ButtonKind, EmptyState, Icon, ScrollPane, Section, Spinner, Stars,
+    Button, ButtonKind, EmptyState, Icon, Section, Spinner, Stars,
 } from "../controls.slint";
 import { PhotoGrid } from "photo-grid.slint";
 import { StackGrid } from "stack-grid.slint";
@@ -269,14 +269,22 @@ component FacetValueRow inherits Rectangle {
 
 /// The sidebar's Review filters: Show, Stars, Colour label and the Facets
 /// (`ReviewSidebar.tsx:37-72`, `Facets.tsx:1-70`). Mounted in the shell's
-/// sidebar slot for the Review page.
-export component ReviewFilters inherits ScrollPane {
+/// sidebar slot for the Review page, as plain content inside the shell's
+/// one sidebar scroll (under the album navigation): its own scroll region
+/// split the leftover height with the navigation's, leaving a dead gap
+/// above and the later sections clipped under the footer (R4).
+export component ReviewFilters inherits Rectangle {
+    background: transparent;
+    min-height: 0px;
+    height: col.preferred-height;
     /// The content's width: the pane minus the scroll band drawn over its
     /// right edge. Without this the content takes its widest row's
     /// preferred width, the pane scrolls sideways by a few pixels and the
     /// counts at the rows' right ends sit half under the pane's edge.
-    property <length> inner-w: max(0px, root.visible-width - ScrollBars.band);
-    VerticalLayout {
+    property <length> inner-w: max(0px, root.width - ScrollBars.band);
+    col := VerticalLayout {
+        x: 0px;
+        y: 0px;
         width: root.inner-w;
         spacing: Theme.space-1;
         padding-bottom: Theme.space-4;
