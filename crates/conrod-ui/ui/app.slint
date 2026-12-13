@@ -678,7 +678,6 @@ export component App inherits Window {
                 // Min 0 (and the width clamp): a pane restored wider than a
                 // small window can hold must shrink the pane, never push
                 // the inspector past the window's right edge (R4).
-                min-width: 0px;
                 width: min(Shell.side-width, max(200px, Shell.window-width - 32px - 240px - Shell.insp-width));
                 title: @tr("Albums and filters");
 
@@ -1770,7 +1769,6 @@ export component App inherits Window {
                 toggled => { Shell.toggle-panel("insp"); }
             }
             if Shell.insp-live && !Shell.insp-hidden: SidePane {
-                min-width: 0px;
                 width: min(Shell.insp-width, max(260px, Shell.window-width - 32px - 240px - Shell.side-width));
                 title: @tr("Photo details");
                 // PAGE:inspector — the Review inspector (L42) in the shell's
@@ -2144,4 +2142,3 @@ export component Tray inherits SystemTrayIcon {
         }
     }
 }
-

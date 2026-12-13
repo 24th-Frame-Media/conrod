@@ -2782,7 +2782,7 @@ mod tests {
         let engine = JourneyEngine::new();
         let engine_api: Arc<dyn EngineApi> = engine.clone();
         let _review = screens::review::install_for_test(&app, engine_api, 2);
-        let _library = screens::library::install(&app, None, None);
+        let _library = screens::library::install(&app, None, None, true);
         settle(&app);
 
         let album_names = [
