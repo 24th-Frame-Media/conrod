@@ -621,23 +621,12 @@ fn install_inner(
     // Compare's own folder: the mock engine paints `conrod-mock/images` for
     // other demo pages, and two painters of one JPEG would race.
     let dir = std::env::temp_dir().join("conrod-mock").join("compare");
-    // No background pass: the demo paints just its frames. The small
-    // first-pass thumbnails are painted below, synchronously; the full views
-    // are detached, for the same reason as the loupe's painters (L81): a
-    // parked event loop never mapped the window. Frames land by rename and
-    // are skipped when already painted.
+    // No background pass: the demo paints just its frames. Off the loop
+    // thread, detached, for the same reason as the loupe's painters:
+    // painting synchronously at adoption parked the event loop and the
+    // window was never created (L81). Frames land by rename and are
+    // skipped when already painted.
     let library = Library::new(dir, FIRST_ID, 0);
-    // The cold demo's panes resolve through `decoded_view`, which falls
-    // back to a thumbnail while the view is unpainted. The detached
-    // painters below have not written even the first thumb when `rebuild`
-    // opens the panes, so they failed once into blank stages. Paint the
-    // small first-pass thumbnails here, synchronously: the expensive
-    // 3000 × 2000 views stay detached (L81) and are skipped when present.
-    if count > 0 {
-        if let Err(error) = library.render_thumbs(FIRST_ID, count) {
-            eprintln!("Conrod compare demo: painting thumbnails: {error}");
-        }
-    }
     let painters = std::thread::available_parallelism()
         .map(|cores| (cores.get() / 4).clamp(1, 4))
         .unwrap_or(1)
@@ -1143,48 +1132,6 @@ mod tests {
         state.count = 1;
         refresh(&mut state);
         assert_eq!(state.focus, 0);
-    }
-
-    #[test]
-    fn a_cold_compare_opens_every_pane_from_its_painted_thumbnail() {
-        // The cold `--page compare-demo` start: both panes rebuild before
-        // any view file exists. The installer paints the thumbnail pass
-        // first, so each pane's resolver finds a readable thumbnail while
-        // the 3000 × 2000 view is still on the background pass.
-        let dir = std::env::temp_dir().join(format!("conrod-cold-compare-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let library = Library::new(dir.clone(), FIRST_ID, 0);
-        library.render_thumbs(FIRST_ID, 4).unwrap();
-        let rows = rows(&library, 4);
-        let stack_ids = rows.iter().map(|row| row.id).collect();
-        let mut state = Inner {
-            frames: rows,
-            stack_ids,
-            selected: 0,
-            right: Some(1),
-            count: 2,
-            focus: 0,
-            panes: Vec::new(),
-            linked: View::identity(),
-            show_boxes: true,
-            show_labels: true,
-            signature: 0,
-        };
-        refresh(&mut state);
-        assert_eq!(fresh_panes(&state), [0, 1], "both panes ask for their frame");
-        for pane in &state.panes {
-            let frame = pane.frame.expect("a pane shows a frame");
-            let row = &state.frames[frame];
-            assert!(
-                !std::path::Path::new(&library.view(row.id)).exists(),
-                "the full view is still on the background pass: {}",
-                row.id
-            );
-            let decoded = decoded_view(&row.view, row.id);
-            assert_eq!(decoded, std::path::PathBuf::from(library.thumb(row.id)));
-            assert!(image::open(&decoded).is_ok(), "the pane can decode it");
-        }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Entering compare feeds it and then focuses it, two rebuilds back

@@ -86,22 +86,6 @@ impl Library {
         self.render_full(id)
     }
 
-    /// Write just the first-pass thumbnails for `frames` ids now.
-    ///
-    /// The demo viewers resolve their stage picture through
-    /// `screens::loupe_ctl::decoded_view`, which serves a painted thumbnail
-    /// while the full view is still being written. Painting the thumbnails
-    /// synchronously — they are small; the 3000 × 2000 views stay on the
-    /// background pass — makes a cold demo's first open find a file instead
-    /// of failing into a blank stage. A detached painter would still be
-    /// writing its first view when the window asked for the frame.
-    pub fn render_thumbs(&self, first_id: i64, frames: usize) -> ImageResult<()> {
-        for index in 0..frames {
-            self.render_thumb(first_id + index as i64)?;
-        }
-        Ok(())
-    }
-
     fn render_thumb(&self, id: i64) -> ImageResult<()> {
         let path = self.thumb(id);
         if painted(&path) {
@@ -346,25 +330,6 @@ mod tests {
         assert_eq!((view.width(), view.height()), (VIEW_WIDTH, VIEW_HEIGHT));
         let crop = image::open(library.crop(1000)).unwrap();
         assert_eq!((crop.width(), crop.height()), (CROP_EDGE, CROP_EDGE));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn a_thumbnail_pass_writes_every_strip_frame_before_the_views() {
-        // The demo installers paint this pass synchronously so a cold
-        // viewer's first open has a file to decode; only the thumbnails
-        // are promised here, the full views stay on the background pass.
-        let dir = std::env::temp_dir().join(format!("conrod-mock-thumbs-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let library = Library::new(dir.clone(), 1000, 0);
-        library.render_thumbs(1000, 3).unwrap();
-        for id in 1000..1003 {
-            assert!(painted(&library.thumb(id)), "thumb {id} is painted");
-        }
-        assert!(
-            image::open(library.thumb(1000)).is_ok(),
-            "and each thumbnail is a readable JPEG"
-        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
