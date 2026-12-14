@@ -1707,6 +1707,47 @@ mod tests {
     }
 
     #[test]
+    fn a_lone_filtered_album_is_anchored_left_and_hit_at_its_left_edge() {
+        // The actual rendered wall, not the width arithmetic: searching
+        // narrows the mock wall to one ready album ("Island Classic",
+        // id 2), and the lone card must sit at the content's left edge
+        // (the 16 px zone padding in this sidebar-less harness) under
+        // its heading, leftover space on the right. A click just inside
+        // that left edge, mid-cover, opens it. The old centred lone
+        // placement started the card hundreds of pixels to the right at
+        // both sizes (about x 195 at 900, x 465 at 1440), so this same
+        // click landed on empty canvas and opened nothing.
+        for (width, height) in [(900.0, 620.0), (1440.0, 920.0)] {
+            let app = page_sized(width, height);
+            let state = app.global::<LibraryState>();
+            click_label(&app, "Search albums");
+            type_text(&app, "island");
+            settle(&app);
+            assert_eq!(count(&app, "Island Classic"), 1, "one lone card at {width}");
+            assert_eq!(state.get_ready().row_count(), 1, "the lone card at {width}");
+            assert_eq!(state.get_attention().row_count(), 0, "no other group at {width}");
+            let (rect, size) = at(&app, "Island Classic").expect("the lone card is drawn");
+            assert!(
+                rect.x >= 15.0 && rect.x <= 17.0,
+                "lone card starts at the content's left edge at {width}: x {}",
+                rect.x
+            );
+            assert!(
+                size.width > 500.0 && size.width <= 511.0,
+                "lone card keeps its 1.5-cell cap at {width}: w {}",
+                size.width
+            );
+            click(&app, 20.0, rect.y + size.height / 2.0);
+            settle(&app);
+            assert_eq!(
+                state.get_last_action(),
+                SharedString::from("open:2"),
+                "a hit just inside the left edge opens the lone card at {width}"
+            );
+        }
+    }
+
+    #[test]
     fn arrows_scroll_an_offscreen_card_into_the_viewport_at_900() {
         let app = page_sized(900.0, 620.0);
         let state = app.global::<LibraryState>();
