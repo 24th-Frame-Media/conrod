@@ -22,15 +22,15 @@ use super::EngineApi;
 /// room for one long query without starving the rest.
 const WORKERS: usize = 4;
 
-struct Job {
-    action: String,
-    args: Value,
-    done: Box<dyn FnOnce(Result<Value>) + Send + 'static>,
-}
+/// One boxed piece of work. The worker calls it with the engine; it posts its
+/// own typed reply to the event loop, so a review or a `jobs` write never
+/// builds a `slint` value off the window thread.
+type Job = Box<dyn FnOnce() + Send + 'static>;
 
 pub struct Exec {
     jobs: Option<Sender<Job>>,
     workers: Vec<JoinHandle<()>>,
+    engine: Arc<dyn EngineApi>,
 }
 
 impl Exec {
@@ -39,13 +39,11 @@ impl Exec {
         let workers = (0..WORKERS)
             .map(|n| {
                 let receive: Receiver<Job> = receive.clone();
-                let engine = engine.clone();
                 std::thread::Builder::new()
                     .name(format!("conrod-command-{n}"))
                     .spawn(move || {
                         for job in receive {
-                            let result = engine.call(&job.action, job.args);
-                            (job.done)(result);
+                            job();
                         }
                     })
                     .expect("a thread for the command pool")
@@ -54,6 +52,31 @@ impl Exec {
         Exec {
             jobs: Some(send),
             workers,
+            engine,
+        }
+    }
+
+    /// Run `work` with the engine off the UI thread and hand its typed result
+    /// to `done` on the loop. That keeps a whole-album read and its pure
+    /// derivation off the window's thread.
+    pub fn run<T: Send + 'static>(
+        &self,
+        app: &App,
+        work: impl FnOnce(Arc<dyn EngineApi>) -> T + Send + 'static,
+        done: impl FnOnce(&App, T) + Send + 'static,
+    ) -> bool {
+        let weak = app.as_weak();
+        let engine = self.engine.clone();
+        let job: Job = Box::new(move || {
+            let result = work(engine);
+            let _ = weak.upgrade_in_event_loop(move |app| done(&app, result));
+        });
+        // A closed pool means the window is going away; the reply has nowhere
+        // to land, which is the same as a window that closed mid-command.
+        if let Some(jobs) = &self.jobs {
+            jobs.send(job).is_ok()
+        } else {
+            false
         }
     }
 
@@ -67,19 +90,12 @@ impl Exec {
         args: Value,
         done: impl FnOnce(&App, Result<Value>) + Send + 'static,
     ) {
-        let weak = app.as_weak();
-        let job = Job {
-            action: action.into(),
-            args,
-            done: Box::new(move |result| {
-                let _ = weak.upgrade_in_event_loop(move |app| done(&app, result));
-            }),
-        };
-        // A closed pool means the window is going away; the reply has nowhere
-        // to land, which is the same as a window that closed mid-command.
-        if let Some(jobs) = &self.jobs {
-            let _ = jobs.send(job);
-        }
+        let action = action.into();
+        self.run(
+            app,
+            move |engine| engine.call(&action, args),
+            done,
+        );
     }
 }
 
@@ -90,5 +106,40 @@ impl Drop for Exec {
         for worker in self.workers.drain(..) {
             let _ = worker.join();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    /// A held worker must not hold the caller: `run` only queues the job.
+    #[test]
+    fn run_returns_before_a_held_worker_is_released() {
+        let app = crate::testing::window();
+        let exec = Exec::new(crate::bridge::mock::Mock::new(Some(8), "library"));
+        let (started_tx, started_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let at = Instant::now();
+        let sent = exec.run(
+            &app,
+            move |_engine| {
+                let _ = started_tx.send(());
+                let _ = release_rx.recv();
+                7
+            },
+            |_app, _| {},
+        );
+        assert!(sent, "the pool took the job");
+        started_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("the worker started");
+        assert!(
+            at.elapsed() < Duration::from_secs(2),
+            "queueing a held read must return at once"
+        );
+        let _ = release_tx.send(());
     }
 }

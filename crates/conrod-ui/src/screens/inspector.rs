@@ -209,6 +209,13 @@ pub struct InspectorCtl {
     force_ticks: Cell<u32>,
     /// When the album payload was last re-read from the engine.
     payload_at: Cell<Instant>,
+    /// One periodic payload read at a time; a newer request supersedes by
+    /// token.
+    payload_inflight: Cell<bool>,
+    payload_token: Cell<u64>,
+    /// Local marks applied since a periodic read started: a reply older than
+    /// one must not overwrite them.
+    edit_seq: Cell<u64>,
 
     // Burst thumbnails.
     thumbs: Arc<ThumbService>,
@@ -221,6 +228,23 @@ pub struct InspectorCtl {
     burst_model: Rc<VecModel<InspectorBurstFrame>>,
     burst_ids: RefCell<Vec<i64>>,
     timer: slint::Timer,
+}
+
+/// The inspector's controller, for the worker's payload reply.
+thread_local! {
+    static LIVE: RefCell<Option<std::rc::Weak<InspectorCtl>>> =
+        const { RefCell::new(None) };
+}
+
+/// The one periodic payload read that ran off the window thread, with its
+/// pure facts, keepers and stacks.
+struct LoadedPayload {
+    row: Option<Value>,
+    review: Review,
+    facts: HashMap<i64, ReviewFrameFacts>,
+    keepers: HashSet<i64>,
+    stacks: Vec<Stack>,
+    kind: ReviewKind,
 }
 
 impl InspectorCtl {
@@ -265,6 +289,9 @@ impl InspectorCtl {
             identify_busy: Cell::new(false),
             force_ticks: Cell::new(0),
             payload_at: Cell::new(Instant::now()),
+            payload_inflight: Cell::new(false),
+            payload_token: Cell::new(0),
+            edit_seq: Cell::new(0),
             thumbs,
             events,
             held: RefCell::new(HashMap::new()),
@@ -399,6 +426,7 @@ impl InspectorCtl {
 
     /// Apply one mark patch locally at once and send it to the bridge.
     fn decide(&self, id: i64, patch: &Value) {
+        self.edit_seq.set(self.edit_seq.get().wrapping_add(1));
         {
             let mut state = self.state.borrow_mut();
             if let Some(frame) = state.review.frames.iter_mut().find(|frame| frame.id == id) {
@@ -537,6 +565,7 @@ impl InspectorCtl {
             return;
         };
         let row = self.job_row(job_id);
+        let started = Instant::now();
         let Ok(review) = engine.review(job_id) else {
             return;
         };
@@ -549,32 +578,137 @@ impl InspectorCtl {
         let keepers = stacks::keeper_ids(&review.frames, &facts);
         let all_stacks =
             stacks::build_stacks(&review.frames, &facts, &keepers, &review.frames, false);
+        let job = row.clone().unwrap_or_else(|| json!({ "id": job_id }));
+        let kind = kind_of(&job, &self.state.borrow().settings);
+        crate::ui_trace::span("inspector-entry-read+derive", started, "review");
+        self.apply_loaded(
+            job_id,
+            LoadedPayload {
+                row,
+                review,
+                facts,
+                keepers,
+                stacks: all_stacks,
+                kind,
+            },
+        );
+    }
+
+    /// One periodic payload read off the window thread; only one at a time and
+    /// a stale reply is ignored.
+    fn refresh_payload_async(&self) {
+        if !self.visible() || self.payload_inflight.get() {
+            return;
+        }
+        let Some(job_id) = self.selected_job() else {
+            return;
+        };
+        let Some(app) = self.app.upgrade() else { return };
+        let Some(exec) = self.exec.as_ref() else {
+            self.refresh_payload();
+            return;
+        };
+        let (row, settings) = {
+            let state = self.state();
+            let row = (state.job.get("id").and_then(Value::as_i64) == Some(job_id))
+                .then(|| state.job.clone());
+            (row, state.settings.clone())
+        };
+        let token = self.payload_token.get().wrapping_add(1);
+        self.payload_token.set(token);
+        self.payload_inflight.set(true);
+        let edit_seq = self.edit_seq.get();
+        let sent = exec.run(
+            &app,
+            move |engine| {
+                let started = Instant::now();
+                let review = engine.review(job_id).ok()?;
+                let facts = review::build_facts(&review);
+                let keepers = stacks::keeper_ids(&review.frames, &facts);
+                let all_stacks =
+                    stacks::build_stacks(&review.frames, &facts, &keepers, &review.frames, false);
+                let job = row.clone().unwrap_or_else(|| json!({ "id": job_id }));
+                let kind = kind_of(&job, &settings);
+                crate::ui_trace::span("inspector-read+derive", started, "review");
+                Some(LoadedPayload {
+                    row,
+                    review,
+                    facts,
+                    keepers,
+                    stacks: all_stacks,
+                    kind,
+                })
+            },
+            move |_app, loaded: Option<LoadedPayload>| {
+                let Some(ctl) = LIVE.with(|live| live.borrow().as_ref().and_then(|weak| weak.upgrade()))
+                else {
+                    return;
+                };
+                ctl.payload_inflight.set(false);
+                let Some(loaded) = loaded else { return };
+                if ctl.payload_token.get() != token
+                    || ctl.selected_job() != Some(job_id)
+                    || !ctl.visible()
+                    || ctl.edit_seq.get() != edit_seq
+                {
+                    return;
+                }
+                ctl.apply_loaded(job_id, loaded);
+            },
+        );
+        if !sent {
+            self.payload_inflight.set(false);
+        }
+    }
+
+    /// Whether the pane is actually on screen: the shell turns `insp-live`
+    /// off on every page but Review, and `insp-hidden` can close it there.
+    fn visible(&self) -> bool {
+        self.app.upgrade().is_some_and(|app| {
+            let shell = app.global::<Shell>();
+            app.global::<crate::AppState>().get_page().as_str() == "review"
+                && shell.get_insp_live()
+                && !shell.get_insp_hidden()
+        })
+    }
+
+    /// Apply one loaded payload, skipping the rebuild when the album did not
+    /// change.
+    fn apply_loaded(&self, job_id: i64, loaded: LoadedPayload) {
+        if self.selected_job() != Some(job_id) {
+            return;
+        }
+        if self.state.borrow().review == loaded.review {
+            self.payload_at.set(Instant::now());
+            return;
+        }
         let mut reinstall = false;
         {
             let mut state = self.state.borrow_mut();
             // Keep the row in hand when the album has not changed; otherwise
             // the engine's row for the new one. An album the list does not
             // know still moves the pane, so the tick cannot spin on it.
-            let job = row.unwrap_or_else(|| json!({ "id": job_id }));
-            let kind = kind_of(&job, &state.settings);
+            let job = loaded.row.unwrap_or_else(|| json!({ "id": job_id }));
             reinstall |= state.job.get("id").and_then(Value::as_i64) != Some(job_id);
-            reinstall |= kind != state.kind;
-            state.kind = kind;
+            reinstall |= loaded.kind != state.kind;
+            state.kind = loaded.kind;
             state.job = job;
-            state.facts = facts;
-            state.keepers = keepers;
-            state.stacks = all_stacks;
-            if !review.frames.iter().any(|frame| frame.id == state.selected) {
-                state.selected = review.frames.first().map(|frame| frame.id).unwrap_or(-1);
+            state.facts = loaded.facts;
+            state.keepers = loaded.keepers;
+            state.stacks = loaded.stacks;
+            if !loaded.review.frames.iter().any(|frame| frame.id == state.selected) {
+                state.selected = loaded.review.frames.first().map(|frame| frame.id).unwrap_or(-1);
                 reinstall = true;
             }
-            state.review = review;
+            state.review = loaded.review;
         }
         if reinstall {
             self.install_detections();
         }
         self.payload_at.set(Instant::now());
+        let started = Instant::now();
         self.rebuild();
+        crate::ui_trace::span("inspector-rebuild", started, "review");
     }
 
     /// Fill the global from the frame on show. React recomputes the same
@@ -958,22 +1092,19 @@ impl InspectorCtl {
         // The pane is installed on every run and its thumb timer beats on
         // Settings and Library too. Reading the whole album payload there
         // is a synchronous engine/DB read on the window's thread, and it
-        // froze the window every 4 s while the pane was not on screen
+        // can stall the window every 4 s while the pane is not on screen
         // (L83). `review-entered` re-reads when the pane comes back.
-        let visible = self.app.upgrade().is_some_and(|app| {
-            let shell = app.global::<Shell>();
-            shell.get_insp_live() && !shell.get_insp_hidden()
-        });
-        if visible {
+        if self.visible() {
             // Follow the shell's open album at once: waiting for
             // PAYLOAD_REFRESH left the pane on the previous album's first
-            // frame for up to 4 s.
+            // frame for up to 4 s. That switch is rare; the recurring read
+            // runs on the command pool.
             if self.album_moved() {
                 self.refresh_payload();
             }
             if self.payload_at.get().elapsed() >= PAYLOAD_REFRESH {
                 self.payload_at.set(Instant::now());
-                self.refresh_payload();
+                self.refresh_payload_async();
             }
         }
         let left = self.force_ticks.get();
@@ -1218,6 +1349,7 @@ pub fn install_over(
     let ctl = InspectorCtl::new(app, job, settings, review, engine, state, force_visible);
     wire(&ctl);
     ctl.rebuild();
+    LIVE.with(|live| *live.borrow_mut() = Some(Rc::downgrade(&ctl)));
     ctl
 }
 
@@ -1552,6 +1684,7 @@ mod tests {
             None,
             false,
         );
+        app.global::<crate::AppState>().set_page("review".into());
         app.global::<Shell>().set_insp_live(false);
         app.global::<Shell>().set_insp_hidden(false);
         ctl.payload_at.set(Instant::now() - Duration::from_secs(5));
@@ -1563,12 +1696,11 @@ mod tests {
         );
 
         app.global::<Shell>().set_insp_live(true);
-        ctl.payload_at.set(Instant::now() - Duration::from_secs(5));
-        ctl.drain();
+        ctl.refresh_payload();
         assert_eq!(
             engine.reviews.load(std::sync::atomic::Ordering::Relaxed),
             1,
-            "the visible pane still follows the engine"
+            "the visible pane still follows the engine on entry"
         );
     }
 
@@ -1580,6 +1712,7 @@ mod tests {
             reviews: std::sync::atomic::AtomicUsize::new(0),
         });
         let app = testing::window();
+        app.global::<crate::AppState>().set_page("review".into());
         app.global::<Shell>().set_insp_live(true);
         app.global::<Shell>().set_insp_hidden(false);
         let ctl = install_over(&app, job(), settings(), review(), Some(engine), None, false);

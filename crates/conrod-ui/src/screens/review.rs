@@ -32,6 +32,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Instant;
 
 use conrod_view::bulk;
 use conrod_view::cull_queue::CullQueue;
@@ -274,13 +275,31 @@ impl Model {
 
     /// Everything derived from the payload, as React's `useMemo`s do.
     fn rebuild(&mut self) {
-        self.facts = review::build_facts(&self.review);
+        let facts = review::build_facts(&self.review);
+        let keepers = stacks::keeper_ids(&self.review.frames, &facts);
+        self.rebuild_with(facts, keepers);
+    }
+
+    /// Continue a payload read off the window thread: its facts and keepers
+    /// came with it, so only facets and rows are built here.
+    fn rebuild_with(&mut self, facts: HashMap<i64, ReviewFrameFacts>, keepers: HashSet<i64>) {
+        self.facts = facts;
+        self.keepers = keepers;
         self.facets = review::build_facets(&self.review.frames, &self.facts);
-        self.keepers = stacks::keeper_ids(&self.review.frames, &self.facts);
-        self.rows = rows::from_review(&self.review)
+        self.rows = rows::from_review_with_facts(&self.review, &self.facts)
             .into_iter()
             .map(|row| (row.id, row))
             .collect();
+    }
+
+    fn apply_loaded(
+        &mut self,
+        review: Review,
+        facts: HashMap<i64, ReviewFrameFacts>,
+        keepers: HashSet<i64>,
+    ) {
+        self.review = review;
+        self.rebuild_with(facts, keepers);
     }
 
     /// The frames the toolbar leaves, in display order: the one filtered model.
@@ -551,6 +570,12 @@ pub struct ReviewCtl {
     app: slint::Weak<App>,
     api: Api,
     engine: Arc<dyn EngineApi>,
+    /// The pool that runs the periodic payload read + pure derivation off
+    /// the window's thread; none in the direct test install.
+    exec: Option<crate::bridge::exec::Exec>,
+    /// One periodic read at a time; a newer request supersedes by token.
+    payload_inflight: std::cell::Cell<bool>,
+    payload_token: std::cell::Cell<u64>,
     /// The album on show: follows `Shell.job` on entry and on the refresh
     /// tick. A `Cell` because the shell can open another album on a page the
     /// body is already installed over.
@@ -583,6 +608,22 @@ thread_local! {
     /// and compare need the album's frames before their first paint.
     static LIVE: std::cell::RefCell<Option<std::rc::Weak<ReviewCtl>>> =
         const { std::cell::RefCell::new(None) };
+}
+
+/// A periodic payload read that ran off the window thread, with its two
+/// album-wide pure derivations. `Exec::run` hands this to the event loop.
+struct Loaded {
+    review: Review,
+    facts: HashMap<i64, ReviewFrameFacts>,
+    keepers: HashSet<i64>,
+}
+
+/// Opt-in (`CONROD_UI_TIMING=1`) proof of where a periodic refresh spends
+/// its time: the worker's read+derive and the loop's apply.
+fn timing(label: &str, started: Instant) {
+    if std::env::var_os("CONROD_UI_TIMING").is_some() {
+        eprintln!("Conrod timing: {label}: {} ms", started.elapsed().as_millis());
+    }
 }
 
 /// A Slint model's items, read one by one.
@@ -885,9 +926,9 @@ impl ReviewCtl {
         // The body is installed on every run and its timer keeps beating on
         // Settings and Library too. A full album `review` is a synchronous
         // reader/DB read on the window's thread; doing that while the page
-        // is not on screen froze the whole window for seconds every 4 s
-        // (L83). Entering Review re-reads through `review-entered`, and every
-        // other caller of `refresh` is already on the Review page.
+        // is not on screen can stall the whole window for seconds (L83).
+        // Entering Review re-reads through `review-entered`, and every other
+        // caller of `refresh` is already on the Review page.
         if self
             .app()
             .is_none_or(|app| app.global::<crate::AppState>().get_page().as_str() != "review")
@@ -897,20 +938,114 @@ impl ReviewCtl {
         if self.follow_album() {
             return;
         }
+        let started = Instant::now();
         let Ok(payload) = self.engine.review(self.album.get()) else {
             return;
         };
+        let facts = review::build_facts(&payload);
+        let keepers = stacks::keeper_ids(&payload.frames, &facts);
+        crate::ui_trace::span("review-entry-read+derive", started, "review");
+        self.apply_payload(payload, facts, keepers);
+    }
+
+    /// Apply a payload whose facts and keepers are already built: rebuild the
+    /// rows and publish. Used by the synchronous entry read and by the
+    /// worker's periodic read.
+    fn apply_payload(
+        &self,
+        payload: Review,
+        facts: HashMap<i64, ReviewFrameFacts>,
+        keepers: HashSet<i64>,
+    ) {
+        let started = Instant::now();
         {
             let mut model = self.model.borrow_mut();
-            model.review = payload;
-            model.rebuild();
+            model.apply_loaded(payload, facts, keepers);
             model.fixup_selection();
             let shown = model.visible();
             model.prune(&shown);
             model.new_scope();
         }
+        crate::ui_trace::span("review-rebuild", started, "review");
+        let started = Instant::now();
         self.sync_grid();
         self.publish();
+        crate::ui_trace::span("review-publish", started, "review");
+    }
+
+    /// One periodic follow of the album, off the window thread. Only one runs
+    /// at a time; a reply is dropped if the page/album/token moved, and an
+    /// unchanged payload rebuilds nothing.
+    fn refresh_async(&self) {
+        if self
+            .app()
+            .is_none_or(|app| app.global::<crate::AppState>().get_page().as_str() != "review")
+        {
+            return;
+        }
+        if self.payload_inflight.get() {
+            return;
+        }
+        // An album switch still moves the shell row and settings; that path
+        // is rare and keeps its existing synchronous follow.
+        if self.follow_album() {
+            return;
+        }
+        let Some(app) = self.app() else { return };
+        let Some(exec) = self.exec.as_ref() else {
+            self.refresh();
+            return;
+        };
+        let album = self.album.get();
+        let history = self.model.borrow().past.len();
+        let token = self.payload_token.get().wrapping_add(1);
+        self.payload_token.set(token);
+        self.payload_inflight.set(true);
+        let sent = exec.run(
+            &app,
+            move |engine| {
+                let started = Instant::now();
+                let review = engine.review(album).ok()?;
+                let facts = review::build_facts(&review);
+                let keepers = stacks::keeper_ids(&review.frames, &facts);
+                crate::ui_trace::span("review-read+derive", started, "review");
+                Some(Loaded {
+                    review,
+                    facts,
+                    keepers,
+                })
+            },
+            move |_app, loaded: Option<Loaded>| {
+                let Some(ctl) = LIVE.with(|live| live.borrow().as_ref().and_then(|weak| weak.upgrade()))
+                else {
+                    return;
+                };
+                ctl.payload_inflight.set(false);
+                let Some(loaded) = loaded else { return };
+                if ctl.payload_token.get() != token
+                    || ctl.album.get() != album
+                    || ctl
+                        .app
+                        .upgrade()
+                        .is_none_or(|app| app.global::<crate::AppState>().get_page().as_str() != "review")
+                {
+                    return;
+                }
+                {
+                    let model = ctl.model.borrow();
+                    if model.past.len() != history || !model.queue.is_empty() {
+                        return;
+                    }
+                }
+                if ctl.model.borrow().review == loaded.review {
+                    return;
+                }
+                ctl.apply_payload(loaded.review, loaded.facts, loaded.keepers);
+            },
+        );
+        if !sent {
+            self.payload_inflight.set(false);
+        }
     }
 
     /// Write one decision through the serial queue, then drain it: the queue
@@ -2217,6 +2352,9 @@ pub fn install(
         app: app.as_weak(),
         api,
         engine: engine.clone(),
+        exec: Some(crate::bridge::exec::Exec::new(engine.clone())),
+        payload_inflight: std::cell::Cell::new(false),
+        payload_token: std::cell::Cell::new(0),
         album: std::cell::Cell::new(album),
         model: RefCell::new(Model::new(album, review, grouping, "frame")),
         grid: RefCell::new(None),
@@ -2391,7 +2529,7 @@ fn start_refresh(ctl: &Rc<ReviewCtl>) {
     ctl.timer
         .start(slint::TimerMode::Repeated, REFRESH, move || {
             if let Some(ctl) = weak.upgrade() {
-                ctl.refresh();
+                ctl.refresh_async();
             }
         });
 }
@@ -2646,6 +2784,9 @@ pub fn install_for_test(app: &App, engine: Arc<dyn EngineApi>, album: i64) -> Rc
         app: app.as_weak(),
         api,
         engine: engine.clone(),
+        exec: None,
+        payload_inflight: std::cell::Cell::new(false),
+        payload_token: std::cell::Cell::new(0),
         album: std::cell::Cell::new(album),
         model: RefCell::new(Model::new(album, review, "bursts", "frame")),
         grid: RefCell::new(None),

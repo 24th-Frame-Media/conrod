@@ -43,6 +43,7 @@ mod single_instance;
 mod taskbar;
 #[cfg(test)]
 mod testing;
+mod ui_trace;
 #[path = "shell/tray.rs"]
 mod tray;
 mod update;
@@ -978,6 +979,8 @@ fn run() -> Result<(), String> {
     let gate = capture::Gate::new(adopted.clone(), startup_failed.clone(), !no_engine_demo);
     let capture_timer = snapshot.map(|path| capture::schedule(&app, path, keys, gate));
 
+    let ui_trace = ui_trace::install(&app);
+
     slint::run_event_loop().map_err(|error| format!("the event loop: {error}"))?;
 
     // Drop the pump before the engine, so no thread reads it mid-stop.
@@ -986,6 +989,7 @@ fn run() -> Result<(), String> {
     drop(adopt);
     drop(tick);
     drop(capture_timer);
+    drop(ui_trace);
     // Stop the preview warmer before the engine handle and the viewers it
     // re-opens go: its worker can be inside a RAW decode.
     images::warm::shutdown();

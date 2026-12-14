@@ -35,13 +35,22 @@ pub struct Row {
 /// Every frame of `review`, in its order, as rows.
 pub fn from_review(review: &Review) -> Vec<Row> {
     let facts = review::build_facts(review);
+    from_review_with_facts(review, &facts)
+}
+
+/// The same rows with the facts a background read already built: the row
+/// pass never repeats the album-wide fact build on the window's thread.
+pub fn from_review_with_facts(
+    review: &Review,
+    facts: &HashMap<i64, ReviewFrameFacts>,
+) -> Vec<Row> {
     let groups = bursts(&review.frames);
     let mut sizes: HashMap<i64, usize> = HashMap::new();
     let mut places: HashMap<i64, usize> = HashMap::new();
     let mut keepers: HashSet<i64> = HashSet::new();
     let mut soft: HashSet<i64> = HashSet::new();
     for group in groups.values() {
-        let kept = keepers_of(group, &facts);
+        let kept = keepers_of(group, facts);
         keepers.extend(kept.iter().copied());
         for (at, frame) in group.iter().enumerate() {
             sizes.insert(frame.id, group.len());
@@ -54,7 +63,7 @@ pub fn from_review(review: &Review) -> Vec<Row> {
             let live: Vec<&ReviewFrame> = group
                 .iter()
                 .copied()
-                .filter(|frame| !rejected(frame, &facts))
+                .filter(|frame| !rejected(frame, facts))
                 .collect();
             if !live.is_empty()
                 && live
@@ -72,7 +81,7 @@ pub fn from_review(review: &Review) -> Vec<Row> {
     review
         .frames
         .iter()
-        .map(|frame| row(frame, &facts, &sizes, &places, &keepers, &soft, &ranks))
+        .map(|frame| row(frame, facts, &sizes, &places, &keepers, &soft, &ranks))
         .collect()
 }
 
