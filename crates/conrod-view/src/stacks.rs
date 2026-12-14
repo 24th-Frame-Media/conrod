@@ -539,7 +539,9 @@ impl StackLayout {
         if self.rows == 0 {
             0.0
         } else {
-            self.row_top(self.rows - 1) + self.row_h + self.pad
+            // The next row starts after any open drawer, including one
+            // attached to the very last row. Replace its gap with end padding.
+            self.row_top(self.rows) - self.gap + self.pad
         }
     }
 }
@@ -616,6 +618,20 @@ pub fn scroll_top_for(
         top + layout.row_h
     };
     let usable = (view_h - chrome).max(1.0);
+    if layout.expanded_row == row as i64 && bottom - top + pad > usable {
+        // If the cover and strip cannot both fit, the strip is the working
+        // surface. Sacrifice padding before obscuring any part of it. A
+        // drawer taller than the viewport starts directly below the toolbar.
+        let latest = (layout.expanded_top - chrome).max(0.0);
+        let earliest = (bottom - view_h).max(0.0).min(latest);
+        return if scroll_top < earliest {
+            Some((earliest + pad).min(latest))
+        } else if scroll_top > latest {
+            Some((latest - pad).max(earliest))
+        } else {
+            None
+        };
+    }
     if top < scroll_top + chrome {
         return Some((top - chrome - pad).max(0.0));
     }
@@ -1213,6 +1229,17 @@ mod tests {
         assert_eq!(open.row_top(2), plain.row_top(2) + 260.0);
         assert_eq!(open.height(), plain.height() + 260.0);
 
+        let last = stack_layout(StackLayoutParams {
+            count: 4,
+            cols: 4,
+            row_h: 200.0,
+            gap: 20.0,
+            pad: 10.0,
+            expanded_index: 3,
+            expanded_h: 320.0,
+        });
+        assert_eq!(last.height(), last.expanded_top + 320.0 + 10.0);
+
         let (first, last) = visible_rows(&plain, 0.0, 600.0, 0);
         assert_eq!(first, 0);
         assert!((2..=3).contains(&last));
@@ -1270,8 +1297,21 @@ mod tests {
         });
         assert_eq!(
             scroll_top_for(&open, 40, 0.0, 600.0, 10.0, 0.0),
-            Some(open.row_top(10) - 10.0)
+            Some(open.expanded_top)
         );
+        assert_eq!(
+            scroll_top_for(&open, 40, open.expanded_top, 600.0, 10.0, 0.0),
+            None
+        );
+        // A 320 px drawer fits in 332 px, but not with two 16 px margins.
+        let compact = StackLayout {
+            expanded_h: 320.0,
+            ..open
+        };
+        let at = scroll_top_for(&compact, 40, 0.0, 372.0, 16.0, 40.0).unwrap();
+        assert!(compact.expanded_top >= at + 40.0);
+        assert!(compact.expanded_top + compact.expanded_h <= at + 372.0);
+        assert_eq!(scroll_top_for(&compact, 40, at, 372.0, 16.0, 40.0), None);
     }
 
     #[test]

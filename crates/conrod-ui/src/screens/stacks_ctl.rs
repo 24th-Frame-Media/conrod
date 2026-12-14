@@ -296,13 +296,6 @@ impl StacksCtl {
         let card_width = self.card_width(&layout);
         state.set_card_width(card_width);
         state.set_card_height(self.card_height(card_width));
-        let open = self.expanded_stack().is_some();
-        state.set_expanded_shown(open);
-        state.set_expanded_top(if open {
-            layout.expanded_top as f32
-        } else {
-            0.0
-        });
         state.set_strip_item_width(card_width - LAYER_INSET);
     }
 
@@ -357,20 +350,30 @@ impl StacksCtl {
         if width <= 0.0 || height <= 0.0 {
             return;
         }
+        if self.width.get() == width && self.height.get() == height {
+            return;
+        }
         self.width.set(width);
         self.height.set(height);
-        self.settle();
+        self.settle_at(self.expanded_stack());
     }
 
     /// Recompute the layout from the current scroll, and draw it.
     fn settle(&self) {
+        self.settle_at(None);
+    }
+
+    // Only explicit navigation or a geometry change should reveal a stack.
+    // Ordinary model refreshes keep the user's scroll position.
+    fn settle_at(&self, target: Option<usize>) {
         if self.width.get() <= 0.0 || self.height.get() <= 0.0 {
             return;
         }
         let layout = self.layout();
         let max = (layout.height() as f32 - self.height.get()).max(0.0);
         self.max_scroll.set(max);
-        self.scroll.set(self.scroll.get().clamp(0.0, max));
+        let scroll = target.map_or(self.scroll.get(), |index| self.scroll_target(&layout, index));
+        self.scroll.set(scroll.clamp(0.0, max));
         self.publish_all();
         self.refresh(&layout);
     }
@@ -493,7 +496,8 @@ impl StacksCtl {
             key: stack.key.clone().into(),
             index: index as i32,
             x: (col as f32 * (width + GAP)).into(),
-            y: (layout.row_top(row) as f32).into(),
+            // The sheet clips its children; it does not translate them.
+            y: (layout.row_top(row) as f32 - self.scroll.get()).into(),
             width: width.into(),
             height: height.into(),
             lead_id: stack.lead.id as i32,
@@ -612,25 +616,19 @@ impl StacksCtl {
             return;
         };
         let state = app.global::<StacksState>();
-        let open = self.expanded.borrow().as_ref().and_then(|key| {
-            self.stacks
-                .borrow()
-                .iter()
-                .position(|stack| &stack.key == key)
-        });
-        let Some(index) = open else {
+        let Some(index) = self.expanded_stack() else {
             self.strip.set_vec(Vec::new());
             self.notes.set_vec(Vec::new());
             self.strip_ids.borrow_mut().clear();
+            state.set_expanded_top(0.0);
             state.set_expanded_shown(false);
             return;
         };
         // Only when the strip is in view (200 px of grace, as React).
-        let top = layout.expanded_top as f32;
+        let top = layout.expanded_top as f32 - self.scroll.get();
+        state.set_expanded_top(top);
         let grace = 200.0;
-        if top + self.expanded_height.get() <= self.scroll.get() - grace
-            || top >= self.scroll.get() + self.height.get() + grace
-        {
+        if top + self.expanded_height.get() <= -grace || top >= self.height.get() + grace {
             state.set_expanded_shown(false);
             return;
         }
@@ -836,18 +834,23 @@ impl StacksCtl {
         }
     }
 
-    /// The scroll that shows stack `index` with the least movement.
-    fn reveal(&self, index: usize) {
-        let layout = self.layout();
-        if let Some(next) = stacks::scroll_top_for(
-            &layout,
+    fn scroll_target(&self, layout: &StackLayout, index: usize) -> f32 {
+        stacks::scroll_top_for(
+            layout,
             index,
             self.scroll.get() as f64,
             self.height.get() as f64,
             PAD as f64,
             0.0,
-        ) {
-            let next = (next as f32).clamp(0.0, self.max_scroll.get());
+        )
+        .map_or(self.scroll.get(), |next| next as f32)
+    }
+
+    /// The scroll that shows stack `index` with the least movement.
+    fn reveal(&self, index: usize) {
+        let layout = self.layout();
+        let next = self.scroll_target(&layout, index).clamp(0.0, self.max_scroll.get());
+        if next != self.scroll.get() {
             self.scroll.set(next);
             if let Some(app) = self.app.upgrade() {
                 app.global::<StacksState>().set_scroll(next);
@@ -999,44 +1002,28 @@ impl StacksCtl {
     }
 
     fn after_expand(&self) {
-        // A closed drawer's height is the floor again, as React resets it
-        // when the strip leaves the screen.
-        if self.expanded_stack().is_none() {
+        let target = self.expanded_stack().or_else(|| {
+            // Closing a drawer that displaced its cover brings the selected
+            // cover back, using the collapsed layout's scroll range.
             self.expanded_height.set(EXPANDED_H);
-        }
-        self.layout.borrow_mut().take();
-        let layout = self.layout();
-        if let Some(index) = self.expanded_stack() {
-            if let Some(next) = stacks::scroll_top_for(
-                &layout,
-                index,
-                self.scroll.get() as f64,
-                self.height.get() as f64,
-                PAD as f64,
-                0.0,
-            ) {
-                self.scroll
-                    .set((next as f32).clamp(0.0, self.max_scroll.get()));
-            }
-        }
-        let max = (layout.height() as f32 - self.height.get()).max(0.0);
-        self.max_scroll.set(max);
-        self.scroll.set(self.scroll.get().clamp(0.0, max));
-        self.publish_all();
-        self.refresh(&layout);
+            self.stacks.borrow().iter().position(|stack| {
+                stack.frames.iter().any(|frame| frame.id == self.selected.get())
+            })
+        });
+        self.settle_at(target);
     }
 
     fn expanded_measured(&self, height: f32) {
         // The hidden drawer still measures; only an open one moves the grid.
-        if self.expanded_stack().is_none() {
+        let Some(index) = self.expanded_stack() else {
             return;
-        }
+        };
         let clamped = height.max(EXPANDED_H);
         if (clamped - self.expanded_height.get()).abs() < 0.5 {
             return;
         }
         self.expanded_height.set(clamped);
-        self.settle();
+        self.settle_at(Some(index));
     }
 
     /// → / ←: along the burst, crossing stacks at its ends exactly as React.
@@ -1318,7 +1305,7 @@ impl StacksCtl {
         }
         self.min_w.set(min_w);
         self.layout.borrow_mut().take();
-        self.settle();
+        self.settle_at(self.expanded_stack());
     }
 
     /// Move the grid to `id` from another control (the Review body).
@@ -1525,6 +1512,71 @@ mod tests {
             layout.row_top(1) >= top + ctl.expanded_height.get() as f64,
             "row 1 moved down"
         );
+    }
+
+    #[test]
+    fn the_expanded_stack_is_visible_in_the_minimum_review_pane_on_open_and_reopen() {
+        let app = window();
+        let burst = Review {
+            frames: vec![frame(1, 1, 0.9), frame(2, 1, 0.8)],
+            ..Review::default()
+        };
+        let ctl = install_review(&app, burst, None, None);
+        let state = app.global::<StacksState>();
+        // Captured 900x620 Review with sidebar and inspector: the grid runs
+        // from (264, 260) to (564, 592). Its only row is also the last row.
+        ctl.resized(300.0, 332.0);
+        for _ in 0..2 {
+            assert_eq!(state.get_max_scroll(), 0.0);
+            ctl.toggle(0);
+            ctl.expanded_measured(328.0);
+            let top = 260.0 + state.get_expanded_top();
+            assert!(state.get_expanded_shown());
+            assert!(top >= 260.0 && top + 328.0 <= 592.0, "drawer at {top}");
+            let selected = state.get_strip_selected() as usize;
+            let photo = state.get_strip().row_data(selected).expect("selected photo");
+            assert_eq!(photo.id as i64, ctl.selected.get());
+            let cover = state.get_cards().row_data(0).expect("overscan cover");
+            assert!((cover.y + cover.height + GAP - state.get_expanded_top()).abs() < 0.5);
+            ctl.escape();
+            assert_eq!(state.get_scroll(), 0.0);
+            assert_eq!(state.get_cards().row_data(0).unwrap().y, PAD);
+        }
+    }
+
+    #[test]
+    fn an_initially_expanded_stack_follows_resize_but_not_manual_scroll() {
+        let app = window();
+        let ctl = install_review(&app, review(), None, Some("expanded"));
+        let state = app.global::<StacksState>();
+        ctl.resized(840.0, 737.0);
+        ctl.expanded_measured(380.0);
+        assert_eq!(state.get_scroll(), 0.0, "cover and drawer fit together");
+        ctl.resized(300.0, 332.0);
+        assert_eq!(state.get_expanded_top(), 0.0, "oversize drawer starts in view");
+        ctl.expanded_measured(320.0);
+        assert!(state.get_expanded_top() + 320.0 <= 332.0);
+        ctl.scroll_by(96.0);
+        let scrolled = state.get_scroll();
+        assert_eq!(state.get_expanded_top(), -96.0);
+        ctl.settle();
+        ctl.resized(300.0, 332.0);
+        ctl.expanded_measured(320.0);
+        assert_eq!(state.get_scroll(), scrolled, "a refresh must not snap back");
+        assert_eq!(state.get_expanded_top(), -96.0);
+    }
+
+    #[test]
+    fn a_larger_drawer_measurement_reveals_the_new_bottom() {
+        let (app, ctl) = grid();
+        let state = app.global::<StacksState>();
+        ctl.resized(300.0, 440.0);
+        ctl.toggle(0);
+        let before = state.get_expanded_top();
+        assert!(before + 400.0 > 440.0, "growth would hide the footer");
+        ctl.expanded_measured(400.0);
+        let after = state.get_expanded_top();
+        assert!(after >= 0.0 && after + 400.0 <= 440.0, "drawer at {after}");
     }
 
     #[test]
