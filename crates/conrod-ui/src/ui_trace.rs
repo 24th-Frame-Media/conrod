@@ -106,14 +106,23 @@ pub fn install(app: &App) -> Option<TraceGuard> {
                     }
                     let posted = Instant::now();
                     let weak = weak.clone();
-                    let inflight = inflight.clone();
+                    let pending = inflight.clone();
                     let stats = stats.clone();
                     let result = slint::invoke_from_event_loop(move || {
                         let delay = posted.elapsed();
-                        inflight.store(false, Ordering::Release);
+                        pending.store(false, Ordering::Release);
                         let mut stats = stats.lock().unwrap_or_else(|e| e.into_inner());
                         stats.dispatched += 1;
                         stats.max_ms = stats.max_ms.max(delay.as_millis());
+                        // The isolated timing harness ends its owned process
+                        // with SIGTERM, which does not run Rust destructors.
+                        // Emit bounded liveness evidence during the run too.
+                        if stats.dispatched % 20 == 0 {
+                            eprintln!(
+                                "Conrod trace: posted probe progress dispatched={} max={} ms",
+                                stats.dispatched, stats.max_ms
+                            );
+                        }
                         if delay >= GAP {
                             if let Some(app) = weak.upgrade() {
                                 eprintln!(
