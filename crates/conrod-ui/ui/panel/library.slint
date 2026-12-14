@@ -90,7 +90,8 @@ export global LibraryState {
     /// Each group's share (`grid_group_card_width`): its column count, its
     /// card width and one card's whole height at that width (3:2 cover,
     /// name, meta, action). A group with fewer albums than tracks fills
-    /// the row; a lone album is capped and centred.
+    /// the row; a lone album is capped and left-anchored under its
+    /// heading like every partial row, leftover space on the right.
     in-out property <int> attention-columns: 4;
     in-out property <length> attention-card-width: 340px;
     in-out property <length> attention-card-height: 332px;
@@ -607,8 +608,9 @@ component AlbumCard inherits Rectangle {
 }
 
 // One group's wall of cards, at the group's own measured columns and card
-// width: a short group fills its row, a lone card is centred under its
-// heading. The cards are placed by hand: a Flexbox row was squeezing the
+// width: a short group fills its row, a lone card stays at the left edge
+// under its heading (leftover space on the right, as in a partial row).
+// The cards are placed by hand: a Flexbox row was squeezing the
 // 3:2 cover to its own line height when the window was not at its
 // preferred size.
 component CardWall inherits Rectangle {
@@ -621,10 +623,10 @@ component CardWall inherits Rectangle {
     callback menu(int, string);
     property <int> columns: max(1, root.cols);
     property <int> rows: max(1, Math.floor((root.cards.length + root.columns - 1) / root.columns));
-    // A lone album is capped narrower than the row (the controller's
-    // `lone_card_width`): centre it in the wall's width.
-    property <length> lone-x: root.cards.length == 1
-        ? max(0px, (root.width - root.card-w) / 2) : 0px;
+    // Every card starts at its column from the wall's left edge, a lone
+    // album included: its width is already capped narrower than the row
+    // (the controller's `lone_card_width`), and the leftover space stays
+    // on the right instead of centring the card.
     height: root.rows * root.row-h + (root.rows - 1) * Theme.space-4;
     preferred-height: root.rows * root.row-h + (root.rows - 1) * Theme.space-4;
     // Two passes: every card but the open one first, then the open card
@@ -632,7 +634,7 @@ component CardWall inherits Rectangle {
     // the cards below it instead of under the next card. Only one pass
     // instantiates a given card at a time.
     for card[i] in root.cards: Rectangle {
-        x: root.lone-x + Math.mod(i, root.columns) * (root.card-w + Theme.space-4);
+        x: Math.mod(i, root.columns) * (root.card-w + Theme.space-4);
         y: Math.floor(i / root.columns) * (root.row-h + Theme.space-4);
         width: root.card-w;
         height: root.row-h;
@@ -646,7 +648,7 @@ component CardWall inherits Rectangle {
         }
     }
     for card[i] in root.cards: Rectangle {
-        x: root.lone-x + Math.mod(i, root.columns) * (root.card-w + Theme.space-4);
+        x: Math.mod(i, root.columns) * (root.card-w + Theme.space-4);
         y: Math.floor(i / root.columns) * (root.row-h + Theme.space-4);
         width: root.card-w;
         height: root.row-h;
@@ -750,7 +752,7 @@ component ScreenBar inherits Rectangle {
             // (audit R5): the bar wraps to two rows there and every control
             // narrows to fit its row, instead of the slider disappearing.
             if LibraryState.has-albums: HorizontalLayout {
-                spacing: 6px;
+                spacing: Theme.space-2;
                 alignment: center;
                 Icon {
                     source: @image-url("../icons/images.svg");

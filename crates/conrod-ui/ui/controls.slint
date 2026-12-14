@@ -1593,7 +1593,12 @@ export component Slider inherits Rectangle {
     }
     handle := Rectangle {
         property <length> size: root.active ? 16px : 14px;
-        x: root.track-left + root.fraction * root.track-width - self.width / 2;
+        // Centred on the fraction, but never drawn outside the track's
+        // ends: a slider with no label/value columns (the Library cover
+        // size) has no gutter to absorb the overhang, so the handle used
+        // to crowd the icon before it and the next control after it.
+        x: clamp(root.track-left + root.fraction * root.track-width - self.width / 2,
+                 root.track-left, max(root.track-left, root.track-right - self.width));
         y: (root.height - self.height) / 2;
         width: self.size;
         height: self.size;

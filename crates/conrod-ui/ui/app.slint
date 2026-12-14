@@ -802,6 +802,11 @@ export component App inherits Window {
                 // "…" that opens its task list inline.
                 Rectangle {
                     height: act-col.preferred-height;
+                    // The trigger's contents stay inside its own bounds, so
+                    // the "…" button can never draw past the sidebar's edge
+                    // (and the open panel's right edge) however long the
+                    // label and step lines run.
+                    clip: true;
                     background: transparent;
                     border-radius: Theme.radius-sm;
                     border-width: act-fs.has-focus ? 2px : 0px;
@@ -847,7 +852,7 @@ export component App inherits Window {
                     act-col := VerticalLayout {
                         width: 100%;
                         padding-left: Theme.space-2;
-                        padding-right: Theme.space-1;
+                        padding-right: Theme.space-2;
                         spacing: 2px;
                         HorizontalLayout {
                             spacing: Theme.space-2;
@@ -864,6 +869,7 @@ export component App inherits Window {
                             Text {
                                 // Said once, by the block's button.
                                 accessible-role: none;
+                                min-width: 0px;
                                 text: Shell.activity-label;
                                 color: Theme.text;
                                 font-size: Theme.font-sm;
@@ -916,6 +922,7 @@ export component App inherits Window {
                             Rectangle { width: 7px; background: transparent; }
                             Text {
                                 accessible-role: none;
+                                min-width: 0px;
                                 horizontal-stretch: 1;
                                 text: Shell.activity-step;
                                 color: Theme.text-muted;
@@ -950,6 +957,10 @@ export component App inherits Window {
                 // finished history and the event log; Setup is model
                 // readiness. Filled by `src/shell/activity.rs`.
                 if Shell.activity-open: Rectangle {
+                    // Contents stay inside the panel's own bounds: the
+                    // tabs row at its head must elide into the panel, not
+                    // jut past its right edge at a narrow sidebar.
+                    clip: true;
                     border-radius: Theme.radius-lg;
                     border-width: 1px;
                     border-color: Theme.border;
@@ -960,13 +971,19 @@ export component App inherits Window {
                         y: Theme.space-3;
                         width: parent.width - 2 * Theme.space-3;
                         spacing: Theme.space-2;
-                        // Tabs and the health pill.
+                        // Tabs and the health pill. The tabs and the pill
+                        // carry preferred widths (not fixed ones) and may
+                        // shrink to nothing: at the default 248 px sidebar
+                        // their fixed widths plus the pill already summed
+                        // past the panel's inner width, so the pill drew
+                        // outside the panel's right edge.
                         HorizontalLayout {
                             height: 28px;
                             spacing: Theme.space-2;
                             cross-axis-alignment: center;
                             Rectangle {
-                                width: Shell.activity-tab == "activity" ? 92px : 74px;
+                                preferred-width: Shell.activity-tab == "activity" ? 92px : 74px;
+                                min-width: 0px;
                                 height: 26px;
                                 border-radius: Theme.radius-sm;
                                 background: Shell.activity-tab == "activity" ? Theme.hover : transparent;
@@ -986,6 +1003,7 @@ export component App inherits Window {
                                         background: Theme.accent-text;
                                     }
                                     Text {
+                                        min-width: 0px;
                                         text: @tr("Activity");
                                         color: Shell.activity-tab == "activity" ? Theme.text : Theme.text-secondary;
                                         font-size: Theme.font-sm;
@@ -999,7 +1017,8 @@ export component App inherits Window {
                                 }
                             }
                             Rectangle {
-                                width: Shell.activity-local-total > 0 ? 104px : 64px;
+                                preferred-width: Shell.activity-local-total > 0 ? 104px : 64px;
+                                min-width: 0px;
                                 height: 26px;
                                 border-radius: Theme.radius-sm;
                                 background: Shell.activity-tab == "models" ? Theme.hover : transparent;
@@ -1019,6 +1038,7 @@ export component App inherits Window {
                                         background: (Shell.activity-local-total > 0 && Shell.activity-local-ready < Shell.activity-local-total) || Shell.activity-vision-total > Shell.activity-vision-ready ? Theme.warn-yellow : Theme.ok-green;
                                     }
                                     Text {
+                                        min-width: 0px;
                                         text: @tr("Setup");
                                         color: Shell.activity-tab == "models" ? Theme.text : Theme.text-secondary;
                                         font-size: Theme.font-sm;
@@ -1026,6 +1046,7 @@ export component App inherits Window {
                                         vertical-alignment: center;
                                     }
                                     if Shell.activity-local-total > 0: Text {
+                                        min-width: 0px;
                                         text: Shell.activity-local-ready + "/" + Shell.activity-local-total;
                                         color: Theme.text-dim;
                                         font-size: Theme.font-xs;
@@ -1042,6 +1063,7 @@ export component App inherits Window {
                                 background: transparent;
                             }
                             Rectangle {
+                                min-width: 0px;
                                 height: 20px;
                                 border-radius: 10px;
                                 border-width: 1px;
@@ -1052,6 +1074,7 @@ export component App inherits Window {
                                     padding-right: Theme.space-2;
                                     alignment: center;
                                     Text {
+                                        min-width: 0px;
                                         text: Shell.activity-pill-label;
                                         color: Shell.activity-pill-tone == "error" ? Theme.warn-red
                                             : Shell.activity-pill-tone == "warn" ? Theme.warn-yellow

@@ -122,7 +122,8 @@ pub fn cell_step(width: i64, delta: i64) -> i64 {
     let at = (cell_index(width) as i64 + delta.signum()).clamp(0, last);
     CELL_STEPS[at as usize]
 }
-/// A lone album is capped at this many cells, then centred, so one card is not a wall.
+/// A lone album is capped at this many cells, then drawn at the left edge
+/// of its row like every other card, so one card is not a wall.
 pub const LONE_SCALE: f64 = 1.5;
 
 /// The shortest track: the slider's cell, but never under a readable card.
@@ -169,7 +170,8 @@ pub fn grid_group_columns(content_width: f64, cell: i64, gap: f64, group_len: us
 /// cells ([`lone_card_width`]): the slider's cell is the size the person
 /// chose, and an uncapped stretch turns a two-album group at 1440 px into
 /// 568 px billboards whose second group starts below the fold. A lone
-/// album is capped the same way (the shell centres it).
+/// album is capped the same way and left-anchored in its row (the wall
+/// draws every card from the left edge; leftover space stays right).
 pub fn grid_group_card_width(content_width: f64, cell: i64, gap: f64, group_len: usize) -> i64 {
     let fit = grid_columns(content_width, cell, gap);
     let columns = grid_group_columns(content_width, cell, gap, group_len);
@@ -255,7 +257,8 @@ pub fn card_nav_target(
     }
 }
 
-/// The cap for a group holding one album: at most one and a half cells, centred.
+/// The cap for a group holding one album: at most one and a half cells,
+/// left-anchored in the row (no centring offset).
 pub fn lone_card_width(cell: i64) -> f64 {
     cell as f64 * LONE_SCALE
 }
@@ -1508,12 +1511,31 @@ mod tests {
     }
 
     #[test]
-    fn a_lone_album_is_capped_at_one_and_a_half_cells_and_centred_in_its_row() {
+    fn a_lone_album_is_capped_at_one_and_a_half_cells_and_left_anchored_in_its_row() {
         assert_eq!(LONE_SCALE, 1.5);
         assert_eq!(lone_card_width(340), 510.0);
         assert_eq!(lone_card_width(420), 630.0);
-        // The CSS that centres it (a 1.5-cell cap, full-row span) lives in the
-        // Slint layout now; the cap itself is pinned here.
+        // Left-anchored at every window size: the wall draws a lone card
+        // at x 0 of its row (never centred), so its right edge is just
+        // the capped width and the leftover space stays on the right.
+        // Content widths are the stage's (window minus the 248 px
+        // sidebar and the zone's pipes): 900 -> ~610, 1440 -> ~1152,
+        // and a large desktop -> 2280.
+        for content in [610.0, 1152.0, 2280.0] {
+            assert_eq!(
+                grid_group_columns(content, 340, 16.0, 1),
+                1,
+                "one track for a lone album at content {content}"
+            );
+            let card = grid_group_card_width(content, 340, 16.0, 1);
+            assert_eq!(card, 510, "the 1.5-cell cap at content {content}");
+            assert!(
+                card <= content as i64,
+                "a left-anchored lone card fits content {content}: right edge {card}"
+            );
+        }
+        // The cap itself is pinned here; the x 0 placement is the Slint
+        // wall's (CardWall draws every card from its column, lone or not).
     }
 
     #[test]
