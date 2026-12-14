@@ -573,6 +573,10 @@ impl InspectorCtl {
         let Some(job_id) = self.selected_job() else {
             return;
         };
+        // A fresh entry read must win over an older periodic read that was
+        // still running when this album was reopened.
+        self.payload_token
+            .set(self.payload_token.get().wrapping_add(1));
         let row = self.job_row(job_id);
         let started = Instant::now();
         let Ok(review) = engine.review(job_id) else {
@@ -1887,6 +1891,63 @@ mod tests {
             ctl.state().kind,
             ReviewKind::Portrait,
             "metadata follows the latest jobs row even with an equal payload"
+        );
+    }
+
+    #[test]
+    fn an_entry_refresh_invalidates_an_older_periodic_payload() {
+        let engine = Arc::new(TwoAlbums {
+            first: Review::default(),
+            second: Review::default(),
+            first_profile: std::sync::Mutex::new("motorsport".to_string()),
+            second_profile: "motorsport".to_string(),
+            reviews: std::sync::atomic::AtomicUsize::new(0),
+            delay: std::sync::Mutex::new(None),
+        });
+        let app = testing::window();
+        app.global::<crate::AppState>().set_page("review".into());
+        app.global::<Shell>().set_insp_live(true);
+        app.global::<Shell>().set_insp_hidden(false);
+        let ctl = install_over(
+            &app,
+            job(),
+            settings(),
+            Review::default(),
+            Some(engine),
+            None,
+            false,
+        );
+        let old_token = ctl.payload_token.get();
+        let edit_seq = ctl.edit_seq.get();
+        ctl.payload_inflight.set(true);
+        ctl.refresh_payload();
+        assert_ne!(ctl.payload_token.get(), old_token);
+
+        let stale = review();
+        let facts = review::build_facts(&stale);
+        let keepers = stacks::keeper_ids(&stale.frames, &facts);
+        let all_stacks = stacks::build_stacks(&stale.frames, &facts, &keepers, &stale.frames, false);
+        assert!(!ctl.apply_async_reply(
+            ctl.instance,
+            old_token,
+            1,
+            edit_seq,
+            Some(LoadedPayload {
+                row: Some(job()),
+                review: stale,
+                facts,
+                keepers,
+                stacks: all_stacks,
+                kind: ReviewKind::Motorsport,
+            }),
+        ));
+        assert!(
+            ctl.state().review.frames.is_empty(),
+            "the fresh entry payload wins"
+        );
+        assert!(
+            !ctl.payload_inflight.get(),
+            "the old request still releases its marker"
         );
     }
 
