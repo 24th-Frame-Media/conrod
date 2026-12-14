@@ -4,9 +4,12 @@
 //! slow call. The timer below owns one 25 ms beat for the window's lifetime;
 //! it prints only gaps over 150 ms, with the page, and never any file path.
 //! The span helper is called after a suspected block; it prints only spans
-//! over 150 ms. Unset, `install` starts nothing and `span` costs one env
-//! lookup at the call site.
+//! over 150 ms. A bounded posted-callback probe measures dispatch latency
+//! (post → UI callback), which the timer interval alone cannot. Unset,
+//! `install` starts nothing and `span` costs one env lookup at the call site.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use slint::{ComponentHandle, Timer, TimerMode};
@@ -20,14 +23,48 @@ const TICK: Duration = Duration::from_millis(25);
 const GAP: Duration = Duration::from_millis(150);
 /// A read/apply/rebuild span must be substantial to be logged.
 const SPAN: Duration = Duration::from_millis(150);
+/// How often the posted-callback probe asks (one in flight at a time).
+const POST_EVERY: Duration = Duration::from_millis(50);
 
 fn enabled() -> bool {
     std::env::var_os("CONROD_UI_TRACE").is_some()
 }
 
-/// Start the window's gap timer; `None` when tracing is off. The caller holds
-/// the timer for the window's lifetime so the beat stops with the loop.
-pub fn install(app: &App) -> Option<Timer> {
+/// What the window owns while tracing: the gap timer and the posted probe
+/// thread. Dropping it signals the probe to stop, joins it (the stop wakes
+/// its timed wait at once), and prints one bounded summary line.
+pub struct TraceGuard {
+    _timer: Timer,
+    stop: Option<crossbeam_channel::Sender<()>>,
+    probe: Option<std::thread::JoinHandle<()>>,
+    stats: Arc<Mutex<ProbeStats>>,
+}
+
+#[derive(Default)]
+struct ProbeStats {
+    dispatched: u64,
+    max_ms: u128,
+}
+
+impl Drop for TraceGuard {
+    fn drop(&mut self) {
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+        if let Some(probe) = self.probe.take() {
+            let _ = probe.join();
+        }
+        let stats = self.stats.lock().unwrap_or_else(|e| e.into_inner());
+        eprintln!(
+            "Conrod trace: posted probe done dispatched={} max={} ms",
+            stats.dispatched, stats.max_ms
+        );
+    }
+}
+
+/// Start the window's gap timer and posted probe; `None` (and no thread) when
+/// tracing is off. The caller holds the guard for the window's lifetime.
+pub fn install(app: &App) -> Option<TraceGuard> {
     if !enabled() {
         return None;
     }
@@ -50,7 +87,57 @@ pub fn install(app: &App) -> Option<Timer> {
             gap.as_millis()
         );
     });
-    Some(timer)
+
+    let (stop_tx, stop_rx) = crossbeam_channel::bounded::<()>(1);
+    let stats = Arc::new(Mutex::new(ProbeStats::default()));
+    let probe = {
+        let weak = app.as_weak();
+        let stats = stats.clone();
+        std::thread::Builder::new()
+            .name("conrod-ui-trace".into())
+            .spawn(move || {
+                let inflight = Arc::new(AtomicBool::new(false));
+                while stop_rx.recv_timeout(POST_EVERY).is_err() {
+                    if inflight
+                        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                        .is_err()
+                    {
+                        continue;
+                    }
+                    let posted = Instant::now();
+                    let weak = weak.clone();
+                    let inflight = inflight.clone();
+                    let stats = stats.clone();
+                    let result = slint::invoke_from_event_loop(move || {
+                        let delay = posted.elapsed();
+                        inflight.store(false, Ordering::Release);
+                        let mut stats = stats.lock().unwrap_or_else(|e| e.into_inner());
+                        stats.dispatched += 1;
+                        stats.max_ms = stats.max_ms.max(delay.as_millis());
+                        if delay >= GAP {
+                            if let Some(app) = weak.upgrade() {
+                                eprintln!(
+                                    "Conrod trace: posted-delay {} ms page={}",
+                                    delay.as_millis(),
+                                    app.global::<crate::AppState>().get_page()
+                                );
+                            }
+                        }
+                    });
+                    if result.is_err() {
+                        inflight.store(false, Ordering::Release);
+                    }
+                }
+            })
+            .ok();
+    };
+
+    Some(TraceGuard {
+        _timer: timer,
+        stop: Some(stop_tx),
+        probe,
+        stats,
+    })
 }
 
 /// Log a read/apply/rebuild span over the threshold; no-op when tracing is
