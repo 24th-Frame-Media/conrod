@@ -248,6 +248,14 @@ mod tests {
     fn a_burst_of_arrows_keeps_only_the_newest_asks() {
         let (warmer, made, gate) = made_warmer();
         warmer.warm(&[1]);
+        // Wait until the worker has taken frame 1 out of the queue. Without
+        // this handshake a fast producer could evict it before the worker
+        // was scheduled, making the first-frame assertion nondeterministic.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while warmer.pending() != 1 {
+            assert!(Instant::now() < deadline, "the worker never took frame 1");
+            std::thread::yield_now();
+        }
         // Frame 1 is held; a fast walk queues ids 2..=20. The queue keeps
         // its newest MAX_QUEUE asks, so the worker cannot decode a backlog.
         warmer.warm(&(2..=20).collect::<Vec<_>>());
