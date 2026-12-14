@@ -522,6 +522,22 @@ thread_local! {
     static LIVE: std::cell::RefCell<Option<Live>> = const { std::cell::RefCell::new(None) };
 }
 
+/// Whether the window is the viewer's explicit QA page (`--page loupe-demo`
+/// or `--page compare-demo`). Such a page owns its mock burst. Review's body
+/// is installed at adoption on every run and publishes its album feed into
+/// the same viewer slot; on a demo page that feed used to replace the demo
+/// rows and then take the "viewer hidden" branch (the page is not Review's
+/// `review` route), clearing the only picture the demo had: a black stage
+/// behind the album feed's caption and a black strip.
+pub(crate) fn demo_page(app: &App, view: &str) -> bool {
+    let page = app.global::<crate::AppState>().get_page();
+    match view {
+        "loupe" => page == "loupe-demo",
+        "compare" => page == "compare-demo",
+        _ => false,
+    }
+}
+
 /// Whether a Review subview is the page on screen: a feed still updates the
 /// models when it is not, but does not decode pictures nobody sees.
 pub(crate) fn viewer_shown(app: &App, view: &str) -> bool {
@@ -615,6 +631,12 @@ pub fn feed(app: &App, rows: &[FrameRow], selected: i64) -> bool {
     let Some(live) = LIVE.with(|live| live.borrow().clone()) else {
         return false;
     };
+    // The explicit demo page owns its mock burst: Review's adoption feed must
+    // not replace it, or the only picture it opened is cleared (see
+    // [`demo_page`]). Still report the feed as taken so Review does not retry.
+    if demo_page(app, "loupe") {
+        return true;
+    }
     let wanted = signature(rows);
     let rebuild = {
         let inner = lock(&live.shared);
@@ -1204,15 +1226,27 @@ fn install_inner(app: &App, demo_frames: Option<usize>, zoom_preset: Option<&str
     // The loupe's own folder: the mock engine paints `conrod-mock/images`
     // for the other demo pages, and two painters of one JPEG would race.
     let dir = std::env::temp_dir().join("conrod-mock").join("loupe");
-    // No background pass: the demo paints just its frames. Off the loop
-    // thread, detached: painting synchronously here parked the event loop
-    // for seconds at adoption (every run installs this controller), long
-    // enough that the backend's first-window creation — which waits on a
-    // 500 ms appearance timer the parked loop cannot fire — never happened
-    // and no window was ever mapped (L81). Frames land by rename and are
-    // skipped when already painted, so a decode never sees a half-written
-    // JPEG and a repeat launch paints nothing.
+    // No background pass: the demo paints just its frames. The small
+    // first-pass thumbnails are painted below, synchronously; the full views
+    // are detached (L81). Painting everything synchronously here parked the
+    // event loop for seconds at adoption (every run installs this
+    // controller), long enough that the backend's first-window creation —
+    // which waits on a 500 ms appearance timer the parked loop cannot fire —
+    // never happened and no window was ever mapped. Frames land by rename
+    // and are skipped when already painted, so a decode never sees a
+    // half-written JPEG and a repeat launch paints nothing.
     let library = Library::new(dir, FIRST_ID, 0);
+    // The cold demo's first open resolves through `decoded_view`, which
+    // falls back to a thumbnail while its view is unpainted. The detached
+    // painters below have not written even the first thumb when
+    // `open_frame` runs, so the open failed once into a blank stage. Paint
+    // the small first-pass thumbnails here, synchronously: the expensive
+    // 3000 × 2000 views stay detached (L81) and are skipped when present.
+    if count > 0 {
+        if let Err(error) = library.render_thumbs(FIRST_ID, count) {
+            eprintln!("Conrod loupe demo: painting thumbnails: {error}");
+        }
+    }
     let painters = std::thread::available_parallelism()
         .map(|cores| (cores.get() / 4).clamp(1, 4))
         .unwrap_or(1)
@@ -1926,6 +1960,30 @@ mod tests {
         std::fs::write(&view, b"x").unwrap();
         assert_eq!(decoded_view(&view, 1004), view, "the painted view wins");
         assert_eq!(decoded_view(&thumb, 1004), view, "and upgrades the thumbnail row");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_cold_demo_opens_from_the_thumbnails_its_install_painted() {
+        // The cold `--page loupe-demo` start: no view exists when
+        // `open_frame` runs, so the open used to fail black. The installer
+        // paints the strip's thumbnails first now; the viewer's resolver
+        // must find each row's thumbnail while its view is still unpainted.
+        let dir = std::env::temp_dir().join(format!("conrod-cold-loupe-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let library = Library::new(dir.clone(), FIRST_ID, 0);
+        library.render_thumbs(FIRST_ID, 3).unwrap();
+        let rows = rows(&library, 3);
+        for row in &rows {
+            assert!(
+                !std::path::Path::new(&library.view(row.id)).exists(),
+                "the full view is still on the background pass: {}",
+                row.id
+            );
+            let decoded = decoded_view(&row.view, row.id);
+            assert_eq!(decoded, PathBuf::from(library.thumb(row.id)));
+            assert!(image::open(&decoded).is_ok(), "the open can decode it");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
