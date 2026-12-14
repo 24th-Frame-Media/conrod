@@ -63,6 +63,14 @@ pub struct Ctl {
     last_revision: Cell<i32>,
     stopping: Cell<bool>,
     was_open: Cell<bool>,
+    /// The panel inputs last published, so an unchanged heartbeat rebuilds
+    /// and reassigns nothing.
+    published: Cell<Option<u64>>,
+    /// Refetched rows landed: the jobs and model panels must follow them.
+    jobs_ver: Cell<u64>,
+    models_ver: Cell<u64>,
+    #[cfg(test)]
+    publishes: Cell<u32>,
 }
 
 pub fn install(app: &App, exec: Rc<RefCell<Option<Exec>>>) -> Rc<Ctl> {
@@ -76,6 +84,11 @@ pub fn install(app: &App, exec: Rc<RefCell<Option<Exec>>>) -> Rc<Ctl> {
         last_revision: Cell::new(i32::MIN),
         stopping: Cell::new(false),
         was_open: Cell::new(false),
+        published: Cell::new(None),
+        jobs_ver: Cell::new(0),
+        models_ver: Cell::new(0),
+        #[cfg(test)]
+        publishes: Cell::new(0),
     });
     wire(&ctl);
     ctl
@@ -203,7 +216,10 @@ impl Ctl {
         }
         self.maybe_refetch_jobs(app, revision, opened_now);
         self.maybe_refetch_models(app, opened_now);
-        self.publish(app);
+        let inputs = inputs(app, self);
+        if self.published.get() != Some(inputs) {
+            self.publish(app);
+        }
     }
 
     fn maybe_refetch_jobs(&self, app: &App, revision: i32, opened_now: bool) {
@@ -233,6 +249,7 @@ impl Ctl {
                         // Replies land on the window thread, where the
                         // controller registry lives.
                         if let Some(ctl) = ACTIVITY.with(|slot| slot.borrow().clone()) {
+                            ctl.jobs_ver.set(ctl.jobs_ver.get().wrapping_add(1));
                             ctl.publish_albums(app);
                             ctl.publish(app);
                         }
@@ -265,6 +282,7 @@ impl Ctl {
                     if let Ok(models) = serde_json::from_value::<Vec<ModelInfo>>(Value::Array(rows)) {
                         *store.lock().unwrap_or_else(|e| e.into_inner()) = models;
                         if let Some(ctl) = ACTIVITY.with(|slot| slot.borrow().clone()) {
+                            ctl.models_ver.set(ctl.models_ver.get().wrapping_add(1));
                             ctl.publish(app);
                         }
                     }
@@ -413,7 +431,87 @@ impl Ctl {
         shell.set_activity_vision_total(groups.vision.len() as i32);
         shell.set_activity_optional_ready(groups.optional.iter().filter(|m| m.ready).count() as i32);
         shell.set_activity_optional_total(groups.optional.len() as i32);
+        #[cfg(test)]
+        self.publishes.set(self.publishes.get().wrapping_add(1));
+        self.published.set(Some(inputs(app, self)));
     }
+}
+
+/// A fingerprint of every input `publish` reads. The heartbeat runs four
+/// times a second; an unchanged panel must not rebuild and reassign every
+/// model (which dirties the sidebar and repaints the window) for nothing.
+fn inputs(app: &App, ctl: &Ctl) -> u64 {
+    use std::hash::{Hash, Hasher};
+
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    let status = app.global::<Status>();
+    status.get_revision().hash(&mut hash);
+    status.get_active_job().hash(&mut hash);
+    status.get_has_scan().hash(&mut hash);
+    let scan = status.get_scan();
+    scan.job.hash(&mut hash);
+    scan.errors.hash(&mut hash);
+    for at in 0..scan.error_samples.row_count() {
+        scan.error_samples
+            .row_data(at)
+            .unwrap_or_default()
+            .as_str()
+            .hash(&mut hash);
+    }
+    for task in status.get_tasks().iter() {
+        task.id.hash(&mut hash);
+        task.label.as_str().hash(&mut hash);
+        task.state.as_str().hash(&mut hash);
+        task.done.hash(&mut hash);
+        task.total.hash(&mut hash);
+    }
+    for id in status.get_queue().iter() {
+        id.hash(&mut hash);
+    }
+    for operation in status.get_operations().iter() {
+        operation.as_str().hash(&mut hash);
+    }
+    for line in status.get_log().iter() {
+        line.as_str().hash(&mut hash);
+    }
+    let shell = app.global::<Shell>();
+    shell.get_activity_open().hash(&mut hash);
+    shell.get_activity_tab().as_str().hash(&mut hash);
+    ctl.stopping.get().hash(&mut hash);
+    app.global::<crate::AppState>()
+        .get_page()
+        .as_str()
+        .hash(&mut hash);
+    app.global::<ScanState>()
+        .get_album()
+        .as_str()
+        .hash(&mut hash);
+    app.global::<IdentifyState>()
+        .get_album()
+        .as_str()
+        .hash(&mut hash);
+    let live = app.global::<ScanLive>();
+    live.get_job_id().hash(&mut hash);
+    live.get_state().as_str().hash(&mut hash);
+    live.get_stage().as_str().hash(&mut hash);
+    live.get_done().hash(&mut hash);
+    live.get_total().hash(&mut hash);
+    live.get_eta_s().to_bits().hash(&mut hash);
+    let overall = live.get_overall();
+    overall.done.to_bits().hash(&mut hash);
+    overall.total.to_bits().hash(&mut hash);
+    overall.fraction.to_bits().hash(&mut hash);
+    overall.eta_confident.hash(&mut hash);
+    let stages = live.get_stages();
+    for at in 0..stages.row_count() {
+        if let Some(stage) = stages.row_data(at) {
+            stage.id.as_str().hash(&mut hash);
+            stage.parked.hash(&mut hash);
+        }
+    }
+    ctl.jobs_ver.get().hash(&mut hash);
+    ctl.models_ver.get().hash(&mut hash);
+    hash.finish()
 }
 
 thread_local! {
@@ -1039,5 +1137,51 @@ mod tests {
         app.window().dispatch_event(WindowEvent::PointerMoved {
             position: slint::LogicalPosition::new(0.0, 0.0),
         });
+    }
+
+    /// L83: `refresh` used to rebuild and reassign every model on every
+    /// 250 ms heartbeat, even when no engine data had moved, dirtying the
+    /// sidebar and its repaint for nothing. Only a real input change may
+    /// publish.
+    #[test]
+    fn an_unchanged_heartbeat_republishes_nothing() {
+        let app = window();
+        app.window().set_size(slint::LogicalSize::new(1440.0, 920.0));
+        let shell0 = app.global::<Shell>();
+        shell0.set_side_live(true);
+        shell0.set_side_hidden(false);
+        let exec_cell: Rc<RefCell<Option<Exec>>> = Rc::new(RefCell::new(None));
+        let ctl = install(&app, exec_cell);
+        register(&ctl);
+
+        ctl.refresh(&app);
+        assert_eq!(ctl.publishes.get(), 1, "the first heartbeat fills the panel");
+        for _ in 0..20 {
+            ctl.refresh(&app);
+        }
+        assert_eq!(
+            ctl.publishes.get(),
+            1,
+            "an unchanged heartbeat rebuilds nothing"
+        );
+
+        let status = app.global::<Status>();
+        status.set_revision(status.get_revision() + 1);
+        ctl.refresh(&app);
+        assert_eq!(
+            ctl.publishes.get(),
+            2,
+            "a status revision republishes"
+        );
+
+        let live = app.global::<ScanLive>();
+        live.set_job_id(9);
+        live.set_state("running".into());
+        ctl.refresh(&app);
+        assert_eq!(
+            ctl.publishes.get(),
+            3,
+            "a live scan step republishes"
+        );
     }
 }

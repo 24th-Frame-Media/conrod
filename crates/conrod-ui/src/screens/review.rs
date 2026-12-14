@@ -655,7 +655,7 @@ fn viewer_rows(
             .push(detection);
     }
     let mut rows = Vec::with_capacity(visible.len());
-    let mut missing_previews: Vec<i64> = Vec::new();
+    let mut warm: Option<i64> = None;
     for frame in visible {
         let Some(row) = model.rows.get(&frame.id) else {
             continue;
@@ -685,8 +685,8 @@ fn viewer_rows(
         // JPEG encode per frame), and running that here for every frame
         // in a real album parked the window's thread for minutes at
         // start-up — before the first frame was ever drawn, so no window
-        // showed at all (L81). Missing previews are queued for a
-        // background pass below; until one lands the loupe shows the
+        // showed at all (L81). The one missing preview on show is made
+        // in the background below; until it lands the loupe shows the
         // thumbnail, and its resolver upgrades to the cached view once
         // the file exists.
         let view = frame
@@ -695,8 +695,8 @@ fn viewer_rows(
             .map(std::path::PathBuf::from)
             .or_else(|| api.preview_path_cached(frame.id))
             .unwrap_or_else(|| thumb.clone());
-        if frame.preview_path.is_none() && view == thumb {
-            missing_previews.push(frame.id);
+        if warm.is_none() && Some(frame.id) == current.map(|frame| frame.id) {
+            warm = warm_preview(Some(frame), view == thumb);
         }
         let burst = burst_at.get(&burst_key(frame)).map(|at| (at + 1, bursts));
         rows.push(loupe_ctl::FrameRow {
@@ -726,21 +726,28 @@ fn viewer_rows(
                 .collect()
         })
         .unwrap_or_default();
-    // Make the missing previews in the background (see the row loop):
-    // one detached pass over the album, generating and caching each, so
-    // the loupe's resolver finds the cached view on a later open. A
-    // repeat pass is a stat per frame in the engine.
-    if !missing_previews.is_empty() {
+    // Warm only the frame on show (see the row loop): one detached decode,
+    // never a pass over the album. A pass decoded every missing view in
+    // order — hours of RAW decodes, gigabytes of cache, and one "Loading
+    // preview" task after another in the status area — for frames the user
+    // might never open.
+    if let Some(id) = warm {
         let api = api.clone();
         let _ = std::thread::Builder::new()
             .name("conrod-preview-gen".into())
             .spawn(move || {
-                for id in missing_previews {
-                    let _ = api.preview_path(id);
-                }
+                let _ = api.preview_path(id);
             });
     }
     (rows, stack_ids)
+}
+
+/// The frame on show, when its preview still has to be made: the only one a
+/// row pass warms. `None` once it has a preview path, or when the cached view
+/// already stood in for the thumbnail (`view_is_thumb` is false).
+fn warm_preview(current: Option<&Frame>, view_is_thumb: bool) -> Option<i64> {
+    let frame = current?;
+    (view_is_thumb && frame.preview_path.is_none()).then_some(frame.id)
 }
 
 /// The burst of cached `rows` holding `id`, in shooting order: the stack a
@@ -2679,6 +2686,7 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Mutex;
+    use std::time::{Duration, Instant};
 
     use conrod_view::review_types::ReviewDetection;
     use slint::platform::{PointerEventButton, WindowEvent};
@@ -2744,6 +2752,8 @@ mod tests {
         review: Mutex<Review>,
         calls: Mutex<Vec<(String, Value)>>,
         fail: Mutex<Vec<i64>>,
+        /// The frames a row pass asked the engine to warm.
+        previews: Mutex<Vec<i64>>,
     }
 
     impl Recorder {
@@ -2752,6 +2762,7 @@ mod tests {
                 review: Mutex::new(review),
                 calls: Mutex::new(Vec::new()),
                 fail: Mutex::new(Vec::new()),
+                previews: Mutex::new(Vec::new()),
             })
         }
 
@@ -2811,7 +2822,11 @@ mod tests {
         fn thumb_path(&self, _image: i64) -> Option<PathBuf> {
             None
         }
-        fn preview_path(&self, _image: i64) -> Option<PathBuf> {
+        fn preview_path(&self, image: i64) -> Option<PathBuf> {
+            self.previews
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(image);
             None
         }
         fn crop_path(&self, _detection: i64) -> Option<PathBuf> {
@@ -2832,8 +2847,46 @@ mod tests {
         }
     }
 
-    fn page(engine: Arc<Recorder>) -> (App, Rc<ReviewCtl>) {
-        let app = window();
+    /// L83: the row pass used to warm every missing preview in the album,
+    /// decoding RAW files in the background for hours and leaving a
+    /// "Loading preview" task in the activity block the whole time. One feed
+    /// now asks for the frame on show only.
+    #[test]
+    fn a_viewer_feed_warms_only_the_frame_on_show() {
+        let engine = Recorder::new(review());
+        let api = Api::new(engine.clone());
+        let model = Model::new(7, review(), "bursts", "frame");
+        let visible = model.visible();
+        let current = visible
+            .iter()
+            .find(|frame| frame.id == 3)
+            .expect("frame 3 is visible");
+        let _ = viewer_rows(&model, &api, &visible, Some(current));
+        // The warm is detached; wait for its one call.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while engine
+            .previews
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_empty()
+        {
+            assert!(
+                Instant::now() < deadline,
+                "the warm pass never reached the engine"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(
+            *engine
+                .previews
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()),
+            vec![3],
+            "only the frame on show, not the album"
+        );
+    }
+
+    fn page(engine: Arc<Recorder>) -> (App, Rc<ReviewCtl>) {        let app = window();
         app.window().set_size(LogicalSize::new(1440.0, 920.0));
         app.global::<AppState>().set_page("review".into());
         app.global::<Shell>().set_review_view("grid".into());
