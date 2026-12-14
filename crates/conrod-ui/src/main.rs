@@ -1082,9 +1082,6 @@ struct ShellState {
     albums_tx: Option<crossbeam_channel::Sender<u64>>,
     albums_rx: Option<crossbeam_channel::Receiver<AlbumsReply>>,
     albums_inflight: bool,
-    /// A forced refresh asked while a read was in flight: dispatch a fresh
-    /// read when the reply lands instead of dropping or applying stale rows.
-    albums_pending_force: bool,
     /// Bumped per dispatch and per synchronous forced read; replies carrying
     /// an older generation are dropped.
     albums_gen: u64,
@@ -1125,7 +1122,6 @@ impl ShellState {
             albums_tx: None,
             albums_rx: None,
             albums_inflight: false,
-            albums_pending_force: false,
             albums_gen: 0,
             strip_hidden_sync: None,
         }
@@ -1203,23 +1199,15 @@ fn apply_albums(app: &App, reply: &serde_json::Value) {
     }
 }
 
-/// Drain completed worker replies on the window thread. A reply superseded
-/// by a forced refresh is dropped and a fresh read dispatched instead, so a
-/// forced refresh is never lost and stale rows never resurrect.
+/// Drain completed worker replies on the window thread. A reply whose
+/// generation was superseded (a forced read landed meanwhile) is dropped:
+/// stale rows never resurrect over the fresh ones.
 fn drain_albums(app: &App, state: &mut ShellState) {
     let Some(rx) = state.albums_rx.clone() else {
         return;
     };
     while let Ok(reply) = rx.try_recv() {
         state.albums_inflight = false;
-        if state.albums_pending_force {
-            state.albums_pending_force = false;
-            let Some(engine) = state.engine.clone() else {
-                return;
-            };
-            dispatch_albums(state, engine, Instant::now());
-            continue;
-        }
         if reply.gen != state.albums_gen {
             continue;
         }
@@ -1458,10 +1446,14 @@ fn apply_layout(app: &App, state: &mut ShellState) {
 }
 
 /// Re-read the sidebar's album list from the engine. The periodic tick path
-/// runs the (measured ~190 ms) `jobs` read on the one coalesced worker and
-/// applies the reply here, drained at the top of every call; `open_job` and
-/// friends force it first, so routing reads fresh status — synchronously
-/// when no read is in flight, and coalesced to a fresh dispatch when one is.
+/// (`force == false`) always runs the (measured ~190 ms) `jobs` read on the
+/// one coalesced worker and applies the reply here, drained at the top of
+/// every call. Forced callers (`open_job` and friends) keep their read-now
+/// routing contract: a synchronous fresh read, even while a periodic read
+/// is in flight — the in-flight reply's generation is invalidated first and
+/// dropped when drained, and the in-flight marker stays until then so no
+/// overlapping periodic read queues. That rare forced entry read can still
+/// block the window; it is the remaining entry path, not the recurring one.
 /// Without the engine (tests, the first frames) this is a no-op and the
 /// seeded list stands.
 fn refresh_albums(app: &App, state: &mut ShellState, force: bool) {
@@ -1478,20 +1470,18 @@ fn refresh_albums(app: &App, state: &mut ShellState, force: bool) {
     let Some(engine) = state.engine.clone() else {
         return;
     };
-    if state.albums_inflight {
-        if force {
-            state.albums_pending_force = true;
-        }
-        return;
-    }
-    state.albums_at = Some(now);
     if force {
-        // No read in flight: routing callers get the engine's rows now.
+        // Invalidate any in-flight worker reply before reading fresh, so it
+        // can never overwrite these rows when drained.
         state.albums_gen = state.albums_gen.wrapping_add(1);
+        state.albums_at = Some(now);
         let Ok(reply) = engine.call("jobs", serde_json::json!({})) else {
             return;
         };
         apply_albums(app, &reply);
+        return;
+    }
+    if state.albums_inflight {
         return;
     }
     dispatch_albums(state, engine, now);
@@ -2893,11 +2883,13 @@ mod tests {
         fn call(&self, action: &str, _args: serde_json::Value) -> anyhow::Result<serde_json::Value> {
             Ok(match action {
                 "jobs" => {
-                    self.calls
-                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    // Capture the answer first, then count and hold: seeing
+                    // `calls >= 1` proves this read holds the old answer.
                     let jobs = serde_json::Value::Array(
                         self.jobs.lock().unwrap_or_else(|e| e.into_inner()).clone(),
                     );
+                    self.calls
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     if let Some(delay) =
                         *self.delay.lock().unwrap_or_else(|e| e.into_inner())
                     {
@@ -3414,13 +3406,13 @@ mod tests {
         assert_eq!(app.global::<AppState>().get_page(), "scan");
     }
 
-    /// A held periodic jobs read must not hold the tick, and a forced
-    /// refresh asked during it must land fresh afterwards, not be dropped:
-    /// the held reply's older rows must not resurrect over the new answer.
+    /// A held periodic read must not hold the tick, and a forced routing
+    /// read during it must still route on fresh rows — then the late held
+    /// reply must not revert them.
     #[test]
-    fn a_held_periodic_jobs_read_returns_and_a_forced_refresh_is_not_lost() {
+    fn a_forced_open_routes_fresh_while_a_periodic_read_is_held() {
         let (app, state, fake) =
-            shell_with_jobs(vec![job_json(1, "One", "done", 10, 1.0)]);
+            shell_with_jobs(vec![job_json(2, "Two", "done", 20, 2.0)]);
         *fake.delay.lock().unwrap_or_else(|e| e.into_inner()) =
             Some(Duration::from_millis(300));
         let labels = |app: &App| {
@@ -3435,27 +3427,42 @@ mod tests {
         refresh_albums(&app, &mut state.borrow_mut(), false);
         assert!(
             at.elapsed() < Duration::from_millis(150),
-            "the tick queues the read, it does not wait for it"
+            "the periodic tick queues the read, it does not wait for it"
         );
-        assert!(labels(&app).is_empty(), "nothing applied while held");
-
-        // The album list changes under the held read; a forced refresh now
-        // cannot sync (one read in flight) and must coalesce, not drop.
-        *fake.jobs.lock().unwrap_or_else(|e| e.into_inner()) =
-            vec![job_json(2, "Two fresh", "done", 20, 2.0)];
-        let at = Instant::now();
-        refresh_albums(&app, &mut state.borrow_mut(), true);
-        assert!(at.elapsed() < Duration::from_millis(150));
-
-        let deadline = Instant::now() + Duration::from_secs(3);
-        while labels(&app) != ["Two fresh"] {
-            refresh_albums(&app, &mut state.borrow_mut(), false);
-            assert!(Instant::now() < deadline, "the forced refresh never landed");
+        // Handshake: the worker has captured the old ("done") answer.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while fake.calls.load(std::sync::atomic::Ordering::Relaxed) < 1 {
+            assert!(Instant::now() < deadline, "the worker never started");
             std::thread::sleep(Duration::from_millis(5));
         }
+
+        // The album starts scanning under the held read. Opening it forces
+        // a synchronous fresh read and must route to Scan on the new status.
+        *fake.jobs.lock().unwrap_or_else(|e| e.into_inner()) =
+            vec![job_json(2, "Two", "scanning", 25, 2.0)];
+        app.global::<Shell>().invoke_open_job(2);
+        assert_eq!(
+            app.global::<AppState>().get_page(),
+            "scan",
+            "forced routing reads the fresh status, not the held read's"
+        );
+
+        // Release and drain the held reply: its generation was invalidated
+        // by the forced read, so it drops without reverting rows or page.
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            refresh_albums(&app, &mut state.borrow_mut(), false);
+            if !state.borrow().albums_inflight {
+                break;
+            }
+            assert!(Instant::now() < deadline, "the held reply never drained");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(labels(&app), ["Two"]);
+        assert_eq!(app.global::<AppState>().get_page(), "scan");
         assert!(
             fake.calls.load(std::sync::atomic::Ordering::Relaxed) >= 2,
-            "the coalesced forced refresh dispatched a fresh read"
+            "the forced read reached the engine"
         );
     }
 
