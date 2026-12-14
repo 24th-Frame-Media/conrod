@@ -400,6 +400,54 @@ fn open_pane(app: &App, shared: &Shared, previews: &[Arc<PreviewService>], index
         }
     };
     preview.prefetch(&neighbours);
+    // Compare keeps its picture: make this pane's missing RAW view in the
+    // background, one ask per shown pane, never the whole burst.
+    if !crate::screens::loupe_ctl::demo_page(app, "compare") {
+        crate::images::warm::warm(&[id]);
+    }
+}
+
+/// A warmed view file landed: re-open the panes showing that frame, so the
+/// thumbnail fallback they settled on is replaced by the sharp view.
+pub(crate) fn frame_warmed(app: &App, id: i64) {
+    if !crate::screens::loupe_ctl::viewer_shown(app, "compare")
+        || crate::screens::loupe_ctl::demo_page(app, "compare")
+    {
+        return;
+    }
+    let Some(live) = LIVE.with(|live| live.borrow().clone()) else {
+        return;
+    };
+    let touched: Vec<usize> = {
+        let inner = lock(&live.shared);
+        (0..inner.panes.len())
+            .filter(|index| {
+                inner.panes[*index]
+                    .frame
+                    .and_then(|frame| inner.frames.get(frame))
+                    .map(|row| row.id)
+                    == Some(id)
+            })
+            .collect()
+    };
+    if touched.is_empty() {
+        return;
+    }
+    for index in &touched {
+        if let Some(preview) = live.previews.get(*index) {
+            preview.forget(id);
+        }
+    }
+    {
+        let mut inner = lock(&live.shared);
+        for index in touched {
+            if let Some(pane) = inner.panes.get_mut(index) {
+                pane.shown = None;
+                pane.opening = None;
+            }
+        }
+    }
+    rebuild(app, &live.shared, &live.previews);
 }
 
 /// Forget a pane's in-flight mark for `id` (a decode that landed nowhere

@@ -1053,6 +1053,33 @@ fn open_frame(app: &App, shared: &Shared, index: usize, preview: &Arc<PreviewSer
         move || picture_failed(&fail_shared, id),
     );
     preview.prefetch(&neighbours);
+    // Make this frame's missing RAW view in the background; the viewer
+    // keeps painting the thumbnail meanwhile. `frame_warmed` re-opens it
+    // when the file lands, so the sharp view replaces the fallback.
+    if !demo_page(app, "loupe") {
+        crate::images::warm::warm(&[id]);
+    }
+}
+
+/// A warmed view file landed: re-open the frame if it is still the one on
+/// show, forgetting the thumbnail decode the open fell back to.
+pub(crate) fn frame_warmed(app: &App, id: i64) {
+    if !viewer_shown(app, "loupe") || demo_page(app, "loupe") {
+        return;
+    }
+    let Some(live) = LIVE.with(|live| live.borrow().clone()) else {
+        return;
+    };
+    let index = {
+        let inner = lock(&live.shared);
+        inner.frames.iter().position(|row| row.id == id)
+    };
+    let Some(index) = index else { return };
+    if lock(&live.shared).selected != index {
+        return;
+    }
+    live.preview.forget(id);
+    open_frame(app, &live.shared, index, &live.preview);
 }
 
 /// Whether a decoded "full" picture really is the photo at its own size,

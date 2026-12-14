@@ -255,6 +255,13 @@ impl PreviewService {
     pub fn cached_bytes(&self) -> usize {
         lock(&self.inner.lru).bytes()
     }
+
+    /// Forget `id`'s decoded picture, so the next open reads its file again.
+    /// A preview warmed after a thumbnail fallback replaces that fallback
+    /// once the viewer re-opens the frame.
+    pub fn forget(&self, id: i64) {
+        lock(&self.inner.lru).forget(Key::new(id, 0));
+    }
 }
 
 impl Inner {

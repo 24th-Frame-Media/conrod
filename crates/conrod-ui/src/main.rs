@@ -619,6 +619,26 @@ fn run() -> Result<(), String> {
                         // on the tick and before an album opens.
                         shell_state.borrow_mut().engine = Some(engine.clone());
                         *pump.borrow_mut() = Some(Pump::start(engine.clone(), &app));
+                        {
+                            // The one background warmer for the frames the
+                            // viewers actually show. It holds its own engine
+                            // clone until `shutdown` after the event loop.
+                            let cached = engine.clone();
+                            let make = engine.clone();
+                            let weak = app.as_weak();
+                            images::warm::install(
+                                move |id| cached.preview_path_cached(id).is_some(),
+                                move |id| make.preview_path(id).is_some(),
+                                move |id| {
+                                    let weak = weak.clone();
+                                    let _ = slint::invoke_from_event_loop(move || {
+                                        if let Some(app) = weak.upgrade() {
+                                            frame_warmed(&app, id);
+                                        }
+                                    });
+                                },
+                            );
+                        }
                         if let Some(exec) = exec.borrow().as_ref() {
                             settings.load(&app, exec);
                         }
@@ -966,6 +986,9 @@ fn run() -> Result<(), String> {
     drop(adopt);
     drop(tick);
     drop(capture_timer);
+    // Stop the preview warmer before the engine handle and the viewers it
+    // re-opens go: its worker can be inside a RAW decode.
+    images::warm::shutdown();
     drop(_os_pieces);
     // The loupe's and compare's image threads stop with the window's services.
     drop(loupe);
@@ -993,6 +1016,13 @@ fn run() -> Result<(), String> {
         return Err("the snapshot was not written".into());
     }
     Ok(())
+}
+
+/// A warmed view file landed: re-open the frame in whichever viewer still
+/// shows it, replacing the thumbnail fallback with the sharp view.
+fn frame_warmed(app: &App, id: i64) {
+    screens::loupe_ctl::frame_warmed(app, id);
+    screens::compare_ctl::frame_warmed(app, id);
 }
 
 // ── The shell's state and its helpers ──────────────────────────────

@@ -655,7 +655,6 @@ fn viewer_rows(
             .push(detection);
     }
     let mut rows = Vec::with_capacity(visible.len());
-    let mut warm: Option<i64> = None;
     for frame in visible {
         let Some(row) = model.rows.get(&frame.id) else {
             continue;
@@ -685,8 +684,8 @@ fn viewer_rows(
         // JPEG encode per frame), and running that here for every frame
         // in a real album parked the window's thread for minutes at
         // start-up — before the first frame was ever drawn, so no window
-        // showed at all (L81). The one missing preview on show is made
-        // in the background below; until it lands the loupe shows the
+        // showed at all (L81). The viewer warms the one frame it actually
+        // shows (`images::warm`); until that lands it paints the
         // thumbnail, and its resolver upgrades to the cached view once
         // the file exists.
         let view = frame
@@ -695,9 +694,6 @@ fn viewer_rows(
             .map(std::path::PathBuf::from)
             .or_else(|| api.preview_path_cached(frame.id))
             .unwrap_or_else(|| thumb.clone());
-        if warm.is_none() && Some(frame.id) == current.map(|frame| frame.id) {
-            warm = warm_preview(Some(frame), view == thumb);
-        }
         let burst = burst_at.get(&burst_key(frame)).map(|at| (at + 1, bursts));
         rows.push(loupe_ctl::FrameRow {
             id: frame.id,
@@ -726,28 +722,7 @@ fn viewer_rows(
                 .collect()
         })
         .unwrap_or_default();
-    // Warm only the frame on show (see the row loop): one detached decode,
-    // never a pass over the album. A pass decoded every missing view in
-    // order — hours of RAW decodes, gigabytes of cache, and one "Loading
-    // preview" task after another in the status area — for frames the user
-    // might never open.
-    if let Some(id) = warm {
-        let api = api.clone();
-        let _ = std::thread::Builder::new()
-            .name("conrod-preview-gen".into())
-            .spawn(move || {
-                let _ = api.preview_path(id);
-            });
-    }
     (rows, stack_ids)
-}
-
-/// The frame on show, when its preview still has to be made: the only one a
-/// row pass warms. `None` once it has a preview path, or when the cached view
-/// already stood in for the thumbnail (`view_is_thumb` is false).
-fn warm_preview(current: Option<&Frame>, view_is_thumb: bool) -> Option<i64> {
-    let frame = current?;
-    (view_is_thumb && frame.preview_path.is_none()).then_some(frame.id)
 }
 
 /// The burst of cached `rows` holding `id`, in shooting order: the stack a
@@ -2847,46 +2822,125 @@ mod tests {
         }
     }
 
-    /// L83: the row pass used to warm every missing preview in the album,
-    /// decoding RAW files in the background for hours and leaving a
-    /// "Loading preview" task in the activity block the whole time. One feed
-    /// now asks for the frame on show only.
-    #[test]
-    fn a_viewer_feed_warms_only_the_frame_on_show() {
-        let engine = Recorder::new(review());
-        let api = Api::new(engine.clone());
-        let model = Model::new(7, review(), "bursts", "frame");
-        let visible = model.visible();
-        let current = visible
-            .iter()
-            .find(|frame| frame.id == 3)
-            .expect("frame 3 is visible");
-        let _ = viewer_rows(&model, &api, &visible, Some(current));
-        // The warm is detached; wait for its one call.
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while engine
-            .previews
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .is_empty()
-        {
-            assert!(
-                Instant::now() < deadline,
-                "the warm pass never reached the engine"
-            );
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        assert_eq!(
-            *engine
-                .previews
-                .lock()
-                .unwrap_or_else(|e| e.into_inner()),
-            vec![3],
-            "only the frame on show, not the album"
+    /// Install the window's coalescing warmer over a recorder engine, so a
+    /// lifecycle test can see exactly which frames the viewers ask to make.
+    fn install_warmer(engine: &Arc<Recorder>) {
+        let cached = engine.clone();
+        let make = engine.clone();
+        crate::images::warm::install(
+            move |id| cached.preview_path_cached(id).is_some(),
+            move |id| make.preview_path(id).is_some(),
+            |_| {},
         );
     }
 
-    fn page(engine: Arc<Recorder>) -> (App, Rc<ReviewCtl>) {        let app = window();
+    fn previews(engine: &Arc<Recorder>) -> Vec<i64> {
+        engine
+            .previews
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// Wait for `count` asks, giving the warming worker its time.
+    fn wait_previews(engine: &Arc<Recorder>, count: usize) -> Vec<i64> {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let seen = previews(engine);
+            if seen.len() >= count {
+                return seen;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the viewer never warmed its frame"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// L83: the row pass used to warm every missing preview in the album,
+    /// decoding RAW files in the background for hours and leaving a
+    /// "Loading preview" task in the activity block. The frames on show are
+    /// warmed instead — and an arrow goes through the cheap selection path,
+    /// not `viewer_rows`, so the warm must live with the open itself.
+    #[test]
+    fn a_cold_loupe_and_one_arrow_warm_both_shown_frames_only() {
+        let engine = Recorder::new(review());
+        let app = window();
+        app.window().set_size(LogicalSize::new(1440.0, 920.0));
+        app.global::<AppState>().set_page("review".into());
+        app.global::<Shell>().set_review_view("loupe".into());
+        app.global::<Shell>().set_side_live(true);
+        app.global::<Shell>().set_insp_live(true);
+        install_warmer(&engine);
+        let _loupe = loupe_ctl::install(&app, None, None, false);
+        // Compare is installed (live runs install both) so the first feed
+        // records the viewer signature; it is hidden here and decodes
+        // nothing. The arrow must therefore take the cheap selection path.
+        let _compare =
+            compare_ctl::install(&app, None, Some(2), &std::env::temp_dir(), false);
+        let ctl = install_for_test(&app, engine.clone(), 1);
+        settle(&app);
+        assert_eq!(ctl.current(), Some(1));
+        assert_eq!(wait_previews(&engine, 1), vec![1], "the cold frame warms");
+
+        app.global::<Shell>().invoke_hotkey("step-frame".into(), 1);
+        settle(&app);
+        assert_eq!(ctl.current(), Some(2), "the arrow moves to the next frame");
+        assert_eq!(
+            wait_previews(&engine, 2),
+            vec![1, 2],
+            "both shown frames warmed, and nothing else in the album"
+        );
+        crate::images::warm::shutdown();
+    }
+
+    /// Compare shows up to four panes. Each one it opens warms its own
+    /// frame, not the whole burst; the loupe is not installed here, so these
+    /// asks can only come from the panes.
+    #[test]
+    fn compare_warms_only_the_panes_on_show() {
+        let engine = Recorder::new(review());
+        let app = window();
+        app.window().set_size(LogicalSize::new(1440.0, 920.0));
+        app.global::<AppState>().set_page("review".into());
+        app.global::<Shell>().set_review_view("compare".into());
+        app.global::<Shell>().set_side_live(true);
+        install_warmer(&engine);
+        let _compare =
+            compare_ctl::install(&app, None, Some(2), &std::env::temp_dir(), false);
+        let _ctl = install_for_test(&app, engine.clone(), 1);
+        settle(&app);
+        assert_eq!(
+            wait_previews(&engine, 2),
+            vec![1, 2],
+            "two panes, two frames, not the burst"
+        );
+        crate::images::warm::shutdown();
+    }
+
+    /// A grid or Library window shows no picture: no RAW warm may start.
+    #[test]
+    fn a_hidden_viewer_starts_no_raw_warm() {
+        let engine = Recorder::new(review());
+        let app = window();
+        app.window().set_size(LogicalSize::new(1440.0, 920.0));
+        app.global::<AppState>().set_page("library".into());
+        app.global::<Shell>().set_review_view("grid".into());
+        install_warmer(&engine);
+        let _loupe = loupe_ctl::install(&app, None, None, false);
+        let _ctl = install_for_test(&app, engine.clone(), 1);
+        settle(&app);
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(
+            previews(&engine).is_empty(),
+            "nothing shown, nothing decoded"
+        );
+        crate::images::warm::shutdown();
+    }
+
+    fn page(engine: Arc<Recorder>) -> (App, Rc<ReviewCtl>) {
+        let app = window();
         app.window().set_size(LogicalSize::new(1440.0, 920.0));
         app.global::<AppState>().set_page("review".into());
         app.global::<Shell>().set_review_view("grid".into());

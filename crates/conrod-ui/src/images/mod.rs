@@ -38,6 +38,7 @@ pub mod lru;
 pub mod mock;
 pub mod preview;
 pub mod thumbs;
+pub mod warm;
 
 // The views and the shell (L31, L33) build these; until they land the
 // names are a library the binary does not call.
