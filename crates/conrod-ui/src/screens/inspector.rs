@@ -395,6 +395,22 @@ impl InspectorCtl {
         self.state().job.get("id").and_then(Value::as_i64) != Some(wanted)
     }
 
+    /// The engine's current row for `job_id`: a same-album profile/status
+    /// update is metadata even when the review payload is unchanged. The
+    /// cached row is the fallback when the jobs read fails.
+    fn latest_job_row(&self, job_id: i64) -> Option<Value> {
+        let engine = self.engine.clone()?;
+        Api::new(engine)
+            .jobs()
+            .ok()
+            .and_then(|jobs| jobs.as_array().cloned())
+            .and_then(|jobs| {
+                jobs.into_iter()
+                    .find(|job| job.get("id").and_then(Value::as_i64) == Some(job_id))
+            })
+            .or_else(|| self.job_row(job_id))
+    }
+
     /// The engine's row for `job_id`, when the one in hand is another album's.
     fn job_row(&self, job_id: i64) -> Option<Value> {
         let state = self.state();
@@ -577,7 +593,7 @@ impl InspectorCtl {
         // still running when this album was reopened.
         self.payload_token
             .set(self.payload_token.get().wrapping_add(1));
-        let row = self.job_row(job_id);
+        let row = self.latest_job_row(job_id);
         let started = Instant::now();
         let Ok(review) = engine.review(job_id) else {
             return;
@@ -1677,11 +1693,15 @@ mod tests {
                 "jobs" => json!([
                     {
                         "id": 1, "label": "Bathurst", "status": "done",
-                        "scan_profile": self.first_profile.lock().unwrap_or_else(|e| e.into_inner()).clone()
+                        "settings_json": json!({
+                            "scan_profile": self.first_profile.lock().unwrap_or_else(|e| e.into_inner()).clone()
+                        }).to_string()
                     },
                     {
                         "id": 42, "label": "Night race", "status": "done",
-                        "scan_profile": self.second_profile
+                        "settings_json": json!({
+                            "scan_profile": self.second_profile.clone()
+                        }).to_string()
                     },
                 ]),
                 "bootstrap" => json!({

@@ -4033,6 +4033,9 @@ mod tests {
         ctl.model.borrow_mut().selected = None;
         ctl.publish();
         assert!(!body.get_has_frame());
+        // `set_page` updates AppState before it invokes review-entered; the
+        // hidden-page gate therefore sees the page already on Review.
+        app.global::<AppState>().set_page("review".into());
         app.global::<Shell>().invoke_review_entered();
         assert!(body.get_has_frame(), "entering Review republishes the strip");
         assert_eq!(body.get_frame_name().as_str(), "IMG_0001.CR3");
