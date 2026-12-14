@@ -576,6 +576,10 @@ pub struct ReviewCtl {
     /// One periodic read at a time; a newer request supersedes by token.
     payload_inflight: std::cell::Cell<bool>,
     payload_token: std::cell::Cell<u64>,
+    /// Monotonic local-edit generation: every publish after a mark, undo,
+    /// redo, bulk decision, album follow or entry read invalidates a periodic
+    /// reply that started before it.
+    edit_seq: std::cell::Cell<u64>,
     /// The album on show: follows `Shell.job` on entry and on the refresh
     /// tick. A `Cell` because the shell can open another album on a page the
     /// body is already installed over.
@@ -957,6 +961,10 @@ impl ReviewCtl {
         facts: HashMap<i64, ReviewFrameFacts>,
         keepers: HashSet<i64>,
     ) {
+        // Any applied payload (entry read included) invalidates an in-flight
+        // periodic read started against the older one.
+        self.payload_token
+            .set(self.payload_token.get().wrapping_add(1));
         let started = Instant::now();
         {
             let mut model = self.model.borrow_mut();
@@ -971,6 +979,19 @@ impl ReviewCtl {
         self.sync_grid();
         self.publish();
         crate::ui_trace::span("review-publish", started, "review");
+    }
+
+    /// Whether a periodic reply still belongs to this page, album, read and
+    /// local-edit generation. `edit_seq` is monotonic, so an undo that
+    /// restores the same history length still invalidates the reply.
+    fn reply_is_current(&self, token: u64, album: i64, edit_seq: u64) -> bool {
+        self.payload_token.get() == token
+            && self.album.get() == album
+            && self.edit_seq.get() == edit_seq
+            && self
+                .app
+                .upgrade()
+                .is_some_and(|app| app.global::<crate::AppState>().get_page().as_str() == "review")
     }
 
     /// One periodic follow of the album, off the window thread. Only one runs
@@ -997,7 +1018,7 @@ impl ReviewCtl {
             return;
         };
         let album = self.album.get();
-        let history = self.model.borrow().past.len();
+        let edit_seq = self.edit_seq.get();
         let token = self.payload_token.get().wrapping_add(1);
         self.payload_token.set(token);
         self.payload_inflight.set(true);
@@ -1022,20 +1043,8 @@ impl ReviewCtl {
                 };
                 ctl.payload_inflight.set(false);
                 let Some(loaded) = loaded else { return };
-                if ctl.payload_token.get() != token
-                    || ctl.album.get() != album
-                    || ctl
-                        .app
-                        .upgrade()
-                        .is_none_or(|app| app.global::<crate::AppState>().get_page().as_str() != "review")
-                {
+                if !ctl.reply_is_current(token, album, edit_seq) {
                     return;
-                }
-                {
-                    let model = ctl.model.borrow();
-                    if model.past.len() != history || !model.queue.is_empty() {
-                        return;
-                    }
                 }
                 if ctl.model.borrow().review == loaded.review {
                     return;
@@ -1828,6 +1837,7 @@ impl ReviewCtl {
 
     fn publish(&self) {
         let Some(app) = self.app() else { return };
+        self.edit_seq.set(self.edit_seq.get().wrapping_add(1));
         let model = self.model.borrow();
         let visible = model.visible();
         let stacked = model.stacked();
@@ -2355,6 +2365,7 @@ pub fn install(
         exec: Some(crate::bridge::exec::Exec::new(engine.clone())),
         payload_inflight: std::cell::Cell::new(false),
         payload_token: std::cell::Cell::new(0),
+        edit_seq: std::cell::Cell::new(0),
         album: std::cell::Cell::new(album),
         model: RefCell::new(Model::new(album, review, grouping, "frame")),
         grid: RefCell::new(None),
@@ -2778,15 +2789,28 @@ fn wire(ctl: &Rc<ReviewCtl>) {
 /// Install the body for a test over a given engine and album row.
 #[cfg(test)]
 pub fn install_for_test(app: &App, engine: Arc<dyn EngineApi>, album: i64) -> Rc<ReviewCtl> {
+    install_for_test_with(app, engine, album, false)
+}
+
+/// The test install with the live command pool turned on, for an async
+/// periodic-read regression.
+#[cfg(test)]
+fn install_for_test_with(
+    app: &App,
+    engine: Arc<dyn EngineApi>,
+    album: i64,
+    pool: bool,
+) -> Rc<ReviewCtl> {
     let api = Api::new(engine.clone());
     let review = engine.review(album).unwrap_or_default();
     let ctl = Rc::new(ReviewCtl {
         app: app.as_weak(),
         api,
         engine: engine.clone(),
-        exec: None,
+        exec: pool.then(|| crate::bridge::exec::Exec::new(engine.clone())),
         payload_inflight: std::cell::Cell::new(false),
         payload_token: std::cell::Cell::new(0),
+        edit_seq: std::cell::Cell::new(0),
         album: std::cell::Cell::new(album),
         model: RefCell::new(Model::new(album, review, "bursts", "frame")),
         grid: RefCell::new(None),
@@ -2884,6 +2908,8 @@ mod tests {
         previews: Mutex<Vec<i64>>,
         /// The albums `review` was asked for, for the hidden-page poll test.
         reviews: Mutex<Vec<i64>>,
+        /// A held review for the async-return regression.
+        delay: Mutex<Option<std::time::Duration>>,
     }
 
     impl Recorder {
@@ -2894,6 +2920,7 @@ mod tests {
                 fail: Mutex::new(Vec::new()),
                 previews: Mutex::new(Vec::new()),
                 reviews: Mutex::new(Vec::new()),
+                delay: Mutex::new(None),
             })
         }
 
@@ -2971,6 +2998,9 @@ mod tests {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .push(job);
+            if let Some(delay) = *self.delay.lock().unwrap_or_else(|e| e.into_inner()) {
+                std::thread::sleep(delay);
+            }
             Ok(self
                 .review
                 .lock()
@@ -3019,6 +3049,54 @@ mod tests {
             vec![1],
             "on Review the timer still follows the engine"
         );
+    }
+
+    /// A local undo may restore the same undo-history length while the
+    /// payload changed; the generation, not `past.len()`, must drop the old
+    /// reply.
+    #[test]
+    fn a_local_publish_with_the_same_history_length_invalidates_a_read() {
+        let engine = Recorder::new(review());
+        let app = window();
+        app.window().set_size(LogicalSize::new(1440.0, 920.0));
+        app.global::<AppState>().set_page("review".into());
+        let ctl = install_for_test(&app, engine, 1);
+        let token = ctl.payload_token.get();
+        let album = ctl.album.get();
+        let edit = ctl.edit_seq.get();
+        assert!(ctl.reply_is_current(token, album, edit));
+
+        // An undo/redo or another local publish that leaves the undo stack
+        // length where it was must still invalidate the older payload.
+        ctl.publish();
+        assert!(
+            !ctl.reply_is_current(token, album, edit),
+            "a monotonic local generation, not history length, guards the reply"
+        );
+    }
+
+    /// The periodic controller call uses the real pool: a held engine read
+    /// must not hold the window. (The testing backend has no event loop, so
+    /// this proves the dispatch side, not the eventual apply.)
+    #[test]
+    fn a_periodic_review_returns_before_the_engine_releases() {
+        let engine = Recorder::new(review());
+        let app = window();
+        app.window().set_size(LogicalSize::new(1440.0, 920.0));
+        app.global::<AppState>().set_page("review".into());
+        let ctl = install_for_test_with(&app, engine.clone(), 1, true);
+        *engine
+            .delay
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(Duration::from_millis(300));
+        let at = Instant::now();
+        ctl.refresh_async();
+        assert!(
+            at.elapsed() < Duration::from_millis(150),
+            "the periodic call must not wait for the worker"
+        );
+        assert!(ctl.payload_inflight.get(), "one read is in flight");
+        std::thread::sleep(Duration::from_millis(350));
     }
 
     /// Install the window's coalescing warmer over a recorder engine, so a

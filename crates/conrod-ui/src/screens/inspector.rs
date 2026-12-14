@@ -623,6 +623,16 @@ impl InspectorCtl {
             move |engine| {
                 let started = Instant::now();
                 let review = engine.review(job_id).ok()?;
+                let row = row.or_else(|| {
+                    Api::new(engine.clone())
+                        .jobs()
+                        .ok()
+                        .and_then(|jobs| jobs.as_array().cloned())
+                        .and_then(|jobs| {
+                            jobs.into_iter()
+                                .find(|job| job.get("id").and_then(Value::as_i64) == Some(job_id))
+                        })
+                });
                 let facts = review::build_facts(&review);
                 let keepers = stacks::keeper_ids(&review.frames, &facts);
                 let all_stacks =
@@ -672,40 +682,57 @@ impl InspectorCtl {
         })
     }
 
-    /// Apply one loaded payload, skipping the rebuild when the album did not
-    /// change.
+    /// Apply one loaded payload. Album metadata (job row, kind) is always
+    /// updated: an empty album can have an identical empty review, but the
+    /// pane still moved and the next tick must not re-read forever. The
+    /// expensive facts/rows rebuild runs only when the payload or metadata
+    /// actually changed.
     fn apply_loaded(&self, job_id: i64, loaded: LoadedPayload) {
         if self.selected_job() != Some(job_id) {
             return;
         }
-        if self.state.borrow().review == loaded.review {
-            self.payload_at.set(Instant::now());
-            return;
-        }
+        let job = loaded.row.unwrap_or_else(|| json!({ "id": job_id }));
         let mut reinstall = false;
+        let mut changed = false;
         {
             let mut state = self.state.borrow_mut();
-            // Keep the row in hand when the album has not changed; otherwise
-            // the engine's row for the new one. An album the list does not
-            // know still moves the pane, so the tick cannot spin on it.
-            let job = loaded.row.unwrap_or_else(|| json!({ "id": job_id }));
-            reinstall |= state.job.get("id").and_then(Value::as_i64) != Some(job_id);
-            reinstall |= loaded.kind != state.kind;
-            state.kind = loaded.kind;
-            state.job = job;
-            state.facts = loaded.facts;
-            state.keepers = loaded.keepers;
-            state.stacks = loaded.stacks;
-            if !loaded.review.frames.iter().any(|frame| frame.id == state.selected) {
-                state.selected = loaded.review.frames.first().map(|frame| frame.id).unwrap_or(-1);
-                reinstall = true;
+            let job_id_changed =
+                state.job.get("id").and_then(Value::as_i64) != Some(job_id);
+            let kind_changed = loaded.kind != state.kind;
+            reinstall = job_id_changed || kind_changed;
+            if job_id_changed || state.job != job {
+                state.job = job;
+                changed = true;
             }
-            state.review = loaded.review;
+            if kind_changed {
+                state.kind = loaded.kind;
+                changed = true;
+            }
+            if state.review != loaded.review {
+                state.facts = loaded.facts;
+                state.keepers = loaded.keepers;
+                state.stacks = loaded.stacks;
+                if !loaded
+                    .review
+                    .frames
+                    .iter()
+                    .any(|frame| frame.id == state.selected)
+                {
+                    state.selected =
+                        loaded.review.frames.first().map(|frame| frame.id).unwrap_or(-1);
+                    reinstall = true;
+                }
+                state.review = loaded.review;
+                changed = true;
+            }
+        }
+        self.payload_at.set(Instant::now());
+        if !changed {
+            return;
         }
         if reinstall {
             self.install_detections();
         }
-        self.payload_at.set(Instant::now());
         let started = Instant::now();
         self.rebuild();
         crate::ui_trace::span("inspector-rebuild", started, "review");
@@ -1607,6 +1634,7 @@ mod tests {
     struct TwoAlbums {
         first: Review,
         second: Review,
+        second_profile: String,
         reviews: std::sync::atomic::AtomicUsize,
     }
 
@@ -1620,7 +1648,7 @@ mod tests {
                     },
                     {
                         "id": 42, "label": "Night race", "status": "done",
-                        "scan_profile": "motorsport"
+                        "scan_profile": self.second_profile
                     },
                 ]),
                 "bootstrap" => json!({
@@ -1672,6 +1700,7 @@ mod tests {
         let engine = Arc::new(TwoAlbums {
             first: review(),
             second: second_album(),
+            second_profile: "motorsport".to_string(),
             reviews: std::sync::atomic::AtomicUsize::new(0),
         });
         let app = testing::window();
@@ -1704,11 +1733,58 @@ mod tests {
         );
     }
 
+    /// Album switch where both albums are empty: the review payload is equal,
+    /// so a review-only unchanged guard would leave `state.job` on album 1
+    /// and `album_moved` true, re-reading synchronously every 16 ms.
+    #[test]
+    fn an_identical_empty_review_still_moves_the_album_once() {
+        let engine = Arc::new(TwoAlbums {
+            first: Review::default(),
+            second: Review::default(),
+            second_profile: "portrait".to_string(),
+            reviews: std::sync::atomic::AtomicUsize::new(0),
+        });
+        let app = testing::window();
+        app.global::<crate::AppState>().set_page("review".into());
+        app.global::<Shell>().set_insp_live(true);
+        app.global::<Shell>().set_insp_hidden(false);
+        let ctl = install_over(
+            &app,
+            job(),
+            settings(),
+            Review::default(),
+            Some(engine.clone()),
+            None,
+            false,
+        );
+        engine
+            .reviews
+            .store(0, std::sync::atomic::Ordering::Relaxed);
+
+        app.global::<Shell>().set_job(42);
+        ctl.drain();
+        assert_eq!(
+            ctl.state().job.get("id").and_then(Value::as_i64),
+            Some(42),
+            "metadata moves even when the payload is identical"
+        );
+        assert_eq!(ctl.state().kind, ReviewKind::Portrait);
+
+        let after_switch = engine.reviews.load(std::sync::atomic::Ordering::Relaxed);
+        ctl.drain();
+        assert_eq!(
+            engine.reviews.load(std::sync::atomic::Ordering::Relaxed),
+            after_switch,
+            "the moved album is not re-read again on the next 16 ms tick"
+        );
+    }
+
     #[test]
     fn opening_another_album_moves_the_pane_off_the_first_jobs_payload() {
         let engine = Arc::new(TwoAlbums {
             first: review(),
             second: second_album(),
+            second_profile: "motorsport".to_string(),
             reviews: std::sync::atomic::AtomicUsize::new(0),
         });
         let app = testing::window();
