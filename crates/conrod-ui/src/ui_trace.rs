@@ -138,7 +138,7 @@ pub fn install(app: &App) -> Option<TraceGuard> {
                     }
                 }
             })
-            .ok();
+            .ok()
     };
 
     Some(TraceGuard {
