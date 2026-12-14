@@ -24,6 +24,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -195,8 +196,15 @@ struct State {
 
 /// The inspector's controller: the frame on show, its marks and the burst
 /// thumbnails, shared between the Slint callbacks and the thumb timer.
+static INSTANCE_NEXT: AtomicU64 = AtomicU64::new(1);
+
+fn next_instance() -> u64 {
+    INSTANCE_NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
 pub struct InspectorCtl {
     app: slint::Weak<App>,
+    instance: u64,
     engine: Option<Arc<dyn EngineApi>>,
     exec: Option<Exec>,
     state: RefCell<State>,
@@ -273,6 +281,7 @@ impl InspectorCtl {
         let exec = engine.clone().map(Exec::new);
         let ctl = Rc::new(InspectorCtl {
             app: app.as_weak(),
+            instance: next_instance(),
             engine,
             exec,
             state: RefCell::new(State {
@@ -617,22 +626,22 @@ impl InspectorCtl {
         let token = self.payload_token.get().wrapping_add(1);
         self.payload_token.set(token);
         self.payload_inflight.set(true);
+        let instance = self.instance;
         let edit_seq = self.edit_seq.get();
         let sent = exec.run(
             &app,
             move |engine| {
                 let started = Instant::now();
                 let review = engine.review(job_id).ok()?;
-                let row = row.or_else(|| {
-                    Api::new(engine.clone())
-                        .jobs()
-                        .ok()
-                        .and_then(|jobs| jobs.as_array().cloned())
-                        .and_then(|jobs| {
-                            jobs.into_iter()
-                                .find(|job| job.get("id").and_then(Value::as_i64) == Some(job_id))
-                        })
-                });
+                let row = Api::new(engine.clone())
+                    .jobs()
+                    .ok()
+                    .and_then(|jobs| jobs.as_array().cloned())
+                    .and_then(|jobs| {
+                        jobs.into_iter()
+                            .find(|job| job.get("id").and_then(Value::as_i64) == Some(job_id))
+                    })
+                    .or(row);
                 let facts = review::build_facts(&review);
                 let keepers = stacks::keeper_ids(&review.frames, &facts);
                 let all_stacks =
@@ -654,21 +663,39 @@ impl InspectorCtl {
                 else {
                     return;
                 };
-                ctl.payload_inflight.set(false);
-                let Some(loaded) = loaded else { return };
-                if ctl.payload_token.get() != token
-                    || ctl.selected_job() != Some(job_id)
-                    || !ctl.visible()
-                    || ctl.edit_seq.get() != edit_seq
-                {
-                    return;
-                }
-                ctl.apply_loaded(job_id, loaded);
+                let _ = ctl.apply_async_reply(instance, token, job_id, edit_seq, loaded);
             },
         );
         if !sent {
             self.payload_inflight.set(false);
         }
+    }
+
+    /// A worker reply for this pane instance: clear its single in-flight
+    /// mark even when stale, so the next 4 s tick can queue; only the same
+    /// instance with a current page/job/edit generation may apply.
+    fn apply_async_reply(
+        &self,
+        instance: u64,
+        token: u64,
+        job_id: i64,
+        edit_seq: u64,
+        loaded: Option<LoadedPayload>,
+    ) -> bool {
+        if self.instance != instance {
+            return false;
+        }
+        self.payload_inflight.set(false);
+        let Some(loaded) = loaded else { return false };
+        if self.payload_token.get() != token
+            || self.selected_job() != Some(job_id)
+            || !self.visible()
+            || self.edit_seq.get() != edit_seq
+        {
+            return false;
+        }
+        self.apply_loaded(job_id, loaded);
+        true
     }
 
     /// Whether the pane is actually on screen: the shell turns `insp-live`
@@ -1634,8 +1661,10 @@ mod tests {
     struct TwoAlbums {
         first: Review,
         second: Review,
+        first_profile: std::sync::Mutex<String>,
         second_profile: String,
         reviews: std::sync::atomic::AtomicUsize,
+        delay: std::sync::Mutex<Option<Duration>>,
     }
 
     impl EngineApi for TwoAlbums {
@@ -1644,7 +1673,7 @@ mod tests {
                 "jobs" => json!([
                     {
                         "id": 1, "label": "Bathurst", "status": "done",
-                        "scan_profile": "motorsport"
+                        "scan_profile": self.first_profile.lock().unwrap_or_else(|e| e.into_inner()).clone()
                     },
                     {
                         "id": 42, "label": "Night race", "status": "done",
@@ -1672,6 +1701,9 @@ mod tests {
         fn review(&self, job: i64) -> anyhow::Result<Review> {
             self.reviews
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if let Some(delay) = *self.delay.lock().unwrap_or_else(|e| e.into_inner()) {
+                std::thread::sleep(delay);
+            }
             Ok(match job {
                 1 => self.first.clone(),
                 42 => self.second.clone(),
@@ -1700,8 +1732,10 @@ mod tests {
         let engine = Arc::new(TwoAlbums {
             first: review(),
             second: second_album(),
+            first_profile: std::sync::Mutex::new("motorsport".to_string()),
             second_profile: "motorsport".to_string(),
             reviews: std::sync::atomic::AtomicUsize::new(0),
+            delay: std::sync::Mutex::new(None),
         });
         let app = testing::window();
         let ctl = install_over(
@@ -1741,8 +1775,10 @@ mod tests {
         let engine = Arc::new(TwoAlbums {
             first: Review::default(),
             second: Review::default(),
+            first_profile: std::sync::Mutex::new("motorsport".to_string()),
             second_profile: "portrait".to_string(),
             reviews: std::sync::atomic::AtomicUsize::new(0),
+            delay: std::sync::Mutex::new(None),
         });
         let app = testing::window();
         app.global::<crate::AppState>().set_page("review".into());
@@ -1779,13 +1815,90 @@ mod tests {
         );
     }
 
+    /// The real inspector periodic path uses its pool: a held review does not
+    /// block the 16 ms tick. (No event loop here, so this proves dispatch.)
+    #[test]
+    fn a_periodic_inspector_review_returns_before_the_engine_releases() {
+        let engine = Arc::new(TwoAlbums {
+            first: review(),
+            second: second_album(),
+            first_profile: std::sync::Mutex::new("motorsport".to_string()),
+            second_profile: "motorsport".to_string(),
+            reviews: std::sync::atomic::AtomicUsize::new(0),
+            delay: std::sync::Mutex::new(None),
+        });
+        let app = testing::window();
+        app.global::<crate::AppState>().set_page("review".into());
+        app.global::<Shell>().set_insp_live(true);
+        app.global::<Shell>().set_insp_hidden(false);
+        let ctl = install_over(
+            &app,
+            job(),
+            settings(),
+            review(),
+            Some(engine.clone()),
+            None,
+            false,
+        );
+        *engine.delay.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some(Duration::from_millis(300));
+        let at = Instant::now();
+        ctl.refresh_payload_async();
+        assert!(
+            at.elapsed() < Duration::from_millis(150),
+            "the 16 ms tick must not wait for the engine"
+        );
+        assert!(ctl.payload_inflight.get(), "one read is in flight");
+        std::thread::sleep(Duration::from_millis(350));
+    }
+
+    /// The same album can update its profile while its review payload stays
+    /// identical: the periodic read must still take the latest jobs row.
+    #[test]
+    fn a_same_album_profile_update_applies_with_an_identical_payload() {
+        let engine = Arc::new(TwoAlbums {
+            first: Review::default(),
+            second: Review::default(),
+            first_profile: std::sync::Mutex::new("motorsport".to_string()),
+            second_profile: "motorsport".to_string(),
+            reviews: std::sync::atomic::AtomicUsize::new(0),
+            delay: std::sync::Mutex::new(None),
+        });
+        let app = testing::window();
+        app.global::<crate::AppState>().set_page("review".into());
+        app.global::<Shell>().set_insp_live(true);
+        app.global::<Shell>().set_insp_hidden(false);
+        let ctl = install_over(
+            &app,
+            job(),
+            settings(),
+            Review::default(),
+            Some(engine.clone()),
+            None,
+            false,
+        );
+        assert_eq!(ctl.state().kind, ReviewKind::Motorsport);
+        *engine
+            .first_profile
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = "portrait".to_string();
+        ctl.refresh_payload();
+        assert_eq!(
+            ctl.state().kind,
+            ReviewKind::Portrait,
+            "metadata follows the latest jobs row even with an equal payload"
+        );
+    }
+
     #[test]
     fn opening_another_album_moves_the_pane_off_the_first_jobs_payload() {
         let engine = Arc::new(TwoAlbums {
             first: review(),
             second: second_album(),
+            first_profile: std::sync::Mutex::new("motorsport".to_string()),
             second_profile: "motorsport".to_string(),
             reviews: std::sync::atomic::AtomicUsize::new(0),
+            delay: std::sync::Mutex::new(None),
         });
         let app = testing::window();
         app.global::<crate::AppState>().set_page("review".into());

@@ -31,6 +31,7 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -566,10 +567,19 @@ impl Model {
 // ---- the controller -------------------------------------------------------
 
 /// The Review body's controller.
+/// Unique controller identity for a worker reply: a replacement Review body
+/// must not have its in-flight flag cleared by the old body's callback.
+static INSTANCE_NEXT: AtomicU64 = AtomicU64::new(1);
+
+fn next_instance() -> u64 {
+    INSTANCE_NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
 pub struct ReviewCtl {
     app: slint::Weak<App>,
     api: Api,
     engine: Arc<dyn EngineApi>,
+    instance: u64,
     /// The pool that runs the periodic payload read + pure derivation off
     /// the window's thread; none in the direct test install.
     exec: Option<crate::bridge::exec::Exec>,
@@ -981,6 +991,32 @@ impl ReviewCtl {
         crate::ui_trace::span("review-publish", started, "review");
     }
 
+    /// A worker reply for this controller instance: clear its single
+    /// in-flight mark even when the read is stale, so polling can resume;
+    /// only a current page/album/edit generation may apply.
+    fn apply_async_reply(
+        &self,
+        instance: u64,
+        token: u64,
+        album: i64,
+        edit_seq: u64,
+        loaded: Option<Loaded>,
+    ) -> bool {
+        if self.instance != instance {
+            return false;
+        }
+        self.payload_inflight.set(false);
+        let Some(loaded) = loaded else { return false };
+        if !self.reply_is_current(token, album, edit_seq) {
+            return false;
+        }
+        if self.model.borrow().review == loaded.review {
+            return false;
+        }
+        self.apply_payload(loaded.review, loaded.facts, loaded.keepers);
+        true
+    }
+
     /// Whether a periodic reply still belongs to this page, album, read and
     /// local-edit generation. `edit_seq` is monotonic, so an undo that
     /// restores the same history length still invalidates the reply.
@@ -1019,6 +1055,7 @@ impl ReviewCtl {
         };
         let album = self.album.get();
         let edit_seq = self.edit_seq.get();
+        let instance = self.instance;
         let token = self.payload_token.get().wrapping_add(1);
         self.payload_token.set(token);
         self.payload_inflight.set(true);
@@ -1041,15 +1078,7 @@ impl ReviewCtl {
                 else {
                     return;
                 };
-                ctl.payload_inflight.set(false);
-                let Some(loaded) = loaded else { return };
-                if !ctl.reply_is_current(token, album, edit_seq) {
-                    return;
-                }
-                if ctl.model.borrow().review == loaded.review {
-                    return;
-                }
-                ctl.apply_payload(loaded.review, loaded.facts, loaded.keepers);
+                let _ = ctl.apply_async_reply(instance, token, album, edit_seq, loaded);
             },
         );
         if !sent {
@@ -2362,6 +2391,7 @@ pub fn install(
         app: app.as_weak(),
         api,
         engine: engine.clone(),
+        instance: next_instance(),
         exec: Some(crate::bridge::exec::Exec::new(engine.clone())),
         payload_inflight: std::cell::Cell::new(false),
         payload_token: std::cell::Cell::new(0),
@@ -2807,6 +2837,7 @@ fn install_for_test_with(
         app: app.as_weak(),
         api,
         engine: engine.clone(),
+        instance: next_instance(),
         exec: pool.then(|| crate::bridge::exec::Exec::new(engine.clone())),
         payload_inflight: std::cell::Cell::new(false),
         payload_token: std::cell::Cell::new(0),
@@ -3097,6 +3128,57 @@ mod tests {
         );
         assert!(ctl.payload_inflight.get(), "one read is in flight");
         std::thread::sleep(Duration::from_millis(350));
+    }
+
+    /// A worker reply from a replaced controller must not clear or apply on
+    /// the current one; an old request from the same instance may clear its
+    /// own in-flight mark without applying.
+    #[test]
+    fn an_old_instance_reply_cannot_clear_the_new_controller() {
+        let engine = Recorder::new(review());
+        let app = window();
+        app.window().set_size(LogicalSize::new(1440.0, 920.0));
+        app.global::<AppState>().set_page("review".into());
+        let first = install_for_test_with(&app, engine.clone(), 1, false);
+        let second = install_for_test_with(&app, engine.clone(), 1, false);
+        let payload = review();
+        let facts = review::build_facts(&payload);
+        let keepers = stacks::keeper_ids(&payload.frames, &facts);
+        let loaded = Some(Loaded {
+            review: payload,
+            facts,
+            keepers,
+        });
+
+        second.payload_inflight.set(true);
+        assert!(!second.apply_async_reply(
+            first.instance,
+            second.payload_token.get(),
+            second.album.get(),
+            second.edit_seq.get(),
+            loaded,
+        ));
+        assert!(
+            second.payload_inflight.get(),
+            "a replaced controller's reply cannot clear the new one"
+        );
+
+        second.payload_inflight.set(true);
+        let old_token = second.payload_token.get();
+        second
+            .payload_token
+            .set(second.payload_token.get().wrapping_add(1));
+        assert!(!second.apply_async_reply(
+            second.instance,
+            old_token,
+            second.album.get(),
+            second.edit_seq.get(),
+            None,
+        ));
+        assert!(
+            !second.payload_inflight.get(),
+            "a stale reply from this instance must release its held request"
+        );
     }
 
     /// Install the window's coalescing warmer over a recorder engine, so a
