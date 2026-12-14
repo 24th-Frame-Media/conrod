@@ -1140,46 +1140,43 @@ mod tests {
     }
 
     #[test]
-    fn the_save_bar_puts_its_actions_at_the_right_edge() {
-        // L70final settings M1: the bar's actions sat packed after the status
-        // words because the row was declared `alignment: start`, which ignores
-        // the spacer's stretch. They belong at the bar's right edge.
-        testing::backend();
-        let app = testing::window();
-        app.window().set_size(LogicalSize::new(1440.0, 920.0));
-        app.global::<crate::AppState>().set_page("settings".into());
-        let prefs = Prefs::load(
-            std::env::temp_dir().join(format!("conrod-settings-bar-x-{}.json", std::process::id())),
-        );
-        crate::screens::settings::install(
-            &app,
-            Some("culling"),
-            Some(json!({})),
-            Rc::new(RefCell::new(None)),
-            Rc::new(RefCell::new(prefs)),
-        );
-        settle(&app);
-        let (discard, discard_size) = at_control(&app, "Discard").expect("Discard is on the bar");
-        let (save, save_size) = at_control(&app, "Save changes").expect("Save is on the bar");
-        let save_right = save.x + save_size.width;
-        assert!(
-            save_right > 1400.0 && save_right <= 1440.0,
-            "Save changes ends at the bar's right edge: x {} + {}",
-            save.x,
-            save_size.width
-        );
-        assert!(discard.x < save.x, "Discard comes before Save changes");
-        assert!(
-            (discard.x + discard_size.width - save.x).abs() <= 13.0,
-            "the two actions are one 12 px gap apart: discard ends {}, save starts {}",
-            discard.x + discard_size.width,
-            save.x
-        );
-        assert!(
-            discard.x > 1000.0,
-            "the pair is not stranded after the status words: Discard x {}",
-            discard.x
-        );
+    fn the_save_actions_follow_the_form_edge_as_the_window_grows() {
+        let app = page("culling", "bar-x");
+        for (width, height) in [(900.0, 620.0), (1440.0, 920.0), (1920.0, 1080.0)] {
+            app.window().set_size(LogicalSize::new(width, height));
+            // The fold button spans the inside of the card, inset 24 px
+            // from each edge. Measure the form independently of the bar.
+            let (fold, fold_size) = at_control(&app, "Detection tuning").expect("the advanced fold");
+            let form_right = fold.x + fold_size.width + 24.0;
+            if width >= 1440.0 {
+                assert!(
+                    (fold_size.width + 48.0 - 980.0).abs() < 0.5,
+                    "{width} px: the form should stop growing at 980 px"
+                );
+            } else {
+                assert!(
+                    (width - form_right - 24.0).abs() < 0.5,
+                    "{width} px: the form should leave a 24 px margin"
+                );
+            }
+            let (discard, discard_size) = at_control(&app, "Discard").expect("Discard on the bar");
+            let (save, save_size) = at_control(&app, "Save changes").expect("Save on the bar");
+            let save_right = save.x + save_size.width;
+            let gap = save.x - (discard.x + discard_size.width);
+            assert!(
+                (save_right - form_right).abs() < 0.5,
+                "{width} px: Save ends at {save_right}, form ends at {form_right}"
+            );
+            assert!(
+                discard.x >= 0.0 && discard.x < save.x && save_right <= width,
+                "{width} px: actions must fit from Discard at {} to Save at {save_right}",
+                discard.x
+            );
+            assert!(
+                (gap - 12.0).abs() < 0.5,
+                "{width} px: expected 12 px between Discard and Save, found {gap}"
+            );
+        }
     }
 
     #[test]

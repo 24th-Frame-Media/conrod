@@ -1691,31 +1691,31 @@ mod tests {
     #[test]
     fn the_page_sits_under_the_bar_and_the_found_line_stays_in_the_rail() {
         let app = page("running");
-        // The stack starts 24 px under the bar, inside the header card's own
-        // 12 px top padding: the page is anchored at the top, not centred.
-        let eyebrow = at(&app, "Import").expect("the header's eyebrow");
-        assert!(
-            (eyebrow.0.y - 76.0).abs() < 0.5,
-            "the header starts at y=76, found {}",
-            eyebrow.0.y
-        );
-        // "Found so far" moved into the rail's throughput card (L80): its
-        // last label sits beside the stage list, below the header, never
-        // inside the header card.
-        let found = at(&app, "Plates").expect("the last found figure");
-        let step = at(&app, "Reading photos").expect("the first stage's name");
-        assert!(
-            found.0.y > eyebrow.0.y,
-            "the found line at {}, above the header's eyebrow {}",
-            found.0.y,
-            eyebrow.0.y
-        );
-        assert!(
-            step.0.y > eyebrow.0.y,
-            "the stage list at {}, above the header's eyebrow {}",
-            step.0.y,
-            eyebrow.0.y
-        );
+        // The 40 px shell bar, 24 px page margin and 16 px card inset stay
+        // fixed when the throughput rail moves below the workers.
+        let header_y = 40.0 + 24.0 + 16.0;
+        for (width, height) in [(1440.0, 920.0), (900.0, 620.0)] {
+            app.window().set_size(LogicalSize::new(width, height));
+            let (eyebrow, _) = at(&app, "Import").expect("the header's eyebrow");
+            assert!(
+                (eyebrow.y - header_y).abs() < 0.5,
+                "{width} px: expected eyebrow at y={header_y}, found {}",
+                eyebrow.y
+            );
+            let (found, _) = at(&app, "Plates").expect("the last found figure");
+            let (rail, _) = at(&app, "Throughput").expect("the throughput card");
+            let (step, _) = at(&app, "Reading photos").expect("the first stage's name");
+            assert!(
+                found.y > rail.y && rail.y > eyebrow.y && (found.x - rail.x).abs() < 0.5,
+                "{width} px: Plates {found:?} must line up below Throughput {rail:?} and outside the header"
+            );
+            assert!(
+                step.y > eyebrow.y,
+                "{width} px: the stage list at {} must follow the header at {}",
+                step.y,
+                eyebrow.y
+            );
+        }
     }
 
     #[test]
