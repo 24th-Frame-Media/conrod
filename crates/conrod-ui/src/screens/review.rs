@@ -882,6 +882,18 @@ impl ReviewCtl {
     /// picked frames and history. When the shell has opened another album,
     /// move to it instead of re-reading the one installed over.
     fn refresh(&self) {
+        // The body is installed on every run and its timer keeps beating on
+        // Settings and Library too. A full album `review` is a synchronous
+        // reader/DB read on the window's thread; doing that while the page
+        // is not on screen froze the whole window for seconds every 4 s
+        // (L83). Entering Review re-reads through `review-entered`, and every
+        // other caller of `refresh` is already on the Review page.
+        if self
+            .app()
+            .is_none_or(|app| app.global::<crate::AppState>().get_page().as_str() != "review")
+        {
+            return;
+        }
         if self.follow_album() {
             return;
         }
@@ -2729,6 +2741,8 @@ mod tests {
         fail: Mutex<Vec<i64>>,
         /// The frames a row pass asked the engine to warm.
         previews: Mutex<Vec<i64>>,
+        /// The albums `review` was asked for, for the hidden-page poll test.
+        reviews: Mutex<Vec<i64>>,
     }
 
     impl Recorder {
@@ -2738,6 +2752,7 @@ mod tests {
                 calls: Mutex::new(Vec::new()),
                 fail: Mutex::new(Vec::new()),
                 previews: Mutex::new(Vec::new()),
+                reviews: Mutex::new(Vec::new()),
             })
         }
 
@@ -2810,7 +2825,11 @@ mod tests {
         fn cover_path(&self, _job: i64, _full: bool) -> Option<PathBuf> {
             None
         }
-        fn review(&self, _job: i64) -> anyhow::Result<Review> {
+        fn review(&self, job: i64) -> anyhow::Result<Review> {
+            self.reviews
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(job);
             Ok(self
                 .review
                 .lock()
@@ -2820,6 +2839,45 @@ mod tests {
         fn snapshots(&self) -> Snapshots {
             Snapshots::default()
         }
+    }
+
+    /// L83: the Review body is installed on every run and its timer kept
+    /// re-reading the whole album on Settings/Library, synchronously on the
+    /// window thread. That hidden poll was a seconds-long reader/DB stall
+    /// every 4 s; only a page that is actually on Review may poll.
+    #[test]
+    fn a_hidden_review_does_not_poll_the_album() {
+        let engine = Recorder::new(review());
+        let app = window();
+        app.window().set_size(LogicalSize::new(1440.0, 920.0));
+        app.global::<AppState>().set_page("library".into());
+        let ctl = install_for_test(&app, engine.clone(), 1);
+        engine
+            .reviews
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+
+        ctl.refresh();
+        assert!(
+            engine
+                .reviews
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_empty(),
+            "a Library/Settings page must not re-read the album"
+        );
+
+        app.global::<AppState>().set_page("review".into());
+        ctl.refresh();
+        assert_eq!(
+            *engine
+                .reviews
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()),
+            vec![1],
+            "on Review the timer still follows the engine"
+        );
     }
 
     /// Install the window's coalescing warmer over a recorder engine, so a

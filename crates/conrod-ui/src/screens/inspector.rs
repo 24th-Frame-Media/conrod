@@ -955,14 +955,26 @@ impl InspectorCtl {
     }
 
     fn drain(&self) {
-        // Follow the shell's open album at once: waiting for PAYLOAD_REFRESH
-        // left the pane on the previous album's first frame for up to 4 s.
-        if self.album_moved() {
-            self.refresh_payload();
-        }
-        if self.payload_at.get().elapsed() >= PAYLOAD_REFRESH {
-            self.payload_at.set(Instant::now());
-            self.refresh_payload();
+        // The pane is installed on every run and its thumb timer beats on
+        // Settings and Library too. Reading the whole album payload there
+        // is a synchronous engine/DB read on the window's thread, and it
+        // froze the window every 4 s while the pane was not on screen
+        // (L83). `review-entered` re-reads when the pane comes back.
+        let visible = self.app.upgrade().is_some_and(|app| {
+            let shell = app.global::<Shell>();
+            shell.get_insp_live() && !shell.get_insp_hidden()
+        });
+        if visible {
+            // Follow the shell's open album at once: waiting for
+            // PAYLOAD_REFRESH left the pane on the previous album's first
+            // frame for up to 4 s.
+            if self.album_moved() {
+                self.refresh_payload();
+            }
+            if self.payload_at.get().elapsed() >= PAYLOAD_REFRESH {
+                self.payload_at.set(Instant::now());
+                self.refresh_payload();
+            }
         }
         let left = self.force_ticks.get();
         if left > 0 {
@@ -1463,6 +1475,7 @@ mod tests {
     struct TwoAlbums {
         first: Review,
         second: Review,
+        reviews: std::sync::atomic::AtomicUsize,
     }
 
     impl EngineApi for TwoAlbums {
@@ -1497,6 +1510,8 @@ mod tests {
             None
         }
         fn review(&self, job: i64) -> anyhow::Result<Review> {
+            self.reviews
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             Ok(match job {
                 1 => self.first.clone(),
                 42 => self.second.clone(),
@@ -1517,11 +1532,52 @@ mod tests {
         }
     }
 
+    /// L83: the inspector timer runs on Settings/Library too. Its 4 s
+    /// payload read is a synchronous whole-album engine read on the window
+    /// thread; a hidden pane must not do that.
+    #[test]
+    fn a_hidden_inspector_does_not_poll_the_album() {
+        let engine = Arc::new(TwoAlbums {
+            first: review(),
+            second: second_album(),
+            reviews: std::sync::atomic::AtomicUsize::new(0),
+        });
+        let app = testing::window();
+        let ctl = install_over(
+            &app,
+            job(),
+            settings(),
+            review(),
+            Some(engine.clone()),
+            None,
+            false,
+        );
+        app.global::<Shell>().set_insp_live(false);
+        app.global::<Shell>().set_insp_hidden(false);
+        ctl.payload_at.set(Instant::now() - Duration::from_secs(5));
+        ctl.drain();
+        assert_eq!(
+            engine.reviews.load(std::sync::atomic::Ordering::Relaxed),
+            0,
+            "a hidden pane must not read the album"
+        );
+
+        app.global::<Shell>().set_insp_live(true);
+        ctl.payload_at.set(Instant::now() - Duration::from_secs(5));
+        ctl.drain();
+        assert_eq!(
+            engine.reviews.load(std::sync::atomic::Ordering::Relaxed),
+            1,
+            "the visible pane still follows the engine"
+        );
+    }
+
     #[test]
     fn opening_another_album_moves_the_pane_off_the_first_jobs_payload() {
         let engine = Arc::new(TwoAlbums {
             first: review(),
             second: second_album(),
+            reviews: std::sync::atomic::AtomicUsize::new(0),
         });
         let app = testing::window();
         app.global::<Shell>().set_insp_live(true);

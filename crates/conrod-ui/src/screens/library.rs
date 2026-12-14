@@ -1484,6 +1484,19 @@ mod tests {
             .dispatch_event(WindowEvent::KeyReleased { text });
     }
 
+    /// One wheel notch at `position`; the testing backend's scroll carries
+    /// the cancelled phase, so the Flickable applies it at once.
+    fn wheel(app: &App, position: LogicalPosition, delta_y: f32) {
+        app.window()
+            .dispatch_event(WindowEvent::PointerMoved { position });
+        app.window().dispatch_event(WindowEvent::PointerScrolled {
+            position,
+            delta_x: 0.0,
+            delta_y,
+        });
+        settle(app);
+    }
+
     fn type_text(app: &App, words: &str) {
         for ch in words.chars() {
             let text: SharedString = ch.to_string().into();
@@ -1745,6 +1758,70 @@ mod tests {
                 "a hit just inside the left edge opens the lone card at {width}"
             );
         }
+    }
+
+    #[test]
+    fn the_wheel_scrolls_over_cards_and_gaps_and_a_refresh_keeps_it() {
+        let app = window();
+        app.window().set_size(LogicalSize::new(900.0, 620.0));
+        crate::dialogs::install(&app);
+        app.global::<crate::AppState>().set_page("library".into());
+        let ctl = install(&app, None, None, true);
+        settle(&app);
+        let state = app.global::<LibraryState>();
+        let labels: Vec<String> = state
+            .get_attention()
+            .iter()
+            .map(|row| row.label.to_string())
+            .collect();
+        assert!(
+            labels.len() >= 2,
+            "the 900 px fixture needs two cards in a row"
+        );
+        let (first, first_size) = at(&app, &labels[0]).expect("the first card is drawn");
+        let (second, _) = at(&app, &labels[1]).expect("the second card is drawn");
+        assert!(
+            second.x > first.x + first_size.width,
+            "the two cards leave a gap between their columns: {first:?} {second:?}"
+        );
+        let card = LogicalPosition::new(
+            first.x + first_size.width / 2.0,
+            first.y + first_size.height / 2.0,
+        );
+        let gap = LogicalPosition::new(
+            (first.x + first_size.width + second.x) / 2.0,
+            card.y,
+        );
+
+        // A wheel over a card, then over the blank gap between cards: both
+        // belong to the same Flickable and must move the wall.
+        state.set_scroll_y((0.0_f32).into());
+        settle(&app);
+        wheel(&app, card, -120.0);
+        assert!(
+            state.get_scroll_y() < 0.0,
+            "a wheel over a card scrolls the wall"
+        );
+
+        state.set_scroll_y((0.0_f32).into());
+        settle(&app);
+        wheel(&app, gap, -120.0);
+        assert!(
+            state.get_scroll_y() < 0.0,
+            "a wheel over the blank gap scrolls the wall"
+        );
+
+        // A jobs republish and a geometry pass are what a refresh does: the
+        // manual viewport must survive both.
+        let before = state.get_scroll_y();
+        ctl.publish();
+        ctl.publish_size();
+        settle(&app);
+        assert_eq!(
+            state.get_scroll_y(),
+            before,
+            "a refresh must not snap the wall back to the top"
+        );
     }
 
     #[test]
