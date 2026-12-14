@@ -223,6 +223,8 @@ pub fn schedule(
     // a step just asked for snapshot the window mid-decode - blank
     // panes that a moment longer would have filled.
     let mut settle_started: Option<Instant> = None;
+    // Whether the modal's keys were handed over before the first step.
+    let mut modal_keys = false;
     let mut done = false;
     let mut keys: std::collections::VecDeque<String> = keys.into();
     let mut keys_sent_at: Option<Instant> = None;
@@ -272,6 +274,19 @@ pub fn schedule(
                 }
                 if keys_sent_at.is_none_or(|at| at.elapsed() >= Duration::from_millis(200)) {
                     if let Some(key) = keys.pop_front() {
+                        // The gate waits for the wall's key grab, but a
+                        // confirm has no readiness signal of its own: one
+                        // raised before the window's first frame never
+                        // focused its sheet, and adoption's installs come
+                        // after the window's own hand-over. Ask once, before
+                        // the first step, so the audited modal owns the keys
+                        // the step is meant for.
+                        if !modal_keys {
+                            modal_keys = true;
+                            if app.get_confirm_open() {
+                                app.invoke_retake_modal_keys();
+                            }
+                        }
                         send_step(&app, &key);
                         keys_sent_at = Some(Instant::now());
                     }

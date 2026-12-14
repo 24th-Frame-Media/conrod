@@ -3705,6 +3705,18 @@ export component Sheet inherits Rectangle {
         root.open = false;
         root.closed();
     }
+    /// Take the keys for the sheet's own scope. It runs when the sheet goes
+    /// up, and the host calls it again for a sheet that was already up before
+    /// the window drew its first frame (`--state confirm`): such a sheet was
+    /// raised before the window showed, so `changed visible` had no change to
+    /// see and the scope never took the keys, which left Escape (and the Tab
+    /// ring) dead.
+    public function retake-keys() {
+        if (root.visible && root.open && !root.inline) {
+            sheet-keys.focus();
+            root.was-up = true;
+        }
+    }
     function forward() {
         fs-head.focus();
         root.stepped(1);
@@ -3729,8 +3741,7 @@ export component Sheet inherits Rectangle {
     // that, every page hotkey is dead until something is clicked.
     changed visible => {
         if (root.visible && root.open && !root.inline) {
-            sheet-keys.focus();
-            root.was-up = true;
+            root.retake-keys();
         } else if (!root.visible && root.was-up) {
             root.was-up = false;
             ChromeKeys.sheet-closed();
@@ -3924,6 +3935,11 @@ export component ConfirmSheet inherits Rectangle {
     callback answered(bool);
     callback closed();
     callback stepped(int);
+    /// The sheet's own keys, for the host's start-up hand-over (see
+    /// `Sheet::retake-keys`).
+    public function retake-keys() {
+        sheet.retake-keys();
+    }
     width: 100%;
     height: 100%;
     background: transparent;

@@ -2133,6 +2133,21 @@ fn keys_held(app: &App) -> bool {
         || app.global::<WhatsNewState>().get_open()
 }
 
+/// The window's first hand-over of the keys, once it is up. A confirm already
+/// open here was raised before the window showed its first frame (a
+/// `--state confirm` snapshot), so its sheet's `changed visible` had no change
+/// to see and its own scope never took the keys: Escape was swallowed by the
+/// runtime. Give the sheet them back; the root scope still stands down under
+/// it. With nothing holding them, the root scope takes them, as it always
+/// has. A prompt is left to its field, which owns the keys itself.
+fn take_startup_keys(app: &App) {
+    if app.get_confirm_open() {
+        app.invoke_retake_modal_keys();
+    } else if !keys_held(app) {
+        app.invoke_take_hotkeys();
+    }
+}
+
 /// Wire the root `FocusScope` (`ui/app.slint`) to [`hotkeys`]: ask the table
 /// what the key means and perform the answer. The scope only sends a key that
 /// no page or sheet took; this is React's `useHotkeys` and nothing else.
@@ -2259,9 +2274,7 @@ fn install_hotkeys(app: &App, shell: Rc<RefCell<ShellState>>) {
             }
         }
     });
-    if !keys_held(&app) {
-        app.invoke_take_hotkeys();
-    }
+    take_startup_keys(&app);
 
     // A sheet holding the keyboard asks for `?` (`ChromeKeys`): the same
     // toggle the root scope's own `?` row performs, so the shortcuts sheet
@@ -2706,6 +2719,14 @@ mod tests {
         settle(app);
     }
 
+    /// Whether a control with `label` is drawn, after a settle.
+    fn shown(app: &App, label: &str) -> bool {
+        settle(app);
+        i_slint_backend_testing::ElementHandle::find_by_accessible_label(app, label)
+            .next()
+            .is_some()
+    }
+
     /// An engine whose `jobs` answer the test can change between reads:
     /// the sidebar list must follow it, not the first answer.
     struct FakeJobs {
@@ -2890,6 +2911,28 @@ mod tests {
         click_label(&app, "Island Classic");
         assert_eq!(app.global::<AppState>().get_page(), "review");
         assert_eq!(app.global::<Shell>().get_job(), 2);
+    }
+
+    #[test]
+    fn a_confirm_raised_before_the_window_shows_still_answers_escape() {
+        // `--state confirm` raises the sheet during install, before
+        // `App::show()`: the sheet's `changed visible` saw no change, so its
+        // key scope never took the keys, and Escape was swallowed instead of
+        // cancelling the forget. The window's hand-over gives it the keys.
+        testing::backend();
+        let app = App::new().expect("the window builds");
+        dialogs::install(&app);
+        app.global::<AppState>().set_page("library".into());
+        let _ctl = screens::library::install(&app, Some("confirm"), None, true);
+        app.show().expect("the window shows");
+        take_startup_keys(&app);
+        assert!(shown(&app, "Forget this album?"), "the sheet is up");
+        press_key(&app, Key::Escape);
+        assert!(
+            !shown(&app, "Forget this album?"),
+            "Escape puts the sheet down"
+        );
+        assert_eq!(app.global::<LibraryState>().get_menu_for(), -1);
     }
 
     /// L82 journey: Library card (real pointer input) -> Review grid ->

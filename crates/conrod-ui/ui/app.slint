@@ -641,6 +641,18 @@ export component App inherits Window {
     public function take_hotkeys() {
         hotkeys.focus();
     }
+    /// The other half of that hand-over: a confirm already up was raised
+    /// before the window's first frame (a `--state confirm` snapshot), so the
+    /// sheet's `changed visible` had no change to see and its key scope never
+    /// took the keys. Escape was then swallowed by the runtime and the sheet
+    /// could not be put down from the keyboard. The host calls this once the
+    /// window is up. A prompt standing over it keeps the keys (its field owns
+    /// them, as `changed prompt-open` asks), so the confirm stands down.
+    public function retake-modal-keys() {
+        if (root.confirm-open && !root.prompt-open) {
+            modal-confirm.retake-keys();
+        }
+    }
     changed width => {
         Shell.window-width = self.width;
     }
@@ -2000,7 +2012,7 @@ export component App inherits Window {
 
     // The general confirm sheet (React's `window.confirm`); the updater's own
     // is above, with its fixed words.
-    ConfirmSheet {
+    modal-confirm := ConfirmSheet {
         open <=> root.confirm-open;
         title: root.confirm-title;
         text: root.confirm-text;
