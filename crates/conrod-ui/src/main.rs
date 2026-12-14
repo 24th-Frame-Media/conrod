@@ -737,6 +737,7 @@ fn run() -> Result<(), String> {
                                 prefs::Prefs::in_root(&review_root),
                             ))),
                         );
+                        let inspector_span = ui_trace::TraceSpan::new("inspector-install", &app);
                         screens::inspector::install(
                             &app,
                             Some(engine.clone()),
@@ -744,6 +745,7 @@ fn run() -> Result<(), String> {
                             inspector_force,
                             adopt_reads.as_ref(),
                         );
+                        drop(inspector_span);
                         // The loupe/compare subviews of Review BEFORE the
                         // Review body (finding E): `review::install` publishes
                         // the viewer feed at once, and their `feed` early-
@@ -777,12 +779,14 @@ fn run() -> Result<(), String> {
                         // Landing on Review from a Library card, a crumb or
                         // the sidebar (`set_page`'s review-entered) then
                         // re-reads and republishes over this model.
+                        let review_span = ui_trace::TraceSpan::new("review-install", &app);
                         screens::review::install(
                             &app,
                             Some(engine.clone()),
                             review_state.as_deref(),
                             adopt_reads.as_ref(),
                         );
+                        drop(review_span);
                         // The stack grid's demo page: the mock album as
                         // bursts, with the drawer (`--page stacks-demo`).
                         if stacks_demo {
@@ -875,6 +879,7 @@ fn run() -> Result<(), String> {
                 let Some(app) = weak.upgrade() else {
                     return;
                 };
+                let _tick_span = ui_trace::TraceSpan::new("shell-tick", &app);
                 let mut state = shell.borrow_mut();
                 // The truth record the Benchmark page publishes, as React kept
                 // `conrod.bench.truth` in localStorage (L50 doc §7).
@@ -1345,6 +1350,7 @@ fn apply_layout(app: &App, state: &mut ShellState) {
 /// first, so routing reads fresh status. Without the engine (tests, the
 /// first frames) this is a no-op and the seeded list stands.
 fn refresh_albums(app: &App, state: &mut ShellState, force: bool) {
+    let _span = ui_trace::TraceSpan::new("refresh-albums", app);
     let now = Instant::now();
     if !force {
         if let Some(at) = state.albums_at {

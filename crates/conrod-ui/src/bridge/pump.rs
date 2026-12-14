@@ -111,6 +111,7 @@ fn changed(last: &Option<Value>, now: &Option<Value>) -> Option<Value> {
 }
 
 fn apply(app: &App, changes: Changes) {
+    let _span = crate::ui_trace::TraceSpan::new("pump-apply", app);
     if let Some(value) = changes.startup {
         apply_startup(app, &value);
     }
@@ -192,6 +193,7 @@ struct StepJson {
 
 /// Put one `startup_status` payload in the splash's global.
 pub fn apply_startup(app: &App, value: &Value) {
+    let _span = crate::ui_trace::TraceSpan::new("pump-startup", app);
     let Ok(parsed) = serde_json::from_value::<StartupJson>(value.clone()) else {
         return;
     };
@@ -302,6 +304,7 @@ struct ScanJson {
 }
 
 fn apply_status(app: &App, value: &Value) {
+    let _span = crate::ui_trace::TraceSpan::new("pump-status", app);
     let Ok(parsed) = serde_json::from_value::<StatusJson>(value.clone()) else {
         return;
     };
@@ -389,6 +392,7 @@ fn live_frame(frame: &LiveFrame) -> crate::LiveFrame {
 }
 
 fn apply_scan(app: &App, value: &Value) {
+    let _span = crate::ui_trace::TraceSpan::new("pump-scan", app);
     let Ok(scan) = serde_json::from_value::<ScanProgress>(value.clone()) else {
         return;
     };
@@ -641,6 +645,7 @@ fn identify_item(item: ItemJson) -> crate::IdentifyItem {
 }
 
 fn apply_identify(app: &App, value: &Value) {
+    let _span = crate::ui_trace::TraceSpan::new("pump-identify", app);
     let Ok(parsed) = serde_json::from_value::<IdentifyJson>(value.clone()) else {
         return;
     };
@@ -803,6 +808,7 @@ fn decider_said(said: SaidJson) -> crate::DeciderSaid {
 }
 
 fn apply_decider(app: &App, value: &Value) {
+    let _span = crate::ui_trace::TraceSpan::new("pump-decider", app);
     let Ok(parsed) = serde_json::from_value::<DeciderJson>(value.clone()) else {
         return;
     };

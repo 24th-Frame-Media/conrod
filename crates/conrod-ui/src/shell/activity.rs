@@ -205,6 +205,7 @@ impl Ctl {
     /// refetch the jobs/models when due, and clear the stop acknowledgement
     /// once no run is active.
     pub fn refresh(&self, app: &App) {
+        let _span = crate::ui_trace::TraceSpan::new("activity-refresh", app);
         let shell = app.global::<Shell>();
         let status = app.global::<Status>();
         let revision = status.get_revision();

@@ -67,3 +67,48 @@ pub fn span(label: &str, started: Instant, page: &str) {
         );
     }
 }
+
+/// A scoped span: created before the work, logged on drop over the
+/// threshold, so early returns still emit. No-op when tracing is off.
+pub struct TraceSpan {
+    label: &'static str,
+    page: String,
+    started: Instant,
+    on: bool,
+}
+
+impl TraceSpan {
+    pub fn new(label: &'static str, app: &App) -> TraceSpan {
+        if !enabled() {
+            return TraceSpan {
+                label,
+                page: String::new(),
+                started: Instant::now(),
+                on: false,
+            };
+        }
+        TraceSpan {
+            label,
+            page: app.global::<crate::AppState>().get_page().to_string(),
+            started: Instant::now(),
+            on: true,
+        }
+    }
+}
+
+impl Drop for TraceSpan {
+    fn drop(&mut self) {
+        if !self.on {
+            return;
+        }
+        let elapsed = self.started.elapsed();
+        if elapsed >= SPAN {
+            eprintln!(
+                "Conrod trace: span {} {} ms page={}",
+                self.label,
+                elapsed.as_millis(),
+                self.page
+            );
+        }
+    }
+}
