@@ -66,6 +66,7 @@ component StripCell inherits Rectangle {
     in property <length> inset: 0px;
     in property <length> picture-width: 70px;
     in property <length> name-height: 14px;
+    in property <bool> decision-footer: false;
     in property <string> label: "";
     accessible-role: list-item;
     accessible-label: root.label != "" ? root.label : root.frame.name;
@@ -160,13 +161,13 @@ component StripCell inherits Rectangle {
     }
     name := Text {
         x: 0;
-        y: root.ring + root.photo + 2px;
-        width: root.width;
+        y: root.ring + root.photo + (root.decision-footer ? 6px : 2px);
+        width: root.decision-footer ? max(0px, root.width - 56px) : root.width;
         height: root.name-height;
         text: root.frame.name;
         color: root.selected ? Theme.text : Theme.text-secondary;
-        font-size: Theme.font-xs;
-        horizontal-alignment: center;
+        font-size: root.decision-footer ? Theme.font-sm : Theme.font-xs;
+        horizontal-alignment: root.decision-footer ? left : center;
         vertical-alignment: top;
         overflow: elide;
         accessible-role: none;
@@ -205,7 +206,10 @@ export component BurstFilmstrip inherits Rectangle {
     accessible-role: list;
     accessible-label: root.label;
     out property <length> photo-height: root.item-width / 1.5;
-    out property <length> item-height: self.photo-height + (root.names ? 15px : 0px) + (root.composition ? 16px : 0px);
+    property <length> caption: (root.names ? (root.decisions ? 16px : 15px) : 0px)
+        + (root.composition ? 16px : 0px);
+    out property <length> item-height: self.photo-height
+        + (root.decisions ? 8px + max(24px, root.caption) : root.caption);
     out property <length> content-width: root.frames.length == 0 ? 0px
         : root.pad + root.frames.length * (root.item-width + root.gap) - root.gap + root.pad;
 
@@ -237,6 +241,7 @@ export component BurstFilmstrip inherits Rectangle {
                     height: parent.height;
                     frame: f;
                     selected: i == root.selected;
+                    decision-footer: root.decisions;
                     photo: root.photo-height;
                     picture-width: min(root.photo-height * 1.5, parent.width - 4px);
                     inset: (parent.width - self.picture-width - 4px) / 2;
@@ -246,12 +251,11 @@ export component BurstFilmstrip inherits Rectangle {
                     clicked => { root.frame-selected(i); }
                     double-clicked => { root.frame-opened(i); }
                 }
-                // The pill sits over the picture's foot, where it covers no
-                // mark: the keeper and rank stay at the top, the stars at the
-                // bottom left.
+                // Keep the whole frame visible. Decisions share the caption
+                // area with the filename and composition note.
                 if root.decisions: DecisionPill {
                     x: parent.width - self.width - 2px;
-                    y: root.photo-height - self.height - 2px;
+                    y: root.photo-height + 8px;
                     picks: false;
                     kept: f.kept && !f.culled;
                     culled: f.culled;
@@ -263,12 +267,12 @@ export component BurstFilmstrip inherits Rectangle {
                 // an absolute "busy".
                 if root.composition && i < root.notes.length && root.notes[i] != "": Text {
                     x: 2px;
-                    y: root.photo-height + (root.names ? 15px : 0px);
-                    width: parent.width - 4px;
-                    height: 15px;
+                    y: root.item-height - 16px;
+                    width: max(0px, parent.width - (root.decisions ? 56px : 4px));
+                    height: 16px;
                     text: root.notes[i];
                     color: Theme.text-muted;
-                    font-size: 10px;
+                    font-size: Theme.font-xs;
                     vertical-alignment: top;
                     overflow: elide;
                 }
@@ -277,8 +281,11 @@ export component BurstFilmstrip inherits Rectangle {
     }
     // The selected item in view: the smallest scroll that shows it whole
     // with a gap beside it, held to the row's ends.
-    changed selected => {
-        if (root.frames.length == 0) { return; }
+    changed selected => { root.reveal-selection(); }
+    changed item-width => { root.reveal-selection(); }
+    changed width => { root.reveal-selection(); }
+    function reveal-selection() {
+        if (root.frames.length == 0 || strip.width <= 0px) { return; }
         let i = clamp(root.selected, 0, root.frames.length - 1);
         let left = root.pad + i * (root.item-width + root.gap);
         let right = left + root.item-width;

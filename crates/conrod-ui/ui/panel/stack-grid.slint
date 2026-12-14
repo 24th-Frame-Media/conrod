@@ -440,16 +440,30 @@ component StackCard inherits Rectangle {
 // buttons, and the burst in shooting order.
 component StackExpanded inherits Rectangle {
     callback measured(length);
+    in property <length> sheet-width;
+    in property <length> sheet-height;
 
-    x: 16px;
+    // Size the comparison from the visible sheet, independently of grid zoom.
+    // Reserve the margins and drawer padding before dividing into 3:2 frames.
+    property <length> room: max(0px, root.sheet-width - 2 * (Theme.space-4 + Theme.space-3));
+    property <int> across: root.room >= 1624px && StacksState.strip.length >= 4 ? 4
+        : root.room >= 1216px && StacksState.strip.length >= 3 ? 3
+        : root.room >= 520px ? 2 : 1;
+    property <length> fit-width: (root.room - (root.across - 1) * Theme.space-2) / root.across;
+    property <length> frame-width: min(root.fit-width,
+        clamp(max(StacksState.strip-item-width, root.sheet-height * 0.68), 288px, 560px));
+
+    x: Theme.space-4;
     y: StacksState.expanded-top;
     visible: StacksState.expanded-shown;
-    width: min(StacksState.viewport-width - 32px, max(360px, strip.content-width + 2 * Theme.space-3));
+    width: min(root.room, max(560px, strip.content-width)) + 2 * Theme.space-3;
     height: body.preferred-height;
     /// The drawer's content height, fed back to the layout.
-    out property <length> wanted-height: body.preferred-height;
+    // Closing resets the host's row reservation. Re-measure even if the next
+    // stack has exactly the same dimensions as the previous one.
+    out property <length> wanted-height: StacksState.expanded-shown ? body.preferred-height : 0px;
     border-radius: Theme.radius-md;
-    background: Theme.sheet;
+    background: Theme.surface;
     border-width: 1px;
     border-color: Theme.border;
 
@@ -459,10 +473,11 @@ component StackExpanded inherits Rectangle {
 
         HorizontalLayout {
             spacing: Theme.space-2;
+            cross-axis-alignment: center;
             Text {
                 text: StacksState.expanded-head;
                 color: Theme.text;
-                font-size: Theme.font-sm;
+                font-size: Theme.font-md;
                 font-weight: Theme.weight-semibold;
                 vertical-alignment: center;
                 overflow: elide;
@@ -477,7 +492,7 @@ component StackExpanded inherits Rectangle {
             Rectangle { horizontal-stretch: 1; background: transparent; }
             Text {
                 text: StacksState.expanded-hint;
-                color: Theme.text-dim;
+                color: Theme.text-secondary;
                 font-size: Theme.font-xs;
                 vertical-alignment: center;
                 overflow: elide;
@@ -486,8 +501,10 @@ component StackExpanded inherits Rectangle {
 
         HorizontalLayout {
             spacing: Theme.space-2;
+            cross-axis-alignment: center;
             Text {
                 text: StacksState.kept-text;
+                overflow: elide;
                 color: StacksState.kept-any ? Theme.keep : Theme.text-muted;
                 font-size: Theme.font-xs;
                 vertical-alignment: center;
@@ -514,12 +531,13 @@ component StackExpanded inherits Rectangle {
 
         strip := BurstFilmstrip {
             height: self.item-height;
+            pad: 0px;
             frames: StacksState.strip;
             notes: StacksState.strip-notes;
             composition: true;
             decisions: true;
             selected: StacksState.strip-selected;
-            item-width: StacksState.strip-item-width;
+            item-width: root.frame-width;
             label: @tr("Burst frames, in shooting order");
             frame-selected(i) => { StacksState.frame-selected(i); }
             frame-opened(i) => { StacksState.frame-opened(i); }
@@ -527,6 +545,7 @@ component StackExpanded inherits Rectangle {
         }
     }
     changed wanted-height => {
+        if (!StacksState.expanded-shown) { return; }
         StacksState.expanded-height = max(320px, root.wanted-height);
         root.measured(root.wanted-height);
     }
@@ -594,6 +613,8 @@ export component StackGrid inherits Rectangle {
         }
 
         StackExpanded {
+            sheet-width: sheet.width;
+            sheet-height: sheet.height;
             measured(h) => { StacksState.expanded-measured(h); }
         }
 
