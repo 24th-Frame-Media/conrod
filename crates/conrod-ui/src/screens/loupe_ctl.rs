@@ -522,6 +522,22 @@ thread_local! {
     static LIVE: std::cell::RefCell<Option<Live>> = const { std::cell::RefCell::new(None) };
 }
 
+/// Whether the window is the viewer's explicit QA page (`--page loupe-demo`
+/// or `--page compare-demo`). Such a page owns its mock burst. Review's body
+/// is installed at adoption on every run and publishes its album feed into
+/// the same viewer slot; on a demo page that feed used to replace the demo
+/// rows and then take the "viewer hidden" branch (the page is not Review's
+/// `review` route), clearing the only picture the demo had: a black stage
+/// behind the feed's `IMG_4204` caption and a black strip.
+pub(crate) fn demo_page(app: &App, view: &str) -> bool {
+    let page = app.global::<crate::AppState>().get_page();
+    match view {
+        "loupe" => page == "loupe-demo",
+        "compare" => page == "compare-demo",
+        _ => false,
+    }
+}
+
 /// Whether a Review subview is the page on screen: a feed still updates the
 /// models when it is not, but does not decode pictures nobody sees.
 pub(crate) fn viewer_shown(app: &App, view: &str) -> bool {
@@ -615,6 +631,12 @@ pub fn feed(app: &App, rows: &[FrameRow], selected: i64) -> bool {
     let Some(live) = LIVE.with(|live| live.borrow().clone()) else {
         return false;
     };
+    // The explicit demo page owns its mock burst: Review's adoption feed must
+    // not replace it, or the only picture it opened is cleared (see
+    // [`demo_page`]). Still report the feed as taken so Review does not retry.
+    if demo_page(app, "loupe") {
+        return true;
+    }
     let wanted = signature(rows);
     let rebuild = {
         let inner = lock(&live.shared);

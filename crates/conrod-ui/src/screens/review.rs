@@ -3092,6 +3092,55 @@ mod tests {
         assert_eq!(panes.row_data(1).unwrap().name, "IMG_0002.CR3");
     }
 
+    #[test]
+    fn a_demo_loupe_keeps_its_own_burst_through_review_adoption() {
+        use slint::Model;
+
+        // The native `--page loupe-demo` start: main installs the demo viewer
+        // first, then the Review body at engine adoption. Review publishes its
+        // album feed into the same slot; on the demo page that feed used to
+        // replace the demo rows and clear the picture, leaving a black stage
+        // under the feed's caption. The demo page must keep its own burst.
+        let (app, _ctl) = page(Recorder::new(review()));
+        app.global::<AppState>().set_page("loupe-demo".into());
+        let _loupe = loupe_ctl::install(&app, Some(3), None, true);
+        let loupe = app.global::<crate::LoupeState>();
+        assert_eq!(loupe.get_frames().row_count(), 3, "the demo burst");
+        assert_eq!(loupe.get_caption(), "IMG_1000.CR3");
+
+        viewers_shown(&app);
+        settle(&app);
+        assert_eq!(
+            loupe.get_frames().row_count(),
+            3,
+            "Review's adoption feed did not take the demo page's burst"
+        );
+        assert_eq!(
+            loupe.get_frames().row_data(0).unwrap().id,
+            1000,
+            "the demo's first frame still owns the stage"
+        );
+        assert_eq!(loupe.get_caption(), "IMG_1000.CR3");
+    }
+
+    #[test]
+    fn a_demo_compare_keeps_its_own_burst_through_review_adoption() {
+        use slint::Model;
+
+        let (app, _ctl) = page(Recorder::new(review()));
+        app.global::<AppState>().set_page("compare-demo".into());
+        let _compare = compare_ctl::install(&app, Some(3), Some(2), &std::env::temp_dir(), true);
+        let panes = app.global::<crate::CompareState>().get_panes();
+        assert_eq!(panes.row_count(), 2, "two demo panes");
+
+        viewers_shown(&app);
+        settle(&app);
+        let panes = app.global::<crate::CompareState>().get_panes();
+        assert_eq!(panes.row_count(), 2, "the feed did not replace the panes");
+        assert_eq!(panes.row_data(0).unwrap().name, "IMG_1000.CR3");
+        assert_eq!(panes.row_data(1).unwrap().name, "IMG_1001.CR3");
+    }
+
     /// R1: after the loupe is up, Review navigation alone (no further view
     /// switch) must move it; compare must follow into the next burst too.
     /// The frame identity is asserted on all three surfaces: strip, grid

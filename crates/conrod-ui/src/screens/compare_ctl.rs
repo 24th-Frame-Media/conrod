@@ -535,6 +535,11 @@ pub fn feed(app: &App, rows: &[FrameRow], selected: i64, stack_ids: &[i64]) -> b
     let Some(live) = LIVE.with(|live| live.borrow().clone()) else {
         return false;
     };
+    // The explicit demo page owns its mock burst; Review's adoption feed must
+    // not replace it (see `loupe_ctl::demo_page`). Still report it as taken.
+    if crate::screens::loupe_ctl::demo_page(app, "compare") {
+        return true;
+    }
     let mut wanted = crate::screens::loupe_ctl::signature(rows);
     for id in stack_ids {
         wanted = wanted.rotate_left(7) ^ (*id as u64);
