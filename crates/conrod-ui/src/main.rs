@@ -628,7 +628,7 @@ fn run() -> Result<(), String> {
                             let weak = app.as_weak();
                             images::warm::install(
                                 move |id| cached.preview_path_cached(id).is_some(),
-                                move |id| make.preview_path(id).is_some(),
+                                move |id| make.preview_path(id).is_some_and(|path| path.is_file()),
                                 move |id| {
                                     let weak = weak.clone();
                                     let _ = slint::invoke_from_event_loop(move || {
