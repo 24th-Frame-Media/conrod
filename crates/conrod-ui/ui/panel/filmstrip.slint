@@ -230,6 +230,11 @@ export component BurstFilmstrip inherits Rectangle {
             height: root.item-height;
             content-width: max(self.width, root.content-width);
             content-height: self.height;
+            // A drawer may be created with its final selection already set.
+            // Bind the first position until a wheel or drag takes ownership.
+            content-x: root.reveal-offset(0px);
+            changed content-width => { root.reveal-selection(); }
+            changed width => { root.reveal-selection(); }
             interactive: true;
             for f[i] in root.frames: item := Rectangle {
                 x: root.pad + i * (root.item-width + root.gap);
@@ -279,22 +284,28 @@ export component BurstFilmstrip inherits Rectangle {
             }
         }
     }
-    // The selected item in view: the smallest scroll that shows it whole
-    // with a gap beside it, held to the row's ends.
+    // A fresh strip can arrive after the selection, or replace a burst of
+    // the same length. Track identity, not thumbnail/mark model refreshes.
+    property <int> selected-id: root.selected >= 0 && root.selected < root.frames.length
+        ? root.frames[root.selected].id : -1;
+    changed selected-id => { root.reveal-selection(); }
     changed selected => { root.reveal-selection(); }
     changed item-width => { root.reveal-selection(); }
-    changed width => { root.reveal-selection(); }
     function reveal-selection() {
-        if (root.frames.length == 0 || strip.width <= 0px) { return; }
-        let i = clamp(root.selected, 0, root.frames.length - 1);
-        let left = root.pad + i * (root.item-width + root.gap);
+        let target = root.reveal-offset(strip.content-x);
+        if (target != strip.content-x) { strip.content-x = target; }
+    }
+    pure function reveal-offset(current: length) -> length {
+        if (root.selected-id == -1 || strip.width <= 0px) { return 0px; }
+        let left = root.pad + root.selected * (root.item-width + root.gap);
         let right = left + root.item-width;
-        let at = -strip.content-x;
-        let wanted = left < at ? left - root.gap
-            : right > at + strip.width ? right + root.gap - strip.width
+        let at = -current;
+        // At one frame per viewport even a single gap would clip the ring.
+        let margin = clamp(strip.width - root.item-width, 0px, root.gap);
+        let wanted = left < at ? left - margin
+            : right > at + strip.width ? right + margin - strip.width
             : at;
-        strip.content-x = clamp(-wanted,
-            min(0px, strip.width - strip.content-width), 0px);
+        return clamp(-wanted, min(0px, strip.width - strip.content-width), 0px);
     }
 }
 

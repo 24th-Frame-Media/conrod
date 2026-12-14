@@ -1773,6 +1773,50 @@ mod tests {
     }
 
     #[test]
+    fn the_selected_burst_cell_is_inside_the_strip_after_open_resize_and_reopen() {
+        use i_slint_backend_testing::ElementHandle;
+        let (app, ctl) = grid();
+        let state = app.global::<StacksState>();
+        let settle = || {
+            app.window().dispatch_event(WindowEvent::PointerMoved {
+                position: LogicalPosition::new(0.0, 0.0),
+            });
+        };
+        let check_last = || {
+            settle();
+            assert_eq!(state.get_strip_selected(), 3);
+            let strip = ElementHandle::find_by_accessible_label(&app, "Burst frames, in shooting order")
+                .next()
+                .expect("open strip");
+            let frame = ElementHandle::find_by_accessible_label(&app, "Frame 4")
+                .next()
+                .expect("the selected cell must be visible");
+            let left = strip.absolute_position().x;
+            let right = left + strip.size().width;
+            let x = frame.absolute_position().x;
+            let w = frame.size().width;
+            assert!(w > 0.0 && 4.0 * w > strip.size().width, "the burst must overflow");
+            assert!(
+                x >= left - 0.5 && x + w <= right + 0.5,
+                "selected cell {x}..{} outside strip {left}..{right}",
+                x + w
+            );
+        };
+
+        ctl.toggle(0);
+        ctl.select_strip(3);
+        settle();
+        app.window().set_size(slint::LogicalSize::new(900.0, 620.0));
+        check_last();
+        ctl.escape();
+        settle();
+        // The selected index is still 3 when the strip model fills again.
+        // A handler watching only the index would leave the first cell shown.
+        ctl.toggle(0);
+        check_last();
+    }
+
+    #[test]
     fn an_empty_album_draws_no_cards() {
         let app = window();
         app.global::<crate::AppState>()
