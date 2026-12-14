@@ -350,8 +350,9 @@ export component SplitButton inherits Rectangle {
         alignment: center;
         cross-axis-alignment: center;
         spacing: root.text != "" && root.icon.width > 0 ? Theme.space-2 : 0px;
-        padding-left: root.text == "" ? 0px : Theme.space-3;
-        padding-right: root.chevron-w + Theme.space-1;
+        // Centre the command inside its own half, excluding the menu strip.
+        padding-left: root.text == "" ? 0px : Theme.space-2;
+        padding-right: root.chevron-w + (root.text == "" ? 0px : Theme.space-2);
         if root.icon.width > 0: Icon {
             source: root.icon;
             tint: root.words-color;
@@ -2862,7 +2863,7 @@ export component MenuButton inherits Rectangle {
         alignment: center;
         cross-axis-alignment: center;
         spacing: Theme.space-2;
-        padding-left: Theme.space-3;
+        padding-left: Theme.space-2;
         padding-right: Theme.space-2;
         if root.icon.width > 0: Icon {
             source: root.icon;

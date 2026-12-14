@@ -16,9 +16,10 @@
 // minimum window loses nothing. With no run at all the page is the idle
 // empty state: one sentence and the way back to the Library.
 
+import { RunProgress, DetailsHeader } from "run-controls.slint";
 import { Theme } from "../theme.slint";
 import {
-    Button, ButtonKind, EmptyState, Icon, ProgressBar, ScrollPane, TipArea,
+    Button, ButtonKind, EmptyState, Icon, ScrollPane,
 } from "../controls.slint";
 import { ScanFlow } from "scan-flow.slint";
 import { ScanRecentStrip, ScanWorkers, ScanWorkersState } from "scan-workers.slint";
@@ -238,9 +239,8 @@ component NoticeCard inherits Rectangle {
     }
 }
 
-// The compact header card: the stage the run is on as its title, the album
-// and counts under it, then the state pill, Pause/Stop and the overall bar
-// at the right. The run's side notes keep their own quiet lines under it.
+// Stage and controls share the first line. Overall progress has its own
+// uninterrupted track, leaving the full width for notes underneath.
 component HeaderCard inherits Rectangle {
     height: body.preferred-height + 2 * Theme.space-4;
     border-radius: Theme.radius-lg;
@@ -250,10 +250,10 @@ component HeaderCard inherits Rectangle {
 
     body := VerticalLayout {
         x: Theme.space-4;
-        y: Theme.space-3;
+        y: Theme.space-4;
         width: parent.width - 2 * Theme.space-4;
-        height: parent.height - 2 * Theme.space-3;
-        spacing: Theme.space-2;
+        height: parent.height - 2 * Theme.space-4;
+        spacing: Theme.space-3;
 
         HorizontalLayout {
             spacing: Theme.space-3;
@@ -262,6 +262,7 @@ component HeaderCard inherits Rectangle {
                 horizontal-stretch: 1;
                 spacing: 2px;
                 Text {
+                    overflow: elide;
                     text: ScanState.eyebrow;
                     color: Theme.text-muted;
                     font-size: Theme.font-xs;
@@ -286,25 +287,17 @@ component HeaderCard inherits Rectangle {
                     wrap: word-wrap;
                 }
             }
-            // The state as a pill: its dot and its word, as the mock draws it.
             Rectangle {
-                horizontal-stretch: 0;
-                height: 22px;
-                border-radius: 11px;
-                border-width: 1px;
-                border-color: Theme.border-strong;
-                background: transparent;
+                width: state-label.preferred-width + 16px;
+                height: Theme.control-height;
                 accessible-role: AccessibleRole.groupbox;
                 accessible-label: ScanState.state-word;
                 HorizontalLayout {
-                    padding-left: 9px;
-                    padding-right: 9px;
-                    spacing: 7px;
-                    alignment: center;
+                    spacing: Theme.space-2;
                     cross-axis-alignment: center;
                     Rectangle {
-                        width: 7px;
-                        height: 7px;
+                        width: 8px;
+                        height: 8px;
                         border-radius: 4px;
                         background: ScanState.state-tone == "done" ? Theme.ok-green
                             : ScanState.state-tone == "stopped" ? Theme.warn-yellow
@@ -312,7 +305,7 @@ component HeaderCard inherits Rectangle {
                             : ScanState.state-tone == "starting" ? Theme.text-muted
                             : Theme.accent;
                     }
-                    Text {
+                    state-label := Text {
                         text: ScanState.state-word;
                         color: Theme.text-secondary;
                         font-size: Theme.font-xs;
@@ -334,32 +327,11 @@ component HeaderCard inherits Rectangle {
                 tip: @tr("Stop this run. Anything already read is kept and can be resumed.");
                 clicked => { ScanState.stop(); }
             }
-            // The overall bar with its percent, at the header's right edge.
-            VerticalLayout {
-                width: 150px;
-                spacing: 4px;
-                HorizontalLayout {
-                    Text {
-                        horizontal-stretch: 1;
-                        text: @tr("Overall");
-                        color: Theme.text-muted;
-                        font-size: Theme.font-xs;
-                        vertical-alignment: center;
-                    }
-                    Text {
-                        text: ScanState.starting ? "" : ScanState.percent + "%";
-                        color: Theme.text-secondary;
-                        font-size: Theme.font-xs;
-                        vertical-alignment: center;
-                    }
-                }
-                ProgressBar {
-                    label: @tr("Overall progress");
-                    value: ScanState.starting ? 0.35 : ScanState.fraction;
-                    bar-height: 6px;
-                    tint: Theme.accent;
-                }
-            }
+        }
+        RunProgress {
+            label: @tr("Overall progress");
+            percent: ScanState.starting ? "" : ScanState.percent + "%";
+            fraction: ScanState.starting ? 0.35 : ScanState.fraction;
         }
 
         if ScanState.vision-note != "": Text {
@@ -386,7 +358,7 @@ component HeaderCard inherits Rectangle {
             Icon {
                 source: @image-url("../icons/eye.svg");
                 tint: Theme.text-muted;
-                icon-size: 13px;
+                icon-size: Theme.icon;
             }
             Text {
                 horizontal-stretch: 1;
@@ -406,7 +378,7 @@ component StageRow inherits Rectangle {
     in property <ScanStepRow> step;
     in property <bool> mini: false;
 
-    height: root.mini ? 44px : 38px;
+    height: root.mini ? 44px : 40px;
     border-radius: Theme.radius-sm;
     background: root.step.state == "active" ? Theme.hover : transparent;
     opacity: root.step.off ? 0.55 : 1;
@@ -417,11 +389,11 @@ component StageRow inherits Rectangle {
         x: 0;
         y: 6px;
         width: 100%;
-        spacing: 3px;
+        spacing: 4px;
         alignment: center;
         Rectangle {
-            width: 7px;
-            height: 7px;
+            width: 8px;
+            height: 8px;
             border-radius: 4px;
             x: (parent.width - self.width) / 2;
             background: root.step.state == "done" ? Theme.ok-green
@@ -441,11 +413,10 @@ component StageRow inherits Rectangle {
         padding-left: Theme.space-2;
         padding-right: Theme.space-2;
         spacing: Theme.space-2;
-        alignment: center;
         cross-axis-alignment: center;
         Rectangle {
-            width: 7px;
-            height: 7px;
+            width: 8px;
+            height: 8px;
             border-radius: 4px;
             background: root.step.state == "done" ? Theme.ok-green
                 : root.step.state == "active" ? Theme.accent
@@ -454,9 +425,9 @@ component StageRow inherits Rectangle {
         }
         VerticalLayout {
             horizontal-stretch: 1;
-            spacing: 1px;
+            spacing: 0px;
             Text {
-                height: 15px;
+                height: 16px;
                 text: root.step.name;
                 color: root.step.state == "active" ? Theme.text
                     : root.step.state == "failed" ? Theme.warn-red
@@ -467,7 +438,7 @@ component StageRow inherits Rectangle {
                 overflow: elide;
             }
             if root.step.detail != "": Text {
-                height: 13px;
+                height: 16px;
                 text: root.step.detail;
                 color: Theme.text-muted;
                 font-size: Theme.font-xs;
@@ -476,6 +447,8 @@ component StageRow inherits Rectangle {
             }
         }
         Text {
+            width: 20px;
+            horizontal-alignment: right;
             text: root.step.number;
             color: Theme.text-muted;
             font-size: Theme.font-xs;
@@ -494,7 +467,7 @@ component StageListCard inherits Rectangle {
     background: Theme.surface;
     accessible-role: AccessibleRole.groupbox;
     VerticalLayout {
-        padding: Theme.space-3;
+        padding: Theme.space-2;
         spacing: 2px;
         for step in ScanState.steps: StageRow {
             step: step;
@@ -534,15 +507,15 @@ component ThroughputCard inherits Rectangle {
     border-radius: Theme.radius-lg;
     border-width: 1px;
     border-color: Theme.border;
-    background: Theme.raised;
+    background: Theme.surface;
     VerticalLayout {
         padding: Theme.space-4;
-        spacing: 6px;
+        spacing: Theme.space-2;
         Text {
             height: 16px;
             text: @tr("Throughput");
-            color: Theme.text-secondary;
-            font-size: Theme.font-sm;
+            color: Theme.text;
+            font-size: Theme.font-md;
             font-weight: Theme.weight-medium;
             vertical-alignment: center;
         }
@@ -561,8 +534,8 @@ component ThroughputCard inherits Rectangle {
         if ScanState.found.length > 0: Text {
             height: 16px;
             text: @tr("Found so far");
-            color: Theme.text-secondary;
-            font-size: Theme.font-sm;
+            color: Theme.text;
+            font-size: Theme.font-md;
             font-weight: Theme.weight-medium;
             vertical-alignment: center;
         }
@@ -580,15 +553,15 @@ component ReadingCard inherits Rectangle {
     border-radius: Theme.radius-lg;
     border-width: 1px;
     border-color: Theme.border;
-    background: Theme.raised;
+    background: Theme.surface;
     VerticalLayout {
         padding: Theme.space-4;
-        spacing: 6px;
+        spacing: Theme.space-2;
         Text {
             height: 16px;
             text: @tr("Reading");
-            color: Theme.text-secondary;
-            font-size: Theme.font-sm;
+            color: Theme.text;
+            font-size: Theme.font-md;
             font-weight: Theme.weight-medium;
             vertical-alignment: center;
         }
@@ -661,17 +634,16 @@ component HoldsRow inherits FlexboxLayout {
 
 // The album waiting behind this one, with its own way out of the line.
 component QueueLock inherits Rectangle {
-    height: 30px;
+    height: 32px;
     background: transparent;
     HorizontalLayout {
         width: 100%;
         spacing: Theme.space-2;
         alignment: start;
+        cross-axis-alignment: center;
         Icon {
             source: @image-url("../icons/hourglass.svg");
             tint: Theme.text-muted;
-            icon-size: 13px;
-            y: (parent.height - self.height) / 2;
         }
         Text {
             text: ScanState.queue-line;
@@ -740,46 +712,14 @@ component BannerCard inherits Rectangle {
 // fold, in the page's own stack.
 component DetailsFold inherits VerticalLayout {
     spacing: 0px;
-    Rectangle {
-        height: 42px;
-        border-radius: Theme.radius-lg;
-        border-width: 1px;
-        border-color: Theme.border;
-        background: Theme.surface;
-        accessible-role: button;
-        accessible-label: @tr("Details");
-        accessible-expandable: true;
-        accessible-expanded: ScanState.details-open;
-        accessible-action-default => { ScanState.details-open = !ScanState.details-open; }
-        HorizontalLayout {
-            padding-left: Theme.space-4;
-            padding-right: Theme.space-4;
-            spacing: Theme.space-3;
-            alignment: start;
-            Text {
-                width: 14px;
-                text: ScanState.details-open ? "–" : "+";
-                color: Theme.text-secondary;
-                font-size: Theme.font-md;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-            }
-            Text {
-                text: @tr("Details");
-                color: Theme.text-secondary;
-                font-size: Theme.font-md;
-                vertical-alignment: center;
-            }
-        }
-        ta := TipArea {
-            words: @tr("Details");
-            mouse-cursor: MouseCursor.pointer;
-            clicked => { ScanState.details-open = !ScanState.details-open; }
-        }
+    DetailsHeader {
+        expanded: ScanState.details-open;
+        toggled => { ScanState.details-open = !ScanState.details-open; }
     }
     if ScanState.details-open: VerticalLayout {
         width: 100%;
         spacing: Theme.space-4;
+        padding-top: Theme.space-4;
         ScanFlow { // L47b: the flowchart column
             width: 100%;
         }
@@ -811,22 +751,23 @@ component LivePage inherits Rectangle {
         // Top-aligned: the stack starts 24 px under the bar, as React does,
         // and the column fills the window so a short page never floats.
         column := Rectangle {
-            x: (parent.width - self.width) / 2;
+            x: Theme.space-5;
             y: 0;
-            width: min(parent.width - 56px, 1680px);
+            width: min(parent.width - 2 * Theme.space-5, 1680px);
             height: max(stack.preferred-height, parent.height);
             background: transparent;
             // The three-column body holds from 1080 px of page width; under
-            // it the rail drops under the body, and under 700 px the stage
-            // list narrows to its dot-and-number column.
+            // it the rail drops under the body. Keep stage names visible
+            // while a 360 px worker header and a full stage column fit.
             property <bool> wide: self.width >= 1080px;
-            property <bool> mini: self.width < 700px;
+            property <bool> mini: self.width < 548px;
             stack := VerticalLayout {
                 x: 0;
                 y: 0;
                 width: 100%;
-                padding-top: 24px;
-                padding-bottom: 24px;
+                height: self.preferred-height;
+                padding-top: Theme.space-5;
+                padding-bottom: Theme.space-5;
                 spacing: Theme.space-4;
                 HeaderCard {}
                 if ScanState.holds.length > 0: HoldsRow {}
@@ -865,12 +806,13 @@ component LivePage inherits Rectangle {
                         spacing: Theme.space-3;
                         cross-axis-alignment: start;
                         StageListCard {
-                            width: column.mini ? 48px : 156px;
+                            width: column.mini ? 48px : column.width < 700px ? 176px : 156px;
                             mini: column.mini;
                         }
                         WorkersSection { horizontal-stretch: 1; }
                     }
-                    RailRow { width: 100%; }
+                    if column.width >= 700px: RailRow { width: 100%; }
+                    if column.width < 700px: RailColumn { width: 100%; }
                 }
                 // The strip is instantiated only once decoded frames exist,
                 // so an empty strip leaves no void in the stack.
@@ -892,17 +834,18 @@ component NoticePage inherits Rectangle {
         width: 100%;
         height: 100%;
         column := Rectangle {
-            x: (parent.width - self.width) / 2;
+            x: Theme.space-5;
             y: 0;
-            width: min(parent.width - 56px, 1440px);
+            width: min(parent.width - 2 * Theme.space-5, 1440px);
             height: max(stack.preferred-height, parent.height);
             background: transparent;
             stack := VerticalLayout {
                 x: 0;
                 y: 0;
                 width: 100%;
-                padding-top: 24px;
-                padding-bottom: 24px;
+                height: self.preferred-height;
+                padding-top: Theme.space-5;
+                padding-bottom: Theme.space-5;
                 NoticeCard {}
             }
         }

@@ -441,11 +441,7 @@ component LaneCard inherits Rectangle {
     height: root.tiles ? 150px : 316px;
     border-radius: Theme.radius-lg;
     border-width: 1px;
-    border-color: root.lane.state == "waiting" ? Theme.border-strong
-        : root.lane.state == "paused" ? Theme.warn-yellow.mix(transparent, 0.45)
-        : root.lane.state == "stalled" ? Theme.warn-yellow.mix(transparent, 0.35)
-        : root.lane.state == "busy" ? Theme.border-strong
-        : Theme.border;
+    border-color: Theme.border;
     background: Theme.surface;
     opacity: root.lane.state == "idle" ? 0.5 : 1;
     accessible-role: AccessibleRole.groupbox;
@@ -459,49 +455,29 @@ component LaneCard inherits Rectangle {
         alignment: start;
         spacing: Theme.space-2;
 
-        // Worker number, stage pill, the engine's word and the live dot —
-        // each in a fixed slot, so the pill starts, the word ends and the
-        // dot sits at the same x on every card.
+        // Stable worker and stage columns; status aligns to the right.
         HorizontalLayout {
             height: 18px;
             width: 100%;
             spacing: Theme.space-2;
             cross-axis-alignment: center;
             Text {
-                width: 62px;
+                width: 68px;
                 height: 18px;
                 text: root.lane.worker-label;
-                color: Theme.text-muted;
-                font-size: Theme.font-xs;
+                color: Theme.text;
+                font-size: Theme.font-sm;
+                font-weight: Theme.weight-medium;
                 vertical-alignment: center;
                 overflow: elide;
             }
-            Rectangle {
-                width: 94px;
-                height: 17px;
-                border-radius: Theme.radius-sm;
-                border-width: 1px;
-                border-color: root.lane.state == "busy" ? Theme.border-strong
-                    : root.lane.state == "waiting" || root.lane.state == "paused"
-                        || root.lane.state == "stalled" ? Theme.warn-yellow.mix(transparent, 0.4)
-                    : Theme.border;
-                background: Theme.base;
-                // The stage word alone in the pill, centred: the lane's
-                // state dot is the reserved slot at the header's right edge.
-                Text {
-                    x: 8px;
-                    y: (parent.height - self.height) / 2;
-                    width: parent.width - 22px;
-                    height: 13px;
-                    text: root.lane.stage;
-                    color: root.lane.state == "idle" ? Theme.text-muted
-                        : root.lane.state == "waiting" || root.lane.state == "paused"
-                            || root.lane.state == "stalled" ? Theme.warn-yellow
-                        : Theme.text-secondary;
-                    font-size: 10px;
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
+            Text {
+                width: 76px;
+                text: root.lane.stage;
+                color: Theme.text-secondary;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+                overflow: elide;
             }
             Text {
                 horizontal-stretch: 1;
@@ -732,64 +708,28 @@ export component ScanWorkers inherits VerticalLayout {
     property <bool> tiles: ScanWorkersState.tiles;
     property <length> gap: 12px;
 
-    // The head: the label, the count badge, the filter and the density switch.
+    // Count belongs to the heading. Keep the density switch at a stable x.
     HorizontalLayout {
         width: 100%;
         spacing: Theme.space-3;
         cross-axis-alignment: center;
         Text {
             text: @tr("Workers");
-            color: Theme.text-muted;
-            font-size: Theme.font-sm;
-            font-weight: Theme.weight-medium;
+            color: Theme.text;
+            font-size: Theme.font-md;
+            font-weight: Theme.weight-semibold;
             vertical-alignment: center;
         }
-        if ScanWorkersState.shown-count > 0: Rectangle {
-            height: 19px;
-            border-radius: Theme.radius-sm;
-            border-width: 1px;
-            border-color: Theme.border;
-            background: Theme.surface;
-            HorizontalLayout {
-                padding-left: 7px;
-                padding-right: 7px;
-                alignment: center;
-                Text {
-                    text: ScanWorkersState.counts-text;
-                    color: Theme.text-dim;
-                    font-size: Theme.font-xs;
-                    vertical-alignment: center;
-                }
-            }
+        if ScanWorkersState.shown-count > 0: Text {
+            text: ScanWorkersState.counts-text;
+            color: Theme.text-secondary;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+            overflow: elide;
         }
         Rectangle {
             horizontal-stretch: 1;
             background: transparent;
-        }
-        if ScanFlowState.filter != "": Rectangle {
-            height: 24px;
-            border-radius: Theme.radius-sm;
-            border-width: 1px;
-            border-color: Theme.border-strong;
-            background: Theme.raised;
-            HorizontalLayout {
-                padding-left: Theme.space-2;
-                padding-right: Theme.space-1;
-                spacing: Theme.space-1;
-                alignment: center;
-                Text {
-                    text: ScanFlowState.filter-label;
-                    color: Theme.text-secondary;
-                    font-size: Theme.font-xs;
-                    vertical-alignment: center;
-                }
-                Button {
-                    text: @tr("Clear");
-                    kind: ButtonKind.ghost;
-                    tip: @tr("Show all workers");
-                    clicked => { ScanFlowState.set-filter(""); }
-                }
-            }
         }
         if ScanWorkersState.shown-count > 0: Segmented {
             options: ["auto", "cards", "tiles"];
@@ -798,6 +738,24 @@ export component ScanWorkers inherits VerticalLayout {
             picks: false;
             label: @tr("Worker card layout");
             selected(mode) => { ScanWorkersState.set-density(mode); }
+        }
+    }
+
+    if ScanFlowState.filter != "": HorizontalLayout {
+        spacing: Theme.space-2;
+        cross-axis-alignment: center;
+        Text {
+            text: ScanFlowState.filter-label;
+            color: Theme.text-secondary;
+            font-size: Theme.font-sm;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        Button {
+            text: @tr("Clear");
+            kind: ButtonKind.ghost;
+            tip: @tr("Show all workers");
+            clicked => { ScanFlowState.set-filter(""); }
         }
     }
 
@@ -875,8 +833,9 @@ export component ScanWorkers inherits VerticalLayout {
             HorizontalLayout {
                 padding-left: Theme.space-3;
                 padding-right: Theme.space-2;
-                spacing: 6px;
+                spacing: Theme.space-2;
                 alignment: center;
+                cross-axis-alignment: center;
                 Text {
                     text: ScanWorkersState.overflow-label;
                     color: Theme.text;
@@ -886,7 +845,7 @@ export component ScanWorkers inherits VerticalLayout {
                 Icon {
                     source: @image-url("../icons/arrow-down.svg");
                     tint: Theme.text-muted;
-                    icon-size: 12px;
+                    icon-size: Theme.icon;
                 }
             }
             TouchArea {

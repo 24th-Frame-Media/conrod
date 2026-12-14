@@ -7,6 +7,34 @@
 
 import { Theme } from "../../theme.slint";
 
+/// Catalogue cards and the custom tabs share the same heading and rule.
+export component FormHeading inherits VerticalLayout {
+    in property <string> title;
+    in property <string> hint;
+    in property <bool> danger;
+    in property <length> room;
+    spacing: Theme.space-3;
+    VerticalLayout {
+        spacing: Theme.space-1;
+        Text {
+            text: root.title;
+            color: root.danger ? Theme.warn-red : Theme.text;
+            font-size: Theme.font-md;
+            font-weight: Theme.weight-semibold;
+            wrap: word-wrap;
+        }
+        if root.hint != "": Text {
+            text: root.hint;
+            color: Theme.text-secondary;
+            font-size: Theme.font-sm;
+            wrap: word-wrap;
+            width: min(640px, root.room);
+            height: self.preferred-height;
+        }
+    }
+    Rectangle { height: 1px; background: Theme.border; }
+}
+
 /// One card of related rows: the section's title and hint, then the rows.
 export component TabCard inherits Rectangle {
     in property <string> title;
@@ -29,32 +57,14 @@ export component TabCard inherits Rectangle {
     body := VerticalLayout {
         padding-left: Theme.space-5;
         padding-right: Theme.space-5;
-        padding-top: Theme.space-3;
+        padding-top: Theme.space-4;
         padding-bottom: Theme.space-2;
         spacing: 0px;
-        if root.title != "": VerticalLayout {
-            padding-top: 2px;
-            padding-bottom: 2px;
-            spacing: 4px;
-            Text {
-                text: root.title;
-                color: root.danger ? Theme.warn-red : Theme.text;
-                font-size: Theme.font-sm;
-                font-weight: Theme.weight-medium;
-            }
-            if root.hint != "": Text {
-                text: root.hint;
-                color: Theme.text-muted;
-                font-size: Theme.font-xs;
-                wrap: word-wrap;
-                // Measured at its real cap (L74): at a guessed width the
-                // hint's preferred height is one line short when it wraps
-                // to two, and the card's first row lands across its second
-                // line. The cap follows the card down (min): at the
-                // minimum window a fixed pin would spill past its edge.
-                width: min(640px, root.width - 2 * Theme.space-5);
-                height: self.preferred-height;
-            }
+        if root.title != "": FormHeading {
+            title: root.title;
+            hint: root.hint;
+            danger: root.danger;
+            room: root.width - 2 * Theme.space-5;
         }
         @children
     }
@@ -82,21 +92,20 @@ export component TabRow inherits Rectangle {
         height: 1px;
         background: Theme.border;
     }
-    // The words take the row's spare width (a 300 px base that stretches)
-    // so the controls sit at its right edge; a row too narrow for that base
-    // and the control room wraps the controls under them, as React's media
-    // query stacks the row. Without the stretch the controls packed after
-    // the words' preferred width, stranded mid-card.
+    // Reserve a common control column, widening it for multi-action rows.
+    property <length> slot: root.control-room == 0px ? 0px : max(280px, root.control-room);
+    property <bool> stacked: root.slot > 0px && root.width < root.slot + 320px;
+    property <length> copy-width: root.stacked || root.slot == 0px
+        ? root.width : root.width - root.slot - Theme.space-4;
     body := FlexboxLayout {
         padding-top: 12px;
         padding-bottom: 12px;
-        spacing: Theme.space-5;
+        spacing: root.slot == 0px ? 0px : root.stacked ? Theme.space-2 : Theme.space-4;
         flex-wrap: wrap;
         alignment: space-between;
+        cross-axis-alignment: center;
         copy := Rectangle {
-            horizontal-stretch: 1;
-            preferred-width: 300px;
-            min-width: 0px;
+            width: root.copy-width;
             background: transparent;
             VerticalLayout {
                 spacing: 4px;
@@ -104,11 +113,11 @@ export component TabRow inherits Rectangle {
                     text: root.label;
                     color: root.danger ? Theme.warn-red : Theme.text;
                     font-size: Theme.font-sm;
-                    overflow: elide;
+                    wrap: word-wrap;
                 }
                 if root.hint != "": Text {
                     text: root.hint;
-                    color: Theme.text-muted;
+                    color: Theme.text-secondary;
                     font-size: Theme.font-xs;
                     wrap: word-wrap;
                     // Measured at its real cap, so a two-line hint takes
@@ -116,25 +125,23 @@ export component TabRow inherits Rectangle {
                     // cap follows the row down (min, L74) so a narrow
                     // window wraps the hint inside the row instead of
                     // spilling it past the card's edge.
-                    width: min(520px, root.width);
+                    width: min(520px, root.copy-width);
                     height: self.preferred-height;
                 }
             }
         }
         controls := Rectangle {
             horizontal-stretch: 0;
-            // The room follows the row down (L74): at the minimum window
-            // the card is narrower than a wide control room, and a fixed
-            // min-width spilled the controls past the card's right edge
-            // instead of wrapping them under the words.
-            min-width: min(root.control-room, root.width);
+            // Stacked controls use the full row, including at minimum width.
+            width: root.stacked ? root.width : root.slot;
             background: transparent;
             // Wrap the controls themselves (L74): several buttons that
             // fit one line at full width stack at the minimum window
             // instead of running past the edge.
             FlexboxLayout {
                 flex-wrap: wrap;
-                alignment: end;
+                alignment: root.stacked ? start : end;
+                cross-axis-alignment: center;
                 spacing: Theme.space-2;
                 @children
             }

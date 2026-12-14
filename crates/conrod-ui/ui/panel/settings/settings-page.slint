@@ -9,6 +9,7 @@
 import { Theme } from "../../theme.slint";
 import { AppState } from "../../globals.slint";
 import { AiSettingsCardView } from "ai.slint";
+import { FormHeading } from "tab-rows.slint";
 import { MaintenanceState, MaintenanceTab } from "maintenance.slint";
 import { AboutState, AboutTab } from "about.slint";
 import { AdvancedState, AdvancedTab } from "advanced.slint";
@@ -135,7 +136,10 @@ component NavTab inherits Rectangle {
     in property <SettingsNavRow> data;
     callback picked(string);
     callback focused();
-    height: 34px;
+    in property <bool> keyboard-focus;
+    height: 36px;
+    border-width: root.keyboard-focus && root.data.selected ? 2px : 0px;
+    border-color: Theme.focus-ring;
     border-radius: Theme.radius-sm;
     background: root.data.selected ? Theme.raised
         : ta.has-hover ? Theme.hover : transparent;
@@ -154,6 +158,13 @@ component NavTab inherits Rectangle {
         font-size: Theme.font-sm;
         vertical-alignment: center;
         overflow: elide;
+    }
+    if root.data.selected: Rectangle {
+        x: 4px;
+        y: 10px;
+        width: 2px;
+        height: 16px;
+        background: Theme.accent;
     }
     if root.data.dirty > 0: Rectangle {
         accessible-role: none;
@@ -175,7 +186,6 @@ component NavTab inherits Rectangle {
 }
 
 component SettingsNav inherits Rectangle {
-    width: 240px;
     background: Theme.canvas;
     Rectangle {
         x: parent.width - 1px;
@@ -222,6 +232,7 @@ component SettingsNav inherits Rectangle {
                 spacing: 2px;
                 for entry in SettingsState.nav: NavTab {
                     data: entry;
+                    keyboard-focus: list-fs.has-focus;
                     picked(id) => { SettingsState.pick(id); }
                     focused => { list-fs.focus(); }
                 }
@@ -232,8 +243,6 @@ component SettingsNav inherits Rectangle {
 
 // ── setting rows ────────────────────────────────────────────────────
 
-/// The control a row's kind picks, at the row's right (or the row's left
-/// when the page stacks at the minimum window).
 /// A row's label, its badges and its help.
 component RowLabel inherits VerticalLayout {
     in property <SettingsRowData> data;
@@ -245,11 +254,12 @@ component RowLabel inherits VerticalLayout {
     HorizontalLayout {
         spacing: Theme.space-2;
         alignment: start;
+        cross-axis-alignment: center;
         Text {
             text: root.data.label;
             color: Theme.text;
             font-size: Theme.font-sm;
-            overflow: elide;
+            wrap: word-wrap;
         }
         if root.data.album: Rectangle {
             horizontal-stretch: 0;
@@ -274,17 +284,11 @@ component RowLabel inherits VerticalLayout {
     }
     if root.data.hint != "": Text {
         text: root.data.hint;
-        color: Theme.text-muted;
+        color: Theme.text-secondary;
         font-size: Theme.font-xs;
         wrap: word-wrap;
-        // The explicit width and height (L70final settings M2): at a
-        // guessed width the hint's preferred height is one line short
-        // when it wraps to two, the row is measured short, and the next
-        // row's rule lands across the hint's first line. Measured at
-        // its real 440 px cap the row takes both lines. The cap follows
-        // the row down (min, L74): at the minimum window the row is
-        // narrower than 440 px and a fixed pin would spill past its edge.
-        width: min(440px, root.row-width - 12px);
+        // Measure wrapped help at the copy column's actual width.
+        width: min(520px, root.row-width);
         height: self.preferred-height;
     }
 }
@@ -358,7 +362,8 @@ component SettingRow inherits Rectangle {
     callback numbered(string, float);
     callback toggled(string, bool);
     callback selected(string, string);
-    property <bool> stacked: root.window-width < 1200px;
+    property <bool> stacked: root.window-width < 1200px || root.width < 600px;
+    property <length> copy-width: root.stacked ? root.width : root.width - 280px - Theme.space-4;
     preferred-height: body.preferred-height;
     min-height: body.preferred-height;
     max-height: body.preferred-height;
@@ -372,28 +377,27 @@ component SettingRow inherits Rectangle {
     }
     if root.data.has-changes: Rectangle {
         accessible-role: none;
-        // Pinned to the row's left edge (L74): unplaced, the bar sat at
-        // the row's centre instead of marking its changed edge.
         x: 0px;
         y: 0px;
-        width: 2px;
-        height: parent.height;
+        width: Theme.space-5;
+        height: 2px;
         background: Theme.accent;
     }
     body := VerticalLayout {
         height: self.preferred-height;
         padding-top: 12px;
         padding-bottom: 12px;
-        padding-left: 12px;
         spacing: 8px;
         if !root.stacked: HorizontalLayout {
-            spacing: Theme.space-5;
-            copy := VerticalLayout {
-                horizontal-stretch: 1;
-                spacing: 4px;
-                RowLabel { data: root.data; row-width: root.width; }
+            spacing: Theme.space-4;
+            cross-axis-alignment: center;
+            RowLabel {
+                width: root.copy-width;
+                data: root.data;
+                row-width: root.copy-width;
             }
             RowControl {
+                width: 280px;
                 data: root.data;
                 wide: false;
                 room: 280px;
@@ -446,60 +450,48 @@ component SettingsCard inherits Rectangle {
         spacing: 0px;
         padding-left: Theme.space-5;
         padding-right: Theme.space-5;
-        padding-top: root.data.advanced ? Theme.space-1 : Theme.space-3;
+        padding-top: root.data.advanced ? Theme.space-2 : Theme.space-4;
         padding-bottom: Theme.space-2;
 
         // The head: a plain section title and hint, or a fold's summary.
-        if !root.data.advanced: VerticalLayout {
-            padding-top: 2px;
-            padding-bottom: 2px;
-            spacing: 4px;
-            Text {
-                text: root.data.title;
-                color: Theme.text;
-                font-size: Theme.font-sm;
-                font-weight: Theme.weight-medium;
-            }
-            if root.data.hint != "": Text {
-                text: root.data.hint;
-                color: Theme.text-muted;
-                font-size: Theme.font-xs;
-                wrap: word-wrap;
-                // Measured at its real cap (L74): at a guessed width the
-                // hint's preferred height is one line short when it wraps
-                // to two, and the card's first row lands across its second
-                // line. The RowLabel hint below is pinned the same way.
-                // The cap follows the card down (min): at the minimum
-                // window the card is narrower than 480 px and a fixed pin
-                // would spill the hint past its right edge.
-                width: min(480px, root.width - 2 * Theme.space-5);
-                height: self.preferred-height;
-            }
+        if !root.data.advanced: FormHeading {
+            title: root.data.title;
+            hint: root.data.hint;
+            room: root.width - 2 * Theme.space-5;
         }
 
         if root.data.advanced: Rectangle {
             height: summary.preferred-height;
+            border-radius: Theme.radius-sm;
+            border-width: fold-keys.has-focus ? 2px : 0px;
+            border-color: Theme.focus-ring;
+            background: fold-ta.has-hover ? Theme.hover : transparent;
+            fold-keys := FocusScope {
+                key-pressed(e) => {
+                    if (e.text == " " || e.text == Key.Return) {
+                        root.folded(root.data.id);
+                        return accept;
+                    }
+                    return reject;
+                }
+            }
             accessible-role: button;
             accessible-label: root.data.title;
             accessible-expandable: true;
             accessible-expanded: root.data.opened;
             accessible-action-default => { root.folded(root.data.id); }
             summary := HorizontalLayout {
-                padding: Theme.space-3;
+                padding-top: Theme.space-2;
+                padding-bottom: Theme.space-2;
                 spacing: Theme.space-2;
-                chevron := Icon {
-                    source: @image-url("../../icons/chevron-down.svg");
-                    tint: Theme.text-muted;
-                    transform-rotation: root.data.opened ? 0deg : -90deg;
-                    y: (parent.height - self.height) / 2;
-                }
+                cross-axis-alignment: center;
                 VerticalLayout {
                     horizontal-stretch: 1;
                     spacing: 2px;
                     Text {
                         text: root.data.title;
                         color: root.data.opened ? Theme.text : Theme.text-secondary;
-                        font-size: Theme.font-sm;
+                        font-size: Theme.font-md;
                         font-weight: Theme.weight-medium;
                     }
                     if root.data.hint != "": Text {
@@ -515,12 +507,16 @@ component SettingsCard inherits Rectangle {
                     height: 6px;
                     border-radius: 3px;
                     background: Theme.accent;
-                    y: (parent.height - self.height) / 2;
+                }
+                Icon {
+                    source: @image-url("../../icons/chevron-down.svg");
+                    tint: Theme.text-secondary;
+                    transform-rotation: root.data.opened ? 0deg : -90deg;
                 }
             }
             fold-ta := TouchArea {
                 mouse-cursor: MouseCursor.pointer;
-                clicked => { root.folded(root.data.id); }
+                clicked => { fold-keys.focus(); root.folded(root.data.id); }
             }
         }
 
@@ -546,6 +542,8 @@ component SettingsCard inherits Rectangle {
 // ── save bar and dev banner ─────────────────────────────────────────
 
 component SaveBar inherits Rectangle {
+    in property <length> rail;
+    in property <length> measure;
     height: 52px;
     background: Theme.canvas;
     Rectangle {
@@ -555,8 +553,10 @@ component SaveBar inherits Rectangle {
         background: Theme.border;
     }
     HorizontalLayout {
-        padding-left: Theme.space-6;
-        padding-right: Theme.space-6;
+        // At minimum width the status and both buttons need the whole bar.
+        x: root.measure < 520px ? Theme.space-5 : root.rail + Theme.space-5;
+        width: root.measure < 520px ? root.width - 2 * Theme.space-5 : root.measure;
+        height: root.height;
         spacing: Theme.space-3;
         cross-axis-alignment: center;
         Rectangle {
@@ -693,7 +693,7 @@ export component SettingsPage inherits Rectangle {
             // stopping at its content's preferred size; the save bar keeps
             // its 52 px at the bottom.
             max-height: 100000px;
-            SettingsNav { }
+            nav-rail := SettingsNav { width: root.window-width < 1200px ? 184px : 216px; }
 
             // The one 980 px column of cards, scrolling under its own bar.
             // The content's size is stated, as the Library wall states its
@@ -706,19 +706,25 @@ export component SettingsPage inherits Rectangle {
                 // rule instead of being halved by it at the fold (N2).
                 content-height: column.height + 52px + Theme.space-4;
                 column := Rectangle {
-                    x: Theme.space-6;
-                    width: min(980px, parent.width - 2 * Theme.space-6);
-                    height: stack.preferred-height + 2 * Theme.space-6 + Theme.space-4;
+                    x: Theme.space-5;
+                    y: 0px;
+                    width: min(980px, parent.width - 2 * Theme.space-5);
+                    height: stack.preferred-height + 2 * Theme.space-5;
                     background: transparent;
                     stack := VerticalLayout {
-                        y: Theme.space-6;
+                        y: Theme.space-5;
                         width: 100%;
+                        height: self.preferred-height;
+                        alignment: start;
                         spacing: Theme.space-4;
 
                         // The head: the section's name, or Settings while searching.
                         VerticalLayout {
+                            height: self.preferred-height;
+                            alignment: start;
                             spacing: 4px;
                             Text {
+                                height: self.preferred-height;
                                 text: SettingsState.heading;
                                 color: Theme.text;
                                 // React's h2: --fs-xl (20 px), weight 500.
@@ -726,6 +732,9 @@ export component SettingsPage inherits Rectangle {
                                 font-weight: Theme.weight-medium;
                             }
                             if SettingsState.show-lede: Text {
+                                width: column.width;
+                                height: self.preferred-height;
+                                wrap: word-wrap;
                                 text: @tr("Defaults for new imports. Albums keep their own choices.");
                                 color: Theme.text-secondary;
                                 font-size: Theme.font-sm;
@@ -792,7 +801,10 @@ export component SettingsPage inherits Rectangle {
             }
         }
 
-        SaveBar { }
+        SaveBar {
+            rail: nav-rail.width;
+            measure: column.width;
+        }
     }
 
     // The Maintenance tab's confirms (clear cache, reset the library) dim the

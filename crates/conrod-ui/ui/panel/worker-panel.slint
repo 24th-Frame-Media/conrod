@@ -18,9 +18,7 @@ import { IconButton } from "../controls.slint";
 import { ScanWorkersState } from "scan-workers.slint";
 
 /// The pool list: "Workers", the note, then one row per pool. Every row is the
-/// same height on the same grid: label and hint in the stretch column, the
-/// − / count / + stepper in one fixed-width slot at the right edge, centred
-/// on the row.
+/// same grid: label and stepper on one line, hint across the full rail.
 export component WorkerPanel inherits Rectangle {
     // No width of its own: the parent layout sizes it (a full-width column
     // in the rail, a stretch share in the narrow rail row).
@@ -29,7 +27,7 @@ export component WorkerPanel inherits Rectangle {
     border-radius: Theme.radius-lg;
     border-width: 1px;
     border-color: Theme.border;
-    background: Theme.raised;
+    background: Theme.surface;
 
     body := VerticalLayout {
         x: Theme.space-4;
@@ -39,7 +37,7 @@ export component WorkerPanel inherits Rectangle {
         // dropped its last row's height and clipped that row at the border.
         height: parent.height - 2 * Theme.space-4;
         alignment: start;
-        spacing: 2px;
+        spacing: Theme.space-1;
 
         Text {
             height: 20px;
@@ -54,14 +52,15 @@ export component WorkerPanel inherits Rectangle {
         Text {
             width: 100%;
             text: ScanWorkersState.panel-note;
-            color: Theme.text-dim;
+            color: Theme.text-secondary;
             font-size: Theme.font-xs;
             wrap: word-wrap;
         }
 
         for pool in ScanWorkersState.pools: VerticalLayout {
             width: 100%;
-            spacing: 0px;
+            spacing: Theme.space-1;
+            padding-bottom: Theme.space-1;
             Rectangle {
                 width: 100%;
                 height: 1px;
@@ -69,38 +68,23 @@ export component WorkerPanel inherits Rectangle {
             }
             HorizontalLayout {
                 width: 100%;
-                height: 52px;
-                spacing: Theme.space-3;
+                height: Theme.control-height;
+                spacing: Theme.space-2;
                 cross-axis-alignment: center;
-                VerticalLayout {
+                Text {
                     horizontal-stretch: 1;
-                    spacing: 1px;
-                    Text {
-                        height: 16px;
-                        width: 100%;
-                        text: pool.label;
-                        color: Theme.text;
-                        font-size: Theme.font-sm;
-                        font-weight: Theme.weight-medium;
-                        vertical-alignment: center;
-                        overflow: elide;
-                    }
-                    Text {
-                        height: 28px;
-                        width: 100%;
-                        text: pool.hint;
-                        color: Theme.text-secondary;
-                        font-size: Theme.font-xs;
-                        wrap: word-wrap;
-                        overflow: elide;
-                        vertical-alignment: top;
-                    }
+                    text: pool.label;
+                    color: Theme.text;
+                    font-size: Theme.font-sm;
+                    font-weight: Theme.weight-medium;
+                    vertical-alignment: center;
+                    overflow: elide;
                 }
                 // One fixed stepper slot: −, count and + stand at the same x
                 // in every row, vertically centred on the row.
                 HorizontalLayout {
-                    width: 84px;
-                    height: 28px;
+                    width: 2 * Theme.control-height + 24px + 2 * Theme.space-1;
+                    height: Theme.control-height;
                     spacing: Theme.space-1;
                     alignment: end;
                     cross-axis-alignment: center;
@@ -112,7 +96,7 @@ export component WorkerPanel inherits Rectangle {
                     }
                     Text {
                         width: 24px;
-                        height: 28px;
+                        height: Theme.control-height;
                         text: pool.count;
                         color: Theme.text;
                         font-size: Theme.font-sm;
@@ -126,6 +110,14 @@ export component WorkerPanel inherits Rectangle {
                         clicked => { ScanWorkersState.more(pool.id); }
                     }
                 }
+            }
+            if pool.hint != "": Text {
+                width: root.width - 2 * Theme.space-4;
+                height: self.preferred-height;
+                text: pool.hint;
+                color: Theme.text-secondary;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
             }
         }
         // A trailing line so the card's own height always covers its last
