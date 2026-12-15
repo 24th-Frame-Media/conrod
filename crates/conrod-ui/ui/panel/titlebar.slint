@@ -272,15 +272,23 @@ export component TitleBar inherits Rectangle {
         width: 30px;
         height: 30px;
         border-radius: Theme.radius-sm;
-        background: theme-area.has-hover || theme-fs.has-focus ? Theme.raised : transparent;
-        border-width: theme-fs.has-focus ? 2px : 1px;
-        border-color: theme-fs.has-focus ? Theme.focus-ring
+        // The theme toggle accepts Enter after a click. Keep that keyboard
+        // target without painting the pointer click as a Tab stop.
+        property <bool> pointer-focus: false;
+        property <bool> show-ring: theme-fs.has-focus && !self.pointer-focus;
+        background: theme-area.pressed ? Theme.pressed
+            : theme-area.has-hover || self.show-ring ? Theme.raised : transparent;
+        border-width: self.show-ring ? 2px : 1px;
+        border-color: self.show-ring ? Theme.focus-ring
             : theme-area.has-hover ? Theme.border : transparent;
         animate background { duration: Theme.quick; }
         forward-focus: theme-fs;
         theme-fs := FocusScope {
+            focus-on-click: false;
+            focus-gained(reason) => { theme-button.pointer-focus = false; }
             key-pressed(e) => {
                 if (e.text == " " || e.text == Key.Return) {
+                    theme-button.pointer-focus = false;
                     root.theme-toggled();
                     return accept;
                 }
@@ -304,6 +312,7 @@ export component TitleBar inherits Rectangle {
             mouse-cursor: pointer;
             clicked => {
                 theme-fs.focus();
+                theme-button.pointer-focus = true;
                 root.theme-toggled();
             }
         }
@@ -320,17 +329,27 @@ export component TitleBar inherits Rectangle {
         accessible-role: groupbox;
         accessible-label: @tr("Window controls");
 
+        // Native window commands should leave the editing surface's focus
+        // alone. A pointer click also ends any previous Tab visit here.
+        function end-keyboard-visit() {
+            minimise-fs.clear-focus();
+            maximise-fs.clear-focus();
+            close-fs.clear-focus();
+        }
+
         minimise-button := Rectangle {
             x: 0;
             y: 0;
             width: 46px;
             height: 100%;
-            background: minimise-area.has-hover || minimise-fs.has-focus ? Theme.hover : transparent;
+            background: minimise-area.pressed ? Theme.pressed
+                : minimise-area.has-hover || minimise-fs.has-focus ? Theme.hover : transparent;
             border-width: minimise-fs.has-focus ? 2px : 0px;
             border-color: Theme.focus-ring;
             animate background { duration: Theme.quick; }
             forward-focus: minimise-fs;
             minimise-fs := FocusScope {
+                focus-on-click: false;
                 key-pressed(e) => {
                     if (e.text == " " || e.text == Key.Return) {
                         root.minimise();
@@ -353,7 +372,7 @@ export component TitleBar inherits Rectangle {
             minimise-area := TouchArea {
                 mouse-cursor: pointer;
                 clicked => {
-                    minimise-fs.focus();
+                    winctl.end-keyboard-visit();
                     root.minimise();
                 }
             }
@@ -363,12 +382,14 @@ export component TitleBar inherits Rectangle {
             y: 0;
             width: 46px;
             height: 100%;
-            background: maximise-area.has-hover || maximise-fs.has-focus ? Theme.hover : transparent;
+            background: maximise-area.pressed ? Theme.pressed
+                : maximise-area.has-hover || maximise-fs.has-focus ? Theme.hover : transparent;
             border-width: maximise-fs.has-focus ? 2px : 0px;
             border-color: Theme.focus-ring;
             animate background { duration: Theme.quick; }
             forward-focus: maximise-fs;
             maximise-fs := FocusScope {
+                focus-on-click: false;
                 key-pressed(e) => {
                     if (e.text == " " || e.text == Key.Return) {
                         root.maximize-toggle();
@@ -393,7 +414,7 @@ export component TitleBar inherits Rectangle {
             maximise-area := TouchArea {
                 mouse-cursor: pointer;
                 clicked => {
-                    maximise-fs.focus();
+                    winctl.end-keyboard-visit();
                     root.maximize-toggle();
                 }
             }
@@ -403,12 +424,14 @@ export component TitleBar inherits Rectangle {
             y: 0;
             width: 46px;
             height: 100%;
-            background: close-area.has-hover ? #c42b1c : close-fs.has-focus ? Theme.hover : transparent;
+            background: close-area.pressed ? #a52619
+                : close-area.has-hover ? #c42b1c : close-fs.has-focus ? Theme.hover : transparent;
             border-width: close-fs.has-focus ? 2px : 0px;
             border-color: Theme.focus-ring;
             animate background { duration: Theme.quick; }
             forward-focus: close-fs;
             close-fs := FocusScope {
+                focus-on-click: false;
                 key-pressed(e) => {
                     if (e.text == " " || e.text == Key.Return) {
                         root.close-window();
@@ -431,7 +454,7 @@ export component TitleBar inherits Rectangle {
             close-area := TouchArea {
                 mouse-cursor: pointer;
                 clicked => {
-                    close-fs.focus();
+                    winctl.end-keyboard-visit();
                     root.close-window();
                 }
             }

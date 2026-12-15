@@ -361,6 +361,55 @@ mod tests {
         assert_eq!(controls, 1, "the window controls are one named group");
     }
 
+    #[test]
+    fn maximise_takes_keyboard_focus_by_tab_but_not_by_mouse() {
+        use i_slint_backend_testing::ElementHandle;
+        use slint::platform::{Key, PointerEventButton, WindowEvent};
+        use slint::{LogicalPosition, SharedString};
+        use std::{cell::Cell, rc::Rc};
+
+        let app = crate::testing::window();
+        let asks = Rc::new(Cell::new(0));
+        let calls = asks.clone();
+        app.on_maximize_toggle(move || calls.set(calls.get() + 1));
+        let press = |text: SharedString| {
+            app.window().dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+            app.window().dispatch_event(WindowEvent::KeyReleased { text });
+        };
+        let click = |label: &str| {
+            let item = ElementHandle::find_by_accessible_label(&app, label).next().unwrap();
+            let at = item.absolute_position();
+            let size = item.size();
+            let position = LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height / 2.0);
+            let button = PointerEventButton::Left;
+            for event in [
+                WindowEvent::PointerMoved { position },
+                WindowEvent::PointerPressed { position, button },
+                WindowEvent::PointerReleased { position, button },
+                WindowEvent::PointerMoved { position: LogicalPosition::new(300.0, 20.0) },
+            ] {
+                app.window().dispatch_event(event);
+            }
+        };
+
+        // The border follows keyboard focus. A click must not leave the
+        // window command armed for the next Enter in the workbench.
+        click("Maximise");
+        press(Key::Return.into());
+        assert_eq!(asks.get(), 1, "pointer left Maximise focused");
+
+        // Anchor the Tab sequence at the theme toggle, then pass Minimise.
+        click("Switch to the light theme");
+        press(Key::Tab.into());
+        press(Key::Tab.into());
+        press(Key::Return.into());
+        press(" ".into());
+        assert_eq!(asks.get(), 3, "Tab focus must accept both Enter and Space");
+        click("Maximise");
+        press(" ".into());
+        assert_eq!(asks.get(), 4, "a click ends an existing keyboard visit");
+    }
+
     /// The strip's double-click: two quick, close presses on the free strip
     /// count; a slow pair, a far pair, a press below the strip, on the theme
     /// button or on the window controls do not.
