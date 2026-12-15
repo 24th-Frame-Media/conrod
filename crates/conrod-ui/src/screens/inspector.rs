@@ -224,6 +224,9 @@ pub struct InspectorCtl {
     /// Local marks applied since a periodic read started: a reply older than
     /// one must not overwrite them.
     edit_seq: Cell<u64>,
+    /// A frame picked before its album's payload landed: the reply that
+    /// brings it in installs the detections panel for it.
+    pending_frame: Cell<Option<i64>>,
 
     // Burst thumbnails.
     thumbs: Arc<ThumbService>,
@@ -301,6 +304,7 @@ impl InspectorCtl {
             payload_inflight: Cell::new(false),
             payload_token: Cell::new(0),
             edit_seq: Cell::new(0),
+            pending_frame: Cell::new(None),
             thumbs,
             events,
             held: RefCell::new(HashMap::new()),
@@ -436,12 +440,23 @@ impl InspectorCtl {
         if id < 0 {
             return;
         }
+        self.pending_frame.set(None);
         if self.frame(id).is_none() {
             // The pick may belong to the album the shell has just opened,
             // arriving before the throttled re-read below noticed the move.
-            self.refresh_payload();
-        }
-        if self.frame(id).is_none() {
+            // Read it off the window thread: until the reply lands the pane
+            // shows no stale frame, and the reply installs this frame's
+            // detections. A pool-less install still applies synchronously
+            // inside the kick, and is picked up by the recheck below.
+            self.state.borrow_mut().selected = id;
+            self.pending_frame.set(Some(id));
+            self.rebuild();
+            self.refresh_payload_async();
+            if self.frame(id).is_none() {
+                return;
+            }
+            self.pending_frame.set(None);
+            self.install_detections();
             return;
         }
         self.state.borrow_mut().selected = id;
@@ -715,6 +730,13 @@ impl InspectorCtl {
             return false;
         }
         self.apply_loaded(job_id, loaded);
+        if self
+            .pending_frame
+            .take()
+            .is_some_and(|pending| pending == self.state().selected)
+        {
+            self.install_detections();
+        }
         true
     }
 
@@ -1174,7 +1196,12 @@ impl InspectorCtl {
             // frame for up to 4 s. That switch is rare; the recurring read
             // runs on the command pool.
             if self.album_moved() {
-                self.refresh_payload();
+                // Blank the stale frame (keeping a picked frame's id, so
+                // its reply still lands on it) and read off this thread.
+                let pending = self.pending_frame.get().unwrap_or(-1);
+                self.state.borrow_mut().selected = pending;
+                self.rebuild();
+                self.refresh_payload_async();
             }
             if self.payload_at.get().elapsed() >= PAYLOAD_REFRESH {
                 self.payload_at.set(Instant::now());
@@ -1993,6 +2020,34 @@ mod tests {
         // the very next thumb tick reads that album, not the install's job.
         app.global::<Shell>().set_job(42);
         ctl.drain();
+        // The switch reads off the window thread: the stale frame is blanked
+        // at once, and the pane follows when the reply lands (delivered by
+        // hand here, the testing backend having no event loop).
+        assert_eq!(ctl.state().selected, -1, "no stale frame is shown");
+        assert!(!ui.get_has_frame(), "the pane blanks until the reply");
+        assert!(ctl.payload_inflight.get(), "the switch read is in flight");
+        let payload = second_album();
+        let facts = review::build_facts(&payload);
+        let keepers = stacks::keeper_ids(&payload.frames, &facts);
+        let all_stacks =
+            stacks::build_stacks(&payload.frames, &facts, &keepers, &payload.frames, false);
+        assert!(ctl.apply_async_reply(
+            ctl.instance,
+            ctl.payload_token.get(),
+            42,
+            ctl.edit_seq.get(),
+            Some(LoadedPayload {
+                row: Some(json!({
+                    "id": 42, "label": "Night race", "status": "done",
+                    "settings_json": json!({ "scan_profile": "motorsport" }).to_string()
+                })),
+                review: payload,
+                facts,
+                keepers,
+                stacks: all_stacks,
+                kind: ReviewKind::Motorsport,
+            }),
+        ));
         assert_eq!(
             ctl.state().job.get("id").and_then(Value::as_i64),
             Some(42),
@@ -2016,6 +2071,87 @@ mod tests {
         // file name. The first album's #17 must not come back either.
         assert_eq!(ui.get_title().as_str(), "IMG_4209.CR3");
         assert!(ui.get_file_line().as_str().contains("IMG_4209.CR3"));
+    }
+
+    #[test]
+    fn a_pick_on_the_new_album_waits_off_thread_for_its_payload() {
+        let engine = Arc::new(TwoAlbums {
+            first: review(),
+            second: second_album(),
+            first_profile: std::sync::Mutex::new("motorsport".to_string()),
+            second_profile: "motorsport".to_string(),
+            reviews: std::sync::atomic::AtomicUsize::new(0),
+            delay: std::sync::Mutex::new(None),
+        });
+        let app = testing::window();
+        app.global::<crate::AppState>().set_page("review".into());
+        app.global::<Shell>().set_insp_live(true);
+        app.global::<Shell>().set_insp_hidden(false);
+        let ctl = install_over(&app, job(), settings(), review(), Some(engine), None, false);
+        let ui = app.global::<InspectorState>();
+        let loaded_second = || {
+            let payload = second_album();
+            let facts = review::build_facts(&payload);
+            let keepers = stacks::keeper_ids(&payload.frames, &facts);
+            let stacks =
+                stacks::build_stacks(&payload.frames, &facts, &keepers, &payload.frames, false);
+            LoadedPayload {
+                row: Some(json!({
+                    "id": 42, "label": "Night race", "status": "done",
+                    "settings_json": json!({ "scan_profile": "motorsport" }).to_string()
+                })),
+                review: payload,
+                facts,
+                keepers,
+                stacks,
+                kind: ReviewKind::Motorsport,
+            }
+        };
+
+        // The shell opens album 42 and a pick for its frame arrives before
+        // the pane's payload does: nothing stale is shown, the read runs
+        // off the window thread.
+        app.global::<Shell>().set_job(42);
+        ui.invoke_burst_frame_picked(9);
+        assert_eq!(ctl.state().selected, 9);
+        assert_eq!(ctl.pending_frame.get(), Some(9));
+        assert!(!ui.get_has_frame(), "no stale frame while the read runs");
+        assert!(ctl.payload_inflight.get(), "the entry read is in flight");
+
+        // A stale-generation reply, and a reply after leaving the page, are
+        // both ignored and keep the pick pending.
+        assert!(!ctl.apply_async_reply(
+            ctl.instance,
+            ctl.payload_token.get().wrapping_add(1),
+            42,
+            ctl.edit_seq.get(),
+            Some(loaded_second()),
+        ));
+        app.global::<crate::AppState>().set_page("library".into());
+        assert!(!ctl.apply_async_reply(
+            ctl.instance,
+            ctl.payload_token.get(),
+            42,
+            ctl.edit_seq.get(),
+            Some(loaded_second()),
+        ));
+        assert_eq!(ctl.pending_frame.get(), Some(9));
+        app.global::<crate::AppState>().set_page("review".into());
+
+        // The current reply lands on the picked frame and installs its
+        // detections panel.
+        assert!(ctl.apply_async_reply(
+            ctl.instance,
+            ctl.payload_token.get(),
+            42,
+            ctl.edit_seq.get(),
+            Some(loaded_second()),
+        ));
+        assert_eq!(ctl.pending_frame.get(), None);
+        assert_eq!(ctl.state().selected, 9);
+        assert!(ui.get_has_frame());
+        assert_eq!(ui.get_title().as_str(), "#23 Ford Mustang GT");
+        assert!(ctl.detections.borrow().is_some());
     }
 
     #[test]
