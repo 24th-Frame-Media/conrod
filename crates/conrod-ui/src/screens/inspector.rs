@@ -605,9 +605,11 @@ impl InspectorCtl {
             return;
         };
         // A fresh entry read must win over an older periodic read that was
-        // still running when this album was reopened.
+        // still running when this album was reopened, and superseding it
+        // releases its in-flight mark (this read is synchronous).
         self.payload_token
             .set(self.payload_token.get().wrapping_add(1));
+        self.payload_inflight.set(false);
         let row = self.latest_job_row(job_id);
         let started = Instant::now();
         let Ok(review) = engine.review(job_id) else {
@@ -707,8 +709,9 @@ impl InspectorCtl {
     }
 
     /// A worker reply for this pane instance: clear its single in-flight
-    /// mark even when stale, so the next 4 s tick can queue; only the same
-    /// instance with a current page/job/edit generation may apply.
+    /// mark only when it is this request's own, so the next 4 s tick can
+    /// queue; only the same instance with a current page/job/edit
+    /// generation may apply.
     fn apply_async_reply(
         &self,
         instance: u64,
@@ -718,6 +721,9 @@ impl InspectorCtl {
         loaded: Option<LoadedPayload>,
     ) -> bool {
         if self.instance != instance {
+            return false;
+        }
+        if self.payload_token.get() != token {
             return false;
         }
         self.payload_inflight.set(false);
@@ -1994,7 +2000,8 @@ mod tests {
         );
         assert!(
             !ctl.payload_inflight.get(),
-            "the old request still releases its marker"
+            "the synchronous entry read released the marker it superseded; \
+             the stale reply neither revives nor re-releases it"
         );
     }
 
@@ -2119,7 +2126,9 @@ mod tests {
         assert!(ctl.payload_inflight.get(), "the entry read is in flight");
 
         // A stale-generation reply, and a reply after leaving the page, are
-        // both ignored and keep the pick pending.
+        // both ignored and keep the pick pending. The stale reply cannot
+        // release this request's mark; the matching-token one does, even
+        // though leaving the page drops its payload.
         assert!(!ctl.apply_async_reply(
             ctl.instance,
             ctl.payload_token.get().wrapping_add(1),
@@ -2127,6 +2136,10 @@ mod tests {
             ctl.edit_seq.get(),
             Some(loaded_second()),
         ));
+        assert!(
+            ctl.payload_inflight.get(),
+            "a stale-token reply cannot release the newer request's mark"
+        );
         app.global::<crate::AppState>().set_page("library".into());
         assert!(!ctl.apply_async_reply(
             ctl.instance,
@@ -2135,6 +2148,10 @@ mod tests {
             ctl.edit_seq.get(),
             Some(loaded_second()),
         ));
+        assert!(
+            !ctl.payload_inflight.get(),
+            "the matching-token reply releases its own mark"
+        );
         assert_eq!(ctl.pending_frame.get(), Some(9));
         app.global::<crate::AppState>().set_page("review".into());
 
