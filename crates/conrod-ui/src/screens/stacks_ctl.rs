@@ -1478,19 +1478,15 @@ mod tests {
     fn dispatched_wheel_over_a_card_matches_programmatic_scroll() {
         use slint::Model;
 
-        let (app, ctl) = grid();
-        // The established fixture geometry (the click-through-surface
-        // tests drive the same resized()): a 300x332 wall with four stacks
-        // genuinely overflows, and Slint draws the cards at these model
-        // positions. A real 900x620 window fits the wall (max_scroll 0).
-        ctl.resized(300.0, 332.0);
+        let (app, _ctl) = grid();
+        app.window().set_size(slint::LogicalSize::new(900.0, 620.0));
         app.window().dispatch_event(WindowEvent::PointerMoved {
             position: LogicalPosition::new(0.0, 0.0),
         });
         let state = app.global::<StacksState>();
         assert!(
             state.get_max_scroll() > 120.0,
-            "precondition: wall overflows at 300x332 geometry, max={}",
+            "precondition: wall overflows at real 900x620 geometry, max={}",
             state.get_max_scroll()
         );
         let card = state.get_cards().row_data(0).expect("a card in the window");
@@ -1509,8 +1505,8 @@ mod tests {
         let at = handle.absolute_position();
         let size = handle.size();
         assert!(
-            size.width > 0.0 && size.height > 0.0 && at.x >= 0.0 && at.y >= 0.0,
-            "hit precondition: first card has real Slint geometry: {at:?} {size:?}"
+            at.x >= 0.0 && at.y >= 0.0 && at.x + size.width <= 900.5 && at.y + size.height <= 620.5,
+            "hit precondition: first card inside the real window: {at:?} {size:?}"
         );
         let centre = LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height / 2.0);
 
@@ -1850,7 +1846,6 @@ mod tests {
     #[test]
     fn dispatched_wheel_over_a_burst_photo_scrolls_the_row_right() {
         use i_slint_backend_testing::ElementHandle;
-        use slint::Model;
 
         let (app, ctl) = grid();
         ctl.toggle(0);
@@ -1861,26 +1856,17 @@ mod tests {
         let strip = ElementHandle::find_by_accessible_label(&app, "Burst frames, in shooting order")
             .next()
             .expect("open burst strip");
-        // The widest match: a hidden sibling strip can share the label at
-        // zero width. Frame 1 is revealed (the toggle's lead), so no
-        // dependence on later cells being findable.
-        let cells: Vec<_> =
-            ElementHandle::find_by_accessible_label(&app, "Frame 1").collect();
-        let frame = cells
-            .into_iter()
-            .max_by(|a, b| {
-                a.size()
-                    .width
-                    .partial_cmp(&b.size().width)
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            })
+        let frame = ElementHandle::find_by_accessible_label(&app, "Frame 1")
+            .next()
             .expect("the first burst cell");
-        let count = app.global::<StacksState>().get_strip().row_count();
+        let frame4 = ElementHandle::find_by_accessible_label(&app, "Frame 4")
+            .next()
+            .expect("the last burst cell");
+        let strip_left = strip.absolute_position().x;
+        let strip_right = strip_left + strip.size().width;
         assert!(
-            count as f32 * frame.size().width > strip.size().width + 1.0,
-            "precondition: burst overflows the strip viewport: {count} cells x {} px > {} px",
-            frame.size().width,
-            strip.size().width
+            frame4.absolute_position().x + frame4.size().width > strip_right + 1.0,
+            "precondition: burst overflows the strip viewport"
         );
         let at = frame.absolute_position();
         let size = frame.size();
@@ -1888,13 +1874,7 @@ mod tests {
         let centre = LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height / 2.0);
         let frame_x = |label: &str| {
             ElementHandle::find_by_accessible_label(&app, label)
-                .into_iter()
-                .max_by(|a, b| {
-                    a.size()
-                        .width
-                        .partial_cmp(&b.size().width)
-                        .unwrap_or(std::cmp::Ordering::Equal)
-                })
+                .next()
                 .unwrap_or_else(|| panic!("no cell named {label}"))
                 .absolute_position()
                 .x
