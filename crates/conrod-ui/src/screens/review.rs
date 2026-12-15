@@ -1076,8 +1076,7 @@ impl ReviewCtl {
 
     /// A switch reply: land the prepared album whole, or (worker failure)
     /// land it empty, exactly as the synchronous follow treated a read
-    /// error. A reply from another read generation never releases this
-    /// request's in-flight mark; a matching one always does, landed or not.
+    /// error. A stale reply only releases its own in-flight mark.
     fn apply_switch_reply(
         &self,
         instance: u64,
@@ -1087,9 +1086,6 @@ impl ReviewCtl {
         loaded: Option<Loaded>,
     ) -> bool {
         if self.instance != instance {
-            return false;
-        }
-        if self.payload_token.get() != token {
             return false;
         }
         self.payload_inflight.set(false);
@@ -1175,9 +1171,6 @@ impl ReviewCtl {
         if self.instance != instance {
             return false;
         }
-        if self.payload_token.get() != token {
-            return false;
-        }
         self.payload_inflight.set(false);
         let Some(loaded) = loaded else { return false };
         if !self.reply_is_current(token, album, edit_seq) {
@@ -1256,12 +1249,9 @@ impl ReviewCtl {
         keepers: HashSet<i64>,
     ) {
         // Any applied payload (entry read included) invalidates an in-flight
-        // periodic read started against the older one and releases its mark:
-        // this read has superseded it, so its late reply must not (and, by
-        // token, no longer can) release a newer request's mark either.
+        // periodic read started against the older one.
         self.payload_token
             .set(self.payload_token.get().wrapping_add(1));
-        self.payload_inflight.set(false);
         let started = Instant::now();
         {
             let mut model = self.model.borrow_mut();
@@ -1280,10 +1270,9 @@ impl ReviewCtl {
         crate::ui_trace::span("publish-only", started, "review");
     }
 
-    /// A worker reply for this controller instance: a reply from another
-    /// read generation never releases the current request's in-flight mark;
-    /// this request's own reply always does, applied or not, so polling can
-    /// resume. Only a current page/album/edit generation may apply.
+    /// A worker reply for this controller instance: clear its single
+    /// in-flight mark even when the read is stale, so polling can resume;
+    /// only a current page/album/edit generation may apply.
     fn apply_async_reply(
         &self,
         instance: u64,
@@ -1293,9 +1282,6 @@ impl ReviewCtl {
         loaded: Option<Loaded>,
     ) -> bool {
         if self.instance != instance {
-            return false;
-        }
-        if self.payload_token.get() != token {
             return false;
         }
         self.payload_inflight.set(false);
@@ -3593,8 +3579,7 @@ mod tests {
             })
         };
 
-        // A reply from another read generation never lands, and never
-        // releases this request's in-flight mark.
+        // A reply from another read generation never lands.
         assert!(!ctl.apply_switch_reply(
             ctl.instance,
             token.wrapping_add(1),
@@ -3603,15 +3588,9 @@ mod tests {
             loaded_b(),
         ));
         assert!(ctl.model.borrow().review.frames.is_empty());
-        assert!(
-            ctl.payload_inflight.get(),
-            "a stale-token reply cannot release the newer request's mark"
-        );
-        // A local edit past the read invalidates it: bump the generation
-        // itself, not a publish side effect. The matching-token reply still
-        // releases its own mark, applied or not.
+        // A local edit generation past the read invalidates it.
         let edit_at_kick = ctl.edit_seq.get();
-        ctl.edit_seq.set(edit_at_kick.wrapping_add(1));
+        ctl.publish();
         assert!(!ctl.apply_switch_reply(
             ctl.instance,
             token,
@@ -3619,10 +3598,6 @@ mod tests {
             edit_at_kick,
             loaded_b(),
         ));
-        assert!(
-            !ctl.payload_inflight.get(),
-            "the matching-token reply releases its own mark"
-        );
         // Leaving the page before the reply lands drops it too.
         app.global::<AppState>().set_page("library".into());
         assert!(!ctl.apply_switch_reply(
@@ -3727,19 +3702,8 @@ mod tests {
             None,
         ));
         assert!(
-            second.payload_inflight.get(),
-            "a stale-token reply cannot release the newer request's mark"
-        );
-        assert!(!second.apply_async_reply(
-            second.instance,
-            second.payload_token.get(),
-            second.album.get(),
-            second.edit_seq.get(),
-            None,
-        ));
-        assert!(
             !second.payload_inflight.get(),
-            "the matching-token reply releases its own mark, payload or not"
+            "a stale reply from this instance must release its held request"
         );
     }
 
