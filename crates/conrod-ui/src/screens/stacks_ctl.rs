@@ -54,9 +54,6 @@ const TICK: Duration = Duration::from_millis(16);
 const RETRY: Duration = Duration::from_millis(250);
 /// How many tries a thumbnail gets, a few seconds' worth.
 const TRIES: u32 = 40;
-/// How long wheel input is ignored after the page is entered: a scroll
-/// fling's late axis events belong to the previous page's gesture.
-const WHEEL_GUARD: Duration = Duration::from_millis(400);
 
 /// One layout's inputs: the cache key of [`StackLayout`].
 type LayoutKey = (u32, i32, i32, u32, u32);
@@ -89,8 +86,6 @@ pub struct StacksCtl {
     height: Cell<f32>,
     scroll: Cell<f32>,
     max_scroll: Cell<f32>,
-    /// Wheel input suppressed until this instant (page-entry gesture guard).
-    wheel_suppressed_until: Cell<Option<Instant>>,
     layout: RefCell<Option<(LayoutKey, Rc<StackLayout>)>>,
     cards: Rc<VecModel<StackCardData>>,
     strip: Rc<VecModel<FilmFrame>>,
@@ -173,7 +168,6 @@ impl StacksCtl {
             height: Cell::new(0.0),
             scroll: Cell::new(0.0),
             max_scroll: Cell::new(0.0),
-            wheel_suppressed_until: Cell::new(None),
             layout: RefCell::new(None),
             cards,
             strip,
@@ -211,10 +205,6 @@ impl StacksCtl {
         {
             let ctl = ctl.clone();
             state.on_scrolled(move |delta| ctl.scroll_by(delta));
-        }
-        {
-            let ctl = ctl.clone();
-            state.on_wheel_scroll(move |dy| ctl.wheel(dy));
         }
         {
             let ctl = ctl.clone();
@@ -830,30 +820,6 @@ impl StacksCtl {
                 eprintln!("Conrod stacks: frame {id}: {error}");
             }
         }
-    }
-
-    /// A raw Slint wheel delta (negative is scroll-down): normalize to the
-    /// positive-down offset `scroll_by` takes, unless this is the tail of
-    /// the gesture that navigated here. Programmatic scrolls (`scroll_to`
-    /// from the band) do not pass through here and are never gated.
-    fn wheel(&self, dy: f32) {
-        if self.wheel_suppressed() {
-            return;
-        }
-        self.scroll_by(-dy);
-    }
-
-    /// Ignore wheel input for `WHEEL_GUARD`: called when Review is entered,
-    /// so a Library fling's late axis events cannot scroll this page.
-    pub fn suppress_recent_wheel(&self) {
-        self.wheel_suppressed_until
-            .set(Some(Instant::now() + WHEEL_GUARD));
-    }
-
-    fn wheel_suppressed(&self) -> bool {
-        self.wheel_suppressed_until
-            .get()
-            .is_some_and(|until| Instant::now() < until)
     }
 
     fn scroll_by(&self, delta: f32) {
@@ -1576,44 +1542,6 @@ mod tests {
             assert_eq!(state.get_scroll(), 0.0);
             assert_eq!(state.get_cards().row_data(0).unwrap().y, PAD);
         }
-    }
-
-    /// Slint wheel signs on the burst grid: negative delta scrolls down
-    /// (offset grows), positive scrolls up — by actual dispatched events
-    /// over the sheet. The band's programmatic `scroll-to` path keeps its
-    /// positive-offset meaning and is not gated.
-    #[test]
-    fn the_wheel_scrolls_down_on_negative_delta_and_up_on_positive() {
-        let (app, ctl) = grid();
-        let state = app.global::<StacksState>();
-        ctl.resized(300.0, 332.0);
-        assert!(state.get_max_scroll() > 0.0, "the wall overflows");
-        let at = LogicalPosition::new(150.0, 166.0);
-        let wheel = |dy: f32| {
-            app.window().dispatch_event(WindowEvent::PointerMoved {
-                position: at,
-            });
-            app.window().dispatch_event(WindowEvent::PointerScrolled {
-                position: at,
-                delta_x: 0.0,
-                delta_y: dy,
-            });
-        };
-        wheel(-120.0);
-        assert_eq!(state.get_scroll(), 120.0, "wheel down grows the offset");
-        wheel(120.0);
-        assert_eq!(state.get_scroll(), 0.0, "wheel up shrinks it back");
-
-        // The band's scroll-to (positive offset difference) is programmatic:
-        // it applies even inside the wheel guard window.
-        ctl.suppress_recent_wheel();
-        wheel(-120.0);
-        assert_eq!(state.get_scroll(), 0.0, "the old gesture cannot scroll");
-        state.invoke_scrolled(120.0.into());
-        assert_eq!(state.get_scroll(), 120.0, "programmatic scroll applies");
-        std::thread::sleep(Duration::from_millis(450));
-        wheel(120.0);
-        assert_eq!(state.get_scroll(), 0.0, "deliberate scroll works after");
     }
 
     #[test]

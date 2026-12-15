@@ -2591,15 +2591,6 @@ fn wire(ctl: &Rc<ReviewCtl>) {
     {
         let ctl = ctl.clone();
         app.global::<Shell>().on_review_entered(move || {
-            // The previous page's scroll gesture may still be streaming
-            // axis events at the pointer; they belong to that page, not
-            // this one. Programmatic scrolls are unaffected.
-            if let Some(grid) = ctl.grid.borrow().as_ref() {
-                grid.suppress_recent_wheel();
-            }
-            if let Some(stacks) = ctl.stacks.borrow().as_ref() {
-                stacks.suppress_recent_wheel();
-            }
             ctl.refresh();
         });
     }

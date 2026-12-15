@@ -136,9 +136,6 @@ export global StacksState {
     callback forward-key(string, bool, bool, bool, bool);
 
     callback scrolled(length);
-    /// A raw wheel delta (Slint: negative is scroll-down); the Rust side
-    /// normalizes it, unlike `scrolled`'s programmatic offset delta.
-    callback wheel-scroll(length);
     callback resized(length, length);
 
     /// The scroll band's arithmetic, from conrod_view::grid.
@@ -634,7 +631,7 @@ export component StackGrid inherits Rectangle {
         TouchArea {
             scroll-event(e) => {
                 if (e.delta-y == 0px) { return reject; }
-                StacksState.wheel-scroll(e.delta-y);
+                StacksState.scrolled(e.delta-y);
                 return accept;
             }
         }
@@ -673,7 +670,7 @@ export component StackGrid inherits Rectangle {
         max: StacksState.max-scroll;
         awake <=> StacksState.bar-awake;
         scroll-to(to) => { StacksState.scrolled(to - StacksState.scroll); }
-        wheel(dx, dy, ctrl) => { if (dy != 0px) { StacksState.wheel-scroll(dy); } }
+        wheel(dx, dy, ctrl) => { if (dy != 0px) { StacksState.scrolled(dy); } }
         bar-length(a, b) => { return StacksState.bar-length(a, b); }
         bar-offset(a, b, c) => { return StacksState.bar-offset(a, b, c); }
         bar-drag(a, b, c, d) => { return StacksState.bar-drag(a, b, c, d); }
