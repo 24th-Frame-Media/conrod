@@ -39,6 +39,10 @@ pub trait EngineApi: Send + Sync + 'static {
 
     /// A frame's cached thumbnail.
     fn thumb_path(&self, image: i64) -> Option<PathBuf>;
+    /// Native cache location without a database read or existence check.
+    fn preview_candidate(&self, _image: i64) -> Option<PathBuf> {
+        None
+    }
     /// A frame's loupe preview, made on demand when missing.
     fn preview_path(&self, image: i64) -> Option<PathBuf>;
     /// A frame's loupe preview when one already exists, without making

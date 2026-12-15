@@ -16,7 +16,7 @@
 // `docs/notes/664`), the toasts and the layout prefs. The title bar's crumbs
 // are fed from `src/navigation.rs`; hotkeys are the hotkey lane's.
 
-import { AppState, Startup, Status, UpdateState } from "globals.slint";
+import { AppState, ChromeKeys, Startup, Status, UpdateState } from "globals.slint";
 import { Theme, MenuFit } from "theme.slint";
 import {
     Button, ButtonKind, Icon, ScrollPane, Segmented, ToastNote, ToastHost, Sheet, ConfirmSheet, EmptyState, TipLayer,
@@ -383,6 +383,8 @@ component SideRow inherits Rectangle {
                 root.clicked();
                 return accept;
             }
+            if (ChromeKeys.forward-key(e.text, e.modifiers.control || e.modifiers.meta,
+                e.modifiers.shift, e.modifiers.alt, e.repeat)) { return accept; }
             return reject;
         }
     }
@@ -485,6 +487,8 @@ component SideFold inherits Rectangle {
                 root.toggled();
                 return accept;
             }
+            if (ChromeKeys.forward-key(e.text, e.modifiers.control || e.modifiers.meta,
+                e.modifiers.shift, e.modifiers.alt, e.repeat)) { return accept; }
             return reject;
         }
     }
@@ -1868,6 +1872,7 @@ export component App inherits Window {
     StackGrid {
         visible: AppState.page == "stacks-demo";
         active: AppState.page == "stacks-demo";
+        width: parent.width;
         y: 40px;
         height: parent.height - 40px;
     }

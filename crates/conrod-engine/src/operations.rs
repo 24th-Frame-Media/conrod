@@ -471,6 +471,17 @@ impl Run<'_> {
         go && !self.control.is_skipped(stage)
     }
 
+    // Identify lanes share the OCR pool. Publish the actual frame, since its
+    // filename may no longer be in the scan's short list of recent frames.
+    fn identify_frame(&self, lane: usize, file: &str, row: &Value) {
+        if let (Some(progress), Some(id)) = (self.progress, row["image_id"].as_i64()) {
+            progress.pickup(IDENTIFY_OCR, lane, id, file);
+            progress.live(IDENTIFY_OCR, lane, |frame| {
+                frame.thumb_url = row["thumb_path"].as_str().map(str::to_owned);
+            });
+        }
+    }
+
     /// Say which file this worker is on.
     fn busy(&self, stage: &'static str, lane: usize, file: &str, step: &'static str) {
         if let Some(p) = self.progress {
@@ -570,6 +581,7 @@ impl Run<'_> {
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned();
+        self.identify_frame(lane, &filename, &wanted[0]);
         self.busy(IDENTIFY_OCR, lane, &filename, "ocr");
         let raw = conrod_io::raw::read(Path::new(path))?;
         let image = Rgb::decode_jpeg(&raw.preview, 1)?.orient(raw.orientation);
@@ -779,6 +791,7 @@ impl Run<'_> {
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned();
+        self.identify_frame(lane, &filename, &wanted[0]);
         self.busy(IDENTIFY_VISION, lane, &filename, "vision");
         let raw = conrod_io::raw::read(Path::new(path))?;
         let image = Rgb::decode_jpeg(&raw.preview, 1)?.orient(raw.orientation);

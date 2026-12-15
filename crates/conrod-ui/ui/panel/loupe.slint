@@ -15,6 +15,7 @@
 // state lives in `LoupeState`, written by `src/screens/loupe_ctl.rs`.
 
 import { Theme } from "../theme.slint";
+import { ChromeKeys } from "../globals.slint";
 import { Button, ButtonKind, Icon, IconButton } from "../controls.slint";
 import { Filmstrip, FilmFrame, StripPlace } from "filmstrip.slint";
 
@@ -38,6 +39,13 @@ export struct LoupeBox {
 export global LoupeState {
     // The navigation order, and the row on the stage.
     in-out property <[FilmFrame]> frames;
+    /// The first album index in the current burst-neighborhood model.
+    in-out property <int> strip-first: 0;
+    in-out property <[int]> strip-indices;
+    in-out property <int> strip-selected;
+    in-out property <int> expanded-burst;
+    in-out property <bool> loading;
+    callback toggle-burst(int);
     in-out property <int> selected: 0;
 
     // The picture and where the Rust zoom state puts it, in stage pixels.
@@ -152,6 +160,7 @@ component StagePill inherits Rectangle {
         vertical-alignment: center;
     }
     ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
         clicked => { root.clicked(); }
     }
 }
@@ -348,9 +357,9 @@ export component Loupe inherits Rectangle {
         property <bool> middle;
         property <bool> space-held;
         property <bool> space-panned;
-        mouse-cursor: self.pressed
-            ? (self.middle || self.space-held ? MouseCursor.grabbing : MouseCursor.default)
-            : self.space-held ? MouseCursor.grab : MouseCursor.default;
+        mouse-cursor: self.pressed && (self.middle || self.space-held || self.dragging)
+            ? MouseCursor.grabbing : self.space-held ? MouseCursor.grab
+            : root.scale-over-one ? MouseCursor.grab : MouseCursor.pointer;
         pointer-event(e) => {
             root.activity();
             if (e.kind == PointerEventKind.down) {
@@ -407,9 +416,12 @@ export component Loupe inherits Rectangle {
         key-pressed(e) => {
             // A compare pane has no keys of its own: the window's hotkey
             // table (`hotkeys::action`, scope compare) has them.
-            if (root.compact) { return reject; }
+            if (root.compact || e.modifiers.control || e.modifiers.meta || e.modifiers.alt) {
+                if (ChromeKeys.forward-key(e.text, e.modifiers.control || e.modifiers.meta,
+                    e.modifiers.shift, e.modifiers.alt, e.repeat)) { return accept; }
+                return reject;
+            }
             root.activity();
-            if (e.modifiers.control || e.modifiers.meta || e.modifiers.alt) { return reject; }
             if (e.text == "l" || e.text == "L") { root.toggle-labels(); return accept; }
             if (e.text == "o" || e.text == "O") { root.toggle-boxes(); return accept; }
             if (e.text == "z" || e.text == "Z") { root.toggle-zoom(ta.mouse-x, ta.mouse-y); return accept; }
@@ -420,6 +432,7 @@ export component Loupe inherits Rectangle {
             if (e.text == Key.Home) { root.step-frame(-1000000); return accept; }
             if (e.text == Key.End) { root.step-frame(1000000); return accept; }
             if (e.text == "g" || e.text == "G") { if (root.closable) { root.close(); } return accept; }
+            if (ChromeKeys.forward-key(e.text, false, e.modifiers.shift, false, e.repeat)) { return accept; }
             return reject;
         }
         key-released(e) => {
@@ -483,6 +496,13 @@ export component LoupePage inherits Rectangle {
         close => { LoupeState.close(); }
         stage-sized(w, h) => { LoupeState.stage-sized(w, h); }
         activity => { LoupeState.activity(); }
+    }
+
+    if LoupeState.picture.width == 0 && LoupeState.caption != "": Text {
+        width: parent.width; height: stage.height;
+        horizontal-alignment: center; vertical-alignment: center;
+        color: Theme.text-secondary;
+        text: LoupeState.loading ? @tr("Loading preview…") : @tr("Preview unavailable");
     }
 
     // The step arrows, on either edge, gone while the pointer rests (React
@@ -645,13 +665,16 @@ export component LoupePage inherits Rectangle {
         width: parent.width;
         height: root.strip-h;
         frames: LoupeState.frames;
-        selected: LoupeState.selected;
+        selected: LoupeState.strip-selected;
+        indices: LoupeState.strip-indices;
+        expanded: LoupeState.expanded-burst;
+        toggle-burst(n) => { LoupeState.toggle-burst(n); }
         photo: LoupeState.strip-photo;
         shape: LoupeState.strip-shape;
         content-x: LoupeState.strip-content-x;
         head: LoupeState.strip-head;
         next: LoupeState.strip-next;
-        frame-clicked(i) => { LoupeState.select-frame(i); }
+        frame-clicked(i) => { LoupeState.select-frame(i + LoupeState.strip-first); }
         resized(delta) => { LoupeState.strip-resized(delta); }
         reset => { LoupeState.strip-reset(); }
         collapse => { LoupeState.strip-collapse(); }

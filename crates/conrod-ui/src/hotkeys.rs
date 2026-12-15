@@ -934,6 +934,66 @@ mod window_tests {
     }
 
     #[test]
+    fn arrows_and_escape_leave_the_viewer_stage_for_the_global_navigation_handler() {
+        let fix = fixture("stage-arrows", Page::Review, "loupe");
+        let app = &fix.app;
+        app.window().set_size(slint::LogicalSize::new(1440.0, 920.0));
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let recorded = seen.clone();
+        app.global::<Shell>().on_hotkey(move |verb, arg| recorded.borrow_mut().push((verb.to_string(), arg)));
+        click(app, 500.0, 350.0);
+        key(app, Key::RightArrow);
+        key(app, Key::DownArrow);
+        assert_eq!(*seen.borrow(), vec![("step-frame".into(), 1), ("step-burst".into(), 1)]);
+        key(app, Key::Escape);
+        assert_eq!(fix.state.borrow().view, "grid");
+        assert_eq!(fix.state.borrow().page, Page::Review);
+    }
+
+    #[test]
+    fn arrows_still_reach_review_after_a_toolbar_button_takes_focus() {
+        let fix = fixture("button-arrows", Page::Review, "grid");
+        let app = &fix.app;
+        app.window().set_size(slint::LogicalSize::new(1440.0, 920.0));
+        app.global::<crate::ReviewBodyState>().set_has_frame(true);
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let recorded = seen.clone();
+        app.global::<Shell>().on_hotkey(move |verb, arg| recorded.borrow_mut().push((verb.to_string(), arg)));
+        let button = i_slint_backend_testing::ElementHandle::find_by_accessible_label(app, "Keeper")
+            .filter(|item| item.size().width > 0.0 && item.size().height > 0.0)
+            .next().expect("visible Keeper button");
+        let at = button.absolute_position();
+        let size = button.size();
+        click(app, at.x + size.width / 2.0, at.y + size.height / 2.0);
+        seen.borrow_mut().clear();
+        key(app, Key::RightArrow);
+        key(app, Key::DownArrow);
+        assert_eq!(*seen.borrow(), vec![("step-frame".into(), 1), ("step-burst".into(), 1)]);
+    }
+
+    #[test]
+    fn escape_unwinds_menus_views_and_page_history_one_level_at_a_time() {
+        let fix = fixture("escape-back", Page::Library, "grid");
+        let app = &fix.app;
+        crate::set_page(app, &mut fix.state.borrow_mut(), Page::Settings);
+        key(app, Key::Escape);
+        assert_eq!(fix.state.borrow().page, Page::Library);
+        crate::set_page(app, &mut fix.state.borrow_mut(), Page::Review);
+        app.global::<crate::ReviewTopState>().set_open_menu("view".into());
+        crate::close_overlays(app, &fix.state);
+        assert!(app.global::<crate::ReviewTopState>().get_open_menu().is_empty());
+        assert_eq!(fix.state.borrow().page, Page::Review);
+        crate::set_review_view(app, &mut fix.state.borrow_mut(), crate::hotkeys::View::Loupe);
+        key(app, Key::Escape);
+        assert_eq!(fix.state.borrow().view, "grid");
+        assert_eq!(fix.state.borrow().page, Page::Review);
+        key(app, Key::Escape);
+        assert_eq!(fix.state.borrow().page, Page::Library);
+        key(app, Key::Escape);
+        assert_eq!(fix.state.borrow().page, Page::Library, "root stays at root");
+    }
+
+    #[test]
     fn f7_hides_and_shows_the_sidebar_and_stores_the_choice() {
         let fix = fixture("f7", Page::Review, "grid");
         let app = &fix.app;

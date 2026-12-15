@@ -20,6 +20,9 @@ import { DragEdge, Icon, DecisionPill } from "../controls.slint";
 /// One frame of a strip: its row's identity, the picture in hand (empty until
 /// its thumbnail lands), and the marks a cull shows.
 export struct FilmFrame {
+    burst: int,
+    burst-start: bool,
+    burst-count: int,
     id: int,
     name: string,
     image: image,
@@ -217,15 +220,14 @@ export component BurstFilmstrip inherits Rectangle {
         strip.content-x = clamp(-to, min(0px, strip.width - strip.content-width), 0px);
     }
 
-    // A wheel over the row scrolls it sideways: the Flickable only moves in x,
-    // so a vertical wheel is turned here. The rows are inside the area, so
-    // their own presses reach them first.
+    // Vertical input belongs to the enclosing grid. Horizontal gestures
+    // and the drag band move the burst independently.
     TouchArea {
         width: parent.width;
         height: root.item-height;
         scroll-event(e) => {
-            if (e.delta-y == 0px) { return reject; }
-            strip.content-x = clamp(strip.content-x - e.delta-y,
+            if (e.delta-x == 0px) { return reject; }
+            strip.content-x = clamp(strip.content-x + e.delta-x,
                 min(0px, strip.width - strip.content-width), 0px);
             return accept;
         }
@@ -320,6 +322,9 @@ export component BurstFilmstrip inherits Rectangle {
 /// numbers it tested).
 export component Filmstrip inherits Rectangle {
     in property <[FilmFrame]> frames;
+    in property <[int]> indices;
+    in property <int> expanded;
+    callback toggle-burst(int);
     in property <int> selected: 0;
     /// The pictures' height, from the panel's height by the page.
     in property <length> photo: 70px;
@@ -421,8 +426,8 @@ export component Filmstrip inherits Rectangle {
         width: parent.width;
         height: parent.height - self.y - 6px;
         scroll-event(e) => {
-            if (e.delta-y == 0px) { return reject; }
-            strip.content-x = clamp(strip.content-x - e.delta-y,
+            if (e.delta-x == 0px) { return reject; }
+            strip.content-x = clamp(strip.content-x + e.delta-x,
                 min(0px, strip.width - strip.content-width), 0px);
             return accept;
         }
@@ -433,16 +438,30 @@ export component Filmstrip inherits Rectangle {
             content-height: self.height;
             changed width => { root.view-changed(self.width); }
             changed content-x => { root.scrolled(self.content-x); }
-            for f[i] in root.frames: cell := Rectangle {
+            for index[i] in root.indices: cell := Rectangle {
+                property <FilmFrame> entry: root.frames[index];
+                property <bool> stack: entry.burst-count > 1;
+                property <bool> folded: stack && entry.burst != root.expanded;
                 property <StripPlace> place: root.strip-place(i, root.shape);
                 x: self.place.x;
                 y: root.pad-top;
                 width: self.place.width;
                 height: root.ring + root.photo + root.ring + 2px + root.name-height;
+                if cell.folded: Rectangle {
+                    x: cell.place.inset + 8px; y: -6px;
+                    width: cell.place.photo; height: root.photo;
+                    background: Theme.text-muted; border-radius: Theme.radius-sm;
+                }
+                if cell.folded: Rectangle {
+                    x: cell.place.inset + 5px; y: -3px;
+                    width: cell.place.photo; height: root.photo;
+                    background: Theme.surface; border-color: Theme.text-secondary; border-width: 1px;
+                    border-radius: Theme.radius-sm;
+                }
                 StripCell {
                     width: parent.width;
                     height: parent.height;
-                    frame: f;
+                    frame: cell.entry;
                     selected: i == root.selected;
                     photo: root.photo;
                     ring: root.ring;
@@ -451,7 +470,31 @@ export component Filmstrip inherits Rectangle {
                     name-height: root.name-height;
                 }
                 TouchArea {
-                    clicked => { root.frame-clicked(i); }
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => {
+                        if (cell.folded) { root.toggle-burst(cell.entry.burst); }
+                        else { root.frame-clicked(index); }
+                    }
+                }
+                if cell.stack: Rectangle {
+                    x: 2px;
+                    y: root.photo - 17px;
+                    width: min(parent.width - 4px, burst-label.preferred-width + 12px);
+                    height: 18px;
+                    border-radius: Theme.radius-sm;
+                    background: #101010dd;
+                    burst-label := Text {
+                        x: 6px;
+                        height: parent.height;
+                        text: (cell.folded ? "▸ " : "▾ ") + cell.entry.burst-count + " " + @tr("frames");
+                        color: Theme.text;
+                        font-size: Theme.font-xs;
+                        vertical-alignment: center;
+                    }
+                    TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => { root.toggle-burst(cell.entry.burst); }
+                    }
                 }
             }
         }

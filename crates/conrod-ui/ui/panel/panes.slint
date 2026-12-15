@@ -240,13 +240,16 @@ export component FilmstripRegion inherits Rectangle {
             width: parent.width - 28px;
             height: parent.height;
             frames: LoupeState.frames;
-            selected: LoupeState.selected;
+            selected: LoupeState.strip-selected;
+            indices: LoupeState.strip-indices;
+            expanded: LoupeState.expanded-burst;
+            toggle-burst(n) => { LoupeState.toggle-burst(n); }
             photo: LoupeState.strip-photo;
             shape: LoupeState.strip-shape;
             content-x: LoupeState.strip-content-x;
             head: LoupeState.strip-head;
             next: LoupeState.strip-next;
-            frame-clicked(i) => { root.frame-picked(i); }
+            frame-clicked(i) => { root.frame-picked(i + LoupeState.strip-first); }
             resized(d) => { root.resized(root.room - d); }
             reset => { root.reset(); }
             collapse => { root.toggled(); }

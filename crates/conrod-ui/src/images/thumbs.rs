@@ -548,7 +548,7 @@ mod tests {
             } => {
                 assert!(!cached);
                 assert_eq!((picture.width, picture.height), (160, 120));
-                assert_eq!(picture.rgb.len(), 160 * 120 * 3);
+                assert_eq!(picture.bytes(), 160 * 120 * 3);
             }
             ThumbEvent::Failed { error, .. } => panic!("{error}"),
         }

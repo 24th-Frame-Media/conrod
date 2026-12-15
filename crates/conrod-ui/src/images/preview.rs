@@ -100,7 +100,6 @@ enum PreviewEvent {
 
 struct Job {
     id: i64,
-    path: Option<PathBuf>,
     /// The open this decode belongs to; `0` for a prefetch.
     token: u64,
     pending: Pending,
@@ -213,10 +212,8 @@ impl PreviewService {
             self.inner.post(PreviewEvent::Full { token, picture });
             return;
         }
-        let path = (self.inner.resolve)(id);
         self.inner.enqueue(Job {
             id,
-            path,
             token,
             pending: Pending::new(),
         });
@@ -241,7 +238,6 @@ impl PreviewService {
         for id in wanted {
             self.inner.enqueue(Job {
                 id,
-                path: (self.inner.resolve)(id),
                 token: 0,
                 pending: Pending::new(),
             });
@@ -278,7 +274,12 @@ impl Inner {
                 inflight.push((job.id, job.token));
             }
         }
-        lock(&self.jobs).push_back(job);
+        let mut jobs = lock(&self.jobs);
+        if job.token == 0 {
+            jobs.push_back(job);
+        } else {
+            jobs.push_front(job);
+        }
         self.wake.notify_one();
     }
 
@@ -418,7 +419,7 @@ fn run(inner: &Arc<Inner>, job: Job) {
         done(job.id, job.token);
         return;
     }
-    let Some(path) = job.path else {
+    let Some(path) = (inner.resolve)(job.id) else {
         done(job.id, job.token);
         inner.post(PreviewEvent::Failed {
             token: job.token,

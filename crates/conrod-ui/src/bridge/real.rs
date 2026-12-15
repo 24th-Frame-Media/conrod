@@ -91,6 +91,10 @@ impl EngineApi for Real {
         self.desktop.thumb_path(image)
     }
 
+    fn preview_candidate(&self, image: i64) -> Option<PathBuf> {
+        Some(self.desktop.preview_candidate(image))
+    }
+
     /// The `preview` command's own file: it makes the loupe view when missing,
     /// exactly as the Tauri handler did before React turned it into a URL.
     fn preview_path(&self, image: i64) -> Option<PathBuf> {

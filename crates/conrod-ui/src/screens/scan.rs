@@ -589,16 +589,9 @@ fn apply_progress(
     } else {
         step_name(Some(current), StepMode::Import)
     };
-    let hero_done = if phase == "done" {
-        progress.done
-    } else {
-        counts.done
-    };
-    let hero_total = if phase == "done" {
-        progress.total
-    } else {
-        counts.total
-    };
+    // Overall units are weighted estimates, not a count of files.
+    let hero_done = progress.done;
+    let hero_total = progress.total;
     let eta = estimate_eta(
         history,
         now,
@@ -819,9 +812,10 @@ fn apply_progress(
     let album_label = job
         .map(|job| job.label.clone())
         .unwrap_or_else(|| app.global::<ScanState>().get_album().to_string());
+    let photo_step = matches!(current, "read" | "detect" | "sharpness" | "faces");
     let counts_phrase = if hero_total > 0 {
         conrod_view::i18n::t(
-            "{done} of {total} photos",
+            if photo_step { "{done} of {total} photos" } else { "{done} of {total} this step" },
             Some(&[
                 ("done", count_text(hero_done)),
                 ("total", count_text(hero_total)),
@@ -837,13 +831,9 @@ fn apply_progress(
         .copied()
         .collect::<Vec<_>>()
         .join(" · ");
-    let rate = if progress.overall.rate_per_s > 0.0 {
-        progress.overall.rate_per_s
-    } else {
-        progress.rate_per_s
-    };
+    let rate = progress.rate_per_s;
     let per_minute = rate * 60.0;
-    let has_rate = per_minute >= 0.5 && !matches!(phase, "done" | "stopped" | "idle");
+    let has_rate = photo_step && per_minute >= 0.5 && !matches!(phase, "done" | "stopped" | "idle");
 
     let scan = app.global::<ScanState>();
     // A run arriving on the idle page replaces it. A notice page keeps its
@@ -895,10 +885,10 @@ fn apply_progress(
     });
     scan.set_done_count(hero_done as i32);
     scan.set_total_count(hero_total as i32);
-    scan.set_found(model(found));
+    super::scan_workers::update_rows(scan.get_found(), found, |rows| scan.set_found(rows));
     // (The found row's column count is the card's own width measure in
     // scan.slint: 7 wide, 4 wrapping to a second row when narrow.)
-    scan.set_steps(model(steps));
+    super::scan_workers::update_rows(scan.get_steps(), steps, |rows| scan.set_steps(rows));
     scan.set_holds(model(holds));
     scan.set_queue(model(queue));
     scan.set_queue_line(queue_line.into());
@@ -1563,7 +1553,7 @@ mod tests {
             scan.get_sentence()
         );
         assert!(
-            scan.get_sentence().contains("480 of 1,200"),
+            scan.get_sentence().contains("62 of 120"),
             "{}",
             scan.get_sentence()
         );
@@ -1731,7 +1721,7 @@ mod tests {
         // the photo counts and the time left under it.
         assert_eq!(scan.get_current_stage().as_str(), "Finding subjects");
         let sub = scan.get_sub_line().to_string();
-        assert!(sub.contains("of 1,200 photos"), "{sub}");
+        assert!(sub.contains("62 of 120 photos"), "{sub}");
         assert!(!scan.get_eta_line().is_empty(), "the ETA line is filled");
         assert!(sub.contains(scan.get_eta_line().as_str()), "{sub}");
         // Throughput comes from the run's measured rate: 9/s is 540 a minute.
@@ -1875,7 +1865,7 @@ mod tests {
             crate::bridge::mock::FIXTURE_ALBUM_HILLCLIMB
         );
         assert!(
-            scan.get_sentence().contains("480 of 1,200"),
+            scan.get_sentence().contains("62 of 120"),
             "{}",
             scan.get_sentence()
         );

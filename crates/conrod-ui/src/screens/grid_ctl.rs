@@ -550,18 +550,20 @@ impl GridCtl {
     }
 
     fn scroll_by(&self, dy: f32) {
-        let next = (self.scroll.get() + dy).clamp(0.0, self.max_scroll.get());
-        if next != self.scroll.get() {
-            self.scroll.set(next);
-            self.refresh();
-        }
+        self.scroll_to(self.scroll.get() + dy);
     }
 
     fn scroll_to(&self, to: f32) {
         let next = to.clamp(0.0, self.max_scroll.get());
         if next != self.scroll.get() {
             self.scroll.set(next);
-            self.refresh();
+            if self.layout().window(next, self.height.get(), 0.0) == self.store.window() {
+                if let Some(app) = self.app.upgrade() {
+                    app.global::<GridState>().set_scroll(next);
+                }
+            } else {
+                self.refresh();
+            }
         }
     }
 
@@ -761,6 +763,12 @@ impl GridCtl {
         }
         self.select_row(row);
         true
+    }
+
+    pub(super) fn cached_thumb(&self, id: i64) -> Option<slint::Image> {
+        let row = *self.by_id.borrow().get(&id)?;
+        let image = self.rows.borrow().get(row)?.thumb.image.clone();
+        (image.size().width > 0).then_some(image)
     }
 
     /// Set the least cell width from the toolbar's size slider.
@@ -1048,13 +1056,13 @@ mod tests {
         assert_eq!(ctl.generation.get(), 0);
         assert_eq!(ctl.cancels.get(), 0);
         let (first, _) = ctl.store.window();
-        wheel(&app, 100.0, 100.0, 900.0);
+        wheel(&app, 100.0, 100.0, -900.0);
         assert!(ctl.scroll.get() > 0.0, "the wheel scrolled the sheet");
         assert!(ctl.store.window().0 > first, "the window moved");
         assert_eq!(ctl.generation.get(), 1, "one generation on");
         assert_eq!(ctl.cancels.get(), 1, "and the older requests cancelled");
         // A second scroll cancels again.
-        wheel(&app, 100.0, 100.0, 900.0);
+        wheel(&app, 100.0, 100.0, -900.0);
         assert_eq!(ctl.generation.get(), 2);
         assert_eq!(ctl.cancels.get(), 2);
     }

@@ -26,6 +26,9 @@ export global Keys {
 /// instead, and the host (`src/main.rs`) toggles the shortcuts sheet exactly
 /// as its own `?` row does.
 export global ChromeKeys {
+    /// Rejected keys do not bubble to the window's sibling FocusScope.
+    /// Chrome controls offer unhandled shortcuts to the host explicitly.
+    callback forward-key(string, bool, bool, bool, bool) -> bool;
     callback toggle-help();
     /// A sheet that held the keyboard went down: the host gives the keys back
     /// to the window's root scope, or no page hotkey reaches it again.

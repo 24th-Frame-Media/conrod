@@ -122,6 +122,7 @@ export global ScanWorkersState {
     in-out property <[ScanLaneRow]> lanes;
     in-out property <[ScanRecentRow]> recent;
     in-out property <bool> has-recent: false;
+    in-out property <float> step-fraction: -1;
     /// "newest first", shown beside the strip's title once it has a card.
     in-out property <string> recent-note;
     in-out property <int> live-count: 0;
@@ -852,16 +853,31 @@ export component ScanWorkers inherits VerticalLayout {
 
     if ScanWorkersState.empty: Rectangle {
         width: 100%;
-        height: empty-text.preferred-height + Theme.space-4;
-        background: transparent;
+        height: empty-text.preferred-height + (root-progress ? 56px : Theme.space-4);
+        property <bool> root-progress: ScanWorkersState.step-fraction >= 0;
+        background: root-progress ? Theme.surface : transparent;
+        border-radius: Theme.radius-lg;
         empty-text := Text {
-            x: 0;
-            y: Theme.space-2;
-            width: 100%;
+            x: parent.root-progress ? Theme.space-4 : 0px;
+            y: parent.root-progress ? Theme.space-4 : Theme.space-2;
+            width: parent.width - 2 * self.x;
             text: ScanWorkersState.empty-note;
-            color: Theme.text-muted;
-            font-size: Theme.font-sm;
+            color: Theme.text;
+            font-size: Theme.font-md;
             wrap: word-wrap;
+        }
+        if root-progress: Rectangle {
+            x: Theme.space-4;
+            y: parent.height - 24px;
+            width: parent.width - 2 * self.x;
+            height: 6px;
+            background: Theme.border-strong;
+            border-radius: 3px;
+            Rectangle {
+                width: parent.width * ScanWorkersState.step-fraction;
+                background: Theme.accent;
+                border-radius: 3px;
+            }
         }
     }
 }

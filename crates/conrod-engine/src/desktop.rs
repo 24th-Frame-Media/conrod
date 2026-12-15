@@ -3808,8 +3808,13 @@ impl Desktop {
     /// synchronous decode-and-encode of every frame in an album (L81);
     /// generation stays with `preview`, called off that thread.
     pub fn preview_cached_path(&self, image: i64) -> Option<PathBuf> {
-        let output = self.root.join(format!("cache/native/view-{image}.jpg"));
+        let output = self.preview_candidate(image);
         output.is_file().then_some(output)
+    }
+
+    /// The decoder can try this path even before a warm job has written it.
+    pub fn preview_candidate(&self, image: i64) -> PathBuf {
+        self.root.join(format!("cache/native/view-{image}.jpg"))
     }
 
     /// The cached thumbnail of one frame, for the window's thumbnail service.

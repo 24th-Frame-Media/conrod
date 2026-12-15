@@ -589,6 +589,10 @@ impl Api {
         self.engine.thumb_path(image_id)
     }
 
+    pub fn preview_candidate(&self, image_id: i64) -> Option<PathBuf> {
+        self.engine.preview_candidate(image_id)
+    }
+
     /// A frame's loupe preview (made on demand), for `images::PreviewService`.
     pub fn preview_path(&self, image_id: i64) -> Option<PathBuf> {
         self.engine.preview_path(image_id)

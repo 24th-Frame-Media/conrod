@@ -775,10 +775,13 @@ fn viewer_rows(
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
+        let candidate = api.preview_candidate(frame.id);
         let thumb = frame
             .thumb_path
             .as_ref()
+            .filter(|path| !path.is_empty())
             .map(std::path::PathBuf::from)
+            .or_else(|| candidate.as_ref().map(|p| p.with_file_name(format!("thumb-{}.jpg", frame.id))))
             .or_else(|| api.thumb_path(frame.id))
             .unwrap_or_default();
         // The cached preview only, never a made one: `preview_path`
@@ -793,7 +796,9 @@ fn viewer_rows(
         let view = frame
             .preview_path
             .as_ref()
+            .filter(|path| !path.is_empty())
             .map(std::path::PathBuf::from)
+            .or(candidate)
             .or_else(|| api.preview_path_cached(frame.id))
             .unwrap_or_else(|| thumb.clone());
         let burst = burst_at.get(&burst_key(frame)).map(|at| (at + 1, bursts));
@@ -856,7 +861,7 @@ impl ReviewCtl {
         let model = self.model.borrow();
         conrod_view::grid_guard::can_use_grid(Some(conrod_view::grid_guard::GridGuardInput {
             loading: model.loading,
-            frames: Some(&model.visible()),
+            frames: Some(&model.row_ids),
         }))
     }
 
@@ -1392,7 +1397,7 @@ impl ReviewCtl {
             }
         }
         self.sync_cursors(id);
-        self.publish();
+        self.publish_selection();
     }
 
     /// ← / → from the current frame, whichever surface has the keys:
@@ -1428,16 +1433,16 @@ impl ReviewCtl {
         }
         let next = {
             let model = self.model.borrow();
-            let visible = model.visible();
+            let visible = &model.row_ids;
             visible
                 .iter()
-                .position(|frame| frame.id == id)
+                .position(|&frame| frame == id)
                 .and_then(|at| {
                     let to = at as i64 + delta as i64;
                     if to < 0 || to as usize >= visible.len() {
                         None
                     } else {
-                        Some(visible[to as usize].id)
+                        Some(visible[to as usize])
                     }
                 })
         };
@@ -1913,15 +1918,7 @@ impl ReviewCtl {
 
     // ---- what the tree draws ----------------------------------------
 
-    fn publish(&self) {
-        let Some(app) = self.app() else { return };
-        self.edit_seq.set(self.edit_seq.get().wrapping_add(1));
-        let model = self.model.borrow();
-        let visible = model.visible();
-        let stacked = model.stacked();
-        let frame = model
-            .selected
-            .and_then(|id| model.review.frames.iter().find(|frame| frame.id == id));
+    fn publish_frame(&self, app: &App, model: &Model, frame: Option<&Frame>) {
         let body = app.global::<ReviewBodyState>();
 
         // The decide strip.
@@ -1954,6 +1951,41 @@ impl ReviewCtl {
                     .invoke_burst_frame_picked(committed as i32);
             }
         }
+    }
+
+    // Cursor movement cannot change filters, counts, facets or the album feed.
+    fn publish_selection(&self) {
+        let Some(app) = self.app() else { return };
+        let Some(id) = self.current() else { return };
+        if self.viewer_cache.borrow().is_none() {
+            self.publish();
+            return;
+        }
+        if self.viewer_sel.replace(Some(id)) != Some(id) {
+            match app.global::<Shell>().get_review_view().as_str() {
+                "loupe" => loupe_ctl::focus(&app, Some(id)),
+                "compare" => {
+                    loupe_ctl::select_only(&app, id);
+                    if let Some(rows) = self.viewer_cache.borrow().as_ref() {
+                        compare_ctl::feed(&app, rows, id, &stack_of_cached(rows, id));
+                    }
+                }
+                _ => {}
+            }
+        }
+        let model = self.model.borrow();
+        self.publish_frame(&app, &model, model.frame(id));
+    }
+
+    fn publish(&self) {
+        let Some(app) = self.app() else { return };
+        self.edit_seq.set(self.edit_seq.get().wrapping_add(1));
+        let model = self.model.borrow();
+        let visible = model.visible();
+        let stacked = model.stacked();
+        let frame = model.selected.and_then(|id| model.frame(id));
+        let body = app.global::<ReviewBodyState>();
+        self.publish_frame(&app, &model, frame);
         body.set_stacked(stacked);
         body.set_picking(model.picking);
         body.set_select_tip(
@@ -2408,9 +2440,7 @@ pub fn install(
     let wanted = (open >= 0).then(|| i64::from(open));
     let job = adoption::job_row(&jobs, wanted).unwrap_or(Value::Null);
     let album = job.get("id").and_then(Value::as_i64).unwrap_or(-1);
-    if album < 0 {
-        return;
-    }
+    // An empty library still needs the review-entered handler for its first import.
     let settings = match adopt {
         Some(adopt) => adopt.settings(),
         None => api
@@ -2422,6 +2452,7 @@ pub fn install(
     // The shared payload only stands for the album it was read for; a
     // differing shell job is read here, once.
     let review = match adopt {
+        _ if album < 0 => Review::default(),
         Some(adopt) => adopt.review_for(album, &engine),
         None => engine.review(album).unwrap_or_default(),
     };
@@ -2451,7 +2482,9 @@ pub fn install(
         viewer_sel: std::cell::Cell::new(None),
         viewer_cache: RefCell::new(None),
     });
-    ctl.api.filling(album).ok();
+    if album >= 0 {
+        ctl.api.filling(album).ok();
+    }
     mount(&ctl, engine, state);
     // Both grids open at the toolbar slider's cell (default index 2):
     // the flat grid's step and the stack cards' least width.
@@ -2481,6 +2514,13 @@ fn live() -> Option<Rc<ReviewCtl>> {
     LIVE.with(|live| live.borrow().as_ref().and_then(|weak| weak.upgrade()))
 }
 
+/// Start the stage with the actual picture already painted in the grid.
+pub(super) fn cached_thumb(id: i64) -> Option<slint::Image> {
+    let ctl = live()?;
+    let stack = ctl.stacks.borrow().as_ref().and_then(|s| s.cached_thumb(id));
+    stack.or_else(|| ctl.grid.borrow().as_ref().and_then(|g| g.cached_thumb(id)))
+}
+
 /// The loupe's filmstrip walked to a frame: make it Review's current frame,
 /// so the decide strip, P/X and the inspector follow the viewer — and
 /// both grids' cursors follow it too, through `go_to`'s quiet sync.
@@ -2495,7 +2535,7 @@ pub fn viewer_selected(_app: &App, id: i64) {
         // The loupe may be walking frames Review does not show (a stale feed
         // or the demo's own burst): never move the cursor off the visible
         // album, and never by a row index this id does not resolve to.
-        if !model.visible().iter().any(|frame| frame.id == id) {
+        if !model.row_ids.contains(&id) {
             return;
         }
         if model.selected == Some(id) {
@@ -2522,6 +2562,19 @@ pub fn viewers_shown(app: &App) {
     let Some(ctl) = live() else {
         return;
     };
+    if let (Some(id), Some(rows)) = (ctl.current(), ctl.viewer_cache.borrow().as_ref()) {
+        if rows.iter().any(|row| row.id == id) {
+            ctl.viewer_sel.set(Some(id));
+            if app.global::<Shell>().get_review_view() == "loupe" {
+                loupe_ctl::focus(app, Some(id));
+            } else {
+                loupe_ctl::select_only(app, id);
+                compare_ctl::feed(app, rows, id, &stack_of_cached(rows, id));
+                compare_ctl::focus(app);
+            }
+            return;
+        }
+    }
     let (rows, id, stack_ids, signature) = {
         let model = ctl.model.borrow();
         let visible = model.visible();
@@ -3699,8 +3752,8 @@ mod tests {
         );
         assert_eq!(
             loupe.get_strip_head(),
-            "7 frames · No keeper",
-            "an album-wide strip does not pretend to be one burst"
+            "Burst 1 · 3 frames · No keeper",
+            "the head describes the current burst, not the whole album"
         );
 
         // Compare shows the current frame's burst, not the mock burst.
@@ -4458,6 +4511,25 @@ mod tests {
         app.global::<Shell>().set_insp_live(true);
         app.global::<Shell>().set_job(job);
         app
+    }
+
+    #[test]
+    fn first_import_opens_review_without_restarting_the_window() {
+        let engine = SharedReads::new();
+        let app = review_page_with(-1);
+        app.global::<AppState>().set_page("library".into());
+        let empty = Adoption {
+            bootstrap: json!({ "settings": {}, "jobs": [] }),
+            album: -1,
+            review: Review::default(),
+        };
+        install(&app, Some(engine.clone()), None, Some(&empty));
+        assert!(engine.counts().2.is_empty());
+        app.global::<Shell>().set_job(1);
+        app.global::<AppState>().set_page("review".into());
+        app.global::<Shell>().invoke_review_entered();
+        assert_eq!(engine.counts().2, vec![1]);
+        assert_eq!(app.global::<ReviewBodyState>().get_frame_name(), "IMG_0001.CR3");
     }
 
     #[test]

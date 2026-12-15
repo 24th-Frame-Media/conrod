@@ -88,6 +88,12 @@ pub struct StacksCtl {
     max_scroll: Cell<f32>,
     layout: RefCell<Option<(LayoutKey, Rc<StackLayout>)>>,
     cards: Rc<VecModel<StackCardData>>,
+    /// The overscanned row window already bound to the scene. Pixel motion
+    /// moves that scene; only crossing this range replaces its cards.
+    cards_window: Cell<(usize, usize)>,
+    wheel_target: Cell<Option<(f32, Instant)>>,
+    #[cfg(test)]
+    card_refreshes: Cell<usize>,
     strip: Rc<VecModel<FilmFrame>>,
     notes: Rc<VecModel<slint::SharedString>>,
     thumbs: Arc<ThumbService>,
@@ -170,6 +176,10 @@ impl StacksCtl {
             max_scroll: Cell::new(0.0),
             layout: RefCell::new(None),
             cards,
+            cards_window: Cell::new((0, 0)),
+            wheel_target: Cell::new(None),
+            #[cfg(test)]
+            card_refreshes: Cell::new(0),
             strip,
             notes,
             thumbs,
@@ -204,7 +214,14 @@ impl StacksCtl {
         }
         {
             let ctl = ctl.clone();
-            state.on_scrolled(move |delta| ctl.scroll_by(delta));
+            state.on_scrolled(move |delta| {
+                ctl.wheel_target.set(None);
+                ctl.scroll_by(delta);
+            });
+        }
+        {
+            let ctl = ctl.clone();
+            state.on_wheel_scroll(move |delta| ctl.wheel(delta));
         }
         {
             let ctl = ctl.clone();
@@ -366,6 +383,7 @@ impl StacksCtl {
     // Only explicit navigation or a geometry change should reveal a stack.
     // Ordinary model refreshes keep the user's scroll position.
     fn settle_at(&self, target: Option<usize>) {
+        self.wheel_target.set(None);
         if self.width.get() <= 0.0 || self.height.get() <= 0.0 {
             return;
         }
@@ -381,6 +399,13 @@ impl StacksCtl {
     /// Lay the window out afresh: the cards it holds, their pictures and the
     /// open strip's.
     fn refresh(&self, layout: &StackLayout) {
+        self.refresh_cards(layout);
+        self.request_strip(layout);
+    }
+
+    fn refresh_cards(&self, layout: &StackLayout) {
+        #[cfg(test)]
+        self.card_refreshes.set(self.card_refreshes.get() + 1);
         let (first, last) = stacks::visible_rows(
             layout,
             self.scroll.get() as f64,
@@ -390,7 +415,7 @@ impl StacksCtl {
         let count = self.stacks.borrow().len();
         let card_width = self.card_width(layout);
         let card_height = self.card_height(card_width);
-        let grids = self.stacks.borrow().clone();
+        let grids = self.stacks.borrow();
         let mut cards = Vec::new();
         let mut at = HashMap::new();
         for i in first * layout.cols..(last * layout.cols).min(count) {
@@ -401,12 +426,12 @@ impl StacksCtl {
             cards.push(card);
         }
         self.cards.set_vec(cards);
+        self.cards_window.set((first, last));
         *self.card_at.borrow_mut() = at;
         // The pictures of the cards in the window, then the strip behind them.
         for stack in &grids[(first * layout.cols).min(count)..(last * layout.cols).min(count)] {
             self.request_thumb(stack.lead.id, card_width, VISIBLE);
         }
-        self.request_strip(layout);
     }
 
     /// One card's data.
@@ -496,8 +521,9 @@ impl StacksCtl {
             key: stack.key.clone().into(),
             index: index as i32,
             x: (col as f32 * (width + GAP)).into(),
-            // The sheet clips its children; it does not translate them.
-            y: (layout.row_top(row) as f32 - self.scroll.get()).into(),
+            // Stable content coordinates: Slint subtracts the shared scroll
+            // offset without rebuilding this model for every wheel pixel.
+            y: (layout.row_top(row) as f32).into(),
             width: width.into(),
             height: height.into(),
             lead_id: stack.lead.id as i32,
@@ -611,6 +637,18 @@ impl StacksCtl {
     }
 
     /// The open stack's drawer and strip.
+    fn position_strip(&self, layout: &StackLayout) -> bool {
+        let Some(app) = self.app.upgrade() else { return false };
+        let state = app.global::<StacksState>();
+        let top = layout.expanded_top as f32 - self.scroll.get();
+        let shown = self.expanded.borrow().is_some()
+            && top + self.expanded_height.get() > -200.0
+            && top < self.height.get() + 200.0;
+        state.set_expanded_top(top);
+        state.set_expanded_shown(shown);
+        shown
+    }
+
     fn request_strip(&self, layout: &StackLayout) {
         let Some(app) = self.app.upgrade() else {
             return;
@@ -625,11 +663,7 @@ impl StacksCtl {
             return;
         };
         // Only when the strip is in view (200 px of grace, as React).
-        let top = layout.expanded_top as f32 - self.scroll.get();
-        state.set_expanded_top(top);
-        let grace = 200.0;
-        if top + self.expanded_height.get() <= -grace || top >= self.height.get() + grace {
-            state.set_expanded_shown(false);
+        if !self.position_strip(layout) {
             return;
         }
         let stack = self.stacks.borrow()[index].clone();
@@ -663,6 +697,9 @@ impl StacksCtl {
             }
             ids.push(frame.id);
             frames.push(FilmFrame {
+                burst: 0,
+                burst_count: 0,
+                burst_start: false,
                 id: frame.id as i32,
                 name: review::filename(&frame.path).into(),
                 image: images.get(&frame.id).cloned().unwrap_or_default(),
@@ -714,9 +751,23 @@ impl StacksCtl {
         );
     }
 
-    /// Take what the decoders have left, and retry the files not written yet.
+    pub(super) fn cached_thumb(&self, id: i64) -> Option<Image> {
+        self.images.borrow().get(&id).cloned()
+    }
+
     fn drain(&self) {
-        while let Ok(event) = self.events.try_recv() {
+        if let Some((target, start)) = self.wheel_target.get() {
+            let remaining = target - self.scroll.get();
+            let fraction = 1.0 - (-start.elapsed().as_secs_f32() / 0.034).exp();
+            if remaining.abs() < 1.0 || fraction > 0.98 {
+                self.wheel_target.set(None);
+                self.scroll_by(remaining);
+            } else {
+                self.wheel_target.set(Some((target, Instant::now())));
+                self.scroll_by(remaining * fraction);
+            }
+        }
+        for event in self.events.try_iter().take(6) {
             self.deliver(event);
         }
         let now = Instant::now();
@@ -782,11 +833,6 @@ impl StacksCtl {
                         self.strip.set_row_data(at, frame);
                     }
                 }
-                // A model row's nested image update does not always reach
-                // the window's cache, so the cards are made again from the
-                // rows (which now carry the picture) and the image cache.
-                let layout = self.layout();
-                self.refresh(&layout);
             }
             ThumbEvent::Failed {
                 id,
@@ -822,6 +868,21 @@ impl StacksCtl {
         }
     }
 
+    fn wheel(&self, delta: f32) {
+        // Pixel gestures already arrive at the device's own cadence. Only
+        // interpolate wheel notches; a reversal cancels outstanding travel.
+        let here = self.scroll.get();
+        let target = self.wheel_target.take().map(|(to, _)| to)
+            .filter(|to| (*to - here) * delta > 0.0).unwrap_or(here);
+        if delta.abs() < 48.0 {
+            self.scroll_by(delta);
+        } else {
+            let end = (target + delta).clamp(0.0, self.max_scroll.get());
+            self.scroll_by((end - here) * 0.22);
+            self.wheel_target.set(Some((end, Instant::now())));
+        }
+    }
+
     fn scroll_by(&self, delta: f32) {
         let next = (self.scroll.get() + delta).clamp(0.0, self.max_scroll.get());
         if next != self.scroll.get() {
@@ -830,7 +891,13 @@ impl StacksCtl {
                 app.global::<StacksState>().set_scroll(next);
             }
             let layout = self.layout();
-            self.refresh(&layout);
+            let window = stacks::visible_rows(
+                &layout, next as f64, self.height.get() as f64, 1,
+            );
+            if self.cards_window.get() != window {
+                self.refresh_cards(&layout);
+            }
+            self.position_strip(&layout);
         }
     }
 
@@ -848,6 +915,7 @@ impl StacksCtl {
 
     /// The scroll that shows stack `index` with the least movement.
     fn reveal(&self, index: usize) {
+        self.wheel_target.set(None);
         let layout = self.layout();
         let next = self.scroll_target(&layout, index).clamp(0.0, self.max_scroll.get());
         if next != self.scroll.get() {
@@ -976,7 +1044,7 @@ impl StacksCtl {
 
     /// A click on a card.
     fn toggle(&self, index: i32) {
-        let stacks = self.stacks.borrow().clone();
+        let stacks = self.stacks.borrow();
         let Some(stack) = stacks.get(index.max(0) as usize) else {
             return;
         };
@@ -1028,11 +1096,11 @@ impl StacksCtl {
 
     /// → / ←: along the burst, crossing stacks at its ends exactly as React.
     fn step(&self, delta: i32, repeat: bool) {
-        let stacks = self.stacks.borrow().clone();
+        let stacks = self.stacks.borrow();
         if stacks.is_empty() {
             return;
         }
-        let nav = self.nav.borrow().clone();
+        let nav = self.nav.borrow();
         let Some(index) = stacks.iter().position(|stack| {
             stack
                 .frames
@@ -1062,6 +1130,7 @@ impl StacksCtl {
         match navigation::step_in_stack(&nav, index, self.selected.get(), direction, edge) {
             Some(StepTarget::Frame { id, .. }) => {
                 self.select(id);
+                if open { return; }
                 if open || stack.frames.len() > 1 {
                     *self.expanded.borrow_mut() = Some(stack.key.clone());
                 }
@@ -1087,7 +1156,7 @@ impl StacksCtl {
 
     /// Up/down and Tab: the previous or next burst, landing on its lead.
     fn burst_step(&self, delta: i32) {
-        let stacks = self.stacks.borrow().clone();
+        let stacks = self.stacks.borrow();
         if let Some(id) = stacks::step_stack(&stacks, Some(self.selected.get()), delta as i64) {
             self.select(id);
             *self.expanded.borrow_mut() = None;
@@ -1096,7 +1165,7 @@ impl StacksCtl {
     }
 
     fn enter(&self) {
-        let stacks = self.stacks.borrow().clone();
+        let stacks = self.stacks.borrow();
         let Some(stack) = stacks.iter().find(|stack| {
             stack
                 .frames
@@ -1114,6 +1183,8 @@ impl StacksCtl {
     fn escape(&self) {
         if self.expanded.borrow_mut().take().is_some() {
             self.after_expand();
+        } else if let Some(app) = self.app.upgrade() {
+            app.invoke_hotkey(slint::platform::Key::Escape.into(), false, false, false, false);
         }
     }
 
@@ -1469,6 +1540,46 @@ mod tests {
     }
 
     #[test]
+    fn wheel_direction_and_pixel_scroll_keep_the_stack_scene_stable() {
+        let app = window();
+        app.window().set_size(slint::LogicalSize::new(900.0, 620.0));
+        app.global::<crate::AppState>().set_page("stacks-demo".into());
+        let payload = Review {
+            frames: (1..=800).map(|id| frame(id, (id - 1) / 4 + 1, 0.9)).collect(),
+            ..Review::default()
+        };
+        let ctl = install_review(&app, payload, None, None);
+        app.window().dispatch_event(WindowEvent::PointerMoved {
+            position: LogicalPosition::new(20.0, 70.0),
+        });
+        assert!(ctl.width.get() > 100.0 && ctl.height.get() > 100.0);
+        assert!(ctl.max_scroll.get() > 500.0, "real scene must overflow");
+        let card = ctl.cards.row_data(0).unwrap();
+        let position = LogicalPosition::new(card.x + 30.0, card.y + 70.0);
+        let wheel = |delta_y| app.window().dispatch_event(WindowEvent::PointerScrolled {
+            position, delta_x: 0.0, delta_y,
+        });
+        wheel(-40.0);
+        assert_eq!(ctl.scroll.get(), 40.0, "wheel down advances the wall");
+        wheel(40.0);
+        assert_eq!(ctl.scroll.get(), 0.0, "wheel up returns the wall");
+
+        // After the overscan window settles, tiny wheel steps must only
+        // translate existing cards, not recreate their models or pictures.
+        wheel(-1.0);
+        let refreshes = ctl.card_refreshes.get();
+        let content_y = ctl.cards.row_data(0).unwrap().y;
+        for _ in 0..20 { wheel(-1.0); }
+        assert_eq!(ctl.card_refreshes.get(), refreshes);
+        assert_eq!(ctl.cards.row_data(0).unwrap().y, content_y);
+        assert_eq!(app.global::<StacksState>().get_scroll(), 21.0);
+
+        ctl.scroll_by(800.0);
+        assert!(ctl.card_refreshes.get() > refreshes, "a new window is populated");
+        assert!(ctl.cards.row_count() < 40, "only viewport cards are mounted");
+    }
+
+    #[test]
     fn a_double_click_in_the_open_stack_opens_that_frame_in_the_loupe() {
         let (app, ctl) = grid();
         ctl.enter();
@@ -1537,7 +1648,8 @@ mod tests {
             let photo = state.get_strip().row_data(selected).expect("selected photo");
             assert_eq!(photo.id as i64, ctl.selected.get());
             let cover = state.get_cards().row_data(0).expect("overscan cover");
-            assert!((cover.y + cover.height + GAP - state.get_expanded_top()).abs() < 0.5);
+            assert!((cover.y - state.get_scroll() + cover.height + GAP
+                - state.get_expanded_top()).abs() < 0.5);
             ctl.escape();
             assert_eq!(state.get_scroll(), 0.0);
             assert_eq!(state.get_cards().row_data(0).unwrap().y, PAD);
@@ -1854,7 +1966,6 @@ mod tests {
         state.invoke_card_toggled(burst.index);
         let selected = state.get_selected_id();
         let sizes = [(2560.0, 1396.0), (1440.0, 920.0), (900.0, 620.0)];
-        let mut previous = [0.0; 3];
         for step in [1, 2, 3] {
             // Only the wide toolbar exposes the slider. Drive its actual
             // track, then check the same selection at each narrower size.
@@ -1877,7 +1988,7 @@ mod tests {
                 app.window().dispatch_event(event);
             }
             assert_eq!(app.global::<ReviewTopState>().get_cell().round() as i32, step);
-            for (i, (width, height)) in sizes.into_iter().enumerate() {
+            for (width, height) in sizes {
                 resize(width, height);
                 assert_eq!(state.get_selected_id(), selected);
                 let strip = ElementHandle::find_by_accessible_label(
@@ -1898,12 +2009,8 @@ mod tests {
                     x >= -0.5 && x + w <= strip.size().width + 0.5,
                     "{width}: clipped {label}"
                 );
-                assert!(
-                    w > previous[i] + 8.0,
-                    "{width}: step {step}, {w} after {}",
-                    previous[i]
-                );
-                previous[i] = w;
+                let expected = (state.get_card_width() - LAYER_INSET).min(strip.size().width);
+                assert!((w - expected).abs() < 1.0, "{width}: step {step}, {w} vs cover {expected}");
             }
         }
     }

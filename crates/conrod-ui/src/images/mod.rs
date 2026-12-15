@@ -138,20 +138,21 @@ pub struct Picture {
     pub width: u32,
     /// Rows.
     pub height: u32,
-    /// `width * height * 3` bytes of RGB.
-    pub rgb: Vec<u8>,
+    /// Prepared on a decoder thread. Image creation only shares the buffer.
+    rgb: slint::SharedPixelBuffer<slint::Rgb8Pixel>,
 }
 
 impl Picture {
     /// A picture of `rgb`.
     pub fn new(width: u32, height: u32, rgb: Vec<u8>) -> Picture {
         debug_assert_eq!(rgb.len(), (width as usize) * (height as usize) * 3);
+        let rgb = slint::SharedPixelBuffer::clone_from_slice(&rgb, width, height);
         Picture { width, height, rgb }
     }
 
     /// The pixels held, in bytes.
     pub fn bytes(&self) -> usize {
-        self.rgb.len()
+        self.rgb.as_bytes().len()
     }
 
     /// The long edge.
@@ -162,11 +163,7 @@ impl Picture {
     /// The picture as a Slint image. Called on the event loop: `Image` is
     /// not `Send`.
     pub fn to_image(&self) -> slint::Image {
-        let mut buffer = slint::SharedPixelBuffer::<slint::Rgb8Pixel>::new(self.width, self.height);
-        let bytes = buffer.make_mut_bytes();
-        let pixels = bytes.len().min(self.rgb.len());
-        bytes[..pixels].copy_from_slice(&self.rgb[..pixels]);
-        slint::Image::from_rgb8(buffer)
+        slint::Image::from_rgb8(self.rgb.clone())
     }
 }
 
@@ -175,7 +172,7 @@ impl std::fmt::Debug for Picture {
         f.debug_struct("Picture")
             .field("width", &self.width)
             .field("height", &self.height)
-            .field("bytes", &self.rgb.len())
+            .field("bytes", &self.bytes())
             .finish()
     }
 }

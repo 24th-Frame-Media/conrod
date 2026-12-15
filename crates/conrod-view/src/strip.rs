@@ -90,11 +90,20 @@ impl Layout {
     /// `count` cells, row `i`'s picture of shape `aspect(i)`, the
     /// pictures `photo` high.
     pub fn new(count: usize, photo: f32, aspect: impl Fn(usize) -> f32) -> Self {
+        Self::grouped(count, photo, aspect, |_| false)
+    }
+
+    /// Consecutive bursts keep a larger gutter, as the Tauri filmstrip did.
+    pub fn grouped(
+        count: usize, photo: f32, aspect: impl Fn(usize) -> f32,
+        starts_burst: impl Fn(usize) -> bool,
+    ) -> Self {
         let mut lefts = Vec::with_capacity(count);
         let mut widths = Vec::with_capacity(count);
         let mut photos = Vec::with_capacity(count);
         let mut x = PAD;
         for i in 0..count {
+            if i > 0 && starts_burst(i) { x += 24.0; }
             let a = aspect(i);
             let w = cell_width(a, photo);
             lefts.push(x);

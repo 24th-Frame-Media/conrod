@@ -235,6 +235,23 @@ fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
     ModelRc::new(VecModel::from(items))
 }
 
+// Preserve repeater instances (and their image textures) across live ticks.
+pub(super) fn update_rows<T: Clone + PartialEq + 'static>(
+    current: ModelRc<T>,
+    rows: Vec<T>,
+    replace: impl FnOnce(ModelRc<T>),
+) {
+    if current.row_count() != rows.len() {
+        replace(model(rows));
+        return;
+    }
+    for (i, row) in rows.into_iter().enumerate() {
+        if current.row_data(i).as_ref() != Some(&row) {
+            current.set_row_data(i, row);
+        }
+    }
+}
+
 fn translate(text: &str) -> String {
     t(text, None, None)
 }
@@ -969,15 +986,15 @@ impl Ctl {
         phase: String,
         waiting: String,
     ) {
-        // Remember every payload thumbnail that is already a real file: the
-        // engine writes the live JPEG before its database row names it.
-        {
+        // Live paths are published after the JPEG is written. The demo's
+        // placeholder URLs are not real files; use its engine instead.
+        if !self.demo {
             let mut paths = self.thumb_paths.borrow_mut();
             for worker in &workers {
                 if let Some(current) = &worker.current {
                     if let Some(url) = current.thumb_url.as_deref() {
                         let path = PathBuf::from(url);
-                        if current.image_id > 0 && path.is_file() {
+                        if current.image_id > 0 && !url.is_empty() {
                             paths.insert(current.image_id, path);
                         }
                     }
@@ -985,7 +1002,7 @@ impl Ctl {
             }
             for frame in &recent {
                 let path = PathBuf::from(&frame.thumb_url);
-                if frame.image_id > 0 && path.is_file() {
+                if frame.image_id > 0 && !frame.thumb_url.is_empty() {
                     paths.insert(frame.image_id, path);
                 }
             }
@@ -1042,8 +1059,8 @@ impl Ctl {
         scan.set_tiles(tiles);
         scan.set_columns(columns);
         scan.set_rail_under(rail_under);
-        scan.set_lanes(model(rows));
-        scan.set_recent(model(recent_rows.clone()));
+        update_rows(scan.get_lanes(), rows, |rows| scan.set_lanes(rows));
+        update_rows(scan.get_recent(), recent_rows.clone(), |rows| scan.set_recent(rows));
         scan.set_has_recent(!recent_rows.is_empty());
         scan.set_recent_note(
             if recent_rows.is_empty() {
@@ -1153,6 +1170,12 @@ impl Ctl {
             );
         }
         scan.set_empty(!barrier && active.lanes.is_empty());
+        let live = app.global::<ScanLive>();
+        scan.set_step_fraction(if filter.is_empty() && live.get_total() > 0 && self.run_active.get() {
+            (live.get_done() as f32 / live.get_total() as f32).clamp(0.0, 1.0)
+        } else {
+            -1.0
+        });
         scan.set_empty_note(
             if !filter.is_empty() {
                 translate("No workers on this stage right now.")
@@ -1172,7 +1195,7 @@ impl Ctl {
             }
             .into(),
         );
-        scan.set_pools(model(pool_rows(self)));
+        update_rows(scan.get_pools(), pool_rows(self), |rows| scan.set_pools(rows));
         scan.set_panel_note(panel_note(self).into());
         let cores = self
             .limits
@@ -1214,7 +1237,8 @@ impl Ctl {
 
     /// Ask for a frame's picture unless it has one, failed out, or waits.
     fn request_thumb(&self, id: i64) {
-        if self.images.borrow().contains_key(&id) || self.held.borrow().contains_key(&id) {
+        if self.images.borrow().contains_key(&id) || self.held.borrow().contains_key(&id)
+            || self.retry_at.borrow().contains_key(&id) {
             return;
         }
         let Some(path) = self.thumb_path(id) else {
@@ -1229,18 +1253,15 @@ impl Ctl {
     }
 
     fn thumb_path(&self, id: i64) -> Option<PathBuf> {
-        // The payload's own file first (written live, before the row names
-        // it), then the engine's recorded path, asked again each time so a
-        // row that lands late is picked up on the next refresh.
+        // Never wait for the catalog reader while a scan holds its lock.
         if let Some(path) = self.thumb_paths.borrow().get(&id) {
-            if path.is_file() {
-                return Some(path.clone());
-            }
+            return Some(path.clone());
         }
-        self.engine
-            .borrow()
-            .as_ref()
-            .and_then(|engine| engine.thumb_path(id))
+        let engine = self.engine.borrow();
+        let engine = engine.as_ref()?;
+        engine.preview_candidate(id)
+            .map(|p| p.with_file_name(format!("thumb-{id}.jpg")))
+            .or_else(|| engine.thumb_path(id))
     }
 
     /// Take what the decoders left: a landed picture, or a retry in 1.5 s (a
@@ -1300,6 +1321,9 @@ impl Ctl {
     }
 
     fn tick(&self, app: &App) {
+        if !on_scan(app) {
+            return;
+        }
         self.drain(app);
         let width = grid_key(app);
         if (width - self.width.get()).abs() > 0.5 {
@@ -1339,6 +1363,7 @@ impl Ctl {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         live.get_job_id().hash(&mut hasher);
         live.get_state().hash(&mut hasher);
+        app.global::<ScanState>().get_paused().hash(&mut hasher);
         live.get_stage().hash(&mut hasher);
         live.get_done().hash(&mut hasher);
         live.get_total().hash(&mut hasher);

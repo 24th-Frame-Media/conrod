@@ -78,7 +78,7 @@ impl Warmer {
         let mut state = lock(&self.inner.state);
         let mut added = false;
         for id in ids {
-            if state.known.contains(id) || (self.inner.exists)(*id) {
+            if state.known.contains(id) {
                 continue;
             }
             if state.queue.len() >= MAX_QUEUE {
@@ -138,7 +138,7 @@ fn work(inner: Arc<Inner>) {
                 state = guard;
             }
         };
-        let made = (inner.make)(id);
+        let made = !(inner.exists)(id) && (inner.make)(id);
         {
             let mut state = lock(&inner.state);
             state.known.remove(&id);

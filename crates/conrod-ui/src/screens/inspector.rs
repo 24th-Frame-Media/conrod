@@ -445,7 +445,9 @@ impl InspectorCtl {
             return;
         }
         self.state.borrow_mut().selected = id;
-        self.install_detections();
+        if self.app.upgrade().is_some_and(|app| app.global::<InspectorState>().get_tab() == "subjects") {
+            self.install_detections();
+        }
         self.rebuild();
     }
 
@@ -1116,8 +1118,10 @@ impl InspectorCtl {
             }
             *self.burst_ids.borrow_mut() = ids.clone();
             self.burst_model.set_vec(rows);
-            for id in ids {
-                self.request_thumb(id);
+            if ui.get_tab() == "burst" {
+                for id in ids {
+                    self.request_thumb(id);
+                }
             }
         } else {
             ui.set_burst_head("".into());
@@ -1279,8 +1283,11 @@ fn wire(ctl: &Rc<InspectorCtl>) {
         ui.on_tab_picked(move |word| {
             if let Some(app) = weak.upgrade() {
                 app.global::<InspectorState>().set_tab(word.clone());
+                if word == "subjects" {
+                    ctl.install_detections();
+                }
+                ctl.rebuild();
             }
-            let _ = &ctl;
         });
     }
     {
@@ -1369,14 +1376,11 @@ pub fn install(
     };
     // The shell's open album when it names one (the toolbar installs before
     // this and names the first job), else the first. A named album the list
-    // no longer holds installs nothing, as the Review body does.
+    // no longer holds starts empty and follows the next album switch.
     let open = app.global::<Shell>().get_job();
     let wanted = (open >= 0).then(|| i64::from(open));
     let job = adoption::job_row(&jobs, wanted).unwrap_or(Value::Null);
     let album = job.get("id").and_then(Value::as_i64).unwrap_or(-1);
-    if album < 0 {
-        return;
-    }
     let settings = match adopt {
         Some(adopt) => adopt.settings(),
         None => Api::new(engine.clone())
@@ -1388,6 +1392,7 @@ pub fn install(
     // The shared payload only stands for the album it was read for; a
     // differing shell job is read here, once.
     let review = match adopt {
+        _ if album < 0 => Review::default(),
         Some(adopt) => adopt.review_for(album, &engine),
         None => engine.review(album).unwrap_or_default(),
     };

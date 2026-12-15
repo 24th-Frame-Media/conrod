@@ -132,25 +132,21 @@ mod tests {
     use super::*;
 
     fn picture(bytes: usize) -> Arc<Picture> {
-        Arc::new(Picture {
-            width: (bytes / 3) as u32,
-            height: 1,
-            rgb: vec![0; bytes],
-        })
+        Arc::new(Picture::new((bytes / 3) as u32, 1, vec![0; bytes]))
     }
 
     #[test]
     fn the_least_recently_asked_for_is_evicted_first() {
-        let mut lru = Lru::new(300);
-        lru.put(Key::new(1, 320), picture(100));
-        lru.put(Key::new(2, 320), picture(100));
-        lru.put(Key::new(3, 320), picture(100));
-        assert_eq!(lru.bytes(), 300);
+        let mut lru = Lru::new(297);
+        lru.put(Key::new(1, 320), picture(99));
+        lru.put(Key::new(2, 320), picture(99));
+        lru.put(Key::new(3, 320), picture(99));
+        assert_eq!(lru.bytes(), 297);
         assert_eq!(lru.len(), 3);
         // Frame 1 asked for: frame 2 becomes the oldest.
         assert!(lru.get(Key::new(1, 320)).is_some());
-        lru.put(Key::new(4, 320), picture(100));
-        assert_eq!(lru.bytes(), 300);
+        lru.put(Key::new(4, 320), picture(99));
+        assert_eq!(lru.bytes(), 297);
         assert!(lru.get(Key::new(2, 320)).is_none(), "frame 2 was oldest");
         assert!(lru.get(Key::new(1, 320)).is_some());
         assert!(lru.get(Key::new(3, 320)).is_some());
@@ -170,11 +166,11 @@ mod tests {
     #[test]
     fn replacing_a_key_keeps_the_byte_count_honest() {
         let mut lru = Lru::new(300);
-        lru.put(Key::new(1, 320), picture(200));
-        lru.put(Key::new(1, 320), picture(50));
-        assert_eq!(lru.bytes(), 50);
+        lru.put(Key::new(1, 320), picture(201));
+        lru.put(Key::new(1, 320), picture(51));
+        assert_eq!(lru.bytes(), 51);
         assert_eq!(lru.len(), 1);
-        assert_eq!(lru.get(Key::new(1, 320)).unwrap().bytes(), 50);
+        assert_eq!(lru.get(Key::new(1, 320)).unwrap().bytes(), 51);
         lru.forget(Key::new(1, 320));
         assert!(lru.is_empty());
         assert_eq!(lru.bytes(), 0);
@@ -186,23 +182,23 @@ mod tests {
 
     #[test]
     fn a_picture_larger_than_the_budget_is_not_kept() {
-        let mut lru = Lru::new(100);
-        lru.put(Key::new(1, 320), picture(100));
+        let mut lru = Lru::new(99);
+        lru.put(Key::new(1, 320), picture(99));
         lru.put(Key::new(2, 0), picture(300));
         assert!(lru.get(Key::new(2, 0)).is_none(), "it would not fit");
         assert!(
             lru.get(Key::new(1, 320)).is_some(),
             "and did not empty the cache"
         );
-        assert_eq!(lru.bytes(), 100);
-        assert_eq!(lru.budget(), 100);
+        assert_eq!(lru.bytes(), 99);
+        assert_eq!(lru.budget(), 99);
     }
 
     #[test]
     fn eviction_keeps_the_budget_however_the_sizes_fall() {
         let mut lru = Lru::new(1000);
         for id in 0..200 {
-            lru.put(Key::new(id, 320), picture(30 + (id as usize % 7) * 10));
+            lru.put(Key::new(id, 320), picture(30 + (id as usize % 7) * 12));
             assert!(lru.bytes() <= 1000, "over budget at {id}");
         }
         // The newest is always in, the oldest are not.

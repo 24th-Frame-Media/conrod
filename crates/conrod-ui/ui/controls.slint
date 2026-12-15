@@ -220,6 +220,8 @@ export component Button inherits Rectangle {
                 }
                 return accept;
             }
+            if (ChromeKeys.forward-key(e.text, e.modifiers.control || e.modifiers.meta,
+                e.modifiers.shift, e.modifiers.alt, e.repeat)) { return accept; }
             return reject;
         }
     }
@@ -285,6 +287,8 @@ export component IconButton inherits Rectangle {
                 }
                 return accept;
             }
+            if (ChromeKeys.forward-key(e.text, e.modifiers.control || e.modifiers.meta,
+                e.modifiers.shift, e.modifiers.alt, e.repeat)) { return accept; }
             return reject;
         }
     }

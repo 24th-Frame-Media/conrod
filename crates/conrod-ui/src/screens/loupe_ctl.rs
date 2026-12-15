@@ -335,6 +335,10 @@ struct Inner {
     /// -1 for none, else the box the F key is on.
     focus: i32,
     strip: strip::Layout,
+    strip_range: std::ops::Range<usize>,
+    // Album indices of the covers and the frames in the unfolded burst.
+    strip_indices: Vec<usize>,
+    expanded_burst: Option<i64>,
     strip_photo: f32,
     strip_view: f32,
     /// The Flickable's content offset, negative when scrolled along.
@@ -560,6 +564,8 @@ pub(crate) fn signature(rows: &[FrameRow]) -> u64 {
         add(u64::from(row.picked));
         add(u64::from(row.culled));
         add(row.rank as u64);
+        add(row.burst.map(|(number, _)| number as u64).unwrap_or(0));
+        add(row.burst.map(|(_, total)| total as u64).unwrap_or(0));
     }
     add(rows.len() as u64);
     hash
@@ -568,7 +574,13 @@ pub(crate) fn signature(rows: &[FrameRow]) -> u64 {
 /// The rows of the window's strip, as the strip model draws them.
 fn frame_model(rows: &[FrameRow]) -> Vec<FilmFrame> {
     rows.iter()
-        .map(|row| FilmFrame {
+        .enumerate()
+        .map(|(i, row)| FilmFrame {
+            burst: row.burst.map(|(number, _)| number as i32).unwrap_or(0),
+            burst_start: i == 0 || rows[i - 1].burst != row.burst,
+            burst_count: if row.burst.is_some() && (i == 0 || rows[i - 1].burst != row.burst) {
+                rows[i..].iter().take_while(|other| other.burst == row.burst).count() as i32
+            } else { 0 },
             id: row.id as i32,
             name: row.name.clone().into(),
             image: slint::Image::default(),
@@ -590,16 +602,21 @@ fn thumb_requests(inner: &Inner) -> Vec<(i64, PathBuf, u8)> {
     let Some((first, last)) = inner.strip.shown(-inner.strip_x, inner.strip_view.max(1.0)) else {
         return Vec::new();
     };
-    let end = inner.frames.len().saturating_sub(1) as i32;
+    let end = inner.strip_indices.len().saturating_sub(1) as i32;
     let mut out = Vec::new();
     for index in (first - 6).max(0)..=(last + 6).min(end) {
-        if let Some(row) = inner.frames.get(index as usize) {
+        if let Some(row) = inner.strip_indices.get(index as usize).and_then(|&i| inner.frames.get(i)) {
             let priority = if index >= first && index <= last {
                 VISIBLE
             } else {
                 MARGIN
             };
             out.push((row.id, row.thumb.clone(), priority));
+        }
+    }
+    if let Some(row) = inner.frames.get(inner.selected) {
+        if !out.iter().any(|(id, _, _)| *id == row.id) {
+            out.insert(0, (row.id, row.thumb.clone(), VISIBLE));
         }
     }
     out
@@ -654,6 +671,9 @@ pub fn feed(app: &App, rows: &[FrameRow], selected: i64) -> bool {
             inner.signature = wanted;
             inner.generation += 1;
             inner.frames.clear();
+            inner.strip_range = 0..0;
+            inner.strip_indices.clear();
+            inner.expanded_burst = None;
             inner.boxes.clear();
             inner.af = None;
             inner.shown = None;
@@ -661,6 +681,8 @@ pub fn feed(app: &App, rows: &[FrameRow], selected: i64) -> bool {
         }
         let state = app.global::<LoupeState>();
         state.set_frames(ModelRc::new(VecModel::from(Vec::<FilmFrame>::new())));
+        state.set_strip_first(0);
+        state.set_strip_indices(ModelRc::default());
         state.set_boxes(ModelRc::new(VecModel::from(Vec::<LoupeBox>::new())));
         state.set_picture(slint::Image::default());
         state.set_caption("".into());
@@ -673,6 +695,9 @@ pub fn feed(app: &App, rows: &[FrameRow], selected: i64) -> bool {
         let mut inner = lock(&live.shared);
         inner.signature = wanted;
         inner.generation += 1;
+        if inner.frames.first().map(|r| r.id) != rows.first().map(|r| r.id) {
+            inner.expanded_burst = None;
+        }
         inner.frames = rows.to_vec();
         inner.strip_photo = inner.strip_photo.max(40.0);
         inner.selected = rows
@@ -680,11 +705,6 @@ pub fn feed(app: &App, rows: &[FrameRow], selected: i64) -> bool {
             .position(|row| row.id == selected)
             .unwrap_or(inner.selected.min(rows.len().saturating_sub(1)));
         relayout(&mut inner, false);
-        inner.strip_x = -inner.strip.reveal(
-            -inner.strip_x,
-            inner.strip_view.max(1.0),
-            inner.selected as i32,
-        );
         inner.shown = None;
         inner.opening = None;
         // The old album's boxes and AF belong to frames this list no longer
@@ -697,8 +717,7 @@ pub fn feed(app: &App, rows: &[FrameRow], selected: i64) -> bool {
         (inner.generation, thumb_px(&inner), thumb_requests(&inner))
     };
     live.thumbs.cancel_below(generation);
-    app.global::<LoupeState>()
-        .set_frames(ModelRc::new(VecModel::from(frame_model(rows))));
+    sync_strip_model(app, &live.shared, true);
     // The strip's section (head, shape, scroll) is published even while the
     // loupe itself is not the shown view: compare's filmstrip region reads
     // the same LoupeState strip properties.
@@ -764,6 +783,9 @@ pub fn focus(app: &App, id: Option<i64>) {
     let Some(live) = LIVE.with(|live| live.borrow().clone()) else {
         return;
     };
+    if let Some(id) = id {
+        show_frame(app, &live, id, true);
+    }
     // The strip's first window asks for its pictures here: its width may not
     // change when the page is brought up, so no view-changed arrives.
     let (generation, px, requests) = {
@@ -771,9 +793,6 @@ pub fn focus(app: &App, id: Option<i64>) {
         (inner.generation, thumb_px(&inner), thumb_requests(&inner))
     };
     ask_thumbs(&live.thumbs, requests, generation, px);
-    if let Some(id) = id {
-        show_frame(app, &live, id, true);
-    }
 }
 
 /// Move only the strip's selection to a frame Review names — its ring, its
@@ -794,9 +813,7 @@ pub fn select_only(app: &App, id: i64) {
             false
         } else {
             inner.selected = index;
-            inner.strip_x = -inner
-                .strip
-                .reveal(-inner.strip_x, inner.strip_view, index as i32);
+            relayout(&mut inner, false);
             true
         }
     };
@@ -846,13 +863,36 @@ fn position_words(inner: &Inner) -> String {
 /// Rebuild the strip's layout from the frames and the pictures' height,
 /// keeping the view steady under the new cells (or revealing the selection
 /// when the selection is what changed).
+fn burst_range(frames: &[FrameRow], selected: usize) -> std::ops::Range<usize> {
+    if frames.is_empty() { return 0..0; }
+    let mut starts = vec![0];
+    for i in 1..frames.len() {
+        if frames[i].burst != frames[i - 1].burst { starts.push(i); }
+    }
+    let group = starts.partition_point(|&i| i <= selected).saturating_sub(1);
+    let window = conrod_view::filmstrip::burst_window(
+        starts.len() as i64, group as i64,
+        conrod_view::filmstrip::BEFORE, conrod_view::filmstrip::AFTER,
+    );
+    starts[window.from]..starts.get(window.to).copied().unwrap_or(frames.len())
+}
+
 fn relayout(inner: &mut Inner, keep_view: bool) {
-    let aspects: Vec<f32> = inner.frames.iter().map(|row| row.aspect).collect();
-    let after = strip::Layout::new(inner.frames.len(), inner.strip_photo, |i| aspects[i]);
+    let range = burst_range(&inner.frames, inner.selected);
+    let same_window = range == inner.strip_range;
+    inner.strip_range = range;
+    let rows = &inner.frames;
+    let indices: Vec<_> = inner.strip_range.clone().filter(|&i| {
+        rows[i].burst.is_none() || i == inner.strip_range.start || rows[i].burst != rows[i - 1].burst
+            || rows[i].burst.map(|b| b.0) == inner.expanded_burst
+    }).collect();
+    let after = strip::Layout::grouped(indices.len(), inner.strip_photo,
+        |i| rows[indices[i]].aspect, |i| i == 0 || rows[indices[i]].burst != rows[indices[i - 1]].burst);
     let view = inner.strip_view;
     let offset = -inner.strip_x;
-    let selected = inner.selected as i32;
-    let scroll = if keep_view && inner.strip.len() == after.len() {
+    let selected = indices.partition_point(|&i| i <= inner.selected).saturating_sub(1) as i32;
+    inner.strip_indices = indices;
+    let scroll = if keep_view && same_window && inner.strip.len() == after.len() {
         strip::held(&inner.strip, &after, offset, view, selected)
     } else {
         after.reveal(offset, view, selected)
@@ -860,6 +900,33 @@ fn relayout(inner: &mut Inner, keep_view: bool) {
     inner.strip = after;
     inner.strip_x = -scroll;
     inner.strip_shape += 1;
+}
+
+fn sync_strip_model(app: &App, shared: &Shared, force: bool) {
+    let state = app.global::<LoupeState>();
+    let (indices, expanded, selected) = {
+        let inner = lock(shared);
+        let indices: Vec<i32> = inner.strip_indices.iter().map(|&i| (i - inner.strip_range.start) as i32).collect();
+        let selected = inner.strip_indices.partition_point(|&i| i <= inner.selected).saturating_sub(1);
+        (indices, inner.expanded_burst.unwrap_or(0) as i32, selected as i32)
+    };
+    if !state.get_strip_indices().iter().eq(indices.iter().copied()) {
+        state.set_strip_indices(ModelRc::new(VecModel::from(indices)));
+    }
+    state.set_strip_selected(selected);
+    state.set_expanded_burst(expanded);
+    let (first, count) = {
+        let inner = lock(shared);
+        (inner.strip_range.start, inner.strip_range.len())
+    };
+    if force || state.get_strip_first() != first as i32 || state.get_frames().row_count() != count {
+        let rows = {
+            let inner = lock(shared);
+            frame_model(&inner.frames[inner.strip_range.clone()])
+        };
+        state.set_strip_first(first as i32);
+        state.set_frames(ModelRc::new(VecModel::from(rows)));
+    }
 }
 
 /// The strip height the window's size asks for: 120, 96 under 1600 wide,
@@ -923,14 +990,29 @@ fn snapshot(inner: &Inner) -> Shown {
         strip_shape: inner.strip_shape,
         strip_photo: inner.strip_photo,
         strip_x: inner.strip_x,
-        strip_head: strip_head(&inner.frames),
-        strip_next: String::new(),
+        strip_head: {
+            let group = inner.frames.get(inner.selected).and_then(|row| row.burst);
+            let mut count = 0;
+            let mut keepers = 0;
+            for row in inner.frames.iter().filter(|row| row.burst == group) {
+                count += 1;
+                keepers += i64::from(row.kept);
+            }
+            match group {
+                Some((number, _)) => conrod_view::filmstrip::burst_head(number, count, keepers),
+                None => conrod_view::filmstrip::album_head(count, keepers),
+            }
+        },
+        strip_next: inner.frames.get(inner.selected).and_then(|row| row.burst)
+            .filter(|(number, total)| number < total)
+            .map(|(number, _)| format!("Burst {} ›", number + 1)).unwrap_or_default(),
     }
 }
 
 /// Write the state to `LoupeState`: the one place the window's picture
 /// geometry, overlay places and strip section are set from.
 fn apply(app: &App, shared: &Shared) {
+    sync_strip_model(app, shared, false);
     let shown = snapshot(&lock(shared));
     let state = app.global::<LoupeState>();
     state.set_picture_x(shown.rect.0 as f32);
@@ -1016,9 +1098,7 @@ fn open_frame(app: &App, shared: &Shared, index: usize, preview: &Arc<PreviewSer
         inner.zoom.rephoto((row.width, row.height));
         inner.boxes = row.boxes.clone();
         inner.af = row.af;
-        inner.strip_x = -inner
-            .strip
-            .reveal(-inner.strip_x, inner.strip_view, index as i32);
+        relayout(&mut inner, false);
         let neighbours: Vec<i64> = [index.wrapping_sub(1), index + 1]
             .into_iter()
             .filter_map(|at| inner.frames.get(at).map(|row| row.id))
@@ -1027,6 +1107,12 @@ fn open_frame(app: &App, shared: &Shared, index: usize, preview: &Arc<PreviewSer
     };
     show_frame_words(app, shared);
     apply(app, shared);
+    let state = app.global::<LoupeState>();
+    let thumb = state.get_frames().row_data(index.saturating_sub(state.get_strip_first() as usize))
+        .filter(|row| row.id as i64 == id && row.image.size().width > 0).map(|row| row.image)
+        .or_else(|| crate::screens::review::cached_thumb(id));
+    state.set_picture(thumb.unwrap_or_default());
+    state.set_loading(true);
     // The viewer is Review's: a frame picked in its filmstrip is the frame
     // P/X and the decide strip act on. The demo page has no Review behind it.
     if viewer_shown(app, "loupe") {
@@ -1038,6 +1124,7 @@ fn open_frame(app: &App, shared: &Shared, index: usize, preview: &Arc<PreviewSer
     let full_weak = app.as_weak();
     let full_shared = shared.clone();
     let fail_shared = shared.clone();
+    let fail_weak = app.as_weak();
     preview.open(
         id,
         move |image| {
@@ -1050,7 +1137,12 @@ fn open_frame(app: &App, shared: &Shared, index: usize, preview: &Arc<PreviewSer
                 picture_landed(&app, &full_shared, id, image, true);
             }
         },
-        move || picture_failed(&fail_shared, id),
+        move || {
+            picture_failed(&fail_shared, id);
+            if let Some(app) = fail_weak.upgrade() {
+                app.global::<LoupeState>().set_loading(false);
+            }
+        },
     );
     preview.prefetch(&neighbours);
     // Make this frame's missing RAW view in the background; the viewer
@@ -1144,6 +1236,7 @@ fn picture_landed(app: &App, shared: &Shared, expected: i64, image: slint::Image
         }
     }
     app.global::<LoupeState>().set_picture(image);
+    app.global::<LoupeState>().set_loading(false);
     apply(app, shared);
     maybe_preset(app, shared);
 }
@@ -1184,12 +1277,17 @@ fn maybe_preset(app: &App, shared: &Shared) {
 
 /// A thumbnail landed for `id`: put it in its filmstrip row, in place.
 fn deliver_thumb(app: &App, shared: &Shared, id: i64, picture: &Picture) {
-    let index = lock(shared).frames.iter().position(|row| row.id == id);
+    let (index, pending) = {
+        let inner = lock(shared);
+        (inner.frames[inner.strip_range.clone()].iter().position(|row| row.id == id),
+         inner.opening == Some(id) && inner.shown.is_none())
+    };
     let Some(index) = index else { return };
     let state = app.global::<LoupeState>();
     let model = state.get_frames();
     if let Some(mut row) = model.row_data(index) {
         row.image = picture.to_image();
+        if pending { state.set_picture(row.image.clone()); }
         model.set_row_data(index, row);
     }
 }
@@ -1296,21 +1394,8 @@ fn install_inner(app: &App, demo_frames: Option<usize>, zoom_preset: Option<&str
 
     let frames_rows = rows(&library, count);
     let state = app.global::<LoupeState>();
-    state.set_frames(ModelRc::new(VecModel::from(
-        frames_rows
-            .iter()
-            .map(|row| FilmFrame {
-                id: row.id as i32,
-                name: row.name.clone().into(),
-                image: slint::Image::default(),
-                kept: row.kept,
-                picked: row.picked,
-                culled: row.culled,
-                stars: row.stars,
-                rank: row.rank,
-            })
-            .collect::<Vec<_>>(),
-    )));
+    state.set_strip_first(0);
+    state.set_frames(ModelRc::new(VecModel::from(frame_model(&frames_rows))));
     state.set_boxes(ModelRc::new(VecModel::from(Vec::<LoupeBox>::new())));
     state.set_strip_photo(70.0);
     state.set_strip_height(120.0);
@@ -1340,6 +1425,9 @@ fn install_inner(app: &App, demo_frames: Option<usize>, zoom_preset: Option<&str
         show_labels: true,
         focus: -1,
         strip,
+        strip_range: 0..0,
+        strip_indices: Vec::new(),
+        expanded_burst: None,
         strip_photo: 70.0,
         strip_view: 0.0,
         strip_x: 0.0,
@@ -1361,11 +1449,12 @@ fn install_inner(app: &App, demo_frames: Option<usize>, zoom_preset: Option<&str
         {
             let shared = shared.clone();
             move |id| {
-                lock(&shared)
+                let path = lock(&shared)
                     .frames
                     .iter()
                     .find(|row| row.id == id)
-                    .map(|row| decoded_view(&row.view, id))
+                    .map(|row| row.view.clone());
+                path.map(|view| decoded_view(&view, id))
                     .filter(|path| !path.as_os_str().is_empty())
             }
         },
@@ -1719,6 +1808,26 @@ fn install_inner(app: &App, demo_frames: Option<usize>, zoom_preset: Option<&str
         }
     };
     let thumbs = ThumbService::new(ThumbSettings::default(), colors, delivered);
+    {
+        let weak = app.as_weak();
+        let shared = shared.clone();
+        let thumbs = thumbs.clone();
+        state.on_toggle_burst(move |number| {
+            let Some(app) = weak.upgrade() else { return };
+            let (generation, px, requests) = {
+                let mut inner = lock(&shared);
+                let burst = Some(i64::from(number));
+                inner.expanded_burst = if inner.expanded_burst == burst { None } else { burst };
+                relayout(&mut inner, false);
+                if let Some(at) = inner.strip_indices.iter().position(|&i| inner.frames[i].burst.map(|b| b.0) == burst) {
+                    inner.strip_x = -inner.strip.reveal(-inner.strip_x, inner.strip_view.max(1.0), at as i32);
+                }
+                (inner.generation, thumb_px(&inner), thumb_requests(&inner))
+            };
+            apply(&app, &shared);
+            ask_thumbs(&thumbs, requests, generation, px);
+        });
+    }
     // The strip's thumbnails follow its scroll and its width: the cells a
     // person brings in ask for their pictures at the current epoch, and the
     // first window asks as soon as the strip has a width to measure.
@@ -1961,6 +2070,45 @@ mod tests {
             frame_needs_open(Some((7, true)), Some(7), 42),
             "a different frame is up: open the selected one"
         );
+    }
+
+    #[test]
+    fn the_filmstrip_windows_and_labels_neighboring_bursts_without_changing_album_indices() {
+        let app = crate::testing::window();
+        app.global::<crate::AppState>().set_page("review".into());
+        app.global::<crate::Shell>().set_review_view("grid".into());
+        let _services = install(&app, None, None, false);
+        let library = Library::new(std::env::temp_dir().join("conrod-strip-order"), FIRST_ID, 0);
+        let mut album = rows(&library, 4000);
+        for (i, row) in album.iter_mut().enumerate() {
+            row.burst = Some((i as i64 / 10 + 1, 400));
+        }
+        assert!(feed(&app, &album, album[2000].id));
+        let state = app.global::<LoupeState>();
+        assert_eq!(state.get_selected(), 2000);
+        assert_eq!(state.get_strip_first(), 1980);
+        assert_eq!(state.get_frames().row_count(), 60, "two bursts before, three after");
+        assert!(state.get_strip_head().as_str().starts_with("Burst 201"));
+        let first = state.get_frames().row_data(0).unwrap();
+        assert_eq!(first.burst, 199);
+        assert!(first.burst_start);
+        assert!(!state.get_frames().row_data(1).unwrap().burst_start);
+        assert!(state.get_frames().row_data(10).unwrap().burst_start);
+        assert_eq!(state.get_strip_indices().iter().collect::<Vec<_>>(), [0, 10, 20, 30, 40, 50]);
+        state.invoke_toggle_burst(201);
+        assert_eq!(state.get_strip_indices().row_count(), 15);
+        assert_eq!(state.get_strip_indices().row_data(11), Some(29));
+        let a = state.invoke_strip_place(11, state.get_strip_shape());
+        let b = state.invoke_strip_place(12, state.get_strip_shape());
+        assert!(b.x - a.x - a.width >= 32.0, "burst boundary has a real gutter");
+        state.invoke_toggle_burst(201);
+        assert_eq!(state.get_strip_indices().row_count(), 6);
+
+        select_only(&app, album[2150].id);
+        assert_eq!(state.get_selected(), 2150);
+        assert_eq!(state.get_strip_first(), 2130);
+        assert_eq!(state.get_frames().row_data(20).unwrap().id, album[2150].id as i32);
+        assert_eq!(state.get_frames().row_count(), 60);
     }
 
     #[test]

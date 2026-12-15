@@ -755,13 +755,16 @@ export component ReviewBody inherits Rectangle {
 
             // React stacks by default: one card per burst, the drawer under
             // the open one. The flat grid is one tile per photo. Both are
-            // made only while Review's grid view shows, and neither takes
-            // the keys at birth: the shell's root scope forwards the arrows
-            // until a click moves the focus into the grid.
+            // made only while Review's grid view shows. The shown stack
+            // surface takes arrows; fields and menus take focus on demand.
             if root.active && ReviewBodyState.stacked: StackGrid {
-                active: false;
+                width: parent.width;
+                height: parent.height;
+                active: root.active;
             }
             if root.active && !ReviewBodyState.stacked: PhotoGrid {
+                width: parent.width;
+                height: parent.height;
                 grab-keys: false;
             }
 

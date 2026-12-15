@@ -1569,9 +1569,6 @@ pub fn install(
         .unwrap_or_default();
     let job = crate::screens::review_sheets::selected_job(app, &jobs).unwrap_or(Value::Null);
     let album = job.get("id").and_then(Value::as_i64).unwrap_or(-1);
-    if album < 0 {
-        return;
-    }
     let settings = api
         .bootstrap()
         .ok()
@@ -1600,8 +1597,10 @@ pub fn install(
             last_action: String::new(),
         }),
     });
-    app.global::<Shell>().set_job(album as i32);
-    ctl.analyse(&engine);
+    if album >= 0 {
+        app.global::<Shell>().set_job(album as i32);
+        ctl.analyse(&engine);
+    }
     wire(&ctl);
     ctl.push();
     LIVE.with(|live| {

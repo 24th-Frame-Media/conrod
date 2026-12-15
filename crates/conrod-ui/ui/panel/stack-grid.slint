@@ -14,7 +14,6 @@
 
 import { Theme } from "../theme.slint";
 import { Button, ButtonKind, ScrollBand, TipArea } from "../controls.slint";
-import { ReviewTopState } from "review-top.slint";
 import { Thumb, ThumbCell } from "thumb-cell.slint";
 import { BurstFilmstrip, FilmFrame } from "filmstrip.slint";
 
@@ -137,6 +136,7 @@ export global StacksState {
     callback forward-key(string, bool, bool, bool, bool);
 
     callback scrolled(length);
+    callback wheel-scroll(length);
     callback resized(length, length);
 
     /// The scroll band's arithmetic, from conrod_view::grid.
@@ -206,7 +206,7 @@ component StackCard inherits Rectangle {
     callback picked();
 
     x: root.card.x;
-    y: root.card.y;
+    y: root.card.y - StacksState.scroll;
     width: root.card.width;
     height: root.card.height;
     background: transparent;
@@ -453,19 +453,8 @@ component StackExpanded inherits Rectangle {
     in property <length> sheet-width;
     in property <length> sheet-height;
 
-    // The grid's fitted cover width can be identical at several zoom steps
-    // (especially with one column). Use the toolbar's actual step instead.
     property <length> room: max(0px, root.sheet-width - 2 * (Theme.space-4 + Theme.space-3));
-    // At the middle step favour a pair of 3:2 photos. Limit the *range*
-    // before interpolating so even a single-frame pane has useful steps.
-    property <length> pair-width: clamp((root.room - Theme.space-2) / 2, 192px, 540px);
-    // The five stops span 60% to 140% of the comparison width. If the
-    // sheet limits the upper end, scale the lower end with it (60/140).
-    property <length> largest: min(min(root.room, root.pair-width * 1.4),
-        max(160px, (root.sheet-height - 144px) * 1.5));
-    property <length> smallest: min(root.largest, max(152px, root.largest * 3 / 7));
-    property <length> frame-width: root.smallest + (root.largest - root.smallest)
-        * clamp(round(ReviewTopState.cell), 0, 4) / 4;
+    property <length> frame-width: min(root.room, StacksState.strip-item-width);
     property <bool> has-heading: StacksState.expanded-head != ""
         || StacksState.expanded-note != "" || StacksState.expanded-hint != "";
     property <bool> has-summary: StacksState.kept-text != "" || StacksState.expanded-low != "";
@@ -573,7 +562,8 @@ component StackExpanded inherits Rectangle {
             max: strip.content-width - root.room;
             scroll-to(to) => { strip.scroll-to(to); }
             wheel(dx, dy, ctrl) => {
-                strip.scroll-to(strip.scroll-at - (dx != 0px ? dx : dy));
+                if (dx != 0px) { strip.scroll-to(strip.scroll-at - dx); }
+                else { StacksState.wheel-scroll(-dy); }
             }
             bar-length(a, b) => { return StacksState.bar-length(a, b); }
             bar-offset(a, b, c) => { return StacksState.bar-offset(a, b, c); }
@@ -597,11 +587,12 @@ export component StackGrid inherits Rectangle {
 
     init => {
         if (root.active) { keys.focus(); }
-        StacksState.resized(self.width, self.height);
+        if (root.visible) { StacksState.resized(self.width, self.height); }
     }
     changed active => { if (root.active) { keys.focus(); } }
-    changed width => { StacksState.resized(self.width, self.height); }
-    changed height => { StacksState.resized(self.width, self.height); }
+    changed width => { if (root.visible) { StacksState.resized(self.width, self.height); } }
+    changed height => { if (root.visible) { StacksState.resized(self.width, self.height); } }
+    changed visible => { if (root.visible) { StacksState.resized(self.width, self.height); } }
 
     // The grid's keys, as React's useHotkeys has them for the stacks view.
     keys := FocusScope {
@@ -636,7 +627,7 @@ export component StackGrid inherits Rectangle {
         TouchArea {
             scroll-event(e) => {
                 if (e.delta-y == 0px) { return reject; }
-                StacksState.scrolled(e.delta-y);
+                StacksState.wheel-scroll(-e.delta-y);
                 return accept;
             }
         }
@@ -675,7 +666,7 @@ export component StackGrid inherits Rectangle {
         max: StacksState.max-scroll;
         awake <=> StacksState.bar-awake;
         scroll-to(to) => { StacksState.scrolled(to - StacksState.scroll); }
-        wheel(dx, dy, ctrl) => { if (dy != 0px) { StacksState.scrolled(dy); } }
+        wheel(dx, dy, ctrl) => { if (dy != 0px) { StacksState.wheel-scroll(-dy); } }
         bar-length(a, b) => { return StacksState.bar-length(a, b); }
         bar-offset(a, b, c) => { return StacksState.bar-offset(a, b, c); }
         bar-drag(a, b, c, d) => { return StacksState.bar-drag(a, b, c, d); }

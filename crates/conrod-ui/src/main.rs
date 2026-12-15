@@ -1040,6 +1040,7 @@ fn frame_warmed(app: &App, id: i64) {
 /// away, the last live scan state, and the prefs.
 struct ShellState {
     page: Page,
+    back: Vec<Page>,
     /// React's Review view: "grid", "loupe" or "compare".
     view: &'static str,
     mode: LayoutMode,
@@ -1100,6 +1101,7 @@ impl ShellState {
     ) -> ShellState {
         ShellState {
             page,
+            back: Vec::new(),
             view,
             mode: layout_mode(page.id(), view),
             away: None,
@@ -1322,6 +1324,9 @@ fn refresh_crumbs(app: &App, state: &mut ShellState) {
 /// Show a page: the slot's id in `AppState`, the title bar's crumbs, and the
 /// panes that mode can have.
 fn set_page(app: &App, state: &mut ShellState, page: Page) {
+    if state.page != page {
+        state.back.push(state.page);
+    }
     state.page = page;
     // The page's fields are gone with the old screen: no text field holds the
     // keyboard any more. A modal prompt or confirm standing over the old page
@@ -1880,6 +1885,11 @@ fn install_shell(app: &App, shell: Rc<RefCell<ShellState>>) {
             let Some(Some(page)) = state.crumb_targets.get(index.max(0) as usize).copied() else {
                 return;
             };
+            if page == Page::Review && state.page == Page::Review {
+                set_review_view(&app, &mut state, hotkeys::View::Grid);
+                app.invoke_take_hotkeys();
+                return;
+            }
             set_page(&app, &mut state, page);
         });
     }
@@ -2419,6 +2429,20 @@ fn install_hotkeys(app: &App, shell: Rc<RefCell<ShellState>>) {
     });
     take_startup_keys(&app);
 
+    let weak = app.as_weak();
+    app.global::<ChromeKeys>().on_forward_key(move |text, control, shift, alt, repeat| {
+        let Some(app) = weak.upgrade() else { return false };
+        let escape: SharedString = slint::platform::Key::Escape.into();
+        if keys_held(&app) && text != escape {
+            return false;
+        }
+        app.global::<Shell>().set_key_taken(false);
+        app.invoke_hotkey(text, control, shift, alt, repeat);
+        let taken = app.global::<Shell>().get_key_taken();
+        app.global::<Shell>().set_key_taken(false);
+        taken
+    });
+
     // A sheet holding the keyboard asks for `?` (`ChromeKeys`): the same
     // toggle the root scope's own `?` row performs, so the shortcuts sheet
     // closes on `?` while it (or any sheet) is up instead of swallowing it.
@@ -2468,13 +2492,32 @@ fn close_overlays(app: &App, shell: &Rc<RefCell<ShellState>>) {
         close_sheets(app);
         return;
     }
-    if app.global::<LibraryState>().get_menu_for() != -1 {
+    if app.global::<AppState>().get_page() == "library" && app.global::<LibraryState>().get_menu_for() != -1 {
         app.global::<LibraryState>().set_menu_for(-1);
         return;
     }
+    if app.global::<Shell>().get_review_view() == "grid" && !app.global::<ReviewTopState>().get_open_menu().is_empty() {
+        app.global::<ReviewTopState>().set_open_menu("".into());
+        app.invoke_take_hotkeys();
+        return;
+    }
     let mut state = shell.borrow_mut();
-    if state.page == Page::Review && state.view != "grid" {
+    if state.page == Page::Review && (state.view != "grid" || app.global::<Shell>().get_review_view() != "grid") {
         set_review_view(app, &mut state, hotkeys::View::Grid);
+        app.invoke_take_hotkeys();
+    } else if state.page == Page::Review
+        && app.global::<ReviewBodyState>().get_stacked()
+        && app.global::<StacksState>().get_strip().row_count() > 0
+    {
+        drop(state);
+        app.global::<StacksState>().invoke_escape();
+    } else if let Some(previous) = state.back.pop().or_else(|| {
+        (state.page != Page::Library).then_some(Page::Library)
+    }) {
+        // Do not put the page we just left back on the back stack.
+        let history = std::mem::take(&mut state.back);
+        set_page(app, &mut state, previous);
+        state.back = history;
     }
 }
 
@@ -2576,9 +2619,10 @@ fn set_review_view(app: &App, state: &mut ShellState, chosen: hotkeys::View) {
         return;
     }
     let view = chosen.id();
-    if state.view == view {
+    if state.view == view && app.global::<Shell>().get_review_view() == view {
         return;
     }
+    app.global::<ReviewTopState>().set_open_menu("".into());
     state.view = view;
     state.mode = layout_mode(state.page.id(), view);
     app.global::<Shell>().set_review_view(view.into());
@@ -2589,7 +2633,9 @@ fn set_review_view(app: &App, state: &mut ShellState, chosen: hotkeys::View) {
     app.global::<LoupeState>().set_closable(view == "loupe");
     // The loupe and compare paint the album's frames, not the demo's burst:
     // a key (E/C) switches the view without a publish in between.
-    screens::review::viewers_shown(app);
+    if view != "grid" {
+        screens::review::viewers_shown(app);
+    }
     // Back on the grid, the grid's cursor returns to the committed frame:
     // the grid element is rebuilt by the switch and must not resurrect the
     // row it held before the viewer was opened (R1).
@@ -2597,6 +2643,7 @@ fn set_review_view(app: &App, state: &mut ShellState, chosen: hotkeys::View) {
         screens::review::grid_shown(app);
     }
     apply_layout(app, state);
+    app.invoke_take_hotkeys();
 }
 
 /// Space, Enter or E: the loupe over the grid, when the grid is what shows.

@@ -317,13 +317,17 @@ fn apply(app: &App, shared: &Shared) {
         for row in &mut rows {
             if let Some((_, image)) = old.iter().find(|(id, _)| *id == row.frame_id) {
                 row.image = image.clone();
+            } else if let Some(image) = crate::screens::review::cached_thumb(i64::from(row.frame_id)) {
+                row.image = image;
             }
         }
         state.set_panes(ModelRc::new(VecModel::from(rows)));
     } else {
         for (index, mut row) in rows.into_iter().enumerate() {
-            if let Some(old) = model.row_data(index) {
+            if let Some(old) = model.row_data(index).filter(|old| old.frame_id == row.frame_id) {
                 row.image = old.image;
+            } else if let Some(image) = crate::screens::review::cached_thumb(i64::from(row.frame_id)) {
+                row.image = image;
             }
             model.set_row_data(index, row);
         }
@@ -598,7 +602,7 @@ pub fn feed(app: &App, rows: &[FrameRow], selected: i64, stack_ids: &[i64]) -> b
         let same_ids = inner.frames.len() == rows.len()
             && inner.frames.iter().zip(rows).all(|(a, b)| a.id == b.id);
         let changed =
-            inner.signature != wanted || inner.selected != index.unwrap_or(inner.selected);
+            inner.signature != wanted || inner.selected != index.unwrap_or(inner.selected) || inner.stack_ids != stack_ids;
         (changed, same_ids)
     };
     if !changed {
@@ -606,8 +610,10 @@ pub fn feed(app: &App, rows: &[FrameRow], selected: i64, stack_ids: &[i64]) -> b
     }
     {
         let mut inner = lock(&live.shared);
-        inner.signature = wanted;
-        inner.frames = rows.to_vec();
+        if inner.signature != wanted || !same_ids {
+            inner.frames = rows.to_vec();
+            inner.signature = wanted;
+        }
         inner.stack_ids = stack_ids.to_vec();
         if !same_ids {
             // A new frame list: every pane's picture is a new decode, and a
@@ -744,11 +750,12 @@ fn install_inner(
             let shared = shared.clone();
             PreviewService::new(
                 move |id| {
-                    lock(&shared)
+                    let path = lock(&shared)
                         .frames
                         .iter()
                         .find(|row| row.id == id)
-                        .map(|row| decoded_view(&row.view, id))
+                        .map(|row| row.view.clone());
+                    path.map(|view| decoded_view(&view, id))
                         .filter(|path| !path.as_os_str().is_empty())
                 },
                 PreviewSettings::default(),

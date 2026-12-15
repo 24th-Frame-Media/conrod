@@ -804,11 +804,11 @@ fn step_line(
         if live.get_job_id() == active_job && live.get_job_id() >= 0 && !live.get_state().is_empty() {
             let step = step_name(Some(&live.get_stage().to_string()), StepMode::Import);
             let overall = live.get_overall();
-            if overall.total > 0.0 {
+            if live.get_total() > 0 {
                 let counts = format!(
                     "{} of {}",
-                    fmt_number(overall.done as f64),
-                    fmt_number(overall.total as f64)
+                    fmt_number(live.get_done() as f64),
+                    fmt_number(live.get_total() as f64)
                 );
                 let eta = (live.get_eta_s() >= 0.0).then_some(live.get_eta_s() as f64);
                 let left = left_words(Some(&eta_label(eta, overall.eta_confident)));
