@@ -636,7 +636,7 @@ export component StackGrid inherits Rectangle {
         TouchArea {
             scroll-event(e) => {
                 if (e.delta-y == 0px) { return reject; }
-                StacksState.scrolled(e.delta-y);
+                StacksState.scrolled(-e.delta-y);
                 return accept;
             }
         }
@@ -675,7 +675,7 @@ export component StackGrid inherits Rectangle {
         max: StacksState.max-scroll;
         awake <=> StacksState.bar-awake;
         scroll-to(to) => { StacksState.scrolled(to - StacksState.scroll); }
-        wheel(dx, dy, ctrl) => { if (dy != 0px) { StacksState.scrolled(dy); } }
+        wheel(dx, dy, ctrl) => { if (dy != 0px) { StacksState.scrolled(-dy); } }
         bar-length(a, b) => { return StacksState.bar-length(a, b); }
         bar-offset(a, b, c) => { return StacksState.bar-offset(a, b, c); }
         bar-drag(a, b, c, d) => { return StacksState.bar-drag(a, b, c, d); }

@@ -1468,6 +1468,75 @@ mod tests {
         });
     }
 
+    /// Wheel sign at real geometry, routing separated from logic: the
+    /// programmatic `scrolled` path moves the offset, and a dispatched
+    /// wheel over the first card's photo must do the same in the native
+    /// direction (negative delta = down = offset grows). Overflow and
+    /// the hit element are asserted first, so a routing miss fails here
+    /// instead of masquerading as a sign result.
+    #[test]
+    fn dispatched_wheel_over_a_card_matches_programmatic_scroll() {
+        use slint::Model;
+
+        let (app, _ctl) = grid();
+        app.window().set_size(slint::LogicalSize::new(900.0, 620.0));
+        app.window().dispatch_event(WindowEvent::PointerMoved {
+            position: LogicalPosition::new(0.0, 0.0),
+        });
+        let state = app.global::<StacksState>();
+        assert!(
+            state.get_max_scroll() > 120.0,
+            "precondition: wall overflows at real 900x620 geometry, max={}",
+            state.get_max_scroll()
+        );
+        let card = state.get_cards().row_data(0).expect("a card in the window");
+        let mut label = card.title.to_string();
+        if !card.subtitle.is_empty() {
+            label.push_str(" · ");
+            label.push_str(&card.subtitle);
+        }
+        if !card.count_text.is_empty() {
+            label.push_str(" · ");
+            label.push_str(&card.count_text);
+        }
+        let handle = i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, &label)
+            .next()
+            .unwrap_or_else(|| panic!("hit element not found: {label:?}"));
+        let at = handle.absolute_position();
+        let size = handle.size();
+        assert!(
+            at.x >= 0.0 && at.y >= 0.0 && at.x + size.width <= 900.5 && at.y + size.height <= 620.5,
+            "hit precondition: first card inside the real window: {at:?} {size:?}"
+        );
+        let centre = LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height / 2.0);
+
+        // Programmatic path (scrollbar scroll-to semantics): unchanged.
+        state.invoke_scrolled(120.0.into());
+        assert_eq!(state.get_scroll(), 120.0, "programmatic offset delta");
+        state.invoke_scrolled((-120.0_f32).into());
+        assert_eq!(state.get_scroll(), 0.0);
+
+        // Dispatched wheel over the card photo: down then up.
+        let wheel = |dy: f32| {
+            app.window().dispatch_event(WindowEvent::PointerMoved {
+                position: centre,
+            });
+            app.window().dispatch_event(WindowEvent::PointerScrolled {
+                position: centre,
+                delta_x: 0.0,
+                delta_y: dy,
+            });
+        };
+        wheel(-120.0);
+        assert_eq!(
+            state.get_scroll(),
+            120.0,
+            "dispatched wheel-down grew the offset (routing + sign)"
+        );
+        wheel(120.0);
+        assert_eq!(state.get_scroll(), 0.0, "dispatched wheel-up shrank it");
+    }
+
     #[test]
     fn a_double_click_in_the_open_stack_opens_that_frame_in_the_loupe() {
         let (app, ctl) = grid();
@@ -1769,6 +1838,71 @@ mod tests {
             ctl.selected.get(),
             ctl.strip_ids.borrow()[2],
             "the strip's frame is the selection"
+        );
+    }
+
+    /// Wheel over an expanded burst photo: negative delta must move the
+    /// row left (content-x negative), matching the strip's bar formula.
+    #[test]
+    fn dispatched_wheel_over_a_burst_photo_scrolls_the_row_right() {
+        use i_slint_backend_testing::ElementHandle;
+
+        let (app, ctl) = grid();
+        ctl.toggle(0);
+        app.window().set_size(slint::LogicalSize::new(900.0, 620.0));
+        app.window().dispatch_event(WindowEvent::PointerMoved {
+            position: LogicalPosition::new(0.0, 0.0),
+        });
+        let strip = ElementHandle::find_by_accessible_label(&app, "Burst frames, in shooting order")
+            .next()
+            .expect("open burst strip");
+        let frame = ElementHandle::find_by_accessible_label(&app, "Frame 1")
+            .next()
+            .expect("the first burst cell");
+        let frame4 = ElementHandle::find_by_accessible_label(&app, "Frame 4")
+            .next()
+            .expect("the last burst cell");
+        let strip_left = strip.absolute_position().x;
+        let strip_right = strip_left + strip.size().width;
+        assert!(
+            frame4.absolute_position().x + frame4.size().width > strip_right + 1.0,
+            "precondition: burst overflows the strip viewport"
+        );
+        let at = frame.absolute_position();
+        let size = frame.size();
+        assert!(size.width > 0.0, "hit precondition: burst cell has size");
+        let centre = LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height / 2.0);
+        let frame_x = |label: &str| {
+            ElementHandle::find_by_accessible_label(&app, label)
+                .next()
+                .unwrap_or_else(|| panic!("no cell named {label}"))
+                .absolute_position()
+                .x
+        };
+        let before = frame_x("Frame 1");
+        let wheel = |dy: f32| {
+            app.window().dispatch_event(WindowEvent::PointerMoved {
+                position: centre,
+            });
+            app.window().dispatch_event(WindowEvent::PointerScrolled {
+                position: centre,
+                delta_x: 0.0,
+                delta_y: dy,
+            });
+            app.window().dispatch_event(WindowEvent::PointerMoved {
+                position: LogicalPosition::new(0.0, 0.0),
+            });
+        };
+        wheel(-120.0);
+        let after_down = frame_x("Frame 1");
+        assert!(
+            after_down < before - 1.0,
+            "wheel down moves the row left: {before} -> {after_down}"
+        );
+        wheel(240.0);
+        assert!(
+            frame_x("Frame 1") > after_down + 1.0,
+            "wheel up moves the row right"
         );
     }
 
