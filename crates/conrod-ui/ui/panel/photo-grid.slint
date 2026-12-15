@@ -139,7 +139,7 @@ export component PhotoGrid inherits Rectangle {
         TouchArea {
             scroll-event(e) => {
                 if (e.delta-y == 0px) { return reject; }
-                GridState.wheel(-e.delta-y, e.modifiers.control);
+                GridState.wheel(e.delta-y, e.modifiers.control);
                 return accept;
             }
         }
@@ -187,7 +187,7 @@ export component PhotoGrid inherits Rectangle {
         max: GridState.max-scroll;
         awake <=> GridState.bar-awake;
         scroll-to(to) => { GridState.scroll-to(to); }
-        wheel(dx, dy, ctrl) => { if (dy != 0px) { GridState.wheel(-dy, ctrl); } }
+        wheel(dx, dy, ctrl) => { if (dy != 0px) { GridState.wheel(dy, ctrl); } }
         bar-length(a, b) => { return GridState.bar-length(a, b); }
         bar-offset(a, b, c) => { return GridState.bar-offset(a, b, c); }
         bar-drag(a, b, c, d) => { return GridState.bar-drag(a, b, c, d); }

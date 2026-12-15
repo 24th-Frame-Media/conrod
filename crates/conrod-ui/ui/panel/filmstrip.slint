@@ -225,7 +225,7 @@ export component BurstFilmstrip inherits Rectangle {
         height: root.item-height;
         scroll-event(e) => {
             if (e.delta-y == 0px) { return reject; }
-            strip.content-x = clamp(strip.content-x + e.delta-y,
+            strip.content-x = clamp(strip.content-x - e.delta-y,
                 min(0px, strip.width - strip.content-width), 0px);
             return accept;
         }
@@ -422,7 +422,7 @@ export component Filmstrip inherits Rectangle {
         height: parent.height - self.y - 6px;
         scroll-event(e) => {
             if (e.delta-y == 0px) { return reject; }
-            strip.content-x = clamp(strip.content-x + e.delta-y,
+            strip.content-x = clamp(strip.content-x - e.delta-y,
                 min(0px, strip.width - strip.content-width), 0px);
             return accept;
         }

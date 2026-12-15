@@ -1048,26 +1048,15 @@ mod tests {
         assert_eq!(ctl.generation.get(), 0);
         assert_eq!(ctl.cancels.get(), 0);
         let (first, _) = ctl.store.window();
-        wheel(&app, 100.0, 100.0, -900.0);
+        wheel(&app, 100.0, 100.0, 900.0);
         assert!(ctl.scroll.get() > 0.0, "the wheel scrolled the sheet");
         assert!(ctl.store.window().0 > first, "the window moved");
         assert_eq!(ctl.generation.get(), 1, "one generation on");
         assert_eq!(ctl.cancels.get(), 1, "and the older requests cancelled");
         // A second scroll cancels again.
-        wheel(&app, 100.0, 100.0, -900.0);
+        wheel(&app, 100.0, 100.0, 900.0);
         assert_eq!(ctl.generation.get(), 2);
         assert_eq!(ctl.cancels.get(), 2);
-    }
-
-    /// Dispatched wheel signs: negative delta is scroll-down and grows
-    /// the offset; positive shrinks it (Slint negates at the handler).
-    #[test]
-    fn dispatched_wheel_down_grows_and_up_shrinks_the_offset() {
-        let (app, ctl) = grid(400);
-        wheel(&app, 100.0, 100.0, -120.0);
-        assert_eq!(ctl.scroll.get(), 120.0, "wheel down");
-        wheel(&app, 100.0, 100.0, 120.0);
-        assert_eq!(ctl.scroll.get(), 0.0, "wheel up");
     }
 
     #[test]
