@@ -41,6 +41,9 @@ const TICK: Duration = Duration::from_millis(16);
 const RETRY: Duration = Duration::from_millis(250);
 /// How many tries a thumbnail gets, a few seconds' worth.
 const TRIES: u32 = 40;
+/// How long wheel input is ignored after the page is entered: a scroll
+/// fling's late axis events belong to the previous page's gesture.
+const WHEEL_GUARD: Duration = Duration::from_millis(400);
 
 /// One layout's inputs: the cache key of [`Layout`].
 type LayoutKey = (u32, i32, i32, i32);
@@ -67,6 +70,8 @@ pub struct GridCtl {
     columns: Cell<i32>,
     scroll: Cell<f32>,
     max_scroll: Cell<f32>,
+    /// Wheel input suppressed until this instant (page-entry gesture guard).
+    wheel_suppressed_until: Cell<Option<Instant>>,
     selected: Cell<i32>,
     focused: Cell<i32>,
     anchor: Cell<i32>,
@@ -121,6 +126,7 @@ impl GridCtl {
             columns: Cell::new(1),
             scroll: Cell::new(0.0),
             max_scroll: Cell::new(0.0),
+            wheel_suppressed_until: Cell::new(None),
             selected: Cell::new(selected),
             focused: Cell::new(selected),
             anchor: Cell::new(selected),
@@ -539,14 +545,32 @@ impl GridCtl {
         }
     }
 
-    /// Scroll by `dy`, or with `ctrl` step the cell size (greycard's
-    /// `wheel-resizes`).
+    /// A raw Slint wheel delta (negative is scroll-down, positive is
+    /// wheel-up), or with `ctrl` a cell-size step (wheel-up zooms in).
+    /// Programmatic scrolls (`scroll_to` from the band) do not pass
+    /// through here and are never gated.
     fn wheel(&self, dy: f32, ctrl: bool) {
-        if ctrl {
-            self.size_step(if dy < 0.0 { 1 } else { -1 });
-        } else {
-            self.scroll_by(dy);
+        if self.wheel_suppressed() {
+            return;
         }
+        if ctrl {
+            self.size_step(if dy > 0.0 { 1 } else { -1 });
+        } else {
+            self.scroll_by(-dy);
+        }
+    }
+
+    /// Ignore wheel input for `WHEEL_GUARD`: called when Review is entered,
+    /// so a Library fling's late axis events cannot scroll this page.
+    pub fn suppress_recent_wheel(&self) {
+        self.wheel_suppressed_until
+            .set(Some(Instant::now() + WHEEL_GUARD));
+    }
+
+    fn wheel_suppressed(&self) -> bool {
+        self.wheel_suppressed_until
+            .get()
+            .is_some_and(|until| Instant::now() < until)
     }
 
     fn scroll_by(&self, dy: f32) {
@@ -1048,32 +1072,57 @@ mod tests {
         assert_eq!(ctl.generation.get(), 0);
         assert_eq!(ctl.cancels.get(), 0);
         let (first, _) = ctl.store.window();
-        wheel(&app, 100.0, 100.0, 900.0);
+        wheel(&app, 100.0, 100.0, -900.0);
         assert!(ctl.scroll.get() > 0.0, "the wheel scrolled the sheet");
         assert!(ctl.store.window().0 > first, "the window moved");
         assert_eq!(ctl.generation.get(), 1, "one generation on");
         assert_eq!(ctl.cancels.get(), 1, "and the older requests cancelled");
         // A second scroll cancels again.
-        wheel(&app, 100.0, 100.0, 900.0);
+        wheel(&app, 100.0, 100.0, -900.0);
         assert_eq!(ctl.generation.get(), 2);
         assert_eq!(ctl.cancels.get(), 2);
+    }
+
+    /// Slint wheel signs: negative delta scrolls down (offset grows),
+    /// positive scrolls up — over the cells, by actual dispatched events.
+    #[test]
+    fn the_wheel_scrolls_down_on_negative_delta_and_up_on_positive() {
+        let (app, ctl) = grid(400);
+        wheel(&app, 100.0, 100.0, -120.0);
+        assert_eq!(ctl.scroll.get(), 120.0, "wheel down grows the offset");
+        wheel(&app, 100.0, 100.0, 120.0);
+        assert_eq!(ctl.scroll.get(), 0.0, "wheel up shrinks it back");
+    }
+
+    /// A page-entry gesture guard eats the previous page's late wheel
+    /// events, then deliberate scrolling works again.
+    #[test]
+    fn recent_wheel_is_suppressed_only_inside_the_guard_window() {
+        let (app, ctl) = grid(400);
+        ctl.suppress_recent_wheel();
+        wheel(&app, 100.0, 100.0, -900.0);
+        assert_eq!(ctl.scroll.get(), 0.0, "the old gesture cannot scroll");
+        std::thread::sleep(Duration::from_millis(450));
+        wheel(&app, 100.0, 100.0, -120.0);
+        assert_eq!(ctl.scroll.get(), 120.0, "deliberate scroll works after");
     }
 
     #[test]
     fn ctrl_wheel_steps_the_cell_size_within_its_steps() {
         let (_app, ctl) = grid(40);
         assert_eq!(ctl.cell.get(), grid::STEPS[3], "the demo's opening step");
-        ctl.wheel(-120.0, true);
-        assert_eq!(ctl.cell.get(), grid::STEPS[4]);
+        // Slint delta: positive is wheel-up (zoom in), negative is down.
         ctl.wheel(120.0, true);
+        assert_eq!(ctl.cell.get(), grid::STEPS[4]);
+        ctl.wheel(-120.0, true);
         assert_eq!(ctl.cell.get(), grid::STEPS[3]);
         // The ends hold.
         for _ in 0..10 {
-            ctl.wheel(120.0, true);
+            ctl.wheel(-120.0, true);
         }
         assert_eq!(ctl.cell.get(), grid::STEPS[0]);
         for _ in 0..10 {
-            ctl.wheel(-120.0, true);
+            ctl.wheel(120.0, true);
         }
         assert_eq!(ctl.cell.get(), grid::STEPS[grid::STEPS.len() - 1]);
     }
