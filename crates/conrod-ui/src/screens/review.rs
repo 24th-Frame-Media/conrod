@@ -2591,14 +2591,18 @@ fn wire(ctl: &Rc<ReviewCtl>) {
     {
         let ctl = ctl.clone();
         app.global::<Shell>().on_review_entered(move || {
-            // The previous page's scroll gesture may still be streaming
-            // axis events at the pointer; they belong to that page, not
-            // this one. Programmatic scrolls are unaffected.
-            if let Some(grid) = ctl.grid.borrow().as_ref() {
-                grid.suppress_recent_wheel();
-            }
-            if let Some(stacks) = ctl.stacks.borrow().as_ref() {
-                stacks.suppress_recent_wheel();
+            // If the Library scroll was actually moving when we left it,
+            // its late axis events belong to that gesture: arm tail
+            // suppression (quiet-boundary) in the grids. With no prior
+            // gesture, the first deliberate wheel lands immediately.
+            // Programmatic scrolls are unaffected either way.
+            if crate::screens::library::scroll_tail_active() {
+                if let Some(grid) = ctl.grid.borrow().as_ref() {
+                    grid.arm_wheel_tail();
+                }
+                if let Some(stacks) = ctl.stacks.borrow().as_ref() {
+                    stacks.arm_wheel_tail();
+                }
             }
             ctl.refresh();
         });

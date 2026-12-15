@@ -919,6 +919,9 @@ export component LibraryPage inherits Rectangle {
     property <string> page-now: AppState.page;
     property <int> grab-now: LibraryState.keys-grab;
     changed page-now => {
+        if (self.page-now != "library" && LibraryState.has-albums && !LibraryState.no-match) {
+            wall-pane.cancel-motion();
+        }
         root.hand-keys-to-wall();
     }
     changed grab-now => {
@@ -996,7 +999,7 @@ export component LibraryPage inherits Rectangle {
                 action-text: @tr("Clear filters");
                 action => { LibraryState.clear-filters(); }
             }
-            if LibraryState.has-albums && !LibraryState.no-match: ScrollPane {
+            if LibraryState.has-albums && !LibraryState.no-match: wall-pane := ScrollPane {
                 width: 100%;
                 height: 100%;
                 content-width: self.visible-width;

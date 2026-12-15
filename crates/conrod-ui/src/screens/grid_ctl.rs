@@ -41,9 +41,9 @@ const TICK: Duration = Duration::from_millis(16);
 const RETRY: Duration = Duration::from_millis(250);
 /// How many tries a thumbnail gets, a few seconds' worth.
 const TRIES: u32 = 40;
-/// How long wheel input is ignored after the page is entered: a scroll
-/// fling's late axis events belong to the previous page's gesture.
-const WHEEL_GUARD: Duration = Duration::from_millis(400);
+/// Quiet boundary for a page-entry wheel tail: suppressed events extend
+/// the tail by this much; a longer quiet gap ends it.
+const WHEEL_TAIL_QUIET: Duration = Duration::from_millis(150);
 
 /// One layout's inputs: the cache key of [`Layout`].
 type LayoutKey = (u32, i32, i32, i32);
@@ -70,8 +70,8 @@ pub struct GridCtl {
     columns: Cell<i32>,
     scroll: Cell<f32>,
     max_scroll: Cell<f32>,
-    /// Wheel input suppressed until this instant (page-entry gesture guard).
-    wheel_suppressed_until: Cell<Option<Instant>>,
+    /// Wheel-tail suppression deadline (armed only by a prior gesture).
+    wheel_tail_until: Cell<Option<Instant>>,
     selected: Cell<i32>,
     focused: Cell<i32>,
     anchor: Cell<i32>,
@@ -126,7 +126,7 @@ impl GridCtl {
             columns: Cell::new(1),
             scroll: Cell::new(0.0),
             max_scroll: Cell::new(0.0),
-            wheel_suppressed_until: Cell::new(None),
+            wheel_tail_until: Cell::new(None),
             selected: Cell::new(selected),
             focused: Cell::new(selected),
             anchor: Cell::new(selected),
@@ -550,7 +550,7 @@ impl GridCtl {
     /// Programmatic scrolls (`scroll_to` from the band) do not pass
     /// through here and are never gated.
     fn wheel(&self, dy: f32, ctrl: bool) {
-        if self.wheel_suppressed() {
+        if self.wheel_tail_active() {
             return;
         }
         if ctrl {
@@ -560,17 +560,24 @@ impl GridCtl {
         }
     }
 
-    /// Ignore wheel input for `WHEEL_GUARD`: called when Review is entered,
-    /// so a Library fling's late axis events cannot scroll this page.
-    pub fn suppress_recent_wheel(&self) {
-        self.wheel_suppressed_until
-            .set(Some(Instant::now() + WHEEL_GUARD));
+    /// Arm tail suppression: called on Review entry only when the Library
+    /// scroll was actually moving, so its late axis events cannot scroll
+    /// this page. Each suppressed event extends the tail by the quiet
+    /// boundary; deliberate scrolling after a quiet gap works.
+    pub fn arm_wheel_tail(&self) {
+        self.wheel_tail_until
+            .set(Some(Instant::now() + WHEEL_TAIL_QUIET));
     }
 
-    fn wheel_suppressed(&self) -> bool {
-        self.wheel_suppressed_until
-            .get()
-            .is_some_and(|until| Instant::now() < until)
+    fn wheel_tail_active(&self) -> bool {
+        let now = Instant::now();
+        match self.wheel_tail_until.get() {
+            Some(until) if now < until => {
+                self.wheel_tail_until.set(Some(now + WHEEL_TAIL_QUIET));
+                true
+            }
+            _ => false,
+        }
     }
 
     fn scroll_by(&self, dy: f32) {
@@ -1097,9 +1104,9 @@ mod tests {
     /// A page-entry gesture guard eats the previous page's late wheel
     /// events, then deliberate scrolling works again.
     #[test]
-    fn recent_wheel_is_suppressed_only_inside_the_guard_window() {
+    fn an_armed_wheel_tail_is_suppressed_until_a_quiet_gap() {
         let (app, ctl) = grid(400);
-        ctl.suppress_recent_wheel();
+        ctl.arm_wheel_tail();
         wheel(&app, 100.0, 100.0, -900.0);
         assert_eq!(ctl.scroll.get(), 0.0, "the old gesture cannot scroll");
         std::thread::sleep(Duration::from_millis(450));
