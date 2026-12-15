@@ -212,6 +212,10 @@ export component BurstFilmstrip inherits Rectangle {
         + (root.decisions ? 8px + max(24px, root.caption) : root.caption);
     out property <length> content-width: root.frames.length == 0 ? 0px
         : root.pad + root.frames.length * (root.item-width + root.gap) - root.gap + root.pad;
+    out property <length> scroll-at: -strip.content-x;
+    public function scroll-to(to: length) {
+        strip.content-x = clamp(-to, min(0px, strip.width - strip.content-width), 0px);
+    }
 
     // A wheel over the row scrolls it sideways: the Flickable only moves in x,
     // so a vertical wheel is turned here. The rows are inside the area, so
@@ -253,6 +257,7 @@ export component BurstFilmstrip inherits Rectangle {
                     label: @tr("Frame {}", i + 1);
                 }
                 TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
                     clicked => { root.frame-selected(i); }
                     double-clicked => { root.frame-opened(i); }
                 }

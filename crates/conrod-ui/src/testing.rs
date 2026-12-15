@@ -221,6 +221,44 @@ fn the_window_builds_and_the_splash_is_found_by_its_accessible_label() {
     assert_eq!(found, 1, "the splash carries its accessible label");
 }
 
+#[test]
+fn the_burst_strip_omits_empty_headings_and_reserves_a_bar_only_for_overflow() {
+    use i_slint_backend_testing::ElementHandle;
+    use slint::{LogicalPosition, LogicalSize, ModelRc, VecModel};
+
+    let app = window();
+    app.window().set_size(LogicalSize::new(1440.0, 920.0));
+    app.global::<crate::AppState>().set_page("stacks-demo".into());
+    let stacks = app.global::<crate::StacksState>();
+    stacks.set_expanded_shown(true);
+    let fill = |count: i32| {
+        let frames = (1..=count)
+            .map(|id| crate::FilmFrame { id, ..Default::default() })
+            .collect::<Vec<_>>();
+        stacks.set_strip(ModelRc::new(VecModel::from(frames)));
+        app.window().dispatch_event(slint::platform::WindowEvent::PointerMoved {
+            position: LogicalPosition::new(0.0, 0.0),
+        });
+    };
+    let find = |label: &str| ElementHandle::find_by_accessible_label(&app, label).next();
+
+    fill(2);
+    // The drawer begins directly under the 40 px title bar. With no metadata
+    // its first row is the toolbar, then the strip after a single 8 px gap.
+    let actions = find("Keep this, cull rest").expect("stack actions");
+    assert!((actions.absolute_position().y - 52.0).abs() < 0.5);
+    let strip = find("Burst frames, in shooting order").expect("burst strip");
+    assert!((strip.absolute_position().y - 88.0).abs() < 0.5);
+    assert!(find("Burst frames scroll").is_none(), "both frames fit");
+
+    fill(6);
+    let strip = find("Burst frames, in shooting order").expect("overflowing strip");
+    let bar = find("Burst frames scroll").expect("horizontal bar at rest");
+    assert!(bar.absolute_position().y >= strip.absolute_position().y + strip.size().height);
+    assert!((bar.size().width - strip.size().width).abs() < 0.5);
+    assert!(bar.size().height > 0.0);
+}
+
 /// The frameless window has no OS close button, so the splash must not cover
 /// the title strip: start-up would otherwise show the window controls but put
 /// them out of sight, and the "Starting" crumb would be painted under the

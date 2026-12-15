@@ -291,6 +291,7 @@ component StackCard inherits Rectangle {
             // The whole card is one press; the badges above take their own.
             hover := TipArea {
                 words: root.card.subtitle == "" ? root.card.title : root.card.title + " · " + root.card.subtitle;
+                mouse-cursor: MouseCursor.pointer;
                 clicked => { root.toggled(); }
             }
 
@@ -437,6 +438,14 @@ component StackCard inherits Rectangle {
             overflow: elide;
         }
     }
+    if !root.card.singleton: TouchArea {
+        x: 0px;
+        y: root.caption-y;
+        width: root.width;
+        height: root.height - root.caption-y;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.toggled(); }
+    }
 }
 
 // The open stack's drawer: its head line, the kept line with the two bulk
@@ -455,6 +464,9 @@ component StackExpanded inherits Rectangle {
     property <length> fit-width: (root.room - (root.across - 1) * Theme.space-2) / root.across;
     property <length> frame-width: min(root.fit-width,
         clamp(max(StacksState.strip-item-width, root.sheet-height * 0.68), 288px, 560px));
+    property <bool> has-heading: StacksState.expanded-head != ""
+        || StacksState.expanded-note != "" || StacksState.expanded-hint != "";
+    property <bool> has-summary: StacksState.kept-text != "" || StacksState.expanded-low != "";
 
     x: Theme.space-4;
     y: StacksState.expanded-top;
@@ -474,10 +486,10 @@ component StackExpanded inherits Rectangle {
         padding: Theme.space-3;
         spacing: Theme.space-2;
 
-        HorizontalLayout {
+        if root.has-heading: HorizontalLayout {
             spacing: Theme.space-2;
             cross-axis-alignment: center;
-            Text {
+            if StacksState.expanded-head != "": Text {
                 text: StacksState.expanded-head;
                 color: Theme.text;
                 font-size: Theme.font-md;
@@ -493,7 +505,7 @@ component StackExpanded inherits Rectangle {
                 overflow: elide;
             }
             Rectangle { horizontal-stretch: 1; background: transparent; }
-            Text {
+            if StacksState.expanded-hint != "": Text {
                 text: StacksState.expanded-hint;
                 color: Theme.text-secondary;
                 font-size: Theme.font-xs;
@@ -503,9 +515,11 @@ component StackExpanded inherits Rectangle {
         }
 
         HorizontalLayout {
+            height: Theme.control-height;
+            alignment: root.has-summary ? stretch : end;
             spacing: Theme.space-2;
             cross-axis-alignment: center;
-            Text {
+            if StacksState.kept-text != "": Text {
                 text: StacksState.kept-text;
                 overflow: elide;
                 color: StacksState.kept-any ? Theme.keep : Theme.text-muted;
@@ -517,7 +531,7 @@ component StackExpanded inherits Rectangle {
                 plate: transparent;
                 ink: Theme.text-muted;
             }
-            Rectangle { horizontal-stretch: 1; background: transparent; }
+            if root.has-summary: Rectangle { horizontal-stretch: 1; background: transparent; }
             Button {
                 kind: ButtonKind.ghost;
                 text: @tr("Keep this, cull rest");
@@ -545,6 +559,23 @@ component StackExpanded inherits Rectangle {
             frame-selected(i) => { StacksState.frame-selected(i); }
             frame-opened(i) => { StacksState.frame-opened(i); }
             frame-decided(i, keep) => { StacksState.strip-decided(i, keep); }
+        }
+        // A separate row keeps the drag target clear of the frame decisions.
+        if strip.content-width > root.room: ScrollBand {
+            horizontal: true;
+            height: Theme.scrollbar-band;
+            width: 100%;
+            fades: false;
+            label: @tr("Burst frames scroll");
+            scroll: strip.scroll-at;
+            max: strip.content-width - root.room;
+            scroll-to(to) => { strip.scroll-to(to); }
+            wheel(dx, dy, ctrl) => {
+                strip.scroll-to(strip.scroll-at - (dx != 0px ? dx : dy));
+            }
+            bar-length(a, b) => { return StacksState.bar-length(a, b); }
+            bar-offset(a, b, c) => { return StacksState.bar-offset(a, b, c); }
+            bar-drag(a, b, c, d) => { return StacksState.bar-drag(a, b, c, d); }
         }
     }
     changed wanted-height => {
