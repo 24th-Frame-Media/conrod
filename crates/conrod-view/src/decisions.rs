@@ -116,9 +116,29 @@ pub fn decision_counts(
     keepers: Option<&HashSet<i64>>,
     facts: Option<&HashMap<i64, DecisionFact>>,
 ) -> DecisionCounts {
+    decision_counts_iter(frames.iter(), keepers, facts)
+}
+
+/// [`decision_counts`] over frames already borrowed in place, so a caller
+/// that only counts (the Show chips) never clones them to ask.
+pub fn decision_counts_refs(
+    frames: &[&Frame],
+    keepers: Option<&HashSet<i64>>,
+    facts: Option<&HashMap<i64, DecisionFact>>,
+) -> DecisionCounts {
+    decision_counts_iter(frames.iter().copied(), keepers, facts)
+}
+
+fn decision_counts_iter<'a>(
+    frames: impl Iterator<Item = &'a Frame>,
+    keepers: Option<&HashSet<i64>>,
+    facts: Option<&HashMap<i64, DecisionFact>>,
+) -> DecisionCounts {
     let mut kept = 0;
     let mut rejected = 0;
+    let mut total = 0;
     for frame in frames {
+        total += 1;
         if keepers.is_some_and(|keepers| keepers.contains(&frame.id)) {
             kept += 1;
         } else if decision_of(frame, facts.and_then(|facts| facts.get(&frame.id))) == "rejected" {
@@ -128,8 +148,8 @@ pub fn decision_counts(
     DecisionCounts {
         keepers: kept,
         rejected,
-        undecided: frames.len() as i64 - kept - rejected,
-        total: frames.len() as i64,
+        undecided: total - kept - rejected,
+        total,
     }
 }
 

@@ -1146,6 +1146,85 @@ pub fn frame_label(frame: &Frame, keeper: bool, pick_label: Option<&str>) -> Opt
     }
 }
 
+/// The resolved inputs every visible pass shares: the keeper set, the search
+/// needle and, for the Top3 view, its rank map. Resolved once per pass so the
+/// ordered model and the counting APIs apply exactly the same predicate.
+struct VisibleSetup {
+    keepers: HashSet<i64>,
+    needle: String,
+    top3: Option<HashMap<i64, i64>>,
+}
+
+fn visible_setup(
+    frames: &[Frame],
+    facts: &HashMap<i64, ReviewFrameFacts>,
+    filters: &Filters,
+    keepers: Option<&HashSet<i64>>,
+) -> VisibleSetup {
+    let keepers = match keepers {
+        Some(keepers) => keepers.clone(),
+        None => keeper_ids(frames, facts),
+    };
+    let top3 = if filters.view == View::Top3 {
+        Some(burst_rank_map(frames, &keepers))
+    } else {
+        None
+    };
+    VisibleSetup {
+        keepers,
+        needle: filters.search.trim().to_lowercase(),
+        top3,
+    }
+}
+
+/// Whether one frame survives the toolbar. This is the whole predicate behind
+/// [`visible_frames`] and the counting APIs below: the star floor that
+/// `filter_frames` applied, then search, facet, colour label and view.
+fn frame_passes(
+    frame: &Frame,
+    facts: &HashMap<i64, ReviewFrameFacts>,
+    filters: &Filters,
+    setup: &VisibleSetup,
+    pick_label: Option<&str>,
+) -> bool {
+    if frame_stars(frame) < filters.min_stars {
+        return false;
+    }
+    let facts = facts.get(&frame.id);
+    if !setup.needle.is_empty() && !facts.is_some_and(|facts| facts.text.contains(&setup.needle)) {
+        return false;
+    }
+    if let Some(facet) = &filters.facet {
+        let wanted = facet_values(facts, &facet.kind)
+            .is_some_and(|values| values.iter().any(|value| *value == facet.value));
+        if !wanted {
+            return false;
+        }
+    }
+    if let Some(label) = &filters.label {
+        if frame_label(frame, setup.keepers.contains(&frame.id), pick_label).as_deref()
+            != Some(label.as_str())
+        {
+            return false;
+        }
+    }
+    match filters.view {
+        View::Rejected => decision_of(frame, facts) == "rejected",
+        // Keepers includes the engine's suggestions; the two views must not
+        // both count a frame.
+        View::Undecided => {
+            !setup.keepers.contains(&frame.id) && decision_of(frame, facts) == "undecided"
+        }
+        View::Keepers => setup.keepers.contains(&frame.id),
+        View::Top3 => setup
+            .top3
+            .as_ref()
+            .is_some_and(|ranks| ranks.contains_key(&frame.id)),
+        View::NeedsLook => facts.is_none_or(|facts| facts.cull.is_none()) && needs_look(facts),
+        View::All => true,
+    }
+}
+
 /// Frames that survive the toolbar, in display order. This is the one filtered
 /// model: stacks, the filmstrip, counts and keyboard steps all come from it.
 pub fn visible_frames(
@@ -1155,55 +1234,75 @@ pub fn visible_frames(
     keepers: Option<&HashSet<i64>>,
     pick_label: Option<&str>,
 ) -> Vec<Frame> {
-    let keepers = match keepers {
-        Some(keepers) => keepers.clone(),
-        None => keeper_ids(frames, facts),
-    };
-    let needle = filters.search.trim().to_lowercase();
-    let top3 = if filters.view == View::Top3 {
-        Some(burst_rank_map(frames, &keepers))
-    } else {
-        None
-    };
-    let keep = |frame: &Frame| {
-        let facts = facts.get(&frame.id);
-        if !needle.is_empty() && !facts.is_some_and(|facts| facts.text.contains(&needle)) {
-            return false;
-        }
-        if let Some(facet) = &filters.facet {
-            let wanted = facet_values(facts, &facet.kind)
-                .is_some_and(|values| values.iter().any(|value| *value == facet.value));
-            if !wanted {
-                return false;
-            }
-        }
-        if let Some(label) = &filters.label {
-            if frame_label(frame, keepers.contains(&frame.id), pick_label).as_deref()
-                != Some(label.as_str())
-            {
-                return false;
-            }
-        }
-        match filters.view {
-            View::Rejected => decision_of(frame, facts) == "rejected",
-            // Keepers includes the engine's suggestions; the two views must not
-            // both count a frame.
-            View::Undecided => {
-                !keepers.contains(&frame.id) && decision_of(frame, facts) == "undecided"
-            }
-            View::Keepers => keepers.contains(&frame.id),
-            View::Top3 => top3
-                .as_ref()
-                .is_some_and(|ranks| ranks.contains_key(&frame.id)),
-            View::NeedsLook => facts.is_none_or(|facts| facts.cull.is_none()) && needs_look(facts),
-            View::All => true,
-        }
-    };
-    let shown: Vec<Frame> = filter_frames(frames, "", filters.min_stars, "all")
-        .into_iter()
-        .filter(|frame| keep(frame))
+    let setup = visible_setup(frames, facts, filters, keepers);
+    let shown: Vec<Frame> = frames
+        .iter()
+        .filter(|frame| frame_passes(frame, facts, filters, &setup, pick_label))
+        .cloned()
         .collect();
-    sort_frames(shown, filters.sort, &keepers)
+    sort_frames(shown, filters.sort, &setup.keepers)
+}
+
+/// The frames that survive the toolbar, in album order and by reference: the
+/// same predicate as [`visible_frames`], with no clones and no sort. For
+/// callers that only read fields (the Show counts), never for display order.
+pub fn visible_refs<'a>(
+    frames: &'a [Frame],
+    facts: &HashMap<i64, ReviewFrameFacts>,
+    filters: &Filters,
+    keepers: Option<&HashSet<i64>>,
+    pick_label: Option<&str>,
+) -> Vec<&'a Frame> {
+    let setup = visible_setup(frames, facts, filters, keepers);
+    frames
+        .iter()
+        .filter(|frame| frame_passes(frame, facts, filters, &setup, pick_label))
+        .collect()
+}
+
+/// How many frames survive the toolbar: [`visible_frames`] without the clones
+/// or the sort, for lengths a sidebar chip only displays.
+pub fn visible_count(
+    frames: &[Frame],
+    facts: &HashMap<i64, ReviewFrameFacts>,
+    filters: &Filters,
+    keepers: Option<&HashSet<i64>>,
+    pick_label: Option<&str>,
+) -> usize {
+    let setup = visible_setup(frames, facts, filters, keepers);
+    frames
+        .iter()
+        .filter(|frame| frame_passes(frame, facts, filters, &setup, pick_label))
+        .count()
+}
+
+/// How many surviving frames carry each of `labels`, in one pass. The caller
+/// passes the candidate filters (label unset) it counted before per label, so
+/// the shared predicate runs once, not once per label. A label outside
+/// `labels` counts nowhere, exactly as a per-label filter would not see it.
+pub fn visible_counts_by_label(
+    frames: &[Frame],
+    facts: &HashMap<i64, ReviewFrameFacts>,
+    filters: &Filters,
+    keepers: Option<&HashSet<i64>>,
+    pick_label: Option<&str>,
+    labels: &[&str],
+) -> Vec<usize> {
+    let setup = visible_setup(frames, facts, filters, keepers);
+    let mut counts = vec![0usize; labels.len()];
+    for frame in frames
+        .iter()
+        .filter(|frame| frame_passes(frame, facts, filters, &setup, pick_label))
+    {
+        let label = frame_label(frame, setup.keepers.contains(&frame.id), pick_label);
+        if let Some(at) = label
+            .as_deref()
+            .and_then(|label| labels.iter().position(|candidate| *candidate == label))
+        {
+            counts[at] += 1;
+        }
+    }
+    counts
 }
 
 fn uncertainty(frame: &Frame) -> i64 {
@@ -1219,7 +1318,16 @@ pub fn by_name(a: &Frame, b: &Frame) -> Ordering {
     cmp_natural(filename(&a.path), filename(&b.path)).then_with(|| a.id.cmp(&b.id))
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How often the sorted path ran on this test thread: the counting APIs
+    /// must leave it at zero (see the counting regression tests below).
+    static SORT_CALLS: std::cell::Cell<usize> = std::cell::Cell::new(0);
+}
+
 fn sort_frames(frames: Vec<Frame>, sort: Sort, keepers: &HashSet<i64>) -> Vec<Frame> {
+    #[cfg(test)]
+    SORT_CALLS.with(|calls| calls.set(calls.get() + 1));
     let mut list = frames;
     match sort {
         Sort::Review => list.sort_by(|a, b| uncertainty(a).cmp(&uncertainty(b))),
@@ -1826,6 +1934,317 @@ mod tests {
         assert_eq!(ids(View::Rejected), vec![1]);
         assert_eq!(ids(View::All), vec![1, 2]);
         assert_eq!(ids(View::Undecided), vec![2]);
+    }
+
+    /// An album exercising every clause the sidebar counts over: hand marks,
+    /// a culled (rejected) frame whose facts carry the cull, engine picks, a
+    /// vehicle unread (needs-look) and one with a plate (search + facet).
+    fn counting_album() -> (Vec<Frame>, HashMap<i64, ReviewFrameFacts>) {
+        let frames = vec![
+            Frame {
+                id: 1,
+                path: "C:\\Photos\\Alpha1.CR3".into(),
+                picked: 1,
+                manual_stars: Some(5),
+                catalog_label: Some("Blue".into()),
+                burst_key: Some(10),
+                ..Frame::default()
+            },
+            Frame {
+                id: 2,
+                path: "C:\\Photos\\Alpha2.CR3".into(),
+                rejected: 1,
+                manual_stars: Some(1),
+                catalog_label: Some("red".into()),
+                burst_key: Some(10),
+                ..Frame::default()
+            },
+            Frame {
+                id: 3,
+                path: "C:\\Photos\\Beta3.CR3".into(),
+                manual_stars: Some(3),
+                burst_key: Some(10),
+                ..Frame::default()
+            },
+            Frame {
+                id: 4,
+                path: "C:\\Photos\\Beta4.CR3".into(),
+                manual_stars: Some(4),
+                burst_pick: Some(1),
+                catalog_label: Some("GREEN".into()),
+                burst_key: Some(20),
+                ..Frame::default()
+            },
+            Frame {
+                id: 5,
+                path: "C:\\Photos\\Gamma5.CR3".into(),
+                manual_stars: Some(2),
+                catalog_label: Some("purple".into()),
+                burst_key: Some(20),
+                ..Frame::default()
+            },
+            Frame {
+                id: 6,
+                path: "C:\\Photos\\Gamma6.CR3".into(),
+                manual_stars: Some(0),
+                ..Frame::default()
+            },
+            Frame {
+                id: 7,
+                path: "C:\\Photos\\Delta7.CR3".into(),
+                manual_stars: Some(5),
+                catalog_label: Some("yellow".into()),
+                ..Frame::default()
+            },
+            Frame {
+                id: 8,
+                path: "C:\\Photos\\Delta8.CR3".into(),
+                manual_stars: Some(3),
+                catalog_label: Some("orange".into()),
+                ..Frame::default()
+            },
+        ];
+        let vehicle =
+            |id: i64, image_id: i64, number: Option<&str>, plate: Option<&str>| Detection {
+            id,
+            image_id,
+            cls: Some("car".into()),
+            number: number.map(str::to_owned),
+            plate: plate.map(str::to_owned),
+            region_type: Some("vehicle".into()),
+            ..Detection::default()
+        };
+        let review = Review {
+            frames: frames.clone(),
+            detections: vec![
+                vehicle(101, 6, None, None),
+                vehicle(102, 7, None, Some("ABC123")),
+                vehicle(103, 1, Some("77"), None),
+            ],
+            taste_head: false,
+        };
+        let facts = build_facts(&review);
+        (frames, facts)
+    }
+
+    #[test]
+    fn counting_apis_match_visible_frames_across_toolbar_combinations() {
+        let (frames, facts) = counting_album();
+        let labels = ["blue", "red", "yellow", "green", "purple"];
+        let views = [
+            View::All,
+            View::Keepers,
+            View::Undecided,
+            View::Rejected,
+            View::Top3,
+            View::NeedsLook,
+        ];
+        let keeper_options: [Option<HashSet<i64>>; 2] =
+            [None, Some(HashSet::from([1, 4]))];
+        let facets: [Option<Facet>; 2] = [
+            None,
+            Some(Facet {
+                kind: "plate".into(),
+                value: "ABC123".into(),
+            }),
+        ];
+        let sorted_ids = |ids: &[i64]| {
+            let mut ids = ids.to_vec();
+            ids.sort_unstable();
+            ids
+        };
+        for keepers in &keeper_options {
+            let resolved = match keepers {
+                Some(keepers) => keepers.clone(),
+                None => keeper_ids(&frames, &facts),
+            };
+            for view in views {
+                for search in ["", "alpha", "abc123", "77", "zzz-nomatch"] {
+                    for min_stars in [0, 3, 5] {
+                        for facet in &facets {
+                            for label in [None, Some("blue"), Some("purple")] {
+                                let filters = Filters {
+                                    search: search.into(),
+                                    min_stars,
+                                    view,
+                                    sort: Sort::Frame,
+                                    facet: facet.clone(),
+                                    label: label.map(str::to_owned),
+                                };
+                                let ordered = visible_frames(
+                                    &frames,
+                                    &facts,
+                                    &filters,
+                                    keepers.as_ref(),
+                                    None,
+                                );
+                                let context = format!(
+                                    "view={view:?} search={search:?} min_stars={min_stars} \
+                                     facet={facet:?} label={label:?} keepers={keepers:?}"
+                                );
+                                assert_eq!(
+                                    visible_count(
+                                        &frames,
+                                        &facts,
+                                        &filters,
+                                        keepers.as_ref(),
+                                        None,
+                                    ),
+                                    ordered.len(),
+                                    "count diverged: {context}"
+                                );
+                                let refs = visible_refs(
+                                    &frames,
+                                    &facts,
+                                    &filters,
+                                    keepers.as_ref(),
+                                    None,
+                                );
+                                assert_eq!(
+                                    sorted_ids(
+                                        &refs.iter().map(|frame| frame.id).collect::<Vec<_>>()
+                                    ),
+                                    sorted_ids(
+                                        &ordered.iter().map(|frame| frame.id).collect::<Vec<_>>()
+                                    ),
+                                    "refs diverged: {context}"
+                                );
+                                // The label buckets over the label-free candidate
+                                // set must equal the old per-label filter counts.
+                                let candidate = Filters {
+                                    label: None,
+                                    ..filters.clone()
+                                };
+                                let by_label = visible_counts_by_label(
+                                    &frames,
+                                    &facts,
+                                    &candidate,
+                                    keepers.as_ref(),
+                                    None,
+                                    &labels,
+                                );
+                                let wanted = visible_frames(
+                                    &frames,
+                                    &facts,
+                                    &candidate,
+                                    keepers.as_ref(),
+                                    None,
+                                );
+                                for (at, wanted_label) in labels.iter().enumerate() {
+                                    assert_eq!(
+                                        by_label[at],
+                                        wanted
+                                            .iter()
+                                            .filter(|frame| frame_label(
+                                                frame,
+                                                resolved.contains(&frame.id),
+                                                None,
+                                            )
+                                            .as_deref()
+                                                == Some(*wanted_label))
+                                            .count(),
+                                        "label {wanted_label} diverged: {context}"
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            // With a pick label, keepers carry it where no colour was read.
+            let candidate = Filters::default();
+            let by_label = visible_counts_by_label(
+                &frames,
+                &facts,
+                &candidate,
+                keepers.as_ref(),
+                Some("yellow"),
+                &labels,
+            );
+            let wanted = visible_frames(&frames, &facts, &candidate, keepers.as_ref(), None);
+            for (at, wanted_label) in labels.iter().enumerate() {
+                assert_eq!(
+                    by_label[at],
+                    wanted
+                        .iter()
+                        .filter(|frame| frame_label(
+                            frame,
+                            resolved.contains(&frame.id),
+                            Some("yellow"),
+                        )
+                        .as_deref()
+                            == Some(*wanted_label))
+                        .count(),
+                    "pick-label {wanted_label} diverged"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn counting_apis_never_sort_on_a_4k_album() {
+        let labels = ["blue", "red", "yellow", "green", "purple"];
+        let frames: Vec<Frame> = (1..=4000)
+            .map(|id| Frame {
+                id,
+                path: format!("C:\\Photos\\IMG_{id:04}.CR3"),
+                manual_stars: Some(id % 6),
+                picked: i64::from(id % 11 == 0),
+                rejected: i64::from(id % 7 == 0),
+                burst_pick: (id % 13 == 0).then_some(1),
+                burst_key: Some(id / 5),
+                catalog_label: Some(
+                    match id % 5 {
+                        0 => "blue",
+                        1 => "red",
+                        2 => "yellow",
+                        3 => "green",
+                        _ => "purple",
+                    }
+                    .into(),
+                ),
+                ..Frame::default()
+            })
+            .collect();
+        let review = Review {
+            frames: frames.clone(),
+            detections: Vec::new(),
+            taste_head: false,
+        };
+        let facts = build_facts(&review);
+        SORT_CALLS.with(|calls| calls.set(0));
+        let all = visible_count(&frames, &facts, &Filters::default(), None, None);
+        let top3 = visible_count(
+            &frames,
+            &facts,
+            &Filters {
+                view: View::Top3,
+                ..Filters::default()
+            },
+            None,
+            None,
+        );
+        let by_label =
+            visible_counts_by_label(&frames, &facts, &Filters::default(), None, None, &labels);
+        assert_eq!(
+            visible_refs(&frames, &facts, &Filters::default(), None, None).len(),
+            all
+        );
+        assert_eq!(
+            SORT_CALLS.with(|calls| calls.get()),
+            0,
+            "the counting APIs must not sort"
+        );
+        assert_eq!(by_label.iter().sum::<usize>(), all);
+        // The ordered model is unchanged: same length, frame order by name.
+        let ordered = visible_frames(&frames, &facts, &Filters::default(), None, None);
+        assert_eq!(SORT_CALLS.with(|calls| calls.get()), 1);
+        assert_eq!(ordered.len(), all);
+        assert_eq!(
+            ordered.iter().map(|frame| frame.id).collect::<Vec<_>>(),
+            (1..=4000).collect::<Vec<_>>()
+        );
+        assert!(top3 <= all);
     }
 
     fn failed(id: i64, status: &str) -> Frame {

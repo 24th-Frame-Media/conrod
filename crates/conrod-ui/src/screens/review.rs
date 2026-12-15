@@ -341,6 +341,53 @@ impl Model {
         )
     }
 
+    /// How many frames a patched filter leaves, without cloning or sorting
+    /// them: the sidebar chips only display a length.
+    fn visible_count_with(&self, patch: impl Fn(&mut Filters)) -> usize {
+        let mut filters = self.filters.clone();
+        patch(&mut filters);
+        review::visible_count(
+            &self.review.frames,
+            &self.facts,
+            &filters,
+            Some(&self.keepers),
+            None,
+        )
+    }
+
+    /// The counted frames (view held at All) by reference, for the Show
+    /// counts: the same set as `counted`, without the clones or the sort.
+    fn counted_refs(&self) -> Vec<&Frame> {
+        let filters = Filters {
+            view: View::All,
+            ..self.filters.clone()
+        };
+        review::visible_refs(
+            &self.review.frames,
+            &self.facts,
+            &filters,
+            Some(&self.keepers),
+            None,
+        )
+    }
+
+    /// How many frames carry each sidebar colour, over the label-free
+    /// candidate set: one pass, in `side_filters::LABELS` order.
+    fn label_counts(&self) -> Vec<usize> {
+        let filters = Filters {
+            label: None,
+            ..self.filters.clone()
+        };
+        review::visible_counts_by_label(
+            &self.review.frames,
+            &self.facts,
+            &filters,
+            Some(&self.keepers),
+            None,
+            &side_filters::LABELS,
+        )
+    }
+
     /// The stacks the current grouping shows over the visible frames.
     fn stacks(&self) -> Vec<Stack> {
         let frames = self.visible();
@@ -987,8 +1034,10 @@ impl ReviewCtl {
         crate::ui_trace::span("review-rebuild", started, "review");
         let started = Instant::now();
         self.sync_grid();
+        crate::ui_trace::span("sync-grid", started, "review");
+        let started = Instant::now();
         self.publish();
-        crate::ui_trace::span("review-publish", started, "review");
+        crate::ui_trace::span("publish-only", started, "review");
     }
 
     /// A worker reply for this controller instance: clear its single
@@ -2107,8 +2156,9 @@ impl ReviewCtl {
         let vehicle = !model.facets.number.is_empty()
             || !model.facets.plate.is_empty()
             || !model.facets.make.is_empty();
-        let counted = model.counted();
-        let parts = decisions::decision_counts(
+        let counts_started = Instant::now();
+        let counted = model.counted_refs();
+        let parts = decisions::decision_counts_refs(
             &counted,
             Some(&model.keepers),
             None::<&HashMap<i64, decisions::DecisionFact>>,
@@ -2121,8 +2171,8 @@ impl ReviewCtl {
                 "keepers" => parts.keepers,
                 "undecided" => parts.undecided,
                 "rejected" => parts.rejected,
-                "top3" => model.visible_with(|f| f.view = View::Top3).len() as i64,
-                "needsLook" => model.visible_with(|f| f.view = View::NeedsLook).len() as i64,
+                "top3" => model.visible_count_with(|f| f.view = View::Top3) as i64,
+                "needsLook" => model.visible_count_with(|f| f.view = View::NeedsLook) as i64,
                 _ => 0,
             };
             show_chips.push(FilterChip {
@@ -2147,7 +2197,7 @@ impl ReviewCtl {
             .map(|n| FilterChip {
                 id: n.to_string().into(),
                 label: t(&side_filters::star_label(*n), None, None).into(),
-                count: model.visible_with(|f| f.min_stars = *n).len() as i32,
+                count: model.visible_count_with(|f| f.min_stars = *n) as i32,
                 on: model.filters.min_stars == *n,
                 hint: if *n == 5 {
                     t("Five stars", None, None)
@@ -2166,20 +2216,12 @@ impl ReviewCtl {
             })
             .collect();
         body.set_star_options(ModelRc::new(VecModel::from(stars)));
+        let label_counts = model.label_counts();
         let labels: Vec<FilterChip> = side_filters::LABELS
             .iter()
-            .map(|label| {
-                let count = model
-                    .visible_with(|f| f.label = None)
-                    .iter()
-                    .filter(|frame| {
-                        side_filters::frame_label(
-                            frame.catalog_label.as_deref(),
-                            model.keepers.contains(&frame.id),
-                            None,
-                        ) == Some(*label)
-                    })
-                    .count() as i32;
+            .zip(label_counts.iter())
+            .map(|(label, label_count)| {
+                let count = *label_count as i32;
                 FilterChip {
                     id: (*label).into(),
                     label: t(&side_filters::label_name(label), None, None).into(),
@@ -2201,6 +2243,7 @@ impl ReviewCtl {
             })
             .collect();
         body.set_label_options(ModelRc::new(VecModel::from(labels)));
+        crate::ui_trace::span("sidebar-counts", counts_started, "review");
 
         // The facets: one section per kind this shoot reads and the album has.
         let preset = self.shoot_preset();
@@ -2901,6 +2944,118 @@ mod tests {
             region_type: Some("vehicle".into()),
             stars,
             ..ReviewDetection::default()
+        }
+    }
+
+    /// The sidebar counts must equal the old cloned passes they replaced, on
+    /// every toolbar combination publish counts over: counted (Show parts),
+    /// the Top3/NeedsLook lengths, the star steps and the colour labels.
+    #[test]
+    fn sidebar_count_apis_match_the_cloned_passes() {
+        let frames: Vec<Frame> = (1..=12)
+            .map(|id| {
+                let mut frame = frame(id, (id - 1) / 4 + 1, 0.5);
+                frame.manual_stars = Some(id % 6);
+                frame.catalog_label = Some(
+                    match id % 5 {
+                        0 => "blue",
+                        1 => "red",
+                        2 => "yellow",
+                        3 => "green",
+                        _ => "purple",
+                    }
+                    .into(),
+                );
+                if id % 7 == 0 {
+                    frame.rejected = 1;
+                }
+                if id % 11 == 0 {
+                    frame.picked = 1;
+                }
+                frame
+            })
+            .collect();
+        let review = Review {
+            frames,
+            detections: vec![detection(201, 2, None)],
+            taste_head: false,
+        };
+        let mut model = Model::new(1, review, "bursts", "frame");
+        let views = [
+            View::All,
+            View::Keepers,
+            View::Undecided,
+            View::Rejected,
+            View::Top3,
+            View::NeedsLook,
+        ];
+        for view in views {
+            for search in ["", "103f", "zzz-nomatch"] {
+                for min_stars in [0, 4] {
+                    for label in [None, Some("red")] {
+                        model.filters = Filters {
+                            search: search.into(),
+                            min_stars,
+                            view,
+                            label: label.map(str::to_owned),
+                            ..Filters::default()
+                        };
+                        let context = format!(
+                            "view={view:?} search={search:?} min_stars={min_stars} label={label:?}"
+                        );
+                        let counted_refs = model.counted_refs();
+                        let counted_owned = model.counted();
+                        assert_eq!(counted_refs.len(), counted_owned.len(), "{context}");
+                        assert_eq!(
+                            decisions::decision_counts_refs(
+                                &counted_refs,
+                                Some(&model.keepers),
+                                None::<&HashMap<i64, decisions::DecisionFact>>,
+                            ),
+                            decisions::decision_counts(
+                                &counted_owned,
+                                Some(&model.keepers),
+                                None::<&HashMap<i64, decisions::DecisionFact>>,
+                            ),
+                            "{context}"
+                        );
+                        assert_eq!(
+                            model.visible_count_with(|f| f.view = View::Top3),
+                            model.visible_with(|f| f.view = View::Top3).len(),
+                            "{context}"
+                        );
+                        assert_eq!(
+                            model.visible_count_with(|f| f.view = View::NeedsLook),
+                            model.visible_with(|f| f.view = View::NeedsLook).len(),
+                            "{context}"
+                        );
+                        for step in side_filters::STAR_STEPS {
+                            assert_eq!(
+                                model.visible_count_with(|f| f.min_stars = step),
+                                model.visible_with(|f| f.min_stars = step).len(),
+                                "{context} step={step}"
+                            );
+                        }
+                        let expected_labels: Vec<usize> = side_filters::LABELS
+                            .iter()
+                            .map(|wanted| {
+                                model
+                                    .visible_with(|f| f.label = None)
+                                    .iter()
+                                    .filter(|frame| {
+                                        side_filters::frame_label(
+                                            frame.catalog_label.as_deref(),
+                                            model.keepers.contains(&frame.id),
+                                            None,
+                                        ) == Some(*wanted)
+                                    })
+                                    .count()
+                            })
+                            .collect();
+                        assert_eq!(model.label_counts(), expected_labels, "{context}");
+                    }
+                }
+            }
         }
     }
 
