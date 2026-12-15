@@ -1832,8 +1832,19 @@ mod tests {
             .expect("the demo strip has frames")
             .name
             .to_string();
+        // The widest match: a hidden sibling strip can share the label at
+        // zero width; the shown loupe strip's cell has real geometry.
+        app.window().dispatch_event(WindowEvent::PointerMoved {
+            position: LogicalPosition::new(720.0, 460.0),
+        });
         let cell = i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, &first)
-            .next()
+            .into_iter()
+            .max_by(|a, b| {
+                a.size()
+                    .width
+                    .partial_cmp(&b.size().width)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
             .expect("the first strip cell is drawn");
         let at = cell.absolute_position();
         let size = cell.size();
