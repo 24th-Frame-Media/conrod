@@ -1858,6 +1858,64 @@ mod tests {
         );
     }
 
+    /// Wheel over a burst photo: Slint delta negative is scroll-down, so
+    /// the row must move left (content-x more negative) — the same sign
+    /// the horizontal bar's scroll-to uses. The old body handler subtracted
+    /// the delta and sat clamped at zero.
+    #[test]
+    fn wheel_over_a_burst_photo_scrolls_the_row_right() {
+        use i_slint_backend_testing::ElementHandle;
+        let (app, ctl) = grid();
+        ctl.toggle(0);
+        app.window().set_size(slint::LogicalSize::new(900.0, 620.0));
+        app.window().dispatch_event(WindowEvent::PointerMoved {
+            position: LogicalPosition::new(0.0, 0.0),
+        });
+        let frame_x = |label: &str| {
+            ElementHandle::find_by_accessible_label(&app, label)
+                .next()
+                .unwrap_or_else(|| panic!("no cell named {label}"))
+                .absolute_position()
+                .x
+        };
+        let before = frame_x("Frame 1");
+        let cell = ElementHandle::find_by_accessible_label(&app, "Frame 1")
+            .next()
+            .expect("the first burst cell");
+        let at_cell = cell.absolute_position();
+        let size = cell.size();
+        let centre = LogicalPosition::new(
+            at_cell.x + size.width / 2.0,
+            at_cell.y + size.height / 2.0,
+        );
+        app.window().dispatch_event(WindowEvent::PointerScrolled {
+            position: centre,
+            delta_x: 0.0,
+            delta_y: -120.0,
+        });
+        app.window().dispatch_event(WindowEvent::PointerMoved {
+            position: LogicalPosition::new(0.0, 0.0),
+        });
+        let after_down = frame_x("Frame 1");
+        assert!(
+            after_down < before - 1.0,
+            "wheel down moves the row left: {before} -> {after_down}"
+        );
+        app.window().dispatch_event(WindowEvent::PointerScrolled {
+            position: centre,
+            delta_x: 0.0,
+            delta_y: 240.0,
+        });
+        app.window().dispatch_event(WindowEvent::PointerMoved {
+            position: LogicalPosition::new(0.0, 0.0),
+        });
+        let after_up = frame_x("Frame 1");
+        assert!(
+            after_up > after_down + 1.0,
+            "wheel up moves the row right: {after_down} -> {after_up}"
+        );
+    }
+
     #[test]
     fn the_selected_burst_cell_is_inside_the_strip_after_open_resize_and_reopen() {
         use i_slint_backend_testing::ElementHandle;
