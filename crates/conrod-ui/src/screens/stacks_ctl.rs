@@ -54,9 +54,9 @@ const TICK: Duration = Duration::from_millis(16);
 const RETRY: Duration = Duration::from_millis(250);
 /// How many tries a thumbnail gets, a few seconds' worth.
 const TRIES: u32 = 40;
-/// Quiet boundary for a page-entry wheel tail: suppressed events extend
-/// the tail by this much; a longer quiet gap ends it.
-const WHEEL_TAIL_QUIET: Duration = Duration::from_millis(150);
+/// How long wheel input is ignored after the page is entered: a scroll
+/// fling's late axis events belong to the previous page's gesture.
+const WHEEL_GUARD: Duration = Duration::from_millis(400);
 
 /// One layout's inputs: the cache key of [`StackLayout`].
 type LayoutKey = (u32, i32, i32, u32, u32);
@@ -89,8 +89,8 @@ pub struct StacksCtl {
     height: Cell<f32>,
     scroll: Cell<f32>,
     max_scroll: Cell<f32>,
-    /// Wheel-tail suppression deadline (armed only by a prior gesture).
-    wheel_tail_until: Cell<Option<Instant>>,
+    /// Wheel input suppressed until this instant (page-entry gesture guard).
+    wheel_suppressed_until: Cell<Option<Instant>>,
     layout: RefCell<Option<(LayoutKey, Rc<StackLayout>)>>,
     cards: Rc<VecModel<StackCardData>>,
     strip: Rc<VecModel<FilmFrame>>,
@@ -173,7 +173,7 @@ impl StacksCtl {
             height: Cell::new(0.0),
             scroll: Cell::new(0.0),
             max_scroll: Cell::new(0.0),
-            wheel_tail_until: Cell::new(None),
+            wheel_suppressed_until: Cell::new(None),
             layout: RefCell::new(None),
             cards,
             strip,
@@ -837,30 +837,23 @@ impl StacksCtl {
     /// the gesture that navigated here. Programmatic scrolls (`scroll_to`
     /// from the band) do not pass through here and are never gated.
     fn wheel(&self, dy: f32) {
-        if self.wheel_tail_active() {
+        if self.wheel_suppressed() {
             return;
         }
         self.scroll_by(-dy);
     }
 
-    /// Arm tail suppression: called on Review entry only when the Library
-    /// scroll was actually moving, so its late axis events cannot scroll
-    /// this page. Each suppressed event extends the tail by the quiet
-    /// boundary; deliberate scrolling after a quiet gap works.
-    pub fn arm_wheel_tail(&self) {
-        self.wheel_tail_until
-            .set(Some(Instant::now() + WHEEL_TAIL_QUIET));
+    /// Ignore wheel input for `WHEEL_GUARD`: called when Review is entered,
+    /// so a Library fling's late axis events cannot scroll this page.
+    pub fn suppress_recent_wheel(&self) {
+        self.wheel_suppressed_until
+            .set(Some(Instant::now() + WHEEL_GUARD));
     }
 
-    fn wheel_tail_active(&self) -> bool {
-        let now = Instant::now();
-        match self.wheel_tail_until.get() {
-            Some(until) if now < until => {
-                self.wheel_tail_until.set(Some(now + WHEEL_TAIL_QUIET));
-                true
-            }
-            _ => false,
-        }
+    fn wheel_suppressed(&self) -> bool {
+        self.wheel_suppressed_until
+            .get()
+            .is_some_and(|until| Instant::now() < until)
     }
 
     fn scroll_by(&self, delta: f32) {
@@ -1613,16 +1606,9 @@ mod tests {
 
         // The band's scroll-to (positive offset difference) is programmatic:
         // it applies even inside the wheel guard window.
-        ctl.arm_wheel_tail();
+        ctl.suppress_recent_wheel();
         wheel(-120.0);
         assert_eq!(state.get_scroll(), 0.0, "the old gesture cannot scroll");
-        // A long fling tail (events every 50 ms for 600 ms) stays suppressed
-        // by the quiet boundary — no leak past the old 400 ms window.
-        for _ in 0..12 {
-            wheel(-120.0);
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        assert_eq!(state.get_scroll(), 0.0, "no fling event leaked");
         state.invoke_scrolled(120.0.into());
         assert_eq!(state.get_scroll(), 120.0, "programmatic scroll applies");
         std::thread::sleep(Duration::from_millis(450));

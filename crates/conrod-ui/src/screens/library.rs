@@ -124,10 +124,6 @@ pub struct LibraryCtl {
     focused: Cell<i64>,
     /// Whether the one start-up key grab has fired (see `drain`).
     grabbed: Cell<bool>,
-    /// The wall's scroll offset at the last drain, and until when it was
-    /// moving: the prior-gesture signal Review's wheel tail arms from.
-    last_scroll_y: Cell<f32>,
-    scroll_active_until: Cell<Option<Instant>>,
     /// The engine's own active slot (`status.activeJob`) and queue, as React
     /// trusts them (`Library.tsx:150-152`): a stale `scanning` row in the
     /// album list is not a running scan. None until the engine is attached.
@@ -177,8 +173,6 @@ impl LibraryCtl {
             prompt_job: Cell::new(-1),
             focused: Cell::new(-1),
             grabbed: Cell::new(false),
-            last_scroll_y: Cell::new(0.0),
-            scroll_active_until: Cell::new(None),
             active_job: RefCell::new(None),
             queue: RefCell::new(Vec::new()),
             engine: RefCell::new(None),
@@ -671,24 +665,9 @@ impl LibraryCtl {
         self.grabbed.set(true);
     }
 
-    /// Whether the wall's scroll offset moved within the last moments.
-    pub fn scroll_tail_active(&self) -> bool {
-        self.scroll_active_until
-            .get()
-            .is_some_and(|until| Instant::now() < until)
-    }
-
     /// Take what the decoders have left, and retry the files not written yet.
     fn drain(&self) {
         self.grab_keys_once();
-        if let Some(app) = self.app.upgrade() {
-            let y = app.global::<LibraryState>().get_scroll_y();
-            if y != self.last_scroll_y.get() {
-                self.last_scroll_y.set(y);
-                self.scroll_active_until
-                    .set(Some(Instant::now() + Duration::from_millis(200)));
-            }
-        }
         while let Ok(event) = self.events.try_recv() {
             self.deliver(event);
         }
@@ -1293,24 +1272,8 @@ impl LibraryCtl {
 /// with the real empty library and `attach` fills it — fixture albums are
 /// never actionable on a live page, before the engine lands or if the
 /// attach fails.
-thread_local! {
-    static LIVE: RefCell<Option<Rc<LibraryCtl>>> = const { RefCell::new(None) };
-}
-
-/// Whether the Library wall was scrolling moments ago (wheel or momentum):
-/// the previous page's gesture may still be streaming axis events, so
-/// Review arms wheel-tail suppression from this — and only from this.
-pub fn scroll_tail_active() -> bool {
-    LIVE.with(|live| {
-        live.borrow()
-            .as_ref()
-            .is_some_and(|ctl| ctl.scroll_tail_active())
-    })
-}
-
 pub fn install(app: &App, state: Option<&str>, sheet: Option<&str>, demo: bool) -> Rc<LibraryCtl> {
     let ctl = LibraryCtl::new(app);
-    LIVE.with(|live| *live.borrow_mut() = Some(ctl.clone()));
     LibraryCtl::wire(&ctl);
     ctl.seed(state, sheet, demo);
     let size = app.window().size().to_logical(app.window().scale_factor());
@@ -1795,42 +1758,6 @@ mod tests {
                 "a hit just inside the left edge opens the lone card at {width}"
             );
         }
-    }
-
-    /// The prior-gesture signal: after the wall actually scrolls, Review
-    /// arms its wheel tail; with no scroll movement it does not.
-    #[test]
-    fn library_scroll_activity_reports_only_after_the_wall_moves() {
-        let app = window();
-        app.window().set_size(LogicalSize::new(900.0, 620.0));
-        crate::dialogs::install(&app);
-        app.global::<crate::AppState>().set_page("library".into());
-        let ctl = install(&app, None, None, true);
-        settle(&app);
-        let state = app.global::<LibraryState>();
-        ctl.drain();
-        assert!(
-            !scroll_tail_active(),
-            "no scroll yet: Review must not arm its wheel tail"
-        );
-        let label = state
-            .get_attention()
-            .iter()
-            .next()
-            .expect("an attention card")
-            .label
-            .to_string();
-        let (rect, size) = at(&app, &label).expect("the card is drawn");
-        wheel(
-            &app,
-            LogicalPosition::new(rect.x + size.width / 2.0, rect.y + size.height / 2.0),
-            -120.0,
-        );
-        ctl.drain();
-        assert!(
-            scroll_tail_active(),
-            "the wall moved: Review arms its wheel tail on entry"
-        );
     }
 
     #[test]

@@ -3348,11 +3348,6 @@ export component ScrollPane {
     in property <length> bar-thumb-inset: 4px;
     in property <length> bar-most: 1000px;
     out property <int> user-scrolls: 0;
-    /// Stop any wheel momentum in place: scrolling to the current offset
-    /// with instant behavior cancels the Flickable simulation.
-    public function cancel-motion() {
-        flick.scroll-to({ x: -flick.content-x, y: -flick.content-y }, ScrollBehavior.instant);
-    }
     property <bool> past-y: flick.content-y < -root.max-y || flick.content-y > 0px;
     property <bool> past-x: flick.content-x < -root.max-x || flick.content-x > 0px;
     changed past-y => {
