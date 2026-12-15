@@ -14,6 +14,7 @@
 
 import { Theme } from "../theme.slint";
 import { Button, ButtonKind, ScrollBand, TipArea } from "../controls.slint";
+import { ReviewTopState } from "review-top.slint";
 import { Thumb, ThumbCell } from "thumb-cell.slint";
 import { BurstFilmstrip, FilmFrame } from "filmstrip.slint";
 
@@ -452,15 +453,19 @@ component StackExpanded inherits Rectangle {
     in property <length> sheet-width;
     in property <length> sheet-height;
 
-    // Size the comparison from the visible sheet, independently of grid zoom.
-    // Reserve the margins and drawer padding before dividing into 3:2 frames.
+    // The grid's fitted cover width can be identical at several zoom steps
+    // (especially with one column). Use the toolbar's actual step instead.
     property <length> room: max(0px, root.sheet-width - 2 * (Theme.space-4 + Theme.space-3));
-    property <int> across: root.room >= 1624px && StacksState.strip.length >= 4 ? 4
-        : root.room >= 1216px && StacksState.strip.length >= 3 ? 3
-        : root.room >= 520px ? 2 : 1;
-    property <length> fit-width: (root.room - (root.across - 1) * Theme.space-2) / root.across;
-    property <length> frame-width: min(root.fit-width,
-        clamp(max(StacksState.strip-item-width, root.sheet-height * 0.68), 288px, 560px));
+    // At the middle step favour a pair of 3:2 photos. Limit the *range*
+    // before interpolating so even a single-frame pane has useful steps.
+    property <length> pair-width: clamp((root.room - Theme.space-2) / 2, 192px, 540px);
+    // The five stops span 60% to 140% of the comparison width. If the
+    // sheet limits the upper end, scale the lower end with it (60/140).
+    property <length> largest: min(min(root.room, root.pair-width * 1.4),
+        max(160px, (root.sheet-height - 144px) * 1.5));
+    property <length> smallest: min(root.largest, max(152px, root.largest * 3 / 7));
+    property <length> frame-width: root.smallest + (root.largest - root.smallest)
+        * clamp(round(ReviewTopState.cell), 0, 4) / 4;
     property <bool> has-heading: StacksState.expanded-head != ""
         || StacksState.expanded-note != "" || StacksState.expanded-hint != "";
     property <bool> has-summary: StacksState.kept-text != "" || StacksState.expanded-low != "";

@@ -1817,6 +1817,98 @@ mod tests {
     }
 
     #[test]
+    fn review_thumbnail_slider_resizes_the_selected_burst_photo_at_each_window_size() {
+        use crate::screens::{review as body, review_top};
+        use crate::{AppState, ReviewTopState, Shell};
+        use i_slint_backend_testing::ElementHandle;
+        use slint::LogicalSize;
+
+        let app = window();
+        let shell = app.global::<Shell>();
+        shell.set_side_live(true);
+        shell.set_insp_live(true);
+        shell.set_review_view("grid".into());
+        app.global::<AppState>().set_page("review".into());
+        let resize = |width, height| {
+            app.window().set_size(LogicalSize::new(width, height));
+            app.window().dispatch_event(WindowEvent::PointerMoved {
+                position: LogicalPosition::new(0.0, 0.0),
+            });
+        };
+        resize(2560.0, 1396.0);
+        let engine = crate::bridge::mock::Mock::new(Some(12), "review");
+        let _top = review_top::install_for_test(
+            &app,
+            engine.clone(),
+            serde_json::json!({"id": 1, "status": "done"}),
+            serde_json::json!({}),
+            None,
+        );
+        let _body = body::install_for_test(&app, engine, 1);
+        let state = app.global::<StacksState>();
+        let burst = state
+            .get_cards()
+            .iter()
+            .find(|card| !card.singleton)
+            .expect("a multi-frame burst");
+        state.invoke_card_toggled(burst.index);
+        let selected = state.get_selected_id();
+        let sizes = [(2560.0, 1396.0), (1440.0, 920.0), (900.0, 620.0)];
+        let mut previous = [0.0; 3];
+        for step in [1, 2, 3] {
+            // Only the wide toolbar exposes the slider. Drive its actual
+            // track, then check the same selection at each narrower size.
+            resize(2560.0, 1396.0);
+            let slider = ElementHandle::find_by_accessible_label(&app, "Thumbnail size")
+                .next()
+                .expect("wide Review toolbar slider");
+            let at = slider.absolute_position();
+            let size = slider.size();
+            let position = LogicalPosition::new(
+                at.x + size.width * step as f32 / 4.0,
+                at.y + size.height / 2.0,
+            );
+            let button = PointerEventButton::Left;
+            for event in [
+                WindowEvent::PointerMoved { position },
+                WindowEvent::PointerPressed { position, button },
+                WindowEvent::PointerReleased { position, button },
+            ] {
+                app.window().dispatch_event(event);
+            }
+            assert_eq!(app.global::<ReviewTopState>().get_cell().round() as i32, step);
+            for (i, (width, height)) in sizes.into_iter().enumerate() {
+                resize(width, height);
+                assert_eq!(state.get_selected_id(), selected);
+                let strip = ElementHandle::find_by_accessible_label(
+                    &app,
+                    "Burst frames, in shooting order",
+                )
+                .next()
+                .expect("open burst");
+                let index = state.get_strip_selected() as usize;
+                assert_eq!(state.get_strip().row_data(index).unwrap().id, selected);
+                let label = format!("Frame {}", index + 1);
+                let photo = ElementHandle::find_by_accessible_label(&app, &label)
+                    .next()
+                    .expect("selected burst photo");
+                let x = photo.absolute_position().x - strip.absolute_position().x;
+                let w = photo.size().width;
+                assert!(
+                    x >= -0.5 && x + w <= strip.size().width + 0.5,
+                    "{width}: clipped {label}"
+                );
+                assert!(
+                    w > previous[i] + 8.0,
+                    "{width}: step {step}, {w} after {}",
+                    previous[i]
+                );
+                previous[i] = w;
+            }
+        }
+    }
+
+    #[test]
     fn an_empty_album_draws_no_cards() {
         let app = window();
         app.global::<crate::AppState>()
