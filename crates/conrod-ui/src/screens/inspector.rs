@@ -2082,13 +2082,17 @@ mod tests {
 
     #[test]
     fn a_pick_on_the_new_album_waits_off_thread_for_its_payload() {
+        // Held worker: a synchronous read would sleep in the engine and
+        // consume the pending pick before the invoke returns. The pick is
+        // frame 10, which only the second album holds (frame 9 is the first
+        // fixture's stranger, already on show here).
         let engine = Arc::new(TwoAlbums {
             first: review(),
             second: second_album(),
             first_profile: std::sync::Mutex::new("motorsport".to_string()),
             second_profile: "motorsport".to_string(),
             reviews: std::sync::atomic::AtomicUsize::new(0),
-            delay: std::sync::Mutex::new(None),
+            delay: std::sync::Mutex::new(Some(Duration::from_millis(300))),
         });
         let app = testing::window();
         app.global::<crate::AppState>().set_page("review".into());
@@ -2119,9 +2123,9 @@ mod tests {
         // the pane's payload does: nothing stale is shown, the read runs
         // off the window thread.
         app.global::<Shell>().set_job(42);
-        ui.invoke_burst_frame_picked(9);
-        assert_eq!(ctl.state().selected, 9);
-        assert_eq!(ctl.pending_frame.get(), Some(9));
+        ui.invoke_burst_frame_picked(10);
+        assert_eq!(ctl.state().selected, 10);
+        assert_eq!(ctl.pending_frame.get(), Some(10));
         assert!(!ui.get_has_frame(), "no stale frame while the read runs");
         assert!(ctl.payload_inflight.get(), "the entry read is in flight");
 
@@ -2152,7 +2156,7 @@ mod tests {
             !ctl.payload_inflight.get(),
             "the matching-token reply releases its own mark"
         );
-        assert_eq!(ctl.pending_frame.get(), Some(9));
+        assert_eq!(ctl.pending_frame.get(), Some(10));
         app.global::<crate::AppState>().set_page("review".into());
 
         // The current reply lands on the picked frame and installs its
@@ -2165,9 +2169,9 @@ mod tests {
             Some(loaded_second()),
         ));
         assert_eq!(ctl.pending_frame.get(), None);
-        assert_eq!(ctl.state().selected, 9);
+        assert_eq!(ctl.state().selected, 10);
         assert!(ui.get_has_frame());
-        assert_eq!(ui.get_title().as_str(), "#23 Ford Mustang GT");
+        assert_eq!(ui.get_title().as_str(), "IMG_4209.CR3");
         assert!(ctl.detections.borrow().is_some());
     }
 
