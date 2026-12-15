@@ -677,9 +677,6 @@ struct Loaded {
     review: Review,
     facts: HashMap<i64, ReviewFrameFacts>,
     keepers: HashSet<i64>,
-    /// The job row for a switch read, fetched with it off the window
-    /// thread; the periodic read leaves it unset.
-    job: Option<Value>,
 }
 
 /// Opt-in (`CONROD_UI_TIMING=1`) proof of where a periodic refresh spends
@@ -909,8 +906,6 @@ impl ReviewCtl {
         // An error still moves the pane off the old album's payload (a stale
         // read must not stand in for the new one); the next poll fills it.
         let review = self.engine.review(wanted).unwrap_or_default();
-        let facts = review::build_facts(&review);
-        let keepers = stacks::keeper_ids(&review.frames, &facts);
         let job = self
             .api
             .jobs()
@@ -922,29 +917,10 @@ impl ReviewCtl {
                     .find(|job| job.get("id").and_then(Value::as_i64) == Some(wanted))
                     .cloned()
             });
-        self.apply_follow(wanted, job, review, facts, keepers, false, true);
-        true
-    }
-
-    /// Move the body onto `wanted` over a payload whose facts and keepers are
-    /// already built. With `loading` the move is the empty in-flight state an
-    /// async switch shows first (no bar announcement yet); without it the
-    /// switch lands whole, as the synchronous follow always did.
-    fn apply_follow(
-        &self,
-        wanted: i64,
-        job: Option<Value>,
-        review: Review,
-        facts: HashMap<i64, ReviewFrameFacts>,
-        keepers: HashSet<i64>,
-        loading: bool,
-        announce: bool,
-    ) {
         self.album.set(wanted);
         // An album the list does not know clears the old row: no previous
         // album's shoot type or overrides may stand in for it.
         *self.job.borrow_mut() = job.clone().unwrap_or(Value::Null);
-        let started = Instant::now();
         {
             let mut model = self.model.borrow_mut();
             model.album = wanted;
@@ -959,26 +935,20 @@ impl ReviewCtl {
             model.settled.clear();
             model.undo_limit_hit = 0;
             model.warned_limit = false;
-            model.loading = loading;
-            model.rebuild_with(facts, keepers);
+            model.rebuild();
             model.fixup_selection();
             let shown = model.visible();
             model.prune(&shown);
             model.new_scope();
         }
-        crate::ui_trace::span("review-rebuild", started, "review");
         // The previous album's cursor and feed are stale: forget them so the
         // publish below re-feeds the loupe and compare and re-tells the pane.
         self.inspector_sent.set(None);
         self.viewer_sig.set(None);
         self.viewer_sel.set(None);
         *self.viewer_cache.borrow_mut() = None;
-        let started = Instant::now();
         self.sync_grid();
-        crate::ui_trace::span("sync-grid", started, "review");
-        let started = Instant::now();
         self.publish();
-        crate::ui_trace::span("publish-only", started, "review");
         // An empty album has no frame for `publish` to feed: clear the old
         // album out of the viewers explicitly, or their strips keep it.
         if self.model.borrow().selected.is_none() {
@@ -989,195 +959,9 @@ impl ReviewCtl {
         }
         // The bar shares this switch: job row and payload in hand, no second
         // `review-entered` owner and no second payload read.
-        if announce {
-            if let Some(app) = self.app() {
-                crate::screens::review_top::album_changed(&app, wanted, job, review);
-            }
+        if let Some(app) = self.app() {
+            crate::screens::review_top::album_changed(&app, wanted, job, review);
         }
-    }
-
-    /// Start moving to `wanted` off the window thread: the empty loading
-    /// state lands first (no stale rows, no edits against the old album),
-    /// then the bounded pool reads and derives the payload. One switch read
-    /// at a time; a newer entry supersedes it by token.
-    fn kick_switch(&self, wanted: i64) -> bool {
-        let Some(app) = self.app() else { return false };
-        let Some(exec) = self.exec.as_ref() else {
-            return false;
-        };
-        self.apply_follow(
-            wanted,
-            None,
-            Review::default(),
-            HashMap::new(),
-            HashSet::new(),
-            true,
-            false,
-        );
-        let edit_seq = self.edit_seq.get();
-        let instance = self.instance;
-        let token = self.payload_token.get().wrapping_add(1);
-        self.payload_token.set(token);
-        self.payload_inflight.set(true);
-        let sent = exec.run(
-            &app,
-            move |engine| {
-                let started = Instant::now();
-                let review = engine.review(wanted).unwrap_or_default();
-                let facts = review::build_facts(&review);
-                let keepers = stacks::keeper_ids(&review.frames, &facts);
-                let job = Api::new(engine.clone())
-                    .jobs()
-                    .ok()
-                    .as_ref()
-                    .and_then(Value::as_array)
-                    .and_then(|jobs| {
-                        jobs.iter()
-                            .find(|job| job.get("id").and_then(Value::as_i64) == Some(wanted))
-                            .cloned()
-                    });
-                crate::ui_trace::span("review-switch-read+derive", started, "review");
-                Some(Loaded {
-                    review,
-                    facts,
-                    keepers,
-                    job,
-                })
-            },
-            move |_app, loaded: Option<Loaded>| {
-                let Some(ctl) = LIVE.with(|live| live.borrow().as_ref().and_then(|weak| weak.upgrade()))
-                else {
-                    return;
-                };
-                let _ = ctl.apply_switch_reply(instance, token, wanted, edit_seq, loaded);
-            },
-        );
-        if !sent {
-            self.payload_inflight.set(false);
-            self.model.borrow_mut().loading = false;
-            self.publish();
-        }
-        sent
-    }
-
-    /// Whether a switch reply still belongs to this instance, read, album
-    /// and local-edit generation, on the Review page.
-    fn switch_reply_is_current(&self, token: u64, wanted: i64, edit_seq: u64) -> bool {
-        self.payload_token.get() == token
-            && self.album.get() == wanted
-            && self.edit_seq.get() == edit_seq
-            && self.app.upgrade().is_some_and(|app| {
-                let open = app.global::<Shell>().get_job();
-                app.global::<crate::AppState>().get_page().as_str() == "review"
-                    && ((open >= 0 && i64::from(open) == wanted)
-                        || (open < 0 && self.album.get() == wanted))
-            })
-    }
-
-    /// A switch reply: land the prepared album whole, or (worker failure)
-    /// land it empty, exactly as the synchronous follow treated a read
-    /// error. A stale reply only releases its own in-flight mark.
-    fn apply_switch_reply(
-        &self,
-        instance: u64,
-        token: u64,
-        wanted: i64,
-        edit_seq: u64,
-        loaded: Option<Loaded>,
-    ) -> bool {
-        if self.instance != instance {
-            return false;
-        }
-        self.payload_inflight.set(false);
-        if !self.switch_reply_is_current(token, wanted, edit_seq) {
-            return false;
-        }
-        self.payload_token
-            .set(token.wrapping_add(1));
-        match loaded {
-            Some(loaded) => self.apply_follow(
-                wanted,
-                loaded.job,
-                loaded.review,
-                loaded.facts,
-                loaded.keepers,
-                false,
-                true,
-            ),
-            None => self.apply_follow(
-                wanted,
-                None,
-                Review::default(),
-                HashMap::new(),
-                HashSet::new(),
-                false,
-                true,
-            ),
-        }
-        true
-    }
-
-    /// Re-read the current album for an entry, off the window thread. The
-    /// reply applies unconditionally when current, as the synchronous entry
-    /// read did; a read error keeps the model on show.
-    fn kick_entry(&self) -> bool {
-        let Some(app) = self.app() else { return false };
-        let Some(exec) = self.exec.as_ref() else {
-            return false;
-        };
-        let album = self.album.get();
-        let edit_seq = self.edit_seq.get();
-        let instance = self.instance;
-        let token = self.payload_token.get().wrapping_add(1);
-        self.payload_token.set(token);
-        self.payload_inflight.set(true);
-        let sent = exec.run(
-            &app,
-            move |engine| {
-                let started = Instant::now();
-                let review = engine.review(album).ok()?;
-                let facts = review::build_facts(&review);
-                let keepers = stacks::keeper_ids(&review.frames, &facts);
-                crate::ui_trace::span("review-entry-read+derive", started, "review");
-                Some(Loaded {
-                    review,
-                    facts,
-                    keepers,
-                    job: None,
-                })
-            },
-            move |_app, loaded: Option<Loaded>| {
-                let Some(ctl) = LIVE.with(|live| live.borrow().as_ref().and_then(|weak| weak.upgrade()))
-                else {
-                    return;
-                };
-                let _ = ctl.apply_entry_reply(instance, token, album, edit_seq, loaded);
-            },
-        );
-        if !sent {
-            self.payload_inflight.set(false);
-        }
-        sent
-    }
-
-    fn apply_entry_reply(
-        &self,
-        instance: u64,
-        token: u64,
-        album: i64,
-        edit_seq: u64,
-        loaded: Option<Loaded>,
-    ) -> bool {
-        if self.instance != instance {
-            return false;
-        }
-        self.payload_inflight.set(false);
-        let Some(loaded) = loaded else { return false };
-        if !self.reply_is_current(token, album, edit_seq) {
-            return false;
-        }
-        self.model.borrow_mut().loading = false;
-        self.apply_payload(loaded.review, loaded.facts, loaded.keepers);
         true
     }
 
@@ -1212,23 +996,9 @@ impl ReviewCtl {
         {
             return;
         }
-        if let Some(wanted) = self
-            .wanted_album()
-            .filter(|wanted| *wanted != self.album.get())
-        {
-            if self.exec.is_some() {
-                self.kick_switch(wanted);
-            } else {
-                self.follow_album();
-            }
+        if self.follow_album() {
             return;
         }
-        if self.exec.is_some() {
-            self.kick_entry();
-            return;
-        }
-        // No worker pool (a direct test install): the entry read stays
-        // synchronous, as it was.
         let started = Instant::now();
         let Ok(payload) = self.engine.review(self.album.get()) else {
             return;
@@ -1322,18 +1092,9 @@ impl ReviewCtl {
         if self.payload_inflight.get() {
             return;
         }
-        // An album switch moves the shell row and settings with the payload:
-        // it kicks the same off-thread switch the entry uses, and only a
-        // pool-less install falls back to the synchronous follow in refresh.
-        if let Some(wanted) = self
-            .wanted_album()
-            .filter(|wanted| *wanted != self.album.get())
-        {
-            if self.exec.is_some() {
-                self.kick_switch(wanted);
-            } else {
-                self.refresh();
-            }
+        // An album switch still moves the shell row and settings; that path
+        // is rare and keeps its existing synchronous follow.
+        if self.follow_album() {
             return;
         }
         let Some(app) = self.app() else { return };
@@ -1359,7 +1120,6 @@ impl ReviewCtl {
                     review,
                     facts,
                     keepers,
-                    job: None,
                 })
             },
             move |_app, loaded: Option<Loaded>| {
@@ -3525,136 +3285,6 @@ mod tests {
         std::thread::sleep(Duration::from_millis(350));
     }
 
-    /// L85: entering Review (and switching album there) reads off the window
-    /// thread. A held worker leaves the prior model on show for a same-album
-    /// entry and the empty loading state for a switch; only a current
-    /// instance/token/album/edit reply lands, and a stale one never does.
-    /// Replies are delivered by hand: the testing backend has no event loop.
-    #[test]
-    fn an_entry_switch_kicks_off_thread_and_only_current_replies_apply() {
-        let engine = Recorder::new(review());
-        let app = window();
-        app.window().set_size(LogicalSize::new(1440.0, 920.0));
-        app.global::<AppState>().set_page("review".into());
-        let ctl = install_for_test_with(&app, engine.clone(), 1, true);
-        *engine
-            .delay
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = Some(Duration::from_millis(300));
-
-        // Same-album entry: dispatched, prior state retained until it lands.
-        ctl.refresh();
-        assert!(ctl.payload_inflight.get(), "the entry read is in flight");
-        assert_eq!(ctl.album.get(), 1);
-        assert!(
-            !ctl.model.borrow().review.frames.is_empty(),
-            "the prior state stands while the entry read runs"
-        );
-        ctl.payload_inflight.set(false);
-
-        // Switch: the loading state lands at once, with no stale rows.
-        app.global::<Shell>().set_job(2);
-        ctl.refresh();
-        assert_eq!(ctl.album.get(), 2);
-        assert!(ctl.payload_inflight.get(), "the switch read is in flight");
-        assert!(
-            ctl.model.borrow().review.frames.is_empty(),
-            "no stale rows under the new album"
-        );
-        assert!(ctl.model.borrow().loading, "the loading state is shown");
-        let token = ctl.payload_token.get();
-        let loaded_b = || {
-            let payload = Review {
-                frames: vec![frame(101, 1, 0.9), frame(102, 1, 0.8)],
-                detections: Vec::new(),
-                taste_head: false,
-            };
-            let facts = review::build_facts(&payload);
-            let keepers = stacks::keeper_ids(&payload.frames, &facts);
-            Some(Loaded {
-                review: payload,
-                facts,
-                keepers,
-                job: None,
-            })
-        };
-
-        // A reply from another read generation never lands.
-        assert!(!ctl.apply_switch_reply(
-            ctl.instance,
-            token.wrapping_add(1),
-            2,
-            ctl.edit_seq.get(),
-            loaded_b(),
-        ));
-        assert!(ctl.model.borrow().review.frames.is_empty());
-        // A local edit generation past the read invalidates it.
-        let edit_at_kick = ctl.edit_seq.get();
-        ctl.publish();
-        assert!(!ctl.apply_switch_reply(
-            ctl.instance,
-            token,
-            2,
-            edit_at_kick,
-            loaded_b(),
-        ));
-        // Leaving the page before the reply lands drops it too.
-        app.global::<AppState>().set_page("library".into());
-        assert!(!ctl.apply_switch_reply(
-            ctl.instance,
-            token,
-            2,
-            ctl.edit_seq.get(),
-            loaded_b(),
-        ));
-        app.global::<AppState>().set_page("review".into());
-        assert!(ctl.model.borrow().review.frames.is_empty());
-
-        // The current reply lands the new album whole.
-        assert!(ctl.apply_switch_reply(
-            ctl.instance,
-            token,
-            2,
-            ctl.edit_seq.get(),
-            loaded_b(),
-        ));
-        assert_eq!(ctl.album_state(), (2, Some(101), 0, 0, 0, false));
-        assert!(!ctl.model.borrow().loading);
-        // Its duplicate is now stale and cannot overwrite the landed album.
-        assert!(!ctl.apply_switch_reply(
-            ctl.instance,
-            token,
-            2,
-            ctl.edit_seq.get(),
-            loaded_b(),
-        ));
-        assert_eq!(ctl.model.borrow().review.frames.len(), 2);
-    }
-
-    /// A switch read that fails lands the empty album, as the synchronous
-    /// follow treated a read error: the pane never keeps the old payload.
-    #[test]
-    fn a_failed_switch_read_lands_the_empty_album() {
-        let engine = Recorder::new(review());
-        let app = window();
-        app.window().set_size(LogicalSize::new(1440.0, 920.0));
-        app.global::<AppState>().set_page("review".into());
-        let ctl = install_for_test_with(&app, engine.clone(), 1, false);
-        app.global::<Shell>().set_job(2);
-        ctl.album.set(2);
-        ctl.model.borrow_mut().loading = true;
-        assert!(ctl.apply_switch_reply(
-            ctl.instance,
-            ctl.payload_token.get(),
-            2,
-            ctl.edit_seq.get(),
-            None,
-        ));
-        assert_eq!(ctl.album_state(), (2, None, 0, 0, 0, false));
-        assert!(ctl.model.borrow().review.frames.is_empty());
-        assert!(!ctl.model.borrow().loading);
-    }
-
     /// A worker reply from a replaced controller must not clear or apply on
     /// the current one; an old request from the same instance may clear its
     /// own in-flight mark without applying.
@@ -3673,7 +3303,6 @@ mod tests {
             review: payload,
             facts,
             keepers,
-            job: None,
         });
 
         second.payload_inflight.set(true);
