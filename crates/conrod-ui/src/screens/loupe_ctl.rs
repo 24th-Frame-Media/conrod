@@ -1809,6 +1809,62 @@ mod tests {
         app
     }
 
+    /// Wheel over a loupe filmstrip photo: negative Slint delta is
+    /// scroll-down, so content-x must go negative (row moves left) —
+    /// the same sign as BurstFilmstrip and its bar.
+    #[test]
+    fn wheel_over_a_loupe_photo_scrolls_the_strip_right() {
+        use slint::platform::WindowEvent;
+        use slint::{LogicalPosition, Model};
+
+        let app = page();
+        app.window()
+            .set_size(slint::LogicalSize::new(1440.0, 920.0));
+        let _services = install(&app, Some(24), None, true);
+        app.window().dispatch_event(WindowEvent::PointerMoved {
+            position: LogicalPosition::new(0.0, 0.0),
+        });
+        let state = app.global::<crate::LoupeState>();
+        let first = state
+            .get_frames()
+            .row_data(0)
+            .expect("the demo strip has frames")
+            .name
+            .to_string();
+        let cell = i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, &first)
+            .next()
+            .expect("the first strip cell is drawn");
+        let at = cell.absolute_position();
+        let size = cell.size();
+        let centre = LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height / 2.0);
+        let before = state.get_strip_content_x();
+        let wheel = |dy: f32| {
+            app.window().dispatch_event(WindowEvent::PointerMoved {
+                position: centre,
+            });
+            app.window().dispatch_event(WindowEvent::PointerScrolled {
+                position: centre,
+                delta_x: 0.0,
+                delta_y: dy,
+            });
+            app.window().dispatch_event(WindowEvent::PointerMoved {
+                position: LogicalPosition::new(0.0, 0.0),
+            });
+        };
+        wheel(-120.0);
+        let after_down = state.get_strip_content_x();
+        assert!(
+            after_down < before - 1.0,
+            "wheel down moves content-x negative: {before} -> {after_down}"
+        );
+        wheel(240.0);
+        assert!(
+            state.get_strip_content_x() > after_down + 1.0,
+            "wheel up moves content-x back positive: {after_down} -> {}",
+            state.get_strip_content_x()
+        );
+    }
+
     #[test]
     fn the_loupe_stage_takes_the_viewer_keys() {
         use slint::platform::{PointerEventButton, WindowEvent};
