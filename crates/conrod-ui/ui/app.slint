@@ -728,6 +728,10 @@ export component App inherits Window {
                     fade-color: Theme.base;
                     vertical-stretch: 1;
                     min-height: 0px;
+                    // Said outright: the pane's reach (and so its edge fade and
+                    // its bar) comes from these, not from what the child asks.
+                    content-height: side-col.preferred-height;
+                    content-width: self.visible-width;
                     Rectangle {
                         x: 0px;
                         y: 0px;
