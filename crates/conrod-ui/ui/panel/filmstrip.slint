@@ -220,14 +220,17 @@ export component BurstFilmstrip inherits Rectangle {
         strip.content-x = clamp(-to, min(0px, strip.width - strip.content-width), 0px);
     }
 
-    // Vertical input belongs to the enclosing grid. Horizontal gestures
-    // and the drag band move the burst independently.
+    // Wheel convention (Slint's own: the content follows the delta, so a
+    // wheel-down, a negative delta, moves it up or left). This row sits in a
+    // page that scrolls vertically, so a plain vertical wheel is the page's:
+    // only a sideways wheel or Shift + wheel moves the row.
     TouchArea {
         width: parent.width;
         height: root.item-height;
         scroll-event(e) => {
-            if (e.delta-x == 0px) { return reject; }
-            strip.content-x = clamp(strip.content-x + e.delta-x,
+            let by = e.delta-x != 0px ? e.delta-x : (e.modifiers.shift ? e.delta-y : 0px);
+            if (by == 0px) { return reject; }
+            strip.content-x = clamp(strip.content-x + by,
                 min(0px, strip.width - strip.content-width), 0px);
             return accept;
         }
@@ -425,9 +428,12 @@ export component Filmstrip inherits Rectangle {
         y: 22px;
         width: parent.width;
         height: parent.height - self.y - 6px;
+        // The only scroller under the pointer: a vertical wheel runs the
+        // strip along, as the kit's horizontal ScrollBand does.
         scroll-event(e) => {
-            if (e.delta-x == 0px) { return reject; }
-            strip.content-x = clamp(strip.content-x + e.delta-x,
+            let by = e.delta-x != 0px ? e.delta-x : e.delta-y;
+            if (by == 0px) { return reject; }
+            strip.content-x = clamp(strip.content-x + by,
                 min(0px, strip.width - strip.content-width), 0px);
             return accept;
         }

@@ -261,6 +261,26 @@ fn the_burst_strip_omits_empty_headings_and_reserves_a_bar_only_for_overflow() {
     assert!(bar.absolute_position().y >= strip.absolute_position().y + strip.size().height);
     assert!((bar.size().width - strip.size().width).abs() < 0.5);
     assert!(bar.size().height > 0.0);
+
+    // Wheel convention: a sideways wheel moves the row with the delta (the
+    // content follows it); a plain vertical wheel is the page's, not the row's.
+    let first = || find("Frame 1").expect("first card").absolute_position().x;
+    let at = strip.absolute_position();
+    let over = LogicalPosition::new(at.x + 200.0, at.y + 40.0);
+    app.window().dispatch_event(slint::platform::WindowEvent::PointerMoved { position: over });
+    let rest = first();
+    app.window().dispatch_event(slint::platform::WindowEvent::PointerScrolled {
+        position: over, delta_x: 0.0, delta_y: -90.0,
+    });
+    assert_eq!(first(), rest, "a vertical wheel leaves the row to the page");
+    app.window().dispatch_event(slint::platform::WindowEvent::PointerScrolled {
+        position: over, delta_x: -90.0, delta_y: 0.0,
+    });
+    assert!((first() - (rest - 90.0)).abs() < 1.0, "a sideways wheel-down moves the row left");
+    app.window().dispatch_event(slint::platform::WindowEvent::PointerScrolled {
+        position: over, delta_x: 90.0, delta_y: 0.0,
+    });
+    assert!((first() - rest).abs() < 1.0, "and back the other way");
 }
 
 /// The frameless window has no OS close button, so the splash must not cover
