@@ -284,6 +284,9 @@ export global Theme {
     out property <length> radius-md: 6px;
     out property <length> radius-lg: 10px;
     out property <length> control-height: 28px;
+    /// The window's own strip (`panel/titlebar.slint`). A modal's veil starts
+    /// under it, so the strip stays lit and usable while a sheet is up.
+    out property <length> titlebar-height: 40px;
     out property <length> icon: 16px;
     out property <duration> quick: 80ms;
     // The scroll bar's band over a list's right edge, whether or not the

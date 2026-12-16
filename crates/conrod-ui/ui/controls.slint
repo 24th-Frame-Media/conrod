@@ -3840,9 +3840,16 @@ export component Sheet inherits Rectangle {
             ChromeKeys.sheet-closed();
         }
     }
+    /// Where the sheet's veil, backdrop and plate begin: under the window's
+    /// title strip, which stays undimmed and live. A gallery sheet (`inline`)
+    /// has no strip above it.
+    /// A sheet already laid below the strip (a page's own dialog) has nothing
+    /// left to clear.
+    property <length> top: root.inline ? 0px : max(0px, Theme.titlebar-height - root.absolute-position.y);
     if !root.inline: Rectangle {
+        y: root.top;
         width: 100%;
-        height: 100%;
+        height: parent.height - root.top;
         // React's overlay: rgba(0, 0, 0, 0.6) with a 4 px backdrop blur
         // (`screens.css` `.import-overlay`), so the grid behind the sheet
         // goes soft instead of merely dark.
@@ -3851,8 +3858,9 @@ export component Sheet inherits Rectangle {
     }
     backdrop := TouchArea {
         visible: !root.inline;
+        y: root.top;
         width: 100%;
-        height: 100%;
+        height: parent.height - root.top;
         mouse-cursor: MouseCursor.default;
         // The wheel over the backdrop is the sheet's, not the page's under it:
         // the grid behind a raised sheet no longer scrolls.
@@ -3873,9 +3881,9 @@ export component Sheet inherits Rectangle {
         accessible-role: groupbox;
         accessible-label: root.title;
         x: root.inline ? Theme.space-1 : (root.width - self.width) / 2;
-        y: root.inline ? Theme.space-1 : max(Theme.space-5, (root.height - self.height) / 2);
+        y: root.inline ? Theme.space-1 : root.top + max(Theme.space-5, (root.height - root.top - self.height) / 2);
         width: root.inline ? root.width - 2 * Theme.space-1 : min(root.sheet-width, root.width - 2 * Theme.space-5);
-        height: root.inline ? min(outer.preferred-height, root.height - 2 * Theme.space-1) : min(outer.preferred-height, root.height - 2 * Theme.space-5);
+        height: root.inline ? min(outer.preferred-height, root.height - 2 * Theme.space-1) : min(outer.preferred-height, root.height - root.top - 2 * Theme.space-5);
         background: Theme.sheet;
         border-radius: Theme.radius-lg;
         border-width: 1px;

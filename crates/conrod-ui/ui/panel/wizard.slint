@@ -241,8 +241,9 @@ export component WizardSheet inherits Rectangle {
 
     // The dimming over the page, as the import sheet dims it.
     Rectangle {
+        y: Theme.titlebar-height;
         width: 100%;
-        height: 100%;
+        height: parent.height - Theme.titlebar-height;
         background: #000000a0;
     }
 
@@ -256,9 +257,9 @@ export component WizardSheet inherits Rectangle {
     // would grab the strip's presses itself and the window could not be
     // dragged by its strip.
     TouchArea {
-        y: 40px;
+        y: Theme.titlebar-height;
         width: 100%;
-        height: parent.height - 40px;
+        height: parent.height - Theme.titlebar-height;
         mouse-cursor: MouseCursor.default;
     }
 
@@ -337,11 +338,11 @@ export component WizardSheet inherits Rectangle {
             accessible-label: WizardState.title;
             x: (root.width - self.width) / 2;
             // Top-anchored as React draws it, so the footer does not move
-            // between screens; the sheet overlays the whole window, the title
-            // strip under its backdrop, and the plate keeps clear of it.
-            y: max(Theme.space-4, root.height * 8 / 100);
+            // between screens; the sheet's veil starts under the title strip,
+            // which stays lit, and the plate sits in the room below it.
+            y: Theme.titlebar-height + max(Theme.space-4, (root.height - Theme.titlebar-height) * 8 / 100);
             width: min(640px, root.width - 2 * Theme.space-5);
-            height: min(max(480px, outer.preferred-height), root.height * 84 / 100);
+            height: min(max(480px, outer.preferred-height), (root.height - Theme.titlebar-height) * 84 / 100);
             background: Theme.sheet;
             border-radius: Theme.radius-lg;
             border-width: 1px;

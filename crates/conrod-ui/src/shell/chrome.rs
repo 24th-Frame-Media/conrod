@@ -323,6 +323,59 @@ mod tests {
         assert_eq!(request_close(&app), CloseAction::Quit, "with the setting off it quits");
     }
 
+    /// A sheet's veil dims the content below the title strip, never the strip:
+    /// with a sheet up the strip's Close takes the press (it hides to the tray
+    /// or quits, as with no sheet), and a press on the dim area still closes
+    /// the sheet.
+    #[test]
+    fn the_title_bar_close_is_live_under_a_sheet_and_not_under_its_veil() {
+        use i_slint_backend_testing::{AccessibleRole, ElementHandle};
+        use slint::platform::{PointerEventButton, WindowEvent};
+        use slint::LogicalPosition;
+        use std::cell::Cell;
+        use std::rc::Rc;
+        let app = crate::testing::window();
+        app.window().set_size(slint::LogicalSize::new(1440.0, 920.0));
+        let shell = app.global::<Shell>();
+        shell.set_sheet_confirm(true);
+        let closed = Rc::new(Cell::new(0));
+        let seen = closed.clone();
+        app.on_close_window(move || seen.set(seen.get() + 1));
+        let click = |x: f32, y: f32| {
+            let position = LogicalPosition::new(x, y);
+            for event in [
+                WindowEvent::PointerMoved { position },
+                WindowEvent::PointerPressed {
+                    position,
+                    button: PointerEventButton::Left,
+                },
+                WindowEvent::PointerReleased {
+                    position,
+                    button: PointerEventButton::Left,
+                },
+            ] {
+                app.window().dispatch_event(event);
+            }
+        };
+        app.window().dispatch_event(WindowEvent::PointerMoved {
+            position: LogicalPosition::new(0.0, 0.0),
+        });
+        let strip_close = ElementHandle::find_by_accessible_label(&app, "Close")
+            .find(|element| {
+                element.accessible_role() == Some(AccessibleRole::Button)
+                    && element.absolute_position().y < 40.0
+            })
+            .expect("the title strip's Close is in the window");
+        let (at, size) = (strip_close.absolute_position(), strip_close.size());
+        click(at.x + size.width / 2.0, at.y + size.height / 2.0);
+        assert_eq!(closed.get(), 1, "the press reached Close, not the veil");
+        assert!(shell.get_sheet_confirm(), "closing the window is not a dismissal");
+        // Just under the strip is the dim area: it dismisses the sheet.
+        click(at.x + size.width / 2.0, 44.0);
+        assert!(!shell.get_sheet_confirm(), "the veil starts under the strip");
+        assert_eq!(closed.get(), 1);
+    }
+
     /// The strip's moon/sun button: Charcoal ⇄ Light, and any other dark
     /// palette (Grey) is the one it returns to from Light.
     #[test]
