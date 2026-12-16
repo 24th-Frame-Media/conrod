@@ -961,6 +961,7 @@ impl ReviewCtl {
         {
             let mut model = self.model.borrow_mut();
             model.album = wanted;
+            model.loading = false;
             model.review = review.clone();
             model.selected = None;
             model.expanded = None;
@@ -1065,6 +1066,7 @@ impl ReviewCtl {
         {
             let mut model = self.model.borrow_mut();
             model.apply_loaded(payload, facts, keepers);
+            model.loading = false;
             model.fixup_selection();
             let shown = model.visible();
             model.prune(&shown);
@@ -1094,15 +1096,41 @@ impl ReviewCtl {
             return false;
         }
         self.payload_inflight.set(false);
-        let Some(loaded) = loaded else { return false };
+        let cleared = self.end_loading(token);
+        let Some(loaded) = loaded else {
+            self.show_loaded(cleared);
+            return false;
+        };
         if !self.reply_is_current(token, album, edit_seq) {
+            self.show_loaded(cleared);
             return false;
         }
         if self.model.borrow().review == loaded.review {
+            self.show_loaded(cleared);
             return false;
         }
         self.apply_payload(loaded.review, loaded.facts, loaded.keepers);
         true
+    }
+
+    /// The read that put the body on its loading overlay is over: drop the
+    /// flag when `token` is the read now current. A reply whose token was
+    /// overtaken leaves it to the read that overtook it, which sets and clears
+    /// it itself, so neither a stale drop nor an error can leave it stuck.
+    fn end_loading(&self, token: u64) -> bool {
+        if self.payload_token.get() != token {
+            return false;
+        }
+        let mut model = self.model.borrow_mut();
+        std::mem::replace(&mut model.loading, false)
+    }
+
+    /// A reply that applied nothing still has to take the overlay down and
+    /// show what the body holds, which may be the empty state.
+    fn show_loaded(&self, cleared: bool) {
+        if cleared {
+            self.publish();
+        }
     }
 
     /// Whether a periodic reply still belongs to this page, album, read and
@@ -1217,6 +1245,14 @@ impl ReviewCtl {
         if !sent {
             self.payload_inflight.set(false);
             self.switching.set(None);
+            return;
+        }
+        // Another album's frames, or none yet, are not what the person asked
+        // for: the body says it is loading until the read lands.
+        let stale_view = moved.is_some() || self.model.borrow().review.frames.is_empty();
+        if (force || moved.is_some()) && stale_view {
+            self.model.borrow_mut().loading = true;
+            self.publish();
         }
     }
 
@@ -1236,7 +1272,9 @@ impl ReviewCtl {
         }
         self.payload_inflight.set(false);
         self.switching.set(None);
+        let cleared = self.end_loading(token);
         if self.payload_token.get() != token || self.album.get() == album {
+            self.show_loaded(cleared);
             return false;
         }
         let current = self.app().is_some_and(|app| {
@@ -1244,6 +1282,7 @@ impl ReviewCtl {
                 && self.moved_album(&app) == Some(album)
         });
         if !current {
+            self.show_loaded(cleared);
             return false;
         }
         match loaded {
@@ -3587,6 +3626,52 @@ mod tests {
             vec![2],
             "the worker read the album the shell opened"
         );
+    }
+
+    /// The body says it is loading while an album read for a switch is out,
+    /// and stops on every way it can end: the reply, an error, a reply for an
+    /// album the shell has left. A reply another read overtook leaves it.
+    #[test]
+    fn the_loading_overlay_clears_on_reply_error_and_a_stale_drop() {
+        let engine = Recorder::new(review());
+        let app = window();
+        app.window().set_size(LogicalSize::new(1440.0, 920.0));
+        app.global::<AppState>().set_page("review".into());
+        let ctl = install_for_test_with(&app, engine.clone(), 1, true);
+        let body = app.global::<ReviewBodyState>();
+        assert!(!body.get_loading());
+        let payload = review();
+        let facts = review::build_facts(&payload);
+        let keepers = stacks::keeper_ids(&payload.frames, &facts);
+        let loaded = || Loaded {
+            review: payload.clone(),
+            facts: facts.clone(),
+            keepers: keepers.clone(),
+        };
+
+        app.global::<Shell>().set_job(2);
+        ctl.enter_async();
+        assert!(ctl.model.borrow().loading, "the switch is out");
+        assert!(body.get_loading(), "and the body says so");
+        let token = ctl.payload_token.get();
+        assert!(!ctl.apply_switch_reply(ctl.instance, token.wrapping_sub(1), 2, Some(loaded()), None));
+        assert!(body.get_loading(), "an overtaken reply leaves it to the newer read");
+        assert!(ctl.apply_switch_reply(ctl.instance, token, 2, None, None));
+        assert!(!ctl.model.borrow().loading, "an error ends the wait");
+        assert!(!body.get_loading());
+
+        app.global::<Shell>().set_job(3);
+        ctl.enter_async();
+        assert!(body.get_loading());
+        app.global::<Shell>().set_job(4);
+        assert!(!ctl.apply_switch_reply(ctl.instance, ctl.payload_token.get(), 3, Some(loaded()), None));
+        assert!(!body.get_loading(), "a reply for an album the shell left ends the wait");
+
+        app.global::<Shell>().set_job(5);
+        ctl.enter_async();
+        assert!(body.get_loading());
+        assert!(ctl.apply_switch_reply(ctl.instance, ctl.payload_token.get(), 5, Some(loaded()), None));
+        assert!(!body.get_loading(), "the payload landing ends the wait");
     }
 
     /// A mark reaches the engine from a single writer thread, in press

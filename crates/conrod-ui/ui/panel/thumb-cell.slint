@@ -15,7 +15,7 @@
 // outline, "No keeper" is grey, and the chips name the car under the frame.
 
 import { Theme } from "../theme.slint";
-import { DecisionPill, Icon } from "../controls.slint";
+import { DecisionPill, Icon, Loading, LoadingSize } from "../controls.slint";
 
 /// The car facts under a frame, as React's `FrameChips` shows them.
 export struct ThumbChips {
@@ -247,6 +247,18 @@ export component ThumbCell inherits Rectangle {
             mouse-cursor: MouseCursor.pointer;
             clicked => { root.cull(); }
         }
+    }
+
+    // The picture is still being decoded: a ring stands where it will be, and
+    // goes when the image lands or the decode fails.
+    Loading {
+        x: Theme.space-1;
+        y: Theme.space-1;
+        width: parent.width - 2 * Theme.space-1;
+        height: picture-height - 2 * Theme.space-1;
+        loading: thumb.image.width == 0 && !thumb.failed && !thumb.offline;
+        size: LoadingSize.inline;
+        label: @tr("Loading photo");
     }
 
     if thumb.failed: Rectangle {

@@ -609,6 +609,12 @@ impl LibraryCtl {
                 || entry.failed
                 || failed.contains(&job.id)
                 || !images.contains_key(&job.id);
+            entry.row.cover_loading = !entry.needs_placeholder
+                && !entry.failed
+                && !failed.contains(&job.id)
+                && !images.contains_key(&job.id)
+                && (self.held.borrow().contains_key(&job.id)
+                    || self.resolving.borrow().contains(&job.id));
             rows.push(entry.row.clone());
         }
         rows
@@ -644,6 +650,7 @@ impl LibraryCtl {
         for id in &asking {
             self.resolving.borrow_mut().insert(*id);
             self.held.borrow_mut().insert(*id, (Pending::new(), now));
+            self.set_cover_loading(*id, true);
         }
         let thumbs = self.thumbs.clone();
         let sender = self.commands.clone();
@@ -662,8 +669,34 @@ impl LibraryCtl {
                 }
             });
         if spawned.is_err() {
-            self.resolving.borrow_mut().clear();
+            let asked: Vec<i64> = self.resolving.borrow_mut().drain().collect();
+            for id in asked {
+                self.held.borrow_mut().remove(&id);
+                self.set_cover_loading(id, false);
+            }
         }
+    }
+
+    /// Set a card's `cover-loading` (its spinner over the empty cover). Only
+    /// a card that could have a picture and has not failed ever carries it, so
+    /// an album with no cover to find never shows a spinner that cannot end.
+    fn set_cover_loading(&self, id: i64, on: bool) {
+        {
+            let mut states = self.states.borrow_mut();
+            let Some(state) = states.get_mut(&id) else {
+                return;
+            };
+            let on = on
+                && !state.needs_placeholder
+                && !state.failed
+                && !self.failed.borrow().contains(&id)
+                && !self.images.borrow().contains_key(&id);
+            if state.row.cover_loading == on {
+                return;
+            }
+            state.row.cover_loading = on;
+        }
+        self.refresh_row(id);
     }
 
     /// Hand the wall's key scope the keys once, at start-up. The shell
@@ -729,6 +762,7 @@ impl LibraryCtl {
             .collect();
         for id in &stuck {
             self.held.borrow_mut().remove(id);
+            self.set_cover_loading(*id, false);
         }
         if !stuck.is_empty() {
             self.request_covers();
@@ -752,6 +786,7 @@ impl LibraryCtl {
                     state.row.cover = image;
                     state.row.placeholder =
                         state.needs_placeholder || self.failed.borrow().contains(&id);
+                    state.row.cover_loading = false;
                 }
                 self.refresh_row(id);
             }
@@ -770,6 +805,7 @@ impl LibraryCtl {
                         .borrow_mut()
                         .insert(id, Instant::now() + RETRY);
                     self.held.borrow_mut().remove(&id);
+                    self.set_cover_loading(id, false);
                     return;
                 }
                 self.held.borrow_mut().remove(&id);
@@ -777,6 +813,7 @@ impl LibraryCtl {
                 if let Some(state) = self.states.borrow_mut().get_mut(&id) {
                     state.failed = true;
                     state.row.placeholder = true;
+                    state.row.cover_loading = false;
                 }
                 self.refresh_row(id);
                 eprintln!("Conrod library: album {id}: {error}");
@@ -957,6 +994,7 @@ impl LibraryCtl {
                     self.retry_at
                         .borrow_mut()
                         .insert(id, Instant::now() + COVER_RETRY);
+                    self.set_cover_loading(id, false);
                 }
             }
             CommandReply::Rename { id, label, result } => match result {
@@ -2048,6 +2086,71 @@ mod tests {
             "a missing cover waits out its retry"
         );
         assert!(ctl.retry_at.borrow().contains_key(&7));
+    }
+
+    fn card_loading(app: &App) -> Vec<bool> {
+        let state = app.global::<LibraryState>();
+        let mut flags = Vec::new();
+        for model in [state.get_attention(), state.get_ready()] {
+            for at in 0..model.row_count() {
+                flags.push(model.row_data(at).expect("row").cover_loading);
+            }
+        }
+        flags
+    }
+
+    /// A card shows its cover ring from the moment its lookup starts to the
+    /// moment it ends, by the picture, a lookup that finds none, a decode that
+    /// gives up, or a dropped ticket, and never for an album that cannot have
+    /// a cover.
+    #[test]
+    fn a_cover_ring_stands_until_the_cover_lands_or_the_ask_ends() {
+        let (app, ctl) = live_page();
+        let engine = FakeEngine::new(false);
+        attach(&ctl, engine.clone(), None);
+        assert_eq!(card_loading(&app), vec![true], "the lookup is out");
+        let started = std::time::Instant::now();
+        while engine.covers.load(std::sync::atomic::Ordering::SeqCst) < 2
+            && started.elapsed() < Duration::from_secs(5)
+        {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let started = std::time::Instant::now();
+        while card_loading(&app) != vec![false] && started.elapsed() < Duration::from_secs(5) {
+            ctl.drain();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(card_loading(&app), vec![false], "a lookup that finds none ends the wait");
+
+        ctl.set_cover_loading(7, true);
+        assert_eq!(card_loading(&app), vec![true]);
+        ctl.tries.borrow_mut().insert(7, TRIES - 1);
+        ctl.deliver(ThumbEvent::Failed {
+            id: 7,
+            px: 320,
+            generation: 0,
+            pending: Pending::none(),
+            error: "unreadable".into(),
+        });
+        assert_eq!(card_loading(&app), vec![false], "a decode that gives up ends the wait");
+        ctl.set_cover_loading(7, true);
+        assert_eq!(card_loading(&app), vec![false], "a failed album never waits again");
+
+        ctl.failed.borrow_mut().remove(&7);
+        if let Some(state) = ctl.states.borrow_mut().get_mut(&7) {
+            state.failed = false;
+        }
+        ctl.set_cover_loading(7, true);
+        assert_eq!(card_loading(&app), vec![true]);
+        ctl.deliver(ThumbEvent::Ready {
+            id: 7,
+            px: 320,
+            generation: 0,
+            picture: Arc::new(crate::images::Picture::new(2, 2, vec![0; 12])),
+            cached: false,
+            pending: Pending::none(),
+        });
+        assert_eq!(card_loading(&app), vec![false], "the picture landing ends the wait");
     }
 
     #[test]

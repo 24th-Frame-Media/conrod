@@ -13,7 +13,7 @@
 // lays those strings out.
 
 import { Theme } from "../../theme.slint";
-import { Button, ButtonKind, Checkbox, Icon, Sheet } from "../../controls.slint";
+import { Button, ButtonKind, Checkbox, Icon, Loading, LoadingSize, Sheet } from "../../controls.slint";
 
 /// One detection the identify pass read: its frame, its summary, and
 /// whether it is picked or already accepted.
@@ -51,7 +51,9 @@ export global IdentificationsState {
 
     in-out property <[IdentifiedRowView]> rows: [];
     /// The empty list's sentence; empty while rows draw.
-    in-out property <string> empty-line: @tr("Loading what was read…");
+    in-out property <string> empty-line: "";
+    /// The sheet's read of the album is out: the list shows a ring, not words.
+    in-out property <bool> loading: false;
     /// The last command the sheet sent the engine, for a test and the dev slot.
     in-out property <string> last-command: "";
     /// The last accept's outcome, for a test and the dev slot.
@@ -319,7 +321,13 @@ export component IdentificationsSheet inherits Rectangle {
             list-body := VerticalLayout {
                 width: parent.width;
                 spacing: 0px;
-                if IdentificationsState.rows.length == 0: Text {
+                if IdentificationsState.rows.length == 0 && IdentificationsState.loading: Loading {
+                    height: 120px;
+                    loading: true;
+                    size: LoadingSize.card;
+                    label: @tr("Loading what was read…");
+                }
+                if IdentificationsState.rows.length == 0 && !IdentificationsState.loading: Text {
                     accessible-role: none;
                     x: Theme.space-3;
                     width: parent.width - 2 * Theme.space-3;

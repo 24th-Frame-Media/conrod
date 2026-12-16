@@ -697,6 +697,7 @@ impl StacksCtl {
                 id: frame.id as i32,
                 name: review::filename(&frame.path).into(),
                 image: images.get(&frame.id).cloned().unwrap_or_default(),
+                failed: self.rows.borrow().get(&frame.id).is_some_and(|row| row.thumb.failed),
                 kept: keepers.contains(&frame.id),
                 picked: frame.picked != 0,
                 culled: self.culled(frame),
@@ -776,6 +777,27 @@ impl StacksCtl {
         self.card_width(&layout)
     }
 
+    /// A thumbnail that failed for good: its card and strip cell stop
+    /// showing the ring that waits for it.
+    fn give_up_on(&self, id: i64) {
+        if let Some(row) = self.rows.borrow_mut().get_mut(&id) {
+            row.thumb.failed = true;
+        }
+        if let Some(&at) = self.card_at.borrow().get(&id) {
+            if let Some(mut card) = self.cards.row_data(at) {
+                card.thumb.failed = true;
+                self.cards.set_row_data(at, card);
+            }
+        }
+        let at = self.strip_ids.borrow().iter().position(|frame| *frame == id);
+        if let Some(at) = at {
+            if let Some(mut frame) = self.strip.row_data(at) {
+                frame.failed = true;
+                self.strip.set_row_data(at, frame);
+            }
+        }
+    }
+
     fn deliver(&self, event: ThumbEvent) {
         match event {
             ThumbEvent::Ready {
@@ -847,6 +869,7 @@ impl StacksCtl {
                 drop(pending);
                 self.held.borrow_mut().remove(&id);
                 eprintln!("Conrod stacks: frame {id}: {error}");
+                self.give_up_on(id);
             }
         }
     }

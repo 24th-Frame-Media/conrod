@@ -16,7 +16,7 @@
 
 import { Theme } from "../theme.slint";
 import { ChromeKeys } from "../globals.slint";
-import { Button, ButtonKind, Icon, IconButton } from "../controls.slint";
+import { Button, ButtonKind, Icon, IconButton, Loading, LoadingSize } from "../controls.slint";
 import { Filmstrip, FilmFrame, StripPlace } from "filmstrip.slint";
 
 /// One detection box, placed in the stage's pixels by the Rust side: the
@@ -498,11 +498,30 @@ export component LoupePage inherits Rectangle {
         activity => { LoupeState.activity(); }
     }
 
-    if LoupeState.picture.width == 0 && LoupeState.caption != "": Text {
+    if LoupeState.picture.width == 0 && LoupeState.caption != "" && !LoupeState.loading: Text {
         width: parent.width; height: stage.height;
         horizontal-alignment: center; vertical-alignment: center;
         color: Theme.text-secondary;
-        text: LoupeState.loading ? @tr("Loading preview…") : @tr("Preview unavailable");
+        text: @tr("Preview unavailable");
+    }
+    // The picture is being decoded: a ring and its words over the empty
+    // stage, or a small ring in the corner while a thumbnail stands there.
+    Loading {
+        y: 0;
+        width: parent.width;
+        height: stage.height;
+        loading: LoupeState.loading && LoupeState.picture.width == 0 && LoupeState.caption != "";
+        size: LoadingSize.page;
+        label: @tr("Loading preview…");
+    }
+    Loading {
+        x: parent.width - self.width - Theme.space-4;
+        y: stage.height - self.height - Theme.space-4;
+        width: 32px;
+        height: 32px;
+        loading: LoupeState.loading && LoupeState.picture.width > 0;
+        size: LoadingSize.inline;
+        label: @tr("Loading preview…");
     }
 
     // The step arrows, on either edge, gone while the pointer rests (React

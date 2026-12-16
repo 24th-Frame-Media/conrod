@@ -13,7 +13,7 @@
 // answered by src/screens/stacks_ctl.rs: this file draws what it is given.
 
 import { Theme } from "../theme.slint";
-import { Button, ButtonKind, ScrollBand, TipArea } from "../controls.slint";
+import { Button, ButtonKind, Loading, LoadingSize, ScrollBand, TipArea } from "../controls.slint";
 import { Thumb, ThumbCell } from "thumb-cell.slint";
 import { BurstFilmstrip, FilmFrame } from "filmstrip.slint";
 
@@ -284,6 +284,13 @@ component StackCard inherits Rectangle {
                 height: 100%;
                 source: root.card.thumb.image;
                 image-fit: ImageFit.cover;
+            }
+            Loading {
+                width: 100%;
+                height: 100%;
+                loading: root.card.thumb.image.width == 0 && !root.card.thumb.failed && !root.card.thumb.offline;
+                size: LoadingSize.card;
+                label: @tr("Loading photo");
             }
 
             // The whole card is one press; the badges above take their own.

@@ -16,7 +16,7 @@
 // land yet, so it lives here: L44b imports it from this file.
 
 import { Theme } from "../theme.slint";
-import { Sheet, TipArea } from "../controls.slint";
+import { Loading, LoadingSize, Sheet, TipArea } from "../controls.slint";
 
 /// One hero or exposure tile: its label, its big value and its one-line sub.
 export struct StatsTileView {
@@ -419,11 +419,11 @@ export component GlobalStatsSheet inherits Rectangle {
             height: self.preferred-height;
         }
 
-        if GlobalStatsState.loading: Text {
-            accessible-role: none;
-            text: @tr("Reading library data…");
-            color: Theme.text-muted;
-            font-size: Theme.font-xs;
+        if GlobalStatsState.loading: Loading {
+            height: 64px;
+            loading: true;
+            size: LoadingSize.card;
+            label: @tr("Reading library data…");
         }
 
         if GlobalStatsState.failed: Rectangle {

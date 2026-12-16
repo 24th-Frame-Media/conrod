@@ -16,7 +16,7 @@
 // Compare listener runs beside `useHotkeys`.
 
 import { Theme } from "../theme.slint";
-import { Button, ButtonKind, Icon, Stars } from "../controls.slint";
+import { Button, ButtonKind, Icon, Loading, LoadingSize, Stars } from "../controls.slint";
 import { Loupe, LoupeBox } from "loupe.slint";
 
 /// One Compare pane: the frame it shows (or none, an empty slot), its marks,
@@ -26,6 +26,8 @@ export struct ComparePane {
     name: string,
     image: image,
     has-frame: bool,
+    /// The frame's picture is being decoded.
+    loading: bool,
     /// The grid's state key: "keeper", "suggested", "rejected", "undecided".
     state: string,
     /// The foot's words for it: "Keeper", "Suggested keeper", ...
@@ -133,6 +135,26 @@ component ComparePaneView inherits Rectangle {
         double-click(x, y) => { CompareState.pane-double-click(root.index, x, y); }
         pinch(factor, x, y) => { CompareState.pane-pinch(root.index, factor, x, y); }
         stage-sized(w, h) => { CompareState.pane-sized(root.index, w, h); }
+    }
+
+    // While the pane's picture decodes: a ring over the empty stage, or a
+    // small one in its corner when a thumbnail already stands there.
+    if root.pane.has-frame: Loading {
+        y: 0;
+        width: parent.width;
+        height: parent.height - root.foot-height;
+        loading: root.pane.loading && root.pane.image.width == 0;
+        size: LoadingSize.card;
+        label: @tr("Loading photo");
+    }
+    if root.pane.has-frame: Loading {
+        x: parent.width - self.width - Theme.space-3;
+        y: parent.height - root.foot-height - self.height - Theme.space-3;
+        width: 28px;
+        height: 28px;
+        loading: root.pane.loading && root.pane.image.width > 0;
+        size: LoadingSize.inline;
+        label: @tr("Loading photo");
     }
 
     // The foot: the file, what the frame is, the stars. React draws it under

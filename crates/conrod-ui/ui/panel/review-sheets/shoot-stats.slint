@@ -13,7 +13,7 @@
 // they are not redefined here. The tree only lays the strings out.
 
 import { Theme } from "../../theme.slint";
-import { Sheet, TipArea } from "../../controls.slint";
+import { Loading, LoadingSize, Sheet, TipArea } from "../../controls.slint";
 import {
     BucketRowView, Distribution, GearRowView, MiniStatView, QualitySegView, StatsTileView,
 } from "../global-stats.slint";
@@ -322,11 +322,11 @@ export component ShootStatsSheet inherits Rectangle {
             height: self.preferred-height;
         }
 
-        if ShootStatsState.loading: Text {
-            accessible-role: none;
-            text: @tr("Reading shot data…");
-            color: Theme.text-muted;
-            font-size: Theme.font-xs;
+        if ShootStatsState.loading: Loading {
+            height: 64px;
+            loading: true;
+            size: LoadingSize.card;
+            label: @tr("Reading shot data…");
         }
 
         if ShootStatsState.failed: Rectangle {

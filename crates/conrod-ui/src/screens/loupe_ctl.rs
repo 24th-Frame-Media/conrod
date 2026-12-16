@@ -586,6 +586,7 @@ fn frame_model(rows: &[FrameRow]) -> Vec<FilmFrame> {
             id: row.id as i32,
             name: row.name.clone().into(),
             image: slint::Image::default(),
+            failed: false,
             kept: row.kept,
             picked: row.picked,
             culled: row.culled,
@@ -1278,6 +1279,20 @@ fn maybe_preset(app: &App, shared: &Shared) {
 }
 
 /// A thumbnail landed for `id`: put it in its filmstrip row, in place.
+/// A strip thumbnail could not be made: its cell stops waiting for it.
+fn fail_thumb(app: &App, shared: &Shared, id: i64) {
+    let index = {
+        let inner = lock(shared);
+        inner.frames[inner.strip_range.clone()].iter().position(|row| row.id == id)
+    };
+    let Some(index) = index else { return };
+    let model = app.global::<LoupeState>().get_frames();
+    if let Some(mut row) = model.row_data(index) {
+        row.failed = true;
+        model.set_row_data(index, row);
+    }
+}
+
 fn deliver_thumb(app: &App, shared: &Shared, id: i64, picture: &Picture) {
     let (index, pending) = {
         let inner = lock(shared);
@@ -1805,7 +1820,14 @@ fn install_inner(app: &App, demo_frames: Option<usize>, zoom_preset: Option<&str
                 id, error, pending, ..
             } => {
                 eprintln!("Conrod filmstrip: frame {id}: {error}");
-                pending.done();
+                let weak = weak.clone();
+                let shared = shared.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(app) = weak.upgrade() {
+                        fail_thumb(&app, &shared, id);
+                    }
+                    pending.done();
+                });
             }
         }
     };

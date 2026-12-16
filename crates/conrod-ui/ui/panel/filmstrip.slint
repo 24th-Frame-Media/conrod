@@ -15,7 +15,7 @@
 // it, the keeper/cull mark over it. `StripCell` draws both.
 
 import { Theme } from "../theme.slint";
-import { DragEdge, Icon, DecisionPill } from "../controls.slint";
+import { DragEdge, Icon, DecisionPill, Loading, LoadingSize } from "../controls.slint";
 
 /// One frame of a strip: its row's identity, the picture in hand (empty until
 /// its thumbnail lands), and the marks a cull shows.
@@ -26,6 +26,8 @@ export struct FilmFrame {
     id: int,
     name: string,
     image: image,
+    /// Its thumbnail could not be made, so it is not on its way.
+    failed: bool,
     /// Kept by the engine or by hand.
     kept: bool,
     /// The keeper was picked by the person, not the engine.
@@ -95,6 +97,15 @@ component StripCell inherits Rectangle {
             height: root.photo;
             source: root.frame.image;
             image-fit: contain;
+        }
+        Loading {
+            x: root.ring;
+            y: root.ring;
+            width: root.picture-width;
+            height: root.photo;
+            loading: root.frame.image.width == 0 && !root.frame.failed;
+            size: LoadingSize.inline;
+            label: @tr("Loading photo");
         }
     }
     // The keeper and cull marks, at the picture's top right corner.

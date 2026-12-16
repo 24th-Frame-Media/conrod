@@ -440,6 +440,13 @@ impl InspectorCtl {
             })
     }
 
+    /// Put the pane's loading plate up or down.
+    fn set_loading(&self, on: bool) {
+        if let Some(app) = self.app.upgrade() {
+            app.global::<InspectorState>().set_loading(on);
+        }
+    }
+
     /// Follow another frame (a burst row, or the host's selection).
     fn set_frame(&self, id: i64) {
         if id < 0 {
@@ -454,6 +461,7 @@ impl InspectorCtl {
                 if !self.payload_inflight.get() {
                     self.refresh_payload_soon();
                 }
+                self.set_loading(self.payload_inflight.get());
                 return;
             }
             self.refresh_payload();
@@ -612,6 +620,7 @@ impl InspectorCtl {
         // still running when this album was reopened.
         self.payload_token
             .set(self.payload_token.get().wrapping_add(1));
+        self.set_loading(false);
         let row = self.latest_job_row(job_id);
         let started = Instant::now();
         let Ok(review) = engine.review(job_id) else {
@@ -648,7 +657,7 @@ impl InspectorCtl {
         if !self.visible() || self.payload_inflight.get() {
             return;
         }
-        self.read_payload_async();
+        self.read_payload_async(false);
     }
 
     /// A read the pane needs now (the album moved, or a frame of another one
@@ -659,10 +668,12 @@ impl InspectorCtl {
             self.refresh_payload();
             return;
         }
-        self.read_payload_async();
+        self.read_payload_async(true);
     }
 
-    fn read_payload_async(&self) {
+    /// `urgent`: the pane is waiting on this read (another album, or a frame
+    /// of one), so it shows its loading plate until the reply.
+    fn read_payload_async(&self, urgent: bool) {
         let Some(job_id) = self.selected_job() else {
             return;
         };
@@ -722,6 +733,8 @@ impl InspectorCtl {
         );
         if !sent {
             self.payload_inflight.set(false);
+        } else if urgent {
+            self.set_loading(true);
         }
     }
 
@@ -740,6 +753,12 @@ impl InspectorCtl {
             return false;
         }
         self.payload_inflight.set(false);
+        // Whatever the reply holds, an error or a stale one included, the
+        // read the plate waited on is over; a reply that was overtaken leaves
+        // the plate to the read that overtook it.
+        if self.payload_token.get() == token {
+            self.set_loading(false);
+        }
         let Some(loaded) = loaded else { return false };
         if self.payload_token.get() != token
             || self.selected_job() != Some(job_id)
@@ -2148,6 +2167,79 @@ mod tests {
         // file name. The first album's #17 must not come back either.
         assert_eq!(ui.get_title().as_str(), "IMG_4209.CR3");
         assert!(ui.get_file_line().as_str().contains("IMG_4209.CR3"));
+    }
+
+    /// The pane puts its loading plate up while the read it waits for is out,
+    /// and takes it down on every way the read can end: a reply, an error, a
+    /// reply for an album the shell has left. A reply that another read
+    /// overtook leaves the plate to that read.
+    #[test]
+    fn the_loading_plate_clears_on_reply_error_and_a_stale_drop() {
+        let engine = Arc::new(TwoAlbums {
+            first: review(),
+            second: second_album(),
+            first_profile: std::sync::Mutex::new("motorsport".to_string()),
+            second_profile: "motorsport".to_string(),
+            reviews: std::sync::atomic::AtomicUsize::new(0),
+            delay: std::sync::Mutex::new(None),
+        });
+        let app = testing::window();
+        app.global::<crate::AppState>().set_page("review".into());
+        app.global::<Shell>().set_insp_live(true);
+        app.global::<Shell>().set_insp_hidden(false);
+        let ctl = install_over(&app, job(), settings(), review(), Some(engine), None, false);
+        let ui = app.global::<InspectorState>();
+        assert!(!ui.get_loading(), "nothing is out at first");
+        ctl.sync_reads.set(false);
+        let loaded = |id: i64| {
+            let moved = second_album();
+            let facts = review::build_facts(&moved);
+            let keepers = stacks::keeper_ids(&moved.frames, &facts);
+            let all_stacks =
+                stacks::build_stacks(&moved.frames, &facts, &keepers, &moved.frames, false);
+            Some(LoadedPayload {
+                row: Some(json!({ "id": id, "status": "done" })),
+                review: moved,
+                facts,
+                keepers,
+                stacks: all_stacks,
+                kind: ReviewKind::Motorsport,
+            })
+        };
+
+        app.global::<Shell>().set_job(42);
+        ctl.drain();
+        assert!(ui.get_loading(), "the album move is out");
+        let token = ctl.payload_token.get();
+        assert!(!ctl.apply_async_reply(ctl.instance, token.wrapping_sub(1), 42, ctl.edit_seq.get(), None));
+        assert!(ui.get_loading(), "an overtaken reply leaves the plate to the newer read");
+        assert!(!ctl.apply_async_reply(ctl.instance, token, 42, ctl.edit_seq.get(), None));
+        assert!(!ui.get_loading(), "an error ends the wait");
+
+        app.global::<Shell>().set_job(43);
+        ctl.drain();
+        assert!(ui.get_loading(), "the next move is out");
+        app.global::<Shell>().set_job(44);
+        assert!(!ctl.apply_async_reply(
+            ctl.instance,
+            ctl.payload_token.get(),
+            43,
+            ctl.edit_seq.get(),
+            loaded(43),
+        ));
+        assert!(!ui.get_loading(), "a reply for an album the shell left ends the wait");
+
+        app.global::<Shell>().set_job(42);
+        ctl.drain();
+        assert!(ui.get_loading());
+        assert!(ctl.apply_async_reply(
+            ctl.instance,
+            ctl.payload_token.get(),
+            42,
+            ctl.edit_seq.get(),
+            loaded(42),
+        ));
+        assert!(!ui.get_loading(), "the payload landing ends the wait");
     }
 
     #[test]

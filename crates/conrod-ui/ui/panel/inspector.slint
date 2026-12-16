@@ -21,7 +21,7 @@
 
 import { Theme } from "../theme.slint";
 import {
-    Button, ButtonKind, Icon, Pill, PillKind, ScrollPane, Stars, TipArea,
+    Button, ButtonKind, Icon, Loading, LoadingSize, Pill, PillKind, ScrollPane, Stars, TipArea,
 } from "../controls.slint";
 import { DetectionsPanel } from "detections.slint";
 
@@ -59,6 +59,9 @@ export struct InspectorBurstFrame {
 /// What the inspector draws; Rust fills it (`src/screens/inspector.rs`).
 export global InspectorState {
     in-out property <bool> has-frame: false;
+    /// A read for the frame or album the pane was asked to show is out: the
+    /// pane's old words are hidden under a loading plate until it lands.
+    in-out property <bool> loading: false;
     in-out property <string> empty-text: "";
     // The head.
     in-out property <string> title: "";
@@ -821,5 +824,14 @@ export component InspectorPanel inherits Rectangle {
                 }
             }
         }
+    }
+
+    Loading {
+        width: parent.width;
+        height: parent.height;
+        loading: InspectorState.loading;
+        cover: true;
+        size: LoadingSize.card;
+        label: @tr("Loading this photo…");
     }
 }

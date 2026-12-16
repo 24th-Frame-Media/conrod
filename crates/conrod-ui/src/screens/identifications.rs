@@ -293,6 +293,7 @@ impl IdentificationsCtl {
         if let Some(app) = self.app.upgrade() {
             let state = app.global::<IdentificationsState>();
             state.set_busy(false);
+            state.set_loading(false);
         }
         self.sync_chrome();
     }
@@ -312,6 +313,7 @@ impl IdentificationsCtl {
             return;
         };
         self.reading.set(true);
+        app.global::<IdentificationsState>().set_loading(true);
         let generation = self.generation.get();
         exec.call(
             &app,
@@ -325,6 +327,7 @@ impl IdentificationsCtl {
                     return;
                 }
                 ctl.reading.set(false);
+                app.global::<IdentificationsState>().set_loading(false);
                 if let Ok(value) = reply {
                     if let Ok(data) = serde_json::from_value::<Identified>(value) {
                         *ctl.data.borrow_mut() = Some(data);
@@ -338,7 +341,11 @@ impl IdentificationsCtl {
                             });
                     }
                 }
-                let _ = app;
+                // A read that gave nothing (an error, or words that are not a
+                // payload) leaves the sheet to say so, not to load for ever.
+                if ctl.data.borrow().is_none() {
+                    ctl.sync_rows();
+                }
             },
         );
     }
@@ -653,7 +660,11 @@ impl IdentificationsCtl {
             if has_rows {
                 "".to_string()
             } else if self.data.borrow().is_none() {
-                t("Loading what was read…", None, None)
+                if self.reading.get() {
+                    String::new()
+                } else {
+                    t("What was read could not be loaded.", None, None)
+                }
             } else if self.only_new.get() {
                 t("Nothing is waiting for a look.", None, None)
             } else {

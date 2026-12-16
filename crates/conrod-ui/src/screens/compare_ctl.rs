@@ -216,6 +216,7 @@ fn pane_row(inner: &Inner, index: usize) -> ComparePane {
         name: row.map(|row| row.name.clone()).unwrap_or_default().into(),
         image: slint::Image::default(),
         has_frame: row.is_some(),
+        loading: pane.frame.is_some() && pane.opening.is_some() && pane.shown.is_none(),
         state: keeper_state(frame.as_ref(), excluded, suggested).into(),
         words: pane_state(frame.as_ref(), excluded, suggested).into(),
         stars: row.map(|row| row.stars).unwrap_or(0),
@@ -376,6 +377,8 @@ fn open_pane(app: &App, shared: &Shared, previews: &[Arc<PreviewService>], index
     let full_weak = app.as_weak();
     let full_shared = shared.clone();
     let failed_shared = shared.clone();
+    let failed_weak = app.as_weak();
+    set_pane_loading(app, index, id, true);
     preview.open(
         id,
         move |image| {
@@ -391,7 +394,12 @@ fn open_pane(app: &App, shared: &Shared, previews: &[Arc<PreviewService>], index
         // A failed decode forgets it ever asked: `shown` stays unset
         // and the opening mark clears, so the next rebuild asks again
         // instead of believing this frame is still on its way.
-        move || clear_opening(&failed_shared, index, id),
+        move || {
+            clear_opening(&failed_shared, index, id);
+            if let Some(app) = failed_weak.upgrade() {
+                set_pane_loading(&app, index, id, false);
+            }
+        },
     );
     let neighbours: Vec<i64> = {
         let inner = lock(shared);
@@ -454,7 +462,18 @@ pub(crate) fn frame_warmed(app: &App, id: i64) {
     rebuild(app, &live.shared, &live.previews);
 }
 
-/// Forget a pane's in-flight mark for `id` (a decode that landed nowhere
+/// Put a pane's loading ring up or down, when the pane still shows `id`.
+fn set_pane_loading(app: &App, index: usize, id: i64, on: bool) {
+    let model = app.global::<CompareState>().get_panes();
+    if let Some(mut row) = model.row_data(index) {
+        if row.frame_id == id as i32 && row.loading != on {
+            row.loading = on;
+            model.set_row_data(index, row);
+        }
+    }
+}
+
+/// Forget a pane's in-flight mark for `id' (a decode that landed nowhere
 /// or failed): the next rebuild may ask for the frame again.
 fn clear_opening(shared: &Shared, index: usize, id: i64) {
     let mut inner = lock(shared);
@@ -530,6 +549,7 @@ fn picture_landed(
     match model.row_data(index) {
         Some(mut row) if row.frame_id == expected as i32 => {
             row.image = image;
+            row.loading = false;
             model.set_row_data(index, row);
         }
         // The model on the window is not this pane any more (or has no

@@ -19,7 +19,7 @@
 import { RunProgress, DetailsHeader } from "run-controls.slint";
 import { Theme } from "../theme.slint";
 import {
-    Button, ButtonKind, EmptyState, Icon, ScrollPane,
+    Button, ButtonKind, EmptyState, Icon, Loading, LoadingSize, ScrollPane,
 } from "../controls.slint";
 import { ScanFlow } from "scan-flow.slint";
 import { ScanRecentStrip, ScanWorkers, ScanWorkersState } from "scan-workers.slint";
@@ -288,14 +288,20 @@ component HeaderCard inherits Rectangle {
                 }
             }
             Rectangle {
-                width: state-label.preferred-width + 16px;
+                width: state-label.preferred-width + (ScanState.starting ? 26px : 16px);
                 height: Theme.control-height;
                 accessible-role: AccessibleRole.groupbox;
                 accessible-label: ScanState.state-word;
                 HorizontalLayout {
                     spacing: Theme.space-2;
                     cross-axis-alignment: center;
-                    Rectangle {
+                    if ScanState.starting: Loading {
+                        width: 14px;
+                        loading: true;
+                        size: LoadingSize.inline;
+                        label: ScanState.state-word;
+                    }
+                    if !ScanState.starting: Rectangle {
                         width: 8px;
                         height: 8px;
                         border-radius: 4px;

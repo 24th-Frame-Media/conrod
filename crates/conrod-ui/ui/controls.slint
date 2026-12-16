@@ -1031,6 +1031,60 @@ export component Spinner inherits Rectangle {
     }
 }
 
+export enum LoadingSize {
+    inline,
+    card,
+    page,
+}
+
+/// The one loading indicator: an amber spinner with an optional short label,
+/// shown only while `loading` is true and only after `delay`, so a read that
+/// lands at once never flashes it. Inline is a bare 14 px ring for a tile or a
+/// button, card is a ring and its words for a panel or a sheet, page fills its
+/// parent for a whole body. With `cover` the plate is opaque (the stale content
+/// under it is hidden and the pointer does not reach it); without, the ring sits
+/// over what is there. The spinner and its timer exist only while shown, so a
+/// settled screen never wakes the window.
+export component Loading inherits Rectangle {
+    in property <bool> loading: false;
+    in property <string> label: "";
+    in property <LoadingSize> size: LoadingSize.card;
+    in property <bool> cover: false;
+    in property <duration> delay: 150ms;
+    out property <bool> shown: false;
+    background: root.cover && root.shown ? Theme.canvas : transparent;
+    accessible-role: progress-indicator;
+    accessible-label: root.label != "" ? root.label : @tr("Loading");
+    accessible-enabled: root.shown;
+    changed loading => { if !root.loading { root.shown = false; } }
+    Timer {
+        interval: root.delay;
+        running: root.loading && !root.shown;
+        triggered => { root.shown = true; }
+    }
+    if root.cover && root.shown: TouchArea { }
+    if root.shown: VerticalLayout {
+        width: parent.width;
+        height: parent.height;
+        alignment: center;
+        spacing: Theme.space-2;
+        HorizontalLayout {
+            alignment: center;
+            Spinner {
+                size: root.size == LoadingSize.page ? 32px : root.size == LoadingSize.card ? 20px : 14px;
+                label: root.label != "" ? root.label : @tr("Loading");
+            }
+        }
+        if root.label != "" && root.size != LoadingSize.inline: Text {
+            text: root.label;
+            color: Theme.text-secondary;
+            font-size: Theme.font-sm;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+}
+
 export enum PillKind {
     keep,
     cull,

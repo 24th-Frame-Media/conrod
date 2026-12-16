@@ -16,7 +16,7 @@
 import { Theme } from "../../theme.slint";
 import {
     Button, ButtonKind, Icon, NumberField, ProgressBar, Radio, ScrollPane, Segmented,
-    Select, Spinner, Switch, TextField,
+    Loading, LoadingSize, Select, Spinner, Switch, TextField,
 } from "../../controls.slint";
 
 /// One size row (Automatic / Best quality / Smaller and faster), plain or
@@ -596,6 +596,12 @@ component UpdatesBlock inherits VerticalLayout {
         spacing: Theme.space-2;
         alignment: start;
         cross-axis-alignment: center;
+        Loading {
+            width: 18px;
+            loading: AiState.updates-checking;
+            size: LoadingSize.inline;
+            label: @tr("Checking for updates…");
+        }
         Text {
             accessible-role: none;
             text: AiState.updates-checking ? @tr("Checking for updates…") : AiState.updates-checked;
@@ -896,6 +902,12 @@ component PcChoice inherits Rectangle {
             spacing: Theme.space-2;
             alignment: start;
             cross-axis-alignment: center;
+            if AiState.pc-running: Loading {
+                width: 18px;
+                loading: true;
+                size: LoadingSize.inline;
+                label: @tr("Downloading…");
+            }
             if AiState.pc-running: Button {
                 text: @tr("Downloading…");
                 kind: ButtonKind.primary;
@@ -1456,6 +1468,12 @@ component ServiceCard inherits Rectangle {
                 text: @tr("Remove");
                 kind: ButtonKind.danger;
                 clicked => { AiState.service-remove(root.card.key); }
+            }
+            Loading {
+                width: 18px;
+                loading: root.card.test-testing;
+                size: LoadingSize.inline;
+                label: @tr("Testing…");
             }
             Button {
                 text: root.card.test-label;

@@ -21,7 +21,7 @@
 
 import { ScrollBars, Theme } from "../theme.slint";
 import {
-    Button, ButtonKind, EmptyState, Icon, Section, Spinner, Stars,
+    Button, ButtonKind, EmptyState, Icon, Loading, LoadingSize, Section, Stars,
 } from "../controls.slint";
 import { PhotoGrid } from "photo-grid.slint";
 import { StackGrid } from "stack-grid.slint";
@@ -770,23 +770,13 @@ export component ReviewBody inherits Rectangle {
                 grab-keys: false;
             }
 
-            if ReviewBodyState.loading: Rectangle {
-                background: transparent;
-                VerticalLayout {
-                    x: 0;
-                    y: 0;
-                    width: parent.width;
-                    height: parent.height;
-                    alignment: center;
-                    spacing: Theme.space-2;
-                    Spinner { }
-                    Text {
-                        text: @tr("Loading this album…");
-                        color: Theme.text-secondary;
-                        font-size: Theme.font-sm;
-                        horizontal-alignment: center;
-                    }
-                }
+            Loading {
+                width: parent.width;
+                height: parent.height;
+                loading: ReviewBodyState.loading;
+                cover: true;
+                size: LoadingSize.page;
+                label: @tr("Loading this album…");
             }
             if ReviewBodyState.empty-title != "": Rectangle {
                 background: Theme.sheet;
