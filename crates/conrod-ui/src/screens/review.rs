@@ -958,6 +958,7 @@ impl ReviewCtl {
         self.payload_token
             .set(self.payload_token.get().wrapping_add(1));
         self.album.set(wanted);
+        self.check_line(wanted);
         // An album the list does not know clears the old row: no previous
         // album's shoot type or overrides may stand in for it.
         *self.job.borrow_mut() = job.clone().unwrap_or(Value::Null);
@@ -1162,7 +1163,45 @@ impl ReviewCtl {
     /// Landing on Review: the same read, but it supersedes one already out
     /// and never waits for the 4 s beat.
     fn enter_async(&self) {
+        let album = self
+            .app()
+            .and_then(|app| self.moved_album(&app))
+            .unwrap_or(self.album.get());
+        self.check_line(album);
         self.read_async(true);
+    }
+
+    /// The same, for a change made under the page that the 4 s beat would
+    /// otherwise show late.
+    fn refresh_async_forced(&self) {
+        self.read_async(true);
+    }
+
+    /// Ask the engine whether `album` rejects under another line than the
+    /// library's, and show the note when it does.
+    fn check_line(&self, album: i64) {
+        let (Some(app), Some(exec)) = (self.app(), self.exec.as_ref()) else {
+            return;
+        };
+        crate::screens::reject_line::fetch(&app, exec, album, |app, album, line| {
+            let shown = LIVE
+                .with(|live| live.borrow().as_ref().and_then(|weak| weak.upgrade()))
+                .map(|ctl| ctl.album.get());
+            if shown != Some(album) && i64::from(app.global::<Shell>().get_job()) != album {
+                return;
+            }
+            let body = app.global::<ReviewBodyState>();
+            match line.filter(|line| line.differs) {
+                Some(line) => {
+                    let (title, text, action) = conrod_view::reject_line::banner(&line);
+                    body.set_line_title(title.into());
+                    body.set_line_text(text.into());
+                    body.set_line_action(action.into());
+                    body.set_line_visible(true);
+                }
+                None => body.set_line_visible(false),
+            }
+        });
     }
 
     /// The album the shell has open when it differs from the one installed.
@@ -2820,6 +2859,7 @@ pub fn install(
     LIVE.with(|live| {
         *live.borrow_mut() = Some(Rc::downgrade(&ctl));
     });
+    ctl.check_line(ctl.album.get());
 }
 
 /// The live Review controller, if this window has one.
@@ -2837,6 +2877,30 @@ pub(super) fn cached_thumb(id: i64) -> Option<slint::Image> {
 /// The loupe's filmstrip walked to a frame: make it Review's current frame,
 /// so the decide strip, P/X and the inspector follow the viewer — and
 /// both grids' cursors follow it too, through `go_to`'s quiet sync.
+/// The album's reject line moved (from its settings sheet): read it again and
+/// look at the note.
+pub fn album_line_changed(_app: &App, album: i64) {
+    let Some(ctl) = LIVE.with(|live| live.borrow().as_ref().and_then(|weak| weak.upgrade()))
+    else {
+        return;
+    };
+    if ctl.album.get() == album {
+        ctl.refresh_async_forced();
+    }
+    ctl.check_line(album);
+}
+
+/// What the reject line note shows while a change runs and after it.
+fn line_progress(app: &App, album: i64, progress: crate::screens::reject_line::Progress) {
+    use crate::screens::reject_line::Progress;
+    let body = app.global::<ReviewBodyState>();
+    match progress {
+        Progress::Busy(busy) => body.set_line_busy(busy),
+        Progress::Failed(reason) => body.set_line_text(reason.into()),
+        Progress::Changed => album_line_changed(app, album),
+    }
+}
+
 pub fn viewer_selected(_app: &App, id: i64) {
     let Some(ctl) = live() else { return };
     {
@@ -3200,6 +3264,17 @@ fn wire(ctl: &Rc<ReviewCtl>) {
                 "skip-identify" => {
                     ctl.api.skip_identify(ctl.album.get()).ok();
                     ctl.refresh();
+                }
+                "reject-line" => {
+                    if let Some(exec) = ctl.exec.as_ref() {
+                        crate::screens::reject_line::change(
+                            &app,
+                            exec,
+                            ctl.album.get(),
+                            false,
+                            line_progress,
+                        );
+                    }
                 }
                 _ => {}
             }

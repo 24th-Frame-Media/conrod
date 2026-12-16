@@ -166,6 +166,10 @@ fn installed() -> Option<Rc<ShootCtl>> {
 struct ShootCtl {
     app: slint::Weak<App>,
     draft: RefCell<Draft>,
+    /// The album's reject line beside the library's, once the engine said.
+    line: RefCell<Option<conrod_view::reject_line::Line>>,
+    /// The last reason a change of line failed.
+    line_error: RefCell<String>,
     exec: Option<Exec>,
     engine: Option<Arc<dyn EngineApi>>,
 }
@@ -175,6 +179,7 @@ pub fn install(app: &App, engine: Option<Arc<dyn EngineApi>>, sample: bool) {
     INSTALLED.with(|slot| *slot.borrow_mut() = Some(ctl.clone()));
     ShootCtl::wire(&ctl);
     ctl.sync();
+    ctl.fetch_line(app);
     if sample {
         // The demo page is the sheet the React baseline holds: the mock's first
         // album, its own shoot type and nothing touched yet.
@@ -192,6 +197,8 @@ impl ShootCtl {
         Rc::new(ShootCtl {
             app: app.as_weak(),
             draft: RefCell::new(draft),
+            line: RefCell::new(None),
+            line_error: RefCell::new(String::new()),
             exec: engine.as_ref().map(|engine| Exec::new(engine.clone())),
             engine,
         })
@@ -321,6 +328,76 @@ impl ShootCtl {
         };
         state.set_save_label(label.into());
         state.set_save_error(draft.error.clone().into());
+        drop(draft);
+        self.sync_line(&state);
+    }
+
+    /// The reject line row: shown once the engine has told both lines.
+    fn sync_line(&self, state: &ShootSettingsState) {
+        let line = *self.line.borrow();
+        state.set_line_visible(line.is_some());
+        state.set_line_error(self.line_error.borrow().clone().into());
+        let Some(line) = line else {
+            return;
+        };
+        let (label, hint, enabled) = conrod_view::reject_line::settings_row(&line);
+        state.set_line_label(label.into());
+        state.set_line_hint(hint.into());
+        state.set_line_enabled(enabled);
+        state.set_line_back(
+            line.previous
+                .map(conrod_view::reject_line::back_label)
+                .unwrap_or_default()
+                .into(),
+        );
+    }
+
+    /// Ask the engine for the album's line, now and after it moves.
+    fn fetch_line(&self, app: &App) {
+        let Some(exec) = &self.exec else {
+            return;
+        };
+        let album = self.draft.borrow().job_id;
+        if album < 0 {
+            return;
+        }
+        crate::screens::reject_line::fetch(app, exec, album, |app, album, line| {
+            let Some(ctl) = installed() else {
+                return;
+            };
+            if ctl.draft.borrow().job_id != album {
+                return;
+            }
+            *ctl.line.borrow_mut() = line;
+            ctl.sync_line(&app.global::<ShootSettingsState>());
+        });
+    }
+
+    /// Move the album onto the library's line (or back off it).
+    fn change_line(&self, app: &App, restore: bool) {
+        let Some(exec) = &self.exec else {
+            return;
+        };
+        let album = self.draft.borrow().job_id;
+        self.line_error.borrow_mut().clear();
+        crate::screens::reject_line::change(app, exec, album, restore, |app, album, progress| {
+            use crate::screens::reject_line::Progress;
+            let Some(ctl) = installed() else {
+                return;
+            };
+            let state = app.global::<ShootSettingsState>();
+            match progress {
+                Progress::Busy(busy) => state.set_line_busy(busy),
+                Progress::Failed(reason) => {
+                    *ctl.line_error.borrow_mut() = reason;
+                    ctl.sync_line(&state);
+                }
+                Progress::Changed => {
+                    ctl.fetch_line(app);
+                    crate::screens::review::album_line_changed(app, album);
+                }
+            }
+        });
     }
 
     /// Wire the sheet's callbacks. Every one edits the draft and re-syncs.
@@ -492,6 +569,22 @@ impl ShootCtl {
             });
         }
         {
+            let ctl = ctl.clone();
+            state.on_line_use(move || {
+                if let Some(app) = ctl.app.upgrade() {
+                    ctl.change_line(&app, false);
+                }
+            });
+        }
+        {
+            let ctl = ctl.clone();
+            state.on_line_undo(move || {
+                if let Some(app) = ctl.app.upgrade() {
+                    ctl.change_line(&app, true);
+                }
+            });
+        }
+        {
             let weak = ctl.app.clone();
             state.on_opened(move || {
                 if let Some(app) = weak.upgrade() {
@@ -540,6 +633,7 @@ impl ShootCtl {
             // nothing of the previous visit is carried over.
             *ctl.draft.borrow_mut() = draft_of(app, Some(&boot));
             ctl.sync();
+            ctl.fetch_line(app);
         });
     }
 
@@ -1301,6 +1395,37 @@ mod tests {
         assert_eq!(saved["grouping_sensitivity"], json!("gentle"));
         // The one changed reader went through `set_feature`.
         assert_eq!(saved["overrides"], json!({ "numbers": false }));
+    }
+
+    #[test]
+    fn the_reject_line_row_appears_with_the_two_lines_and_can_go_back() {
+        use conrod_view::reject_line::Line;
+        let app = page(true);
+        let ctl = installed().expect("the sheet is installed");
+        let state = app.global::<ShootSettingsState>();
+        assert!(!state.get_line_visible(), "hidden until the engine has answered");
+        *ctl.line.borrow_mut() = Some(Line {
+            album: 2,
+            global: 3,
+            differs: true,
+            previous: None,
+        });
+        ctl.sync();
+        assert!(state.get_line_visible());
+        assert_eq!(state.get_line_label(), "Use the current reject line (3 stars)");
+        assert!(state.get_line_enabled());
+        assert!(state.get_line_hint().contains("under 2 stars"));
+        assert_eq!(state.get_line_back(), "", "nothing to go back to yet");
+
+        *ctl.line.borrow_mut() = Some(Line {
+            album: 3,
+            global: 3,
+            differs: false,
+            previous: Some(2),
+        });
+        ctl.sync();
+        assert!(!state.get_line_enabled(), "already on the current line");
+        assert_eq!(state.get_line_back(), "Go back to 2 stars");
     }
 
     #[test]

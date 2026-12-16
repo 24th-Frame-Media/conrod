@@ -379,6 +379,20 @@ impl Api {
         self.call("regroup", json!({ "jobId": job_id }))
     }
 
+    /// What the library's reject line would change in this album (`apply`
+    /// false), or change it; `restore` goes back to the album's earlier line.
+    pub fn recull(&self, job_id: i64, apply: bool, restore: bool) -> anyhow::Result<Value> {
+        self.call(
+            "recull",
+            json!({ "jobId": job_id, "apply": apply, "restore": restore }),
+        )
+    }
+
+    /// The album's reject line beside the library's.
+    pub fn reject_line(&self, job_id: i64) -> anyhow::Result<Value> {
+        self.call("reject_line", json!({ "jobId": job_id }))
+    }
+
     /// Measure each frame's composition from its thumbnail.
     pub fn composition(&self, job_id: i64) -> anyhow::Result<Value> {
         self.call("composition", json!({ "jobId": job_id }))
@@ -728,6 +742,8 @@ mod tests {
         "taste_rank",
         "group",
         "regroup",
+        "recull",
+        "reject_line",
         "rerun_stage",
         "stage_pause",
         "stage_skip",
@@ -833,6 +849,8 @@ mod tests {
         ("taste_rank", |api| api.taste_rank(1, false)),
         ("group", |api| api.group(1)),
         ("regroup", |api| api.regroup(1)),
+        ("recull", |api| api.recull(1, false, false)),
+        ("reject_line", |api| api.reject_line(1)),
         ("rerun_stage", |api| {
             api.rerun_stage(1, "detect", false, None)
         }),

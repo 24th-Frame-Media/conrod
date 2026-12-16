@@ -21,6 +21,7 @@ pub mod library;
 pub mod lightroom;
 pub mod lightroom_import;
 pub mod loupe_ctl;
+pub mod reject_line;
 pub mod review;
 pub mod review_sheets;
 pub mod review_top;

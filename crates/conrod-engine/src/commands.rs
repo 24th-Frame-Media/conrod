@@ -415,6 +415,20 @@ pub struct UpdateJobSettingsArgs {
     pub patch: Map<String, Value>,
 }
 
+/// `recull`: what the current reject line would do to an album, or do it.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecullArgs {
+    #[serde(deserialize_with = "positive")]
+    pub job_id: i64,
+    /// False only counts; true moves the frames.
+    #[serde(default)]
+    pub apply: bool,
+    /// Go back to the line the album had before its last change.
+    #[serde(default)]
+    pub restore: bool,
+}
+
 /// One album, or every album when `jobId` is left out.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -653,6 +667,11 @@ pub enum Command {
     Group(JobArgs),
     /// The old name for `group`, kept so an older window still works.
     Regroup(JobArgs),
+    /// Put the current reject line on a scanned album and re-decide the cull
+    /// from the stored scores, without reading a photo.
+    Recull(RecullArgs),
+    /// The album's reject line beside the library's.
+    RejectLine(JobArgs),
     /// Run one pipeline stage again on a finished album, on demand: detect,
     /// rate, identify, moments or pick. Only that stage runs; the rest stays.
     RerunStage(RerunStageArgs),

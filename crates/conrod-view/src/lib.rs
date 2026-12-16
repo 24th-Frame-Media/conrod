@@ -59,6 +59,7 @@ pub mod preset_policy;
 pub mod progress_cache;
 pub mod progress_words;
 pub mod rerun;
+pub mod reject_line;
 pub mod review;
 pub mod run_snapshot;
 pub mod scan;

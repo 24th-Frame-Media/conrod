@@ -1306,6 +1306,14 @@ impl Desktop {
             Command::TasteRank(a) => crate::taste::taste_rank(self, a.job_id, a.force),
             Command::Group(a) => crate::passes::group(self, a.job_id),
             Command::Regroup(a) => self.regroup(a.job_id),
+            Command::RejectLine(a) => crate::recull::line(self, a.job_id),
+            Command::Recull(a) => {
+                let out = crate::recull::recull(self, a.job_id, a.apply, a.restore)?;
+                if out["applied"] == true {
+                    self.hub.note("Library changed: recull".to_string());
+                }
+                Ok(out)
+            }
             Command::RerunStage(a) => {
                 crate::rerun::rerun_stage(self, a.job_id, a.stage, a.full, a.scope.as_deref())
             }

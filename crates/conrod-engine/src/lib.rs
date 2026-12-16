@@ -143,6 +143,7 @@ mod pantest;
 pub mod passes;
 pub mod progress;
 pub mod region_training;
+pub mod recull;
 pub mod rerun;
 pub mod rescore;
 pub mod review_types;

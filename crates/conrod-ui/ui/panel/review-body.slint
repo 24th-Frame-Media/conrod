@@ -100,6 +100,13 @@ export global ReviewBodyState {
     in-out property <string> identify-models: "";
     /// The identify progress, 0-100.
     in-out property <int> identify-bar: 0;
+    /// The quiet note that this album rejects under another line than the
+    /// library's: its words, and whether the change is under way.
+    in-out property <bool> line-visible: false;
+    in-out property <string> line-title: "";
+    in-out property <string> line-text: "";
+    in-out property <string> line-action: "";
+    in-out property <bool> line-busy: false;
 
     // ── the grid host ──────────────────────────────────────────────
     in-out property <bool> loading: false;
@@ -377,7 +384,7 @@ component Banner inherits Rectangle {
     in property <string> models;
     in property <image> icon;
     callback acted();
-    height: content.preferred-height + 2 * Theme.space-3;
+    height: content.preferred-height;
     border-radius: Theme.radius-lg;
     border-width: 1px;
     border-color: Theme.border;
@@ -704,6 +711,21 @@ export component ReviewBody inherits Rectangle {
                 action: @tr("Skip");
                 percent: ReviewBodyState.identify-bar;
                 acted => { ReviewBodyState.banner-action("skip-identify"); }
+            }
+        }
+
+        // ── The reject line note ───────────────────────────────────
+        if ReviewBodyState.line-visible && !ReviewBodyState.scanning && !ReviewBodyState.identifying: HorizontalLayout {
+            padding-left: Theme.space-4;
+            padding-right: Theme.space-4;
+            padding-top: Theme.space-2;
+            Banner {
+                horizontal-stretch: 1;
+                icon: ReviewBodyState.line-busy ? @image-url("../icons/spinner-arc.svg") : @image-url("../icons/eye.svg");
+                title: ReviewBodyState.line-title;
+                text: ReviewBodyState.line-text;
+                action: ReviewBodyState.line-busy ? "" : ReviewBodyState.line-action;
+                acted => { ReviewBodyState.banner-action("reject-line"); }
             }
         }
 

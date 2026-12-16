@@ -227,7 +227,7 @@ pub(crate) fn mock_settings() -> Value {
             "include_trucks": false,
             "vlm_pack": "vehicles", "model_size": "auto",
             "sharp_at": 0.8, "blurred_below": 0.5, "blur_strictness": "moderate",
-            "entry_list": "", "auto_reject_below_stars": 0, "cull_blurred": true,
+            "entry_list": "", "auto_reject_below_stars": 3, "cull_blurred": true,
             "cull_exposure": true, "burst_gap": 1.5,
         }),
         json!({
@@ -437,6 +437,9 @@ fn make_db(frames: usize, images: &Library, os: &str) -> Db {
             1_783_000_000,
         ),
     ];
+    // An album scanned before the line went up: it keeps the line it had.
+    let mut jobs = jobs;
+    jobs[1]["settings_json"] = json!(json!({ "auto_reject_below_stars": 2 }).to_string());
     let known = mock_known();
     Db {
         jobs,
@@ -1604,8 +1607,19 @@ impl Mock {
         let count = frames.unwrap_or(64).max(8);
         let images = Library::new(root, FIRST_ID, count);
         let os = mock_os();
+        let mut db = make_db(count, &images, os);
+        // A look at the reject line note on the album the page opens on.
+        if let Some(job) = std::env::var("CONROD_MOCK_OLD_LINE_ALBUM")
+            .ok()
+            .and_then(|id| id.parse::<i64>().ok())
+        {
+            if let Some(at) = position(&db.jobs, "id", job) {
+                db.jobs[at]["settings_json"] =
+                    json!(json!({ "auto_reject_below_stars": 2 }).to_string());
+            }
+        }
         let inner = Inner {
-            db: make_db(count, &images, os),
+            db,
             ingest: None,
             install: None,
             checking_until: None,
@@ -1990,6 +2004,23 @@ fn get_i64(value: &Value, key: &str) -> i64 {
         .get(key)
         .and_then(|value| value.as_i64().or_else(|| value.as_f64().map(|n| n as i64)))
         .unwrap_or(0)
+}
+
+/// An album's reject line, the library's, and the album's earlier one.
+fn reject_lines(db: &Db, job: i64) -> (i64, i64, Option<i64>) {
+    let global = get_i64(&db.settings, "auto_reject_below_stars");
+    let stored: Value = position(&db.jobs, "id", job)
+        .and_then(|at| db.jobs[at]["settings_json"].as_str())
+        .and_then(|text| serde_json::from_str(text).ok())
+        .unwrap_or(Value::Null);
+    let here = stored
+        .get("auto_reject_below_stars")
+        .and_then(Value::as_i64)
+        .unwrap_or(global);
+    let previous = stored
+        .pointer("/recull_previous/auto_reject_below_stars")
+        .and_then(Value::as_i64);
+    (here, global, previous)
 }
 
 fn position(items: &[Value], key: &str, wanted: i64) -> Option<usize> {
@@ -2607,6 +2638,57 @@ impl EngineApi for Mock {
             }
             "scan_status" => scan_status(&inner.db, inner.ingest.as_ref(), &a),
             "jobs" => Value::Array(inner.db.jobs.clone()),
+            "reject_line" => {
+                let (here, global, previous) = reject_lines(&inner.db, get_i64(&a, "jobId"));
+                json!({
+                    "jobId": get_i64(&a, "jobId"), "albumStars": here, "globalStars": global,
+                    "differs": here != global, "previousStars": previous,
+                    "previousDiffers": previous.is_some_and(|line| line != here),
+                })
+            }
+            "recull" => {
+                let job = get_i64(&a, "jobId");
+                let apply = a["apply"] == json!(true);
+                let (here, global, previous) = reject_lines(&inner.db, job);
+                let want = if a["restore"] == json!(true) {
+                    previous.ok_or_else(|| anyhow::anyhow!("There is no earlier reject line to go back to"))?
+                } else {
+                    global
+                };
+                // The frames the line moves: the ones no hand has touched.
+                let touched = |frame: &Value| {
+                    !frame["manual_stars"].is_null()
+                        || get_i64(frame, "rejected") == 1
+                        || get_i64(frame, "picked") == 1
+                };
+                let moves = |frame: &Value| {
+                    let stars = conrod_view::review::stars_for(frame["rating"].as_f64());
+                    (stars < here) != (stars < want)
+                };
+                let changed = inner.db.frames.iter().filter(|f| !touched(f) && moves(f)).count();
+                let left = inner.db.frames.iter().filter(|f| touched(f)).count();
+                let applied = apply && want != here;
+                if applied {
+                    if let Some(at) = position(&inner.db.jobs, "id", job) {
+                        let mut next: Map<String, Value> = inner.db.jobs[at]["settings_json"]
+                            .as_str()
+                            .and_then(|text| serde_json::from_str(text).ok())
+                            .unwrap_or_default();
+                        next.insert("auto_reject_below_stars".into(), json!(want));
+                        next.insert(
+                            "recull_previous".into(),
+                            json!({ "auto_reject_below_stars": here }),
+                        );
+                        inner.db.jobs[at]["settings_json"] = json!(Value::Object(next).to_string());
+                    }
+                }
+                json!({
+                    "jobId": job, "applied": applied, "differs": want != here,
+                    "albumStars": here, "targetStars": want, "globalStars": global,
+                    "changed": changed, "left": left,
+                    "undoStars": if applied { Some(here) } else { previous },
+                })
+            }
             "preset_policy" => {
                 let preset = preset_of(a["preset"].as_str().unwrap_or("mix"));
                 let given = overrides(a.get("overrides"));
@@ -3295,6 +3377,33 @@ mod tests {
 
     fn call(action: &str, args: Value) -> Value {
         mock().call(action, args).expect("the mock engine answers")
+    }
+
+    #[test]
+    fn the_mock_moves_an_old_album_onto_the_library_line_and_back() {
+        let lines = |job| call("reject_line", json!({ "jobId": job }));
+        assert_eq!(lines(1)["differs"], json!(false), "a new album follows the library");
+        let old = lines(2);
+        assert_eq!((old["albumStars"].as_i64(), old["globalStars"].as_i64()), (Some(2), Some(3)));
+        assert_eq!(old["differs"], json!(true));
+
+        let count = call("recull", json!({ "jobId": 2 }));
+        assert_eq!(count["applied"], json!(false));
+        let changed = count["changed"].as_u64().unwrap();
+        assert!(changed > 0, "some 2-star frames sit under the new line: {count}");
+        assert_eq!(lines(2)["albumStars"], json!(2), "counting changes nothing");
+
+        let done = call("recull", json!({ "jobId": 2, "apply": true }));
+        assert_eq!(done["applied"], json!(true));
+        assert_eq!(done["changed"].as_u64(), Some(changed));
+        let after = lines(2);
+        assert_eq!(after["albumStars"], json!(3));
+        assert_eq!(after["differs"], json!(false));
+        assert_eq!(after["previousStars"], json!(2));
+
+        let back = call("recull", json!({ "jobId": 2, "apply": true, "restore": true }));
+        assert_eq!(back["applied"], json!(true));
+        assert_eq!(lines(2)["albumStars"], json!(2));
     }
 
     /// `mock.ts` `review`: `{ frames: db.frames, detections: db.dets }` for the

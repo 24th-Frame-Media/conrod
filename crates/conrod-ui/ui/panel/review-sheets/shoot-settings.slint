@@ -16,7 +16,7 @@
 
 import { Theme } from "../../theme.slint";
 import {
-    Checkbox, NumberField, Select, Sheet,
+    Button, ButtonKind, Checkbox, NumberField, Select, Sheet, Spinner,
 } from "../../controls.slint";
 import { GroupingFields } from "shoot-settings-grouping.slint";
 
@@ -83,6 +83,17 @@ export global ShootSettingsState {
     /// How likely a moment must be before it counts.
     in-out property <float> moments: 0.85;
 
+    /// The reject line: the row is hidden until the engine has told the album's
+    /// line and the library's. `line-back` is the label that undoes the last
+    /// change, empty when there is nothing to go back to.
+    in-out property <bool> line-visible: false;
+    in-out property <string> line-label: "";
+    in-out property <string> line-hint: "";
+    in-out property <bool> line-enabled: false;
+    in-out property <string> line-back: "";
+    in-out property <bool> line-busy: false;
+    in-out property <string> line-error: "";
+
     /// The identify steps: OCR, and the vision model with the album's choice.
     in-out property <bool> identify-ocr: true;
     in-out property <bool> vision: true;
@@ -119,6 +130,8 @@ export global ShootSettingsState {
     /// A folded heading was opened or closed: its title.
     callback policy-folded(string);
     callback blur-picked(int);
+    callback line-use();
+    callback line-undo();
     callback scope-picked(int);
     callback moments-changed(float);
     callback ocr-toggled(bool);
@@ -436,6 +449,51 @@ export component ShootSettingsSheet inherits Rectangle {
                     accessible-role: none;
                     text: @tr("How much softness to accept before a photo loses stars. Changing it re-rates this album.");
                     color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                    height: self.preferred-height;
+                }
+            }
+
+            // ── Reject line ────────────────────────────────────────────
+            if ShootSettingsState.line-visible: VerticalLayout {
+                spacing: Theme.space-2;
+                FieldLabel {
+                    text: @tr("Reject line");
+                }
+                HorizontalLayout {
+                    spacing: Theme.space-2;
+                    alignment: start;
+                    cross-axis-alignment: center;
+                    Button {
+                        text: ShootSettingsState.line-label;
+                        kind: ButtonKind.secondary;
+                        enabled: ShootSettingsState.line-enabled && !ShootSettingsState.line-busy && !ShootSettingsState.saving;
+                        clicked => { ShootSettingsState.line-use(); }
+                    }
+                    if ShootSettingsState.line-back != "": Button {
+                        text: ShootSettingsState.line-back;
+                        kind: ButtonKind.ghost;
+                        enabled: !ShootSettingsState.line-busy && !ShootSettingsState.saving;
+                        clicked => { ShootSettingsState.line-undo(); }
+                    }
+                    if ShootSettingsState.line-busy: Spinner {
+                        running: true;
+                        label: @tr("Updating the reject line");
+                    }
+                }
+                Text {
+                    accessible-role: none;
+                    text: ShootSettingsState.line-hint;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                    height: self.preferred-height;
+                }
+                if ShootSettingsState.line-error != "": Text {
+                    accessible-role: text;
+                    text: ShootSettingsState.line-error;
+                    color: Theme.warn-red;
                     font-size: Theme.font-xs;
                     wrap: word-wrap;
                     height: self.preferred-height;
