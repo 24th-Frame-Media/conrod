@@ -837,7 +837,7 @@ impl Default for Settings {
             sharp_at: SHARP_AT,
             blurred_below: BLURRED_BELOW,
             focus_scale: FOCUS_SCALE,
-            auto_reject_below_stars: 2,
+            auto_reject_below_stars: 3,
             import_existing_ratings: true,
             cull_blurred: true,
             cull_exposure: true,
@@ -1729,6 +1729,20 @@ mod tests {
         )
         .unwrap();
         assert_eq!(Settings::load(&path).burst_gap, 4.0);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_reject_line_defaults_to_three_stars_and_a_stored_two_stays() {
+        assert_eq!(Settings::default().auto_reject_below_stars, 3);
+        let root = std::env::temp_dir().join(format!("conrod-reject-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("settings.json");
+        std::fs::write(&path, r#"{"auto_reject_below_stars": 2, "focus_scale": 3}"#).unwrap();
+        assert_eq!(Settings::load(&path).auto_reject_below_stars, 2);
+        std::fs::write(&path, r#"{"focus_scale": 3}"#).unwrap();
+        assert_eq!(Settings::load(&path).auto_reject_below_stars, 3);
         std::fs::remove_dir_all(&root).unwrap();
     }
 

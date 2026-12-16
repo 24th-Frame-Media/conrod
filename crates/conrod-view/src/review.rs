@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 use serde_json::Value;
 
 use crate::entry_check::{entry_state, number_cars, number_key, number_who, vehicle_name};
-use crate::i18n::t;
+use crate::i18n::{t, tn};
 use crate::moments::sure_tags;
 use crate::stacks::{decision_of, group_key_of, keeper_ids, FrameFact};
 use crate::taste::taste_order;
@@ -685,7 +685,9 @@ pub fn why_note(frame: &Frame, dets: &[Detection], burst_size: usize) -> Option<
         .any(|detection| detection.panning.unwrap_or(0) != 0);
     let verdict = main.rating_verdict.as_deref().unwrap_or("");
     let pick = main.burst_pick.unwrap_or(0) != 0 || frame.burst_pick.unwrap_or(0) != 0;
-    if pick {
+    let stars = subject_stars(main);
+    let under_keeper = verdict != "good" && (stars > 0 && stars < 3 || verdict == "poor");
+    if pick && !under_keeper {
         return Some(if burst_size > 1 {
             match named {
                 Some(named) => t(
@@ -708,6 +710,39 @@ pub fn why_note(frame: &Frame, dets: &[Detection], burst_size: usize) -> Option<
             None => t("Sharp photo.", None, None),
         });
     }
+    if under_keeper {
+        // Kept only because the reject line sits below it: say how soft it
+        // is rather than call it sharp.
+        let count = stars.max(1);
+        let stars = tn(
+            "{n} star",
+            "{n} stars",
+            count as f64,
+            Some(&[("n", count.to_string())]),
+            None,
+        );
+        let vars = [("name", name), ("stars", stars)];
+        let blurred = verdict == "poor" || count == 1;
+        return Some(if panned {
+            t(
+                "Kept: {name} is blurred against a panning background ({stars}), but not under your reject line.",
+                Some(&vars),
+                None,
+            )
+        } else if blurred {
+            t(
+                "Kept: {name} is blurred ({stars}), but not under your reject line.",
+                Some(&vars),
+                None,
+            )
+        } else {
+            t(
+                "Kept: {name} is a little soft ({stars}), but not under your reject line.",
+                Some(&vars),
+                None,
+            )
+        });
+    }
     if panned {
         return Some(t(
             "Kept: {name} is blurred against a panning background.",
@@ -720,6 +755,15 @@ pub fn why_note(frame: &Frame, dets: &[Detection], burst_size: usize) -> Option<
         Some(&[("name", name)]),
         None,
     ))
+}
+
+/// The stars a subject earned: its own count, else what its rating reads as.
+/// 0 when neither was measured.
+fn subject_stars(detection: &Detection) -> i64 {
+    detection
+        .stars
+        .filter(|stars| *stars > 0)
+        .unwrap_or_else(|| stars_for(detection.rating))
 }
 
 const GROUP_AGREEMENT_LOW: f64 = 0.5;
@@ -1829,6 +1873,66 @@ mod tests {
             why_note(&kept, &[detection], 1).as_deref(),
             Some("Sharp photo: the #32 car.")
         );
+    }
+
+    fn kept_note(stars: i64, verdict: &str, panning: i64, pick: i64) -> Option<String> {
+        let frame = Frame {
+            id: 2,
+            ..Frame::default()
+        };
+        let detection = Detection {
+            id: 1,
+            image_id: 2,
+            region_type: Some("vehicle".into()),
+            stars: Some(stars),
+            rating_verdict: Some(verdict.into()),
+            panning: Some(panning),
+            burst_pick: Some(pick),
+            ..Detection::default()
+        };
+        why_note(&frame, &[detection], 1)
+    }
+
+    #[test]
+    fn a_kept_two_star_subject_is_called_soft_not_sharp() {
+        assert_eq!(
+            kept_note(2, "fair", 0, 0).as_deref(),
+            Some("Kept: the car is a little soft (2 stars), but not under your reject line.")
+        );
+        assert_eq!(
+            kept_note(1, "poor", 0, 0).as_deref(),
+            Some("Kept: the car is blurred (1 star), but not under your reject line.")
+        );
+    }
+
+    #[test]
+    fn a_kept_three_star_subject_is_sharp_enough_and_a_good_one_is_a_sharp_photo() {
+        assert_eq!(
+            kept_note(3, "fair", 0, 0).as_deref(),
+            Some("Kept: the car is sharp enough.")
+        );
+        assert_eq!(kept_note(4, "good", 0, 0).as_deref(), Some("Sharp photo."));
+    }
+
+    #[test]
+    fn a_panned_keeper_says_its_stars_when_they_are_under_three() {
+        assert_eq!(
+            kept_note(2, "fair", 1, 0).as_deref(),
+            Some("Kept: the car is blurred against a panning background (2 stars), but not under your reject line.")
+        );
+        assert_eq!(
+            kept_note(3, "fair", 1, 0).as_deref(),
+            Some("Kept: the car is blurred against a panning background.")
+        );
+    }
+
+    #[test]
+    fn a_burst_pick_under_three_stars_is_not_called_a_sharp_photo() {
+        assert_eq!(
+            kept_note(2, "fair", 0, 1).as_deref(),
+            Some("Kept: the car is a little soft (2 stars), but not under your reject line.")
+        );
+        assert_eq!(kept_note(4, "good", 0, 1).as_deref(), Some("Sharp photo."));
     }
 
     #[test]

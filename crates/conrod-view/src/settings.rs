@@ -402,7 +402,7 @@ pub static FIELDS: [Field; 62] = [
         "auto_reject_below_stars",
         "Auto-reject below (stars)",
         FieldKind::Number,
-        Some("0 never rejects on its own."),
+        Some("A subject earning fewer stars than this is rejected. 0 never rejects on its own."),
     ),
     field(
         "cull_blurred",

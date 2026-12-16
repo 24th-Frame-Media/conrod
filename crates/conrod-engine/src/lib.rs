@@ -2162,6 +2162,30 @@ mod tests {
     }
 
     #[test]
+    fn the_default_settings_cull_a_two_star_subject_and_keep_a_three_star_one() {
+        let cfg = Settings::default();
+        let reason = |stars: u8| subject_cull_reason(&cfg, false, stars, "fair", false, None);
+        assert_eq!(reason(2), "2 stars");
+        assert_eq!(reason(1), "1 star");
+        assert_eq!(reason(3), "");
+        assert_eq!(rider_cull_reason(2, &cfg), "2 stars");
+        assert_eq!(rider_cull_reason(3, &cfg), "");
+        let kept = Settings {
+            auto_reject_below_stars: 2,
+            ..Settings::default()
+        };
+        assert_eq!(
+            subject_cull_reason(&kept, false, 2, "fair", false, None),
+            ""
+        );
+        assert_eq!(
+            subject_cull_reason(&cfg, true, 2, "fair", false, None),
+            "",
+            "a condition report ignores the star line"
+        );
+    }
+
+    #[test]
     fn a_pool_says_when_a_lane_has_to_wait_for_a_session() {
         use std::sync::atomic::AtomicU32;
         let pool = Pool::new(vec![1u8]);

@@ -13,7 +13,7 @@
       "loaded": {
         "analysis_workers": 3,
         "anthropic_key_kind": "auto",
-        "auto_reject_below_stars": 2,
+        "auto_reject_below_stars": 3,
         "blurred_below": 0.606,
         "burst_gap": 4.0,
         "burst_second_look": true,
@@ -116,7 +116,7 @@
       "loaded": {
         "analysis_workers": 3,
         "anthropic_key_kind": "auto",
-        "auto_reject_below_stars": 2,
+        "auto_reject_below_stars": 3,
         "blurred_below": 0.606,
         "burst_gap": 4.0,
         "burst_second_look": true,
@@ -223,7 +223,7 @@
       "loaded": {
         "analysis_workers": 3,
         "anthropic_key_kind": "auto",
-        "auto_reject_below_stars": 2,
+        "auto_reject_below_stars": 3,
         "blurred_below": 0.606,
         "burst_gap": 4.0,
         "burst_second_look": true,
@@ -329,7 +329,7 @@
       "loaded": {
         "analysis_workers": 3,
         "anthropic_key_kind": "auto",
-        "auto_reject_below_stars": 2,
+        "auto_reject_below_stars": 3,
         "blurred_below": 0.3,
         "burst_gap": 4.0,
         "burst_second_look": true,
@@ -436,7 +436,7 @@
       "loaded": {
         "analysis_workers": 3,
         "anthropic_key_kind": "auto",
-        "auto_reject_below_stars": 2,
+        "auto_reject_below_stars": 3,
         "blurred_below": 0.606,
         "burst_gap": 4.0,
         "burst_second_look": true,
@@ -542,7 +542,7 @@
       "loaded": {
         "analysis_workers": 3,
         "anthropic_key_kind": "auto",
-        "auto_reject_below_stars": 2,
+        "auto_reject_below_stars": 3,
         "blurred_below": 0.606,
         "burst_gap": 4.0,
         "burst_second_look": true,
@@ -654,7 +654,7 @@
       "loaded": {
         "analysis_workers": 3,
         "anthropic_key_kind": "auto",
-        "auto_reject_below_stars": 2,
+        "auto_reject_below_stars": 3,
         "blurred_below": 0.606,
         "burst_gap": 4.0,
         "burst_second_look": true,
@@ -751,7 +751,7 @@
   "defaults": {
     "analysis_workers": 3,
     "anthropic_key_kind": "auto",
-    "auto_reject_below_stars": 2,
+    "auto_reject_below_stars": 3,
     "blurred_below": 0.606,
     "burst_gap": 4.0,
     "burst_second_look": true,
