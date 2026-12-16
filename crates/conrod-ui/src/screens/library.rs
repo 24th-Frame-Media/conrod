@@ -762,7 +762,10 @@ impl LibraryCtl {
             .collect();
         for id in &stuck {
             self.held.borrow_mut().remove(id);
-            self.set_cover_loading(*id, false);
+            // A lookup still out on its worker is still a wait.
+            if !self.resolving.borrow().contains(id) {
+                self.set_cover_loading(*id, false);
+            }
         }
         if !stuck.is_empty() {
             self.request_covers();

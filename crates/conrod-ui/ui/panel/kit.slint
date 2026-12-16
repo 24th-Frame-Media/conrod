@@ -13,7 +13,7 @@ import {
     StrictnessSlider, Chip, ChipTone, ChipRun, FilterBar, ChipData, RangeFacet, ProgressBar,
     StackedBar, HBar, Section, SectionStack, Tabs, Card, EmptyState, ScrollPane,
     DragEdge, Sheet, SheetRow, ConfirmSheet, ToastNote, ToastHost, Pill, PillKind, Stars,
-    Spinner, KeyHint,
+    Loading, LoadingSize, Spinner, KeyHint,
 } from "../controls.slint";
 
 /// What the gallery shows and what its actions come to. The sample models are
@@ -470,6 +470,23 @@ export component KitPage inherits Rectangle {
                                 color: Theme.text-secondary;
                                 font-size: Theme.font-xs;
                                 vertical-alignment: center;
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: Theme.space-3;
+                            alignment: start;
+                            for kind[i] in [LoadingSize.inline, LoadingSize.card, LoadingSize.page]: Rectangle {
+                                width: i == 0 ? 80px : 130px;
+                                height: 96px;
+                                background: Theme.surface;
+                                border-radius: Theme.radius-md;
+                                border-width: 1px;
+                                border-color: Theme.border;
+                                Loading {
+                                    loading: true;
+                                    size: kind;
+                                    label: i == 0 ? "" : i == 1 ? @tr("Loading cover") : @tr("Loading this album…");
+                                }
                             }
                         }
                     }

@@ -1599,6 +1599,7 @@ impl Mock {
     /// browser mock's 64 when `--frames` is absent) and, for the pages the
     /// browser mock started a run on, the ingest simulator.
     pub fn new(frames: Option<usize>, page: &str) -> Arc<Mock> {
+        SLOW_START.get_or_init(std::time::Instant::now);
         let root = std::env::temp_dir().join("conrod-mock").join("images");
         let count = frames.unwrap_or(64).max(8);
         let images = Library::new(root, FIRST_ID, count);
@@ -3016,11 +3017,13 @@ impl EngineApi for Mock {
     }
 
     fn cover_path(&self, job: i64, _full: bool) -> Option<PathBuf> {
+        slow("CONROD_MOCK_SLOW_COVER_MS");
         // `cover` in the browser mock: `photo((jobId || 1) - 1)`.
         Some(PathBuf::from(self.images.thumb(FIRST_ID + job.max(1) - 1)))
     }
 
     fn review(&self, job: i64) -> anyhow::Result<ReviewPayload> {
+        slow("CONROD_MOCK_SLOW_REVIEW_MS");
         Ok(self.review_payload(job))
     }
 
@@ -3232,6 +3235,25 @@ fn global_stats(jobs: &[Value]) -> Value {
 
 /// A finished start-up, so the splash never waits for an engine that will not
 /// open. The steps are the real engine's five.
+/// `CONROD_MOCK_SLOW_REVIEW_MS` and `CONROD_MOCK_SLOW_COVER_MS` make the mock's
+/// album and cover reads take that long, so the loading states can be looked
+/// at; `CONROD_MOCK_SLOW_AFTER_MS` leaves the start-up alone for that long
+/// after the mock is built.
+static SLOW_START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
+fn slow(var: &str) {
+    let start = *SLOW_START.get_or_init(std::time::Instant::now);
+    let millis = |name: &str| {
+        std::env::var(name)
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok())
+    };
+    let Some(ms) = millis(var) else { return };
+    if start.elapsed().as_millis() as u64 >= millis("CONROD_MOCK_SLOW_AFTER_MS").unwrap_or(0) {
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+    }
+}
+
 fn startup_ready() -> Value {
     let step = |id: &str, label: &str| {
         json!({

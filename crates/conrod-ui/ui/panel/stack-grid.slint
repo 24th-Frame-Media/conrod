@@ -148,7 +148,9 @@ export global StacksState {
 // A small badge over the cover: words on a dark plate.
 component MarkPill inherits Rectangle {
     in property <string> text;
-    in property <color> ink: Theme.text-secondary;
+    // The cover is a photograph, as bright in Light as in Charcoal: the words
+    // are the overlay's, not the page's, or they vanish on the dark plate.
+    in property <color> ink: Theme.overlay-dim;
     in property <color> plate: #0000008c;
     height: 16px;
     width: words.preferred-width + 2 * Theme.space-2;
