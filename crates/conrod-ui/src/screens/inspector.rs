@@ -207,6 +207,10 @@ pub struct InspectorCtl {
     instance: u64,
     engine: Option<Arc<dyn EngineApi>>,
     exec: Option<Exec>,
+    /// Tests read on an album move and for an unknown frame in place: the
+    /// testing backend has no event loop to deliver a worker's reply. The
+    /// tests of the async path turn this off.
+    sync_reads: Cell<bool>,
     state: RefCell<State>,
     /// The detections panel's controller, kept alive while it is hosted.
     detections: RefCell<Option<Rc<detections_ctl::DetectionsCtl>>>,
@@ -221,6 +225,9 @@ pub struct InspectorCtl {
     /// token.
     payload_inflight: Cell<bool>,
     payload_token: Cell<u64>,
+    /// A frame the host named before the payload holding it landed: shown
+    /// when the read that is on its way applies.
+    pending_frame: Cell<Option<i64>>,
     /// Local marks applied since a periodic read started: a reply older than
     /// one must not overwrite them.
     edit_seq: Cell<u64>,
@@ -284,6 +291,7 @@ impl InspectorCtl {
             instance: next_instance(),
             engine,
             exec,
+            sync_reads: Cell::new(cfg!(test)),
             state: RefCell::new(State {
                 job,
                 settings,
@@ -300,6 +308,7 @@ impl InspectorCtl {
             payload_at: Cell::new(Instant::now()),
             payload_inflight: Cell::new(false),
             payload_token: Cell::new(0),
+            pending_frame: Cell::new(None),
             edit_seq: Cell::new(0),
             thumbs,
             events,
@@ -438,7 +447,15 @@ impl InspectorCtl {
         }
         if self.frame(id).is_none() {
             // The pick may belong to the album the shell has just opened,
-            // arriving before the throttled re-read below noticed the move.
+            // arriving before the re-read noticed the move. Read it off the
+            // window's thread and show the frame when the payload lands.
+            if self.exec.is_some() && !self.sync_reads.get() {
+                self.pending_frame.set(Some(id));
+                if !self.payload_inflight.get() {
+                    self.refresh_payload_soon();
+                }
+                return;
+            }
             self.refresh_payload();
         }
         if self.frame(id).is_none() {
@@ -631,6 +648,21 @@ impl InspectorCtl {
         if !self.visible() || self.payload_inflight.get() {
             return;
         }
+        self.read_payload_async();
+    }
+
+    /// A read the pane needs now (the album moved, or a frame of another one
+    /// was named): still off the window's thread, and it supersedes any
+    /// periodic read already out.
+    fn refresh_payload_soon(&self) {
+        if self.sync_reads.get() {
+            self.refresh_payload();
+            return;
+        }
+        self.read_payload_async();
+    }
+
+    fn read_payload_async(&self) {
         let Some(job_id) = self.selected_job() else {
             return;
         };
@@ -717,6 +749,11 @@ impl InspectorCtl {
             return false;
         }
         self.apply_loaded(job_id, loaded);
+        if let Some(id) = self.pending_frame.take() {
+            if self.frame(id).is_some() {
+                self.set_frame(id);
+            }
+        }
         true
     }
 
@@ -1177,8 +1214,8 @@ impl InspectorCtl {
             // PAYLOAD_REFRESH left the pane on the previous album's first
             // frame for up to 4 s. That switch is rare; the recurring read
             // runs on the command pool.
-            if self.album_moved() {
-                self.refresh_payload();
+            if self.album_moved() && !self.payload_inflight.get() {
+                self.refresh_payload_soon();
             }
             if self.payload_at.get().elapsed() >= PAYLOAD_REFRESH {
                 self.payload_at.set(Instant::now());
@@ -1353,6 +1390,45 @@ fn wire(ctl: &Rc<InspectorCtl>) {
 /// snapshot runs (`--mock`, or any `--state`), where the compact-window
 /// default would hide it. `adopt` is adoption's shared `bootstrap` and
 /// album payload; without it (a direct install) the pane reads its own.
+/// Review changed a mark on `frame` (a key, a pill, an undo): put the same
+/// marks on the pane's own copy at once, so its stars and pick state agree
+/// with the grid chip instead of waiting for the next read of the album.
+pub fn follow_marks(frame: &Frame) {
+    let Some(ctl) = LIVE.with(|live| live.borrow().as_ref().and_then(|weak| weak.upgrade())) else {
+        return;
+    };
+    let changed = {
+        let mut state = ctl.state.borrow_mut();
+        let Some(own) = state
+            .review
+            .frames
+            .iter_mut()
+            .find(|own| own.id == frame.id)
+        else {
+            return;
+        };
+        if own.manual_stars == frame.manual_stars
+            && own.picked == frame.picked
+            && own.rejected == frame.rejected
+        {
+            false
+        } else {
+            own.manual_stars = frame.manual_stars;
+            own.picked = frame.picked;
+            own.rejected = frame.rejected;
+            true
+        }
+    };
+    if !changed {
+        return;
+    }
+    // A read that started before this mark would put the old one back.
+    ctl.edit_seq.set(ctl.edit_seq.get().wrapping_add(1));
+    if ctl.state().selected == frame.id {
+        ctl.rebuild();
+    }
+}
+
 pub fn install(
     app: &App,
     engine: Option<Arc<dyn EngineApi>>,
@@ -1546,6 +1622,27 @@ mod tests {
         assert_eq!(dets.get_total(), 1);
         assert_eq!(dets.get_rows().row_count(), 1);
         assert_eq!(ctl.state().kind, ReviewKind::Motorsport);
+    }
+
+    /// A key pressed on the grid rates the frame in Review's own model: the
+    /// pane's copy follows it at once, so its stars agree with the grid chip
+    /// and the toolbar instead of showing the old rating for up to 4 s.
+    #[test]
+    fn a_rating_made_in_review_shows_in_the_pane_at_once() {
+        let (app, ctl) = install(review());
+        let ui = app.global::<InspectorState>();
+        let before = ui.get_stars();
+        let mut rated = ctl.frame(1).unwrap();
+        rated.manual_stars = Some(if before == 3 { 2 } else { 3 });
+        let edits = ctl.edit_seq.get();
+        follow_marks(&rated);
+        assert_eq!(ui.get_stars(), rated.manual_stars.unwrap() as i32);
+        assert_eq!(ui.get_star_source().as_str(), "By hand");
+        assert_ne!(ctl.edit_seq.get(), edits, "an older read cannot put the old rating back");
+        // The same marks again change nothing.
+        let edits = ctl.edit_seq.get();
+        follow_marks(&rated);
+        assert_eq!(ctl.edit_seq.get(), edits);
     }
 
     #[test]
@@ -1996,8 +2093,38 @@ mod tests {
 
         // The sidebar/Library opens the other album: `Shell.job` moves, and
         // the very next thumb tick reads that album, not the install's job.
+        ctl.sync_reads.set(false);
         app.global::<Shell>().set_job(42);
         ctl.drain();
+        assert!(
+            ctl.payload_inflight.get(),
+            "the album move is read on the pool, not on the window's thread"
+        );
+        assert_eq!(
+            ctl.state().job.get("id").and_then(Value::as_i64),
+            Some(1),
+            "the old album stays up until the reply"
+        );
+        ctl.drain();
+        assert_eq!(ctl.payload_token.get(), 1, "one read for the move, not one per tick");
+        let moved = second_album();
+        let facts = review::build_facts(&moved);
+        let keepers = stacks::keeper_ids(&moved.frames, &facts);
+        let all_stacks = stacks::build_stacks(&moved.frames, &facts, &keepers, &moved.frames, false);
+        assert!(ctl.apply_async_reply(
+            ctl.instance,
+            ctl.payload_token.get(),
+            42,
+            ctl.edit_seq.get(),
+            Some(LoadedPayload {
+                row: Some(json!({ "id": 42, "status": "done" })),
+                review: moved,
+                facts,
+                keepers,
+                stacks: all_stacks,
+                kind: ReviewKind::Motorsport,
+            }),
+        ));
         assert_eq!(
             ctl.state().job.get("id").and_then(Value::as_i64),
             Some(42),

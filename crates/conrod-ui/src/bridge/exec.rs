@@ -35,8 +35,14 @@ pub struct Exec {
 
 impl Exec {
     pub fn new(engine: Arc<dyn EngineApi>) -> Exec {
+        Exec::with_workers(engine, WORKERS)
+    }
+
+    /// A pool of `workers` threads. One worker runs its jobs strictly in the
+    /// order they were sent, which writes that must land in press order need.
+    pub fn with_workers(engine: Arc<dyn EngineApi>, workers: usize) -> Exec {
         let (send, receive) = unbounded::<Job>();
-        let workers = (0..WORKERS)
+        let workers = (0..workers.max(1))
             .map(|n| {
                 let receive: Receiver<Job> = receive.clone();
                 std::thread::Builder::new()

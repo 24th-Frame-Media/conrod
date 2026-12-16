@@ -168,7 +168,7 @@ component MarkPill inherits Rectangle {
 
 // The china-pencil tick: the burst's keeper.
 component KeeperTick inherits Path {
-    in property <color> ink: Theme.keep;
+    in property <color> ink: Theme.overlay-good;
     width: 12px;
     height: 12px;
     viewbox-width: 14;
@@ -184,14 +184,14 @@ component StarPill inherits Rectangle {
     height: 16px;
     width: stars.preferred-width + 2 * Theme.space-2;
     border-radius: Theme.radius-sm;
-    background: #0000008c;
+    background: Theme.overlay-plate;
     stars := Text {
         text: root.thumb.stars-text;
         color: root.thumb.by-hand ? #ececec
-            : root.thumb.verdict == "good" ? Theme.keep
-            : root.thumb.verdict == "fair" ? Theme.warn-yellow
-            : root.thumb.verdict == "poor" ? Theme.cull
-            : Theme.text-secondary;
+            : root.thumb.verdict == "good" ? Theme.overlay-good
+            : root.thumb.verdict == "fair" ? Theme.overlay-warn
+            : root.thumb.verdict == "poor" ? Theme.overlay-bad
+            : Theme.overlay-dim;
         font-size: Theme.font-xs;
         vertical-alignment: center;
     }
@@ -323,7 +323,7 @@ component StackCard inherits Rectangle {
                 x: Theme.space-2;
                 y: Theme.space-2;
                 text: root.card.culled-text;
-                ink: Theme.cull;
+                ink: Theme.overlay-bad;
             }
 
             // Bottom left: one at a time, as React has one.
@@ -334,8 +334,8 @@ component StackCard inherits Rectangle {
                 width: suggest-words.preferred-width + Theme.space-2 + 18px;
                 border-radius: Theme.radius-sm;
                 border-width: 1px;
-                border-color: Theme.suggested.mix(transparent, 0.55);
-                background: #0000008c;
+                border-color: Theme.overlay-good.mix(transparent, 0.55);
+                background: Theme.overlay-plate;
                 KeeperTick {
                     x: Theme.space-1;
                     y: (parent.height - self.height) / 2;
@@ -345,7 +345,7 @@ component StackCard inherits Rectangle {
                     width: parent.width - 16px;
                     height: 100%;
                     text: @tr("Suggested");
-                    color: Theme.suggested;
+                    color: Theme.overlay-good;
                     font-size: Theme.font-xs;
                     vertical-alignment: center;
                 }
@@ -362,10 +362,10 @@ component StackCard inherits Rectangle {
                 border-radius: Theme.radius-sm;
                 border-width: 1px;
                 border-color: #ffffff2e;
-                background: #0000008c;
+                background: Theme.overlay-plate;
                 soft-words := Text {
                     text: @tr("No keeper");
-                    color: Theme.no-keeper;
+                    color: Theme.overlay-dim;
                     font-size: Theme.font-xs;
                     vertical-alignment: center;
                 }
@@ -376,7 +376,7 @@ component StackCard inherits Rectangle {
                 width: self.height;
                 height: 18px;
                 border-radius: Theme.radius-sm;
-                background: #0000008c;
+                background: Theme.overlay-plate;
                 KeeperTick {
                     x: (parent.width - self.width) / 2;
                     y: (parent.height - self.height) / 2;
@@ -585,14 +585,19 @@ export component StackGrid inherits Rectangle {
     /// hidden stacks page never takes the focus from another page's grid.
     in property <bool> active: false;
 
+    // The cards' own width: the sheet less the scroll band, less the 16 px
+    // the drawer already keeps on each side, so a card's ring is never cut by
+    // the edge and the covers line up with the drawer under them.
+    property <length> cards-width: max(0px, self.width - Theme.scrollbar-band - 2 * Theme.space-4);
+
     init => {
         if (root.active) { keys.focus(); }
-        if (root.visible) { StacksState.resized(self.width, self.height); }
+        if (root.visible) { StacksState.resized(root.cards-width, self.height); }
     }
     changed active => { if (root.active) { keys.focus(); } }
-    changed width => { if (root.visible) { StacksState.resized(self.width, self.height); } }
-    changed height => { if (root.visible) { StacksState.resized(self.width, self.height); } }
-    changed visible => { if (root.visible) { StacksState.resized(self.width, self.height); } }
+    changed width => { if (root.visible) { StacksState.resized(root.cards-width, self.height); } }
+    changed height => { if (root.visible) { StacksState.resized(root.cards-width, self.height); } }
+    changed visible => { if (root.visible) { StacksState.resized(root.cards-width, self.height); } }
 
     // The grid's keys, as React's useHotkeys has them for the stacks view.
     keys := FocusScope {
@@ -632,11 +637,17 @@ export component StackGrid inherits Rectangle {
             }
         }
 
-        for card in StacksState.cards: StackCard {
-            card: card;
-            toggled => { keys.focus(); StacksState.card-toggled(card.index); }
-            decided(keep) => { keys.focus(); StacksState.decided(card.lead-id, keep); }
-            picked => { keys.focus(); StacksState.picked(card.lead-id); }
+        Rectangle {
+            x: Theme.space-4;
+            y: 0;
+            width: sheet.width - 2 * Theme.space-4;
+            height: parent.height;
+            for card in StacksState.cards: StackCard {
+                card: card;
+                toggled => { keys.focus(); StacksState.card-toggled(card.index); }
+                decided(keep) => { keys.focus(); StacksState.decided(card.lead-id, keep); }
+                picked => { keys.focus(); StacksState.picked(card.lead-id); }
+            }
         }
 
         StackExpanded {

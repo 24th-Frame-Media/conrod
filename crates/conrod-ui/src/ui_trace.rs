@@ -23,6 +23,16 @@ const TICK: Duration = Duration::from_millis(25);
 const GAP: Duration = Duration::from_millis(150);
 /// A read/apply/rebuild span must be substantial to be logged.
 const SPAN: Duration = Duration::from_millis(150);
+
+/// `CONROD_UI_TRACE_SPAN_MS` lowers the span threshold when hunting a cost
+/// that stays under a person's notice on its own.
+fn span_floor() -> Duration {
+    std::env::var("CONROD_UI_TRACE_SPAN_MS")
+        .ok()
+        .and_then(|ms| ms.parse().ok())
+        .map(Duration::from_millis)
+        .unwrap_or(SPAN)
+}
 /// How often the posted-callback probe asks (one in flight at a time).
 const POST_EVERY: Duration = Duration::from_millis(50);
 
@@ -156,7 +166,7 @@ pub fn span(label: &str, started: Instant, page: &str) {
         return;
     }
     let elapsed = started.elapsed();
-    if elapsed >= SPAN {
+    if elapsed >= span_floor() {
         eprintln!(
             "Conrod trace: span {label} {} ms page={page}",
             elapsed.as_millis()
@@ -198,7 +208,7 @@ impl Drop for TraceSpan {
             return;
         }
         let elapsed = self.started.elapsed();
-        if elapsed >= SPAN {
+        if elapsed >= span_floor() {
             eprintln!(
                 "Conrod trace: span {} {} ms page={}",
                 self.label,

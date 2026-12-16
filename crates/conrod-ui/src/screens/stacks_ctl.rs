@@ -91,7 +91,6 @@ pub struct StacksCtl {
     /// The overscanned row window already bound to the scene. Pixel motion
     /// moves that scene; only crossing this range replaces its cards.
     cards_window: Cell<(usize, usize)>,
-    wheel_target: Cell<Option<(f32, Instant)>>,
     #[cfg(test)]
     card_refreshes: Cell<usize>,
     strip: Rc<VecModel<FilmFrame>>,
@@ -177,7 +176,6 @@ impl StacksCtl {
             layout: RefCell::new(None),
             cards,
             cards_window: Cell::new((0, 0)),
-            wheel_target: Cell::new(None),
             #[cfg(test)]
             card_refreshes: Cell::new(0),
             strip,
@@ -214,10 +212,7 @@ impl StacksCtl {
         }
         {
             let ctl = ctl.clone();
-            state.on_scrolled(move |delta| {
-                ctl.wheel_target.set(None);
-                ctl.scroll_by(delta);
-            });
+            state.on_scrolled(move |delta| ctl.scroll_by(delta));
         }
         {
             let ctl = ctl.clone();
@@ -383,7 +378,6 @@ impl StacksCtl {
     // Only explicit navigation or a geometry change should reveal a stack.
     // Ordinary model refreshes keep the user's scroll position.
     fn settle_at(&self, target: Option<usize>) {
-        self.wheel_target.set(None);
         if self.width.get() <= 0.0 || self.height.get() <= 0.0 {
             return;
         }
@@ -756,17 +750,6 @@ impl StacksCtl {
     }
 
     fn drain(&self) {
-        if let Some((target, start)) = self.wheel_target.get() {
-            let remaining = target - self.scroll.get();
-            let fraction = 1.0 - (-start.elapsed().as_secs_f32() / 0.034).exp();
-            if remaining.abs() < 1.0 || fraction > 0.98 {
-                self.wheel_target.set(None);
-                self.scroll_by(remaining);
-            } else {
-                self.wheel_target.set(Some((target, Instant::now())));
-                self.scroll_by(remaining * fraction);
-            }
-        }
         for event in self.events.try_iter().take(6) {
             self.deliver(event);
         }
@@ -868,19 +851,10 @@ impl StacksCtl {
         }
     }
 
+    /// A wheel step moves the wall by its delta, as the grid and the kit's
+    /// scroll panes do: no easing, so every surface answers a notch alike.
     fn wheel(&self, delta: f32) {
-        // Pixel gestures already arrive at the device's own cadence. Only
-        // interpolate wheel notches; a reversal cancels outstanding travel.
-        let here = self.scroll.get();
-        let target = self.wheel_target.take().map(|(to, _)| to)
-            .filter(|to| (*to - here) * delta > 0.0).unwrap_or(here);
-        if delta.abs() < 48.0 {
-            self.scroll_by(delta);
-        } else {
-            let end = (target + delta).clamp(0.0, self.max_scroll.get());
-            self.scroll_by((end - here) * 0.22);
-            self.wheel_target.set(Some((end, Instant::now())));
-        }
+        self.scroll_by(delta);
     }
 
     fn scroll_by(&self, delta: f32) {
@@ -915,7 +889,6 @@ impl StacksCtl {
 
     /// The scroll that shows stack `index` with the least movement.
     fn reveal(&self, index: usize) {
-        self.wheel_target.set(None);
         let layout = self.layout();
         let next = self.scroll_target(&layout, index).clamp(0.0, self.max_scroll.get());
         if next != self.scroll.get() {
@@ -1343,16 +1316,18 @@ impl StacksCtl {
     /// The album changed under a decision: the stacks, keepers and suggestions
     /// are made again, and the drawer's stack follows if it still exists.
     fn rebuild(&self) {
-        let frames = self.frames.borrow().clone();
-        let facts = self.facts.borrow().clone();
-        let keepers = stacks::keeper_ids(&frames, &facts);
-        let made = build_all(&frames, &facts, &keepers);
-        *self.nav.borrow_mut() = nav_of(&made);
-        *self.stacks.borrow_mut() = made;
-        *self.keepers.borrow_mut() = keepers.clone();
-        *self.suggestions.borrow_mut() = stacks::suggestion_sizes(&frames, &facts);
-        *self.soft.borrow_mut() = stacks::soft_bursts(&frames, &facts);
-        *self.ranks.borrow_mut() = review::burst_rank_map(&frames, &keepers);
+        {
+            let frames = self.frames.borrow();
+            let facts = self.facts.borrow();
+            let keepers = stacks::keeper_ids(&frames, &facts);
+            let made = build_all(&frames, &facts, &keepers);
+            *self.nav.borrow_mut() = nav_of(&made);
+            *self.stacks.borrow_mut() = made;
+            *self.suggestions.borrow_mut() = stacks::suggestion_sizes(&frames, &facts);
+            *self.soft.borrow_mut() = stacks::soft_bursts(&frames, &facts);
+            *self.ranks.borrow_mut() = review::burst_rank_map(&frames, &keepers);
+            *self.keepers.borrow_mut() = keepers;
+        }
         if let Some(key) = self.expanded.borrow().clone() {
             if !self.stacks.borrow().iter().any(|stack| stack.key == key) {
                 *self.expanded.borrow_mut() = None;
@@ -1393,13 +1368,30 @@ impl StacksCtl {
     /// announced back over Review's selection.
     pub fn reload(&self, review: Review, keep: Option<i64>) {
         let facts = review::build_facts(&review);
-        let rows = rows::from_review(&review);
-        let by_id: HashMap<i64, Row> = rows.into_iter().map(|row| (row.id, row)).collect();
-        self.frames.replace(review.frames);
+        let by_id: HashMap<i64, Row> = rows::from_review(&review)
+            .into_iter()
+            .map(|row| (row.id, row))
+            .collect();
+        self.reload_with(review.frames, facts, by_id, keep);
+    }
+
+    /// `reload` for a caller that already holds the album's facts and rows
+    /// (Review's model builds them once per payload, off the window's thread
+    /// for the facts): the grid does not derive them a second time.
+    pub fn reload_with(
+        &self,
+        frames: Vec<ReviewFrame>,
+        facts: HashMap<i64, ReviewFrameFacts>,
+        by_id: HashMap<i64, Row>,
+        keep: Option<i64>,
+    ) {
+        self.frames.replace(frames);
         self.facts.replace(facts);
         self.rows.replace(by_id);
         self.asked.borrow_mut().clear();
+        let started = Instant::now();
         self.rebuild();
+        crate::ui_trace::span("stacks-rebuild", started, "review");
         let target = {
             let stacks = self.stacks.borrow();
             keep.filter(|id| {
@@ -1410,7 +1402,9 @@ impl StacksCtl {
             .or_else(|| stacks.first().map(|stack| stack.lead.id))
         };
         self.selected.set(target.unwrap_or(-1));
+        let started = Instant::now();
         self.settle();
+        crate::ui_trace::span("stacks-settle", started, "review");
     }
 }
 
@@ -1466,7 +1460,11 @@ pub fn install_review(
     let ctl = StacksCtl::new(app, review, engine, state);
     StacksCtl::wire(&ctl);
     let size = app.window().size().to_logical(app.window().scale_factor());
-    ctl.resized(size.width, size.height - 40.0);
+    // The grid's first width is the one the sheet itself reports: the window
+    // less the scroll band and the 16 px kept on each side. A seed wider than
+    // that is never corrected on a page the size of the window.
+    let band = app.global::<crate::Theme>().get_scrollbar_band();
+    ctl.resized((size.width - band - 2.0 * PAD).max(1.0), size.height - 40.0);
     ctl
 }
 
@@ -1563,6 +1561,10 @@ mod tests {
         assert_eq!(ctl.scroll.get(), 40.0, "wheel down advances the wall");
         wheel(40.0);
         assert_eq!(ctl.scroll.get(), 0.0, "wheel up returns the wall");
+        wheel(-120.0);
+        assert_eq!(ctl.scroll.get(), 120.0, "a notch moves at once, as the flat grid does");
+        wheel(120.0);
+        assert_eq!(ctl.scroll.get(), 0.0);
 
         // After the overscan window settles, tiny wheel steps must only
         // translate existing cards, not recreate their models or pictures.
@@ -2029,7 +2031,8 @@ mod tests {
     fn a_click_on_a_card_toggles_through_the_slint_surface() {
         let (app, ctl) = grid();
         let card = ctl.cards.row_data(0).unwrap();
-        let x = card.x + 10.0;
+        // The cards sit inside the sheet's 16 px side margin.
+        let x = card.x + 16.0 + 10.0;
         let y = card.y + 10.0 + 40.0;
         for event in [
             WindowEvent::PointerMoved {

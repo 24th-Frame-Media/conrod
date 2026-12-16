@@ -630,8 +630,21 @@ pub struct ReviewCtl {
     /// The pool that runs the periodic payload read + pure derivation off
     /// the window's thread; none in the direct test install.
     exec: Option<crate::bridge::exec::Exec>,
+    /// Tests that drive `install` read on entry and on an album move in
+    /// place: the testing backend has no event loop to deliver a worker's
+    /// reply. A test of the async path builds the controller with
+    /// `install_for_test_with` instead.
+    sync_reads: bool,
+    /// One worker, so marks reach the engine in the order they were pressed;
+    /// the window's thread never waits for the catalogue's lock.
+    writer: Option<crate::bridge::exec::Exec>,
+    /// Marks sent to `writer` that have not been answered: a read that began
+    /// before one landed must not stand in for the album.
+    writes_out: std::cell::Cell<usize>,
     /// One periodic read at a time; a newer request supersedes by token.
     payload_inflight: std::cell::Cell<bool>,
+    /// The album a worker is reading because the shell moved to it.
+    switching: std::cell::Cell<Option<i64>>,
     payload_token: std::cell::Cell<u64>,
     /// Monotonic local-edit generation: every publish after a mark, undo,
     /// redo, bulk decision, album follow or entry read invalidates a periodic
@@ -911,17 +924,36 @@ impl ReviewCtl {
         // An error still moves the pane off the old album's payload (a stale
         // read must not stand in for the new one); the next poll fills it.
         let review = self.engine.review(wanted).unwrap_or_default();
-        let job = self
-            .api
+        let job = self.job_row_of(wanted);
+        self.switch_album(wanted, review, job, None);
+        true
+    }
+
+    fn job_row_of(&self, id: i64) -> Option<Value> {
+        self.api
             .jobs()
             .ok()
             .as_ref()
             .and_then(Value::as_array)
             .and_then(|jobs| {
                 jobs.iter()
-                    .find(|job| job.get("id").and_then(Value::as_i64) == Some(wanted))
+                    .find(|job| job.get("id").and_then(Value::as_i64) == Some(id))
                     .cloned()
-            });
+            })
+    }
+
+    /// Land the shell's other album: `derived` carries the facts and keepers
+    /// a worker already built from `review`.
+    fn switch_album(
+        &self,
+        wanted: i64,
+        review: Review,
+        job: Option<Value>,
+        derived: Option<(HashMap<i64, ReviewFrameFacts>, HashSet<i64>)>,
+    ) {
+        // Any applied payload invalidates a periodic read still out.
+        self.payload_token
+            .set(self.payload_token.get().wrapping_add(1));
         self.album.set(wanted);
         // An album the list does not know clears the old row: no previous
         // album's shoot type or overrides may stand in for it.
@@ -940,7 +972,10 @@ impl ReviewCtl {
             model.settled.clear();
             model.undo_limit_hit = 0;
             model.warned_limit = false;
-            model.rebuild();
+            match derived {
+                Some((facts, keepers)) => model.rebuild_with(facts, keepers),
+                None => model.rebuild(),
+            }
             model.fixup_selection();
             let shown = model.visible();
             model.prune(&shown);
@@ -967,7 +1002,6 @@ impl ReviewCtl {
         if let Some(app) = self.app() {
             crate::screens::review_top::album_changed(&app, wanted, job, review);
         }
-        true
     }
 
     /// The album, cursor and the selection/undo sizes a test asserts after an
@@ -1076,6 +1110,7 @@ impl ReviewCtl {
     /// restores the same history length still invalidates the reply.
     fn reply_is_current(&self, token: u64, album: i64, edit_seq: u64) -> bool {
         self.payload_token.get() == token
+            && self.writes_out.get() == 0
             && self.album.get() == album
             && self.edit_seq.get() == edit_seq
             && self
@@ -1088,56 +1123,139 @@ impl ReviewCtl {
     /// at a time; a reply is dropped if the page/album/token moved, and an
     /// unchanged payload rebuilds nothing.
     fn refresh_async(&self) {
-        if self
-            .app()
-            .is_none_or(|app| app.global::<crate::AppState>().get_page().as_str() != "review")
-        {
-            return;
-        }
-        if self.payload_inflight.get() {
-            return;
-        }
-        // An album switch still moves the shell row and settings; that path
-        // is rare and keeps its existing synchronous follow.
-        if self.follow_album() {
-            return;
-        }
+        self.read_async(false);
+    }
+
+    /// Landing on Review: the same read, but it supersedes one already out
+    /// and never waits for the 4 s beat.
+    fn enter_async(&self) {
+        self.read_async(true);
+    }
+
+    /// The album the shell has open when it differs from the one installed.
+    fn moved_album(&self, app: &App) -> Option<i64> {
+        let open = app.global::<Shell>().get_job();
+        (open >= 0)
+            .then(|| i64::from(open))
+            .filter(|open| *open != self.album.get())
+    }
+
+    fn read_async(&self, force: bool) {
         let Some(app) = self.app() else { return };
-        let Some(exec) = self.exec.as_ref() else {
-            self.refresh();
+        if app.global::<crate::AppState>().get_page().as_str() != "review" {
+            return;
+        }
+        let moved = self.moved_album(&app);
+        let Some(exec) = self.exec.as_ref().filter(|_| {
+            !(self.sync_reads && (force || moved.is_some()))
+        }) else {
+            if force || !self.payload_inflight.get() {
+                self.refresh();
+            }
             return;
         };
-        let album = self.album.get();
+        if !force && moved.is_none() && self.writes_out.get() > 0 {
+            return;
+        }
+        if !force && self.payload_inflight.get() {
+            // A read for another album does not hold up a switch, but one
+            // already reading for this very switch is not asked twice.
+            if moved.is_none() || self.switching.get() == moved {
+                return;
+            }
+        }
+        let album = moved.unwrap_or(self.album.get());
         let edit_seq = self.edit_seq.get();
         let instance = self.instance;
         let token = self.payload_token.get().wrapping_add(1);
         self.payload_token.set(token);
         self.payload_inflight.set(true);
+        self.switching.set(moved);
+        let want_job = moved.is_some();
         let sent = exec.run(
             &app,
             move |engine| {
                 let started = Instant::now();
-                let review = engine.review(album).ok()?;
-                let facts = review::build_facts(&review);
-                let keepers = stacks::keeper_ids(&review.frames, &facts);
+                let loaded = engine.review(album).ok().map(|review| {
+                    let facts = review::build_facts(&review);
+                    let keepers = stacks::keeper_ids(&review.frames, &facts);
+                    Loaded {
+                        review,
+                        facts,
+                        keepers,
+                    }
+                });
+                let job = if want_job {
+                    Api::new(engine)
+                        .jobs()
+                        .ok()
+                        .as_ref()
+                        .and_then(Value::as_array)
+                        .and_then(|jobs| {
+                            jobs.iter()
+                                .find(|job| job.get("id").and_then(Value::as_i64) == Some(album))
+                                .cloned()
+                        })
+                } else {
+                    None
+                };
                 crate::ui_trace::span("review-read+derive", started, "review");
-                Some(Loaded {
-                    review,
-                    facts,
-                    keepers,
-                })
+                (loaded, job)
             },
-            move |_app, loaded: Option<Loaded>| {
+            move |_app, (loaded, job): (Option<Loaded>, Option<Value>)| {
                 let Some(ctl) = LIVE.with(|live| live.borrow().as_ref().and_then(|weak| weak.upgrade()))
                 else {
                     return;
                 };
-                let _ = ctl.apply_async_reply(instance, token, album, edit_seq, loaded);
+                if want_job {
+                    let _ = ctl.apply_switch_reply(instance, token, album, loaded, job);
+                } else {
+                    let _ = ctl.apply_async_reply(instance, token, album, edit_seq, loaded);
+                }
             },
         );
         if !sent {
             self.payload_inflight.set(false);
+            self.switching.set(None);
         }
+    }
+
+    /// The reply to a read for the album the shell moved to. An error still
+    /// moves the pane off the old album's payload (a stale read must not
+    /// stand in for the new one); the next poll fills it.
+    fn apply_switch_reply(
+        &self,
+        instance: u64,
+        token: u64,
+        album: i64,
+        loaded: Option<Loaded>,
+        job: Option<Value>,
+    ) -> bool {
+        if self.instance != instance {
+            return false;
+        }
+        self.payload_inflight.set(false);
+        self.switching.set(None);
+        if self.payload_token.get() != token || self.album.get() == album {
+            return false;
+        }
+        let current = self.app().is_some_and(|app| {
+            app.global::<crate::AppState>().get_page().as_str() == "review"
+                && self.moved_album(&app) == Some(album)
+        });
+        if !current {
+            return false;
+        }
+        match loaded {
+            Some(loaded) => self.switch_album(
+                album,
+                loaded.review,
+                job,
+                Some((loaded.facts, loaded.keepers)),
+            ),
+            None => self.switch_album(album, Review::default(), job, None),
+        }
+        true
     }
 
     /// Write one decision through the serial queue, then drain it: the queue
@@ -1155,6 +1273,50 @@ impl ReviewCtl {
                     direct.push(change.clone());
                 }
             }
+        }
+        if let (Some(writer), Some(app)) = (&self.writer, self.app()) {
+            let mut jobs: Vec<(i64, Value)> = Vec::new();
+            self.model.borrow_mut().queue.drain_with(
+                |id, values| {
+                    jobs.push((id, engine_values(&values)));
+                    Ok::<(), String>(())
+                },
+                |_| {},
+            );
+            jobs.extend(direct.iter().map(|change| (change.id, change.send())));
+            if jobs.is_empty() {
+                return;
+            }
+            self.writes_out.set(self.writes_out.get() + 1);
+            let sent = writer.run(
+                &app,
+                move |engine| {
+                    let api = Api::new(engine);
+                    let mut failed: Option<String> = None;
+                    for (id, values) in jobs {
+                        if let Err(error) = api.mark(id, values) {
+                            failed = Some(error.to_string());
+                        }
+                    }
+                    failed
+                },
+                move |app, failed: Option<String>| {
+                    let Some(ctl) =
+                        LIVE.with(|live| live.borrow().as_ref().and_then(|weak| weak.upgrade()))
+                    else {
+                        return;
+                    };
+                    ctl.writes_out.set(ctl.writes_out.get().saturating_sub(1));
+                    if let Some(error) = failed {
+                        crate::toast(app, &error, true);
+                        ctl.enter_async();
+                    }
+                },
+            );
+            if !sent {
+                self.writes_out.set(self.writes_out.get().saturating_sub(1));
+            }
+            return;
         }
         let mut failed: Option<String> = None;
         {
@@ -1893,7 +2055,8 @@ impl ReviewCtl {
     /// mode switch, view switch — starts arrows from a stale row. Both
     /// feeds are quiet; neither announces a selection back.
     fn sync_grid(&self) {
-        let (rows, selected, filtered) = {
+        let started = Instant::now();
+        let (rows, selected, visible, whole) = {
             let mut model = self.model.borrow_mut();
             model.fixup_selection();
             let visible = model.visible();
@@ -1903,23 +2066,45 @@ impl ReviewCtl {
                 .iter()
                 .filter_map(|frame| model.rows.get(&frame.id).cloned())
                 .collect();
-            let mut filtered = model.review.clone();
-            filtered.frames = visible.clone();
             model.row_ids = ids;
-            (rows, model.selected, filtered)
+            // With no filter on, the stacks' facts and rows are the model's
+            // own, already derived for this payload: hand them over instead
+            // of deriving them a second time on the window's thread. A
+            // filtered view has its own burst sizes, so it derives its own.
+            let whole = (visible.len() == model.review.frames.len())
+                .then(|| (model.facts.clone(), model.rows.clone()));
+            let filtered = whole.is_none().then(|| {
+                let mut filtered = model.review.clone();
+                filtered.frames = visible.clone();
+                filtered
+            });
+            (rows, model.selected, visible, (whole, filtered))
         };
+        let (whole, filtered) = whole;
+        crate::ui_trace::span("sync-grid-prep", started, "review");
+        let started = Instant::now();
         if let Some(grid) = self.grid.borrow().as_ref() {
             grid.set_rows(rows, selected);
         }
+        crate::ui_trace::span("grid-set-rows", started, "review");
+        let started = Instant::now();
         if let Some(stacks) = self.stacks.borrow().as_ref() {
-            stacks.reload(filtered, selected);
+            match (whole, filtered) {
+                (Some((facts, all_rows)), _) => stacks.reload_with(visible, facts, all_rows, selected),
+                (None, Some(filtered)) => stacks.reload(filtered, selected),
+                (None, None) => {}
+            }
         }
+        crate::ui_trace::span("stacks-reload", started, "review");
     }
 
     // ---- what the tree draws ----------------------------------------
 
     fn publish_frame(&self, app: &App, model: &Model, frame: Option<&Frame>) {
         let body = app.global::<ReviewBodyState>();
+        if let Some(frame) = frame {
+            crate::screens::inspector::follow_marks(frame);
+        }
 
         // The decide strip.
         body.set_has_frame(frame.is_some());
@@ -2467,7 +2652,11 @@ pub fn install(
         engine: engine.clone(),
         instance: next_instance(),
         exec: Some(crate::bridge::exec::Exec::new(engine.clone())),
+        sync_reads: cfg!(test),
+        writer: Some(crate::bridge::exec::Exec::with_workers(engine.clone(), 1)),
+        writes_out: std::cell::Cell::new(0),
         payload_inflight: std::cell::Cell::new(false),
+        switching: std::cell::Cell::new(None),
         payload_token: std::cell::Cell::new(0),
         edit_seq: std::cell::Cell::new(0),
         album: std::cell::Cell::new(album),
@@ -2687,7 +2876,7 @@ fn wire(ctl: &Rc<ReviewCtl>) {
     {
         let ctl = ctl.clone();
         app.global::<Shell>().on_review_entered(move || {
-            ctl.refresh();
+            ctl.enter_async();
         });
     }
     // The toolbar's four consumers: search, group, order and cell size.
@@ -2935,7 +3124,11 @@ fn install_for_test_with(
         engine: engine.clone(),
         instance: next_instance(),
         exec: pool.then(|| crate::bridge::exec::Exec::new(engine.clone())),
+        sync_reads: false,
+        writer: pool.then(|| crate::bridge::exec::Exec::with_workers(engine.clone(), 1)),
+        writes_out: std::cell::Cell::new(0),
         payload_inflight: std::cell::Cell::new(false),
+        switching: std::cell::Cell::new(None),
         payload_token: std::cell::Cell::new(0),
         edit_seq: std::cell::Cell::new(0),
         album: std::cell::Cell::new(album),
@@ -3336,6 +3529,98 @@ mod tests {
         );
         assert!(ctl.payload_inflight.get(), "one read is in flight");
         std::thread::sleep(Duration::from_millis(350));
+    }
+
+    /// Landing on Review and a switch of album used to read the whole album on
+    /// the window's thread (hundreds of ms on a real library). Both go to the
+    /// pool now, and only a reply that still names the open album, on the
+    /// current token, may switch the pane.
+    #[test]
+    fn entering_review_and_switching_album_read_off_the_window_thread() {
+        let engine = Recorder::new(review());
+        let app = window();
+        app.window().set_size(LogicalSize::new(1440.0, 920.0));
+        app.global::<AppState>().set_page("review".into());
+        let ctl = install_for_test_with(&app, engine.clone(), 1, true);
+        app.global::<Shell>().set_job(2);
+        engine.reviews.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        *engine.delay.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some(Duration::from_millis(300));
+        let at = Instant::now();
+        ctl.enter_async();
+        assert!(
+            at.elapsed() < Duration::from_millis(150),
+            "entering Review must not wait for the engine"
+        );
+        assert!(ctl.payload_inflight.get());
+        assert_eq!(ctl.switching.get(), Some(2));
+        assert_eq!(ctl.album.get(), 1, "the old album stays up until the reply");
+
+        let token = ctl.payload_token.get();
+        let payload = review();
+        let facts = review::build_facts(&payload);
+        let keepers = stacks::keeper_ids(&payload.frames, &facts);
+        let loaded = |payload: &Review| Loaded {
+            review: payload.clone(),
+            facts: facts.clone(),
+            keepers: keepers.clone(),
+        };
+        assert!(
+            !ctl.apply_switch_reply(ctl.instance, token.wrapping_sub(1), 2, Some(loaded(&payload)), None),
+            "an older read cannot switch the pane"
+        );
+        assert_eq!(ctl.album.get(), 1);
+        // The shell moved on while the read was out: the reply is stale.
+        app.global::<Shell>().set_job(3);
+        ctl.payload_token.set(token);
+        assert!(!ctl.apply_switch_reply(ctl.instance, token, 2, Some(loaded(&payload)), None));
+        assert_eq!(ctl.album.get(), 1);
+        app.global::<Shell>().set_job(2);
+        ctl.payload_token.set(token);
+        assert!(ctl.apply_switch_reply(ctl.instance, token, 2, Some(loaded(&payload)), None));
+        assert_eq!(ctl.album.get(), 2);
+        assert!(!ctl.payload_inflight.get());
+        assert_eq!(ctl.switching.get(), None);
+        std::thread::sleep(Duration::from_millis(350));
+        assert_eq!(
+            *engine.reviews.lock().unwrap_or_else(|e| e.into_inner()),
+            vec![2],
+            "the worker read the album the shell opened"
+        );
+    }
+
+    /// A mark reaches the engine from a single writer thread, in press
+    /// order, and while one is out no album read may land over it.
+    #[test]
+    fn marks_are_written_in_press_order_off_the_window_thread() {
+        let engine = Recorder::new(review());
+        let app = window();
+        app.window().set_size(LogicalSize::new(1440.0, 920.0));
+        app.global::<AppState>().set_page("review".into());
+        let ctl = install_for_test_with(&app, engine.clone(), 1, true);
+        let pick = |id| {
+            Change::plain(
+                id,
+                MarkValues {
+                    picked: Some(true),
+                    ..MarkValues::default()
+                },
+            )
+        };
+        ctl.save(&[pick(1)]);
+        ctl.save(&[pick(2)]);
+        ctl.save(&[pick(3)]);
+        assert_eq!(ctl.writes_out.get(), 3);
+        assert!(
+            !ctl.reply_is_current(ctl.payload_token.get(), ctl.album.get(), ctl.edit_seq.get()),
+            "a read that began before the writes cannot stand in for the album"
+        );
+        let started = Instant::now();
+        while engine.marks().len() < 3 && started.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let ids: Vec<i64> = engine.marks().into_iter().map(|(id, _)| id).collect();
+        assert_eq!(ids, vec![1, 2, 3]);
     }
 
     /// A worker reply from a replaced controller must not clear or apply on

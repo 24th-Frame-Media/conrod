@@ -44,6 +44,9 @@ use crate::{App, LibraryCardRow, LibraryState};
 
 /// How often the controller looks for landed covers.
 const TICK: Duration = Duration::from_millis(16);
+/// How long an album with no cover picture waits before the engine is asked
+/// for one again.
+const COVER_RETRY: Duration = Duration::from_secs(10);
 /// How long a cover waits for its file to appear: the mock album paints its
 /// JPEGs in the background.
 const RETRY: Duration = Duration::from_millis(250);
@@ -82,6 +85,9 @@ enum CommandReply {
         id: i64,
         result: anyhow::Result<()>,
     },
+    /// A cover lookup finished on its worker: `found` is whether the engine
+    /// named a picture (and the thumbnail service already has the ask).
+    Cover { id: i64, found: bool },
 }
 
 /// The library page's state, shared by its Slint callbacks and the cover
@@ -117,6 +123,8 @@ pub struct LibraryCtl {
     tries: RefCell<HashMap<i64, u32>>,
     retry_at: RefCell<HashMap<i64, Instant>>,
     failed: RefCell<HashSet<i64>>,
+    /// Albums whose cover path a worker is still looking up.
+    resolving: RefCell<HashSet<i64>>,
     confirm_job: Cell<i64>,
     prompt_job: Cell<i64>,
     /// The card the keyboard is on (-1 for none), mirrored to the global
@@ -169,6 +177,7 @@ impl LibraryCtl {
             tries: RefCell::new(HashMap::new()),
             retry_at: RefCell::new(HashMap::new()),
             failed: RefCell::new(HashSet::new()),
+            resolving: RefCell::new(HashSet::new()),
             confirm_job: Cell::new(-1),
             prompt_job: Cell::new(-1),
             focused: Cell::new(-1),
@@ -616,23 +625,44 @@ impl LibraryCtl {
             positions.keys().copied().collect()
         };
         let px = (self.card_width().max(1) as u32 * 2).clamp(320, 1600);
-        for id in jobs {
-            if self.images.borrow().contains_key(&id)
-                || self.failed.borrow().contains(&id)
-                || self.held.borrow().contains_key(&id)
-            {
-                continue;
-            }
-            let path = engine
-                .cover_path(id, true)
-                .or_else(|| engine.cover_path(id, false));
-            let Some(path) = path else {
-                continue;
-            };
-            self.held
-                .borrow_mut()
-                .insert(id, (Pending::new(), Instant::now()));
-            self.thumbs.request(id, path, px, VISIBLE, 0);
+        let asking: Vec<i64> = jobs
+            .into_iter()
+            .filter(|id| {
+                !(self.images.borrow().contains_key(id)
+                    || self.failed.borrow().contains(id)
+                    || self.held.borrow().contains_key(id)
+                    || self.resolving.borrow().contains(id))
+            })
+            .collect();
+        if asking.is_empty() {
+            return;
+        }
+        // `cover_path` is an engine command (a catalogue read, sometimes a
+        // file decision): it never runs on the window's thread. The ticket is
+        // held now so a sweep does not ask twice while the worker looks.
+        let now = Instant::now();
+        for id in &asking {
+            self.resolving.borrow_mut().insert(*id);
+            self.held.borrow_mut().insert(*id, (Pending::new(), now));
+        }
+        let thumbs = self.thumbs.clone();
+        let sender = self.commands.clone();
+        let spawned = std::thread::Builder::new()
+            .name("conrod-library-covers".into())
+            .spawn(move || {
+                for id in asking {
+                    let path = engine
+                        .cover_path(id, true)
+                        .or_else(|| engine.cover_path(id, false));
+                    let found = path.is_some();
+                    if let Some(path) = path {
+                        thumbs.request(id, path, px, VISIBLE, 0);
+                    }
+                    let _ = sender.send(CommandReply::Cover { id, found });
+                }
+            });
+        if spawned.is_err() {
+            self.resolving.borrow_mut().clear();
         }
     }
 
@@ -917,6 +947,18 @@ impl LibraryCtl {
 
     fn answer(&self, reply: CommandReply) {
         match reply {
+            CommandReply::Cover { id, found } => {
+                self.resolving.borrow_mut().remove(&id);
+                if !found {
+                    // Nothing to ask the thumbnail service for yet (a scan
+                    // may still be writing the album's first picture): look
+                    // again in a while, not on every sweep.
+                    self.held.borrow_mut().remove(&id);
+                    self.retry_at
+                        .borrow_mut()
+                        .insert(id, Instant::now() + COVER_RETRY);
+                }
+            }
             CommandReply::Rename { id, label, result } => match result {
                 Ok(()) => {
                     self.set_label(id, &label);
@@ -1869,8 +1911,21 @@ mod tests {
     }
 
     /// An engine stand-in for the attach tests: one real job, or failure.
+    /// It also remembers which threads asked for a cover.
     struct FakeEngine {
         fail: bool,
+        cover_threads: std::sync::Mutex<Vec<std::thread::ThreadId>>,
+        covers: std::sync::atomic::AtomicUsize,
+    }
+
+    impl FakeEngine {
+        fn new(fail: bool) -> Arc<FakeEngine> {
+            Arc::new(FakeEngine {
+                fail,
+                cover_threads: std::sync::Mutex::new(Vec::new()),
+                covers: std::sync::atomic::AtomicUsize::new(0),
+            })
+        }
     }
 
     impl EngineApi for FakeEngine {
@@ -1906,6 +1961,11 @@ mod tests {
         }
 
         fn cover_path(&self, _job: i64, _full: bool) -> Option<std::path::PathBuf> {
+            self.covers.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.cover_threads
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(std::thread::current().id());
             None
         }
 
@@ -1944,16 +2004,56 @@ mod tests {
             0,
             "both groups are empty"
         );
-        attach(&ctl, Arc::new(FakeEngine { fail: false }), None);
+        attach(&ctl, FakeEngine::new(false), None);
         settle(&app);
         assert!(count(&app, "Live Album One") > 0, "attach fills the real album");
         assert_eq!(count(&app, "No albums yet"), 0, "the empty state stands down");
     }
 
+    /// The cover lookup is an engine command: it runs on a worker, and an
+    /// album with no cover is not asked about again on every 16 ms sweep.
+    #[test]
+    fn cover_lookups_leave_the_window_thread_and_are_not_repeated_every_sweep() {
+        let (app, ctl) = live_page();
+        let engine = FakeEngine::new(false);
+        attach(&ctl, engine.clone(), None);
+        let me = std::thread::current().id();
+        let started = std::time::Instant::now();
+        while engine.covers.load(std::sync::atomic::Ordering::SeqCst) < 2
+            && started.elapsed() < Duration::from_secs(5)
+        {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let asked = engine.covers.load(std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(asked, 2, "the loupe view, then the thumbnail, for the one album");
+        assert!(
+            engine
+                .cover_threads
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .iter()
+                .all(|thread| *thread != me),
+            "the engine was never asked on the window's thread"
+        );
+        // The worker's answer lands on the timer; sweeping again right away
+        // must not ask for a cover that was just found missing.
+        for _ in 0..50 {
+            ctl.drain();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        settle(&app);
+        assert_eq!(
+            engine.covers.load(std::sync::atomic::Ordering::SeqCst),
+            asked,
+            "a missing cover waits out its retry"
+        );
+        assert!(ctl.retry_at.borrow().contains_key(&7));
+    }
+
     #[test]
     fn a_failed_attach_on_a_live_page_never_surfaces_fixture_albums() {
         let (app, ctl) = live_page();
-        attach(&ctl, Arc::new(FakeEngine { fail: true }), None);
+        attach(&ctl, FakeEngine::new(true), None);
         settle(&app);
         assert_eq!(count(&app, "Live Album One"), 0, "the failed engine contributed nothing");
         assert_eq!(
