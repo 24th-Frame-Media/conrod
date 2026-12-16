@@ -116,9 +116,26 @@ pub fn install(
     sample: bool,
     truth_blob: Option<String>,
 ) {
-    let settings = engine
-        .as_ref()
-        .and_then(|engine| engine.call("bootstrap", json!({})).ok())
+    install_adopting(app, engine, sample, truth_blob, None);
+}
+
+/// [`install`], reading the settings from the bootstrap the window already
+/// holds (`adopt`) instead of asking the engine for it again on the window's
+/// thread.
+pub fn install_adopting(
+    app: &App,
+    engine: Option<Arc<dyn EngineApi>>,
+    sample: bool,
+    truth_blob: Option<String>,
+    adopt: Option<&crate::bridge::adoption::Adoption>,
+) {
+    let settings = adopt
+        .map(|adopt| adopt.bootstrap.clone())
+        .or_else(|| {
+            engine
+                .as_ref()
+                .and_then(|engine| engine.call("bootstrap", json!({})).ok())
+        })
         .and_then(|boot| boot.get("settings").cloned())
         .unwrap_or(Value::Null);
     let mut services = bench::enabled_services(&settings);

@@ -74,12 +74,26 @@ struct KnownCtl {
 /// Install the page. `sample` seeds the browser mock's six cars when the
 /// engine has none: only a `--mock` run asks for it.
 pub fn install(app: &App, engine: Option<Arc<dyn EngineApi>>, sample: bool) {
-    let mut rows = engine
-        .as_ref()
-        .and_then(|engine| engine.call("known", json!({})).ok())
-        .map(|value| vehicles_from(&value))
-        .unwrap_or_default();
-    if rows.is_empty() && sample {
+    install_with(app, engine, sample, false);
+}
+
+/// [`install`] for a running window: the registry is asked for on the pool
+/// and lands when it answers, so opening the app never waits on it.
+pub fn install_deferred(app: &App, engine: Option<Arc<dyn EngineApi>>, sample: bool) {
+    install_with(app, engine, sample, true);
+}
+
+fn install_with(app: &App, engine: Option<Arc<dyn EngineApi>>, sample: bool, deferred: bool) {
+    let mut rows = if deferred {
+        Vec::new()
+    } else {
+        engine
+            .as_ref()
+            .and_then(|engine| engine.call("known", json!({})).ok())
+            .map(|value| vehicles_from(&value))
+            .unwrap_or_default()
+    };
+    if rows.is_empty() && sample && !deferred {
         rows = vehicles_from(&Value::Array(crate::bridge::mock::mock_known()));
     }
     let ctl = Rc::new(KnownCtl {
@@ -100,6 +114,9 @@ pub fn install(app: &App, engine: Option<Arc<dyn EngineApi>>, sample: bool) {
     INSTALLED.with(|slot| *slot.borrow_mut() = Some(ctl.clone()));
     KnownCtl::wire(&ctl);
     ctl.sync();
+    if deferred {
+        ctl.reload(app);
+    }
 }
 
 impl KnownCtl {

@@ -730,12 +730,13 @@ fn run() -> Result<(), String> {
                         // (L42) are installed on every run (L36a): a Library
                         // card, a crumb or the sidebar can land on Review
                         // without the window having started there.
-                        screens::review_top::install(
+                        screens::review_top::install_adopting(
                             &app,
                             Some(engine.clone()),
                             Some(std::rc::Rc::new(std::cell::RefCell::new(
                                 prefs::Prefs::in_root(&review_root),
                             ))),
+                            adopt_reads.as_ref(),
                         );
                         let inspector_span = ui_trace::TraceSpan::new("inspector-install", &app);
                         screens::inspector::install(
@@ -816,25 +817,33 @@ fn run() -> Result<(), String> {
                         // The Known vehicles page's controller: the page is
                         // reachable from Settings as well as by `--page
                         // known`, so it is ready for the shell's slot.
-                        screens::known::install(&app, Some(engine.clone()), known_sample);
+                        // Its rows are asked for on the pool unless the mock's
+                        // sample must be chosen by what the engine holds.
+                        if known_sample {
+                            screens::known::install(&app, Some(engine.clone()), true);
+                        } else {
+                            screens::known::install_deferred(&app, Some(engine.clone()), false);
+                        }
                         // The Benchmark page's controller: reachable from
                         // Settings' Advanced fold as well as `--page
                         // benchmark`, and ready for the shell's slot.
-                        screens::benchmark::install(
+                        screens::benchmark::install_adopting(
                             &app,
                             Some(engine.clone()),
                             benchmark_sample,
                             benchmark_truth.clone(),
+                            adopt_reads.as_ref(),
                         );
                         // The Import sheet's controller is installed on every
                         // run (L36a), so the shell's Import photos button, Ctrl+I
                         // and a folder drop reach a live draft; only the demo
                         // page (`--page import`) opens on it with a typed folder.
-                        screens::import::install(
+                        screens::import::install_adopting(
                             &app,
                             Some(engine.clone()),
                             import_demo,
                             import_state.as_deref(),
+                            adopt_reads.as_ref(),
                         );
                         // The Shoot settings sheet's demo page (`--page
                         // shoot-settings`, `--sheet shoot-settings`): the mock's

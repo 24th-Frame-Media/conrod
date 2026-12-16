@@ -189,7 +189,20 @@ struct ImportCtl {
 }
 
 pub fn install(app: &App, engine: Option<Arc<dyn EngineApi>>, sample: bool, state: Option<&str>) {
-    let ctl = ImportCtl::new(app, engine);
+    install_adopting(app, engine, sample, state, None);
+}
+
+/// [`install`], reading the settings from the bootstrap the window already
+/// holds (`adopt`) instead of asking the engine for it again on the window's
+/// thread.
+pub fn install_adopting(
+    app: &App,
+    engine: Option<Arc<dyn EngineApi>>,
+    sample: bool,
+    state: Option<&str>,
+    adopt: Option<&crate::bridge::adoption::Adoption>,
+) {
+    let ctl = ImportCtl::new(app, engine, adopt);
     if sample {
         ctl.seed_sample_folder();
     }
@@ -251,10 +264,16 @@ fn lower(app: &App) {
 }
 
 impl ImportCtl {
-    fn new(app: &App, engine: Option<Arc<dyn EngineApi>>) -> Rc<ImportCtl> {
-        let boot = engine
-            .as_ref()
-            .and_then(|engine| engine.call("bootstrap", json!({})).ok());
+    fn new(
+        app: &App,
+        engine: Option<Arc<dyn EngineApi>>,
+        adopt: Option<&crate::bridge::adoption::Adoption>,
+    ) -> Rc<ImportCtl> {
+        let boot = adopt.map(|adopt| adopt.bootstrap.clone()).or_else(|| {
+            engine
+                .as_ref()
+                .and_then(|engine| engine.call("bootstrap", json!({})).ok())
+        });
         let settings = boot
             .as_ref()
             .and_then(|boot| boot.get("settings"))
@@ -758,32 +777,34 @@ impl ImportCtl {
             }
             return;
         };
-        let csv = match std::fs::read_to_string(&path) {
-            Ok(csv) => csv,
-            Err(_) => {
-                if let Some(app) = self.app.upgrade() {
-                    clear(&app);
-                }
-                return;
-            }
-        };
         let (Some(exec), Some(app)) = (&self.exec, self.app.upgrade()) else {
             if let Some(app) = self.app.upgrade() {
                 clear(&app);
             }
             return;
         };
-        exec.call(&app, "import_entries", json!({ "csv": csv }), |app, reply| {
-            clear(app);
-            let Ok(value) = reply else { return };
-            let Some(words) = entry_count_words(&value) else {
-                return;
-            };
-            if let Some(ctl) = installed() {
-                ctl.draft.borrow_mut().entries = words;
-                ctl.sync();
-            }
-        });
+        // The entry list is read where the engine is asked, off the window's
+        // thread: a long list on a slow disk must not hold the sheet. A file
+        // that cannot be read comes back as an error and the count stays.
+        exec.run_or(
+            &app,
+            move |engine| -> anyhow::Result<Value> {
+                let csv = std::fs::read_to_string(&path)?;
+                engine.call("import_entries", json!({ "csv": csv }))
+            },
+            |app, reply| {
+                clear(app);
+                let Ok(value) = reply else { return };
+                let Some(words) = entry_count_words(&value) else {
+                    return;
+                };
+                if let Some(ctl) = installed() {
+                    ctl.draft.borrow_mut().entries = words;
+                    ctl.sync();
+                }
+            },
+            |app| clear(app),
+        );
     }
 
     /// `Import …`: the scan's arguments and the choices it remembers, exactly

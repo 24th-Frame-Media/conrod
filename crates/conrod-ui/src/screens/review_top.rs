@@ -1558,21 +1558,40 @@ pub fn install(
     engine: Option<Arc<dyn EngineApi>>,
     prefs: Option<Rc<RefCell<Prefs>>>,
 ) {
+    install_adopting(app, engine, prefs, None);
+}
+
+/// [`install`], taking the album rows, the settings and the first album's
+/// payload from the read the window already holds (`adopt`): on a real
+/// library those are seconds of queries that would otherwise run again on the
+/// window's thread.
+pub fn install_adopting(
+    app: &App,
+    engine: Option<Arc<dyn EngineApi>>,
+    prefs: Option<Rc<RefCell<Prefs>>>,
+    adopt: Option<&crate::bridge::adoption::Adoption>,
+) {
     let Some(engine) = engine else {
         return;
     };
     let api = Api::new(engine.clone());
-    let jobs = api
-        .jobs()
-        .ok()
-        .and_then(|jobs| jobs.as_array().cloned())
+    let jobs = adopt
+        .and_then(|adopt| adopt.jobs().map(|jobs| jobs.to_vec()))
+        .or_else(|| {
+            api.jobs()
+                .ok()
+                .and_then(|jobs| jobs.as_array().cloned())
+        })
         .unwrap_or_default();
     let job = crate::screens::review_sheets::selected_job(app, &jobs).unwrap_or(Value::Null);
     let album = job.get("id").and_then(Value::as_i64).unwrap_or(-1);
-    let settings = api
-        .bootstrap()
-        .ok()
-        .and_then(|value| value.get("settings").cloned())
+    let settings = adopt
+        .map(|adopt| adopt.settings())
+        .or_else(|| {
+            api.bootstrap()
+                .ok()
+                .and_then(|value| value.get("settings").cloned())
+        })
         .unwrap_or(Value::Null);
     let cell = stored_cell(&prefs);
     let ctl = Rc::new(ReviewCtl {
@@ -1599,7 +1618,10 @@ pub fn install(
     });
     if album >= 0 {
         app.global::<Shell>().set_job(album as i32);
-        ctl.analyse(&engine);
+        match adopt {
+            Some(adopt) => ctl.analyse_payload(adopt.review_for(album, &engine)),
+            None => ctl.analyse(&engine),
+        }
     }
     wire(&ctl);
     ctl.push();
