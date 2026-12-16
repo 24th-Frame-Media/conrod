@@ -225,9 +225,12 @@ pub struct InspectorCtl {
     /// token.
     payload_inflight: Cell<bool>,
     payload_token: Cell<u64>,
+    /// The token of the read started last: only its reply ends the wait, so a
+    /// reply left behind by an overtaking read cannot clear the newer one.
+    reading_token: Cell<u64>,
     /// A frame the host named before the payload holding it landed: shown
     /// when the read that is on its way applies.
-    pending_frame: Cell<Option<i64>>,
+    pending_frame: Cell<Option<(i64, i64)>>,
     /// Local marks applied since a periodic read started: a reply older than
     /// one must not overwrite them.
     edit_seq: Cell<u64>,
@@ -308,6 +311,7 @@ impl InspectorCtl {
             payload_at: Cell::new(Instant::now()),
             payload_inflight: Cell::new(false),
             payload_token: Cell::new(0),
+            reading_token: Cell::new(0),
             pending_frame: Cell::new(None),
             edit_seq: Cell::new(0),
             thumbs,
@@ -457,7 +461,11 @@ impl InspectorCtl {
             // arriving before the re-read noticed the move. Read it off the
             // window's thread and show the frame when the payload lands.
             if self.exec.is_some() && !self.sync_reads.get() {
-                self.pending_frame.set(Some(id));
+                // It belongs to the album it was named in: a later album's
+                // payload must not take it.
+                if let Some(job) = self.selected_job() {
+                    self.pending_frame.set(Some((job, id)));
+                }
                 if !self.payload_inflight.get() {
                     self.refresh_payload_soon();
                 }
@@ -690,10 +698,11 @@ impl InspectorCtl {
         };
         let token = self.payload_token.get().wrapping_add(1);
         self.payload_token.set(token);
+        self.reading_token.set(token);
         self.payload_inflight.set(true);
         let instance = self.instance;
         let edit_seq = self.edit_seq.get();
-        let sent = exec.run(
+        let sent = exec.run_or(
             &app,
             move |engine| {
                 let started = Instant::now();
@@ -730,12 +739,26 @@ impl InspectorCtl {
                 };
                 let _ = ctl.apply_async_reply(instance, token, job_id, edit_seq, loaded);
             },
+            // The engine panicked: the same as a read that failed, so the
+            // in-flight mark and the loading plate come back.
+            move |_app| {
+                let Some(ctl) = LIVE.with(|live| live.borrow().as_ref().and_then(|weak| weak.upgrade()))
+                else {
+                    return;
+                };
+                ctl.read_failed(instance, token, job_id, edit_seq);
+            },
         );
         if !sent {
             self.payload_inflight.set(false);
         } else if urgent {
             self.set_loading(true);
         }
+    }
+
+    /// The engine panicked on a read: it ends as a read that failed.
+    fn read_failed(&self, instance: u64, token: u64, job_id: i64, edit_seq: u64) {
+        let _ = self.apply_async_reply(instance, token, job_id, edit_seq, None);
     }
 
     /// A worker reply for this pane instance: clear its single in-flight
@@ -752,7 +775,9 @@ impl InspectorCtl {
         if self.instance != instance {
             return false;
         }
-        self.payload_inflight.set(false);
+        if token == self.reading_token.get() {
+            self.payload_inflight.set(false);
+        }
         // Whatever the reply holds, an error or a stale one included, the
         // read the plate waited on is over; a reply that was overtaken leaves
         // the plate to the read that overtook it.
@@ -768,8 +793,10 @@ impl InspectorCtl {
             return false;
         }
         self.apply_loaded(job_id, loaded);
-        if let Some(id) = self.pending_frame.take() {
-            if self.frame(id).is_some() {
+        // A frame named for an album the pane has since left is dropped, not
+        // applied to this one.
+        if let Some((job, id)) = self.pending_frame.take() {
+            if job == job_id && self.frame(id).is_some() {
                 self.set_frame(id);
             }
         }
@@ -2240,6 +2267,90 @@ mod tests {
             loaded(42),
         ));
         assert!(!ui.get_loading(), "the payload landing ends the wait");
+    }
+
+    fn two_albums_pane() -> (App, Rc<InspectorCtl>) {
+        let engine = Arc::new(TwoAlbums {
+            first: review(),
+            second: second_album(),
+            first_profile: std::sync::Mutex::new("motorsport".to_string()),
+            second_profile: "motorsport".to_string(),
+            reviews: std::sync::atomic::AtomicUsize::new(0),
+            delay: std::sync::Mutex::new(None),
+        });
+        let app = testing::window();
+        app.global::<crate::AppState>().set_page("review".into());
+        app.global::<Shell>().set_insp_live(true);
+        app.global::<Shell>().set_insp_hidden(false);
+        let ctl = install_over(&app, job(), settings(), review(), Some(engine), None, false);
+        ctl.sync_reads.set(false);
+        (app, ctl)
+    }
+
+    fn second_payload(id: i64) -> Option<LoadedPayload> {
+        let moved = second_album();
+        let facts = review::build_facts(&moved);
+        let keepers = stacks::keeper_ids(&moved.frames, &facts);
+        let all_stacks = stacks::build_stacks(&moved.frames, &facts, &keepers, &moved.frames, false);
+        Some(LoadedPayload {
+            row: Some(json!({ "id": id, "status": "done" })),
+            review: moved,
+            facts,
+            keepers,
+            stacks: all_stacks,
+            kind: ReviewKind::Motorsport,
+        })
+    }
+
+    /// A panic in the engine ends the pane's read as a failed one.
+    #[test]
+    fn a_panicked_read_gives_the_pane_its_plate_and_its_in_flight_mark_back() {
+        let (app, ctl) = two_albums_pane();
+        let ui = app.global::<InspectorState>();
+        app.global::<Shell>().set_job(42);
+        ctl.drain();
+        assert!(ctl.payload_inflight.get() && ui.get_loading());
+        ctl.read_failed(ctl.instance, ctl.payload_token.get(), 42, ctl.edit_seq.get());
+        assert!(!ctl.payload_inflight.get(), "the read is no longer out");
+        assert!(!ui.get_loading(), "the plate is down");
+    }
+
+    /// A reply the newer read overtook cannot clear the newer read's in-flight
+    /// mark, or a second read could start while the first is out.
+    #[test]
+    fn an_overtaken_reply_keeps_the_newer_reads_in_flight_mark() {
+        let (app, ctl) = two_albums_pane();
+        app.global::<Shell>().set_job(42);
+        ctl.drain();
+        let older = ctl.payload_token.get();
+        ctl.read_payload_async(true);
+        let newer = ctl.payload_token.get();
+        assert_ne!(older, newer);
+        assert!(!ctl.apply_async_reply(ctl.instance, older, 42, ctl.edit_seq.get(), None));
+        assert!(ctl.payload_inflight.get(), "the newer read is still out");
+        assert!(!ctl.apply_async_reply(ctl.instance, newer, 42, ctl.edit_seq.get(), None));
+        assert!(!ctl.payload_inflight.get());
+    }
+
+    /// A frame named for one album is not applied to the next album's payload.
+    #[test]
+    fn a_pending_frame_is_dropped_when_the_album_changes() {
+        let (app, ctl) = two_albums_pane();
+        app.global::<Shell>().set_job(42);
+        ctl.drain();
+        ctl.set_frame(10);
+        assert_eq!(ctl.pending_frame.get(), Some((42, 10)), "named for album 42");
+        app.global::<Shell>().set_job(43);
+        ctl.read_payload_async(true);
+        assert!(ctl.apply_async_reply(
+            ctl.instance,
+            ctl.payload_token.get(),
+            43,
+            ctl.edit_seq.get(),
+            second_payload(43),
+        ));
+        assert_eq!(ctl.pending_frame.get(), None, "the old pick is forgotten");
+        assert_eq!(ctl.state().selected, 9, "the new album opens on its own frame");
     }
 
     #[test]

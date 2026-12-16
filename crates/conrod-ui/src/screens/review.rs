@@ -643,6 +643,9 @@ pub struct ReviewCtl {
     writes_out: std::cell::Cell<usize>,
     /// One periodic read at a time; a newer request supersedes by token.
     payload_inflight: std::cell::Cell<bool>,
+    /// The token of the read started last: only its reply ends the wait, so a
+    /// reply an overtaking read left behind cannot clear the newer one's mark.
+    reading_token: std::cell::Cell<u64>,
     /// The album a worker is reading because the shell moved to it.
     switching: std::cell::Cell<Option<i64>>,
     payload_token: std::cell::Cell<u64>,
@@ -1095,7 +1098,9 @@ impl ReviewCtl {
         if self.instance != instance {
             return false;
         }
-        self.payload_inflight.set(false);
+        if token == self.reading_token.get() {
+            self.payload_inflight.set(false);
+        }
         let cleared = self.end_loading(token);
         let Some(loaded) = loaded else {
             self.show_loaded(cleared);
@@ -1197,10 +1202,11 @@ impl ReviewCtl {
         let instance = self.instance;
         let token = self.payload_token.get().wrapping_add(1);
         self.payload_token.set(token);
+        self.reading_token.set(token);
         self.payload_inflight.set(true);
         self.switching.set(moved);
         let want_job = moved.is_some();
-        let sent = exec.run(
+        let sent = exec.run_or(
             &app,
             move |engine| {
                 let started = Instant::now();
@@ -1241,6 +1247,16 @@ impl ReviewCtl {
                     let _ = ctl.apply_async_reply(instance, token, album, edit_seq, loaded);
                 }
             },
+            // The engine panicked: the same as a read that failed, so the
+            // in-flight mark, the loading plate and the 4 s polling all come
+            // back instead of waiting on a reply that will not come.
+            move |_app| {
+                let Some(ctl) = LIVE.with(|live| live.borrow().as_ref().and_then(|weak| weak.upgrade()))
+                else {
+                    return;
+                };
+                ctl.read_failed(instance, token, album, edit_seq, want_job);
+            },
         );
         if !sent {
             self.payload_inflight.set(false);
@@ -1253,6 +1269,15 @@ impl ReviewCtl {
         if (force || moved.is_some()) && stale_view {
             self.model.borrow_mut().loading = true;
             self.publish();
+        }
+    }
+
+    /// The engine panicked on a read: it ends as a read that failed.
+    fn read_failed(&self, instance: u64, token: u64, album: i64, edit_seq: u64, switch: bool) {
+        if switch {
+            let _ = self.apply_switch_reply(instance, token, album, None, None);
+        } else {
+            let _ = self.apply_async_reply(instance, token, album, edit_seq, None);
         }
     }
 
@@ -1270,8 +1295,10 @@ impl ReviewCtl {
         if self.instance != instance {
             return false;
         }
-        self.payload_inflight.set(false);
-        self.switching.set(None);
+        if token == self.reading_token.get() {
+            self.payload_inflight.set(false);
+            self.switching.set(None);
+        }
         let cleared = self.end_loading(token);
         if self.payload_token.get() != token || self.album.get() == album {
             self.show_loaded(cleared);
@@ -1327,7 +1354,7 @@ impl ReviewCtl {
                 return;
             }
             self.writes_out.set(self.writes_out.get() + 1);
-            let sent = writer.run(
+            let sent = writer.run_or(
                 &app,
                 move |engine| {
                     let api = Api::new(engine);
@@ -1339,18 +1366,11 @@ impl ReviewCtl {
                     }
                     failed
                 },
-                move |app, failed: Option<String>| {
-                    let Some(ctl) =
-                        LIVE.with(|live| live.borrow().as_ref().and_then(|weak| weak.upgrade()))
-                    else {
-                        return;
-                    };
-                    ctl.writes_out.set(ctl.writes_out.get().saturating_sub(1));
-                    if let Some(error) = failed {
-                        crate::toast(app, &error, true);
-                        ctl.enter_async();
-                    }
-                },
+                move |app, failed: Option<String>| write_done(app, failed),
+                // A panic in the engine ends the write as a failed one: the
+                // count comes back down (or no read would ever run again) and
+                // the pane re-reads what the engine really holds.
+                move |app| write_done(app, Some(t("The engine stopped while saving.", None, None))),
             );
             if !sent {
                 self.writes_out.set(self.writes_out.get().saturating_sub(1));
@@ -1432,10 +1452,13 @@ impl ReviewCtl {
         }
     }
 
-    /// A bulk edit: optimistic, one mark per frame, failures put back.
-    fn mark_batch(&self, changes: Vec<Change>) -> Vec<i64> {
+    /// A bulk edit: optimistic, one mark per frame, failures put back. The
+    /// marks go through the same serial writer as a single decision, so a bulk
+    /// bar over a big selection never holds the window while the engine writes;
+    /// the answer, a toast and any put-back, comes when the writer replies.
+    fn mark_batch(&self, changes: Vec<Change>) {
         if changes.is_empty() || self.model.borrow().loading {
-            return Vec::new();
+            return;
         }
         let hit = self.model.borrow().undo_limit_hit;
         let entries: Vec<UndoChange> = {
@@ -1450,36 +1473,99 @@ impl ReviewCtl {
             entries
         };
         self.warn_limit(hit);
+        self.sync_grid();
+        self.publish();
+        let album = self.album.get();
+        if let (Some(writer), Some(app)) = (&self.writer, self.app()) {
+            let jobs: Vec<(i64, Value)> =
+                changes.iter().map(|change| (change.id, change.send())).collect();
+            let all: Vec<i64> = jobs.iter().map(|(id, _)| *id).collect();
+            let (done_entries, lost_entries) = (entries.clone(), entries);
+            self.writes_out.set(self.writes_out.get() + 1);
+            let sent = writer.run_or(
+                &app,
+                move |engine| {
+                    let api = Api::new(engine);
+                    let mut failed = Vec::new();
+                    for (id, values) in jobs {
+                        if api.mark(id, values).is_err() {
+                            failed.push(id);
+                        }
+                    }
+                    failed
+                },
+                move |_app, failed: Vec<i64>| batch_done(album, done_entries, failed),
+                // The engine panicked part-way: nothing is known to have landed.
+                move |_app| batch_done(album, lost_entries, all),
+            );
+            if !sent {
+                self.writes_out.set(self.writes_out.get().saturating_sub(1));
+            }
+            return;
+        }
         let mut failed = Vec::new();
         for change in &changes {
             if self.api.mark(change.id, change.send()).is_err() {
                 failed.push(change.id);
             }
         }
-        if !failed.is_empty() {
-            let restore: HashMap<i64, UndoChange> = entries
-                .iter()
-                .map(|entry| (entry.id, entry.clone()))
-                .collect();
-            let mut model = self.model.borrow_mut();
-            for id in &failed {
-                if let Some(entry) = restore.get(id) {
-                    model.patch(&Change::replay(
-                        entry.id,
-                        entry.restore.clone(),
-                        &entry.after,
-                    ));
+        self.finish_batch(album, &entries, failed);
+    }
+
+    /// The end of a bulk edit: put back the frames the engine refused, then
+    /// say how it went.
+    fn finish_batch(&self, album: i64, entries: &[UndoChange], failed: Vec<i64>) {
+        if album == self.album.get() {
+            if !failed.is_empty() {
+                let restore: HashMap<i64, UndoChange> = entries
+                    .iter()
+                    .map(|entry| (entry.id, entry.clone()))
+                    .collect();
+                let mut model = self.model.borrow_mut();
+                for id in &failed {
+                    if let Some(entry) = restore.get(id) {
+                        model.patch(&Change::replay(
+                            entry.id,
+                            entry.restore.clone(),
+                            &entry.after,
+                        ));
+                    }
                 }
+                // Nothing landed: do not leave an undo step that would do nothing.
+                if failed.len() == entries.len() {
+                    model.past.pop();
+                }
+                model.rebuild();
             }
-            // Nothing landed: do not leave an undo step that would do nothing.
-            if failed.len() == changes.len() {
-                model.past.pop();
-            }
-            model.rebuild();
+            self.sync_grid();
+            self.publish();
         }
-        self.sync_grid();
-        self.publish();
-        failed
+        let Some(app) = self.app() else { return };
+        if !failed.is_empty() {
+            crate::toast(
+                &app,
+                &tn(
+                    "1 photo could not be marked and was put back",
+                    "{n} photos could not be marked and were put back",
+                    failed.len() as f64,
+                    Some(&[("n", failed.len().to_string())]),
+                    None,
+                ),
+                true,
+            );
+        } else {
+            crate::toast(
+                &app,
+                &tn(
+                    "1 photo updated",
+                    "{n} photos updated",
+                    entries.len() as f64,
+                    Some(&[("n", entries.len().to_string())]),
+                    None,
+                ),
+                false,
+            );
+        }
     }
 
     /// Undo one decision; returns the frame the view goes back to.
@@ -1949,33 +2035,7 @@ impl ReviewCtl {
                 .map(|change| Change::plain(change.id, change.values))
                 .collect()
         };
-        let failed = self.mark_batch(changes);
-        let Some(app) = self.app() else { return };
-        if !failed.is_empty() {
-            crate::toast(
-                &app,
-                &tn(
-                    "1 photo could not be marked and was put back",
-                    "{n} photos could not be marked and were put back",
-                    failed.len() as f64,
-                    Some(&[("n", failed.len().to_string())]),
-                    None,
-                ),
-                true,
-            );
-        } else {
-            crate::toast(
-                &app,
-                &tn(
-                    "1 photo updated",
-                    "{n} photos updated",
-                    ids.len() as f64,
-                    Some(&[("n", ids.len().to_string())]),
-                    None,
-                ),
-                false,
-            );
-        }
+        self.mark_batch(changes);
     }
 
     /// B / Shift+B: one stack decision as one undo step, then the next stack
@@ -2628,6 +2688,30 @@ impl ReviewCtl {
 
 // ---- install --------------------------------------------------------------
 
+/// A bulk edit's writer reply: one write fewer is out, then the put-back and
+/// the toast.
+fn batch_done(album: i64, entries: Vec<UndoChange>, failed: Vec<i64>) {
+    let Some(ctl) = LIVE.with(|live| live.borrow().as_ref().and_then(|weak| weak.upgrade()))
+    else {
+        return;
+    };
+    ctl.writes_out.set(ctl.writes_out.get().saturating_sub(1));
+    ctl.finish_batch(album, &entries, failed);
+}
+
+/// A writer reply: one write fewer is out, and a failed one is said and re-read.
+fn write_done(app: &App, failed: Option<String>) {
+    let Some(ctl) = LIVE.with(|live| live.borrow().as_ref().and_then(|weak| weak.upgrade()))
+    else {
+        return;
+    };
+    ctl.writes_out.set(ctl.writes_out.get().saturating_sub(1));
+    if let Some(error) = failed {
+        crate::toast(app, &error, true);
+        ctl.enter_async();
+    }
+}
+
 /// Install the Review body (on every run, at engine adoption, like the bar
 /// and inspector): the album's model, the decide strip, the filters, and
 /// the two grids over the same payload, so a Library card, a crumb or the
@@ -2695,6 +2779,7 @@ pub fn install(
         writer: Some(crate::bridge::exec::Exec::with_workers(engine.clone(), 1)),
         writes_out: std::cell::Cell::new(0),
         payload_inflight: std::cell::Cell::new(false),
+        reading_token: std::cell::Cell::new(0),
         switching: std::cell::Cell::new(None),
         payload_token: std::cell::Cell::new(0),
         edit_seq: std::cell::Cell::new(0),
@@ -3167,6 +3252,7 @@ fn install_for_test_with(
         writer: pool.then(|| crate::bridge::exec::Exec::with_workers(engine.clone(), 1)),
         writes_out: std::cell::Cell::new(0),
         payload_inflight: std::cell::Cell::new(false),
+        reading_token: std::cell::Cell::new(0),
         switching: std::cell::Cell::new(None),
         payload_token: std::cell::Cell::new(0),
         edit_seq: std::cell::Cell::new(0),
@@ -3672,6 +3758,102 @@ mod tests {
         assert!(body.get_loading());
         assert!(ctl.apply_switch_reply(ctl.instance, ctl.payload_token.get(), 5, Some(loaded()), None));
         assert!(!body.get_loading(), "the payload landing ends the wait");
+    }
+
+    /// A panic in the engine ends a read as a failed one: the in-flight mark,
+    /// the loading plate and the write count all come back, or polling would
+    /// stop for good.
+    #[test]
+    fn a_panicked_engine_call_gives_every_wait_back() {
+        let engine = Recorder::new(review());
+        let app = window();
+        app.window().set_size(LogicalSize::new(1440.0, 920.0));
+        app.global::<AppState>().set_page("review".into());
+        let ctl = install_for_test_with(&app, engine.clone(), 1, true);
+        let body = app.global::<ReviewBodyState>();
+
+        app.global::<Shell>().set_job(2);
+        ctl.enter_async();
+        assert!(ctl.payload_inflight.get() && ctl.model.borrow().loading);
+        ctl.read_failed(ctl.instance, ctl.payload_token.get(), 2, ctl.edit_seq.get(), true);
+        assert!(!ctl.payload_inflight.get(), "the read is no longer out");
+        assert_eq!(ctl.switching.get(), None);
+        assert!(!ctl.model.borrow().loading && !body.get_loading());
+
+        ctl.refresh_async();
+        assert!(ctl.payload_inflight.get(), "the next poll starts a read");
+        ctl.read_failed(ctl.instance, ctl.payload_token.get(), ctl.album.get(), ctl.edit_seq.get(), false);
+        assert!(!ctl.payload_inflight.get(), "a panicked poll lets the next one run");
+
+        ctl.writes_out.set(2);
+        write_done(&app, Some("The engine stopped while saving.".into()));
+        assert_eq!(ctl.writes_out.get(), 1, "a panicked write is no longer out");
+    }
+
+    /// Only the read started last may end the wait: a reply an overtaking read
+    /// left behind keeps the newer one's in-flight mark.
+    #[test]
+    fn a_reply_the_newer_read_overtook_keeps_its_in_flight_mark() {
+        let engine = Recorder::new(review());
+        let app = window();
+        app.window().set_size(LogicalSize::new(1440.0, 920.0));
+        app.global::<AppState>().set_page("review".into());
+        let ctl = install_for_test_with(&app, engine.clone(), 1, true);
+        ctl.enter_async();
+        let older = ctl.payload_token.get();
+        ctl.enter_async();
+        let newer = ctl.payload_token.get();
+        assert_ne!(older, newer);
+        assert!(!ctl.apply_async_reply(ctl.instance, older, 1, ctl.edit_seq.get(), None));
+        assert!(ctl.payload_inflight.get(), "the newer read is still out");
+        assert!(!ctl.apply_async_reply(ctl.instance, newer, 1, ctl.edit_seq.get(), None));
+        assert!(!ctl.payload_inflight.get(), "its own reply ends it");
+
+        app.global::<Shell>().set_job(2);
+        ctl.enter_async();
+        let first = ctl.payload_token.get();
+        app.global::<Shell>().set_job(3);
+        ctl.enter_async();
+        assert!(!ctl.apply_switch_reply(ctl.instance, first, 2, None, None));
+        assert!(ctl.payload_inflight.get(), "an overtaken switch keeps the newer one out");
+        assert_eq!(ctl.switching.get(), Some(3));
+    }
+
+    /// A bulk edit goes through the serial writer, so it holds no window time
+    /// while the engine writes, and the frames the engine refused are put back
+    /// when the writer answers.
+    #[test]
+    fn a_bulk_edit_is_written_off_the_window_thread_and_a_refused_frame_comes_back() {
+        let engine = Recorder::new(review());
+        let app = window();
+        app.window().set_size(LogicalSize::new(1440.0, 920.0));
+        app.global::<AppState>().set_page("review".into());
+        let ctl = install_for_test_with(&app, engine.clone(), 1, true);
+        {
+            let mut model = ctl.model.borrow_mut();
+            model.grouping = "flat".into();
+            model.picked = vec![1, 2, 4];
+        }
+        ctl.bulk_apply("cull");
+        assert_eq!(ctl.writes_out.get(), 1, "the batch is out on the writer");
+        {
+            let model = ctl.model.borrow();
+            for id in [1, 2, 4] {
+                assert_eq!(model.frame(id).unwrap().rejected, 1, "optimistic at once");
+            }
+        }
+        let started = Instant::now();
+        while engine.marks().len() < 3 && started.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(engine.marks().len(), 3, "the writer sent every mark");
+        let entries = ctl.model.borrow().past.last().expect("one undo step").changes.clone();
+        batch_done(ctl.album.get(), entries, vec![2]);
+        assert_eq!(ctl.writes_out.get(), 0);
+        let model = ctl.model.borrow();
+        assert_eq!(model.frame(1).unwrap().rejected, 1);
+        assert_eq!(model.frame(2).unwrap().rejected, 0, "the refused frame is put back");
+        assert_eq!(model.past.len(), 1);
     }
 
     /// A mark reaches the engine from a single writer thread, in press

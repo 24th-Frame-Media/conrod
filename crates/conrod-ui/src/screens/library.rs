@@ -658,9 +658,18 @@ impl LibraryCtl {
             .name("conrod-library-covers".into())
             .spawn(move || {
                 for id in asking {
-                    let path = engine
-                        .cover_path(id, true)
-                        .or_else(|| engine.cover_path(id, false));
+                    // A lookup that panics is a lookup that found nothing: the
+                    // answer still goes back, or the id would stay in
+                    // `resolving` and its card would spin for good.
+                    let path = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        engine
+                            .cover_path(id, true)
+                            .or_else(|| engine.cover_path(id, false))
+                    }))
+                    .unwrap_or_else(|_| {
+                        eprintln!("Conrod library: the cover lookup for album {id} panicked");
+                        None
+                    });
                     let found = path.is_some();
                     if let Some(path) = path {
                         thumbs.request(id, path, px, VISIBLE, 0);
@@ -1955,14 +1964,26 @@ mod tests {
     /// It also remembers which threads asked for a cover.
     struct FakeEngine {
         fail: bool,
+        /// `cover_path` panics, as a broken engine call would.
+        panic_covers: bool,
         cover_threads: std::sync::Mutex<Vec<std::thread::ThreadId>>,
         covers: std::sync::atomic::AtomicUsize,
     }
 
     impl FakeEngine {
+        fn panicking_covers() -> Arc<FakeEngine> {
+            Arc::new(FakeEngine {
+                fail: false,
+                panic_covers: true,
+                cover_threads: std::sync::Mutex::new(Vec::new()),
+                covers: std::sync::atomic::AtomicUsize::new(0),
+            })
+        }
+
         fn new(fail: bool) -> Arc<FakeEngine> {
             Arc::new(FakeEngine {
                 fail,
+                panic_covers: false,
                 cover_threads: std::sync::Mutex::new(Vec::new()),
                 covers: std::sync::atomic::AtomicUsize::new(0),
             })
@@ -2002,6 +2023,9 @@ mod tests {
         }
 
         fn cover_path(&self, _job: i64, _full: bool) -> Option<std::path::PathBuf> {
+            if self.panic_covers {
+                panic!("the cover lookup broke");
+            }
             self.covers.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             self.cover_threads
                 .lock()
@@ -2154,6 +2178,23 @@ mod tests {
             pending: Pending::none(),
         });
         assert_eq!(card_loading(&app), vec![false], "the picture landing ends the wait");
+    }
+
+    /// A cover lookup that panics still answers, as one that found nothing, so
+    /// the id leaves `resolving` and its card stops spinning.
+    #[test]
+    fn a_cover_lookup_that_panics_still_answers_and_the_ring_stops() {
+        let (app, ctl) = live_page();
+        attach(&ctl, FakeEngine::panicking_covers(), None);
+        assert_eq!(card_loading(&app), vec![true], "the lookup is out");
+        let started = std::time::Instant::now();
+        while card_loading(&app) != vec![false] && started.elapsed() < Duration::from_secs(5) {
+            ctl.drain();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(card_loading(&app), vec![false], "the panic ends the wait");
+        assert!(ctl.resolving.borrow().is_empty(), "nothing is left resolving");
+        assert!(ctl.retry_at.borrow().contains_key(&7), "and the album is asked again later");
     }
 
     #[test]
