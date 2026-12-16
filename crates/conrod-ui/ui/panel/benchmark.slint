@@ -658,6 +658,9 @@ export component BenchmarkPage inherits Rectangle {
                         }
                     }
                 }
+                // A window taller than the page: the spare height goes here,
+                // not between the heads and the cards.
+                Rectangle { vertical-stretch: 1; }
             }
         }
         if BenchmarkState.show-host-chrome: HostSaveBar { }

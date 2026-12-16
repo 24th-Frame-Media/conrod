@@ -627,10 +627,12 @@ export component ReviewBody inherits Rectangle {
                         height: 1px;
                         background: transparent;
                     }
+                    // The short word: this row is ~300 px wide at the
+                    // 900 px minimum and "Hide details" would be elided.
                     if ReviewBodyState.inspector-live: Button {
-                        text: ReviewBodyState.inspector-open ? @tr("Hide details") : @tr("Details");
+                        text: @tr("Details");
                         icon: @image-url("../icons/sliders-horizontal.svg");
-                        kind: ButtonKind.ghost;
+                        kind: ReviewBodyState.inspector-open ? ButtonKind.secondary : ButtonKind.ghost;
                         tip: ReviewBodyState.inspector-open
                             ? @tr("Hide the inspector (F8)")
                             : @tr("Open the inspector (F8)");

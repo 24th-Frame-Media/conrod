@@ -43,9 +43,11 @@ const FIRST_ID: i64 = 1000;
 /// The most frames the demo paints: every frame is three JPEGs on disk, and
 /// the loupe only needs a burst's worth. `--frames` beyond this is cut.
 const MOST_FRAMES: usize = 64;
-/// The delight of the strip's panel: its pictures, above the name line and
-/// the pads.
-const STRIP_CHROME: f32 = 50.0;
+/// What the strip's panel keeps for itself: the head line, the pads, the
+/// ring and the name line under a picture, and the drag edge of the host that
+/// has one (Compare's). A picture sized from less than this had its name cut
+/// at the window's bottom edge.
+const STRIP_CHROME: f32 = 62.0;
 
 /// The services the window keeps alive: dropping them stops their threads.
 pub struct Services {
@@ -1397,7 +1399,7 @@ fn install_inner(app: &App, demo_frames: Option<usize>, zoom_preset: Option<&str
     state.set_strip_first(0);
     state.set_frames(ModelRc::new(VecModel::from(frame_model(&frames_rows))));
     state.set_boxes(ModelRc::new(VecModel::from(Vec::<LoupeBox>::new())));
-    state.set_strip_photo(70.0);
+    state.set_strip_photo(58.0);
     state.set_strip_height(120.0);
     // The stage can always go back to a grid from here: the Grid pill
     // and G, as on the integrated review loupe.
@@ -1428,7 +1430,7 @@ fn install_inner(app: &App, demo_frames: Option<usize>, zoom_preset: Option<&str
         strip_range: 0..0,
         strip_indices: Vec::new(),
         expanded_burst: None,
-        strip_photo: 70.0,
+        strip_photo: 58.0,
         strip_view: 0.0,
         strip_x: 0.0,
         strip_shape: 0,

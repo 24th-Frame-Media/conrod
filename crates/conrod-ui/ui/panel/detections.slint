@@ -16,7 +16,7 @@
 // `DetectionsPage` at the foot is the standalone QA page (`--page
 // detections`) the snapshots are taken on.
 
-import { Theme } from "../theme.slint";
+import { ScrollBars, Theme } from "../theme.slint";
 import { Keys } from "../globals.slint";
 import {
     Button, ButtonKind, Icon, ScrollPane, TipArea,
@@ -1015,7 +1015,10 @@ export component DetectionsPanel inherits Rectangle {
         wrap := ScrollPane {
             vertical-stretch: 1;
             list := VerticalLayout {
-                width: wrap.visible-width;
+                // The bar is drawn over the pane's right edge: the cards stop
+                // short of it, so no reading sits under it and nothing
+                // scrolls sideways.
+                width: max(0px, wrap.visible-width - ScrollBars.band);
                 padding-right: Theme.space-1;
                 spacing: Theme.space-2;
                 if DetectionsState.rows.length == 0: Rectangle {
@@ -1056,14 +1059,16 @@ export component DetectionsPage inherits Rectangle {
     // The stage the panel reads: the frame its detections were found
     // on, with their boxes (the selected and hovered card's box lit),
     // so the QA page shows the panel in context, not over a void.
-    Rectangle {
-        width: parent.width - 320px;
-        height: 100%;
+    stage := Rectangle {
+        x: 0px;
+        width: max(0px, root.width - 320px);
+        height: parent.height;
+        clip: true;
         stage-frame := Rectangle {
             visible: DetectionsState.stage-boxes.length > 0;
-            property <length> fit: min(parent.width - 48px, (parent.height - 88px) * 3 / 2);
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2 - 16px;
+            property <length> fit: max(0px, min(stage.width - 48px, (stage.height - 88px) * 3 / 2));
+            x: (stage.width - self.width) / 2;
+            y: (stage.height - self.height) / 2 - 16px;
             width: self.fit;
             height: self.fit * 2 / 3;
             border-radius: Theme.radius-lg;

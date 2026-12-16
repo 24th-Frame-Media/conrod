@@ -719,16 +719,14 @@ component PacksBlock inherits VerticalLayout {
         }
     }
     for row in AiState.pack-rows: Rectangle {
-        preferred-height: pack.preferred-height + 2 * Theme.space-2;
-        clip: true;
+        // The card is its one layout's size, padding included: sized by hand
+        // from the layout's height it cut its last line.
         border-radius: Theme.radius-sm;
-                        border-width: 1px;
+        border-width: 1px;
         border-color: Theme.border;
         background: row.state == "unavailable" ? transparent : Theme.raised;
         pack := HorizontalLayout {
-            x: Theme.space-2;
-            y: Theme.space-2;
-            width: parent.width - 2 * Theme.space-2;
+            padding: Theme.space-2;
             spacing: Theme.space-2;
             alignment: start;
             VerticalLayout {

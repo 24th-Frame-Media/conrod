@@ -338,11 +338,11 @@ export component ShootSettingsSheet inherits Rectangle {
                     border-width: 1px;
                     border-color: Theme.border;
                     border-radius: Theme.radius-md;
-                    height: policy.preferred-height + 2 * Theme.space-3;
+                    // The card is its one layout's size: the padding is the
+                    // layout's own, so the card is as tall as everything in it
+                    // and the note under the moment words stays inside.
                     policy := VerticalLayout {
-                        x: Theme.space-3;
-                        y: Theme.space-3;
-                        width: parent.width - 2 * Theme.space-3;
+                        padding: Theme.space-3;
                         spacing: Theme.space-1;
                         Text {
                             accessible-role: none;

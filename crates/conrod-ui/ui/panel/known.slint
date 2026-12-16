@@ -743,6 +743,10 @@ export component KnownPage inherits Rectangle {
 
         VerticalLayout {
             vertical-stretch: 1;
+            // The registry reads at the width of its columns: past this the
+            // Team column only grew, and Race number and Merge ended up a
+            // screen away from the plate they belong to.
+            max-width: 1500px;
             padding-left: Theme.space-6;
             padding-right: Theme.space-6;
             padding-top: Theme.space-5;
