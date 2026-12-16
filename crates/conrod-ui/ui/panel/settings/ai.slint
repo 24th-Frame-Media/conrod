@@ -16,7 +16,7 @@
 import { Theme } from "../../theme.slint";
 import {
     Button, ButtonKind, Icon, NumberField, ProgressBar, Radio, ScrollPane, Segmented,
-    Loading, LoadingSize, Select, Spinner, Switch, TextField,
+    Loading, LoadingSize, Select, Sheet, Spinner, Switch, TextField,
 } from "../../controls.slint";
 
 /// One size row (Automatic / Best quality / Smaller and faster), plain or
@@ -90,14 +90,6 @@ export struct AiUpdateRow {
     variant: bool,
 }
 
-/// One online helper row of the plain card.
-export struct AiServiceRow {
-    name: string,
-    local: bool,
-    cost: string,
-    needs-key: bool,
-}
-
 /// One Photo helper row.
 export struct AiHelperRow {
     id: string,
@@ -160,14 +152,10 @@ export struct AiSvcRow {
     decision-free-text: string,
     decision-pick-label: string,
     decision-meta: string,
-}
-
-/// One row of the add-service menu.
-export struct AiAddRow {
-    service-type: string,
-    name: string,
-    desc: string,
-    added: bool,
+    /// A short word for how it is doing (Connected, Key missing, ...) and
+    /// its tone: "ok", "warn" or "off".
+    status: string,
+    status-tone: string,
 }
 
 /// One worker seat of the two-local-model block.
@@ -201,22 +189,9 @@ export global AiState {
     in-out property <[AiSizeRow]> pc-sizes: [];
     in-out property <bool> has-pc-sizes: false;
 
-    in-out property <bool> online-in-use: false;
-    in-out property <[AiServiceRow]> online-services: [];
-    in-out property <bool> has-online-services: false;
-
     // ---- photo helpers ----
     in-out property <[AiHelperRow]> helpers: [];
 
-    // ---- advanced fold ----
-    in-out property <bool> advanced-open: false;
-    /// QA screenshot states only (`qa-services*`): hide the plain choices
-    /// and the built-in card so the services, tile and helpers fit one
-    /// window height. Never set in the real app.
-    in-out property <bool> qa-hide-plain: false;
-    in-out property <bool> qa-hide-builtin: false;
-    in-out property <string> summary-dot: "amber";
-    in-out property <string> summary-text: "";
     in-out property <string> pool-text: "";
 
     // ---- advanced services (L52b) ----
@@ -225,8 +200,8 @@ export global AiState {
     in-out property <string> sharing-current: "round_robin";
     in-out property <string> sharing-hint: "";
     in-out property <[AiSvcRow]> service-cards: [];
-    in-out property <[AiAddRow]> add-rows: [];
-    in-out property <bool> add-menu-open: false;
+    /// The tile's line: what can be added.
+    in-out property <string> add-hint: "";
     /// The Photo helper whose "Models in use" popup is open ("" = none).
     in-out property <string> open-helper-popup: "";
 
@@ -241,11 +216,19 @@ export global AiState {
     in-out property <string> seats-empty: "";
     in-out property <string> concurrency-mode: "";
 
+    // ---- the add / edit dialog ----
+    in-out property <bool> dialog-open: false;
+    in-out property <bool> dialog-edit: false;
+    /// A service is on the page for the dialog to edit (picked, or opened for edit).
+    in-out property <bool> dialog-has-card: false;
+    in-out property <AiSvcRow> dialog-card;
+    in-out property <[string]> dialog-types: [];
+    in-out property <[string]> dialog-type-labels: [];
+    in-out property <int> dialog-type-current: -1;
+    in-out property <string> dialog-confirm-text: "";
+    in-out property <bool> dialog-can-confirm: false;
+
     // ---- built-in model card ----
-    in-out property <string> builtin-name: "";
-    in-out property <string> builtin-tag: "";
-    in-out property <string> builtin-note: "";
-    in-out property <string> builtin-cost: "";
     in-out property <AiModelRow> spotter-row;
     in-out property <AiModelRow> decider-row;
     in-out property <[AiSizeRow]> spotter-sizes: [];
@@ -294,10 +277,6 @@ export global AiState {
     callback size-action(string, string);
     /// The "Remove the other size" link, by model id and size.
     callback size-remove(string, string);
-    /// The Advanced summary.
-    callback advanced-toggle();
-    /// "Add a helper service": open Advanced (never close it).
-    callback open-advanced();
     /// The reader select picked option `index`.
     callback reader-picked(int);
     /// A pack row's button, by row id and action.
@@ -338,10 +317,16 @@ export global AiState {
     callback service-remove(string);
     /// A service card's Test button, by card key.
     callback service-test(string);
-    /// The add-service tile: open or close its menu.
-    callback add-toggled();
-    /// Add a service of this type from the menu.
-    callback service-add(string);
+    /// The add tile: open the dialog for a new service.
+    callback dialog-open-add();
+    /// A card's Edit: open the dialog on that service, by card key.
+    callback dialog-open-edit(string);
+    /// The dialog's provider pick, by index into `dialog-types`.
+    callback dialog-provider(int);
+    /// The dialog's Add / Save.
+    callback dialog-confirm();
+    /// The dialog went away without Add / Save (Cancel, Escape, outside).
+    callback dialog-dismissed();
     /// A helper's "+N more": toggle its anchored popup, by helper id.
     callback helper-more(string);
     /// Escape: close the add menu and the helper popup.
@@ -495,10 +480,7 @@ component SizeRows inherits VerticalLayout {
                     font-size: Theme.font-sm;
                     vertical-alignment: center;
                 }
-            }
-            if row.action != "": HorizontalLayout {
-                Rectangle { horizontal-stretch: 1; }
-                Button {
+                if row.action != "": Button {
                     text: row.action-label;
                     kind: row.action == "use" ? ButtonKind.secondary : ButtonKind.primary;
                     enabled: !row.action-disabled;
@@ -830,227 +812,6 @@ component PacksBlock inherits VerticalLayout {
     }
 }
 
-/// The "On this PC" plain choice.
-component PcChoice inherits Rectangle {
-    preferred-height: pc.preferred-height + 2 * Theme.space-4;
-    border-radius: Theme.radius-lg;
-    border-width: 1px;
-    border-color: AiState.pc-in-use ? Theme.border-strong : Theme.border;
-    background: Theme.raised;
-    // No height binding: the card takes its content's height, so when the
-    // row stretches both choice cards to the taller one's height this
-    // card's rows still cluster at its top instead of spreading out to
-    // fill the plate (the helper card's empty middle).
-    pc := VerticalLayout {
-        x: Theme.space-4;
-        y: Theme.space-4;
-        width: parent.width - 2 * Theme.space-4;
-        spacing: Theme.space-2;
-        alignment: start;
-        HorizontalLayout {
-            spacing: Theme.space-2;
-            alignment: start;
-            cross-axis-alignment: center;
-            Text {
-                accessible-role: text;
-                accessible-label: @tr("On this PC");
-                text: @tr("On this PC");
-                color: Theme.text;
-                font-size: Theme.font-lg;
-                font-weight: Theme.weight-medium;
-                horizontal-stretch: 1;
-                vertical-alignment: center;
-            }
-            if AiState.pc-in-use: Flag { text: @tr("In use"); }
-        }
-        Text {
-            accessible-role: none;
-            text: @tr("Free. Nothing leaves your computer.");
-            color: Theme.text-secondary;
-            font-size: Theme.font-sm;
-            wrap: word-wrap;
-            width: parent.width;
-        }
-        Text {
-            accessible-role: none;
-            text: AiState.pc-detail == "" ? AiState.pc-status : AiState.pc-status + " · " + AiState.pc-detail;
-            color: Theme.text-muted;
-            font-size: Theme.font-sm;
-            wrap: word-wrap;
-            width: parent.width;
-        }
-        if AiState.has-pc-sizes: VerticalLayout {
-            spacing: 2px;
-            Text {
-                accessible-role: none;
-                text: @tr("Model size");
-                color: Theme.text-secondary;
-                font-size: Theme.font-xs;
-            }
-            SizeRows {
-                rows: AiState.pc-sizes;
-                plain: true;
-                chosen(size) => { AiState.size-chosen(size); }
-                action(size) => { AiState.size-chosen(size); }
-            }
-        }
-        if AiState.pc-running && AiState.pc-progress-known: ProgressBar {
-            value: AiState.pc-pct / 100.0;
-            label: @tr("Download progress");
-        }
-        HorizontalLayout {
-            spacing: Theme.space-2;
-            alignment: start;
-            cross-axis-alignment: center;
-            if AiState.pc-running: Loading {
-                width: 18px;
-                height: Theme.control-height;
-                loading: true;
-                size: LoadingSize.inline;
-                label: @tr("Downloading…");
-            }
-            if AiState.pc-running: Button {
-                text: @tr("Downloading…");
-                kind: ButtonKind.primary;
-                enabled: false;
-            }
-            if !AiState.pc-running && (AiState.pc-action == "download" || AiState.pc-action == "retry"): Button {
-                text: AiState.pc-no-room ? @tr("Not enough video memory")
-                    : AiState.pc-action == "retry" ? @tr("Try again") : @tr("Download");
-                kind: ButtonKind.primary;
-                enabled: !AiState.pc-no-room && !AiState.pc-busy;
-                clicked => { AiState.pc-download(); }
-            }
-            if !AiState.pc-running && AiState.pc-action == "switch": Text {
-                accessible-role: none;
-                text: @tr("Use this PC");
-                color: Theme.text-secondary;
-                font-size: Theme.font-sm;
-                vertical-alignment: center;
-            }
-            if !AiState.pc-running && AiState.pc-action == "switch": Switch {
-                label: @tr("Use this PC");
-                checked: AiState.pc-switch-on;
-                toggled => { AiState.pc-switch(!AiState.pc-switch-on); }
-            }
-        }
-        // Instantiated only while there are updates (L70final ai S1): a
-        // merely invisible layout still left its slot and spacing as a
-        // void between Download and Reader packs.
-        if AiState.has-updates: UpdatesBlock {}
-        PacksBlock {}
-    }
-}
-
-/// The "Other helper" plain choice.
-component OnlineChoice inherits Rectangle {
-    preferred-height: online.preferred-height + 2 * Theme.space-4;
-    border-radius: Theme.radius-lg;
-    border-width: 1px;
-    border-color: AiState.online-in-use ? Theme.border-strong : Theme.border;
-    background: Theme.raised;
-    // Content height only, as in `PcChoice`: the "Other helper" card is
-    // rows at its top in React, not a plate stretched to its neighbour.
-    // Packed from the top (L70final ai M1): the row stretches this card
-    // to its neighbour's height, and the layout must not spread the
-    // services down into that borrowed height.
-    online := VerticalLayout {
-        x: Theme.space-4;
-        y: Theme.space-4;
-        width: parent.width - 2 * Theme.space-4;
-        spacing: Theme.space-2;
-        alignment: start;
-        HorizontalLayout {
-            spacing: Theme.space-2;
-            alignment: start;
-            cross-axis-alignment: center;
-            Text {
-                accessible-role: text;
-                accessible-label: @tr("Other helper");
-                text: @tr("Other helper");
-                color: Theme.text;
-                font-size: Theme.font-lg;
-                font-weight: Theme.weight-medium;
-                horizontal-stretch: 1;
-                vertical-alignment: center;
-            }
-            if AiState.online-in-use: Flag { text: @tr("In use"); }
-        }
-        Text {
-            accessible-role: none;
-            text: @tr("Paid per photo for an online service. A service on this PC is free.");
-            color: Theme.text-secondary;
-            font-size: Theme.font-sm;
-            wrap: word-wrap;
-            width: parent.width;
-        }
-        if !AiState.has-online-services: VerticalLayout {
-            spacing: Theme.space-2;
-            Text {
-                accessible-role: none;
-                text: @tr("No other helper is set up.");
-                color: Theme.text-muted;
-                font-size: Theme.font-sm;
-                wrap: word-wrap;
-                width: parent.width;
-            }
-            HorizontalLayout {
-                alignment: start;
-                Button {
-                    text: @tr("Add a helper service");
-                    kind: ButtonKind.secondary;
-                    clicked => { AiState.open-advanced(); }
-                }
-            }
-        }
-        if AiState.has-online-services: VerticalLayout {
-            spacing: Theme.space-2;
-            alignment: start;
-            for service in AiState.online-services: VerticalLayout {
-                spacing: 1px;
-                padding-top: Theme.space-2;
-                Text {
-                    accessible-role: none;
-                    text: service.name;
-                    color: Theme.text;
-                    font-size: Theme.font-md;
-                    font-weight: Theme.weight-medium;
-                }
-                HorizontalLayout {
-                    spacing: Theme.space-2;
-                    alignment: start;
-                    if service.cost != "": Text {
-                        accessible-role: none;
-                        text: service.cost;
-                        color: Theme.text-muted;
-                        font-size: Theme.font-xs;
-                    }
-                    if service.local: Text {
-                        accessible-role: none;
-                        text: @tr("Runs on this PC");
-                        color: Theme.text-muted;
-                        font-size: Theme.font-xs;
-                    }
-                    if service.needs-key: Text {
-                        accessible-role: none;
-                        text: @tr("Needs a key");
-                        color: Theme.text-muted;
-                        font-size: Theme.font-xs;
-                    }
-                }
-            }
-            Text {
-                accessible-role: none;
-                text: @tr("Prices are estimates. Each service bills you directly.");
-                color: Theme.text-muted;
-                font-size: Theme.font-sm;
-                wrap: word-wrap;
-                width: parent.width;
-            }
-        }
-    }
-}
-
 /// One built-in model row: switch or Download, its meta line, progress, the
 /// needs line, a failure, and the size choice.
 component ModelRow inherits VerticalLayout {
@@ -1149,42 +910,56 @@ component ModelRow inherits VerticalLayout {
     }
 }
 
-/// The always-present built-in card: Conrod's own models on this PC.
-component BuiltinCard inherits Rectangle {
-    preferred-height: card-body.preferred-height + 2 * Theme.space-4;
+/// The "On this PC" card: Conrod's own models, free, nothing leaves the
+/// computer. One card holds the models, their sizes, the updates and the
+/// reader packs, so there is one place to look.
+component PcChoice inherits Rectangle {
+    preferred-height: pc.preferred-height + 2 * Theme.space-4;
     border-radius: Theme.radius-lg;
     border-width: 1px;
-    border-color: Theme.border;
+    border-color: AiState.pc-in-use ? Theme.border-strong : Theme.border;
     background: Theme.raised;
-    card-body := VerticalLayout {
+    pc := VerticalLayout {
         x: Theme.space-4;
         y: Theme.space-4;
         width: parent.width - 2 * Theme.space-4;
         spacing: Theme.space-2;
-        Head {
-            name: AiState.builtin-name;
-            tag: AiState.builtin-tag;
-            own: true;
+        alignment: start;
+        HorizontalLayout {
+            spacing: Theme.space-2;
+            alignment: start;
+            cross-axis-alignment: center;
+            Text {
+                accessible-role: text;
+                accessible-label: @tr("On this PC");
+                text: @tr("On this PC");
+                color: Theme.text;
+                font-size: Theme.font-lg;
+                font-weight: Theme.weight-medium;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+            }
+            if AiState.pc-in-use: Flag { text: @tr("In use"); }
         }
         Text {
             accessible-role: none;
-            text: AiState.builtin-note;
+            text: @tr("Free. Your photos never leave this computer.");
             color: Theme.text-secondary;
-            font-size: Theme.font-xs;
+            font-size: Theme.font-sm;
             wrap: word-wrap;
             width: parent.width;
         }
         Text {
             accessible-role: none;
-            text: AiState.builtin-cost;
+            text: AiState.pc-detail == "" ? AiState.pc-status : AiState.pc-status + " · " + AiState.pc-detail;
             color: Theme.text-muted;
-            font-size: Theme.font-xs;
+            font-size: Theme.font-sm;
             wrap: word-wrap;
             width: parent.width;
         }
         Text {
             accessible-role: none;
-            text: @tr("Reads photos");
+            text: @tr("Finds the car");
             color: Theme.text-muted;
             font-size: Theme.font-xs;
             font-weight: Theme.weight-medium;
@@ -1195,10 +970,9 @@ component BuiltinCard inherits Rectangle {
             has-sizes: AiState.has-spotter-sizes;
             model: "spotter";
         }
-        PacksBlock { compact: true; }
         Text {
             accessible-role: none;
-            text: @tr("Makes decisions");
+            text: @tr("Makes the call");
             color: Theme.text-muted;
             font-size: Theme.font-xs;
             font-weight: Theme.weight-medium;
@@ -1217,16 +991,8 @@ component BuiltinCard inherits Rectangle {
             has-sizes: AiState.has-decider-sizes;
             model: "decider";
         }
-        Rectangle {
-            height: 1px;
-            background: Theme.border;
-        }
-        Text {
-            accessible-role: none;
-            text: @tr("Always available");
-            color: Theme.text-secondary;
-            font-size: Theme.font-xs;
-        }
+        if AiState.has-updates: UpdatesBlock {}
+        PacksBlock {}
     }
 }
 
@@ -1257,19 +1023,20 @@ component PickRow inherits VerticalLayout {
             x: Theme.space-3;
             y: Theme.space-2;
             width: parent.width - 2 * Theme.space-3;
+            height: parent.height - 2 * Theme.space-2;
             spacing: Theme.space-2;
             alignment: start;
             cross-axis-alignment: center;
             Text {
                 accessible-role: none;
-                width: 62px;
+                width: 92px;
                 text: root.text-label;
                 color: Theme.text-secondary;
                 font-size: Theme.font-xs;
                 vertical-alignment: center;
             }
             if root.mode == "free": TextField {
-                width: parent.width - 62px - Theme.space-2;
+                width: parent.width - 92px - Theme.space-2;
                 text: root.free-text;
                 placeholder-text: @tr("Type the model id");
                 label: root.pick-label;
@@ -1277,7 +1044,7 @@ component PickRow inherits VerticalLayout {
                 edited(words) => { root.free-edited(words); }
             }
             if root.mode != "free": Select {
-                width: parent.width - 62px - Theme.space-2;
+                width: parent.width - 92px - Theme.space-2;
                 options: root.options;
                 labels: root.labels;
                 current: root.current;
@@ -1289,8 +1056,8 @@ component PickRow inherits VerticalLayout {
     }
     if root.meta != "": Text {
         accessible-role: none;
-        x: 62px + Theme.space-3 + Theme.space-2;
-        width: parent.width - 62px - Theme.space-3 - Theme.space-2;
+        x: 92px + Theme.space-3 + Theme.space-2;
+        width: parent.width - 92px - Theme.space-3 - Theme.space-2;
         text: root.meta;
         color: Theme.text-muted;
         font-size: Theme.font-xs;
@@ -1298,62 +1065,137 @@ component PickRow inherits VerticalLayout {
     }
 }
 
-/// One added-service card: head, note, key or host, cost, the picks, the
-/// Thinking row, and the Enabled / Remove / Test footer.
+/// A dashed outline. Slint has no dashed border, so the dashes are small
+/// bars laid along each edge and spread evenly, so the corners match.
+component DashedBox inherits Rectangle {
+    in property <color> stroke: Theme.border-strong;
+    property <length> dash: 6px;
+    property <int> nx: Math.max(2, Math.round(root.width / 12px));
+    property <int> ny: Math.max(2, Math.round(root.height / 12px));
+    property <length> px: root.width / root.nx;
+    property <length> py: root.height / root.ny;
+    for i in root.nx: Rectangle {
+        x: i * root.px + (root.px - root.dash) / 2;
+        y: 0px;
+        width: root.dash;
+        height: 1px;
+        background: root.stroke;
+    }
+    for i in root.nx: Rectangle {
+        x: i * root.px + (root.px - root.dash) / 2;
+        y: root.height - 1px;
+        width: root.dash;
+        height: 1px;
+        background: root.stroke;
+    }
+    for j in root.ny: Rectangle {
+        x: 0px;
+        y: j * root.py + (root.py - root.dash) / 2;
+        width: 1px;
+        height: root.dash;
+        background: root.stroke;
+    }
+    for j in root.ny: Rectangle {
+        x: root.width - 1px;
+        y: j * root.py + (root.py - root.dash) / 2;
+        width: 1px;
+        height: root.dash;
+        background: root.stroke;
+    }
+}
+
+/// A service card's three actions.
+component ServiceActions inherits HorizontalLayout {
+    in property <AiSvcRow> card;
+    spacing: Theme.space-2;
+    alignment: end;
+    cross-axis-alignment: center;
+    Loading {
+        width: 18px;
+        loading: root.card.test-testing;
+        size: LoadingSize.inline;
+        label: @tr("Testing…");
+    }
+    Button {
+        text: root.card.test-label;
+        kind: ButtonKind.secondary;
+        enabled: !root.card.test-testing;
+        clicked => { AiState.service-test(root.card.key); }
+    }
+    Button {
+        text: @tr("Edit");
+        kind: ButtonKind.secondary;
+        clicked => { AiState.dialog-open-edit(root.card.key); }
+    }
+    Button {
+        text: @tr("Remove");
+        kind: ButtonKind.danger;
+        clicked => { AiState.service-remove(root.card.key); }
+    }
+}
+
+/// One service you have added: its name, how it is doing, what it costs per
+/// photo, and Test, Edit and Remove. It is as tall as its words.
 component ServiceCard inherits Rectangle {
     in property <AiSvcRow> card;
-    preferred-height: svc-body.preferred-height + Theme.space-4 + Theme.space-3;
-    min-height: 410px;
-    vertical-stretch: 1;
+    /// Room for the buttons beside the words; below it they drop under them.
+    in property <bool> wide: true;
+    preferred-height: svc-body.preferred-height + 2 * Theme.space-3;
     border-radius: Theme.radius-lg;
     border-width: 1px;
     border-color: Theme.border;
     background: Theme.raised;
     svc-body := VerticalLayout {
         x: Theme.space-4;
-        y: Theme.space-4;
+        y: Theme.space-3;
         width: parent.width - 2 * Theme.space-4;
-        height: parent.height - Theme.space-4 - Theme.space-3;
         spacing: Theme.space-2;
-        Head {
-            name: root.card.title;
-            tag: root.card.tag;
-            tone: root.card.dot;
-        }
-        Text {
-            accessible-role: none;
-            text: root.card.note;
-            color: Theme.text-secondary;
-            font-size: Theme.font-xs;
-            wrap: word-wrap;
-            width: parent.width;
-        }
-        VerticalLayout {
-            opacity: root.card.enabled ? 1 : 0.45;
-            spacing: Theme.space-2;
-            TextField {
-                text: root.card.field-text;
-                placeholder-text: root.card.field-placeholder;
-                label: root.card.field-label;
-                enabled: root.card.enabled;
-                edited(words) => {
-                    if (root.card.kind == "host") {
-                        AiState.service-host-edited(root.card.key, words);
-                    } else {
-                        AiState.service-key-edited(root.card.key, words);
+        HorizontalLayout {
+            spacing: Theme.space-3;
+            cross-axis-alignment: center;
+            Switch {
+                label: root.card.enable-label;
+                checked: root.card.enabled;
+                toggled => { AiState.service-enabled(root.card.key, !root.card.enabled); }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                spacing: 2px;
+                HorizontalLayout {
+                    spacing: Theme.space-2;
+                    alignment: start;
+                    cross-axis-alignment: center;
+                    Text {
+                        accessible-role: none;
+                        text: root.card.title;
+                        color: Theme.text;
+                        font-size: Theme.font-md;
+                        font-weight: Theme.weight-medium;
+                        overflow: elide;
+                    }
+                    Dot { tone: root.card.status-tone == "ok" ? "ok" : root.card.status-tone == "warn" ? "amber" : "off"; }
+                    Text {
+                        accessible-role: none;
+                        text: root.card.status;
+                        color: root.card.status-tone == "warn" ? Theme.warn-yellow
+                            : root.card.status-tone == "ok" ? Theme.text-secondary
+                            : Theme.text-muted;
+                        font-size: Theme.font-xs;
+                        overflow: elide;
                     }
                 }
-                accepted(words) => { AiState.service-field-accepted(root.card.key); }
+                Text {
+                    accessible-role: none;
+                    text: root.card.cost;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    overflow: elide;
+                }
             }
+            if root.wide: ServiceActions { card: root.card; }
         }
-        Text {
-            accessible-role: none;
-            text: root.card.cost;
-            color: Theme.text-muted;
-            font-size: Theme.font-xs;
-            wrap: word-wrap;
-            width: parent.width;
-        }
+        if !root.wide: ServiceActions { card: root.card; }
         if root.card.test-reason != "": Text {
             accessible-role: text;
             text: root.card.test-reason;
@@ -1362,206 +1204,66 @@ component ServiceCard inherits Rectangle {
             wrap: word-wrap;
             width: parent.width;
         }
-        VerticalLayout {
-            opacity: root.card.enabled ? 1 : 0.45;
-            spacing: Theme.space-2;
-            Text {
-                accessible-role: none;
-                text: @tr("Reads photos");
-                color: Theme.text-muted;
-                font-size: Theme.font-xs;
-                font-weight: Theme.weight-medium;
-            }
-            PickRow {
-                vertical-stretch: 0;
-                text-label: @tr("Vision");
-                pick-label: root.card.vision-pick-label;
-                mode: root.card.vision-mode;
-                options: root.card.vision-options;
-                labels: root.card.vision-labels;
-                current: root.card.vision-current;
-                free-text: root.card.vision-free-text;
-                enabled: root.card.enabled && root.card.vision-mode != "disabled";
-                picked(i) => { AiState.service-pick-index(root.card.key, "vision", i); }
-                free-edited(words) => { AiState.service-free-edited(root.card.key, "vision", words); }
-            }
-            if root.card.has-decisions: Text {
-                accessible-role: none;
-                text: @tr("Makes decisions");
-                color: Theme.text-muted;
-                font-size: Theme.font-xs;
-                font-weight: Theme.weight-medium;
-            }
-            if root.card.has-decisions: PickRow {
-                vertical-stretch: 0;
-                text-label: @tr("Decisions");
-                pick-label: root.card.decision-pick-label;
-                mode: root.card.decision-mode;
-                options: root.card.decision-options;
-                labels: root.card.decision-labels;
-                current: root.card.decision-current;
-                free-text: root.card.decision-free-text;
-                meta: root.card.decision-meta;
-                enabled: root.card.enabled && root.card.decision-mode != "disabled";
-                picked(i) => { AiState.service-pick-index(root.card.key, "decisions", i); }
-                free-edited(words) => { AiState.service-free-edited(root.card.key, "decisions", words); }
-            }
-        }
-        if root.card.has-thinking: VerticalLayout {
-            opacity: root.card.enabled ? 1 : 0.45;
-            spacing: Theme.space-2;
-            Rectangle {
-                height: 1px;
-                background: Theme.border;
-            }
-            HorizontalLayout {
-                spacing: Theme.space-2;
-                alignment: start;
-                Switch {
-                    label: root.card.thinking-label;
-                    checked: root.card.reasoning;
-                    enabled: root.card.enabled;
-                    toggled => { AiState.service-thinking(root.card.key, !root.card.reasoning); }
-                }
-                VerticalLayout {
-                    horizontal-stretch: 1;
-                    spacing: 1px;
-                    Text {
-                        accessible-role: none;
-                        text: @tr("Thinking");
-                        color: Theme.text-secondary;
-                        font-size: Theme.font-xs;
-                        font-weight: Theme.weight-medium;
-                    }
-                    Text {
-                        accessible-role: none;
-                        text: @tr("Models reason step by step before answering. Off keeps reads fast and cheap.");
-                        color: Theme.text-muted;
-                        font-size: Theme.font-xs;
-                        wrap: word-wrap;
-                    }
-                }
-            }
-        }
-        Rectangle { vertical-stretch: 1; }
-        Rectangle {
-            height: 1px;
-            background: Theme.border;
-        }
-        HorizontalLayout {
-            spacing: Theme.space-2;
-            alignment: start;
-            cross-axis-alignment: center;
-            Text {
-                accessible-role: none;
-                text: @tr("Enabled");
-                color: Theme.text-secondary;
-                font-size: Theme.font-xs;
-                vertical-alignment: center;
-            }
-            Switch {
-                label: root.card.enable-label;
-                checked: root.card.enabled;
-                toggled => { AiState.service-enabled(root.card.key, !root.card.enabled); }
-            }
-            Rectangle { horizontal-stretch: 1; }
-            Button {
-                text: @tr("Remove");
-                kind: ButtonKind.danger;
-                clicked => { AiState.service-remove(root.card.key); }
-            }
-            Loading {
-                width: 18px;
-                loading: root.card.test-testing;
-                size: LoadingSize.inline;
-                label: @tr("Testing…");
-            }
-            Button {
-                text: root.card.test-label;
-                kind: ButtonKind.secondary;
-                enabled: !root.card.test-testing;
-                clicked => { AiState.service-test(root.card.key); }
-            }
-        }
     }
 }
 
-/// The dashed-looking add tile and its anchored menu of services.
+/// The big dashed tile that adds a service: a plus, "Add service", and what
+/// can be added. It opens the add dialog.
 component AddTile inherits Rectangle {
     preferred-height: tile-body.preferred-height + 2 * Theme.space-5;
-    min-height: 170px;
-    vertical-stretch: 1;
     border-radius: Theme.radius-lg;
-    border-width: 1px;
-    border-color: Theme.border-strong;
-    background: transparent;
+    background: tile-area.has-hover ? Theme.hover-veil : transparent;
     accessible-role: button;
     accessible-label: @tr("Add service");
-    accessible-action-default => { AiState.add-toggled(); }
-    TouchArea {
-        mouse-cursor: MouseCursor.pointer;
-        clicked => { AiState.add-toggled(); }
+    accessible-action-default => { AiState.dialog-open-add(); }
+    forward-focus: tile-keys;
+    DashedBox {
+        stroke: tile-keys.has-focus ? Theme.focus-ring : tile-area.has-hover ? Theme.text-muted : Theme.border-strong;
+    }
+    tile-keys := FocusScope {
+        focus-on-click: false;
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return) {
+                AiState.dialog-open-add();
+                return accept;
+            }
+            return reject;
+        }
     }
     tile-body := VerticalLayout {
         x: Theme.space-4;
-        y: max(Theme.space-4, (parent.height - self.preferred-height) / 2);
+        y: Theme.space-5;
         width: parent.width - 2 * Theme.space-4;
-        height: self.preferred-height;
-        spacing: Theme.space-2;
+        height: parent.height - 2 * Theme.space-5;
+        alignment: center;
+        spacing: Theme.space-1;
         Text {
             accessible-role: none;
             text: "+";
-            color: Theme.text-muted;
-            font-size: 24px;
+            color: Theme.text-secondary;
+            font-size: 28px;
             horizontal-alignment: center;
         }
         Text {
             accessible-role: none;
             text: @tr("Add service");
-            color: Theme.text-secondary;
-            font-size: Theme.font-sm;
+            color: Theme.text;
+            font-size: Theme.font-md;
             font-weight: Theme.weight-medium;
             horizontal-alignment: center;
         }
         Text {
             accessible-role: none;
-            text: @tr("OpenCode, OpenRouter, Local Ollama (one card per host), Gemini, Anthropic or OpenAI");
+            text: AiState.add-hint;
             color: Theme.text-muted;
             font-size: Theme.font-xs;
             horizontal-alignment: center;
             wrap: word-wrap;
         }
     }
-    // The menu lives in the window's popup layer (as the kit Select's
-    // menu does), so it draws over everything after the tile and is
-    // clamped to the window; Esc and an outside press close it there,
-    // and the card's Escape scope clears the state to match.
-    property <bool> menu-shown: false;
-    Timer {
-        interval: 1ms;
-        running: AiState.add-menu-open != root.menu-shown;
-        triggered => {
-            root.menu-shown = AiState.add-menu-open;
-            if (root.menu-shown) {
-                menu-area.show({ x: 0, y: root.height });
-            }
-        }
-    }
-    menu-area := ContextMenuArea {
-        x: 0;
-        y: 0;
-        width: 0;
-        height: 0;
-        enabled: false;
-        Menu {
-            for row in AiState.add-rows: MenuItem {
-                title: row.name + " · " + row.desc + (row.added ? " · " + @tr("Added") : "");
-                enabled: !row.added;
-                checkable: row.added;
-                checked: row.added;
-                activated => { AiState.service-add(row.service-type); }
-            }
-        }
+    tile-area := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { AiState.dialog-open-add(); }
     }
 }
 
@@ -1812,400 +1514,288 @@ component SharingBar inherits VerticalLayout {
 
 // ── the card body, shared by both hosts ────────────────────────────
 
-/// Everything inside the card frame: the plain choices, the Advanced fold
-/// (summary strip, sharing bar, the service grid, the worker seats) and the
-/// Photo helpers. `wide` is the card's own width, for the two-column
-/// breakpoints React takes from its container and the viewport.
+/// Everything inside the card frame: how Conrod reads photos, the On this PC
+/// card, External Inference (the services you added and the tile that adds
+/// one) and the Photo helpers. `wide` is the card's own width.
 component AiCardBody inherits VerticalLayout {
     in property <length> wide: 960px;
-    /// How many service cards sit in one grid row (React's auto-fill
-    /// minmax(330px, 1fr) at the widths this card takes).
-    property <int> svc-cols: root.wide >= 724px ? 2 : 1;
     spacing: Theme.space-3;
 
-                        if !AiState.qa-hide-plain: VerticalLayout {
-                            spacing: Theme.space-3;
-                        // ---- plain view ----
-                        Text {
-                            accessible-role: text;
-                            accessible-label: @tr("How Conrod reads photos");
-                            text: @tr("How Conrod reads photos");
-                            color: Theme.text;
-                            font-size: 16px;
-                            font-weight: Theme.weight-medium;
-                        }
-                        Text {
-                            accessible-role: none;
-                            text: AiState.state-line;
-                            color: Theme.text-secondary;
-                            font-size: Theme.font-sm;
-                            wrap: word-wrap;
-                        }
-                        if AiState.has-vram: Rectangle {
-                            height: vram.preferred-height + 2 * Theme.space-2;
-                            border-radius: 0px;
-                            background: Theme.warn-yellow.mix(Theme.surface, 0.08);
-                            Rectangle {
-                                x: 0px;
-                                width: 3px;
-                                height: parent.height;
-                                background: Theme.warn-yellow;
-                            }
-                            vram := VerticalLayout {
-                                x: Theme.space-3;
-                                y: Theme.space-2;
-                                width: parent.width - 2 * Theme.space-3;
-                                spacing: 1px;
-                                Text {
-                                    accessible-role: text;
-                                    text: AiState.vram-text;
-                                    color: Theme.text-secondary;
-                                    font-size: Theme.font-sm;
-                                    wrap: word-wrap;
-                                }
-                                Text {
-                                    accessible-role: none;
-                                    text: AiState.vram-detail;
-                                    color: Theme.text-secondary;
-                                    font-size: Theme.font-sm;
-                                    wrap: word-wrap;
-                                }
-                            }
-                        }
+    Text {
+        accessible-role: text;
+        accessible-label: @tr("How Conrod reads photos");
+        text: @tr("How Conrod reads photos");
+        color: Theme.text;
+        font-size: 16px;
+        font-weight: Theme.weight-medium;
+    }
+    Text {
+        accessible-role: none;
+        text: AiState.state-line;
+        color: Theme.text-secondary;
+        font-size: Theme.font-sm;
+        wrap: word-wrap;
+    }
+    if AiState.has-vram: Rectangle {
+        height: vram.preferred-height + 2 * Theme.space-2;
+        border-radius: 0px;
+        background: Theme.warn-yellow.mix(Theme.surface, 0.08);
+        Rectangle {
+            x: 0px;
+            width: 3px;
+            height: parent.height;
+            background: Theme.warn-yellow;
+        }
+        vram := VerticalLayout {
+            x: Theme.space-3;
+            y: Theme.space-2;
+            width: parent.width - 2 * Theme.space-3;
+            spacing: 1px;
+            Text {
+                accessible-role: text;
+                text: AiState.vram-text;
+                color: Theme.text-secondary;
+                font-size: Theme.font-sm;
+                wrap: word-wrap;
+            }
+            Text {
+                accessible-role: none;
+                text: AiState.vram-detail;
+                color: Theme.text-secondary;
+                font-size: Theme.font-sm;
+                wrap: word-wrap;
+            }
+        }
+    }
 
-                        // Two choice cards side by side when the column is wide,
-                        // stacked at the minimum window.
-                        if root.wide >= 880px: HorizontalLayout {
-                            spacing: Theme.space-4;
-                            PcChoice { horizontal-stretch: 1; }
-                            OnlineChoice { horizontal-stretch: 1; }
-                        }
-                        if root.wide < 880px: VerticalLayout {
-                            spacing: Theme.space-4;
-                            PcChoice {}
-                            OnlineChoice {}
-                        }
+    PcChoice {}
+    if AiState.concurrency-visible || AiState.concurrency-warning: AiConcurrency { }
 
-                        }
+    // ---- External Inference ----
+    Text {
+        accessible-role: text;
+        accessible-label: @tr("External Inference");
+        text: @tr("External Inference");
+        color: Theme.text;
+        font-size: Theme.font-lg;
+        font-weight: Theme.weight-medium;
+    }
+    Text {
+        accessible-role: none;
+        text: @tr("Use an online service or another computer. Online services charge per photo. Prices are estimates.");
+        color: Theme.text-muted;
+        font-size: Theme.font-sm;
+        wrap: word-wrap;
+    }
+    for svc in AiState.service-cards: ServiceCard {
+        card: svc;
+        wide: root.wide >= 640px;
+    }
+    AddTile {}
+    if AiState.service-cards.length > 1: SharingBar { wide: root.wide >= 720px; }
+    Rectangle { height: Theme.space-2; }
 
-                        // ---- Advanced summary ----
-                        Rectangle {
-                            height: 40px;
-                            background: transparent;
-                            accessible-role: button;
-                            accessible-label: @tr("Advanced");
-                            accessible-action-default => { AiState.advanced-toggle(); }
-                            HorizontalLayout {
-                                spacing: Theme.space-2;
-                                alignment: start;
-                                cross-axis-alignment: center;
-                                Text {
-                                    accessible-role: none;
-                                    text: @tr("Advanced");
-                                    color: Theme.text;
-                                    font-size: Theme.font-sm;
-                                    font-weight: Theme.weight-medium;
-                                    vertical-alignment: center;
-                                }
-                                Text {
-                                    accessible-role: none;
-                                    text: @tr("Extra settings for helpers and services.");
-                                    color: Theme.text-muted;
-                                    font-size: Theme.font-xs;
-                                    vertical-alignment: center;
-                                    horizontal-stretch: 1;
-                                    overflow: elide;
-                                }
-                                Icon {
-                                    source: @image-url("../../icons/chevron-down.svg");
-                                    tint: Theme.text-muted;
-                                    transform-rotation: AiState.advanced-open ? 180deg : 0deg;
-                                }
-                            }
-                            Rectangle {
-                                y: 0px;
-                                width: parent.width;
-                                height: 1px;
-                                background: Theme.border;
-                            }
-                            TouchArea {
-                                clicked => { AiState.advanced-toggle(); }
-                            }
-                        }
-
-                        if AiState.advanced-open: VerticalLayout {
-                            spacing: Theme.space-3;
-                            Rectangle {
-                                height: strip.preferred-height + 2 * Theme.space-2;
-                                border-radius: Theme.radius-md;
-                                border-width: 1px;
-                                border-color: Theme.border;
-                                background: Theme.raised;
-                                strip := HorizontalLayout {
-                                    x: Theme.space-3;
-                                    y: Theme.space-2;
-                                    width: parent.width - 2 * Theme.space-3;
-                                    spacing: Theme.space-2;
-                                    alignment: start;
-                                    cross-axis-alignment: center;
-                                    Dot { tone: AiState.summary-dot; }
-                                    Text {
-                                        accessible-role: none;
-                                        text: AiState.summary-text;
-                                        color: Theme.text;
-                                        font-size: Theme.font-sm;
-                                        vertical-alignment: center;
-                                        horizontal-stretch: 1;
-                                    }
-                                }
-                            }
-                            Rectangle {
-                                height: 1px;
-                                background: Theme.border;
-                            }
-                            Text {
-                                accessible-role: text;
-                                text: @tr("AI services");
-                                color: Theme.text;
-                                font-size: Theme.font-lg;
-                                font-weight: Theme.weight-medium;
-                            }
+    // ---- photo helpers ----
+    Text {
+        accessible-role: text;
+        accessible-label: @tr("Photo helpers");
+        text: @tr("Photo helpers");
+        color: Theme.text;
+        font-size: Theme.font-lg;
+        font-weight: Theme.weight-medium;
+    }
+    Text {
+        accessible-role: none;
+        text: @tr("Each helper shows the model it uses. Switch one off to skip it.");
+        color: Theme.text-muted;
+        font-size: Theme.font-sm;
+        wrap: word-wrap;
+    }
+    for helper in AiState.helpers: Rectangle {
+        // The model line under the title (Advanced
+        // open) and a reason under it each spill a few
+        // px past the row the layout measures (L74):
+        // the row keeps 8 px more below its words, so
+        // the line sits inside the row, above the next
+        // row's separator.
+        preferred-height: helper-row.preferred-height + 2 * Theme.space-2
+            + ((helper.model-head != "" || helper.model-empty != "") || (helper.note && helper.reason != "") ? Theme.space-2 : 0px);
+        // The row clips at its own edge (L74): a status
+        // or a hint that cannot fit elides inside the
+        // row instead of spilling past the card.
+        clip: true;
+        background: transparent;
+        Rectangle {
+            y: 0px;
+            width: parent.width;
+            height: 1px;
+            background: Theme.border;
+        }
+        helper-row := HorizontalLayout {
+            x: 2px;
+            y: Theme.space-2;
+            width: parent.width - 4px;
+            spacing: Theme.space-3;
+            Switch {
+                label: helper.title;
+                checked: helper.on;
+                toggled => { AiState.helper-switch(helper.id, !helper.on); }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                // The words give way first (L74): the
+                // group may shrink below its longest
+                // line so the status stays in the row.
+                min-width: 0px;
+                spacing: 1px;
+                Text {
+                    accessible-role: none;
+                    text: helper.title;
+                    color: Theme.text;
+                    font-size: Theme.font-sm;
+                    font-weight: Theme.weight-medium;
+                    overflow: elide;
+                }
+                if helper.model-head != "": HorizontalLayout {
+                    spacing: Theme.space-2;
+                    alignment: start;
+                    // The model line is 28 px (L74): the
+                    // monospace face's ink is taller than
+                    // the layouts measured for it (18 px
+                    // clipped the glyphs mid-face beside
+                    // the "+N more" pill), so the line
+                    // keeps a box the ink fits in.
+                    height: 28px;
+                    Text {
+                        accessible-role: none;
+                        horizontal-stretch: 1;
+                        height: 28px;
+                        text: helper.model-head;
+                        color: Theme.text-muted;
+                        font-size: Theme.font-xs;
+                        font-family: "monospace";
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    if helper.rest-count > 0: more-wrap := Rectangle {
+                        width: more-words.preferred-width + Theme.space-2;
+                        height: 28px;
+                        accessible-role: button;
+                        accessible-label: helper.model-more-label;
+                        accessible-action-default => { AiState.helper-more(helper.id); }
+                        more-words := HorizontalLayout {
+                            spacing: 2px;
+                            alignment: start;
+                            cross-axis-alignment: center;
                             Text {
                                 accessible-role: none;
-                                text: @tr("The helpers on this PC are always here. Add a service for more help and pick its models. Online prices are estimates per photo.");
+                                text: helper.model-more-label;
                                 color: Theme.text-muted;
-                                font-size: Theme.font-sm;
-                                wrap: word-wrap;
+                                font-size: Theme.font-xs;
+                                vertical-alignment: center;
                             }
-                            SharingBar { wide: root.wide >= 720px; }
-                            Rectangle {
-                                preferred-height: svc-grid.preferred-height;
-                                background: transparent;
-                                svc-grid := GridLayout {
-                                    width: 100%;
-                                    height: self.preferred-height;
-                                    spacing: Theme.space-4;
-                                    if !AiState.qa-hide-builtin: BuiltinCard {
-                                        col: 0;
-                                        row: 0;
-                                    }
-                                    for svc[i] in AiState.service-cards: ServiceCard {
-                                        card: svc;
-                                        col: Math.mod(i + 1, root.svc-cols);
-                                        row: (i + 1) / root.svc-cols;
-                                    }
-                                    AddTile {
-                                        col: Math.mod(AiState.service-cards.length + 1, root.svc-cols);
-                                        row: (AiState.service-cards.length + 1) / root.svc-cols;
-                                    }
-                                }
+                            Icon {
+                                source: @image-url("../../icons/chevron-down.svg");
+                                tint: Theme.text-muted;
+                                icon-size: 9px;
+                                transform-rotation: AiState.open-helper-popup == helper.id ? 180deg : 0deg;
                             }
-                            if AiState.concurrency-visible || AiState.concurrency-warning: AiConcurrency { }
                         }
-
-                        // ---- photo helpers ----
-                        Text {
-                            accessible-role: text;
-                            accessible-label: @tr("Photo helpers");
-                            text: @tr("Photo helpers");
-                            color: Theme.text;
-                            font-size: Theme.font-lg;
-                            font-weight: Theme.weight-medium;
+                        TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { AiState.helper-more(helper.id); }
                         }
-                        Text {
-                            accessible-role: none;
-                            text: AiState.advanced-open
-                                ? @tr("Each helper shows the model it runs on. Switch one off to skip it.")
-                                : @tr("Switch one off to skip it.");
-                            color: Theme.text-muted;
-                            font-size: Theme.font-sm;
-                            wrap: word-wrap;
-                        }
-                        for helper in AiState.helpers: Rectangle {
-                            // The model line under the title (Advanced
-                            // open) and a reason under it each spill a few
-                            // px past the row the layout measures (L74):
-                            // the row keeps 8 px more below its words, so
-                            // the line sits inside the row, above the next
-                            // row's separator.
-                            preferred-height: helper-row.preferred-height + 2 * Theme.space-2
-                                + ((AiState.advanced-open && (helper.model-head != "" || helper.model-empty != "")) || (helper.note && helper.reason != "") ? Theme.space-2 : 0px);
-                            // The row clips at its own edge (L74): a status
-                            // or a hint that cannot fit elides inside the
-                            // row instead of spilling past the card.
-                            clip: true;
-                            background: transparent;
-                            Rectangle {
-                                y: 0px;
-                                width: parent.width;
-                                height: 1px;
-                                background: Theme.border;
-                            }
-                            helper-row := HorizontalLayout {
-                                x: 2px;
+                        // The popup opens upward over the rows above:
+                        // Slint paints in tree order, so a downward
+                        // popup would be covered by the rows below,
+                        // while an upward one paints over rows that
+                        // are already drawn. (React flips its anchored
+                        // popup the same way near the bottom.)
+                        if AiState.open-helper-popup == helper.id: Rectangle {
+                            x: 0px;
+                            y: -self.height - Theme.space-1;
+                            width: pop.preferred-width < 154px ? 170px : pop.preferred-width + 2 * Theme.space-2;
+                            height: pop.preferred-height + 2 * Theme.space-2;
+                            border-radius: Theme.radius-md;
+                            border-width: 1px;
+                            border-color: Theme.border;
+                            background: Theme.raised;
+                            pop := VerticalLayout {
+                                x: Theme.space-2;
                                 y: Theme.space-2;
-                                width: parent.width - 4px;
-                                spacing: Theme.space-3;
-                                Switch {
-                                    label: helper.title;
-                                    checked: helper.on;
-                                    toggled => { AiState.helper-switch(helper.id, !helper.on); }
+                                spacing: 1px;
+                                Text {
+                                    accessible-role: none;
+                                    text: @tr("Models in use");
+                                    color: Theme.text;
+                                    font-size: Theme.font-xs;
+                                    font-weight: Theme.weight-medium;
                                 }
-                                VerticalLayout {
-                                    horizontal-stretch: 1;
-                                    // The words give way first (L74): the
-                                    // group may shrink below its longest
-                                    // line so the status stays in the row.
-                                    min-width: 0px;
-                                    spacing: 1px;
-                                    Text {
-                                        accessible-role: none;
-                                        text: helper.title;
-                                        color: Theme.text;
-                                        font-size: Theme.font-sm;
-                                        font-weight: Theme.weight-medium;
-                                        overflow: elide;
-                                    }
-                                    if AiState.advanced-open && helper.model-head != "": HorizontalLayout {
-                                        spacing: Theme.space-2;
-                                        alignment: start;
-                                        // The model line is 28 px (L74): the
-                                        // monospace face's ink is taller than
-                                        // the layouts measured for it (18 px
-                                        // clipped the glyphs mid-face beside
-                                        // the "+N more" pill), so the line
-                                        // keeps a box the ink fits in.
-                                        height: 28px;
-                                        Text {
-                                            accessible-role: none;
-                                            horizontal-stretch: 1;
-                                            height: 28px;
-                                            text: helper.model-head;
-                                            color: Theme.text-muted;
-                                            font-size: Theme.font-xs;
-                                            font-family: "monospace";
-                                            vertical-alignment: center;
-                                            overflow: elide;
-                                        }
-                                        if helper.rest-count > 0: more-wrap := Rectangle {
-                                            width: more-words.preferred-width + Theme.space-2;
-                                            height: 28px;
-                                            accessible-role: button;
-                                            accessible-label: helper.model-more-label;
-                                            accessible-action-default => { AiState.helper-more(helper.id); }
-                                            more-words := HorizontalLayout {
-                                                spacing: 2px;
-                                                alignment: start;
-                                                cross-axis-alignment: center;
-                                                Text {
-                                                    accessible-role: none;
-                                                    text: helper.model-more-label;
-                                                    color: Theme.text-muted;
-                                                    font-size: Theme.font-xs;
-                                                    vertical-alignment: center;
-                                                }
-                                                Icon {
-                                                    source: @image-url("../../icons/chevron-down.svg");
-                                                    tint: Theme.text-muted;
-                                                    icon-size: 9px;
-                                                    transform-rotation: AiState.open-helper-popup == helper.id ? 180deg : 0deg;
-                                                }
-                                            }
-                                            TouchArea {
-                                                mouse-cursor: MouseCursor.pointer;
-                                                clicked => { AiState.helper-more(helper.id); }
-                                            }
-                                            // The popup opens upward over the rows above:
-                                            // Slint paints in tree order, so a downward
-                                            // popup would be covered by the rows below,
-                                            // while an upward one paints over rows that
-                                            // are already drawn. (React flips its anchored
-                                            // popup the same way near the bottom.)
-                                            if AiState.open-helper-popup == helper.id: Rectangle {
-                                                x: 0px;
-                                                y: -self.height - Theme.space-1;
-                                                width: pop.preferred-width < 154px ? 170px : pop.preferred-width + 2 * Theme.space-2;
-                                                height: pop.preferred-height + 2 * Theme.space-2;
-                                                border-radius: Theme.radius-md;
-                                                border-width: 1px;
-                                                border-color: Theme.border;
-                                                background: Theme.raised;
-                                                pop := VerticalLayout {
-                                                    x: Theme.space-2;
-                                                    y: Theme.space-2;
-                                                    spacing: 1px;
-                                                    Text {
-                                                        accessible-role: none;
-                                                        text: @tr("Models in use");
-                                                        color: Theme.text;
-                                                        font-size: Theme.font-xs;
-                                                        font-weight: Theme.weight-medium;
-                                                    }
-                                                    for model-name in helper.model-all: Text {
-                                                        accessible-role: none;
-                                                        text: model-name;
-                                                        color: Theme.text-muted;
-                                                        font-size: Theme.font-xs;
-                                                        font-family: "monospace";
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                    if AiState.advanced-open && helper.model-head == "" && helper.model-empty != "": Text {
-                                        accessible-role: none;
-                                        text: helper.model-empty;
-                                        color: Theme.text-muted;
-                                        font-size: Theme.font-xs;
-                                    }
-                                    if helper.note && helper.reason != "": Text {
-                                        accessible-role: none;
-                                        text: helper.reason;
-                                        color: Theme.text-muted;
-                                        font-size: Theme.font-xs;
-                                        wrap: word-wrap;
-                                    }
-                                }
-                                HorizontalLayout {
-                                    horizontal-stretch: 0;
-                                    // The status rides on the title's line
-                                    // (L74): at its preferred height the
-                                    // group does not stretch to the row's
-                                    // height (which centred it below the
-                                    // title), and 2 px of top padding centres
-                                    // dot and word with the switch and the
-                                    // title's first line, reason or no reason.
-                                    height: self.preferred-height;
-                                    padding-top: 2px;
-                                    spacing: Theme.space-2;
-                                    alignment: start;
-                                    cross-axis-alignment: center;
-                                    if helper.word != "": HorizontalLayout {
-                                        spacing: Theme.space-1;
-                                        alignment: start;
-                                        cross-axis-alignment: center;
-                                        Dot {
-                                            tone: helper.tone == "ok" ? "ok" : helper.tone == "warn" ? "amber" : "off";
-                                        }
-                                        Text {
-                                            accessible-role: none;
-                                            text: helper.word;
-                                            color: helper.tone == "warn" ? Theme.warn-yellow
-                                                : helper.tone == "ok" ? Theme.text
-                                                : Theme.text-muted;
-                                            font-size: Theme.font-xs;
-                                            vertical-alignment: center;
-                                        }
-                                    }
-                                    if helper.action-kind != "": Button {
-                                        text: helper.action-label;
-                                        kind: ButtonKind.secondary;
-                                        clicked => { AiState.helper-action(helper.id, helper.action-kind); }
-                                    }
+                                for model-name in helper.model-all: Text {
+                                    accessible-role: none;
+                                    text: model-name;
+                                    color: Theme.text-muted;
+                                    font-size: Theme.font-xs;
+                                    font-family: "monospace";
                                 }
                             }
                         }
                     }
+                }
+                if helper.model-head == "" && helper.model-empty != "": Text {
+                    accessible-role: none;
+                    text: helper.model-empty;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                }
+                if helper.note && helper.reason != "": Text {
+                    accessible-role: none;
+                    text: helper.reason;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                }
+            }
+            HorizontalLayout {
+                horizontal-stretch: 0;
+                // The status rides on the title's line
+                // (L74): at its preferred height the
+                // group does not stretch to the row's
+                // height (which centred it below the
+                // title), and 2 px of top padding centres
+                // dot and word with the switch and the
+                // title's first line, reason or no reason.
+                height: self.preferred-height;
+                padding-top: 2px;
+                spacing: Theme.space-2;
+                alignment: start;
+                cross-axis-alignment: center;
+                if helper.word != "": HorizontalLayout {
+                    spacing: Theme.space-1;
+                    alignment: start;
+                    cross-axis-alignment: center;
+                    Dot {
+                        tone: helper.tone == "ok" ? "ok" : helper.tone == "warn" ? "amber" : "off";
+                    }
+                    Text {
+                        accessible-role: none;
+                        text: helper.word;
+                        color: helper.tone == "warn" ? Theme.warn-yellow
+                            : helper.tone == "ok" ? Theme.text
+                            : Theme.text-muted;
+                        font-size: Theme.font-xs;
+                        vertical-alignment: center;
+                    }
+                }
+                if helper.action-kind != "": Button {
+                    text: helper.action-label;
+                    kind: ButtonKind.secondary;
+                    clicked => { AiState.helper-action(helper.id, helper.action-kind); }
+                }
+            }
+        }
+    }
+}
 
 /// The card as Settings hosts it (Settings → AI models): the same card
 /// frame, but no scroll pane of its own — the Settings page already
@@ -2223,7 +1813,7 @@ export component AiSettingsCardView inherits Rectangle {
     border-width: 1px;
     border-color: Theme.border;
     background: Theme.surface;
-    property <bool> any-popup: AiState.add-menu-open || AiState.open-helper-popup != "";
+    property <bool> any-popup: AiState.open-helper-popup != "";
     changed any-popup => {
         if (root.any-popup) {
             keys.focus();
@@ -2275,4 +1865,190 @@ export component AiSettingsView inherits Rectangle {
     }
     // The pane opens at its top: `ScrollPane` pins it there until the
     // person scrolls (see `ui/controls.slint`).
+}
+
+/// The add / edit dialog for one service: pick the provider, give it what it
+/// needs (a key, or an Ollama address), Test, then Add. Cancel, Escape and a
+/// press outside put every change back. The app hosts it, like the other
+/// sheets, so it draws over the whole window.
+export component ServiceSheet inherits Rectangle {
+    callback stepped(int);
+    public function retake-keys() {
+        svc-sheet.retake-keys();
+    }
+    width: 100%;
+    height: 100%;
+    background: transparent;
+    svc-sheet := Sheet {
+        open <=> AiState.dialog-open;
+        title: AiState.dialog-edit ? @tr("Edit service") : @tr("Add service");
+        cancel-text: @tr("Cancel");
+        confirm-text: AiState.dialog-confirm-text;
+        can-confirm: AiState.dialog-can-confirm;
+        sheet-width: 560px;
+        confirmed => { AiState.dialog-confirm(); }
+        closed => { AiState.dialog-dismissed(); }
+        stepped(dir) => { root.stepped(dir); }
+        VerticalLayout {
+            spacing: Theme.space-3;
+            if !AiState.dialog-edit: VerticalLayout {
+                spacing: Theme.space-1;
+                Text {
+                    accessible-role: none;
+                    text: @tr("Service");
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-xs;
+                    font-weight: Theme.weight-medium;
+                }
+                Select {
+                    options: AiState.dialog-types;
+                    labels: AiState.dialog-type-labels;
+                    current: AiState.dialog-type-current;
+                    placeholder: @tr("Choose a service");
+                    label: @tr("Service");
+                    picked(index) => { AiState.dialog-provider(index); }
+                }
+            }
+            if AiState.dialog-edit: Text {
+                accessible-role: none;
+                text: AiState.dialog-card.title;
+                color: Theme.text;
+                font-size: Theme.font-md;
+                font-weight: Theme.weight-medium;
+            }
+            if AiState.dialog-has-card: VerticalLayout {
+                spacing: Theme.space-3;
+                Text {
+                    accessible-role: none;
+                    text: AiState.dialog-card.note;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-sm;
+                    wrap: word-wrap;
+                }
+                VerticalLayout {
+                    spacing: Theme.space-1;
+                    Text {
+                        accessible-role: none;
+                        text: AiState.dialog-card.kind == "host" ? @tr("Address") : @tr("Key");
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-xs;
+                        font-weight: Theme.weight-medium;
+                    }
+                    TextField {
+                        text: AiState.dialog-card.field-text;
+                        placeholder-text: AiState.dialog-card.field-placeholder;
+                        label: AiState.dialog-card.field-label;
+                        secret: AiState.dialog-card.kind != "host";
+                        edited(words) => {
+                            if (AiState.dialog-card.kind == "host") {
+                                AiState.service-host-edited(AiState.dialog-card.key, words);
+                            } else {
+                                AiState.service-key-edited(AiState.dialog-card.key, words);
+                            }
+                        }
+                        accepted(words) => { AiState.service-field-accepted(AiState.dialog-card.key); }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: Theme.space-2;
+                    alignment: start;
+                    cross-axis-alignment: center;
+                    Button {
+                        text: AiState.dialog-card.test-label;
+                        kind: ButtonKind.secondary;
+                        enabled: !AiState.dialog-card.test-testing && AiState.dialog-card.field-text != "";
+                        clicked => { AiState.service-test(AiState.dialog-card.key); }
+                    }
+                    Loading {
+                        width: 18px;
+                        loading: AiState.dialog-card.test-testing;
+                        size: LoadingSize.inline;
+                        label: @tr("Testing…");
+                    }
+                    Dot { tone: AiState.dialog-card.status-tone == "ok" ? "ok" : AiState.dialog-card.status-tone == "warn" ? "amber" : "off"; }
+                    Text {
+                        accessible-role: text;
+                        text: AiState.dialog-card.test-reason != "" ? AiState.dialog-card.test-reason : AiState.dialog-card.status;
+                        color: AiState.dialog-card.status-tone == "warn" ? Theme.warn-yellow : Theme.text-secondary;
+                        font-size: Theme.font-xs;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        wrap: word-wrap;
+                    }
+                }
+                Text {
+                    accessible-role: none;
+                    text: AiState.dialog-card.cost;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                }
+                Rectangle {
+                    height: 1px;
+                    background: Theme.border;
+                }
+                Text {
+                    accessible-role: none;
+                    text: @tr("Models");
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-xs;
+                    font-weight: Theme.weight-medium;
+                }
+                PickRow {
+                    vertical-stretch: 0;
+                    text-label: @tr("Reads photos");
+                    pick-label: AiState.dialog-card.vision-pick-label;
+                    mode: AiState.dialog-card.vision-mode;
+                    options: AiState.dialog-card.vision-options;
+                    labels: AiState.dialog-card.vision-labels;
+                    current: AiState.dialog-card.vision-current;
+                    free-text: AiState.dialog-card.vision-free-text;
+                    enabled: AiState.dialog-card.vision-mode != "disabled";
+                    picked(i) => { AiState.service-pick-index(AiState.dialog-card.key, "vision", i); }
+                    free-edited(words) => { AiState.service-free-edited(AiState.dialog-card.key, "vision", words); }
+                }
+                if AiState.dialog-card.has-decisions: PickRow {
+                    vertical-stretch: 0;
+                    text-label: @tr("Decides");
+                    pick-label: AiState.dialog-card.decision-pick-label;
+                    mode: AiState.dialog-card.decision-mode;
+                    options: AiState.dialog-card.decision-options;
+                    labels: AiState.dialog-card.decision-labels;
+                    current: AiState.dialog-card.decision-current;
+                    free-text: AiState.dialog-card.decision-free-text;
+                    meta: AiState.dialog-card.decision-meta;
+                    enabled: AiState.dialog-card.decision-mode != "disabled";
+                    picked(i) => { AiState.service-pick-index(AiState.dialog-card.key, "decisions", i); }
+                    free-edited(words) => { AiState.service-free-edited(AiState.dialog-card.key, "decisions", words); }
+                }
+                if AiState.dialog-card.has-thinking: HorizontalLayout {
+                    spacing: Theme.space-2;
+                    alignment: start;
+                    Switch {
+                        label: AiState.dialog-card.thinking-label;
+                        checked: AiState.dialog-card.reasoning;
+                        toggled => { AiState.service-thinking(AiState.dialog-card.key, !AiState.dialog-card.reasoning); }
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 1px;
+                        Text {
+                            accessible-role: none;
+                            text: @tr("Think first");
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-xs;
+                            font-weight: Theme.weight-medium;
+                        }
+                        Text {
+                            accessible-role: none;
+                            text: @tr("The model reasons before it answers. Slower and dearer, sometimes better.");
+                            color: Theme.text-muted;
+                            font-size: Theme.font-xs;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

@@ -2098,6 +2098,8 @@ export component TextField inherits Rectangle {
     in property <string> label: root.placeholder-text;
     in property <bool> enabled: true;
     in property <bool> read-only: false;
+    /// Dots for the letters: a key or a password.
+    in property <bool> secret: false;
     in property <TextHorizontalAlignment> alignment: left;
     /// A key typed: the words so far.
     callback edited(string);
@@ -2123,6 +2125,7 @@ export component TextField inherits Rectangle {
         single-line: true;
         read-only: root.read-only;
         enabled: root.enabled;
+        input-type: root.secret ? InputType.password : InputType.text;
         font-size: Theme.font-sm;
         color: root.enabled ? Theme.text : Theme.text-muted;
         horizontal-alignment: root.alignment;

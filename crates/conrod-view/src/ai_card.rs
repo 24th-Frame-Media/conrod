@@ -2604,7 +2604,7 @@ pub fn choice_line(state: &str, pc_installed: bool, helpers: &[ActiveHelper]) ->
                 )
             } else {
                 t(
-                    "Nothing is set up yet. Pick one of the two below.",
+                    "Nothing is set up yet. Download a helper or add a service.",
                     None,
                     None,
                 )
@@ -4755,7 +4755,7 @@ mod tests {
                 "Photos are read on this PC.",
                 "Photos are read by your online helper.",
                 "Photos are read on this PC and by your online helper.",
-                "Nothing is set up yet. Pick one of the two below.",
+                "Nothing is set up yet. Download a helper or add a service.",
             ]
         );
         for state in ["pc", "online", "both", "none"] {
@@ -4771,7 +4771,7 @@ mod tests {
         );
         assert_eq!(
             choice_line("none", false, &[]),
-            "Nothing is set up yet. Pick one of the two below."
+            "Nothing is set up yet. Download a helper or add a service."
         );
         // The summary names the actual source, and never calls a loopback service online.
         assert_eq!(

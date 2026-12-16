@@ -47,7 +47,7 @@ import {
     FacetRow, FacetSection, FilterChip, ReviewBody, ReviewBodyState,
     ReviewFilters,
 } from "panel/review-body.slint";
-import { AiSettingsView, AiState } from "panel/settings/ai.slint";
+import { AiSettingsView, AiState, ServiceSheet } from "panel/settings/ai.slint";
 import { ShortcutsSheet } from "panel/shortcuts.slint";
 import { WizardSheet } from "panel/wizard.slint";
 import { LibraryCardRow, LibraryPage, LibraryState, StatusFilterRow } from "panel/library.slint";
@@ -119,8 +119,8 @@ export {
     ScanRecentRow, ScanPoolRow,
 } from "panel/scan-workers.slint";
 export {
-    AiState, AiSizeRow, AiModelRow, AiPackRow, AiUpdateRow, AiServiceRow, AiHelperRow,
-    AiSvcRow, AiAddRow, AiSeatRow,
+    AiState, AiSizeRow, AiModelRow, AiPackRow, AiUpdateRow, AiHelperRow,
+    AiSvcRow, AiSeatRow,
 } from "panel/settings/ai.slint";
 export {
     WizardState, WizardChip, WizardGroup, WizardOption, WizardAsk, WizardRead,
@@ -1976,6 +1976,11 @@ export component App inherits Window {
             if (go) { UpdateState.confirm-install(); }
         }
         closed => { Shell.sheet = ""; }
+        stepped(dir) => { root.sheet-stepped(dir); }
+    }
+
+    // SHEET:service — the AI page's add / edit dialog for one service.
+    ServiceSheet {
         stepped(dir) => { root.sheet-stepped(dir); }
     }
 

@@ -57,8 +57,7 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use crate::bridge::exec::Exec;
 use crate::bridge::EngineApi;
 use crate::{
-    AiAddRow, AiHelperRow, AiModelRow, AiPackRow, AiSeatRow, AiServiceRow, AiSizeRow, AiState,
-    AiSvcRow, AiUpdateRow, App,
+    AiHelperRow, AiModelRow, AiPackRow, AiSeatRow, AiSizeRow, AiState, AiSvcRow, AiUpdateRow, App,
 };
 
 thread_local! {
@@ -116,8 +115,7 @@ struct Session {
     size_dl: Option<String>,
     update_pending: Option<String>,
     confirm_del: Option<String>,
-    advanced: bool,
-    // ── advanced services (L52b) ────────────────────────────────────
+    // ── the services (L52b) ────────────────────────────────────
     /// The engine's live model lists per service card key.
     model_lists: HashMap<String, CardModels>,
     /// The lists key the last fetch started from (cards + refresh nonce).
@@ -127,10 +125,15 @@ struct Session {
     testing: HashMap<String, String>,
     test_error: HashMap<String, String>,
     tested: HashMap<String, bool>,
-    add_menu: bool,
     open_popup: Option<String>,
-    qa_hide_plain: bool,
-    qa_hide_builtin: bool,
+    /// The add / edit dialog, while it is open.
+    dialog: Option<Dialog>,
+    /// QA seed for a snapshot (`--state services-0`, `services-3`): the page
+    /// with none, or several, services. Applied over the loaded draft.
+    qa_services: Option<&'static str>,
+    /// QA seed (`--state dialog-add`, `dialog-filled`, `dialog-edit`): the
+    /// dialog already open.
+    qa_dialog: Option<&'static str>,
     /// QA seed (`qa-services-local`): both models local, so the worker
     /// seats show in a snapshot. Applied over the loaded draft.
     qa_local: bool,
@@ -138,6 +141,21 @@ struct Session {
     /// models downloaded, so the card opens on the Use-this-PC switch and
     /// the updates block as the React baseline capture does.
     qa_installed: bool,
+}
+
+/// What the add / edit dialog holds while it is open.
+struct Dialog {
+    /// The service card the dialog is working on; none until a provider is
+    /// picked.
+    key: Option<String>,
+    edit: bool,
+    /// The two service lists as they were when it opened: Cancel puts them back.
+    before: conrod_view::ai_card::ServiceLists,
+    /// Add was pressed on an untested service; the Test it started decides
+    /// whether the dialog closes.
+    adding: bool,
+    /// A test failed once; the next Add goes through anyway.
+    force: bool,
 }
 
 /// One service card's live lists from the engine: the provider's models and,
@@ -394,35 +412,24 @@ pub fn adopt_settings(app: &App, value: &Value) {
 /// Wire the page and, when the engine is open, load the card's real data.
 /// With no engine the page still draws its defaults (the tests use that).
 pub fn install(app: &App, engine: Option<Arc<dyn EngineApi>>, state: Option<&str>) {
-    // `--state advanced-add` / `advanced-popup` are QA states (React's
-    // `aiadd=1` / `aipopup=`): the fold open with its menu or popup up.
-    // `qa-services*` additionally hides the plain choices and the built-in
-    // card so one window height reviews the services, tile and helpers.
-    let qa_services = matches!(
-        state,
-        Some("qa-services" | "qa-services-add" | "qa-services-popup" | "qa-services-local")
-    );
     let session = Session {
-        advanced: matches!(
-            state,
-            Some(
-                "advanced"
-                    | "advanced-add"
-                    | "advanced-popup"
-                    | "qa-services"
-                    | "qa-services-add"
-                    | "qa-services-popup"
-                    | "qa-services-local"
-            )
-        ),
-        add_menu: matches!(state, Some("advanced-add" | "qa-services-add")),
-        open_popup: if matches!(state, Some("advanced-popup" | "qa-services-popup")) {
+        open_popup: if state == Some("popup") {
             Some("plates".into())
         } else {
             None
         },
-        qa_hide_plain: qa_services,
-        qa_hide_builtin: qa_services,
+        qa_services: match state {
+            Some("services-0") => Some("none"),
+            Some("services-3") => Some("three"),
+            Some("qa-services-local") => None,
+            _ => None,
+        },
+        qa_dialog: match state {
+            Some("dialog-add") => Some("add"),
+            Some("dialog-filled") => Some("filled"),
+            Some("dialog-edit") => Some("edit"),
+            _ => None,
+        },
         qa_local: state == Some("qa-services-local"),
         qa_installed: state == Some("installed"),
         ..Session::default()
@@ -554,30 +561,6 @@ fn wire(ctl: &Rc<Ctl>) {
                 "remove_model_size",
                 json!({ "model": model, "size": size.to_string() }),
             );
-        });
-    }
-    {
-        let ctl = ctl.clone();
-        state.on_advanced_toggle(move || {
-            let open = {
-                let mut session = ctl.session.borrow_mut();
-                session.advanced = !session.advanced;
-                session.advanced
-            };
-            if let Some(app) = ctl.app.upgrade() {
-                app.global::<AiState>().set_advanced_open(open);
-            }
-            ctl.show();
-        });
-    }
-    {
-        let ctl = ctl.clone();
-        state.on_open_advanced(move || {
-            ctl.session.borrow_mut().advanced = true;
-            if let Some(app) = ctl.app.upgrade() {
-                app.global::<AiState>().set_advanced_open(true);
-            }
-            ctl.show();
         });
     }
     {
@@ -717,12 +700,7 @@ fn wire(ctl: &Rc<Ctl>) {
                 ctl.settings_set("vlm_services", Value::Array(services));
                 ctl.show();
             }
-            _ => {
-                ctl.session.borrow_mut().advanced = true;
-                if let Some(app) = ctl.app.upgrade() {
-                    app.global::<AiState>().set_advanced_open(true);
-                }
-            }
+            _ => open_dialog(&ctl, None),
         });
     }
     // ── advanced services (L52b) ────────────────────────────────────
@@ -877,50 +855,23 @@ fn wire(ctl: &Rc<Ctl>) {
     }
     {
         let ctl = ctl.clone();
-        state.on_add_toggled(move || {
-            let open = {
-                let mut session = ctl.session.borrow_mut();
-                session.add_menu = !session.add_menu;
-                session.add_menu
-            };
-            let _ = open;
-            ctl.show();
-        });
+        state.on_dialog_open_add(move || open_dialog(&ctl, None));
     }
     {
         let ctl = ctl.clone();
-        state.on_service_add(move |service_type| {
-            {
-                let mut session = ctl.session.borrow_mut();
-                let cards = cards_from_draft(&session.draft);
-                let ollama_count = cards
-                    .iter()
-                    .filter(|card| card.service_type == "ollama")
-                    .count();
-                let url = if service_type.as_str() == "ollama" {
-                    if ollama_count == 0 {
-                        "http://localhost:11434"
-                    } else {
-                        ""
-                    }
-                } else {
-                    ""
-                };
-                let lists = add_service(
-                    &session.draft,
-                    service_type.as_str(),
-                    CardOptions {
-                        host_index: Some(ollama_count as i64 + 1),
-                        url: Some(url),
-                        id: None,
-                    },
-                );
-                apply_service_lists(&mut session, lists);
-                session.add_menu = false;
-            }
-            ctl.show();
-            fetch_lists(&ctl);
-        });
+        state.on_dialog_open_edit(move |key| open_dialog(&ctl, Some(key.to_string())));
+    }
+    {
+        let ctl = ctl.clone();
+        state.on_dialog_provider(move |index| dialog_provider(&ctl, index));
+    }
+    {
+        let ctl = ctl.clone();
+        state.on_dialog_confirm(move || dialog_confirm(&ctl));
+    }
+    {
+        let ctl = ctl.clone();
+        state.on_dialog_dismissed(move || dialog_dismissed(&ctl));
     }
     {
         let ctl = ctl.clone();
@@ -939,7 +890,6 @@ fn wire(ctl: &Rc<Ctl>) {
         let ctl = ctl.clone();
         state.on_escape_pressed(move || {
             let mut session = ctl.session.borrow_mut();
-            session.add_menu = false;
             session.open_popup = None;
             drop(session);
             ctl.show();
@@ -1258,8 +1208,28 @@ fn test_service(ctl: &Rc<Ctl>, key: &str) {
             if ready {
                 fetch_lists(&ctl);
             }
+            // An Add that was waiting on this test: a pass closes the dialog,
+            // a failure leaves it up with the reason, and the next Add is
+            // the person's answer.
+            let adding = {
+                let mut session = ctl.session.borrow_mut();
+                match session.dialog.as_mut() {
+                    Some(dialog) if dialog.adding && dialog.key.as_deref() == Some(&key_owned) => {
+                        dialog.adding = false;
+                        if !ready {
+                            dialog.force = true;
+                        }
+                        true
+                    }
+                    _ => false,
+                }
+            };
             ctl.start_test_revert();
-            ctl.show();
+            if adding && ready {
+                dialog_commit(&ctl);
+            } else {
+                ctl.show();
+            }
         });
     });
 }
@@ -1397,6 +1367,75 @@ fn seed_installed(session: &mut Session) {
     }
 }
 
+/// The snapshot states that ask for a particular set of services or an open
+/// dialog. They shape the draft the engine answered with; they add nothing to
+/// a real run.
+fn seed_qa(ctl: &Rc<Ctl>) {
+    let (services, dialog) = {
+        let session = ctl.session.borrow();
+        (session.qa_services, session.qa_dialog)
+    };
+    {
+        let mut session = ctl.session.borrow_mut();
+        match services {
+            Some("none") => {
+                session.set("vlm_services", json!([]));
+                session.set("moments_services", json!([]));
+            }
+            Some("three") => {
+                for kind in ["openrouter", "ollama"] {
+                    if let Some(key) = add_card(&mut session, kind) {
+                        let patch = if kind == "ollama" {
+                            ServicePatch::default()
+                        } else {
+                            ServicePatch {
+                                api_key: Some("sk-qa-key"),
+                                ..ServicePatch::default()
+                            }
+                        };
+                        let lists = patch_service(&session.draft, &key, patch);
+                        apply_service_lists(&mut session, lists);
+                        session.tested.insert(key, kind == "openrouter");
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    match dialog {
+        Some("add") => open_dialog(ctl, None),
+        Some("filled") => {
+            open_dialog(ctl, None);
+            let mut session = ctl.session.borrow_mut();
+            let types = dialog_types(&cards_from_draft(&session.draft), None);
+            if let Some(kind) = types.iter().copied().find(|id| *id == "gemini") {
+                if let Some(key) = add_card(&mut session, kind) {
+                    let lists = patch_service(
+                        &session.draft,
+                        &key,
+                        ServicePatch {
+                            api_key: Some("AIza-qa-key"),
+                            ..ServicePatch::default()
+                        },
+                    );
+                    apply_service_lists(&mut session, lists);
+                    if let Some(dialog) = session.dialog.as_mut() {
+                        dialog.key = Some(key);
+                    }
+                }
+            }
+        }
+        Some("edit") => {
+            let first = cards_from_draft(&ctl.session.borrow().draft)
+                .into_iter()
+                .next()
+                .map(|card| card.key);
+            open_dialog(ctl, first);
+        }
+        _ => {}
+    }
+}
+
 fn seed_both_local(session: &mut Session) {
     session.set(
         "vlm_services",
@@ -1419,6 +1458,164 @@ fn seed_both_local(session: &mut Session) {
         "visionFits": true, "decisionFits": true, "mode": "concurrent",
     }))
     .ok();
+}
+
+// ── the add / edit dialog ──────────────────────────────────────────
+
+/// The two service lists as the draft holds them now.
+fn current_lists(draft: &Settings) -> conrod_view::ai_card::ServiceLists {
+    let list = |key: &str| {
+        draft
+            .get(key)
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    };
+    conrod_view::ai_card::ServiceLists {
+        vlm_services: list("vlm_services"),
+        moments_services: list("moments_services"),
+    }
+}
+
+/// Put one service of this type on the draft, as the old menu did: Ollama
+/// gets the standard local address on its first card and a blank one after.
+/// Returns the new card's key.
+fn add_card(session: &mut Session, service_type: &str) -> Option<String> {
+    let before = cards_from_draft(&session.draft);
+    let ollama_count = before
+        .iter()
+        .filter(|card| card.service_type == "ollama")
+        .count();
+    let url = if service_type == "ollama" && ollama_count == 0 {
+        "http://localhost:11434"
+    } else {
+        ""
+    };
+    let lists = add_service(
+        &session.draft,
+        service_type,
+        CardOptions {
+            host_index: Some(ollama_count as i64 + 1),
+            url: Some(url),
+            id: None,
+        },
+    );
+    apply_service_lists(session, lists);
+    cards_from_draft(&session.draft)
+        .into_iter()
+        .map(|card| card.key)
+        .find(|key| !before.iter().any(|card| card.key == *key))
+}
+
+/// Take a card off the draft with every note kept about it.
+fn drop_card(session: &mut Session, key: &str) {
+    let lists = remove_service(&session.draft, key);
+    apply_service_lists(session, lists);
+    session.model_lists.remove(key);
+    session.testing.remove(key);
+    session.test_error.remove(key);
+    session.tested.remove(key);
+}
+
+/// Open the dialog: on a new service (no key), or on one that is there.
+/// Opens at once; nothing is written until a provider is picked.
+fn open_dialog(ctl: &Rc<Ctl>, key: Option<String>) {
+    {
+        let mut session = ctl.session.borrow_mut();
+        let before = current_lists(&session.draft);
+        session.dialog = Some(Dialog {
+            edit: key.is_some(),
+            key,
+            before,
+            adding: false,
+            force: false,
+        });
+    }
+    ctl.show();
+}
+
+/// A provider was picked: the dialog's service becomes one of that type, a
+/// card of an earlier pick going away first.
+fn dialog_provider(ctl: &Rc<Ctl>, index: i32) {
+    {
+        let mut session = ctl.session.borrow_mut();
+        let Some(dialog) = session.dialog.as_ref() else {
+            return;
+        };
+        if dialog.edit {
+            return;
+        }
+        let working = dialog.key.clone();
+        let types = dialog_types(&cards_from_draft(&session.draft), working.as_deref());
+        let Some(service_type) = types.get(index.max(0) as usize).copied() else {
+            return;
+        };
+        if let Some(old) = working {
+            drop_card(&mut session, &old);
+        }
+        let key = add_card(&mut session, service_type);
+        if let Some(dialog) = session.dialog.as_mut() {
+            dialog.key = key;
+            dialog.force = false;
+            dialog.adding = false;
+        }
+    }
+    ctl.show();
+    fetch_lists(ctl);
+}
+
+/// Add or Save. An edit is kept as it stands. A new service is tested first
+/// unless it has been; a failed test stays up with its reason, and the next
+/// press adds it anyway.
+fn dialog_confirm(ctl: &Rc<Ctl>) {
+    let (key, edit, tested, force) = {
+        let session = ctl.session.borrow();
+        let Some(dialog) = session.dialog.as_ref() else {
+            return;
+        };
+        let Some(key) = dialog.key.clone() else {
+            return;
+        };
+        let tested = session.tested.get(&key).copied().unwrap_or(false);
+        (key, dialog.edit, tested, dialog.force)
+    };
+    if edit || tested || force || ctl.exec.is_none() {
+        dialog_commit(ctl);
+        return;
+    }
+    if let Some(dialog) = ctl.session.borrow_mut().dialog.as_mut() {
+        dialog.adding = true;
+    }
+    test_service(ctl, &key);
+}
+
+/// Keep the dialog's changes and close it.
+fn dialog_commit(ctl: &Rc<Ctl>) {
+    ctl.session.borrow_mut().dialog = None;
+    ctl.show();
+    fetch_lists(ctl);
+}
+
+/// The dialog went away without Add or Save: the lists go back as they were.
+fn dialog_dismissed(ctl: &Rc<Ctl>) {
+    {
+        let mut session = ctl.session.borrow_mut();
+        let Some(dialog) = session.dialog.take() else {
+            return;
+        };
+        if let Some(key) = dialog.key.as_deref() {
+            session.model_lists.remove(key);
+            if !dialog.edit {
+                session.testing.remove(key);
+                session.test_error.remove(key);
+                session.tested.remove(key);
+            }
+        }
+        let lists = dialog.before;
+        apply_service_lists(&mut session, lists);
+    }
+    ctl.show();
+    fetch_lists(ctl);
 }
 
 // ── engine calls ───────────────────────────────────────────────────
@@ -1462,6 +1659,7 @@ fn load(ctl: &Rc<Ctl>) {
                 if ctl.session.borrow().qa_installed {
                     seed_installed(&mut ctl.session.borrow_mut());
                 }
+                seed_qa(ctl);
                 fill(app, &ctl.session.borrow());
                 refresh(ctl);
                 fetch_lists(ctl);
@@ -1586,13 +1784,6 @@ fn fill(app: &App, session: &Session) {
     let state = app.global::<AiState>();
     let cards = full_cards(session);
 
-    state.set_advanced_open(session.advanced);
-    state.set_qa_hide_plain(session.qa_hide_plain);
-    state.set_qa_hide_builtin(session.qa_hide_builtin);
-    state.set_builtin_name(one(BUILTIN.name).into());
-    state.set_builtin_tag(one(BUILTIN.tag).into());
-    state.set_builtin_note(one(BUILTIN.note).into());
-    state.set_builtin_cost(one("Free. Nothing is uploaded.").into());
 
     fill_plain(&state, session, &cards);
     fill_builtin(&state, session);
@@ -1646,23 +1837,10 @@ fn fill_services(state: &AiState, session: &Session) {
     ));
     state.set_sharing_current(sharing_value(&session.draft).into());
     state.set_sharing_hint(one(SHARING_HINT).into());
-    state.set_add_menu_open(session.add_menu);
     state.set_open_helper_popup(session.open_popup.clone().unwrap_or_default().into());
+    state.set_add_hint(add_hint().into());
 
     let draft_cards = cards_from_draft(&session.draft);
-    let add_rows: Vec<AiAddRow> = ADD_ORDER
-        .iter()
-        .map(|id| {
-            let def = SERVICE_TYPES.iter().find(|def| def.id == *id);
-            AiAddRow {
-                service_type: (*id).into(),
-                name: def.map(|def| one(def.name)).unwrap_or_default().into(),
-                desc: one(add_desc(id)).into(),
-                added: *id != "ollama" && draft_cards.iter().any(|card| card.service_type == *id),
-            }
-        })
-        .collect();
-    state.set_add_rows(model(add_rows));
 
     let mut rows: Vec<AiSvcRow> = Vec::new();
     for card in &draft_cards {
@@ -1704,17 +1882,13 @@ fn fill_services(state: &AiState, session: &Session) {
             "fail" => one("Try again"),
             _ => one("Test"),
         };
+        let status = card_status(session, card, def.kind);
         rows.push(AiSvcRow {
             key: card.key.clone().into(),
             service_type: card.service_type.clone().into(),
             title: title.clone().into(),
             tag: one(def.tag).into(),
-            dot: if card.enabled {
-                def.dot.to_string()
-            } else {
-                "off".to_string()
-            }
-            .into(),
+            dot: status.1.into(),
             note: one(def.note).into(),
             kind: def.kind.into(),
             field_text: if def.kind == "host" {
@@ -1792,9 +1966,137 @@ fn fill_services(state: &AiState, session: &Session) {
             decision_pick_label: t("{role} model", Some(&[("role", one("Decisions"))]), None)
                 .into(),
             decision_meta: decision.meta.into(),
+            status: status.0.into(),
+            status_tone: status.1.into(),
         });
     }
+    fill_dialog(state, session, &draft_cards, &rows);
     state.set_service_cards(model(rows));
+}
+
+/// How a service is doing, in a word, and its tone ("ok", "warn", "off").
+fn card_status(session: &Session, card: &DraftCard, kind: &str) -> (String, &'static str) {
+    let field = if kind == "host" {
+        &card.host
+    } else {
+        &card.api_key
+    };
+    if !card.enabled {
+        return (one("Off"), "off");
+    }
+    if field.trim().is_empty() {
+        let word = if kind == "host" {
+            "Address missing"
+        } else {
+            "Key missing"
+        };
+        return (one(word), "warn");
+    }
+    match session.testing.get(&card.key).map(String::as_str) {
+        Some("testing") => return (one("Testing…"), "off"),
+        Some("ok") => return (one("Connected"), "ok"),
+        Some("fail") => return (one("Not connected"), "warn"),
+        _ => {}
+    }
+    match session.tested.get(&card.key) {
+        Some(true) => (one("Connected"), "ok"),
+        Some(false) => (one("Not connected"), "warn"),
+        None => (one("Not tested"), "off"),
+    }
+}
+
+/// The tile's line: what can be added, from the real service list.
+fn add_hint() -> String {
+    let names: Vec<String> = ADD_ORDER
+        .iter()
+        .filter_map(|id| SERVICE_TYPES.iter().find(|def| def.id == *id).map(|def| (*id, def.name)))
+        .map(|(id, name)| {
+            if id == "ollama" {
+                t("{name} (one card per host)", Some(&[("name", one(name))]), None)
+            } else {
+                one(name)
+            }
+        })
+        .collect();
+    match names.split_last() {
+        Some((last, rest)) if !rest.is_empty() => t(
+            "{list} or {last}",
+            Some(&[("list", rest.join(", ")), ("last", last.clone())]),
+            None,
+        ),
+        Some((last, _)) => last.clone(),
+        None => String::new(),
+    }
+}
+
+/// The dialog's rows and words, from the dialog's own state and the draft.
+fn fill_dialog(state: &AiState, session: &Session, cards: &[DraftCard], rows: &[AiSvcRow]) {
+    let Some(dialog) = &session.dialog else {
+        state.set_dialog_open(false);
+        state.set_dialog_has_card(false);
+        return;
+    };
+    state.set_dialog_open(true);
+    state.set_dialog_edit(dialog.edit);
+    let row = dialog
+        .key
+        .as_deref()
+        .and_then(|key| rows.iter().find(|row| row.key.as_str() == key));
+    state.set_dialog_has_card(row.is_some());
+    if let Some(row) = row {
+        state.set_dialog_card(row.clone());
+    }
+    let types = dialog_types(cards, dialog.key.as_deref());
+    let current = row
+        .and_then(|row| {
+            types
+                .iter()
+                .position(|id| *id == row.service_type.as_str())
+        })
+        .map_or(-1, |at| at as i32);
+    state.set_dialog_types(model(types.iter().map(|id| (*id).into()).collect()));
+    state.set_dialog_type_labels(model(
+        types
+            .iter()
+            .map(|id| {
+                SERVICE_TYPES
+                    .iter()
+                    .find(|def| def.id == *id)
+                    .map(|def| one(def.name))
+                    .unwrap_or_default()
+                    .into()
+            })
+            .collect(),
+    ));
+    state.set_dialog_type_current(current);
+    let testing = row.is_some_and(|row| row.test_testing);
+    let filled = row.is_some_and(|row| !row.field_text.trim().is_empty());
+    state.set_dialog_can_confirm(filled && !testing);
+    let word = if testing && dialog.adding {
+        "Adding…"
+    } else if dialog.edit {
+        "Save"
+    } else if dialog.force {
+        "Add anyway"
+    } else {
+        "Add"
+    };
+    state.set_dialog_confirm_text(one(word).into());
+}
+
+/// The services the dialog may add: each once, except Ollama (one per host).
+/// The card the dialog is working on does not count as already added.
+fn dialog_types(cards: &[DraftCard], working: Option<&str>) -> Vec<&'static str> {
+    ADD_ORDER
+        .iter()
+        .copied()
+        .filter(|id| {
+            *id == "ollama"
+                || !cards
+                    .iter()
+                    .any(|card| card.service_type == *id && Some(card.key.as_str()) != working)
+        })
+        .collect()
 }
 
 /// The two-local-model seats and VRAM warning, from `concurrency_view`
@@ -2020,19 +2322,6 @@ fn fill_plain(state: &AiState, session: &Session, cards: &[Card]) {
     state.set_has_pc_sizes(session.sizes.is_some());
     state.set_pc_sizes(model(plain_rows));
 
-    state.set_online_in_use(online.active);
-    state.set_has_online_services(!online.services.is_empty());
-    let services: Vec<AiServiceRow> = online
-        .services
-        .iter()
-        .map(|service| AiServiceRow {
-            name: service.name.into(),
-            local: service.local,
-            cost: service.cost.clone().into(),
-            needs_key: service.needs_key,
-        })
-        .collect();
-    state.set_online_services(model(services));
 }
 
 fn fill_builtin(state: &AiState, session: &Session) {
@@ -2086,11 +2375,11 @@ fn fill_builtin(state: &AiState, session: &Session) {
             format!(
                 "{}{}",
                 with(
-                    "Moments are judged by {helper}",
+                    "{helper} makes the call.",
                     "helper",
                     moments.label.clone()
                 ),
-                one(". The download below is only for this PC's local model.")
+                one(" This download is only for this PC's own model.")
             )
             .into(),
         );
@@ -2565,9 +2854,6 @@ fn fill_summary(state: &AiState, session: &Session, cards: &[Card]) {
         cards: cards.to_vec(),
     };
     let pool = pool_count(&ctx);
-    let summary = summary_text(&ctx);
-    state.set_summary_dot(summary.dot.into());
-    state.set_summary_text(summary.text.into());
     state.set_pool_text(
         if pool.n > 0 {
             conrod_view::i18n::t(
@@ -2984,10 +3270,11 @@ mod tests {
         app.global::<crate::AppState>()
             .set_page("ai-settings".into());
         let session = loaded();
+        app.window()
+            .set_size(slint::LogicalSize::new(1440.0, 4000.0));
         fill(&app, &session);
-        app.global::<AiState>().set_advanced_open(false);
 
-        for label in ["Download", "Reader", "Advanced", "Finds cars & people"] {
+        for label in ["Download", "Reader", "Add service", "Finds cars & people"] {
             let found =
                 i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, label)
                     .count();
@@ -3063,11 +3350,26 @@ mod tests {
     }
 
     #[test]
-    fn the_advanced_state_opens_the_fold_with_the_builtin_card() {
+    fn the_page_has_no_advanced_fold_and_the_services_are_always_there() {
         testing::backend();
         let app = testing::window();
-        install(&app, None, Some("advanced"));
-        assert!(app.global::<AiState>().get_advanced_open());
+        app.global::<crate::AppState>()
+            .set_page("ai-settings".into());
+        app.window()
+            .set_size(slint::LogicalSize::new(1440.0, 4000.0));
+        fill(&app, &loaded());
+        for label in ["Advanced", "Other helper"] {
+            let found =
+                i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, label)
+                    .count();
+            assert_eq!(found, 0, "{label:?} is gone from the page");
+        }
+        for label in ["External Inference", "Add service", "On this PC"] {
+            let found =
+                i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, label)
+                    .count();
+            assert!(found > 0, "the page carries {label:?}");
+        }
     }
 
     #[test]
@@ -3168,8 +3470,7 @@ mod tests {
             .set_page("ai-settings".into());
         app.window()
             .set_size(slint::LogicalSize::new(1440.0, 3200.0));
-        let mut session = loaded();
-        session.advanced = true;
+        let session = loaded();
         fill(&app, &session);
         let state = app.global::<AiState>();
 
@@ -3178,10 +3479,12 @@ mod tests {
             state.get_sharing_hint().as_str().contains("Switched-off"),
             "the sharing hint is filled"
         );
-        assert_eq!(state.get_add_rows().row_count(), 6, "six addable services");
-        let opencode_added = state.get_add_rows().row_data(0).unwrap();
-        assert_eq!(opencode_added.service_type.as_str(), "opencode");
-        assert!(opencode_added.added, "OpenCode is already added");
+        assert!(
+            state.get_add_hint().as_str().contains("OpenCode")
+                && state.get_add_hint().as_str().contains("one card per host"),
+            "the tile lists what can be added: {}",
+            state.get_add_hint()
+        );
 
         assert_eq!(state.get_service_cards().row_count(), 1);
         let card = state.get_service_cards().row_data(0).unwrap();
@@ -3190,6 +3493,8 @@ mod tests {
         assert_eq!(card.tag.as_str(), "Pay per photo");
         assert!(card.enabled && card.has_thinking && card.has_decisions);
         assert_eq!(card.test_label.as_str(), "Test");
+        assert_eq!(card.status.as_str(), "Not tested", "it has a key, no test yet");
+        assert_eq!(card.status_tone.as_str(), "off");
         assert!(
             card.cost.as_str().contains("per photo"),
             "the cost line is priced: {}",
@@ -3206,11 +3511,11 @@ mod tests {
             .row_data(card.decision_current.max(0) as usize)
             .unwrap();
         assert_eq!(picked.as_str(), "jev-1.13");
-        for label in ["Test", "Remove", "Round robin", "Vision model"] {
+        for label in ["Test", "Edit", "Remove"] {
             let found =
                 i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, label)
                     .count();
-            assert!(found > 0, "the advanced fold carries {label:?}");
+            assert!(found > 0, "the service card carries {label:?}");
         }
     }
 
@@ -3218,7 +3523,7 @@ mod tests {
     fn service_edits_write_both_service_lists() {
         testing::backend();
         let app = testing::window();
-        install(&app, None, Some("advanced"));
+        install(&app, None, None);
         let seed = loaded();
         with_ctl(|ctl| {
             let mut session = ctl.session.borrow_mut();
@@ -3260,7 +3565,12 @@ mod tests {
             );
         });
 
-        state.invoke_service_add("ollama".into());
+        state.invoke_dialog_open_add();
+        assert!(state.get_dialog_open(), "the tile opens the dialog");
+        let ollama_at = (0..state.get_dialog_types().row_count())
+            .find(|at| state.get_dialog_types().row_data(*at).as_deref() == Some("ollama"))
+            .expect("Ollama can be added");
+        state.invoke_dialog_provider(ollama_at as i32);
         with_ctl(|ctl| {
             let draft = &ctl.session.borrow().draft;
             assert_eq!(draft["vlm_services"].as_array().unwrap().len(), 2);
@@ -3270,7 +3580,9 @@ mod tests {
                 "Ollama is vision only"
             );
         });
-        assert!(!state.get_add_menu_open(), "adding closes the menu");
+        assert!(state.get_dialog_has_card(), "the dialog now shows its fields");
+        state.invoke_dialog_confirm();
+        assert!(!state.get_dialog_open(), "Add closes the dialog");
         let ollama_key = (0..state.get_service_cards().row_count())
             .filter_map(|index| state.get_service_cards().row_data(index))
             .find(|card| card.service_type.as_str() == "ollama")
@@ -3284,11 +3596,8 @@ mod tests {
 
         state.invoke_helper_more("plates".into());
         assert_eq!(state.get_open_helper_popup().as_str(), "plates");
-        state.invoke_add_toggled();
-        assert!(state.get_add_menu_open());
         state.invoke_escape_pressed();
         assert_eq!(state.get_open_helper_popup().as_str(), "");
-        assert!(!state.get_add_menu_open(), "Escape closes both popups");
 
         state.invoke_seat_changed("identify_vision_workers".into(), 5.0);
         with_ctl(|ctl| {
@@ -3297,6 +3606,114 @@ mod tests {
                 Some(&json!(5))
             );
         });
+    }
+
+    fn open_with_the_mock_draft() -> (crate::App, Session) {
+        testing::backend();
+        let app = testing::window();
+        install(&app, None, None);
+        let seed = loaded();
+        with_ctl(|ctl| {
+            ctl.session.borrow_mut().draft = seed.draft.clone();
+            ctl.show();
+        });
+        (app, seed)
+    }
+
+    #[test]
+    fn cancel_puts_every_service_the_dialog_touched_back() {
+        let (app, seed) = open_with_the_mock_draft();
+        let state = app.global::<AiState>();
+        let before = (
+            seed.draft["vlm_services"].clone(),
+            seed.draft["moments_services"].clone(),
+        );
+        state.invoke_dialog_open_add();
+        let gemini = (0..state.get_dialog_types().row_count())
+            .find(|at| state.get_dialog_types().row_data(*at).as_deref() == Some("gemini"))
+            .unwrap();
+        state.invoke_dialog_provider(gemini as i32);
+        state.invoke_service_key_edited(
+            state.get_dialog_card().key,
+            "typed-in-the-dialog".into(),
+        );
+        assert!(state.get_dialog_can_confirm(), "a key makes Add possible");
+        with_ctl(|ctl| {
+            assert_eq!(ctl.session.borrow().draft["vlm_services"].as_array().unwrap().len(), 2);
+        });
+        state.invoke_dialog_dismissed();
+        assert!(!state.get_dialog_open());
+        with_ctl(|ctl| {
+            let draft = &ctl.session.borrow().draft;
+            assert_eq!((draft["vlm_services"].clone(), draft["moments_services"].clone()), before);
+        });
+        assert_eq!(state.get_service_cards().row_count(), 1, "no half-added card is left");
+    }
+
+    #[test]
+    fn edit_opens_on_the_service_and_cancel_undoes_the_edit() {
+        let (app, _seed) = open_with_the_mock_draft();
+        let state = app.global::<AiState>();
+        state.invoke_dialog_open_edit("opencode".into());
+        assert!(state.get_dialog_open() && state.get_dialog_edit());
+        assert_eq!(state.get_dialog_card().key.as_str(), "opencode");
+        assert_eq!(state.get_dialog_confirm_text().as_str(), "Save");
+        state.invoke_service_key_edited("opencode".into(), "sk_edit".into());
+        with_ctl(|ctl| {
+            assert_eq!(ctl.session.borrow().draft["vlm_services"][0]["api_key"], json!("sk_edit"));
+        });
+        state.invoke_dialog_dismissed();
+        with_ctl(|ctl| {
+            assert_ne!(
+                ctl.session.borrow().draft["vlm_services"][0]["api_key"],
+                json!("sk_edit"),
+                "Cancel puts the key back"
+            );
+        });
+    }
+
+    #[test]
+    fn a_service_with_no_key_cannot_be_added_and_the_picked_one_leaves_the_list() {
+        let (app, _seed) = open_with_the_mock_draft();
+        let state = app.global::<AiState>();
+        state.invoke_dialog_open_add();
+        assert!(!state.get_dialog_has_card(), "nothing is picked yet");
+        assert!(!state.get_dialog_can_confirm());
+        let types: Vec<String> = (0..state.get_dialog_types().row_count())
+            .filter_map(|at| state.get_dialog_types().row_data(at))
+            .map(|id| id.to_string())
+            .collect();
+        assert!(!types.contains(&"opencode".to_string()), "OpenCode is already added");
+        assert!(types.contains(&"ollama".to_string()), "Ollama is one card per host");
+        let openrouter = types.iter().position(|id| id == "openrouter").unwrap();
+        state.invoke_dialog_provider(openrouter as i32);
+        assert!(state.get_dialog_has_card());
+        assert!(!state.get_dialog_can_confirm(), "no key yet");
+        assert_eq!(state.get_dialog_card().status.as_str(), "Key missing");
+        assert_eq!(state.get_dialog_type_current(), openrouter as i32);
+    }
+
+    #[test]
+    fn a_card_says_how_it_is_doing_in_a_word() {
+        let (app, _seed) = open_with_the_mock_draft();
+        let state = app.global::<AiState>();
+        let word = |state: &AiState| state.get_service_cards().row_data(0).unwrap().status.to_string();
+        assert_eq!(word(&state), "Not tested");
+        state.invoke_service_key_edited("opencode".into(), "".into());
+        assert_eq!(word(&state), "Key missing");
+        state.invoke_service_key_edited("opencode".into(), "sk".into());
+        assert_eq!(word(&state), "Not tested");
+        with_ctl(|ctl| {
+            apply_test_outcome(
+                &mut ctl.session.borrow_mut(),
+                "opencode",
+                conrod_view::ai_card::CheckOutcome { ready: true, reason: String::new() },
+            );
+            ctl.show();
+        });
+        assert_eq!(word(&state), "Connected");
+        state.invoke_service_enabled("opencode".into(), false);
+        assert_eq!(word(&state), "Off");
     }
 
     #[test]
