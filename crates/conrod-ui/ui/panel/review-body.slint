@@ -21,7 +21,7 @@
 
 import { ScrollBars, Theme } from "../theme.slint";
 import {
-    Button, ButtonKind, EmptyState, Icon, Loading, LoadingSize, Section, Stars,
+    Button, ButtonKind, EmptyState, Icon, Loading, LoadingSize, Section, Skeleton, Stars,
 } from "../controls.slint";
 import { PhotoGrid } from "photo-grid.slint";
 import { StackGrid } from "stack-grid.slint";
@@ -103,6 +103,10 @@ export global ReviewBodyState {
 
     // ── the grid host ──────────────────────────────────────────────
     in-out property <bool> loading: false;
+    /// The loading plate is up (after its show delay): everything that
+    /// names the album being left, the toolbar's title and counts, the
+    /// decide strip and the sidebar's filters, gives way to bars.
+    in-out property <bool> plate: false;
     /// The empty / failed state over the grid; "" for none.
     in-out property <string> empty-title: "";
     in-out property <string> empty-text: "";
@@ -275,13 +279,25 @@ component FacetValueRow inherits Rectangle {
 /// above and the later sections clipped under the footer (R4).
 export component ReviewFilters inherits Rectangle {
     background: transparent;
-    height: col.preferred-height;
+    height: ReviewBodyState.plate ? 8 * Theme.control-height : col.preferred-height;
     /// The content's width: the pane minus the scroll band drawn over its
     /// right edge. Without this the content takes its widest row's
     /// preferred width, the pane scrolls sideways by a few pixels and the
     /// counts at the rows' right ends sit half under the pane's edge.
     property <length> inner-w: max(0px, root.width - ScrollBars.band);
+    if ReviewBodyState.plate: VerticalLayout {
+        x: 0px;
+        y: 0px;
+        width: root.inner-w;
+        padding: Theme.space-3;
+        spacing: Theme.space-3;
+        for n in 6: Skeleton {
+            height: 12px;
+            width: root.inner-w * (n == 0 ? 0.5 : n == 3 ? 0.4 : 1.0) - 2 * Theme.space-3;
+        }
+    }
     col := VerticalLayout {
+        visible: !ReviewBodyState.plate;
         x: 0px;
         y: 0px;
         width: root.inner-w;
@@ -641,6 +657,16 @@ export component ReviewBody inherits Rectangle {
                     }
                 }
             }
+            if ReviewBodyState.plate: Rectangle {
+                background: Theme.canvas;
+                TouchArea { }
+                Skeleton {
+                    x: Theme.space-3;
+                    y: (parent.height - self.height) / 2;
+                    width: 124px;
+                    height: 12px;
+                }
+            }
         }
         Rectangle {
             height: 1px;
@@ -777,6 +803,7 @@ export component ReviewBody inherits Rectangle {
                 cover: true;
                 size: LoadingSize.page;
                 label: @tr("Loading this album…");
+                changed shown => { ReviewBodyState.plate = self.shown; }
             }
             if ReviewBodyState.empty-title != "": Rectangle {
                 background: Theme.sheet;

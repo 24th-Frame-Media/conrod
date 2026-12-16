@@ -724,6 +724,8 @@ export component App inherits Window {
                 // Shortcuts) stays pinned (`.side-foot`), so every
                 // destination stays reachable at any window height.
                 side-scroll := ScrollPane {
+                    edge-fade: true;
+                    fade-color: Theme.base;
                     vertical-stretch: 1;
                     min-height: 0px;
                     Rectangle {

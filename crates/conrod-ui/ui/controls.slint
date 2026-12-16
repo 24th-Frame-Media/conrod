@@ -1085,6 +1085,15 @@ export component Loading inherits Rectangle {
     }
 }
 
+/// A bar standing where words will be, for a page that is waiting on the
+/// data it names. It does not animate: the one spinner says it is waiting.
+export component Skeleton inherits Rectangle {
+    height: 12px;
+    border-radius: Theme.radius-sm;
+    background: Theme.raised;
+    accessible-role: none;
+}
+
 export enum PillKind {
     keep,
     cull,
@@ -3431,6 +3440,26 @@ export component ScrollPane {
         flicked => { root.user-scrolls += 1; }
         @children
     }
+    // Where more lies past a cut edge, the edge fades into the surface behind
+    // the pane, so a heading or a box cut across reads as "scrolls on" and not
+    // as a part that failed to draw. The pane says which surface that is.
+    in property <bool> edge-fade: false;
+    in property <color> fade-color: transparent;
+    in property <length> fade-height: 28px;
+    if root.edge-fade && root.max-y > 1px && flick.content-y > 1px - root.max-y: Rectangle {
+        x: 0px;
+        y: parent.height - self.height;
+        width: parent.width - root.band-width;
+        height: root.fade-height;
+        background: @linear-gradient(180deg, root.fade-color.with-alpha(0), root.fade-color);
+    }
+    if root.edge-fade && root.max-y > 1px && flick.content-y < -1px: Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width - root.band-width;
+        height: root.fade-height;
+        background: @linear-gradient(180deg, root.fade-color, root.fade-color.with-alpha(0));
+    }
     ScrollBand {
         x: parent.width - self.width;
         width: root.band-width;
@@ -3924,6 +3953,8 @@ export component Sheet inherits Rectangle {
                 // so it is not a bright line down the sheet's inner edge
                 // (L70final sheets N1).
                 fades: true;
+                edge-fade: true;
+                fade-color: Theme.sheet;
                 preferred-height: body.preferred-height;
                 min-height: 0px;
                 content-height: body.preferred-height;

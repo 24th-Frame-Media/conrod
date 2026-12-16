@@ -27,9 +27,10 @@
 
 import { Theme } from "../theme.slint";
 import {
-    Button, ButtonKind, Icon, ScrollPane, Select, Slider, Spinner,
+    Button, ButtonKind, Icon, ScrollPane, Select, Skeleton, Slider, Spinner,
     SplitButton, TextField, TipArea,
 } from "../controls.slint";
+import { ReviewBodyState } from "review-body.slint";
 
 /// One segment of the pipeline stepper: the stage's word and what it is at
 /// (`done`, `active`, `open`).
@@ -710,10 +711,16 @@ export component ReviewTop inherits Rectangle {
                         vertical-alignment: center;
                     }
                 }
+                if ReviewBodyState.plate: Rectangle {
+                    background: Theme.canvas;
+                    Skeleton { x: 0px; y: 3px; width: parent.width * 0.7; height: 12px; }
+                    Skeleton { x: 0px; y: 22px; width: parent.width * 0.45; height: 9px; }
+                }
             }
 
             // The stepper and its menu.
             steps-btn := StepsPill {
+                visible: !ReviewBodyState.plate;
                 steps: ReviewTopState.steps;
                 running: ReviewTopState.running;
                 running-label: ReviewTopState.running-label;
@@ -811,6 +818,7 @@ export component ReviewTop inherits Rectangle {
             // The primary split: what the album needs next, and the rest of
             // its actions behind the caret.
             primary-btn := SplitButton {
+                visible: !ReviewBodyState.plate;
                 width: root.width >= 1050px ? 176px : 148px;
                 text: ReviewTopState.primary;
                 tip: ReviewTopState.primary-tip;
@@ -845,6 +853,23 @@ export component ReviewTop inherits Rectangle {
             background: Theme.canvas;
             @children
         }
+    }
+
+    // The stepper's and the primary button's words count the album being
+    // left: bars stand where they were until the new album's read lands.
+    if ReviewBodyState.plate: Skeleton {
+        x: steps-btn.x;
+        y: steps-btn.y + (steps-btn.height - self.height) / 2;
+        width: steps-btn.width;
+        height: 24px;
+        border-radius: Theme.radius-md;
+    }
+    if ReviewBodyState.plate: Skeleton {
+        x: primary-btn.x;
+        y: primary-btn.y + (primary-btn.height - self.height) / 2;
+        width: primary-btn.width;
+        height: 24px;
+        border-radius: Theme.radius-md;
     }
 
     // ── The menus ──────────────────────────────────────────────────────

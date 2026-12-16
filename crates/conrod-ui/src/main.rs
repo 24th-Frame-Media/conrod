@@ -1286,8 +1286,19 @@ fn crumb_parts(app: &App, state: &ShellState) -> (Option<String>, Option<String>
         Page::Identify => app.global::<IdentifyState>().get_album().to_string(),
         _ => String::new(),
     };
-    let album = if own.is_empty() { from_shell } else { Some(own) };
+    // While Review reads the album it is moving to, the toolbar's words and
+    // the decide strip's frame still name the album it left: the trail then
+    // says the album the shell opened, and no photo.
+    let switching = state.page == Page::Review
+        && app.global::<ReviewBodyState>().get_loading()
+        && from_shell.is_some();
+    let album = if own.is_empty() || switching {
+        from_shell
+    } else {
+        Some(own)
+    };
     let photo = match state.page {
+        Page::Review if switching => None,
         Page::Review => {
             let name = app.global::<ReviewBodyState>().get_frame_name().to_string();
             if name.is_empty() { None } else { Some(name) }
