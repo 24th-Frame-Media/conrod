@@ -150,8 +150,8 @@ component MarkPill inherits Rectangle {
     in property <string> text;
     // The cover is a photograph, as bright in Light as in Charcoal: the words
     // are the overlay's, not the page's, or they vanish on the dark plate.
-    in property <color> ink: Theme.overlay-dim;
-    in property <color> plate: #0000008c;
+    in property <color> ink: Theme.overlay-text;
+    in property <color> plate: Theme.overlay-plate;
     height: 16px;
     width: words.preferred-width + 2 * Theme.space-2;
     border-radius: Theme.radius-sm;

@@ -183,7 +183,17 @@ fn painter_count(frames: usize) -> usize {
 /// does not repaint it. Paints land by rename (see [`save_jpeg`]), so an
 /// existing file is always whole.
 fn painted(path: &str) -> bool {
-    std::fs::metadata(path).map(|meta| meta.is_file() && meta.len() > 0).unwrap_or(false)
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    // A file an older build left half-written (it was killed mid-write, before
+    // paints landed by rename) is not a painted frame: it decodes as a band of
+    // picture over flat grey. A whole JPEG ends with its end-of-image marker.
+    let mut tail = [0u8; 2];
+    file.seek(SeekFrom::End(-2)).is_ok()
+        && file.read_exact(&mut tail).is_ok()
+        && tail == [0xff, 0xd9]
 }
 
 /// Encode one canvas as a JPEG, at the quality the grid and the loupe can use.
@@ -365,6 +375,21 @@ mod tests {
             image::open(library.thumb(1000)).is_ok(),
             "and each thumbnail is a readable JPEG"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_half_written_frame_is_painted_again_not_trusted() {
+        let dir = std::env::temp_dir().join("conrod-mock-truncated-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        let library = Library::new(dir.clone(), 1000, 0);
+        library.render_frame(1000).expect("paints");
+        let whole = std::fs::read(library.view(1000)).expect("reads");
+        assert!(painted(&library.view(1000)));
+        std::fs::write(library.view(1000), &whole[..whole.len() / 2]).expect("cuts it");
+        assert!(!painted(&library.view(1000)), "a cut file is not a painted one");
+        library.render_frame(1000).expect("paints again");
+        assert_eq!(std::fs::read(library.view(1000)).expect("reads"), whole);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

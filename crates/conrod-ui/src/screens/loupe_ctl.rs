@@ -397,7 +397,9 @@ pub(crate) fn rows(library: &Library, count: usize) -> Vec<FrameRow> {
                 rank: if i % 5 == 0 { (i % 3) as i32 + 1 } else { 0 },
                 boxes: Vec::new(),
                 af: None,
-                burst: Some((1, 1)),
+                // Five to a burst, as the mock album's bursts run: a 40-frame
+                // demo is eight bursts, not one tile that holds them all.
+                burst: Some((i as i64 / 5 + 1, (count as i64 + 4) / 5)),
             };
             // The boxes depend on the row's size, so they are made from the
             // finished row rather than inside the literal.

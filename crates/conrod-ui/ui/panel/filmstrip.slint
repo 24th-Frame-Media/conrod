@@ -232,9 +232,12 @@ export component BurstFilmstrip inherits Rectangle {
     }
 
     // Wheel convention (Slint's own: the content follows the delta, so a
-    // wheel-down, a negative delta, moves it up or left). This row sits in a
-    // page that scrolls vertically, so a plain vertical wheel is the page's:
-    // only a sideways wheel or Shift + wheel moves the row.
+    // wheel-down, a negative delta, moves it up or left). This is the stack
+    // drawer's strip (`BurstFilmstrip`), and the drawer sits in a page that
+    // scrolls vertically, so a plain vertical wheel is the page's: only a
+    // sideways wheel or Shift + wheel moves the row. The loupe's own strip
+    // (`Filmstrip`, below) is the opposite: nothing under it scrolls, so it
+    // takes the vertical wheel.
     TouchArea {
         width: parent.width;
         height: root.item-height;
@@ -439,8 +442,11 @@ export component Filmstrip inherits Rectangle {
         y: 22px;
         width: parent.width;
         height: parent.height - self.y - 6px;
-        // The only scroller under the pointer: a vertical wheel runs the
-        // strip along, as the kit's horizontal ScrollBand does.
+        // The loupe's strip (`Filmstrip`) is the only scroller under the
+        // pointer, so a vertical wheel runs it along, as the kit's horizontal
+        // ScrollBand does; wheel-down shows later frames. The stack drawer's
+        // strip (`BurstFilmstrip`, above) leaves a plain vertical wheel to
+        // its page.
         scroll-event(e) => {
             let by = e.delta-x != 0px ? e.delta-x : e.delta-y;
             if (by == 0px) { return reject; }
