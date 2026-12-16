@@ -904,6 +904,7 @@ component PcChoice inherits Rectangle {
             cross-axis-alignment: center;
             if AiState.pc-running: Loading {
                 width: 18px;
+                height: Theme.control-height;
                 loading: true;
                 size: LoadingSize.inline;
                 label: @tr("Downloading…");

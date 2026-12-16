@@ -1551,6 +1551,9 @@ fn run_install(ctl: &Rc<Ctl>, ids: Vec<String>, before: impl FnOnce(&Ctl) + 'sta
         return;
     };
     before(ctl);
+    // Said now, not when the engine answers: the click is acknowledged by the
+    // "Downloading…" button and its ring while the command is still out.
+    ctl.show();
     let args = if ids.is_empty() {
         json!({})
     } else {

@@ -2331,6 +2331,14 @@ fn text(value: &Value, key: &str) -> Option<String> {
 
 impl EngineApi for Mock {
     fn call(&self, action: &str, args: Value) -> anyhow::Result<Value> {
+        // The commands a button or a sheet waits on, slowed on request to look
+        // at their loading states (before the lock, so nothing else waits).
+        if matches!(
+            action,
+            "shoot_stats" | "global_stats" | "openrouter_check" | "openCodeCheck" | "install_models"
+        ) {
+            slow("CONROD_MOCK_SLOW_CALL_MS");
+        }
         let mut inner = self.lock_inner();
         let os = inner.os;
         let a = args;

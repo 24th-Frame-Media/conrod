@@ -176,6 +176,14 @@ impl Inner {
 
     /// Decode one job: read, prepare at `px`, to `Picture`.
     fn decode(&self, job: &Job) -> Result<Arc<Picture>, String> {
+        // A look at the cells' loading state: `CONROD_MOCK_SLOW_THUMB_MS` holds
+        // each decode that long. Unset in every real run.
+        if let Some(ms) = std::env::var("CONROD_MOCK_SLOW_THUMB_MS")
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok())
+        {
+            std::thread::sleep(Duration::from_millis(ms));
+        }
         let bytes = read(&job.path)?;
         let px = (job.key.px > 0).then_some(job.key.px);
         let target = self.colors.target();
