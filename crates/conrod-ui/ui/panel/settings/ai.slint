@@ -369,61 +369,6 @@ component Flag inherits Rectangle {
     }
 }
 
-component Tag inherits Rectangle {
-    in property <string> text;
-    in property <bool> own: false;
-    height: 18px;
-    // The own pill's chrome is 22 px (16 px to the words past the dot,
-    // 6 px after them), not 20: at 20 the words lost their last 2 px
-    // to the elide they never needed (L74).
-    min-width: ink.preferred-width + (root.own ? 22px : 12px);
-    preferred-width: ink.preferred-width + (root.own ? 22px : 12px);
-    border-radius: 9px;
-    background: Theme.raised;
-    if root.own: Rectangle {
-        x: 6px;
-        y: (parent.height - self.height) / 2;
-        width: 6px;
-        height: 6px;
-        border-radius: 3px;
-        background: Theme.ok-green;
-    }
-    ink := Text {
-        accessible-role: none;
-        x: root.own ? 16px : 6px;
-        width: parent.width - self.x - 6px;
-        height: 100%;
-        text: root.text;
-        color: Theme.text-secondary;
-        font-size: 10px;
-        vertical-alignment: center;
-        overflow: elide;
-    }
-}
-
-component Head inherits HorizontalLayout {
-    in property <string> name;
-    in property <string> tag;
-    in property <bool> own: false;
-    in property <string> tone: "ok";
-    spacing: Theme.space-2;
-    alignment: start;
-    cross-axis-alignment: center;
-    Dot { tone: root.tone; }
-    Text {
-        accessible-role: none;
-        text: root.name;
-        color: Theme.text;
-        font-size: Theme.font-md;
-        font-weight: Theme.weight-medium;
-        vertical-alignment: center;
-        horizontal-stretch: 1;
-        min-width: 0px;
-        overflow: elide;
-    }
-    if root.tag != "": Tag { text: root.tag; own: root.own; }
-}
-
 component Bar inherits Rectangle {
     in property <int> pct: 0;
     in property <string> label;

@@ -24,17 +24,17 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use conrod_view::ai_card::{
-    active_pack_id, add_desc, add_service, brief_reason, builtin_row_id, builtin_row_states,
+    active_pack_id, add_service, brief_reason, builtin_row_id, builtin_row_states,
     builtin_vision_enabled, cards_from_draft, choice_line, choice_state, cost_line,
     decision_candidates, decision_flag, decision_meta, decision_services, download_all_ids,
     download_all_label, download_progress, helper_view, is_picked, local_judge_enabled,
     local_model_needs, model_line, moments_status, needs_line, online_choice, pack_actions,
     pack_needs_line, pack_reads, pack_state, packs_busy, patch_service, pc_choice, plain_size,
     pool_count, reader_options, reader_packs, remove_service, serving_for, set_builtin_vision,
-    set_sharing, sharing_value, simple_controls, summary_text, vision_candidates, vision_services,
+    set_sharing, sharing_value, simple_controls, vision_candidates, vision_services,
     vram_notice, vram_words, BuiltinRowState, Card, CardOptions, DraftCard, HelperFacts,
     Install as HelperInstall, LiveModel, OnlineHelper, PackInstall, PcChoiceOptions, PcState,
-    PoolContext, ServicePatch, Serving, ServingContext, VramFacts, VramWarn, ADD_ORDER, BUILTIN,
+    PoolContext, ServicePatch, Serving, ServingContext, VramFacts, VramWarn, ADD_ORDER,
     HELPERS, PACK_AUTO, PACK_SECTION, SERVICE_TYPES, SHARING, SHARING_HINT,
 };
 use conrod_view::decider::size_words;
