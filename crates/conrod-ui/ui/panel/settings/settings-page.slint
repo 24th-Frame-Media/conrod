@@ -739,6 +739,9 @@ export component SettingsPage inherits Rectangle {
             // than the viewport and opened part-way down, heading lost.
             pane := ScrollPane {
                 horizontal-stretch: 1;
+                // The cards keep 8 px clear of the bar, whatever its size:
+                // the 24 px margin alone is not enough for the Wide bar.
+                gutter: max(0px, self.band-width + Theme.space-2 - root.margin);
                 content-width: self.visible-width;
                 // The last card rests a full margin above the save bar's
                 // rule instead of being halved by it at the fold (N2).

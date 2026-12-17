@@ -754,6 +754,7 @@ component LivePage inherits Rectangle {
     ScrollPane {
         width: 100%;
         height: 100%;
+        gutter: max(0px, self.band-width + Theme.space-2 - Theme.space-5);
         // Top-aligned: the stack starts 24 px under the bar, as React does,
         // and the column fills the window so a short page never floats.
         column := Rectangle {
@@ -839,6 +840,7 @@ component NoticePage inherits Rectangle {
     ScrollPane {
         width: 100%;
         height: 100%;
+        gutter: max(0px, self.band-width + Theme.space-2 - Theme.space-5);
         column := Rectangle {
             x: Theme.space-5;
             y: 0;

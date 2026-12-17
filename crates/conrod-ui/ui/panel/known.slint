@@ -953,6 +953,8 @@ export component KnownPage inherits Rectangle {
                 wrap := ScrollPane {
                     width: 100%;
                     height: 100%;
+                    // Rows are boxed: they end before the bar, not under it.
+                    gutter: self.band-width;
                     table := VerticalLayout {
                         width: max(1020px, wrap.visible-width);
                         spacing: 0px;

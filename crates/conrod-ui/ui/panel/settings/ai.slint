@@ -1251,6 +1251,7 @@ component AiConcurrency inherits Rectangle {
             alignment: start;
             Icon {
                 source: @image-url("../../icons/sliders-horizontal.svg");
+            cross-axis-alignment: center;
                 tint: Theme.text-muted;
                 icon-size: 15px;
             }
@@ -1865,6 +1866,7 @@ export component AiSettingsView inherits Rectangle {
         height: 100%;
         column := Rectangle {
             x: (parent.width - self.width) / 2;
+        gutter: max(0px, self.band-width + Theme.space-2 - 28px);
             width: min(parent.width - 56px, 960px);
             height: card.preferred-height + Theme.space-5 + Theme.space-6;
             background: transparent;
