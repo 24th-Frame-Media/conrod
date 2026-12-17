@@ -2262,7 +2262,7 @@ mod tests {
             app.global::<crate::Theme>().set_name(theme.into());
             ctl.state().job["identify_off"] = json!(["identify:decision"]);
             ctl.push();
-            for size in [(1024.0, 700.0), (1440.0, 920.0)] {
+            for size in [(1024.0, 700.0), (1024.0, 480.0), (1440.0, 920.0)] {
                 app.window().set_size(LogicalSize::new(size.0, size.1));
                 click_label(&app, "Processing pipeline");
                 assert_eq!(app.global::<ReviewTopState>().get_open_menu(), "steps");

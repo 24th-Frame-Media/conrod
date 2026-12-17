@@ -570,6 +570,9 @@ component MenuList inherits ScrollPane {
     edge-fade: true;
     fade-color: Theme.raised;
     fade-height: 20px;
+    // The rows' height is the sheet's: left to itself the pane fits the sheet to
+    // its own height and centres a taller list, which cut its first row.
+    content-height: list.preferred-height;
     // The keyboard cursor moved to a row below or above the cut: scroll it in.
     function reveal(y: length, h: length) {
         let top = y - content.absolute-position.y;
@@ -580,6 +583,7 @@ component MenuList inherits ScrollPane {
         }
     }
     content := Rectangle {
+        y: 0px;
         width: parent.width;
         height: list.preferred-height;
         background: transparent;
