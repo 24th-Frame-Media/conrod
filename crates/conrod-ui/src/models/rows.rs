@@ -198,39 +198,18 @@ fn row(
 
 /// The car facts under a frame, as `FrameChips` shows them.
 fn chips_of(facts: &ReviewFrameFacts) -> ThumbChips {
-    let swatch = facts.colour_css.as_deref().and_then(parse_css_colour);
+    let swatch = conrod_view::swatch::swatch_of(facts.colour.as_deref().unwrap_or_default());
+    let part = |rgb: &[u8; 3]| slint::Color::from_rgb_u8(rgb[0], rgb[1], rgb[2]);
     ThumbChips {
         plate: facts.plate.clone().unwrap_or_default().into(),
         number: facts.number.clone().unwrap_or_default().into(),
         vehicle: facts.vehicle.clone().unwrap_or_default().into(),
-        colour: facts.colour.clone().unwrap_or_default().into(),
-        colour_swatch: swatch.unwrap_or(slint::Color::from_rgb_u8(0, 0, 0)),
-        has_swatch: swatch.is_some(),
-        team: facts.team.clone().unwrap_or_default().into(),
-    }
-}
-
-/// A CSS colour the window can draw: `#rgb`, `#rrggbb` or `#rrggbbaa`.
-/// Anything else (a name, a function) has no swatch.
-fn parse_css_colour(text: &str) -> Option<slint::Color> {
-    let hex = text.trim().strip_prefix('#')?;
-    let byte = |at: usize| u8::from_str_radix(&hex[at..at + 2], 16).ok();
-    match hex.len() {
-        3 => {
-            let part = |at: usize| {
-                let digit = hex.get(at..at + 1)?;
-                u8::from_str_radix(&format!("{digit}{digit}"), 16).ok()
-            };
-            Some(slint::Color::from_rgb_u8(part(0)?, part(1)?, part(2)?))
-        }
-        6 => Some(slint::Color::from_rgb_u8(byte(0)?, byte(2)?, byte(4)?)),
-        8 => Some(slint::Color::from_argb_u8(
-            byte(6)?,
-            byte(0)?,
-            byte(2)?,
-            byte(4)?,
+        colour: swatch.label.clone().into(),
+        swatches: slint::ModelRc::new(slint::VecModel::from(
+            swatch.parts.iter().map(part).collect::<Vec<_>>(),
         )),
-        _ => None,
+        swatch_unknown: swatch.unknown,
+        team: facts.team.clone().unwrap_or_default().into(),
     }
 }
 
@@ -259,6 +238,7 @@ mod tests {
         let mut best = frame(1, 10, Some(0.9));
         best.burst_pick = Some(1);
         let review = Review {
+    use slint::Model;
             frames: vec![best, frame(2, 10, Some(0.6)), frame(3, 10, Some(0.3))],
             ..Review::default()
         };
@@ -347,28 +327,34 @@ mod tests {
         assert_eq!(chips.number.as_str(), "44");
         assert_eq!(chips.team.as_str(), "Falcon");
         assert_eq!(chips.colour.as_str(), "Red");
-        assert!(chips.has_swatch);
-        assert_eq!(
-            chips.colour_swatch,
-            slint::Color::from_rgb_u8(0xcc, 0x22, 0x22)
-        );
+        assert_eq!(chips.swatches.row_count(), 1);
+        assert!(!chips.swatch_unknown);
     }
 
     #[test]
-    fn a_css_colour_is_read_in_its_three_forms_and_refused_otherwise() {
-        assert_eq!(
-            parse_css_colour("#abc"),
-            Some(slint::Color::from_rgb_u8(0xaa, 0xbb, 0xcc))
-        );
-        assert_eq!(
-            parse_css_colour("#112233"),
-            Some(slint::Color::from_rgb_u8(0x11, 0x22, 0x33))
-        );
-        assert_eq!(
-            parse_css_colour("#11223380"),
-            Some(slint::Color::from_argb_u8(0x80, 0x11, 0x22, 0x33))
-        );
-        assert_eq!(parse_css_colour("red"), None);
-        assert_eq!(parse_css_colour("rgb(1,2,3)"), None);
+    fn the_chips_split_the_swatch_by_colour_and_flag_an_unknown_word() {
+        let chips = |colour: &str| {
+            let mut detection = ReviewDetection {
+                id: 1,
+                image_id: 1,
+                ..ReviewDetection::default()
+            };
+            detection.attributes = Some(format!(r#"{{"colour":"{colour}"}}"#));
+            let review = Review {
+                frames: vec![frame(1, 10, Some(0.9))],
+                detections: vec![detection],
+                ..Review::default()
+            };
+            from_review(&review).remove(0).thumb.chips
+        };
+        let white = chips("white");
+        assert_eq!(white.swatches.row_count(), 1);
+        assert!(white.swatches.row_data(0).unwrap().red() > 200, "a white car is not black");
+        let two = chips("white and red");
+        assert_eq!(two.swatches.row_count(), 2);
+        assert_eq!(two.colour.as_str(), "white / red");
+        let unknown = chips("holographic");
+        assert_eq!(unknown.swatches.row_count(), 0);
+        assert!(unknown.swatch_unknown);
     }
 }

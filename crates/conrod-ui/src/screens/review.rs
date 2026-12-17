@@ -4955,6 +4955,15 @@ mod tests {
     }
 
     #[test]
+    fn a_colour_swatch_has_one_part_for_each_colour_and_an_unknown_word_has_none() {
+        use i_slint_backend_testing::ElementHandle;
+        let (app, _cells) = flat_cells(&[(1, Some("white and red"), None), (2, Some("black"), None)]);
+        // A frame in the second burst reads a word no colour table knows.
+        let parts = ElementHandle::find_by_element_type_name(&app, "SwatchPart").count();
+        assert_eq!(parts, 3, "two parts for white and red, one for black");
+    }
+
+    #[test]
     fn a_double_click_on_a_frame_with_no_burst_opens_the_loupe_on_it() {
         use i_slint_backend_testing::ElementHandle;
         let mut payload = review();

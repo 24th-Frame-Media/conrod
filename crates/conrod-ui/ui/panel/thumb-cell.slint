@@ -23,9 +23,11 @@ export struct ThumbChips {
     number: string,
     vehicle: string,
     colour: string,
-    /// The colour's swatch, when the words name one CSS understands.
-    colour-swatch: color,
-    has-swatch: bool,
+    /// The colour's swatch: one part for each colour the words name, at
+    /// most four, left to right. None parts and `swatch-unknown` set is the
+    /// neutral square for words that name no colour.
+    swatches: [color],
+    swatch-unknown: bool,
     team: string,
 }
 
@@ -115,6 +117,44 @@ component MarkPill inherits Rectangle {
         vertical-alignment: center;
         overflow: elide;
     }
+/// One colour's share of a swatch.
+component SwatchPart inherits Rectangle {}
+
+/// The square before a car's colour: split into equal vertical bars, one for
+/// each colour (two read as halves, three as thirds), with a thin outline so
+/// a white or silver one shows on a light surface as on a dark one. Words
+/// that name no colour get an empty square crossed by a stroke, never black.
+export component ColourSwatch inherits Rectangle {
+    in property <[color]> parts;
+    in property <bool> unknown;
+    width: 12px;
+    height: 12px;
+    border-radius: 3px;
+    clip: true;
+    accessible-role: none;
+    for part[i] in root.parts: SwatchPart {
+        x: root.width * i / root.parts.length;
+        width: root.width / root.parts.length;
+        height: root.height;
+        background: part;
+    }
+    if root.unknown: Path {
+        width: root.width;
+        height: root.height;
+        viewbox-width: 12;
+        viewbox-height: 12;
+        stroke: Theme.text-muted;
+        stroke-width: 1px;
+        MoveTo { x: 2; y: 10; }
+        LineTo { x: 10; y: 2; }
+    }
+    Rectangle {
+        border-radius: 3px;
+        border-width: 1px;
+        border-color: Theme.text.with-alpha(0.4);
+    }
+}
+
 }
 
 export component ThumbCell inherits Rectangle {
@@ -482,7 +522,8 @@ export component ThumbCell inherits Rectangle {
     /// that is less than a word.
     property <length> vehicle-width: min(vehicle-text.preferred-width, max(0px, cap-room - (x-vehicle - cap-pad)));
     /// The colour's swatch and words are one chip.
-    property <length> colour-width: colour-text.preferred-width + (thumb.chips.has-swatch ? 12px : 0px);
+    property <bool> has-swatch: thumb.chips.swatches.length > 0 || thumb.chips.swatch-unknown;
+    property <length> colour-width: colour-text.preferred-width + (root.has-swatch ? 16px : 0px);
 
     Rectangle {
         x: 0;
@@ -548,16 +589,14 @@ export component ThumbCell inherits Rectangle {
             background: transparent;
             visible: thumb.chips.colour != ""
                 && root.x-colour - root.cap-pad + root.colour-width <= root.cap-room;
-            if thumb.chips.has-swatch: Rectangle {
+            if root.has-swatch: ColourSwatch {
                 x: 0;
                 y: (parent.height - self.height) / 2;
-                width: 8px;
-                height: 8px;
-                border-radius: 2px;
-                background: thumb.chips.colour-swatch;
+                parts: thumb.chips.swatches;
+                unknown: thumb.chips.swatch-unknown;
             }
             colour-text := Text {
-                x: thumb.chips.has-swatch ? 12px : 0px;
+                x: root.has-swatch ? 16px : 0px;
                 width: parent.width - self.x;
                 height: 100%;
                 text: thumb.chips.colour;

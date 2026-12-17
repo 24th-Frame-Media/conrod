@@ -77,6 +77,7 @@ pub mod stage_state;
 pub mod startup;
 pub mod strip;
 pub mod subjects;
+pub mod swatch;
 pub mod surface;
 pub mod taste;
 pub mod theme;
