@@ -3061,6 +3061,14 @@ impl EngineApi for Mock {
                 Value::Null
             }
             "cancel_operation" => {
+                // A model download stops where it is.
+                if matches!(
+                    a["key"].as_str(),
+                    Some("Installing models" | "Installing decision model")
+                ) {
+                    inner.install = None;
+                    return Ok(Value::Null);
+                }
                 inner.db.identify_skipped = true;
                 let mode = inner.ingest.as_ref().map(|ingest| ingest.mode);
                 if let Some(ingest) = inner.ingest.as_mut() {

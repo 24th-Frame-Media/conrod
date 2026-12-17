@@ -55,6 +55,7 @@ pub mod model_updates;
 pub mod moments;
 pub mod navigation;
 pub mod panes;
+pub mod pc_card;
 pub mod preset_policy;
 pub mod progress_cache;
 pub mod progress_words;
