@@ -266,7 +266,36 @@ pub(crate) fn mock_settings() -> Value {
             }
         }
     }
+    apply_settings_override(&mut settings);
     settings
+}
+
+/// Snapshot aid: `--set key=json` overrides the mock's settings so a page can
+/// be captured in a state a click would otherwise have to reach. Set once,
+/// before the mock engine opens.
+static SETTINGS_OVERRIDE: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+
+pub fn set_settings_override(sets: Vec<String>) {
+    let _ = SETTINGS_OVERRIDE.set(sets);
+}
+
+fn apply_settings_override(settings: &mut Value) {
+    let Some(sets) = SETTINGS_OVERRIDE.get() else {
+        return;
+    };
+    let Some(map) = settings.as_object_mut() else {
+        return;
+    };
+    for pair in sets {
+        let Some((key, raw)) = pair.split_once('=') else {
+            eprintln!("Conrod: --set {pair}: expected key=value");
+            continue;
+        };
+        // JSON first ("false", "3", "[\"ocr\"]"), else the plain words.
+        let value = serde_json::from_str(raw)
+            .unwrap_or_else(|_| Value::String(raw.trim_matches('"').to_string()));
+        map.insert(key.trim().to_string(), value);
+    }
 }
 
 /// The browser mock's album (`makeDb`): frames, their detections, the four

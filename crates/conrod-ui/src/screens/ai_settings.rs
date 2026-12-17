@@ -679,6 +679,18 @@ fn wire(ctl: &Rc<Ctl>) {
             for key in keys {
                 ctl.settings_set(key, json!(on));
             }
+            // Turning a reader helper on also puts the OCR stage back on, so
+            // the switch never sits on while the stage that runs it is off.
+            let ocr_off = ctl
+                .session
+                .borrow()
+                .draft
+                .get("identify_ocr")
+                .and_then(Value::as_bool)
+                == Some(false);
+            if on && ocr_off && matches!(id.as_str(), "plates" | "race-numbers") {
+                ctl.settings_set("identify_ocr", json!(true));
+            }
             ctl.show();
         });
     }
@@ -2989,6 +3001,14 @@ fn helper_model_line(
 }
 
 fn helper_on(draft: &Settings, id: &str) -> bool {
+    // The two OCR helpers only serve when the OCR stage runs at all: the
+    // stage row in Settings → Workflow is the one switch, so the helper row
+    // reads off with it instead of promising a read that will be skipped.
+    if matches!(id, "plates" | "race-numbers")
+        && draft.get("identify_ocr").and_then(Value::as_bool) == Some(false)
+    {
+        return false;
+    }
     let controls = simple_controls(id);
     if controls.is_empty() {
         return true;
@@ -3783,6 +3803,29 @@ mod tests {
             "moments names its cloud judge: {}",
             moments.model_head
         );
+    }
+
+    #[test]
+    fn the_ocr_helpers_read_off_when_the_ocr_stage_is_off() {
+        testing::backend();
+        let app = testing::window();
+        let mut session = loaded();
+        session
+            .draft
+            .insert("identify_ocr".into(), serde_json::json!(false));
+        fill(&app, &session);
+        let state = app.global::<AiState>();
+        let helpers = state.get_helpers();
+        let row = |id: &str| {
+            (0..helpers.row_count())
+                .filter_map(|index| helpers.row_data(index))
+                .find(|row| row.id.as_str() == id)
+                .unwrap_or_else(|| panic!("helper {id}"))
+        };
+        assert!(!row("plates").on, "the OCR stage is off");
+        assert!(!row("race-numbers").on, "the OCR stage is off");
+        // A helper outside OCR is untouched.
+        assert!(row("sharpness").on);
     }
 
     #[test]
