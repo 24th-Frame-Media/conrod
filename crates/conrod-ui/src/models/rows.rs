@@ -217,6 +217,7 @@ fn chips_of(facts: &ReviewFrameFacts) -> ThumbChips {
 mod tests {
     use super::*;
     use conrod_view::types::ReviewDetection;
+    use slint::Model;
 
     fn frame(id: i64, burst: i64, rating: Option<f64>) -> ReviewFrame {
         ReviewFrame {
@@ -238,7 +239,6 @@ mod tests {
         let mut best = frame(1, 10, Some(0.9));
         best.burst_pick = Some(1);
         let review = Review {
-    use slint::Model;
             frames: vec![best, frame(2, 10, Some(0.6)), frame(3, 10, Some(0.3))],
             ..Review::default()
         };

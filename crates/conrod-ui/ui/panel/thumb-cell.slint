@@ -105,9 +105,9 @@ component MarkPill inherits Rectangle {
     height: 16px;
     width: words.preferred-width + 2 * Theme.space-1;
     border-radius: Theme.radius-sm;
-        accessible-role: none;
     background: Theme.overlay-plate;
     words := Text {
+        accessible-role: none;
         width: 100%;
         height: 100%;
         text: root.text;
@@ -117,6 +117,8 @@ component MarkPill inherits Rectangle {
         vertical-alignment: center;
         overflow: elide;
     }
+}
+
 /// One colour's share of a swatch.
 component SwatchPart inherits Rectangle {}
 
@@ -153,8 +155,6 @@ export component ColourSwatch inherits Rectangle {
         border-width: 1px;
         border-color: Theme.text.with-alpha(0.4);
     }
-}
-
 }
 
 export component ThumbCell inherits Rectangle {
@@ -220,9 +220,9 @@ export component ThumbCell inherits Rectangle {
                 self.ctrl = e.modifiers.control;
                 self.shift = e.modifiers.shift;
             }
-        double-clicked => { root.opened(); }
         }
         clicked => { root.clicked(self.ctrl, self.shift); }
+        double-clicked => { root.opened(); }
     }
 
     // The selection's, the set's and the focus's rings: drawn over the cell
@@ -364,13 +364,13 @@ export component ThumbCell inherits Rectangle {
     // frame, an AF miss, the burst's kind and its rank. One column, each
     // its own pill, as React stacks `.focus` marks.
     VerticalLayout {
+        x: parent.width - Theme.space-2 - self.width;
+        y: 32px;
+        width: min(parent.width - 2 * Theme.space-2, 120px);
         // The picture's own room, not the cell's: a layout in a Rectangle
         // that sets no height takes the cell's whole height, and the marks,
         // pushed to its end, fell below the picture into the caption's gap.
         height: max(0px, picture-height - 32px - Theme.space-2);
-        x: parent.width - Theme.space-2 - self.width;
-        y: 32px;
-        width: min(parent.width - 2 * Theme.space-2, 120px);
         spacing: 2px;
         alignment: start;
         if thumb.panning: MarkPill {

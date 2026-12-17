@@ -3356,7 +3356,6 @@ export component ScrollBand inherits TouchArea {
     }
     moved => {
         if (root.dragging && self.pressed) {
-            Diag.wheel(root.label, e.delta-x, e.delta-y, e.delta-y > 0 ? "scroll up" : e.delta-y < 0 ? "scroll down" : e.delta-x > 0 ? "scroll left" : "scroll right");
             root.want = root.bar-drag(root.span, root.max, root.from, root.along - root.press-at);
             root.pending = true;
         }
@@ -3368,6 +3367,7 @@ export component ScrollBand inherits TouchArea {
     }
     scroll-event(e) => {
         if (e.delta-x != 0px || e.delta-y != 0px) {
+            Diag.wheel(root.label, e.delta-x, e.delta-y, e.delta-y > 0 ? "scroll up" : e.delta-y < 0 ? "scroll down" : e.delta-x > 0 ? "scroll left" : "scroll right");
             root.wheel(e.delta-x, e.delta-y, e.modifiers.control);
         }
         return accept;

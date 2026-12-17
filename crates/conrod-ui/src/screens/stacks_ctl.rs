@@ -1178,12 +1178,6 @@ impl StacksCtl {
 
     /// Up/down and Tab: the previous or next burst, landing on its lead.
     fn burst_step(&self, delta: i32) {
-        } else if stacks::is_singleton(stack) {
-            let id = self.selected.get();
-            drop(stacks);
-            if let Some(app) = self.app.upgrade() {
-                crate::screens::review::open_in_loupe(&app, id);
-            }
         let stacks = self.stacks.borrow();
         if let Some(id) = stacks::step_stack(&stacks, Some(self.selected.get()), delta as i64) {
             self.select(id);
@@ -1205,6 +1199,12 @@ impl StacksCtl {
         if stack.frames.len() > 1 && self.expanded.borrow().as_deref() != Some(stack.key.as_str()) {
             *self.expanded.borrow_mut() = Some(stack.key.clone());
             self.after_expand();
+        } else if stacks::is_singleton(stack) {
+            let id = self.selected.get();
+            drop(stacks);
+            if let Some(app) = self.app.upgrade() {
+                crate::screens::review::open_in_loupe(&app, id);
+            }
         }
     }
 
@@ -1567,47 +1567,42 @@ mod tests {
                 frame(5, 2, 0.8),
                 picked,
                 frame(7, 2, 0.7),
-    #[test]
-    fn enter_on_a_lone_card_opens_the_loupe_on_that_frame() {
-        let (app, ctl) = lone_frames_grid();
-        let centre = lone_card_centre(&app);
-        // A single click selects the card and gives the grid the keys.
-        app.window().dispatch_event(WindowEvent::PointerPressed {
-            position: centre,
-            button: PointerEventButton::Left,
+                frame(8, 3, 0.5),
+                frame(9, 3, 0.4),
+                frame(10, 0, 0.9),
+            ],
+            ..Review::default()
+        }
+    }
+
+    fn grid() -> (App, Rc<StacksCtl>) {
+        let app = window();
+        app.global::<crate::AppState>()
+            .set_page("stacks-demo".into());
+        let ctl = install_review(&app, review(), None, None);
+        (app, ctl)
+    }
+
+    fn press(app: &App, key: Key) {
+        let text: SharedString = key.into();
+        app.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        app.window()
+            .dispatch_event(WindowEvent::KeyReleased { text });
+    }
+
+    fn press_shifted(app: &App, key: Key) {
+        app.window().dispatch_event(WindowEvent::KeyPressed {
+            text: Key::Shift.into(),
         });
-        app.window().dispatch_event(WindowEvent::PointerReleased {
-            position: centre,
-            button: PointerEventButton::Left,
+        press(app, key);
+        app.window().dispatch_event(WindowEvent::KeyReleased {
+            text: Key::Shift.into(),
         });
-        assert_eq!(ctl.selected.get(), 9);
-        assert_eq!(app.global::<crate::Shell>().get_review_view().as_str(), "grid");
-        press(&app, Key::Return);
-        assert_eq!(app.global::<crate::Shell>().get_review_view().as_str(), "loupe");
-        assert_eq!(ctl.selected.get(), 9);
     }
 
     #[test]
-    fn a_double_click_on_a_lone_card_opens_the_loupe_on_that_frame() {
-        let (app, ctl) = lone_frames_grid();
-        assert_eq!(app.global::<crate::Shell>().get_review_view().as_str(), "grid");
-        double_click(&app, lone_card_centre(&app));
-        assert_eq!(app.global::<crate::Shell>().get_review_view().as_str(), "loupe");
-        assert_eq!(ctl.selected.get(), 9, "the loupe is on the lone frame");
-    }
-
-    fn lone_card_centre(app: &App) -> LogicalPosition {
-        use i_slint_backend_testing::ElementHandle;
-        app.window().dispatch_event(WindowEvent::PointerMoved {
-            position: LogicalPosition::new(1.0, 1.0),
-        });
-        let cells: Vec<_> = ElementHandle::find_by_element_type_name(app, "ThumbCell").collect();
-        assert_eq!(cells.len(), 1, "only the frame with no burst is a lone card");
-        let (at, size) = (cells[0].absolute_position(), cells[0].size());
-        LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height / 3.0)
-    }
-
-    fn lone_frames_grid() -> (App, Rc<StacksCtl>) {
+    fn the_wheel_moves_the_stack_wall_as_a_native_flickable_moves_its_content() {
         let app = window();
         app.window().set_size(slint::LogicalSize::new(900.0, 620.0));
         app.global::<crate::AppState>().set_page("stacks-demo".into());
@@ -1649,45 +1644,58 @@ mod tests {
         }
     }
 
-                frame(8, 3, 0.5),
-                frame(9, 3, 0.4),
-                frame(10, 0, 0.9),
-            ],
+    fn lone_frames_grid() -> (App, Rc<StacksCtl>) {
+        let app = window();
+        app.window().set_size(slint::LogicalSize::new(1440.0, 920.0));
+        app.global::<crate::AppState>().set_page("stacks-demo".into());
+        let mut loose = frame(9, 0, 0.9);
+        loose.burst_key = None;
+        let payload = Review {
+            frames: vec![frame(1, 1, 0.9), frame(2, 1, 0.8), frame(3, 1, 0.7), loose],
             ..Review::default()
         };
         let ctl = install_review(&app, payload, None, None);
         (app, ctl)
     }
 
-    fn grid() -> (App, Rc<StacksCtl>) {
-        let app = window();
-        app.global::<crate::AppState>()
-            .set_page("stacks-demo".into());
-        let ctl = install_review(&app, review(), None, None);
-        (app, ctl)
+    fn lone_card_centre(app: &App) -> LogicalPosition {
+        use i_slint_backend_testing::ElementHandle;
+        app.window().dispatch_event(WindowEvent::PointerMoved {
+            position: LogicalPosition::new(1.0, 1.0),
+        });
+        let cells: Vec<_> = ElementHandle::find_by_element_type_name(app, "ThumbCell").collect();
+        assert_eq!(cells.len(), 1, "only the frame with no burst is a lone card");
+        let (at, size) = (cells[0].absolute_position(), cells[0].size());
+        LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height / 3.0)
     }
 
-        assert_eq!(ctl.selected.get(), 9);
+    #[test]
+    fn a_double_click_on_a_lone_card_opens_the_loupe_on_that_frame() {
+        let (app, ctl) = lone_frames_grid();
         assert_eq!(app.global::<crate::Shell>().get_review_view().as_str(), "grid");
-        press(&app, Key::Return);
+        double_click(&app, lone_card_centre(&app));
         assert_eq!(app.global::<crate::Shell>().get_review_view().as_str(), "loupe");
-        assert_eq!(ctl.selected.get(), 9);
-    fn press(app: &App, key: Key) {
-        let text: SharedString = key.into();
-        app.window()
-            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
-        app.window()
-            .dispatch_event(WindowEvent::KeyReleased { text });
+        assert_eq!(ctl.selected.get(), 9, "the loupe is on the lone frame");
     }
 
-    fn press_shifted(app: &App, key: Key) {
-        app.window().dispatch_event(WindowEvent::KeyPressed {
-            text: Key::Shift.into(),
+    #[test]
+    fn enter_on_a_lone_card_opens_the_loupe_on_that_frame() {
+        let (app, ctl) = lone_frames_grid();
+        let centre = lone_card_centre(&app);
+        // A single click selects the card and gives the grid the keys.
+        app.window().dispatch_event(WindowEvent::PointerPressed {
+            position: centre,
+            button: PointerEventButton::Left,
         });
         app.window().dispatch_event(WindowEvent::PointerReleased {
             position: centre,
             button: PointerEventButton::Left,
         });
+        assert_eq!(ctl.selected.get(), 9);
+        assert_eq!(app.global::<crate::Shell>().get_review_view().as_str(), "grid");
+        press(&app, Key::Return);
+        assert_eq!(app.global::<crate::Shell>().get_review_view().as_str(), "loupe");
+        assert_eq!(ctl.selected.get(), 9);
     }
 
     #[test]

@@ -162,9 +162,9 @@ export component PhotoGrid inherits Rectangle {
             focused: c.row == GridState.focused;
             clicked(ctrl, shift) => {
                 keys.focus();
-            opened => { keys.focus(); GridState.frame-opened(c.row); }
                 GridState.frame-clicked(c.row, ctrl, shift);
             }
+            opened => { keys.focus(); GridState.frame-opened(c.row); }
             keep => { keys.focus(); GridState.frame-kept(c.row); }
             cull => { keys.focus(); GridState.frame-culled(c.row); }
             pick => { keys.focus(); GridState.pick(c.row); }

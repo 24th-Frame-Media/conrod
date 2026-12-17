@@ -450,8 +450,8 @@ export component Filmstrip inherits Rectangle {
         // its page.
         scroll-event(e) => {
             let by = e.delta-x != 0px ? e.delta-x : e.delta-y;
-            Diag.wheel("filmstrip", e.delta-x, e.delta-y, by > 0 ? "strip toward the first" : "strip toward the last");
             if (by == 0px) { return reject; }
+            Diag.wheel("filmstrip", e.delta-x, e.delta-y, by > 0 ? "strip toward the first" : "strip toward the last");
             strip.content-x = clamp(strip.content-x + by,
                 min(0px, strip.width - strip.content-width), 0px);
             return accept;

@@ -236,13 +236,6 @@ pub fn wheel_factor(delta: f64) -> f64 {
 /// never pulled back in a jump.
 pub fn wheel_pan(centre: f64, by: f64, shown: f64, frame: f64) -> f64 {
     if shown >= frame {
-    #[test]
-    fn a_wheel_rolled_away_zooms_in_and_the_other_way_zooms_out() {
-        assert!(super::wheel_factor(120.0) > 1.0);
-        assert!(super::wheel_factor(-120.0) < 1.0);
-        assert_eq!(super::wheel_factor(0.0), 1.0);
-    }
-
         return centre;
     }
     let (low, high) = (shown / 2.0, frame - shown / 2.0);
@@ -251,6 +244,13 @@ pub fn wheel_pan(centre: f64, by: f64, shown: f64, frame: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_wheel_rolled_away_zooms_in_and_the_other_way_zooms_out() {
+        assert!(super::wheel_factor(120.0) > 1.0);
+        assert!(super::wheel_factor(-120.0) < 1.0);
+        assert_eq!(super::wheel_factor(0.0), 1.0);
+    }
+
     use super::*;
 
     /// Where a point of the photo (in photo pixels, from the photo's middle)

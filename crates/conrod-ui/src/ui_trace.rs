@@ -78,14 +78,6 @@ impl Drop for TraceGuard {
 fn wheel_line(
     last: &mut std::collections::HashMap<String, Instant>,
     now: Instant,
-    {
-        let mut last = std::collections::HashMap::new();
-        app.global::<crate::Diag>().on_wheel(move |surface, dx, dy, action| {
-            if let Some(line) = wheel_line(&mut last, Instant::now(), &surface, dx, dy, &action) {
-                eprintln!("{line}");
-            }
-        });
-    }
     surface: &str,
     dx: f32,
     dy: f32,
@@ -105,6 +97,14 @@ fn wheel_line(
 pub fn install(app: &App) -> Option<TraceGuard> {
     if !enabled() {
         return None;
+    }
+    {
+        let mut last = std::collections::HashMap::new();
+        app.global::<crate::Diag>().on_wheel(move |surface, dx, dy, action| {
+            if let Some(line) = wheel_line(&mut last, Instant::now(), &surface, dx, dy, &action) {
+                eprintln!("{line}");
+            }
+        });
     }
     let weak = app.as_weak();
     let timer = Timer::default();
@@ -218,28 +218,6 @@ impl TraceSpan {
                 label,
                 page: String::new(),
                 started: Instant::now(),
-    #[test]
-    fn a_surface_logs_at_most_one_wheel_line_in_a_hundred_milliseconds() {
-        let mut last = std::collections::HashMap::new();
-        let start = Instant::now();
-        let first = wheel_line(&mut last, start, "loupe", 0.0, 120.0, "zoom in");
-        assert_eq!(
-            first.as_deref(),
-            Some("Conrod trace: wheel surface=loupe dx=0 dy=120 -> zoom in")
-        );
-        assert!(wheel_line(&mut last, start + Duration::from_millis(40), "loupe", 0.0, 120.0, "zoom in").is_none());
-        assert!(
-            wheel_line(&mut last, start + Duration::from_millis(40), "grid", 0.0, -120.0, "scroll down").is_some(),
-            "another surface has its own clock"
-        );
-        assert!(wheel_line(&mut last, start + Duration::from_millis(120), "loupe", 0.0, 120.0, "zoom in").is_some());
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
                 on: false,
             };
         }
@@ -266,5 +244,27 @@ impl Drop for TraceSpan {
                 self.page
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_surface_logs_at_most_one_wheel_line_in_a_hundred_milliseconds() {
+        let mut last = std::collections::HashMap::new();
+        let start = Instant::now();
+        let first = wheel_line(&mut last, start, "loupe", 0.0, 120.0, "zoom in");
+        assert_eq!(
+            first.as_deref(),
+            Some("Conrod trace: wheel surface=loupe dx=0 dy=120 -> zoom in")
+        );
+        assert!(wheel_line(&mut last, start + Duration::from_millis(40), "loupe", 0.0, 120.0, "zoom in").is_none());
+        assert!(
+            wheel_line(&mut last, start + Duration::from_millis(40), "grid", 0.0, -120.0, "scroll down").is_some(),
+            "another surface has its own clock"
+        );
+        assert!(wheel_line(&mut last, start + Duration::from_millis(120), "loupe", 0.0, 120.0, "zoom in").is_some());
     }
 }

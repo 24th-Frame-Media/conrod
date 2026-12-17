@@ -204,9 +204,9 @@ component StarPill inherits Rectangle {
 // One card: a layered burst cover with its caption, or a lone frame drawn by
 // the grid's ThumbCell.
 component StackCard inherits Rectangle {
-    callback opened();
     in property <StackCardData> card;
     callback toggled();
+    callback opened();
     callback decided(bool);
     callback picked();
 
@@ -236,10 +236,10 @@ component StackCard inherits Rectangle {
         label-height: root.height - root.cover-height;
         glyph: 11px;
         thumb: root.card.thumb;
-        opened => { root.opened(); }
         selected: root.card.selected;
         focused: false;
         clicked(_, _) => { root.toggled(); }
+        opened => { root.opened(); }
         keep => { root.decided(true); }
         cull => { root.decided(false); }
         pick => { root.picked(); }
@@ -655,11 +655,11 @@ export component StackGrid inherits Rectangle {
             x: Theme.space-4;
             y: 0;
             width: sheet.width - 2 * Theme.space-4;
-                opened => { keys.focus(); StacksState.card-opened(card.lead-id); }
             height: parent.height;
             for card in StacksState.cards: StackCard {
                 card: card;
                 toggled => { keys.focus(); StacksState.card-toggled(card.index); }
+                opened => { keys.focus(); StacksState.card-opened(card.lead-id); }
                 decided(keep) => { keys.focus(); StacksState.decided(card.lead-id, keep); }
                 picked => { keys.focus(); StacksState.picked(card.lead-id); }
             }

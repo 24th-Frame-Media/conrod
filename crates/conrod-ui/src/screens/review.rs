@@ -3174,15 +3174,6 @@ fn wire(ctl: &Rc<ReviewCtl>) {
         app.global::<GridState>().on_current_changed(move |row| {
             let id = ctl
                 .model
-    // A double-click on a flat-grid cell opens the loupe on that frame.
-    {
-        let ctl = ctl.clone();
-        app.global::<GridState>().on_frame_opened(move |row| {
-            let id = ctl.model.borrow().row_ids.get(row.max(0) as usize).copied();
-            let (Some(id), Some(app)) = (id, ctl.app()) else { return };
-            open_in_loupe(&app, id);
-        });
-    }
                 .borrow()
                 .row_ids
                 .get(row.max(0) as usize)
@@ -3191,6 +3182,15 @@ fn wire(ctl: &Rc<ReviewCtl>) {
             if let Some(id) = id.filter(|_| stale) {
                 ctl.go_to(Some(id), false);
             }
+        });
+    }
+    // A double-click on a flat-grid cell opens the loupe on that frame.
+    {
+        let ctl = ctl.clone();
+        app.global::<GridState>().on_frame_opened(move |row| {
+            let id = ctl.model.borrow().row_ids.get(row.max(0) as usize).copied();
+            let (Some(id), Some(app)) = (id, ctl.app()) else { return };
+            open_in_loupe(&app, id);
         });
     }
     // The stack grid's selection is the decide strip's current frame,
@@ -4895,32 +4895,6 @@ mod tests {
         assert_eq!(body.get_frame_name().as_str(), "IMG_0001.CR3");
     }
 
-    #[test]
-    fn a_pan_mark_sits_inside_its_own_card_and_only_cards_with_the_data_show_one() {
-        use i_slint_backend_testing::ElementHandle;
-        let (app, cells) = flat_cells(&[(3, None, Some("right")), (5, None, Some("left"))]);
-        assert_eq!(cells.len(), 7);
-        let marks: Vec<_> = ElementHandle::find_by_accessible_label(&app, "Sharp: right end")
-            .chain(ElementHandle::find_by_accessible_label(&app, "Sharp: left end"))
-            .collect();
-        assert_eq!(marks.len(), 2, "one mark for each card with a sharp end, none for the rest");
-        for mark in marks {
-            let (at, size) = (mark.absolute_position(), mark.size());
-            let centre = (at.x + size.width / 2.0, at.y + size.height / 2.0);
-            let (cell_at, cell_size) = cells
-                .iter()
-                .find(|(cell, size)| {
-                    centre.0 >= cell.x && centre.0 <= cell.x + size.width
-                        && centre.1 >= cell.y && centre.1 <= cell.y + size.height
-                })
-                .expect("the mark is over a card");
-            assert!(at.x >= cell_at.x && at.x + size.width <= cell_at.x + cell_size.width,
-                "the mark {at:?} {size:?} is inside its card {cell_at:?} {cell_size:?} across");
-            assert!(at.y + size.height <= cell_at.y + cell_size.height - 44.0 + 0.5,
-                "the mark ends within the picture, above the caption: {at:?} {size:?} in {cell_at:?} {cell_size:?}");
-        }
-    }
-
     /// The flat grid over frames whose cars carry the given attributes and
     /// pans, one detection each.
     fn flat_cells(notes: &[(i64, Option<&str>, Option<&str>)]) -> (App, Vec<(LogicalPosition, LogicalSize)>) {
@@ -4952,6 +4926,32 @@ mod tests {
             .map(|cell| (cell.absolute_position(), cell.size()))
             .collect();
         (app, cells)
+    }
+
+    #[test]
+    fn a_pan_mark_sits_inside_its_own_card_and_only_cards_with_the_data_show_one() {
+        use i_slint_backend_testing::ElementHandle;
+        let (app, cells) = flat_cells(&[(3, None, Some("right")), (5, None, Some("left"))]);
+        assert_eq!(cells.len(), 7);
+        let marks: Vec<_> = ElementHandle::find_by_accessible_label(&app, "Sharp: right end")
+            .chain(ElementHandle::find_by_accessible_label(&app, "Sharp: left end"))
+            .collect();
+        assert_eq!(marks.len(), 2, "one mark for each card with a sharp end, none for the rest");
+        for mark in marks {
+            let (at, size) = (mark.absolute_position(), mark.size());
+            let centre = (at.x + size.width / 2.0, at.y + size.height / 2.0);
+            let (cell_at, cell_size) = cells
+                .iter()
+                .find(|(cell, size)| {
+                    centre.0 >= cell.x && centre.0 <= cell.x + size.width
+                        && centre.1 >= cell.y && centre.1 <= cell.y + size.height
+                })
+                .expect("the mark is over a card");
+            assert!(at.x >= cell_at.x && at.x + size.width <= cell_at.x + cell_size.width,
+                "the mark {at:?} {size:?} is inside its card {cell_at:?} {cell_size:?} across");
+            assert!(at.y + size.height <= cell_at.y + cell_size.height - 44.0 + 0.5,
+                "the mark ends within the picture, above the caption: {at:?} {size:?} in {cell_at:?} {cell_size:?}");
+        }
     }
 
     #[test]

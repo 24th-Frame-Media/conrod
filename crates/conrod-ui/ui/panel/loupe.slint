@@ -439,9 +439,9 @@ export component Loupe inherits Rectangle {
         }
         clicked => { if (!self.dragging) { root.toggle-zoom(self.mouse-x, self.mouse-y); } }
         double-clicked => { root.double-click(self.mouse-x, self.mouse-y); }
-            Diag.wheel(root.trace-name, e.delta-x, e.delta-y, e.delta-y > 0 ? "zoom in" : "zoom out");
         scroll-event(e) => {
             if (e.delta-y == 0px) { return reject; }
+            Diag.wheel(root.trace-name, e.delta-x, e.delta-y, e.delta-y > 0 ? "zoom in" : "zoom out");
             root.wheel(e.delta-y / 1px, self.mouse-x, self.mouse-y);
             return accept;
         }

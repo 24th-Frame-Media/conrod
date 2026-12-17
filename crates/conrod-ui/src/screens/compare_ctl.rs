@@ -1491,27 +1491,36 @@ mod window_tests {
         let seen = closed.clone();
         app.global::<crate::CompareState>()
             .on_close(move || seen.set(true));
-    #[test]
-    fn escape_closes_compare_with_no_sheet_open() {
-        let (app, state, _services) = compare_in_the_shell();
-        assert!(app.global::<crate::Shell>().get_sheet().is_empty());
-        let text: slint::SharedString = slint::platform::Key::Escape.into();
-        app.window().dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
-        app.window().dispatch_event(WindowEvent::KeyReleased { text });
-        assert_eq!(state.borrow().view, "grid");
+        let at = centre(&app, "Close (Esc)", 0);
+        click(&app, at);
+        assert!(closed.get());
     }
 
-    #[test]
-    fn a_real_click_on_the_close_control_takes_the_shell_back_to_the_grid() {
-        let (app, state, _services) = compare_in_the_shell();
-        let element = i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, "Close (Esc)")
-            .next()
-            .expect("the close control");
-        let (at, size) = (element.absolute_position(), element.size());
-        assert!(at.x < 100.0 && at.y < 60.0, "it sits at the top left, not the right: {at:?}");
-        click(&app, LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height / 2.0));
-        assert_eq!(state.borrow().view, "grid", "the shell left compare");
-        assert_eq!(app.global::<crate::Shell>().get_review_view().as_str(), "grid");
+    /// Compare opened over Review in the real shell: the shell's state, its
+    /// hotkeys and compare's own handlers, as the running app wires them.
+    fn compare_in_the_shell() -> (crate::App, Rc<std::cell::RefCell<crate::ShellState>>, Services) {
+        let app = crate::testing::window();
+        app.window().set_size(slint::LogicalSize::new(1440.0, 920.0));
+        let dir = std::env::temp_dir().join(format!("conrod-compare-close-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let mut state = crate::ShellState::new(
+            crate::Page::Review,
+            "compare",
+            false,
+            false,
+            crate::prefs::Prefs::load(dir.join("ui-prefs.json")),
+        );
+        state.view = "compare";
+        let state = Rc::new(std::cell::RefCell::new(state));
+        app.global::<crate::AppState>().set_page("review".into());
+        crate::install_shell(&app, state.clone());
+        crate::install_hotkeys(&app, state.clone());
+        app.global::<crate::Shell>().set_review_view("compare".into());
+        let services = install(&app, Some(4), Some(2), &dir, true);
+        app.window().dispatch_event(WindowEvent::PointerMoved {
+            position: LogicalPosition::new(0.0, 0.0),
+        });
+        (app, state, services)
     }
 
     #[test]
@@ -1544,36 +1553,27 @@ mod window_tests {
         assert!(percent() < zoomed, "the other way zooms out");
     }
 
-    /// Compare opened over Review in the real shell: the shell's state, its
-    /// hotkeys and compare's own handlers, as the running app wires them.
-    fn compare_in_the_shell() -> (crate::App, Rc<std::cell::RefCell<crate::ShellState>>, Services) {
-        let app = crate::testing::window();
-        app.window().set_size(slint::LogicalSize::new(1440.0, 920.0));
-        let dir = std::env::temp_dir().join(format!("conrod-compare-close-{}", std::process::id()));
-        let _ = std::fs::create_dir_all(&dir);
-        let mut state = crate::ShellState::new(
-            crate::Page::Review,
-            "compare",
-            false,
-            false,
-            crate::prefs::Prefs::load(dir.join("ui-prefs.json")),
-        );
-        state.view = "compare";
-        let state = Rc::new(std::cell::RefCell::new(state));
-        app.global::<crate::AppState>().set_page("review".into());
-        crate::install_shell(&app, state.clone());
-        crate::install_hotkeys(&app, state.clone());
-        app.global::<crate::Shell>().set_review_view("compare".into());
-        let services = install(&app, Some(4), Some(2), &dir, true);
-        app.window().dispatch_event(WindowEvent::PointerMoved {
-            position: LogicalPosition::new(0.0, 0.0),
-        });
-        (app, state, services)
+    #[test]
+    fn a_real_click_on_the_close_control_takes_the_shell_back_to_the_grid() {
+        let (app, state, _services) = compare_in_the_shell();
+        let element = i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, "Close (Esc)")
+            .next()
+            .expect("the close control");
+        let (at, size) = (element.absolute_position(), element.size());
+        assert!(at.x < 100.0 && at.y < 60.0, "it sits at the top left, not the right: {at:?}");
+        click(&app, LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height / 2.0));
+        assert_eq!(state.borrow().view, "grid", "the shell left compare");
+        assert_eq!(app.global::<crate::Shell>().get_review_view().as_str(), "grid");
     }
 
-        let at = centre(&app, "Close (Esc)", 0);
-        click(&app, at);
-        assert!(closed.get());
+    #[test]
+    fn escape_closes_compare_with_no_sheet_open() {
+        let (app, state, _services) = compare_in_the_shell();
+        assert!(app.global::<crate::Shell>().get_sheet().is_empty());
+        let text: slint::SharedString = slint::platform::Key::Escape.into();
+        app.window().dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        app.window().dispatch_event(WindowEvent::KeyReleased { text });
+        assert_eq!(state.borrow().view, "grid");
     }
 
     #[test]
