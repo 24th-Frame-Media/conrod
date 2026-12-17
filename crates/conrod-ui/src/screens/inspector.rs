@@ -34,7 +34,7 @@ use conrod_view::composition::composition_labels;
 use conrod_view::decisions::{apply_decision, low_star_badge, stack_decision, KeepId, MarkValues};
 use conrod_view::i18n::{t, tn};
 use conrod_view::inspector::{
-    car_detail, car_title, classifier_line, detail_rows, filter_by_kind, people_boxes_only,
+    car_colour, car_detail, car_title, classifier_line, detail_rows, filter_by_kind, people_boxes_only,
     position_line, review_kind, shot_lines, star_source, ReviewKind,
 };
 use conrod_view::moments::{describe, lift_note, moments_of};
@@ -964,6 +964,26 @@ impl InspectorCtl {
         ui.set_title(car_title(facts, &file).into());
         ui.set_title_tip(frame.path.clone().into());
         ui.set_detail(car_detail(facts).into());
+        let colour = car_colour(facts);
+        ui.set_colour(
+            colour
+                .as_ref()
+                .map(|swatch| swatch.label.clone())
+                .unwrap_or_default()
+                .into(),
+        );
+        ui.set_colour_unknown(colour.as_ref().is_some_and(|swatch| swatch.unknown));
+        ui.set_colour_parts(slint::ModelRc::new(VecModel::from(
+            colour
+                .map(|swatch| {
+                    swatch
+                        .parts
+                        .iter()
+                        .map(|rgb| slint::Color::from_rgb_u8(rgb[0], rgb[1], rgb[2]))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default(),
+        )));
         ui.set_file_line(
             if position.is_empty() {
                 file.clone()
@@ -1669,10 +1689,10 @@ mod tests {
         let ui = app.global::<InspectorState>();
         assert!(ui.get_has_frame());
         assert_eq!(ui.get_title().as_str(), "#17 Ford Mustang GT");
-        assert_eq!(
-            ui.get_detail().as_str(),
-            "Trackside Motorsport · red · TSM501"
-        );
+        assert_eq!(ui.get_detail().as_str(), "Trackside Motorsport · TSM501");
+        assert_eq!(ui.get_colour().as_str(), "red");
+        assert_eq!(ui.get_colour_parts().row_count(), 1);
+        assert!(!ui.get_colour_unknown());
         assert!(ui
             .get_file_line()
             .as_str()

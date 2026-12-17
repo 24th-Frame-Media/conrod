@@ -32,7 +32,8 @@ pub fn car_title(facts: Option<&ReviewFrameFacts>, file: &str) -> String {
     }
 }
 
-/// The line under the title: team, colour and plate, whichever were read.
+/// The line under the title: team and plate, whichever were read. The colour
+/// has its own swatch and words before it (see [`car_colour`]).
 ///
 /// The plate is shown only beside a vehicle name, as the React inspector always
 /// did.
@@ -46,13 +47,19 @@ pub fn car_detail(facts: Option<&ReviewFrameFacts>) -> String {
         .is_some_and(|vehicle| !vehicle.is_empty());
     let parts = [
         text(facts.team.as_deref()),
-        text(facts.colour.as_deref()),
         shows_plate.then(|| text(facts.plate.as_deref())).flatten(),
     ]
     .into_iter()
     .flatten()
     .collect::<Vec<_>>();
     parts.join(" · ")
+}
+
+/// The car's colour as the swatch before its words: `None` when no colour was
+/// read, so the head shows no square at all.
+pub fn car_colour(facts: Option<&ReviewFrameFacts>) -> Option<crate::swatch::Swatch> {
+    let words = text(facts?.colour.as_deref())?;
+    Some(crate::swatch::swatch_of(words))
 }
 
 /// "Frame 2 of 5" inside a burst, "Burst 3 of 13" for where the burst sits;
@@ -392,7 +399,7 @@ mod tests {
     }
 
     #[test]
-    fn the_detail_line_joins_team_colour_and_plate_and_shows_the_plate_only_beside_a_name() {
+    fn the_detail_line_joins_team_and_plate_and_shows_the_plate_only_beside_a_name() {
         assert_eq!(
             car_detail(Some(&facts(
                 None,
@@ -401,8 +408,20 @@ mod tests {
                 Some("Trackside Motorsport"),
                 Some("red")
             ))),
-            "Trackside Motorsport · red · TSM17"
+            "Trackside Motorsport · TSM17"
         );
+        assert_eq!(
+            car_colour(Some(&facts(
+                None,
+                Some("Ford Mustang GT"),
+                Some("TSM17"),
+                Some("Trackside Motorsport"),
+                Some("white, red")
+            )))
+            .map(|swatch| (swatch.parts.len(), swatch.label)),
+            Some((2, "white / red".to_string()))
+        );
+        assert!(car_colour(Some(&facts(None, None, None, None, None))).is_none());
         assert_eq!(
             car_detail(Some(&facts(
                 None,

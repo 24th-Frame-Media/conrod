@@ -24,6 +24,7 @@ import {
     Button, ButtonKind, Icon, Loading, LoadingSize, Pill, PillKind, ScrollPane, Stars, TipArea,
 } from "../controls.slint";
 import { DetectionsPanel } from "detections.slint";
+import { ColourSwatch } from "thumb-cell.slint";
 
 /// One chip of the Framing or Moments section: its words, its tone
 /// (`good`, `ok`, `warn`, `bad`, `sure` or `maybe`) and its tooltip.
@@ -67,6 +68,11 @@ export global InspectorState {
     in-out property <string> title: "";
     in-out property <string> title-tip: "";
     in-out property <string> detail: "";
+    /// The car's colour words, with the split swatch before them. Empty
+    /// words: no colour was read, so the row shows no square.
+    in-out property <string> colour: "";
+    in-out property <[color]> colour-parts: [];
+    in-out property <bool> colour-unknown: false;
     in-out property <string> file-line: "";
     in-out property <string> shot-line: "";
     in-out property <string> taken-line: "";
@@ -358,6 +364,21 @@ export component InspectorPanel inherits Rectangle {
                     }
                     TipArea {
                         words: InspectorState.title-tip;
+                    }
+                }
+                if InspectorState.colour != "": HorizontalLayout {
+                    spacing: Theme.space-1;
+                    alignment: start;
+                    ColourSwatch {
+                        y: (parent.height - self.height) / 2;
+                        parts: InspectorState.colour-parts;
+                        unknown: InspectorState.colour-unknown;
+                    }
+                    Text {
+                        text: InspectorState.colour;
+                        color: Theme.text-dim;
+                        font-size: Theme.font-sm;
+                        vertical-alignment: center;
                     }
                 }
                 if InspectorState.detail != "": Text {
