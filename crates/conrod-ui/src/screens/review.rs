@@ -2925,6 +2925,16 @@ pub fn viewer_selected(_app: &App, id: i64) {
     ctl.go_to(Some(id), false);
 }
 
+/// Open the loupe on one frame of the visible album: the cursor moves to it,
+/// the view switches, and the loupe is fed so its strip walks the visible
+/// order. Any frame can be opened this way, in a burst or alone.
+pub fn open_in_loupe(app: &App, id: i64) {
+    viewer_selected(app, id);
+    app.global::<Shell>().invoke_set_review_view("loupe".into());
+    app.global::<Shell>().set_review_view("loupe".into());
+    viewers_shown(app);
+}
+
 /// A star pressed in compare: marked through the Review queue, so it is
 /// written and survives the next feed (compare holds no engine).
 pub fn viewer_star(_app: &App, id: i64, stars: i32) {
@@ -3164,6 +3174,15 @@ fn wire(ctl: &Rc<ReviewCtl>) {
         app.global::<GridState>().on_current_changed(move |row| {
             let id = ctl
                 .model
+    // A double-click on a flat-grid cell opens the loupe on that frame.
+    {
+        let ctl = ctl.clone();
+        app.global::<GridState>().on_frame_opened(move |row| {
+            let id = ctl.model.borrow().row_ids.get(row.max(0) as usize).copied();
+            let (Some(id), Some(app)) = (id, ctl.app()) else { return };
+            open_in_loupe(&app, id);
+        });
+    }
                 .borrow()
                 .row_ids
                 .get(row.max(0) as usize)
@@ -4857,6 +4876,45 @@ mod tests {
         let ctl = install_for_test(&app, Recorder::new(review()), 1);
         settle(&app);
         let body = app.global::<ReviewBodyState>();
+    #[test]
+    fn a_double_click_on_a_frame_with_no_burst_opens_the_loupe_on_it() {
+        use i_slint_backend_testing::ElementHandle;
+        let mut payload = review();
+        let mut loose = frame(8, 0, 0.6);
+        loose.burst_key = None;
+        payload.frames.push(loose);
+        payload.detections.push(detection(108, 8, None));
+        let (app, ctl) = page(Recorder::new(payload));
+        let _loupe = crate::screens::loupe_ctl::install(&app, None, None, false);
+        app.global::<ReviewTopState>().invoke_filters_changed(
+            "".into(),
+            "flat".into(),
+            "frame".into(),
+            2,
+        );
+        settle(&app);
+        let mut cells: Vec<_> = ElementHandle::find_by_element_type_name(&app, "ThumbCell")
+            .map(|cell| (cell.absolute_position(), cell.size()))
+            .collect();
+        assert_eq!(cells.len(), 8, "every frame is a cell of the flat grid");
+        cells.sort_by(|a, b| (a.0.y, a.0.x).partial_cmp(&(b.0.y, b.0.x)).unwrap());
+        let (at, size) = cells[7];
+        let position = LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height / 3.0);
+        app.window().dispatch_event(WindowEvent::PointerMoved { position });
+        for _ in 0..2 {
+            app.window().dispatch_event(WindowEvent::PointerPressed {
+                position,
+                button: PointerEventButton::Left,
+            });
+            app.window().dispatch_event(WindowEvent::PointerReleased {
+                position,
+                button: PointerEventButton::Left,
+            });
+        }
+        assert_eq!(app.global::<Shell>().get_review_view().as_str(), "loupe");
+        assert_eq!(ctl.current(), Some(8), "the loupe opens on the frame that was double-clicked");
+    }
+
         assert!(body.get_has_frame(), "the strip has its frame");
         assert_eq!(body.get_frame_name().as_str(), "IMG_0001.CR3");
         assert!(

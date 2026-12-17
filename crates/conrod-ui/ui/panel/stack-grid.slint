@@ -103,6 +103,8 @@ export global StacksState {
 
     /// A card was clicked: its stack index.
     callback card-toggled(int);
+    /// A card was double-clicked: its lead frame's id.
+    callback card-opened(int);
     /// The frame the grid is on: its id, -1 for none.
     in-out property <int> selected-id: -1;
     /// The grid moved to another frame: its id.
@@ -202,6 +204,7 @@ component StarPill inherits Rectangle {
 // One card: a layered burst cover with its caption, or a lone frame drawn by
 // the grid's ThumbCell.
 component StackCard inherits Rectangle {
+    callback opened();
     in property <StackCardData> card;
     callback toggled();
     callback decided(bool);
@@ -233,6 +236,7 @@ component StackCard inherits Rectangle {
         label-height: root.height - root.cover-height;
         glyph: 11px;
         thumb: root.card.thumb;
+        opened => { root.opened(); }
         selected: root.card.selected;
         focused: false;
         clicked(_, _) => { root.toggled(); }
@@ -650,6 +654,7 @@ export component StackGrid inherits Rectangle {
             x: Theme.space-4;
             y: 0;
             width: sheet.width - 2 * Theme.space-4;
+                opened => { keys.focus(); StacksState.card-opened(card.lead-id); }
             height: parent.height;
             for card in StacksState.cards: StackCard {
                 card: card;

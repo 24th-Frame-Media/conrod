@@ -224,6 +224,10 @@ impl StacksCtl {
         }
         {
             let ctl = ctl.clone();
+            state.on_card_opened(move |id| ctl.open_card(id as i64));
+        }
+        {
+            let ctl = ctl.clone();
             state.on_decided(move |id, keep| ctl.decide(id as i64, keep));
         }
         {
@@ -419,7 +423,19 @@ impl StacksCtl {
             at.insert(grids[i].lead.id, cards.len());
             cards.push(card);
         }
-        self.cards.set_vec(cards);
+        // The same number of cards is updated where it stands: a card made
+        // again under the pointer would lose the second click of a
+        // double-click, and every card's elements would be built afresh on a
+        // plain selection.
+        if cards.len() == self.cards.row_count() {
+            for (row, card) in cards.into_iter().enumerate() {
+                if self.cards.row_data(row).as_ref() != Some(&card) {
+                    self.cards.set_row_data(row, card);
+                }
+            }
+        } else {
+            self.cards.set_vec(cards);
+        }
         self.cards_window.set((first, last));
         *self.card_at.borrow_mut() = at;
         // The pictures of the cards in the window, then the strip behind them.
@@ -1057,8 +1073,13 @@ impl StacksCtl {
         };
         self.select(target);
         if stacks::is_singleton(stack) {
-            *self.expanded.borrow_mut() = None;
-            self.after_expand();
+            // The cards are made again by a relayout, and a card made again
+            // under the pointer loses the second click of a double-click, so
+            // a lone frame's click only relays out when it closed a drawer.
+            let was_open = self.expanded.borrow_mut().take().is_some();
+            if was_open {
+                self.after_expand();
+            }
             return;
         }
         let open = self.expanded.borrow().as_deref() == Some(stack.key.as_str());
@@ -1154,6 +1175,12 @@ impl StacksCtl {
 
     /// Up/down and Tab: the previous or next burst, landing on its lead.
     fn burst_step(&self, delta: i32) {
+        } else if stacks::is_singleton(stack) {
+            let id = self.selected.get();
+            drop(stacks);
+            if let Some(app) = self.app.upgrade() {
+                crate::screens::review::open_in_loupe(&app, id);
+            }
         let stacks = self.stacks.borrow();
         if let Some(id) = stacks::step_stack(&stacks, Some(self.selected.get()), delta as i64) {
             self.select(id);
@@ -1275,10 +1302,17 @@ impl StacksCtl {
         self.select(id);
         let Some(app) = self.app.upgrade() else { return };
         app.global::<StacksState>().set_strip_selected(index);
-        crate::screens::review::viewer_selected(&app, id);
-        app.global::<crate::Shell>().invoke_set_review_view("loupe".into());
-        app.global::<crate::Shell>().set_review_view("loupe".into());
-        crate::screens::review::viewers_shown(&app);
+        crate::screens::review::open_in_loupe(&app, id);
+    }
+
+    /// A double-click on a card, or Enter on a lone frame: the loupe opens on
+    /// the card's frame. A burst's cover opens its lead; a frame alone opens
+    /// itself, the same as a frame in an open drawer.
+    fn open_card(&self, id: i64) {
+        self.select(id);
+        if let Some(app) = self.app.upgrade() {
+            crate::screens::review::open_in_loupe(&app, id);
+        }
     }
 
     /// Take the suggested keeper of a card. Inside Review the Review body
@@ -1530,6 +1564,74 @@ mod tests {
                 frame(5, 2, 0.8),
                 picked,
                 frame(7, 2, 0.7),
+    #[test]
+    fn enter_on_a_lone_card_opens_the_loupe_on_that_frame() {
+        let (app, ctl) = lone_frames_grid();
+        let centre = lone_card_centre(&app);
+        // A single click selects the card and gives the grid the keys.
+        app.window().dispatch_event(WindowEvent::PointerPressed {
+            position: centre,
+            button: PointerEventButton::Left,
+        });
+        app.window().dispatch_event(WindowEvent::PointerReleased {
+            position: centre,
+            button: PointerEventButton::Left,
+        });
+        assert_eq!(ctl.selected.get(), 9);
+        assert_eq!(app.global::<crate::Shell>().get_review_view().as_str(), "grid");
+        press(&app, Key::Return);
+        assert_eq!(app.global::<crate::Shell>().get_review_view().as_str(), "loupe");
+        assert_eq!(ctl.selected.get(), 9);
+    }
+
+    #[test]
+    fn a_double_click_on_a_lone_card_opens_the_loupe_on_that_frame() {
+        let (app, ctl) = lone_frames_grid();
+        assert_eq!(app.global::<crate::Shell>().get_review_view().as_str(), "grid");
+        double_click(&app, lone_card_centre(&app));
+        assert_eq!(app.global::<crate::Shell>().get_review_view().as_str(), "loupe");
+        assert_eq!(ctl.selected.get(), 9, "the loupe is on the lone frame");
+    }
+
+    fn lone_card_centre(app: &App) -> LogicalPosition {
+        use i_slint_backend_testing::ElementHandle;
+        app.window().dispatch_event(WindowEvent::PointerMoved {
+            position: LogicalPosition::new(1.0, 1.0),
+        });
+        let cells: Vec<_> = ElementHandle::find_by_element_type_name(app, "ThumbCell").collect();
+        assert_eq!(cells.len(), 1, "only the frame with no burst is a lone card");
+        let (at, size) = (cells[0].absolute_position(), cells[0].size());
+        LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height / 3.0)
+    }
+
+    fn lone_frames_grid() -> (App, Rc<StacksCtl>) {
+        let app = window();
+        app.window().set_size(slint::LogicalSize::new(1440.0, 920.0));
+        app.global::<crate::AppState>().set_page("stacks-demo".into());
+        let mut loose = frame(9, 0, 0.9);
+        loose.burst_key = None;
+        let payload = Review {
+            frames: vec![frame(1, 1, 0.9), frame(2, 1, 0.8), frame(3, 1, 0.7), loose],
+            ..Review::default()
+        };
+        let ctl = install_review(&app, payload, None, None);
+        (app, ctl)
+    }
+
+    fn double_click(app: &App, at: LogicalPosition) {
+        app.window().dispatch_event(WindowEvent::PointerMoved { position: at });
+        for _ in 0..2 {
+            app.window().dispatch_event(WindowEvent::PointerPressed {
+                position: at,
+                button: PointerEventButton::Left,
+            });
+            app.window().dispatch_event(WindowEvent::PointerReleased {
+                position: at,
+                button: PointerEventButton::Left,
+            });
+        }
+    }
+
                 frame(8, 3, 0.5),
                 frame(9, 3, 0.4),
                 frame(10, 0, 0.9),

@@ -44,6 +44,8 @@ export global GridState {
 
     /// A click on a cell: its row, and Ctrl and Shift as they were held.
     callback frame-clicked(int, bool, bool);
+    /// A double-click on a cell: its row.
+    callback frame-opened(int);
     callback frame-kept(int);
     callback frame-culled(int);
     /// Take a suggested keeper.
@@ -159,6 +161,7 @@ export component PhotoGrid inherits Rectangle {
             focused: c.row == GridState.focused;
             clicked(ctrl, shift) => {
                 keys.focus();
+            opened => { keys.focus(); GridState.frame-opened(c.row); }
                 GridState.frame-clicked(c.row, ctrl, shift);
             }
             keep => { keys.focus(); GridState.frame-kept(c.row); }

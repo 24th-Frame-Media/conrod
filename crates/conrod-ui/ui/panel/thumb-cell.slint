@@ -130,6 +130,8 @@ export component ThumbCell inherits Rectangle {
 
     /// A click on the picture: Ctrl and Shift as they were held.
     callback clicked(bool, bool);
+    /// A double-click on the picture: open the frame.
+    callback opened();
     callback keep();
     callback cull();
     /// Take the suggested keeper (the green pill).
@@ -175,6 +177,7 @@ export component ThumbCell inherits Rectangle {
                 self.ctrl = e.modifiers.control;
                 self.shift = e.modifiers.shift;
             }
+        double-clicked => { root.opened(); }
         }
         clicked => { root.clicked(self.ctrl, self.shift); }
     }
