@@ -783,7 +783,8 @@ impl StacksCtl {
         if let Some(row) = self.rows.borrow_mut().get_mut(&id) {
             row.thumb.failed = true;
         }
-        if let Some(&at) = self.card_at.borrow().get(&id) {
+        let card_at = self.card_at.borrow().get(&id).copied();
+        if let Some(at) = card_at {
             if let Some(mut card) = self.cards.row_data(at) {
                 card.thumb.failed = true;
                 self.cards.set_row_data(at, card);
@@ -821,7 +822,8 @@ impl StacksCtl {
                     row.thumb.image = image.clone();
                     row.thumb.failed = false;
                 }
-                if let Some(&at) = self.card_at.borrow().get(&id) {
+                let card_at = self.card_at.borrow().get(&id).copied();
+                if let Some(at) = card_at {
                     if let Some(mut card) = self.cards.row_data(at) {
                         card.thumb.image = image.clone();
                         self.cards.set_row_data(at, card);
@@ -1351,8 +1353,10 @@ impl StacksCtl {
             *self.ranks.borrow_mut() = review::burst_rank_map(&frames, &keepers);
             *self.keepers.borrow_mut() = keepers;
         }
-        if let Some(key) = self.expanded.borrow().clone() {
-            if !self.stacks.borrow().iter().any(|stack| stack.key == key) {
+        let expanded = self.expanded.borrow().clone();
+        if let Some(key) = expanded {
+            let kept = self.stacks.borrow().iter().any(|stack| stack.key == key);
+            if !kept {
                 *self.expanded.borrow_mut() = None;
             }
         }
@@ -1558,6 +1562,18 @@ mod tests {
         app.window().dispatch_event(WindowEvent::KeyReleased {
             text: Key::Shift.into(),
         });
+    }
+
+    #[test]
+    fn a_filter_that_drops_the_open_stack_closes_it_without_panicking() {
+        let (_app, ctl) = grid();
+        ctl.toggle(0);
+        assert!(ctl.expanded.borrow().is_some(), "the first burst is open");
+        let mut narrowed = review();
+        narrowed.frames.retain(|frame| frame.burst_key != Some(1));
+        ctl.reload(narrowed, None);
+        assert!(ctl.expanded.borrow().is_none(), "the filtered-out stack is no longer open");
+        assert!(!ctl.stacks.borrow().is_empty(), "the other stacks remain");
     }
 
     #[test]

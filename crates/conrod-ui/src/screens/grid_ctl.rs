@@ -445,7 +445,8 @@ impl GridCtl {
             .collect();
         for id in due {
             self.retry_at.borrow_mut().remove(&id);
-            if let Some(row) = self.by_id.borrow().get(&id).copied() {
+            let row_at = self.by_id.borrow().get(&id).copied();
+            if let Some(row) = row_at {
                 self.request_row(row, MARGIN);
             }
         }
@@ -461,7 +462,8 @@ impl GridCtl {
             .collect();
         for id in stuck {
             self.held.borrow_mut().remove(&id);
-            if let Some(row) = self.by_id.borrow().get(&id).copied() {
+            let row_at = self.by_id.borrow().get(&id).copied();
+            if let Some(row) = row_at {
                 self.request_row(row, MARGIN);
             }
         }
@@ -485,7 +487,8 @@ impl GridCtl {
                     return;
                 }
                 let image = picture.to_image();
-                if let Some(row) = self.by_id.borrow().get(&id).copied() {
+                let row_at = self.by_id.borrow().get(&id).copied();
+                if let Some(row) = row_at {
                     let thumb = {
                         let mut rows = self.rows.borrow_mut();
                         let Some(row) = rows.get_mut(row) else {
@@ -524,7 +527,8 @@ impl GridCtl {
                 }
                 self.held.borrow_mut().remove(&id);
                 eprintln!("Conrod grid: frame {id}: {error}");
-                if let Some(row) = self.by_id.borrow().get(&id).copied() {
+                let row_at = self.by_id.borrow().get(&id).copied();
+                if let Some(row) = row_at {
                     let thumb = {
                         let mut rows = self.rows.borrow_mut();
                         let Some(row) = rows.get_mut(row) else {

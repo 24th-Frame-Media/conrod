@@ -135,12 +135,14 @@ impl Exec {
             app,
             move |engine| engine.call(&action, args),
             move |app, reply| {
-                if let Some(done) = done.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                let done = done.lock().unwrap_or_else(|e| e.into_inner()).take();
+                if let Some(done) = done {
                     done(app, reply);
                 }
             },
             move |app| {
-                if let Some(done) = on_failure.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                let done = on_failure.lock().unwrap_or_else(|e| e.into_inner()).take();
+                if let Some(done) = done {
                     done(app, Err(anyhow::anyhow!("the engine failed on this command")));
                 }
             },
