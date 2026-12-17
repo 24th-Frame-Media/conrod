@@ -902,6 +902,23 @@ fn view_items(state: &State) -> Vec<ReviewMenuRow> {
 
 // ---- the controller -------------------------------------------------------
 
+/// What the engine said to an Identify press. Every stage off starts nothing
+/// and says why (`skipped`); the photographer is told rather than left to
+/// wonder why the button did nothing. Errors are told as they are.
+fn identify_said(app: &App, reply: anyhow::Result<Value>) {
+    match reply {
+        Ok(value) if value.get("skipped").and_then(Value::as_bool) == Some(true) => {
+            let reason = value
+                .get("reason")
+                .and_then(Value::as_str)
+                .unwrap_or("Every identify stage is off, so there is nothing to run.");
+            crate::toast(app, &conrod_view::engine_text::engine_text_str(reason), true);
+        }
+        Ok(_) => {}
+        Err(error) => crate::toast(app, &error.to_string(), true),
+    }
+}
+
 impl ReviewCtl {
     fn state(&self) -> std::cell::RefMut<'_, State> {
         self.state.borrow_mut()
@@ -1289,7 +1306,7 @@ impl ReviewCtl {
                 self.set_last(app, "identify_new");
                 let scope = self.state();
                 let scope = scope_of(&scope);
-                self.api.identify(album, Some(json!(scope)), true).ok();
+                identify_said(app, self.api.identify(album, Some(json!(scope)), true));
             }
             "skip_new" => {
                 self.set_last(app, "skip_new");
@@ -1324,7 +1341,7 @@ impl ReviewCtl {
                 } else {
                     "keepers"
                 };
-                self.api.identify(album, Some(json!(scope)), true).ok();
+                identify_said(app, self.api.identify(album, Some(json!(scope)), true));
             }
             "identified" => crate::open_sheet(app, "identifications"),
             "accept_all" => {
@@ -1717,7 +1734,7 @@ fn wire(ctl: &Rc<ReviewCtl>) {
                 }
                 Primary::Identify => {
                     ctl.set_last(&app, "identify");
-                    ctl.api.identify(ctl.album.get(), Some(json!(scope)), true).ok();
+                    identify_said(&app, ctl.api.identify(ctl.album.get(), Some(json!(scope)), true));
                 }
                 Primary::Accept => ctl.pick(&app, "accept_all"),
                 Primary::Export => crate::open_sheet(&app, "export"),
@@ -1742,8 +1759,12 @@ fn wire(ctl: &Rc<ReviewCtl>) {
             } else if let Some(stage) = id.strip_prefix("rerun_") {
                 let stage = stage.to_string();
                 ctl.set_last(&app, &id);
-                ctl.api.rerun_stage(ctl.album.get(), &stage, false, None).ok();
-                crate::toast(&app, &rerun_started_text(&stage), false);
+                match ctl.api.rerun_stage(ctl.album.get(), &stage, false, None) {
+                    Ok(_) => crate::toast(&app, &rerun_started_text(&stage), false),
+                    // A stage the album switched off is refused with its
+                    // reason, not announced as started.
+                    Err(error) => crate::toast(&app, &error.to_string(), true),
+                }
             } else {
                 ctl.pick(&app, &id);
             }

@@ -750,6 +750,30 @@ fn wire_advanced(app: &App, ctl: &Rc<RefCell<Extra>>) {
         });
     }
     {
+        let weak = app.as_weak();
+        state.on_stage_toggled(move |id, on| {
+            let Some(app) = weak.upgrade() else { return };
+            let key = stage_key(id.as_str());
+            if key.is_empty() {
+                return;
+            }
+            // The row owns the same setting the Shoot sheet and the Photo
+            // helpers switch; one write reaches all three.
+            let settings = app.global::<SettingsState>();
+            settings.invoke_toggled(key.into(), on);
+            // OCR runs only while a reader is on. Ticking the row with every
+            // reader off would show a stage that still does nothing, so it
+            // puts the plate and number readers back too.
+            if on && id.as_str() == "ocr" {
+                if app.global::<AdvancedState>().get_ocr_readers_off() {
+                    for reader in ["read_plates", "read_numbers"] {
+                        settings.invoke_toggled(reader.into(), true);
+                    }
+                }
+            }
+        });
+    }
+    {
         let ctl = ctl.clone();
         let weak = app.as_weak();
         state.on_developer_toggled(move |on| {
@@ -845,6 +869,51 @@ fn stage_meta(id: &str) -> (&'static str, &'static str, &'static str) {
         .unwrap_or(("", "", ""))
 }
 
+/// The settings key each stage row's run switch owns. OCR and the Decider
+/// have had an album switch for a while (the Shoot sheet and the Photo
+/// helpers use the same keys); Vision's is the vision model switch. The row
+/// is the same setting, never a second one.
+fn stage_key(id: &str) -> &'static str {
+    match id {
+        "ocr" => "identify_ocr",
+        "decision" => "identify_decision",
+        "vision" => "use_vlm",
+        _ => "",
+    }
+}
+
+/// Whether a stage runs in the draft. Absent means on, as it does in the
+/// settings loader, so an older draft never reads as off. OCR also needs a
+/// reader: the engine skips the stage when plates, numbers and text are all
+/// off, so the row reads off then too, as the Photo helpers do.
+fn stage_runs(draft: &Map<String, Value>, id: &str) -> bool {
+    let key = stage_key(id);
+    if key.is_empty() || !draft.get(key).and_then(Value::as_bool).unwrap_or(true) {
+        return false;
+    }
+    id != "ocr" || ocr_reader_on(draft)
+}
+
+/// Whether any OCR reader (plates, race numbers, signs and text) is on.
+fn ocr_reader_on(draft: &Map<String, Value>) -> bool {
+    ["read_plates", "read_numbers", "read_text"]
+        .iter()
+        .any(|key| draft.get(*key).and_then(Value::as_bool).unwrap_or(true))
+}
+
+/// "OCR", "OCR and Decider", "OCR, Decider and Vision".
+fn join_stage_names(names: &[&str]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => (*one).to_string(),
+        [first, last] => format!("{first} and {last}"),
+        _ => {
+            let (last, rest) = names.split_last().expect("a non-empty list");
+            format!("{} and {last}", rest.join(", "))
+        }
+    }
+}
+
 fn same_order(order: &[String], wanted: &[&str; 3]) -> bool {
     order.len() == wanted.len() && order.iter().map(String::as_str).eq(wanted.iter().copied())
 }
@@ -870,8 +939,26 @@ pub fn sync(app: &App, draft: &Map<String, Value>, saved: &Map<String, Value>) {
 
     let state = app.global::<AdvancedState>();
     state.set_parallel(parallel);
-    state.set_order_dirty(order != saved_order);
+    // The stage switches are the same settings the Shoot sheet and the Photo
+    // helpers own, so a change made anywhere marks the order block dirty too.
+    let stage_flags_changed = order.iter().any(|id| {
+        let key = stage_key(id);
+        if key.is_empty() {
+            return false;
+        }
+        let now = draft.get(key).and_then(Value::as_bool).unwrap_or(true);
+        let was = saved.get(key).and_then(Value::as_bool).unwrap_or(true);
+        now != was
+    });
+    state.set_order_dirty(order != saved_order || stage_flags_changed);
+    state.set_ocr_readers_off(!ocr_reader_on(draft));
 
+    let on: Vec<bool> = order.iter().map(|id| stage_runs(draft, id)).collect();
+    let enabled: Vec<&String> = order
+        .iter()
+        .zip(&on)
+        .filter_map(|(id, on)| on.then_some(id))
+        .collect();
     let stages: Vec<StageRow> = order
         .iter()
         .enumerate()
@@ -883,6 +970,8 @@ pub fn sync(app: &App, draft: &Map<String, Value>, saved: &Map<String, Value>) {
                 badge: badge.into(),
                 hint: one(hint).into(),
                 position: index as i32,
+                enabled: on[index],
+                a11y: t("Run {stage}", Some(&[("stage", one(label))]), None).into(),
             }
         })
         .collect();
@@ -932,27 +1021,25 @@ pub fn sync(app: &App, draft: &Map<String, Value>, saved: &Map<String, Value>) {
 
     let (kind, pills): (&str, Vec<SharedString>) = if parallel {
         if serial {
-            let gpu: Vec<&str> = order
+            // The GPU handoff names only the stages that run: OCR keeps its
+            // CPU pass, then the enabled local model stages take turns.
+            let mut pills: Vec<SharedString> = Vec::new();
+            if stage_runs(draft, "ocr") {
+                pills.push(format!("{} (CPU)", one("OCR")).into());
+            }
+            let gpu: Vec<&str> = enabled
                 .iter()
-                .filter(|key| *key == "decision" || *key == "vision")
+                .filter(|key| key.as_str() == "decision" || key.as_str() == "vision")
                 .map(|key| stage_meta(key).0)
                 .collect();
-            (
-                "Hybrid parallel",
-                vec![
-                    format!("{} (CPU)", one("OCR")).into(),
-                    format!(
-                        "{} → {} (GPU)",
-                        one(gpu.first().copied().unwrap_or("")),
-                        one(gpu.get(1).copied().unwrap_or(""))
-                    )
-                    .into(),
-                ],
-            )
+            if !gpu.is_empty() {
+                pills.push(format!("{} (GPU)", gpu.join(" → ")).into());
+            }
+            ("Hybrid parallel", pills)
         } else {
             (
                 "Parallel",
-                order
+                enabled
                     .iter()
                     .map(|key| SharedString::from(one(stage_meta(key).0)))
                     .collect(),
@@ -961,7 +1048,7 @@ pub fn sync(app: &App, draft: &Map<String, Value>, saved: &Map<String, Value>) {
     } else {
         (
             "Sequential",
-            order
+            enabled
                 .iter()
                 .enumerate()
                 .map(|(index, key)| {
@@ -972,6 +1059,33 @@ pub fn sync(app: &App, draft: &Map<String, Value>, saved: &Map<String, Value>) {
     };
     state.set_preview_kind(one(kind).into());
     state.set_preview_pills(model(pills));
+
+    // Only the stages that run are numbered; the rest are named in one plain
+    // sentence under the preview, so a switched-off stage is never a phantom
+    // place in the order.
+    let off: Vec<&str> = order
+        .iter()
+        .zip(&on)
+        .filter_map(|(id, on)| (!on).then_some(stage_meta(id).0))
+        .collect();
+    let off_note = if off.is_empty() {
+        String::new()
+    } else if off.len() == order.len() {
+        one("Every stage is off. Identify has nothing to run.")
+    } else if off.len() == 1 {
+        t(
+            "{stage} is off.",
+            Some(&[("stage", off[0].to_string())]),
+            None,
+        )
+    } else {
+        t(
+            "{stages} are off.",
+            Some(&[("stages", join_stage_names(&off))]),
+            None,
+        )
+    };
+    state.set_preview_off_note(off_note.into());
 
     let (warn, note) = if serial {
         (
@@ -1056,6 +1170,12 @@ mod tests {
             Some(json!({
                 "identify_parallel": false,
                 "identify_order": ["ocr", "decision", "vision"],
+                "identify_ocr": true,
+                "identify_decision": true,
+                "use_vlm": true,
+                "read_plates": true,
+                "read_numbers": true,
+                "read_text": true,
             })),
             Rc::new(RefCell::new(None)),
             Rc::new(RefCell::new(prefs)),
@@ -1076,6 +1196,7 @@ mod tests {
         let interactive = [
             AccessibleRole::Button,
             AccessibleRole::Switch,
+            AccessibleRole::Checkbox,
             AccessibleRole::RadioButton,
             AccessibleRole::Spinbox,
             AccessibleRole::TextInput,
@@ -1381,6 +1502,173 @@ mod tests {
             .map(|pill| pill.to_string())
             .collect();
         assert_eq!(preview, ["01 · OCR", "02 · Vision", "03 · Decider"]);
+    }
+
+    #[test]
+    fn a_stage_ticked_off_writes_its_setting_renumbers_the_summary_and_makes_its_moves_inert() {
+        let app = page("advanced", "stage-off");
+        let advanced = app.global::<AdvancedState>();
+        let order = || -> Vec<String> {
+            app.global::<AdvancedState>()
+                .get_stages()
+                .iter()
+                .map(|stage| stage.id.to_string())
+                .collect()
+        };
+        assert_eq!(order(), vec!["ocr", "decision", "vision"]);
+        assert_eq!(
+            advanced.get_preview_pills().row_count(),
+            3,
+            "all three stages are numbered with everything on"
+        );
+        assert_eq!(advanced.get_preview_off_note(), "");
+        // The checkbox exists under its plain spoken name.
+        assert!(
+            at_control(&app, "Run OCR").is_some(),
+            "the OCR row carries a Run OCR checkbox"
+        );
+
+        // Unticking OCR turns the stage off in the same setting the Shoot
+        // sheet and the Photo helpers own.
+        advanced.invoke_stage_toggled("ocr".into(), false);
+        settle(&app);
+        let advanced = app.global::<AdvancedState>();
+        assert!(!advanced.get_stages().row_data(0).unwrap().enabled);
+        assert!(
+            app.global::<SettingsState>().get_dirty(),
+            "the switch is an unsaved draft change"
+        );
+        let pills: Vec<String> = advanced
+            .get_preview_pills()
+            .iter()
+            .map(|pill| pill.to_string())
+            .collect();
+        assert_eq!(pills, vec!["01 · Decider", "02 · Vision"]);
+        assert_eq!(advanced.get_preview_off_note(), "OCR is off.");
+
+        // A dimmed row's arrows do nothing: the stored order is kept for the
+        // day the stage comes back.
+        let before = order();
+        click_on(&app, "Move OCR later");
+        assert_eq!(order(), before, "an off row cannot be moved");
+
+        // Turning it back on restores its place and the full numbering.
+        app.global::<AdvancedState>()
+            .invoke_stage_toggled("ocr".into(), true);
+        settle(&app);
+        let advanced = app.global::<AdvancedState>();
+        assert!(advanced.get_stages().row_data(0).unwrap().enabled);
+        assert_eq!(
+            advanced
+                .get_preview_pills()
+                .iter()
+                .map(|pill| pill.to_string())
+                .collect::<Vec<_>>(),
+            ["01 · OCR", "02 · Decider", "03 · Vision"]
+        );
+        assert_eq!(advanced.get_preview_off_note(), "");
+    }
+
+    #[test]
+    fn the_ocr_row_follows_its_readers_and_ticking_it_brings_a_reader_back() {
+        // OCR needs a reader: ticked in the draft but with plates, numbers and
+        // text all off, the engine skips the stage, so the row reads off.
+        let all_on = map(json!({"identify_ocr": true}));
+        assert!(stage_runs(&all_on, "ocr"));
+        let no_readers = map(json!({
+            "identify_ocr": true,
+            "read_plates": false,
+            "read_numbers": false,
+            "read_text": false,
+        }));
+        assert!(!stage_runs(&no_readers, "ocr"), "no reader: the stage does nothing");
+        assert!(stage_runs(&no_readers, "vision"), "other stages are untouched");
+        let one_reader = map(json!({"identify_ocr": true, "read_plates": false,
+            "read_numbers": true, "read_text": false}));
+        assert!(stage_runs(&one_reader, "ocr"));
+        assert!(!stage_runs(&map(json!({"identify_ocr": false})), "ocr"));
+
+        // Through the page: with every reader off the row is off, and ticking
+        // it turns the stage and the plate and number readers on.
+        let app = page("advanced", "ocr-readers");
+        let settings = app.global::<SettingsState>();
+        for key in ["read_plates", "read_numbers", "read_text"] {
+            settings.invoke_toggled(key.into(), false);
+        }
+        settle(&app);
+        let advanced = app.global::<AdvancedState>();
+        assert!(!advanced.get_stages().row_data(0).unwrap().enabled);
+        assert!(advanced.get_ocr_readers_off());
+        advanced.invoke_stage_toggled("ocr".into(), true);
+        settle(&app);
+        let advanced = app.global::<AdvancedState>();
+        assert!(advanced.get_stages().row_data(0).unwrap().enabled, "ticking OCR makes it run");
+        assert!(!advanced.get_ocr_readers_off());
+    }
+
+    #[test]
+    fn a_stage_switched_here_shows_on_the_photo_helpers_at_once() {
+        let app = page("advanced", "stage-helpers");
+        crate::screens::ai_settings::install(&app, None, None);
+        settle(&app);
+        // The card's draft is the same saved settings the page holds.
+        crate::screens::ai_settings::adopt_settings(
+            &app,
+            &json!({
+                "identify_ocr": true,
+                "identify_decision": true,
+                "use_vlm": true,
+                "read_plates": true,
+                "read_numbers": true,
+                "read_text": true,
+                "moments_detect": true,
+                "moments_rank": true,
+            }),
+        );
+        let helper = |app: &crate::App, id: &str| {
+            let rows = app.global::<crate::AiState>().get_helpers();
+            (0..rows.row_count())
+                .filter_map(|index| rows.row_data(index))
+                .find(|row| row.id.as_str() == id)
+                .unwrap_or_else(|| panic!("helper {id}"))
+        };
+        assert!(helper(&app, "plates").on, "OCR is on");
+        assert!(helper(&app, "moments").on);
+        let advanced = app.global::<AdvancedState>();
+        advanced.invoke_stage_toggled("ocr".into(), false);
+        advanced.invoke_stage_toggled("decision".into(), false);
+        settle(&app);
+        assert!(!helper(&app, "plates").on, "the plate helper follows the OCR row");
+        assert!(!helper(&app, "race-numbers").on);
+        assert!(!helper(&app, "moments").on, "the moments helper follows the Decider row");
+        // And back: the helper's own switch and the row are one setting.
+        advanced.invoke_stage_toggled("ocr".into(), true);
+        advanced.invoke_stage_toggled("decision".into(), true);
+        settle(&app);
+        assert!(helper(&app, "plates").on);
+        assert!(helper(&app, "moments").on);
+    }
+
+    #[test]
+    fn every_stage_off_says_identify_has_nothing_to_run() {
+        testing::backend();
+        let app = testing::window();
+        let draft = map(json!({
+            "identify_order": ["ocr", "decision", "vision"],
+            "identify_ocr": false,
+            "identify_decision": false,
+            "use_vlm": false,
+        }));
+        sync(&app, &draft, &map(json!({})));
+        let advanced = app.global::<AdvancedState>();
+        assert_eq!(advanced.get_preview_pills().row_count(), 0);
+        assert_eq!(
+            advanced.get_preview_off_note(),
+            "Every stage is off. Identify has nothing to run."
+        );
+        // A saved map and a draft with all off agree: nothing is dirty.
+        sync(&app, &draft, &draft);
+        assert!(!app.global::<AdvancedState>().get_order_dirty());
     }
 
     #[test]

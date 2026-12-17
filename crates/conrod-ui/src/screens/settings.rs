@@ -171,9 +171,14 @@ pub fn install(
         let weak = app.as_weak();
         state.on_toggled(move |key, on| {
             if let Some(app) = weak.upgrade() {
-                let mut ctl = ctl.lock().unwrap_or_else(|e| e.into_inner());
-                ctl.set_value(&key, Value::Bool(on));
-                ctl.push(&app);
+                {
+                    let mut ctl = ctl.lock().unwrap_or_else(|e| e.into_inner());
+                    ctl.set_value(&key, Value::Bool(on));
+                    ctl.push(&app);
+                }
+                // The AI models card keeps its own copy of the draft: a stage
+                // switch made here shows on its Photo helpers at once.
+                crate::screens::ai_settings::mirror_value(&app, &key, Value::Bool(on));
             }
         });
     }

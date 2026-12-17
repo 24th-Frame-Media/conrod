@@ -815,7 +815,13 @@ pub(crate) fn run(
     // The frame's own rating, from the subject the profile rates it by.
     rate_frames(d, job, cfg)?;
     // The stars have moved, so the keeper of a pass may have moved with them.
-    let picked = pick_of_pass(&lock(&d.db), job, &cfg.lanes(), cfg.use_quality_score)?;
+    let picked = pick_of_pass(
+        &lock(&d.db),
+        job,
+        &cfg.lanes(),
+        cfg.use_quality_score,
+        cfg.identify_decision,
+    )?;
     task.detail(format!(
         "Re-measured {} subjects: {changed} changed, {skipped} kept as stored",
         found.len() - skipped

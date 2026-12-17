@@ -382,6 +382,24 @@ impl Ctl {
     }
 }
 
+/// One draft value the Settings page changed (a stage switch in Workflow,
+/// say): the card's own draft takes it, so its Photo helpers never show a
+/// setting the page has already moved. A page with no card installed is a
+/// quiet no-op.
+pub fn mirror_value(app: &App, key: &str, value: Value) {
+    if !matches!(
+        key,
+        "identify_ocr" | "identify_decision" | "use_vlm" | "read_plates" | "read_numbers"
+            | "read_text"
+    ) {
+        return;
+    }
+    with_ctl(|ctl| {
+        ctl.session.borrow_mut().set(key, value);
+        fill(app, &ctl.session.borrow());
+    });
+}
+
 /// Adopt a settings map the Settings page loaded, saved or discarded back
 /// to (L36a): the map the save bar settled on is the card's draft again.
 /// No controller installed (the AI demo's own tests) is a quiet no-op.
@@ -626,6 +644,18 @@ fn wire(ctl: &Rc<Ctl>) {
                 .collect();
             for key in keys {
                 ctl.settings_set(key, json!(on));
+            }
+            // Turning a reader helper on also puts the OCR stage back on, so
+            // the switch never sits on while the stage that runs it is off.
+            let ocr_off = ctl
+                .session
+                .borrow()
+                .draft
+                .get("identify_ocr")
+                .and_then(Value::as_bool)
+                == Some(false);
+            if on && ocr_off && matches!(id.as_str(), "plates" | "race-numbers") {
+                ctl.settings_set("identify_ocr", json!(true));
             }
             ctl.show();
         });
@@ -2774,6 +2804,14 @@ fn friendly_model(session: &Session, id: &str) -> (String, String) {
 }
 
 fn helper_on(draft: &Settings, id: &str) -> bool {
+    // The two OCR helpers only serve when the OCR stage runs at all: the
+    // stage row in Settings → Workflow is the one switch, so the helper row
+    // reads off with it instead of promising a read that will be skipped.
+    if matches!(id, "plates" | "race-numbers")
+        && draft.get("identify_ocr").and_then(Value::as_bool) == Some(false)
+    {
+        return false;
+    }
     let controls = simple_controls(id);
     if controls.is_empty() {
         return true;
@@ -3670,6 +3708,29 @@ mod tests {
             (36.0..=56.0).contains(&step),
             "a plain helper row is about 44 to 52 px, not {step}"
         );
+    }
+
+    #[test]
+    fn the_ocr_helpers_read_off_when_the_ocr_stage_is_off() {
+        testing::backend();
+        let app = testing::window();
+        let mut session = loaded();
+        session
+            .draft
+            .insert("identify_ocr".into(), serde_json::json!(false));
+        fill(&app, &session);
+        let state = app.global::<AiState>();
+        let helpers = state.get_helpers();
+        let row = |id: &str| {
+            (0..helpers.row_count())
+                .filter_map(|index| helpers.row_data(index))
+                .find(|row| row.id.as_str() == id)
+                .unwrap_or_else(|| panic!("helper {id}"))
+        };
+        assert!(!row("plates").on, "the OCR stage is off");
+        assert!(!row("race-numbers").on, "the OCR stage is off");
+        // A helper outside OCR is untouched.
+        assert!(row("sharpness").on);
     }
 
     #[test]

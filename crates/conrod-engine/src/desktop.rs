@@ -596,18 +596,20 @@ pub(crate) fn resume_stage_for(
     unread: i64,
     ocr_pending: i64,
     moments_pending: i64,
-    decision_on: bool,
+    on: crate::operations::StagesOn,
 ) -> Option<&'static str> {
     if unread == 0 {
         return None;
     }
-    if ocr_pending > 0 {
+    // A stage the album switched off is never where a Continue starts, and
+    // with every stage off there is nothing to continue.
+    if on.ocr && ocr_pending > 0 {
         return Some(conrod_core::progress::IDENTIFY_OCR);
     }
-    if decision_on && moments_pending > 0 {
+    if on.decision && moments_pending > 0 {
         return Some(conrod_core::progress::IDENTIFY_DECISION);
     }
-    Some(conrod_core::progress::IDENTIFY_VISION)
+    on.vision.then_some(conrod_core::progress::IDENTIFY_VISION)
 }
 
 /// The first identify sub-stage a Continue would do real work in, from the
@@ -616,6 +618,7 @@ pub(crate) fn resume_stage_for(
 pub(crate) fn identify_resume_stage(
     reader: &rusqlite::Connection,
     job: i64,
+    on: crate::operations::StagesOn,
 ) -> Option<&'static str> {
     let unread: i64 = reader
         .query_row(
@@ -655,11 +658,11 @@ pub(crate) fn identify_resume_stage(
         .and_then(Value::as_array)
         .map(|ids| ids.iter().filter_map(Value::as_str).collect())
         .unwrap_or_default();
-    let decision_on = settings
-        .get("identify_decision")
-        .and_then(Value::as_bool)
-        .unwrap_or(true)
-        && !skipped.contains(&conrod_core::progress::IDENTIFY_DECISION);
+    // The photographer's own skip of the Decision stage reads as off too.
+    let on = crate::operations::StagesOn {
+        decision: on.decision && !skipped.contains(&conrod_core::progress::IDENTIFY_DECISION),
+        ..on
+    };
     let moments_pending: i64 = reader
         .query_row(
             "SELECT count(*) FROM images i
@@ -669,7 +672,7 @@ pub(crate) fn identify_resume_stage(
             |r| r.get(0),
         )
         .unwrap_or(0);
-    resume_stage_for(unread, ocr_pending, moments_pending, decision_on)
+    resume_stage_for(unread, ocr_pending, moments_pending, on)
 }
 
 impl Desktop {
@@ -1767,7 +1770,8 @@ impl Desktop {
     }
 
     fn jobs(&self) -> Result<Vec<Value>> {
-        let fallback_gap = lock(&self.settings).burst_gap;
+        let current = lock(&self.settings).clone();
+        let fallback_gap = current.burst_gap;
         let reader = lock(&self.reader);
         let mut jobs = rows(&reader, "SELECT j.*, (SELECT count(*) FROM images i WHERE i.job_id=j.id AND COALESCE(i.copy_of,0)=0) AS total, (SELECT count(*) FROM images i WHERE i.job_id=j.id AND i.status='done' AND COALESCE(i.copy_of,0)=0) AS done, (SELECT count(*) FROM images i WHERE i.job_id=j.id AND i.status='error' AND COALESCE(i.rejected,0)=0 AND COALESCE(i.copy_of,0)=0) AS errors, (SELECT count(*) FROM images i WHERE i.job_id=j.id AND COALESCE(i.copy_of,0)<>0) AS copies FROM jobs j ORDER BY j.id DESC", [])?;
         for job in &mut jobs {
@@ -1785,10 +1789,13 @@ impl Desktop {
             // The album's own burst gap, or the global default when it has none.
             job["burst_gap"] = json!(conrod_core::settings::burst_gap_or_default(fallback_gap));
             // What a Continue would do first, so its button can name the stage.
+            let on = crate::operations::stages_on(&current, job["settings_json"].as_str());
             job["identify_resume_stage"] = job["id"]
                 .as_i64()
-                .and_then(|id| identify_resume_stage(&reader, id))
+                .and_then(|id| identify_resume_stage(&reader, id, on))
                 .map_or(Value::Null, |stage| json!(stage));
+            // The stages this album does not run, so a screen can say so.
+            job["identify_off"] = json!(on.off());
             if let Some(sj) = job.get("settings_json").and_then(|v| v.as_str()) {
                 if let Ok(mut val) = serde_json::from_str::<Map<String, Value>>(sj) {
                     // An album stored before per-album gaps means the old
@@ -2534,7 +2541,7 @@ impl Desktop {
                                     || cfg.read_numbers
                                     || cfg.lanes().names
                                     || cfg.lanes().moments_detect,
-                            )
+                            ) && cfg.identify_any_stage()
                         });
                     if wants_identify {
                         desktop.note_resume_stage(job, Tail::Identify);
@@ -3774,8 +3781,13 @@ impl Desktop {
         // is the one a later pick would choose anyway. With stacking off it
         // suggests none (every frame is its own stack, so "best of the stack"
         // would mark every frame and tell the photographer nothing).
-        let keepers = crate::passes::pick_of_pass(&db, job, &cfg.lanes(), cfg.use_quality_score)?
-            ["picks"]
+        let keepers = crate::passes::pick_of_pass(
+            &db,
+            job,
+            &cfg.lanes(),
+            cfg.use_quality_score,
+            cfg.identify_decision,
+        )?["picks"]
             .as_u64()
             .unwrap_or_default();
         task.detail(format!(
@@ -5281,7 +5293,7 @@ mod tests {
         );
         // A later pick by the identify rule keeps exactly that frame.
         let lanes = Settings::default().lanes();
-        crate::passes::pick_of_pass(&lock(&lib.d().db), lib.job, &lanes, false).unwrap();
+        crate::passes::pick_of_pass(&lock(&lib.d().db), lib.job, &lanes, false, true).unwrap();
         assert_eq!(
             lib.one::<i64>("SELECT id FROM detections WHERE burst_pick=1", []),
             strong
@@ -6225,15 +6237,48 @@ mod tests {
     fn a_resume_starts_at_the_first_stage_with_unfinished_work() {
         use conrod_core::progress::{IDENTIFY_DECISION, IDENTIFY_OCR, IDENTIFY_VISION};
         // Nothing unread: no Continue work.
-        assert_eq!(resume_stage_for(0, 0, 0, true), None);
+        use crate::operations::StagesOn;
+        let all = StagesOn {
+            ocr: true,
+            decision: true,
+            vision: true,
+        };
+        let no_decision = StagesOn {
+            decision: false,
+            ..all
+        };
+        // Nothing unread: no Continue work.
+        assert_eq!(resume_stage_for(0, 0, 0, all), None);
         // Any subject without an OCR pass: reading numbers comes first.
-        assert_eq!(resume_stage_for(10, 3, 4, true), Some(IDENTIFY_OCR));
+        assert_eq!(resume_stage_for(10, 3, 4, all), Some(IDENTIFY_OCR));
         // Every unread subject has its OCR pass (the report's stop at naming),
         // so naming is the first real work: no duplicate OCR.
-        assert_eq!(resume_stage_for(161, 0, 0, true), Some(IDENTIFY_VISION));
+        assert_eq!(resume_stage_for(161, 0, 0, all), Some(IDENTIFY_VISION));
         // Unjudged frames come before naming when moments is on...
-        assert_eq!(resume_stage_for(10, 0, 6, true), Some(IDENTIFY_DECISION));
+        assert_eq!(resume_stage_for(10, 0, 6, all), Some(IDENTIFY_DECISION));
         // ...but a skipped moments stage never claims first place.
-        assert_eq!(resume_stage_for(10, 0, 6, false), Some(IDENTIFY_VISION));
+        assert_eq!(resume_stage_for(10, 0, 6, no_decision), Some(IDENTIFY_VISION));
+        // An album with OCR switched off never resumes at OCR, whatever the
+        // subjects lack: its Continue would only be refused.
+        let no_ocr = StagesOn { ocr: false, ..all };
+        assert_eq!(resume_stage_for(10, 3, 4, no_ocr), Some(IDENTIFY_DECISION));
+        assert_eq!(resume_stage_for(10, 3, 0, no_ocr), Some(IDENTIFY_VISION));
+        // Vision off as well: only the Decision stage is left to continue.
+        let ocr_vision_off = StagesOn {
+            ocr: false,
+            vision: false,
+            ..all
+        };
+        assert_eq!(
+            resume_stage_for(10, 3, 4, ocr_vision_off),
+            Some(IDENTIFY_DECISION)
+        );
+        // Every stage off: nothing to continue, so no Continue button.
+        let none = StagesOn {
+            ocr: false,
+            decision: false,
+            vision: false,
+        };
+        assert_eq!(resume_stage_for(10, 3, 4, none), None);
     }
 }

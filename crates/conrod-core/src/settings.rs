@@ -64,6 +64,10 @@ pub fn identify_scope_word(word: &str) -> &'static str {
 /// Default order of the three Identify stages: OCR, then Decision, then Vision.
 pub const DEFAULT_IDENTIFY_ORDER: [&str; 3] = ["ocr", "decision", "vision"];
 
+/// The Identify stage keys, in the default order. Used by the order, the
+/// stage switches and the screens that number the stages.
+pub const IDENTIFY_STAGES: [&str; 3] = DEFAULT_IDENTIFY_ORDER;
+
 /// Normalise a configured Identify stage order into a valid 3-stage permutation
 /// of `["ocr", "decision", "vision"]`. Strips optional `identify:` prefixes,
 /// ignores unknown entries, deduplicates, and appends any missing stages in
@@ -1419,6 +1423,38 @@ impl Settings {
         normalize_identify_order(&self.identify_order)
     }
 
+    /// Whether one Identify stage runs at all. Call it on
+    /// [`Settings::resolved`] settings: the album's readers and lanes are
+    /// folded in there, so a stage with nothing left to do reads as off too.
+    /// The stage keys are the same ones the order uses: `"ocr"`,
+    /// `"decision"` and `"vision"`.
+    pub fn identify_stage_enabled(&self, stage: &str) -> bool {
+        match stage {
+            "ocr" => self.identify_ocr,
+            "decision" => self.identify_decision,
+            "vision" => self.use_vlm,
+            _ => false,
+        }
+    }
+
+    /// The album's stage order with the disabled stages left out, so a screen
+    /// can number only the stages that run. The stored order is untouched: a
+    /// stage put back on returns to the place it already has.
+    pub fn identify_enabled_order(&self) -> Vec<String> {
+        self.identify_stage_order()
+            .into_iter()
+            .filter(|stage| self.identify_stage_enabled(stage))
+            .collect()
+    }
+
+    /// Whether any Identify stage runs. With all three off the pipeline has
+    /// nothing to ask, and the engine does not start an empty job.
+    pub fn identify_any_stage(&self) -> bool {
+        IDENTIFY_STAGES
+            .iter()
+            .any(|stage| self.identify_stage_enabled(stage))
+    }
+
     /// Every configured Ollama host, the main one first, de-duplicated.
     pub fn ollama_hosts(&self) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
@@ -2319,6 +2355,70 @@ mod tests {
             normalize_identify_order(&[]),
             vec!["ocr", "decision", "vision"]
         );
+    }
+
+    #[test]
+    fn every_stage_is_on_in_a_fresh_or_older_album_and_a_disabled_one_keeps_its_place() {
+        // A fresh album runs all three stages.
+        let fresh = Settings::default();
+        assert!(fresh.identify_any_stage());
+        assert_eq!(
+            fresh.identify_enabled_order(),
+            vec!["ocr", "decision", "vision"]
+        );
+        assert!(IDENTIFY_STAGES
+            .iter()
+            .all(|stage| fresh.identify_stage_enabled(stage)));
+
+        // A settings file from before the stage switches existed loads with
+        // all three on: every key is `#[serde(default = ...)]` true.
+        for (older, wanted) in [
+            (serde_json::json!({}), vec!["ocr", "decision", "vision"]),
+            (
+                serde_json::json!({"identify_order": ["vision", "ocr", "decision"]}),
+                vec!["vision", "ocr", "decision"],
+            ),
+        ] {
+            let migrated: Settings = serde_json::from_value(older).unwrap();
+            assert!(migrated.identify_any_stage());
+            assert_eq!(migrated.identify_enabled_order(), wanted);
+        }
+
+        // Round trip: saving and loading keeps the switches.
+        let stored = serde_json::to_value(Settings {
+            identify_ocr: false,
+            ..Settings::default()
+        })
+        .unwrap();
+        let reloaded: Settings = serde_json::from_value(stored).unwrap();
+        assert!(!reloaded.identify_ocr);
+        assert!(reloaded.identify_decision && reloaded.use_vlm);
+
+        // Off keeps the stored place: turning OCR back on restores it.
+        let ocr_off = Settings {
+            identify_ocr: false,
+            identify_order: vec!["vision".into(), "ocr".into(), "decision".into()],
+            ..Settings::default()
+        };
+        assert_eq!(ocr_off.identify_enabled_order(), vec!["vision", "decision"]);
+        let back_on = Settings {
+            identify_ocr: true,
+            ..ocr_off.clone()
+        };
+        assert_eq!(
+            back_on.identify_enabled_order(),
+            vec!["vision", "ocr", "decision"]
+        );
+
+        // All three off means nothing to run.
+        let nothing = Settings {
+            identify_ocr: false,
+            identify_decision: false,
+            use_vlm: false,
+            ..Settings::default()
+        };
+        assert!(!nothing.identify_any_stage());
+        assert!(nothing.identify_enabled_order().is_empty());
     }
 
     #[test]

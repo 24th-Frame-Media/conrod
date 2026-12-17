@@ -134,6 +134,11 @@ pub fn flow_nodes(
     // Vision off is a reason, not a model: the VISION node says so instead of
     // naming one.
     let reason = vision_off_reason(live);
+    // A stage the album switched off is drawn off, not pending/pulsing. The
+    // engine says which ones in the run's own feed.
+    let off = |stage: &str| live.is_some_and(|live| live.off_stages.iter().any(|key| key == stage));
+    let off_ocr = off("ocr");
+    let off_vision = off("vision");
     let service = vision_model_words(model);
     FLOW_NODES
         .iter()
@@ -179,7 +184,9 @@ pub fn flow_nodes(
                 sub,
                 stage: node.stage,
                 state,
-                off: node.label == "Vision" && reason.is_some(),
+                off: off_ocr && node.label == "Read"
+                    || off_vision && node.label == "Vision"
+                    || node.label == "Vision" && reason.is_some(),
             }
         })
         .collect()
@@ -810,6 +817,33 @@ mod tests {
                 .map(|node| node.number)
                 .collect::<Vec<_>>(),
             ["01", "02", "03", "04", "05", "06"]
+        );
+    }
+
+    #[test]
+    fn a_stage_that_is_off_is_drawn_off_not_pending() {
+        let mut snapshot = live("vision");
+        snapshot.off_stages = vec!["ocr".into()];
+        let nodes = flow_nodes(Some(&snapshot), "qwen", None, &VEHICLES);
+        let read = nodes.iter().find(|node| node.label == "Read").unwrap();
+        assert!(read.off, "OCR is off for the album");
+        assert!(
+            !nodes
+                .iter()
+                .find(|node| node.label == "Vision")
+                .unwrap()
+                .off,
+            "Vision still runs"
+        );
+        // Vision off (a reason from the run) is off too.
+        snapshot.off_stages = vec!["ocr".into(), "vision".into()];
+        let nodes = flow_nodes(Some(&snapshot), "", None, &VEHICLES);
+        assert!(
+            nodes
+                .iter()
+                .find(|node| node.label == "Vision")
+                .unwrap()
+                .off
         );
     }
 

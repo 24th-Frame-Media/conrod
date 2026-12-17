@@ -179,7 +179,12 @@ pub fn install(
             identifying,
             0.0,
         ),
-        None => show_idle(app),
+        None => {
+            show_idle(app);
+            if let Some(job) = fixture.job.as_ref() {
+                idle_reason(app, job);
+            }
+        }
     }
     if state.is_none() {
         follow_live(app);
@@ -213,6 +218,69 @@ fn show_idle(app: &App) {
         .into(),
     );
     state.set_idle_action(translate("Back to review").into());
+    state.set_idle_kind("".into());
+}
+
+/// An album that runs no identify stage has nothing to show here, and the
+/// page says so instead of the plain "no identification is running".
+fn show_stages_off(app: &App) {
+    let state = app.global::<IdentifyState>();
+    state.set_idle_title(translate("All identify stages are off").into());
+    state.set_idle_note(
+        translate(
+            "Turn one on in Settings \u{2192} Workflow, or in this album's Shoot settings.",
+        )
+        .into(),
+    );
+    state.set_idle_action(translate("Open Workflow settings").into());
+    state.set_idle_kind("stages-off".into());
+}
+
+/// The idle page's words for this album: every stage off says so, and the
+/// plain words come back once one is on again. A page that is not idle is
+/// left alone.
+fn idle_reason(app: &App, job: &conrod_view::types::Job) {
+    let state = app.global::<IdentifyState>();
+    if state.get_mode() != "idle" {
+        return;
+    }
+    if job.identify_off.len() >= 3 {
+        show_stages_off(app);
+    } else if state.get_idle_kind() == "stages-off" {
+        show_idle(app);
+    }
+}
+
+thread_local! {
+    /// When the idle page last asked the engine which stages the album runs.
+    static IDLE_ASKED: RefCell<Option<(i64, std::time::Instant)>> = const { RefCell::new(None) };
+}
+
+/// While the page is idle, keep its reason current: an album with every
+/// stage off says so, and says nothing once one is back on. One question to
+/// the engine every few seconds, and at once for a new album.
+fn idle_check(app: &App) {
+    if app.global::<IdentifyState>().get_mode() != "idle" {
+        return;
+    }
+    let job = shown_job_id(app);
+    if job < 0 {
+        return;
+    }
+    let due = IDLE_ASKED.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        let due = match *slot {
+            Some((asked, when)) => asked != job || when.elapsed() > Duration::from_secs(3),
+            None => true,
+        };
+        if due {
+            *slot = Some((job, std::time::Instant::now()));
+        }
+        due
+    });
+    if due {
+        refresh_album_job(app);
+    }
 }
 
 // ---- the fixture -------------------------------------------------------
@@ -409,6 +477,16 @@ impl Fixture {
             "idle" => {
                 fixture.live = None;
                 fixture.decider = None;
+            }
+            "stages-off" => {
+                fixture.live = None;
+                fixture.decider = None;
+                fixture.job = Some(Job {
+                    id: 1,
+                    label: crate::bridge::mock::FIXTURE_ALBUM_CHALLENGE.into(),
+                    identify_off: vec!["ocr".into(), "decision".into(), "vision".into()],
+                    ..Default::default()
+                });
             }
             "vision-off" => {
                 if let Some(live) = fixture.live.as_mut() {
@@ -669,6 +747,7 @@ fn follow_live(app: &App) {
             }
             let feed = app.global::<IdentifyFeed>();
             if feed.get_job_id() < 0 || feed.get_state().is_empty() {
+                idle_check(&app);
                 return;
             }
             let raw = identify_from_feed(&feed);
@@ -1741,6 +1820,7 @@ fn refresh_album_job(app: &App) {
             if let Ok(value) = reply {
                 let jobs = super::review_sheets::jobs_of(Some(&value));
                 if let Some(job) = jobs.into_iter().find(|job| job.id == job_id) {
+                    idle_reason(app, &job);
                     ALBUM_JOB.with(|slot| *slot.borrow_mut() = Some(job));
                     redraw(app);
                 }
@@ -1977,8 +2057,15 @@ fn wire(app: &App, exec: Rc<RefCell<Option<Exec>>>) {
     app.global::<IdentifyState>()
         .on_idle_action_clicked(move || {
             if let Some(app) = weak.upgrade() {
-                app.global::<IdentifyState>()
-                    .set_last_action("review".into());
+                let state = app.global::<IdentifyState>();
+                if state.get_idle_kind() == "stages-off" {
+                    app.global::<crate::Shell>().invoke_set_page("settings".into());
+                    app.global::<crate::SettingsState>()
+                        .invoke_pick_section("advanced".into());
+                    state.set_last_action("workflow-settings".into());
+                } else {
+                    state.set_last_action("review".into());
+                }
             }
         });
 }
@@ -2007,6 +2094,50 @@ mod tests {
         install(&app, Some(state), true, Rc::new(RefCell::new(None)));
         settle(&app);
         app
+    }
+
+    #[test]
+    fn an_album_with_every_stage_off_says_so_and_offers_the_workflow_settings() {
+        let app = page("idle");
+        let state = app.global::<IdentifyState>();
+        assert_eq!(state.get_mode(), "idle");
+        assert_eq!(state.get_idle_kind(), "");
+        let pages = std::rc::Rc::new(RefCell::new(Vec::<String>::new()));
+        let sink = pages.clone();
+        app.global::<crate::Shell>()
+            .on_set_page(move |page| sink.borrow_mut().push(page.to_string()));
+
+        // One stage still runs: nothing changes.
+        let some = conrod_view::types::Job {
+            identify_off: vec!["ocr".into()],
+            ..Default::default()
+        };
+        idle_reason(&app, &some);
+        assert_eq!(state.get_idle_kind(), "");
+        assert_eq!(state.get_idle_title(), "No identification is running");
+
+        // Every stage off: the plain reason and the way to the switches.
+        let none = conrod_view::types::Job {
+            identify_off: vec!["ocr".into(), "decision".into(), "vision".into()],
+            ..Default::default()
+        };
+        idle_reason(&app, &none);
+        assert_eq!(state.get_idle_kind(), "stages-off");
+        assert_eq!(state.get_idle_title(), "All identify stages are off");
+        assert!(state.get_idle_note().contains("Shoot settings"));
+        assert!(state.get_idle_note().contains("Settings \u{2192} Workflow"));
+        assert_eq!(state.get_idle_action(), "Open Workflow settings");
+        state.invoke_idle_action_clicked();
+        assert_eq!(*pages.borrow(), vec!["settings".to_string()]);
+        assert_eq!(state.get_last_action(), "workflow-settings");
+
+        // Turning one back on restores the plain page.
+        idle_reason(&app, &some);
+        assert_eq!(state.get_idle_kind(), "");
+        assert_eq!(state.get_idle_title(), "No identification is running");
+        assert_eq!(state.get_idle_action(), "Back to review");
+        state.invoke_idle_action_clicked();
+        assert_eq!(pages.borrow().len(), 1, "the plain action does not leave the page");
     }
 
     fn page_with_recorder(state: &str) -> (App, std::sync::Arc<Recorder>) {
@@ -2092,6 +2223,7 @@ mod tests {
         ];
         for state in [
             "idle",
+            "stages-off",
             "running",
             "running-details",
             "vision-off",

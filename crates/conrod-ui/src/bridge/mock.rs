@@ -266,7 +266,36 @@ pub(crate) fn mock_settings() -> Value {
             }
         }
     }
+    apply_settings_override(&mut settings);
     settings
+}
+
+/// Snapshot aid: `--set key=json` overrides the mock's settings so a page can
+/// be captured in a state a click would otherwise have to reach. Set once,
+/// before the mock engine opens.
+static SETTINGS_OVERRIDE: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+
+pub fn set_settings_override(sets: Vec<String>) {
+    let _ = SETTINGS_OVERRIDE.set(sets);
+}
+
+fn apply_settings_override(settings: &mut Value) {
+    let Some(sets) = SETTINGS_OVERRIDE.get() else {
+        return;
+    };
+    let Some(map) = settings.as_object_mut() else {
+        return;
+    };
+    for pair in sets {
+        let Some((key, raw)) = pair.split_once('=') else {
+            eprintln!("Conrod: --set {pair}: expected key=value");
+            continue;
+        };
+        // JSON first ("false", "3", "[\"ocr\"]"), else the plain words.
+        let value = serde_json::from_str(raw)
+            .unwrap_or_else(|_| Value::String(raw.trim_matches('"').to_string()));
+        map.insert(key.trim().to_string(), value);
+    }
 }
 
 /// The browser mock's album (`makeDb`): frames, their detections, the four
@@ -1760,7 +1789,12 @@ impl Mock {
                     } else {
                         "running"
                     };
-                    Some(serde_json::to_value(ingest.identify(state)).unwrap_or(Value::Null))
+                    let mut live = ingest.identify(state);
+                    live.off_stages = off_stages(&inner.db.settings)
+                        .into_iter()
+                        .map(String::from)
+                        .collect();
+                    Some(serde_json::to_value(live).unwrap_or(Value::Null))
                 } else {
                     None
                 };
@@ -1933,6 +1967,20 @@ fn apply_forced(value: &mut Value, forced: &BTreeMap<String, String>) {
 
 /// `status(db)` in `mock.ts`: the task list, log and queue the Activity popover
 /// reads.
+/// The identify stages the mock's settings switch off (`--set
+/// identify_ocr=false`), the way the engine's album rows and live feed say it.
+fn off_stages(settings: &Value) -> Vec<&'static str> {
+    [
+        ("ocr", "identify_ocr"),
+        ("decision", "identify_decision"),
+        ("vision", "use_vlm"),
+    ]
+    .into_iter()
+    .filter(|(_, key)| settings.get(*key) == Some(&json!(false)))
+    .map(|(stage, _)| stage)
+    .collect()
+}
+
 fn status_value(db: &Db, ingest: Option<&Ingest>, updates: &Value) -> Value {
     let waiting = updates["waiting"].as_i64().unwrap_or(0);
     if let Some(ingest) = ingest.filter(|ingest| !ingest.over) {
@@ -2615,8 +2663,13 @@ impl EngineApi for Mock {
                 let updates = self.model_updates(&inner);
                 let mut status = status_value(&inner.db, inner.ingest.as_ref(), &updates);
                 status["modelUpdates"] = updates["waiting"].clone();
+                let off = off_stages(&inner.db.settings);
+                let mut jobs = json!(inner.db.jobs);
+                for job in jobs.as_array_mut().into_iter().flatten() {
+                    job["identify_off"] = json!(off);
+                }
                 json!({
-                    "jobs": inner.db.jobs,
+                    "jobs": jobs,
                     "settings": inner.db.settings,
                     "status": status,
                     "models": self.local_rows(&inner),

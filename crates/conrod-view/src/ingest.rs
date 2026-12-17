@@ -641,15 +641,28 @@ pub fn identify_nodes(
             )
         });
     let mut middle: Vec<IngestNode> = Vec::new();
+    // A stage the album switched off is drawn off here too: the engine sends
+    // the keys in the run's feed.
+    let off = |stage: &str| live.is_some_and(|live| live.off_stages.iter().any(|key| key == stage));
     for key in normalize_identify_order(identify_order) {
         match key.as_str() {
-            "ocr" => middle.push(base[2].clone()),
+            "ocr" => {
+                let mut node = base[2].clone();
+                node.off |= off("ocr");
+                middle.push(node);
+            }
             "decision" => {
                 if let Some(step) = step.clone() {
-                    middle.push(from_decider(step, None));
+                    let mut node = from_decider(step, None);
+                    node.off |= off("decision");
+                    middle.push(node);
                 }
             }
-            "vision" => middle.push(base[3].clone()),
+            "vision" => {
+                let mut node = base[3].clone();
+                node.off |= off("vision");
+                middle.push(node);
+            }
             _ => {}
         }
     }
@@ -2102,6 +2115,35 @@ mod tests {
         );
         assert!(nodes.iter().all(|node| node.filter.is_none()));
         assert_eq!(nodes[3].sub, "Reading vehicles: Qwen");
+    }
+
+    #[test]
+    fn the_identify_only_chart_dims_a_stage_the_album_switched_off() {
+        let mut off = live("vision");
+        off.off_stages = vec!["ocr".into(), "decision".into()];
+        let nodes = identify_nodes(Some(&off), "qwen", None, None, &VEHICLES, None);
+        let read = nodes.iter().find(|node| node.id == "read").expect("Read");
+        assert!(read.off, "OCR is off, so the Read node is dimmed");
+        assert!(
+            nodes
+                .iter()
+                .find(|node| node.id == "vision")
+                .expect("Vision")
+                .off
+                == false,
+            "Vision runs"
+        );
+        // The DECIDER node is off too when the album switched it off.
+        let decider = DeciderLive {
+            state: "running".into(),
+            ..Default::default()
+        };
+        let nodes = identify_nodes(Some(&off), "qwen", Some(&decider), None, &VEHICLES, None);
+        let decider = nodes
+            .iter()
+            .find(|node| node.id == "decider")
+            .expect("decider");
+        assert!(decider.off, "Decision is off for the album");
     }
 
     #[test]

@@ -56,6 +56,12 @@ export global AdvancedState {
     /// "Sequential", "Parallel" or "Hybrid parallel", and the pill words.
     in-out property <string> preview-kind: "";
     in-out property <[string]> preview-pills: [];
+    /// Every OCR reader (plates, numbers, text) is off, so the OCR stage has
+    /// nothing to read and ticking it also turns the plate and number
+    /// readers on.
+    in-out property <bool> ocr-readers-off: false;
+    /// The stages left out of the preview, in one plain sentence.
+    in-out property <string> preview-off-note: "";
 
     // ── Developer ────────────────────────────────────────────────
     in-out property <bool> developer-shown: false;
@@ -76,6 +82,8 @@ export global AdvancedState {
     callback preset-picked(string);
     /// A stage moved earlier (-1) or later (1).
     callback stage-moved(string, int);
+    /// A stage's run switch: off means it is skipped completely.
+    callback stage-toggled(string, bool);
     // Developer
     callback developer-toggled(bool);
     callback field-edited(string, string);
@@ -246,9 +254,11 @@ export component AdvancedTab inherits VerticalLayout {
         order-dirty: AdvancedState.order-dirty;
         preview-kind: AdvancedState.preview-kind;
         preview-pills: AdvancedState.preview-pills;
+        preview-off-note: AdvancedState.preview-off-note;
         parallel-toggled(on) => { AdvancedState.parallel-toggled(on); }
         preset-picked(id) => { AdvancedState.preset-picked(id); }
         stage-moved(id, delta) => { AdvancedState.stage-moved(id, delta); }
+        stage-toggled(id, on) => { AdvancedState.stage-toggled(id, on); }
     }
 
     // ── developer model overrides ─────────────────────────────────

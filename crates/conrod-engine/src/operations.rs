@@ -127,9 +127,16 @@ fn merged(d: &Desktop, job: i64) -> Result<(Settings, Option<bool>)> {
         })
         .map_err(err)?;
     let current = lock(&d.settings).clone();
+    Ok(merge_album(&current, raw.as_deref()))
+}
+
+/// An album's stored settings text laid over the global ones: [`merged`]
+/// without the database, so a snapshot that already holds the text reads the
+/// same answer the run will.
+pub(crate) fn merge_album(current: &Settings, raw: Option<&str>) -> (Settings, Option<bool>) {
     let mut choice = None;
     let mut s = raw
-        .and_then(|s| serde_json::from_str::<Map<String, Value>>(&s).ok())
+        .and_then(|s| serde_json::from_str::<Map<String, Value>>(s).ok())
         .map(|mut map| {
             // An album stored before per-album gaps keeps grouping at the old
             // effective default, not at its stored 4.0 sentinel.
@@ -146,18 +153,54 @@ fn merged(d: &Desktop, job: i64) -> Result<(Settings, Option<bool>)> {
         })
         .unwrap_or(current.clone());
     // Credentials and host availability are current; analysis choices belong to the job.
-    s.vlm_api_key = current.vlm_api_key;
-    s.vlm_host = current.vlm_host;
-    s.vlm_extra_hosts = current.vlm_extra_hosts;
-    s.vlm_services = current.vlm_services;
-    s.vlm_strategy = current.vlm_strategy;
+    s.vlm_api_key = current.vlm_api_key.clone();
+    s.vlm_host = current.vlm_host.clone();
+    s.vlm_extra_hosts = current.vlm_extra_hosts.clone();
+    s.vlm_services = current.vlm_services.clone();
+    s.vlm_strategy = current.vlm_strategy.clone();
     // Moment services, their keys and their strategy are current too: an
     // album's copy is only ever stale. Its threshold stays its own.
-    s.moments_services = current.moments_services;
-    s.moments_strategy = current.moments_strategy;
+    s.moments_services = current.moments_services.clone();
+    s.moments_strategy = current.moments_strategy.clone();
     s.moments_vlm_fallback = current.moments_vlm_fallback;
     s.moments_services_scale = current.moments_services_scale;
-    Ok((s, choice))
+    (s, choice)
+}
+
+/// Which identify stages an album runs, as its settings stand (readers,
+/// lanes and the vision reasons folded in). Continue and the album card read
+/// it, so neither offers a stage the album has switched off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct StagesOn {
+    pub ocr: bool,
+    pub decision: bool,
+    pub vision: bool,
+}
+
+impl StagesOn {
+    /// The stage keys that do not run, in default order.
+    pub(crate) fn off(self) -> Vec<&'static str> {
+        [
+            (IDENTIFY_OCR, self.ocr),
+            (IDENTIFY_DECISION, self.decision),
+            (IDENTIFY_VISION, self.vision),
+        ]
+        .into_iter()
+        .filter_map(|(stage, on)| (!on).then_some(stage))
+        .collect()
+    }
+}
+
+/// [`StagesOn`] from an album's stored settings text and the global settings.
+pub(crate) fn stages_on(current: &Settings, raw: Option<&str>) -> StagesOn {
+    let (merged, choice) = merge_album(current, raw);
+    let vision = merged.vision_off(choice).is_none();
+    let resolved = merged.resolved();
+    StagesOn {
+        ocr: resolved.identify_ocr,
+        decision: resolved.identify_decision,
+        vision,
+    }
 }
 
 /// Why this album's identify run does not ask the vision model, or `None`
@@ -239,6 +282,64 @@ fn required(name: &str) -> Result<PathBuf> {
 /// within Ollama's own parallelism.
 fn identify_workers(settings: &Settings) -> usize {
     settings.identify_worker_count() as usize
+}
+
+/// Which identify stages this run actually works in. Every switch is applied
+/// once, here: the album's stage toggles (already folded with its readers and
+/// lanes by `Settings::resolved`), the reason Vision may be off, a per-stage
+/// rerun, and the photographer's pause or skip. The worker loops then read
+/// these flags instead of repeating the conditions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct StagePlan {
+    ocr: bool,
+    decision: bool,
+    vision: bool,
+}
+
+impl StagePlan {
+    fn any(self) -> bool {
+        self.ocr || self.decision || self.vision
+    }
+
+    fn for_stage(self, stage: &str) -> bool {
+        match stage {
+            IDENTIFY_OCR => self.ocr,
+            IDENTIFY_DECISION => self.decision,
+            IDENTIFY_VISION => self.vision,
+            _ => false,
+        }
+    }
+
+    /// The stage keys that are off, in default order, for the live feed.
+    fn off_stages(self) -> Vec<&'static str> {
+        [
+            (IDENTIFY_OCR, self.ocr),
+            (IDENTIFY_DECISION, self.decision),
+            (IDENTIFY_VISION, self.vision),
+        ]
+        .into_iter()
+        .filter_map(|(stage, on)| (!on).then_some(stage))
+        .collect()
+    }
+}
+
+fn stage_plan(
+    settings: &Settings,
+    vision_off: Option<VisionOff>,
+    only_stage: Option<&'static str>,
+    control: &crate::stage_control::StageControl,
+) -> StagePlan {
+    let only = |stage: &str| only_stage.is_none_or(|wanted| wanted == stage);
+    StagePlan {
+        ocr: settings.identify_ocr && only(IDENTIFY_OCR) && !control.is_skipped(IDENTIFY_OCR),
+        // Decision is a run-level stage: a per-stage rerun never folds it in.
+        decision: settings.identify_decision
+            && only_stage.is_none()
+            && !control.is_skipped(IDENTIFY_DECISION),
+        vision: vision_off.is_none()
+            && only(IDENTIFY_VISION)
+            && !control.is_skipped(IDENTIFY_VISION),
+    }
 }
 
 /// The Vision stage's model line: the service that will actually answer.
@@ -376,6 +477,11 @@ struct Run<'a> {
     full: bool,
     /// The Vision stage runs after OCR in this run and consumes OCR's pass.
     ocr_feeds_vision: bool,
+    /// The album's OCR stage is on. Off, Vision never draws on a stored plate
+    /// or number: its reading starts from an empty pass, so a disabled stage
+    /// leaves no hint behind. A vision-only rerun keeps the stored pass: OCR
+    /// is off for that run, not for the album.
+    ocr_enabled: bool,
     /// The Vision stage runs in this run, so it will read the number again.
     vision_on: bool,
     /// What Vision waits on when OCR runs beside it: open (never blocks) in a
@@ -817,16 +923,23 @@ impl Run<'_> {
             if !ocr_settled {
                 return Ok(());
             }
-            let pass = lock(passes).remove(&id).unwrap_or_else(|| {
-                let stored: Option<String> = lock(&self.d.reader)
-                    .query_row(
-                        "SELECT attributes FROM detections WHERE id=? AND COALESCE(reviewed,0)=0",
-                        [id],
-                        |r| r.get(0),
-                    )
-                    .ok();
-                analyze::OcrPass::from_stored(VehicleAnalysis::from_json(stored.as_deref()))
-            });
+            let pass = if self.ocr_enabled {
+                lock(passes).remove(&id).unwrap_or_else(|| {
+                    let stored: Option<String> = lock(&self.d.reader)
+                        .query_row(
+                            "SELECT attributes FROM detections WHERE id=? AND COALESCE(reviewed,0)=0",
+                            [id],
+                            |r| r.get(0),
+                        )
+                        .ok();
+                    analyze::OcrPass::from_stored(VehicleAnalysis::from_json(stored.as_deref()))
+                })
+            } else {
+                // OCR is off for this album: no stored plate, number or text
+                // crosses into the vision prompt, and nothing waits for a
+                // stage that will not run.
+                analyze::OcrPass::default()
+            };
             if let Some(live) = self.live {
                 live.start_item(
                     lane,
@@ -1118,6 +1231,23 @@ pub(crate) fn identify_stage(
     let control = d.stage_control(job);
     let lanes = settings.lanes();
     let finds_faces = lanes.names;
+    // Which stages this run works in: the album's own switches, its readers,
+    // Vision's reason, a rerun's one stage, and the photographer's holds.
+    let plan = stage_plan(&settings, vision_off, only_stage, &control);
+    // A rerun of a stage the album switched off would ask nothing and still
+    // report success. Say so plainly instead.
+    if let Some(stage) = only_stage {
+        if !plan.for_stage(stage) {
+            let name = match stage {
+                IDENTIFY_OCR => "OCR",
+                IDENTIFY_VISION => "Vision",
+                _ => "Decision",
+            };
+            return Err(format!(
+                "{name} is off for this album. Turn it back on in Settings, then run it again."
+            ));
+        }
+    }
     // The album's resolved shoot type decides which reader reads. Resolve it
     // before the fit check, so VRAM reserves the pack the run will use.
     let run_preset =
@@ -1139,10 +1269,9 @@ pub(crate) fn identify_stage(
     // vision model an earlier run left resident before the decider loads.
     if gpu_mode == crate::vram_fit::Mode::Serial
         && card.both_local()
-        && settings.identify_decision
+        && plan.decision
         && lanes.moments_detect
         && only_stage.is_none()
-        && !control.is_skipped(IDENTIFY_DECISION)
     {
         vlm::release_local_models(&iosettings);
     }
@@ -1164,6 +1293,22 @@ pub(crate) fn identify_stage(
     // the scan's own auto-identify passes none and follows the album.
     let scope = run_scope(&settings.identify_scope, scope);
     let eligibility = identify_eligibility(scope);
+    // Whether this run reads vehicles at all: the preset identifies and at
+    // least one stage runs. Otherwise only the stage-free work is left.
+    let reads = lanes.identifies() && plan.any();
+    // All three stages off: there is nothing to ask, so no empty job starts.
+    // The album keeps its readings and the screen is told why nothing ran.
+    // With the names lane on, the run still prepares faces for name
+    // suggestions, so it goes on below without reading any stage.
+    if lanes.identifies() && !plan.any() && !lanes.names {
+        let reason = "Every identify stage is off, so there is nothing to run. Turn one back on in Settings.";
+        d.hub.note(format!("Identify: {reason}"));
+        return Ok(json!({
+            "operation": Value::Null,
+            "skipped": true,
+            "reason": reason,
+        }));
+    }
     // An incremental run leaves every subject that has already been read
     // alone; a full run reads them again (the photographer asked for it).
     launch(d, job, kind, move |d, stop, task| {
@@ -1177,7 +1322,7 @@ pub(crate) fn identify_stage(
         if !wait_for_cull(d, stop, task) {
             return Ok(());
         }
-        if !lanes.identifies() {
+        if !reads {
             if only_stage.is_some() {
                 return Ok(());
             }
@@ -1243,21 +1388,17 @@ pub(crate) fn identify_stage(
             &pending_detections(region, eligibility, only_new),
             [job],
         )?;
-        let ocr_on = settings.identify_ocr
-            && (settings.read_plates || settings.read_numbers || settings.read_text)
-            && matches!(only_stage, None | Some(IDENTIFY_OCR))
-            && !control.is_skipped(IDENTIFY_OCR);
-        let decision_on = settings.identify_decision
-            && lanes.moments_detect
-            && only_stage.is_none()
-            && !control.is_skipped(IDENTIFY_DECISION);
-        let vision_on = vision_off.is_none()
-            && matches!(only_stage, None | Some(IDENTIFY_VISION))
-            && !control.is_skipped(IDENTIFY_VISION);
-        // The live feed the identify screen draws, replaced by the next run and
-        // kept after this one so its summary stays on screen. The guard ends an
-        // early return (`?`) as an error rather than leaving the feed running.
+        // The stage flags this run works with: one plan, applied everywhere.
+        let ocr_on = plan.ocr;
+        let decision_on = plan.decision;
+        let vision_on = plan.vision;
+        // A stage the album switched off is drawn off, never pending: the
+        // screen reads these keys and dims the node. The live feed is
+        // replaced by the next run and kept after this one so its summary
+        // stays on screen; the guard ends an early return (`?`) as an error
+        // rather than leaving the feed running.
         let live = Arc::new(IdentifyLive::new(job, pending.len()));
+        live.set_off_stages(&plan.off_stages());
         // The model the VISION node should name: the enabled service that will
         // actually answer, not the album's unused fallback.
         // Off is never a model name: the screen is told why instead. The name
@@ -1278,7 +1419,13 @@ pub(crate) fn identify_stage(
         let mut end = LiveRun(live.clone());
         // What the summary's Continue button will do first, from the subjects'
         // own unfinished stages. Captured at stop time, never from a stale job.
-        let resume_stage_now = || crate::desktop::identify_resume_stage(&lock(&d.reader), job);
+        let on = StagesOn {
+            ocr: settings.identify_ocr,
+            decision: settings.identify_decision,
+            vision: vision_off.is_none(),
+        };
+        let resume_stage_now =
+            || crate::desktop::identify_resume_stage(&lock(&d.reader), job, on);
         if pending.is_empty() {
             if lanes.names && only_stage.is_none() {
                 crate::passes::embed_faces_missing(d, job, stop, task)?;
@@ -1450,6 +1597,7 @@ pub(crate) fn identify_stage(
             control: &control,
             stop,
             full: !only_new,
+            ocr_enabled: settings.identify_ocr,
             ocr_feeds_vision,
             vision_on,
             ocr_gate: &ocr_gate,
@@ -1561,10 +1709,7 @@ pub(crate) fn identify_stage(
             if stop.load(Ordering::Relaxed) {
                 return Ok(());
             }
-            let decision_now = settings.identify_decision
-                && lanes.moments_detect
-                && only_stage.is_none()
-                && !control.is_skipped(IDENTIFY_DECISION);
+            let decision_now = plan.decision;
             if decision_now {
                 if let Some(p) = &progress {
                     p.phase(IDENTIFY_DECISION);
@@ -1623,9 +1768,7 @@ pub(crate) fn identify_stage(
             if stop.load(Ordering::Relaxed) {
                 return Ok(());
             }
-            let vision_now = vision_off.is_none()
-                && matches!(only_stage, None | Some(IDENTIFY_VISION))
-                && !control.is_skipped(IDENTIFY_VISION);
+            let vision_now = plan.vision;
             if vision_now {
                 if clear_phase {
                     live.clear_phase();
@@ -2350,6 +2493,144 @@ pub fn write(d: &Arc<Desktop>, job: i64, dry_run: bool, embed_in_raw: bool) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testkit::Lib;
+
+    #[test]
+    fn a_stage_switch_plans_only_the_stages_that_run() {
+        let lib = Lib::new("stage-plan");
+        let plan_now = || {
+            let settings = settings(lib.d(), lib.job).unwrap();
+            let off = vision_off(lib.d(), lib.job).unwrap();
+            let control = lib.d().stage_control(lib.job);
+            let lanes = settings.lanes();
+            assert!(lanes.identifies(), "the test album identifies cars");
+            stage_plan(&settings, off, None, &control)
+        };
+        // Everything on (today's default, and what an older album loads as).
+        let all = plan_now();
+        assert_eq!(
+            all,
+            StagePlan {
+                ocr: true,
+                decision: true,
+                vision: true
+            }
+        );
+        assert!(all.off_stages().is_empty());
+
+        // OCR off: no OCR model is loaded and no OCR worker is planned, and
+        // Vision reads with an empty pass instead of a stored number.
+        lib.run(
+            "update_job_settings",
+            json!({"jobId": lib.job, "patch": {"identify_ocr": false}}),
+        )
+        .unwrap();
+        let no_ocr = plan_now();
+        assert!(!no_ocr.ocr && no_ocr.decision && no_ocr.vision);
+        assert_eq!(no_ocr.off_stages(), vec![IDENTIFY_OCR]);
+
+        // All three off: nothing to plan, and identify starts no empty job.
+        lib.run(
+            "update_job_settings",
+            json!({"jobId": lib.job, "patch": {
+                "identify_decision": false,
+                "use_vlm": false,
+            }}),
+        )
+        .unwrap();
+        let nothing = plan_now();
+        assert!(!nothing.any());
+        assert_eq!(
+            nothing.off_stages(),
+            vec![IDENTIFY_OCR, IDENTIFY_DECISION, IDENTIFY_VISION]
+        );
+        let out = identify_stage(lib.d(), lib.job, None, false, "Identifying", None).unwrap();
+        assert_eq!(out["skipped"], json!(true), "{out}");
+        assert_eq!(out["operation"], Value::Null, "{out}");
+        assert!(lock(&lib.d().operations).is_empty(), "no empty job runs");
+
+        // A per-stage rerun of a stage that is off says so instead of
+        // reporting a success that asked nothing.
+        let err = identify_stage(
+            lib.d(),
+            lib.job,
+            None,
+            false,
+            "Rerun identify",
+            Some(IDENTIFY_OCR),
+        )
+        .unwrap_err();
+        assert!(err.contains("OCR is off"), "{err}");
+    }
+
+    #[test]
+    fn every_stage_off_still_prepares_faces_for_name_suggestions() {
+        let lib = Lib::new("stages-off-names");
+        for feature in ["faces", "names"] {
+            lib.run(
+                "set_feature",
+                json!({"jobId": lib.job, "feature": feature, "value": true}),
+            )
+            .unwrap();
+        }
+        lib.run(
+            "update_job_settings",
+            json!({"jobId": lib.job, "patch": {
+                "identify_ocr": false,
+                "identify_decision": false,
+                "use_vlm": false,
+            }}),
+        )
+        .unwrap();
+        let settings = settings(lib.d(), lib.job).unwrap();
+        let lanes = settings.lanes();
+        assert!(lanes.identifies() && lanes.names, "the album reads and names");
+        // The stages are off, but the names lane is not a stage: the run
+        // starts, prepares the faces and reads nothing.
+        let out = identify_stage(lib.d(), lib.job, None, false, "Identifying", None).unwrap();
+        assert_eq!(out["skipped"], Value::Null, "{out}");
+        assert!(out["operation"].is_string(), "{out}");
+        lib.wait_idle();
+        let task = lib.task("Identifying");
+        assert_eq!(task["state"], json!("done"), "{task}");
+        assert!(
+            task["detail"]
+                .as_str()
+                .is_some_and(|detail| detail.contains("faces for name suggestions")),
+            "{task}"
+        );
+    }
+
+    #[test]
+    fn an_album_card_and_a_continue_name_only_the_stages_that_run() {
+        let current = Settings::default();
+        let on = stages_on(&current, None);
+        assert_eq!(
+            on,
+            StagesOn {
+                ocr: true,
+                decision: true,
+                vision: true
+            }
+        );
+        assert!(on.off().is_empty());
+        // The album's own switches beat the global ones; Vision follows the
+        // global switch until the album chooses.
+        let album = json!({"identify_ocr": false, "identify_decision": false, "vlm_inherit": 1})
+            .to_string();
+        let on = stages_on(&current, Some(&album));
+        assert_eq!(on.off(), vec![IDENTIFY_OCR, IDENTIFY_DECISION]);
+        let off_globally = Settings {
+            use_vlm: false,
+            ..Settings::default()
+        };
+        assert_eq!(stages_on(&off_globally, None).off(), vec![IDENTIFY_VISION]);
+        let album_on = json!({"use_vlm": true, "vlm_inherit": 1}).to_string();
+        assert!(
+            stages_on(&off_globally, Some(&album_on)).vision,
+            "an album's own choice beats the global one"
+        );
+    }
 
     #[test]
     fn the_pipeline_names_the_enabled_service_not_the_legacy_model() {

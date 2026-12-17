@@ -92,6 +92,15 @@ pub fn rerun_stage_only(
             only_stage,
         ),
         RerunStage::Moments => {
+            // The Decider is switched off for this album: a rerun would load
+            // the model and judge frames the photographer turned the stage
+            // off for. Say so, as an OCR or Vision rerun does.
+            if !cfg.identify_decision {
+                return Err(
+                    "Decision is off for this album. Turn it back on in Settings, then run it again."
+                        .into(),
+                );
+            }
             let rejudge = only_stage.is_none() || full;
             if !rejudge {
                 // An incremental Decision rerun on a judged album would ask
@@ -167,7 +176,13 @@ fn rerun_moments(d: &Arc<Desktop>, job: i64, cfg: Settings, rejudge: bool) -> Re
                 |r| r.get(0),
             )
             .map_err(err)?;
-        let picked = crate::passes::pick_of_pass(&lock(&d.db), job, &lanes, cfg.use_quality_score)?;
+        let picked = crate::passes::pick_of_pass(
+            &lock(&d.db),
+            job,
+            &lanes,
+            cfg.use_quality_score,
+            cfg.identify_decision,
+        )?;
         let keepers = picked["picks"].as_u64().unwrap_or_default();
         task.detail(format!(
             "Judged {judged} frames · {found} moments found · {keepers} keepers"
@@ -186,7 +201,13 @@ fn rerun_pick(d: &Arc<Desktop>, job: i64, cfg: Settings) -> Result<Value> {
         if !d.stage_control(job).park_with("pick", stop, None) {
             return Ok(());
         }
-        let stats = crate::passes::pick_of_pass(&lock(&d.db), job, &lanes, cfg.use_quality_score)?;
+        let stats = crate::passes::pick_of_pass(
+            &lock(&d.db),
+            job,
+            &lanes,
+            cfg.use_quality_score,
+            cfg.identify_decision,
+        )?;
         task.detail(format!(
             "Picked {} keepers from {} frames across {} passes",
             stats["picks"], stats["considered"], stats["passes"]
@@ -512,6 +533,27 @@ mod tests {
     use crate::testkit::Lib;
     use serde_json::json;
     use std::sync::atomic::AtomicBool;
+
+    #[test]
+    fn a_decision_rerun_is_refused_when_the_album_switched_the_stage_off() {
+        let lib = Lib::new("rerun-decision-off");
+        lib.run(
+            "update_job_settings",
+            json!({"jobId": lib.job, "patch": {"identify_decision": false}}),
+        )
+        .unwrap();
+        for (stage, only) in [
+            (RerunStage::Moments, None),
+            (RerunStage::Moments, Some(conrod_core::progress::IDENTIFY_DECISION)),
+        ] {
+            let err = rerun_stage_only(lib.d(), lib.job, stage, true, None, only).unwrap_err();
+            assert!(err.contains("Decision is off"), "{err}");
+        }
+        assert!(
+            lock(&lib.d().operations).is_empty(),
+            "a refused rerun starts no operation and loads no model"
+        );
+    }
 
     #[test]
     fn iou_matches_the_same_box_and_rejects_a_distant_one() {
