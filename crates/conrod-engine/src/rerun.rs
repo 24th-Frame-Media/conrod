@@ -92,6 +92,15 @@ pub fn rerun_stage_only(
             only_stage,
         ),
         RerunStage::Moments => {
+            // The Decider is switched off for this album: a rerun would load
+            // the model and judge frames the photographer turned the stage
+            // off for. Say so, as an OCR or Vision rerun does.
+            if !cfg.identify_decision {
+                return Err(
+                    "Decision is off for this album. Turn it back on in Settings, then run it again."
+                        .into(),
+                );
+            }
             let rejudge = only_stage.is_none() || full;
             if !rejudge {
                 // An incremental Decision rerun on a judged album would ask
@@ -524,6 +533,27 @@ mod tests {
     use crate::testkit::Lib;
     use serde_json::json;
     use std::sync::atomic::AtomicBool;
+
+    #[test]
+    fn a_decision_rerun_is_refused_when_the_album_switched_the_stage_off() {
+        let lib = Lib::new("rerun-decision-off");
+        lib.run(
+            "update_job_settings",
+            json!({"jobId": lib.job, "patch": {"identify_decision": false}}),
+        )
+        .unwrap();
+        for (stage, only) in [
+            (RerunStage::Moments, None),
+            (RerunStage::Moments, Some(conrod_core::progress::IDENTIFY_DECISION)),
+        ] {
+            let err = rerun_stage_only(lib.d(), lib.job, stage, true, None, only).unwrap_err();
+            assert!(err.contains("Decision is off"), "{err}");
+        }
+        assert!(
+            lock(&lib.d().operations).is_empty(),
+            "a refused rerun starts no operation and loads no model"
+        );
+    }
 
     #[test]
     fn iou_matches_the_same_box_and_rejects_a_distant_one() {

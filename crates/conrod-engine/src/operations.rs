@@ -127,9 +127,16 @@ fn merged(d: &Desktop, job: i64) -> Result<(Settings, Option<bool>)> {
         })
         .map_err(err)?;
     let current = lock(&d.settings).clone();
+    Ok(merge_album(&current, raw.as_deref()))
+}
+
+/// An album's stored settings text laid over the global ones: [`merged`]
+/// without the database, so a snapshot that already holds the text reads the
+/// same answer the run will.
+pub(crate) fn merge_album(current: &Settings, raw: Option<&str>) -> (Settings, Option<bool>) {
     let mut choice = None;
     let mut s = raw
-        .and_then(|s| serde_json::from_str::<Map<String, Value>>(&s).ok())
+        .and_then(|s| serde_json::from_str::<Map<String, Value>>(s).ok())
         .map(|mut map| {
             // An album stored before per-album gaps keeps grouping at the old
             // effective default, not at its stored 4.0 sentinel.
@@ -146,18 +153,54 @@ fn merged(d: &Desktop, job: i64) -> Result<(Settings, Option<bool>)> {
         })
         .unwrap_or(current.clone());
     // Credentials and host availability are current; analysis choices belong to the job.
-    s.vlm_api_key = current.vlm_api_key;
-    s.vlm_host = current.vlm_host;
-    s.vlm_extra_hosts = current.vlm_extra_hosts;
-    s.vlm_services = current.vlm_services;
-    s.vlm_strategy = current.vlm_strategy;
+    s.vlm_api_key = current.vlm_api_key.clone();
+    s.vlm_host = current.vlm_host.clone();
+    s.vlm_extra_hosts = current.vlm_extra_hosts.clone();
+    s.vlm_services = current.vlm_services.clone();
+    s.vlm_strategy = current.vlm_strategy.clone();
     // Moment services, their keys and their strategy are current too: an
     // album's copy is only ever stale. Its threshold stays its own.
-    s.moments_services = current.moments_services;
-    s.moments_strategy = current.moments_strategy;
+    s.moments_services = current.moments_services.clone();
+    s.moments_strategy = current.moments_strategy.clone();
     s.moments_vlm_fallback = current.moments_vlm_fallback;
     s.moments_services_scale = current.moments_services_scale;
-    Ok((s, choice))
+    (s, choice)
+}
+
+/// Which identify stages an album runs, as its settings stand (readers,
+/// lanes and the vision reasons folded in). Continue and the album card read
+/// it, so neither offers a stage the album has switched off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct StagesOn {
+    pub ocr: bool,
+    pub decision: bool,
+    pub vision: bool,
+}
+
+impl StagesOn {
+    /// The stage keys that do not run, in default order.
+    pub(crate) fn off(self) -> Vec<&'static str> {
+        [
+            (IDENTIFY_OCR, self.ocr),
+            (IDENTIFY_DECISION, self.decision),
+            (IDENTIFY_VISION, self.vision),
+        ]
+        .into_iter()
+        .filter_map(|(stage, on)| (!on).then_some(stage))
+        .collect()
+    }
+}
+
+/// [`StagesOn`] from an album's stored settings text and the global settings.
+pub(crate) fn stages_on(current: &Settings, raw: Option<&str>) -> StagesOn {
+    let (merged, choice) = merge_album(current, raw);
+    let vision = merged.vision_off(choice).is_none();
+    let resolved = merged.resolved();
+    StagesOn {
+        ocr: resolved.identify_ocr,
+        decision: resolved.identify_decision,
+        vision,
+    }
 }
 
 /// Why this album's identify run does not ask the vision model, or `None`
@@ -1250,9 +1293,14 @@ pub(crate) fn identify_stage(
     // the scan's own auto-identify passes none and follows the album.
     let scope = run_scope(&settings.identify_scope, scope);
     let eligibility = identify_eligibility(scope);
+    // Whether this run reads vehicles at all: the preset identifies and at
+    // least one stage runs. Otherwise only the stage-free work is left.
+    let reads = lanes.identifies() && plan.any();
     // All three stages off: there is nothing to ask, so no empty job starts.
     // The album keeps its readings and the screen is told why nothing ran.
-    if lanes.identifies() && !plan.any() {
+    // With the names lane on, the run still prepares faces for name
+    // suggestions, so it goes on below without reading any stage.
+    if lanes.identifies() && !plan.any() && !lanes.names {
         let reason = "Every identify stage is off, so there is nothing to run. Turn one back on in Settings.";
         d.hub.note(format!("Identify: {reason}"));
         return Ok(json!({
@@ -1274,7 +1322,7 @@ pub(crate) fn identify_stage(
         if !wait_for_cull(d, stop, task) {
             return Ok(());
         }
-        if !lanes.identifies() {
+        if !reads {
             if only_stage.is_some() {
                 return Ok(());
             }
@@ -1371,7 +1419,13 @@ pub(crate) fn identify_stage(
         let mut end = LiveRun(live.clone());
         // What the summary's Continue button will do first, from the subjects'
         // own unfinished stages. Captured at stop time, never from a stale job.
-        let resume_stage_now = || crate::desktop::identify_resume_stage(&lock(&d.reader), job);
+        let on = StagesOn {
+            ocr: settings.identify_ocr,
+            decision: settings.identify_decision,
+            vision: vision_off.is_none(),
+        };
+        let resume_stage_now =
+            || crate::desktop::identify_resume_stage(&lock(&d.reader), job, on);
         if pending.is_empty() {
             if lanes.names && only_stage.is_none() {
                 crate::passes::embed_faces_missing(d, job, stop, task)?;
@@ -2507,6 +2561,75 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.contains("OCR is off"), "{err}");
+    }
+
+    #[test]
+    fn every_stage_off_still_prepares_faces_for_name_suggestions() {
+        let lib = Lib::new("stages-off-names");
+        for feature in ["faces", "names"] {
+            lib.run(
+                "set_feature",
+                json!({"jobId": lib.job, "feature": feature, "value": true}),
+            )
+            .unwrap();
+        }
+        lib.run(
+            "update_job_settings",
+            json!({"jobId": lib.job, "patch": {
+                "identify_ocr": false,
+                "identify_decision": false,
+                "use_vlm": false,
+            }}),
+        )
+        .unwrap();
+        let settings = settings(lib.d(), lib.job).unwrap();
+        let lanes = settings.lanes();
+        assert!(lanes.identifies() && lanes.names, "the album reads and names");
+        // The stages are off, but the names lane is not a stage: the run
+        // starts, prepares the faces and reads nothing.
+        let out = identify_stage(lib.d(), lib.job, None, false, "Identifying", None).unwrap();
+        assert_eq!(out["skipped"], Value::Null, "{out}");
+        assert!(out["operation"].is_string(), "{out}");
+        lib.wait_idle();
+        let task = lib.task("Identifying");
+        assert_eq!(task["state"], json!("done"), "{task}");
+        assert!(
+            task["detail"]
+                .as_str()
+                .is_some_and(|detail| detail.contains("faces for name suggestions")),
+            "{task}"
+        );
+    }
+
+    #[test]
+    fn an_album_card_and_a_continue_name_only_the_stages_that_run() {
+        let current = Settings::default();
+        let on = stages_on(&current, None);
+        assert_eq!(
+            on,
+            StagesOn {
+                ocr: true,
+                decision: true,
+                vision: true
+            }
+        );
+        assert!(on.off().is_empty());
+        // The album's own switches beat the global ones; Vision follows the
+        // global switch until the album chooses.
+        let album = json!({"identify_ocr": false, "identify_decision": false, "vlm_inherit": 1})
+            .to_string();
+        let on = stages_on(&current, Some(&album));
+        assert_eq!(on.off(), vec![IDENTIFY_OCR, IDENTIFY_DECISION]);
+        let off_globally = Settings {
+            use_vlm: false,
+            ..Settings::default()
+        };
+        assert_eq!(stages_on(&off_globally, None).off(), vec![IDENTIFY_VISION]);
+        let album_on = json!({"use_vlm": true, "vlm_inherit": 1}).to_string();
+        assert!(
+            stages_on(&off_globally, Some(&album_on)).vision,
+            "an album's own choice beats the global one"
+        );
     }
 
     #[test]

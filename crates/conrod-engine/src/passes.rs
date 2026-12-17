@@ -2459,6 +2459,39 @@ mod tests {
     }
 
     #[test]
+    fn a_stored_burst_peak_picks_the_keeper_only_while_the_decision_stage_is_on() {
+        let lib = Lib::new("pick-peak-decider");
+        let (first, second) = (lib.frame("1.jpg", Some(1)), lib.frame("2.jpg", Some(1)));
+        let early = lib.detection(first, "vehicle", 0.90);
+        let late = lib.detection(second, "vehicle", 0.90);
+        for det in [early, late] {
+            lib.sql("UPDATE detections SET sharpness=0.90 WHERE id=?", [det]);
+        }
+        // The Decider once judged this burst and named the later frame its peak.
+        lib.sql(
+            "UPDATE images SET moments=? WHERE id=?",
+            rusqlite::params![
+                json!({"backend": "decider", "readings": [], "strength": 0.9, "peak": 0.95})
+                    .to_string(),
+                second
+            ],
+        );
+        let picks_now = || -> Vec<i64> {
+            lib.run("pick_keepers", json!({"jobId": lib.job})).unwrap();
+            picks(&lib)
+        };
+        assert_eq!(picks_now(), vec![late], "the stored peak ranks while the stage is on");
+        // Switch the Decider off for the album: the old peak no longer
+        // rescues a frame, and the equal pair falls back to the earlier one.
+        lib.run(
+            "update_job_settings",
+            json!({"jobId": lib.job, "patch": {"identify_decision": false}}),
+        )
+        .unwrap();
+        assert_eq!(picks_now(), vec![early], "the stored peak is ignored with the stage off");
+    }
+
+    #[test]
     fn the_moment_lane_leaves_frames_alone_when_the_judge_cannot_answer() {
         let lib = Lib::new("moments");
         lib.run(
