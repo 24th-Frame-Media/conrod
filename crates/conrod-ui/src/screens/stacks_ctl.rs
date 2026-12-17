@@ -623,10 +623,13 @@ impl StacksCtl {
         };
         let rows = self.rows.borrow();
         if let Some(chips) = rows.get(&stack.lead.id).map(|row| &row.thumb.chips) {
-            if !chips.plate.is_empty() {
+            // The card's title is the car, else its plate, else its number:
+            // the line under it does not say the same thing again.
+            let title = self.title_of(stack);
+            if !chips.plate.is_empty() && title != chips.plate.as_str() {
                 words.push_str(&format!(" · {}", chips.plate));
             }
-            if !chips.number.is_empty() {
+            if !chips.number.is_empty() && title != format!("#{}", chips.number) {
                 words.push_str(&format!(" · #{}", chips.number));
             }
             if !chips.team.is_empty() {

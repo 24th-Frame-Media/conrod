@@ -19,7 +19,7 @@
 import { AppState, ChromeKeys, Startup, Status, UpdateState } from "globals.slint";
 import { Theme, MenuFit } from "theme.slint";
 import {
-    Button, ButtonKind, Icon, ScrollPane, Segmented, ToastNote, ToastHost, Sheet, ConfirmSheet, EmptyState, TipLayer,
+    Button, ButtonKind, Icon, ScrollPane, Segmented, ToastNote, ToastHost, Sheet, ConfirmSheet, EmptyState, TipLayer, Tips,
 } from "controls.slint";
 import { Splash } from "panel/splash.slint";
 import { SidePane, PaneEdge, FilmstripRegion } from "panel/panes.slint";
@@ -2071,6 +2071,18 @@ export component App inherits Window {
 
     // The tooltips, over the sheets (a rest of 600 ms; controls.slint).
     TipLayer { }
+
+    // A tip belongs to the page it came up on: a page change takes it down,
+    // so a hover on a page that was then left (its pointer-leave never
+    // arrives) cannot float over the next one.
+    Rectangle {
+        width: 0px;
+        height: 0px;
+        property <string> page: AppState.page;
+        property <string> view: Shell.review-view;
+        changed page => { Tips.hide(); }
+        changed view => { Tips.hide(); }
+    }
 
     // The splash is React's overlay, mounted last over the shell: the shell is
     // already Library under it, and it goes when start-up and the engine are

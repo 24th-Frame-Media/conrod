@@ -3117,6 +3117,21 @@ mod tests {
     }
 
     #[test]
+    fn changing_page_takes_down_an_open_tooltip() {
+        let app = shell_window();
+        app.global::<Tips>().invoke_show("#24 · 8 photos".into(), 400.0, 300.0);
+        settle(&app);
+        assert_eq!(app.global::<Tips>().get_text(), "#24 · 8 photos", "the tip is up");
+        app.global::<AppState>().set_page("settings".into());
+        settle(&app);
+        assert_eq!(app.global::<Tips>().get_text(), "", "leaving the page took the tip down");
+        app.global::<Tips>().invoke_show("again".into(), 400.0, 300.0);
+        app.global::<Shell>().set_review_view("loupe".into());
+        settle(&app);
+        assert_eq!(app.global::<Tips>().get_text(), "", "so did a view change");
+    }
+
+    #[test]
     fn a_library_card_click_navigates_to_review() {
         let app = shell_window();
         let _ctl = screens::library::install(&app, None, None, true);
