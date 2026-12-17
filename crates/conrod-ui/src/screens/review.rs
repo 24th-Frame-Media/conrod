@@ -4896,6 +4896,65 @@ mod tests {
     }
 
     #[test]
+    fn a_pan_mark_sits_inside_its_own_card_and_only_cards_with_the_data_show_one() {
+        use i_slint_backend_testing::ElementHandle;
+        let (app, cells) = flat_cells(&[(3, None, Some("right")), (5, None, Some("left"))]);
+        assert_eq!(cells.len(), 7);
+        let marks: Vec<_> = ElementHandle::find_by_accessible_label(&app, "Sharp: right end")
+            .chain(ElementHandle::find_by_accessible_label(&app, "Sharp: left end"))
+            .collect();
+        assert_eq!(marks.len(), 2, "one mark for each card with a sharp end, none for the rest");
+        for mark in marks {
+            let (at, size) = (mark.absolute_position(), mark.size());
+            let centre = (at.x + size.width / 2.0, at.y + size.height / 2.0);
+            let (cell_at, cell_size) = cells
+                .iter()
+                .find(|(cell, size)| {
+                    centre.0 >= cell.x && centre.0 <= cell.x + size.width
+                        && centre.1 >= cell.y && centre.1 <= cell.y + size.height
+                })
+                .expect("the mark is over a card");
+            assert!(at.x >= cell_at.x && at.x + size.width <= cell_at.x + cell_size.width,
+                "the mark {at:?} {size:?} is inside its card {cell_at:?} {cell_size:?} across");
+            assert!(at.y + size.height <= cell_at.y + cell_size.height - 44.0 + 0.5,
+                "the mark ends within the picture, above the caption: {at:?} {size:?} in {cell_at:?} {cell_size:?}");
+        }
+    }
+
+    /// The flat grid over frames whose cars carry the given attributes and
+    /// pans, one detection each.
+    fn flat_cells(notes: &[(i64, Option<&str>, Option<&str>)]) -> (App, Vec<(LogicalPosition, LogicalSize)>) {
+        use i_slint_backend_testing::ElementHandle;
+        let mut payload = review();
+        for (id, colour, sharp_end) in notes {
+            let det = payload
+                .detections
+                .iter_mut()
+                .find(|det| det.image_id == *id)
+                .expect("a detection for the frame");
+            if let Some(colour) = colour {
+                det.attributes = Some(format!(r#"{{"colour":"{colour}"}}"#));
+            }
+            if let Some(end) = sharp_end {
+                det.panning = Some(1);
+                det.sharp_end = Some((*end).into());
+            }
+        }
+        let (app, _ctl) = page(Recorder::new(payload));
+        app.global::<ReviewTopState>().invoke_filters_changed(
+            "".into(),
+            "flat".into(),
+            "frame".into(),
+            2,
+        );
+        settle(&app);
+        let cells = ElementHandle::find_by_element_type_name(&app, "ThumbCell")
+            .map(|cell| (cell.absolute_position(), cell.size()))
+            .collect();
+        (app, cells)
+    }
+
+    #[test]
     fn a_double_click_on_a_frame_with_no_burst_opens_the_loupe_on_it() {
         use i_slint_backend_testing::ElementHandle;
         let mut payload = review();

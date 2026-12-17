@@ -98,9 +98,12 @@ export struct GridPlace {
 component MarkPill inherits Rectangle {
     in property <string> text;
     in property <color> ink: Theme.overlay-dim;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.text;
     height: 16px;
     width: words.preferred-width + 2 * Theme.space-1;
     border-radius: Theme.radius-sm;
+        accessible-role: none;
     background: Theme.overlay-plate;
     words := Text {
         width: 100%;
@@ -321,13 +324,17 @@ export component ThumbCell inherits Rectangle {
     // frame, an AF miss, the burst's kind and its rank. One column, each
     // its own pill, as React stacks `.focus` marks.
     VerticalLayout {
+        // The picture's own room, not the cell's: a layout in a Rectangle
+        // that sets no height takes the cell's whole height, and the marks,
+        // pushed to its end, fell below the picture into the caption's gap.
+        height: max(0px, picture-height - 32px - Theme.space-2);
         x: parent.width - Theme.space-2 - self.width;
         y: 32px;
         width: min(parent.width - 2 * Theme.space-2, 120px);
         spacing: 2px;
-        alignment: end;
+        alignment: start;
         if thumb.panning: MarkPill {
-            text: thumb.sharp-end == "" ? @tr("panned") : @tr("{} end sharp", thumb.sharp-end);
+            text: thumb.sharp-end == "" ? @tr("panned") : @tr("Sharp: {} end", thumb.sharp-end);
             ink: Theme.pan;
         }
         if thumb.soft: MarkPill {
