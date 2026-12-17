@@ -17,7 +17,7 @@
 
 import { Theme } from "../theme.slint";
 import { Button, ButtonKind, Icon, Loading, LoadingSize, Stars } from "../controls.slint";
-import { Loupe, LoupeBox } from "loupe.slint";
+import { Loupe, LoupeBox, StageClose } from "loupe.slint";
 
 /// One Compare pane: the frame it shows (or none, an empty slot), its marks,
 /// and where the shared zoom state puts its picture and boxes.
@@ -287,9 +287,9 @@ export component ComparePage inherits Rectangle {
 
     // The short burst's note, top left: four-up says how many frames there are.
     if CompareState.short-note != "": Rectangle {
-        x: Theme.space-3;
+        x: Theme.space-3 + close-pill.width + Theme.space-2;
         y: Theme.space-3;
-        width: min(note.preferred-width + 2 * Theme.space-3, parent.width / 2 - 2 * Theme.space-3);
+        width: min(note.preferred-width + 2 * Theme.space-3, parent.width / 2 - 2 * Theme.space-3 - close-pill.width);
         height: note.preferred-height + 2 * Theme.space-1;
         border-radius: Theme.radius-md;
         background: #000000b3;
@@ -376,48 +376,11 @@ export component ComparePage inherits Rectangle {
         }
     }
 
-    // The way back: Close, and Esc.
-    close-plate := Rectangle {
-        x: parent.width - self.width - Theme.space-3;
+    // The way back: the same x, Esc and "Close (Esc)" the loupe has, at the
+    // top left. It is the last child, so nothing is drawn over it.
+    close-pill := StageClose {
+        x: Theme.space-3;
         y: Theme.space-3;
-        width: close-row.preferred-width + 2 * Theme.space-2;
-        height: 32px;
-        border-radius: Theme.radius-md;
-        background: #000000b3;
-        border-width: 1px;
-        border-color: #ffffff26;
-        close-row := HorizontalLayout {
-            x: Theme.space-2;
-            y: (parent.height - self.height) / 2;
-            height: 20px;
-            spacing: Theme.space-1;
-            Text {
-                text: @tr("Close");
-                color: #ffffff;
-                font-size: Theme.font-xs;
-                font-weight: Theme.weight-medium;
-                vertical-alignment: center;
-            }
-            Rectangle {
-                width: kbd.preferred-width + 8px;
-                height: 16px;
-                border-radius: 3px;
-                background: #ffffff1f;
-                kbd := Text {
-                    width: parent.width;
-                    height: parent.height;
-                    text: "Esc";
-                    color: #ffffffa0;
-                    font-size: 10px;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-            }
-        }
-        close-ta := TouchArea {
-            accessible-role: button;
-            accessible-label: @tr("Close compare");
-            clicked => { CompareState.close(); }
-        }
+        clicked => { CompareState.close(); }
     }
 }

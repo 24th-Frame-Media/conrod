@@ -16,7 +16,7 @@
 
 import { Theme } from "../theme.slint";
 import { ChromeKeys } from "../globals.slint";
-import { Button, ButtonKind, Icon, IconButton, Loading, LoadingSize } from "../controls.slint";
+import { Button, ButtonKind, Diag, Icon, IconButton, Loading, LoadingSize, TipArea } from "../controls.slint";
 import { Filmstrip, FilmFrame, StripPlace } from "filmstrip.slint";
 
 /// One detection box, placed in the stage's pixels by the Rust side: the
@@ -161,6 +161,51 @@ component StagePill inherits Rectangle {
     }
     ta := TouchArea {
         mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+/// The way back from a full-frame view over the picture: an x, the Esc
+/// keycap, and "Close (Esc)" as its tip and its label. The loupe and compare
+/// share it, at the stage's top left.
+export component StageClose inherits Rectangle {
+    callback clicked();
+    height: 24px;
+    width: row.preferred-width;
+    border-radius: 12px;
+    background: ta.pressed ? Theme.pressed : ta.has-hover ? Theme.hover : #000000b3;
+    row := HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 6px;
+        alignment: center;
+        Icon {
+            source: @image-url("../icons/x.svg");
+            icon-size: 12px;
+            tint: #ffffff;
+            y: (parent.height - self.height) / 2;
+        }
+        Rectangle {
+            width: keycap.preferred-width + 8px;
+            height: 14px;
+            border-radius: 3px;
+            background: #ffffff1f;
+            keycap := Text {
+                width: parent.width;
+                height: parent.height;
+                text: "Esc";
+                color: #ffffffa0;
+                font-size: 10px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
+    ta := TipArea {
+        words: @tr("Close (Esc)");
+        mouse-cursor: MouseCursor.pointer;
+        accessible-role: button;
+        accessible-label: @tr("Close (Esc)");
         clicked => { root.clicked(); }
     }
 }
@@ -583,30 +628,29 @@ export component LoupePage inherits Rectangle {
     HorizontalLayout {
         x: Theme.space-3;
         y: Theme.space-3;
-        text: @tr("Grid");
-        shortcut: "G";
-        clicked => { LoupeState.close(); }
-    }
-
-    // The keeper or rejected pill, beside the Grid pill on the same row
-    // (`.loupe-state`, `screens.css:477-480`).
-    Rectangle {
-        visible: LoupeState.kept || LoupeState.rejected;
-        x: Theme.space-3 + (LoupeState.closable ? 84px : 0px);
-        y: Theme.space-3;
-        width: state-words.preferred-width + 16px;
-        height: 20px;
-        border-radius: 10px;
-        background: LoupeState.rejected ? Theme.cull.mix(#000000, 0.25) : Theme.keep.mix(#000000, 0.25);
-        state-words := Text {
-            x: 8px;
-            y: 0;
-            height: parent.height;
-            text: LoupeState.rejected ? @tr("Rejected") : @tr("Keeper");
-            color: #ffffff;
-            font-size: Theme.font-xs;
-            font-weight: Theme.weight-medium;
-            vertical-alignment: center;
+        height: 24px;
+        width: parent.width / 2 - 2 * Theme.space-3;
+        spacing: Theme.space-2;
+        alignment: start;
+        cross-axis-alignment: center;
+        if LoupeState.closable: StageClose {
+            clicked => { LoupeState.close(); }
+        }
+        if LoupeState.kept || LoupeState.rejected: Rectangle {
+            width: state-words.preferred-width + 16px;
+            height: 20px;
+            border-radius: 10px;
+            background: LoupeState.rejected ? Theme.cull.mix(#000000, 0.25) : Theme.keep.mix(#000000, 0.25);
+            state-words := Text {
+                x: 8px;
+                y: 0;
+                height: parent.height;
+                text: LoupeState.rejected ? @tr("Rejected") : @tr("Keeper");
+                color: #ffffff;
+                font-size: Theme.font-xs;
+                font-weight: Theme.weight-medium;
+                vertical-alignment: center;
+            }
         }
     }
 
