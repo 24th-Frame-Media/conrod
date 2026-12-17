@@ -684,11 +684,23 @@ component PacksBlock inherits VerticalLayout {
     visible: AiState.has-packs;
     spacing: Theme.space-2;
     Rule { }
+    // Narrow, the title has its own line so the select and the button keep
+    // their words.
+    if root.width < 420px: Text {
+        accessible-role: text;
+        accessible-label: AiState.pack-title;
+        text: AiState.pack-title;
+        color: Theme.text;
+        font-size: Theme.font-md;
+        font-weight: Theme.weight-medium;
+    }
     HorizontalLayout {
         height: PcGrid.band;
         spacing: Theme.space-3;
-        Text {
+        if root.width < 420px: Rectangle { horizontal-stretch: 1; }
+        if root.width >= 420px: Text {
             horizontal-stretch: 1;
+            min-width: 0px;
             accessible-role: text;
             accessible-label: AiState.pack-title;
             text: AiState.pack-title;
@@ -696,6 +708,7 @@ component PacksBlock inherits VerticalLayout {
             font-size: Theme.font-md;
             font-weight: Theme.weight-medium;
             vertical-alignment: center;
+            overflow: elide;
         }
         if root.width >= 560px: Text {
             accessible-role: none;
@@ -713,6 +726,8 @@ component PacksBlock inherits VerticalLayout {
             picked(i) => { AiState.reader-picked(i); }
         }
         Button {
+            // Its words are never cut for the title or the select.
+            min-width: self.preferred-width;
             text: AiState.download-all-label;
             tip: AiState.pack-licence;
             kind: ButtonKind.primary;
@@ -1154,13 +1169,13 @@ component ServiceCard inherits Rectangle {
                             : Theme.text-muted;
                         font-size: Theme.font-xs;
                     }
-                    Text {
-                        accessible-role: none;
-                        text: root.card.cost;
-                        color: Theme.text-muted;
-                        font-size: Theme.font-xs;
-                        overflow: elide;
-                    }
+                }
+                Text {
+                    accessible-role: none;
+                    text: root.card.cost;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
                 }
             }
             if root.wide: ServiceActions { card: root.card; }
