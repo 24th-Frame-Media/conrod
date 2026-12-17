@@ -426,10 +426,6 @@ fn header(label: impl Into<slint::SharedString>) -> ReviewMenuRow {
     row("header", label, "", "", false, true, false, "")
 }
 
-fn note(text: impl Into<slint::SharedString>) -> ReviewMenuRow {
-    row("note", text, "", "", false, true, false, "")
-}
-
 fn divider() -> ReviewMenuRow {
     row("divider", "", "", "", false, true, false, "")
 }
@@ -455,6 +451,52 @@ fn choice(
     row(kind, label, hint, "", checked, true, false, id)
 }
 
+/// The words under a workflow choice in the stepper's menu: one line each, so
+/// they fit the menu. The pickers elsewhere keep the longer sentences.
+fn workflow_menu_hint(id: &str) -> String {
+    t(
+        match id {
+            "both" => "Cull soft frames, then read the keepers",
+            "cull" => "Cull soft frames; nothing is read",
+            _ => "Read every subject; no automatic culls",
+        },
+        None,
+        None,
+    )
+}
+
+/// The status line over the stepper's menu: what the marks have done to the
+/// files.
+fn step_status(state: &State) -> String {
+    apply_line(&ApplyLineInput {
+        auto_apply: album_flag(state, "auto_apply"),
+        status: Some(status_of(state)),
+        pick_label: album_str(state, "pick_label"),
+    })
+}
+
+/// Whether the album's job row lists this identify stage as one it does not
+/// run (`ocr`, `decision`, `vision`; the engine writes them as
+/// `identify:ocr` and so on).
+fn stage_off(state: &State, stage: &str) -> bool {
+    state
+        .job
+        .get("identify_off")
+        .and_then(Value::as_array)
+        .is_some_and(|off| {
+            off.iter().filter_map(Value::as_str).any(|key| {
+                key == stage || key.strip_prefix("identify:") == Some(stage)
+            })
+        })
+}
+
+/// A rule between two groups of rows, never leading the menu.
+fn rule(rows: &mut Vec<ReviewMenuRow>) {
+    if !rows.is_empty() {
+        rows.push(divider());
+    }
+}
+
 /// The stepper's menu (`Review.tsx:950-973`). `operations` is the shell's
 /// live operation list: a running stage rerun blocks the next one
 /// (`rerunBusy` in React).
@@ -464,13 +506,8 @@ fn step_items(state: &State, operations: &[String]) -> Vec<ReviewMenuRow> {
     let new_to_read = keeper_eligible(state);
     let stale = album_flag(state, "native_identify_stale").unwrap_or(false);
     let subject = subject_of(state);
-    let mut rows = vec![note(apply_line(&ApplyLineInput {
-        auto_apply: album_flag(state, "auto_apply"),
-        status: Some(status_of(state)),
-        pick_label: album_str(state, "pick_label"),
-    }))];
+    let mut rows = Vec::new();
     if identifying(state) {
-        rows.push(divider());
         rows.push(item(
             "watch_identify",
             t("Watch identification", None, None),
@@ -506,7 +543,7 @@ fn step_items(state: &State, operations: &[String]) -> Vec<ReviewMenuRow> {
         if stale {
             words.push(t("reader settings changed", None, None));
         }
-        rows.push(divider());
+        rule(&mut rows);
         rows.push(header(words.join(" · ")));
         if new_to_read > 0 {
             rows.push(item(
@@ -527,20 +564,20 @@ fn step_items(state: &State, operations: &[String]) -> Vec<ReviewMenuRow> {
             false,
         ));
     }
-    rows.push(divider());
+    rule(&mut rows);
     rows.push(header(t("Workflow", None, None)));
     for option in WORKFLOW_OPTIONS {
         rows.push(choice(
             "radio",
             &format!("workflow_{}", option.id),
             t(option.label, None, None),
-            t(option.hint, None, None),
+            workflow_menu_hint(option.id),
             workflow == option.id,
         ));
     }
     let rerun = rerun_items(state, operations);
     if !rerun.is_empty() {
-        rows.push(divider());
+        rule(&mut rows);
         rows.push(header(t("Run one step again", None, None)));
         rows.extend(rerun);
     }
@@ -570,12 +607,23 @@ fn rerun_items(state: &State, operations: &[String]) -> Vec<ReviewMenuRow> {
         if !offered {
             continue;
         }
+        // A stage the album switched off cannot run again: the row says why
+        // where its description would be.
+        let reason = match stage {
+            "identify"
+                if stage_off(state, "ocr") && stage_off(state, "decision") && stage_off(state, "vision") =>
+            {
+                Some(t("OCR, Decision and Vision are off", None, None))
+            }
+            "moments" if stage_off(state, "decision") => Some(t("Decision is off", None, None)),
+            _ => None,
+        };
         rows.push(item(
             &format!("rerun_{stage}"),
             rerun_label(Some(stage), vehicles),
-            rerun_hint(Some(stage)),
+            reason.clone().unwrap_or_else(|| rerun_hint(Some(stage))),
             "",
-            !stopped,
+            !stopped && reason.is_none(),
             false,
         ));
     }
@@ -1188,6 +1236,7 @@ impl ReviewCtl {
         ui.set_primary_enabled(enabled);
         ui.set_primary_export(kind == Primary::Export);
         ui.set_step_items(Self::publish(step_items(&state, &operations)));
+        ui.set_step_status(step_status(&state).into());
         ui.set_action_items(Self::publish(action_items(&state)));
         ui.set_manage_items(Self::publish(manage_items(&state)));
         ui.set_view_items(Self::publish(view_items(&state)));
@@ -2138,10 +2187,23 @@ mod tests {
         click_label(&app, "Processing pipeline");
         let ui = app.global::<ReviewTopState>();
         assert_eq!(ui.get_open_menu(), "steps");
-        // React's note is the menu's first line.
+        // React's note is the menu's header, once, and not one of its rows.
+        assert!(
+            ui.get_step_status().contains("applied to the files"),
+            "{}",
+            ui.get_step_status()
+        );
+        let rows = ui.get_step_items();
+        assert!(
+            (0..rows.row_count())
+                .filter_map(|at| rows.row_data(at))
+                .all(|row| row.kind != "note"),
+            "the status line is not drawn again among the rows"
+        );
         assert_eq!(
-            ui.get_step_items().row_data(0).unwrap().kind.as_str(),
-            "note"
+            rows.row_data(0).unwrap().kind.as_str(),
+            "header",
+            "no rule leads the menu"
         );
         click_label(&app, "Cull only");
         assert!(engine
@@ -2150,6 +2212,167 @@ mod tests {
             .any(|action| action == "update_job_settings"));
         let state = ctl.state();
         assert_eq!(workflow_of(&state), "cull");
+    }
+
+    /// The first row whose id starts with `id`.
+    fn row_of(app: &App, id: &str) -> ReviewMenuRow {
+        let rows = app.global::<ReviewTopState>().get_step_items();
+        (0..rows.row_count())
+            .filter_map(|at| rows.row_data(at))
+            .find(|row| row.id.starts_with(id))
+            .unwrap_or_else(|| panic!("no row {id}"))
+    }
+
+    #[test]
+    fn a_stage_the_album_switched_off_reads_disabled_with_its_reason() {
+        let (app, _engine, ctl) = bar(read_album());
+        ctl.push();
+        assert!(row_of(&app, "rerun_identify").enabled);
+        ctl.state().job["identify_off"] =
+            json!(["identify:ocr", "identify:decision", "identify:vision"]);
+        ctl.push();
+        let identify = row_of(&app, "rerun_identify");
+        assert!(!identify.enabled, "every reader is off");
+        assert_eq!(identify.hint, "OCR, Decision and Vision are off");
+        ctl.state().job["identify_off"] = json!(["decision"]);
+        ctl.push();
+        assert!(row_of(&app, "rerun_identify").enabled, "one reader is still on");
+    }
+
+    #[test]
+    fn the_workflow_choices_each_say_themselves_in_one_short_line() {
+        let (app, _engine, _ctl) = bar(read_album());
+        click_label(&app, "Processing pipeline");
+        for id in ["workflow_both", "workflow_cull", "workflow_identify"] {
+            let row = row_of(&app, id);
+            assert_eq!(row.kind, "radio");
+            assert!(
+                !row.hint.is_empty() && row.hint.chars().count() <= 44,
+                "{id}: {:?} fits a line of the menu",
+                row.hint
+            );
+        }
+    }
+
+    #[test]
+    fn no_row_of_the_stepper_menu_runs_past_its_row_or_the_plate() {
+        use i_slint_backend_testing::ElementHandle;
+        for theme in ["charcoal", "light"] {
+            let (app, _engine, ctl) = bar(read_album());
+            app.global::<crate::Theme>().set_name(theme.into());
+            ctl.state().job["identify_off"] = json!(["identify:decision"]);
+            ctl.push();
+            for size in [(1024.0, 700.0), (1440.0, 920.0)] {
+                app.window().set_size(LogicalSize::new(size.0, size.1));
+                click_label(&app, "Processing pipeline");
+                assert_eq!(app.global::<ReviewTopState>().get_open_menu(), "steps");
+                settle(&app);
+                let plate = ElementHandle::find_by_element_type_name(&app, "MenuPlate")
+                    .next()
+                    .expect("the open menu's plate");
+                let (pat, psize) = (plate.absolute_position(), plate.size());
+                assert!(
+                    pat.x >= 0.0 && pat.x + psize.width <= size.0 + 0.5,
+                    "{theme} {size:?}: the plate is inside the window across: {pat:?} {psize:?}"
+                );
+                assert!(
+                    pat.y >= 0.0 && pat.y + psize.height <= size.1 + 0.5,
+                    "{theme} {size:?}: the plate is inside the window down: {pat:?} {psize:?}"
+                );
+                assert!(psize.width >= 280.0 && psize.width <= 400.5, "{psize:?}");
+                assert_eq!(
+                    app.global::<crate::Theme>().get_raised().alpha(),
+                    255,
+                    "{theme}: the plate's fill is opaque"
+                );
+                let rows: Vec<_> =
+                    ElementHandle::find_by_element_type_name(&app, "MenuRowBody").collect();
+                assert!(rows.len() > 6, "the menu's rows are drawn");
+                for step in 0..2 {
+                    let list = ElementHandle::find_by_element_type_name(&app, "MenuList")
+                        .next()
+                        .expect("the list");
+                    let rows: Vec<_> =
+                        ElementHandle::find_by_element_type_name(&app, "MenuRowBody").collect();
+                    let top = rows
+                        .iter()
+                        .map(|row| row.absolute_position().y)
+                        .fold(f32::MAX, f32::min);
+                    assert!(
+                        (top - list.absolute_position().y).abs() <= 0.5,
+                        "{theme} {size:?}: step {step}: a fresh menu starts at its first row: {top} v {:?}",
+                        list.absolute_position()
+                    );
+                    // A refresh of the model and a pointer over a row leave it
+                    // where it was.
+                    if step == 0 {
+                        ctl.push();
+                    } else {
+                        app.window().dispatch_event(WindowEvent::PointerMoved {
+                            position: LogicalPosition::new(400.0, 100.0),
+                        });
+                    }
+                    settle(&app);
+                }
+                let rows: Vec<_> =
+                    ElementHandle::find_by_element_type_name(&app, "MenuRowBody").collect();
+                let line = ElementHandle::find_by_element_id(&app, "MenuRowBody::hint-line")
+                    .next()
+                    .expect("a hint line")
+                    .size()
+                    .height;
+                for row in &rows {
+                    let (at, rsize) = (row.absolute_position(), row.size());
+                    assert!(
+                        at.x >= pat.x - 0.5 && at.x + rsize.width <= pat.x + psize.width + 0.5,
+                        "{theme} {size:?}: a row is wider than its plate: {at:?} {rsize:?}"
+                    );
+                }
+                // The words of a row sit inside it, and a hint is two lines at
+                // the most.
+                for hint in ElementHandle::find_by_element_id(&app, "MenuRowBody::hint-text") {
+                    let (at, hsize) = (hint.absolute_position(), hint.size());
+                    if hsize.height <= 0.0 {
+                        continue;
+                    }
+                    assert!(hsize.height <= 2.0 * line + 0.5, "{theme}: a hint over two lines");
+                    let owner = rows
+                        .iter()
+                        .find(|row| {
+                            let (r, rs) = (row.absolute_position(), row.size());
+                            at.y >= r.y - 0.5
+                                && at.y <= r.y + rs.height
+                                && at.x >= r.x - 0.5
+                                && at.x <= r.x + rs.width
+                        })
+                        .expect("a hint lies in a row");
+                    let (r, rs) = (owner.absolute_position(), owner.size());
+                    assert!(
+                        at.y + hsize.height <= r.y + rs.height + 0.5
+                            && at.x + hsize.width <= r.x + rs.width + 0.5,
+                        "{theme} {size:?}: a hint runs past its row: {at:?} {hsize:?} in {r:?} {rs:?}"
+                    );
+                }
+                key(&app, Key::Escape);
+                assert_eq!(app.global::<ReviewTopState>().get_open_menu(), "");
+            }
+        }
+    }
+
+    #[test]
+    fn the_stepper_menu_is_walked_by_the_arrows_and_pressed_by_enter() {
+        let (app, _engine, _ctl) = bar(read_album());
+        click_label(&app, "Processing pipeline");
+        let ui = app.global::<ReviewTopState>();
+        key(&app, Key::DownArrow);
+        let first = ui.get_menu_cursor();
+        assert!(first >= 0, "the first arrow lands on a row");
+        key(&app, Key::DownArrow);
+        assert!(ui.get_menu_cursor() > first);
+        key(&app, Key::UpArrow);
+        assert_eq!(ui.get_menu_cursor(), first);
+        key(&app, Key::Escape);
+        assert_eq!(ui.get_open_menu(), "", "Esc closes it");
     }
 
     #[test]

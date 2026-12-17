@@ -25,7 +25,7 @@
 // press or Escape closes it, as `MenuDropdown.tsx:82-99` does. The native
 // `${package}` port of `anchoredMenu.mjs` is still a G1 follow-up.
 
-import { Theme } from "../theme.slint";
+import { Theme, ScrollBars } from "../theme.slint";
 import {
     Button, ButtonKind, Icon, IconButton, ScrollPane, Select, Skeleton, Slider, Spinner,
     SplitButton, TextField, TipArea,
@@ -99,6 +99,9 @@ export global ReviewTopState {
 
     /// The four menus' rows.
     in-out property <[ReviewMenuRow]> step-items;
+    /// The stepper menu's header: what the album's marks have done to the
+    /// files, one line or two.
+    in-out property <string> step-status: "";
     in-out property <[ReviewMenuRow]> action-items;
     in-out property <[ReviewMenuRow]> manage-items;
     in-out property <[ReviewMenuRow]> view-items;
@@ -126,6 +129,9 @@ export global ReviewTopState {
     /// The row the menu's keys are on (-1 for none yet): Up/Down move it,
     /// Enter or Space presses it, as the pointer would.
     in-out property <int> menu-cursor: -1;
+    /// The cursor was last moved by the arrow keys, so a row it reaches past the
+    /// cut is scrolled into view; a pointer never scrolls a menu.
+    in-out property <bool> keyed: false;
     /// The last command this bar asked for, for a test and the dev slot.
     in-out property <string> last-action: "";
 
@@ -308,18 +314,31 @@ component MenuRowBody inherits Rectangle {
     in property <bool> active: false;
     in property <bool> hovered: false;
     in property <bool> pressed: false;
+    /// The cursor came to this row: its place in the window and its height,
+    /// so the list can scroll it into view.
+    callback reveal(length, length);
+    changed active => {
+        if (self.active && ReviewTopState.keyed) { root.reveal(self.absolute-position.y, self.height); }
+    }
+    property <bool> actionable: root.data.kind == "item" || root.data.kind == "check" || root.data.kind == "radio";
+    // The mark of a ticked choice sits where React's checkbox does.
+    property <length> words-left: root.data.kind == "check" || root.data.kind == "radio" ? 36px : Theme.space-3;
+    property <length> badge-w: badge-plate.visible ? badge-plate.width + Theme.space-2 : 0px;
+    property <length> words-w: max(0px, root.width - root.words-left - root.badge-w - Theme.space-3);
+    // A hint wraps to two lines at the most, then elides.
+    property <length> hint-h: root.data.hint == "" ? 0px
+        : min(hint-text.preferred-height, 2 * hint-line.preferred-height);
     out property <length> wanted: root.data.kind == "divider" ? 9px
-        : root.data.kind == "header" ? 26px
+        : root.data.kind == "header" ? 28px
         : root.data.kind == "note" ? note-text.preferred-height + 16px
-        : root.data.hint == "" ? 32px : 46px;
+        : root.data.hint == "" ? 32px
+        : 2 * Theme.space-2 + 17px + 2px + root.hint-h;
     width: 100%;
     height: root.wanted;
     border-radius: Theme.radius-sm;
-    background: (root.data.kind == "item" || root.data.kind == "check" || root.data.kind == "radio") && root.data.enabled && root.pressed ? Theme.pressed
-        : (root.data.kind == "item" || root.data.kind == "check" || root.data.kind == "radio") && root.data.enabled && (root.hovered || root.active) ? Theme.hover
+    background: root.actionable && root.data.enabled && root.pressed ? Theme.pressed
+        : root.actionable && root.data.enabled && (root.hovered || root.active) ? Theme.hover
         : transparent;
-    // The mark of a ticked choice sits where React's checkbox does.
-    property <length> words-left: root.data.kind == "check" || root.data.kind == "radio" ? 36px : Theme.space-3;
 
     if root.data.kind == "divider": Rectangle {
         y: 4px;
@@ -330,7 +349,7 @@ component MenuRowBody inherits Rectangle {
     if root.data.kind == "header": Text {
         accessible-role: none;
         x: Theme.space-3;
-        y: 4px;
+        y: 6px;
         width: parent.width - 2 * Theme.space-3;
         height: 20px;
         text: root.data.label;
@@ -353,6 +372,13 @@ component MenuRowBody inherits Rectangle {
         color: Theme.text-muted;
         font-size: Theme.font-xs;
         wrap: word-wrap;
+    }
+    // One line of the hint's size, to count two lines by.
+    hint-line := Text {
+        opacity: 0;
+        accessible-role: none;
+        text: "Ag";
+        font-size: Theme.font-xs;
     }
     // The tick of a ticked choice.
     if root.data.kind == "check" || root.data.kind == "radio": Rectangle {
@@ -386,7 +412,7 @@ component MenuRowBody inherits Rectangle {
         accessible-role: none;
         x: root.words-left;
         y: Theme.space-2;
-        width: max(0px, parent.width - root.words-left - root.badge-w);
+        width: root.words-w;
         height: 17px;
         text: root.data.label;
         color: !root.data.enabled ? Theme.text-muted
@@ -397,23 +423,23 @@ component MenuRowBody inherits Rectangle {
         vertical-alignment: center;
         overflow: elide;
     }
-    if root.data.kind != "divider" && root.data.kind != "header" && root.data.hint != "": Text {
+    hint-text := Text {
+        visible: root.data.kind != "divider" && root.data.kind != "header" && root.data.kind != "note" && root.data.hint != "";
         accessible-role: none;
         x: root.words-left;
-        y: 25px;
-        width: max(0px, parent.width - root.words-left - root.badge-w);
-        height: 14px;
+        y: Theme.space-2 + 17px + 2px;
+        width: root.words-w;
+        height: root.hint-h;
         text: root.data.hint;
-        color: Theme.text-dim;
+        color: root.data.enabled ? Theme.text-dim : Theme.text-muted;
         font-size: Theme.font-xs;
-        vertical-alignment: center;
+        wrap: word-wrap;
         overflow: elide;
     }
-    property <length> badge-w: badge-plate.visible ? badge-plate.width + Theme.space-2 : 0px;
     badge-plate := Rectangle {
-        visible: root.data.badge != "";
+        visible: root.data.badge != "" && root.data.kind != "divider" && root.data.kind != "header";
         x: parent.width - self.width - Theme.space-3;
-        y: root.data.hint == "" ? (parent.height - self.height) / 2 : Theme.space-2 + 1px;
+        y: Theme.space-2 - 1px;
         width: badge-text.preferred-width + 2 * Theme.space-2;
         height: 18px;
         border-radius: Theme.radius-sm;
@@ -437,6 +463,7 @@ component MenuRowButton inherits Rectangle {
     in property <ReviewMenuRow> data;
     in property <bool> active: false;
     callback picked(string);
+    callback reveal(length, length);
     width: 100%;
     height: body.wanted;
     accessible-role: button;
@@ -451,6 +478,7 @@ component MenuRowButton inherits Rectangle {
         active: root.active;
         hovered: area.has-hover;
         pressed: area.pressed;
+        reveal(y, h) => { root.reveal(y, h); }
     }
     area := TouchArea {
         enabled: root.data.enabled;
@@ -464,6 +492,7 @@ component MenuRowCheck inherits Rectangle {
     in property <ReviewMenuRow> data;
     in property <bool> active: false;
     callback toggled(string, bool);
+    callback reveal(length, length);
     width: 100%;
     height: body.wanted;
     accessible-role: checkbox;
@@ -480,6 +509,7 @@ component MenuRowCheck inherits Rectangle {
         active: root.active;
         hovered: area.has-hover;
         pressed: area.pressed;
+        reveal(y, h) => { root.reveal(y, h); }
     }
     area := TouchArea {
         enabled: root.data.enabled;
@@ -493,6 +523,7 @@ component MenuRowRadio inherits Rectangle {
     in property <ReviewMenuRow> data;
     in property <bool> active: false;
     callback toggled(string, bool);
+    callback reveal(length, length);
     width: 100%;
     height: body.wanted;
     accessible-role: radio-button;
@@ -509,6 +540,7 @@ component MenuRowRadio inherits Rectangle {
         active: root.active;
         hovered: area.has-hover;
         pressed: area.pressed;
+        reveal(y, h) => { root.reveal(y, h); }
     }
     area := TouchArea {
         enabled: root.data.enabled;
@@ -532,6 +564,21 @@ component MenuList inherits ScrollPane {
     out property <length> wanted: list.preferred-height;
     callback picked(string);
     callback toggled(string, bool);
+    // The bar's track is clear of the rows' plates, and a cut edge fades into
+    // the menu's own plate.
+    gutter: max(0px, ScrollBars.band + Theme.space-2 - Theme.space-1);
+    edge-fade: true;
+    fade-color: Theme.raised;
+    fade-height: 20px;
+    // The keyboard cursor moved to a row below or above the cut: scroll it in.
+    function reveal(y: length, h: length) {
+        let top = y - content.absolute-position.y;
+        if (top + self.content-y < 0px) {
+            self.content-y = -top;
+        } else if (top + h + self.content-y > self.visible-height) {
+            self.content-y = self.visible-height - top - h;
+        }
+    }
     content := Rectangle {
         width: parent.width;
         height: list.preferred-height;
@@ -547,16 +594,19 @@ component MenuList inherits ScrollPane {
                     data: entry;
                     active: at == ReviewTopState.menu-cursor;
                     picked(id) => { root.picked(id); }
+                    reveal(y, h) => { root.reveal(y, h); }
                 }
                 if entry.kind == "check": MenuRowCheck {
                     data: entry;
                     active: at == ReviewTopState.menu-cursor;
                     toggled(id, on) => { root.toggled(id, on); }
+                    reveal(y, h) => { root.reveal(y, h); }
                 }
                 if entry.kind == "radio": MenuRowRadio {
                     data: entry;
                     active: at == ReviewTopState.menu-cursor;
                     toggled(id, on) => { root.toggled(id, on); }
+                    reveal(y, h) => { root.reveal(y, h); }
                 }
                 if entry.kind == "header" || entry.kind == "note" || entry.kind == "divider": MenuRowPlain {
                     data: entry;
@@ -564,6 +614,18 @@ component MenuList inherits ScrollPane {
             }
         }
     }
+}
+
+/// The plate every toolbar menu sits on: opaque, over everything under it, with
+/// the overlay shadow.
+component MenuPlate inherits Rectangle {
+    background: Theme.raised;
+    border-width: 1px;
+    border-color: Theme.border-strong;
+    border-radius: Theme.radius-md;
+    drop-shadow-blur: 24px;
+    drop-shadow-offset-y: 6px;
+    drop-shadow-color: Theme.light ? #00000033 : #00000099;
 }
 
 /// The Review toolbar, and the menus it opens.
@@ -592,6 +654,7 @@ export component ReviewTop inherits Rectangle {
     function open-id(id: string, up: bool) {
         ReviewTopState.open-menu = up ? id : "";
         ReviewTopState.menu-cursor = -1;
+        ReviewTopState.keyed = false;
         if (up) {
             menu-keys.focus();
         } else {
@@ -601,6 +664,7 @@ export component ReviewTop inherits Rectangle {
     function close-menus() {
         ReviewTopState.open-menu = "";
         ReviewTopState.menu-cursor = -1;
+        ReviewTopState.keyed = false;
         ReviewTopState.confirm-kind = "";
         ReviewTopState.renaming = false;
         ReviewTopState.closed();
@@ -899,10 +963,12 @@ export component ReviewTop inherits Rectangle {
                 return accept;
             }
             if (ReviewTopState.open-menu != "" && e.text == Key.DownArrow) {
+                ReviewTopState.keyed = true;
                 ReviewTopState.menu-key("down");
                 return accept;
             }
             if (ReviewTopState.open-menu != "" && e.text == Key.UpArrow) {
+                ReviewTopState.keyed = true;
                 ReviewTopState.menu-key("up");
                 return accept;
             }
@@ -929,21 +995,48 @@ export component ReviewTop inherits Rectangle {
     }
 
     // The stepper's menu: left-aligned under the pill (React's align="left").
-    if ReviewTopState.open-menu == "steps": Rectangle {
-        width: 320px;
-        property <length> wanted: steps-list.wanted + 2 * Theme.space-1;
+    // The album's status is its quiet header and stays put while the rows
+    // scroll under it.
+    if ReviewTopState.open-menu == "steps": MenuPlate {
+        width: min(400px, max(280px, root.width - 16px));
+        property <length> head-h: ReviewTopState.step-status == "" ? 0px
+            : status-text.preferred-height + 2 * Theme.space-2 + 1px;
+        property <length> wanted: self.head-h + steps-list.wanted + 2 * Theme.space-1;
         x: root.panel-x(steps-btn.x, self.width, false);
         y: root.panel-y(self.wanted);
         height: root.panel-h(self.wanted, self.y);
-        background: Theme.raised;
-        border-width: 1px;
-        border-color: Theme.border-strong;
-        border-radius: Theme.radius-md;
+        status-head := Rectangle {
+            x: 1px;
+            y: 1px;
+            width: parent.width - 2px;
+            height: parent.head-h;
+            clip: true;
+            border-top-left-radius: Theme.radius-md;
+            border-top-right-radius: Theme.radius-md;
+            background: Theme.raised;
+            status-text := Text {
+                accessible-role: text;
+                accessible-label: self.text;
+                x: Theme.space-1 + Theme.space-3;
+                y: Theme.space-2;
+                width: max(0px, parent.width - 2 * (Theme.space-1 + Theme.space-3));
+                height: self.preferred-height;
+                text: ReviewTopState.step-status;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+            }
+            Rectangle {
+                y: parent.height - 1px;
+                height: 1px;
+                background: Theme.border;
+            }
+        }
         steps-list := MenuList {
             x: Theme.space-1;
-            y: Theme.space-1;
+            y: status-head.y + status-head.height + Theme.space-1;
             width: parent.width - 2 * Theme.space-1;
-            height: parent.height - 2 * Theme.space-1;
+            height: parent.height - self.y - Theme.space-1;
             rows: ReviewTopState.step-items;
             picked(id) => {
                 ReviewTopState.open-menu = "";
@@ -954,16 +1047,12 @@ export component ReviewTop inherits Rectangle {
     }
 
     // The View menu: grouped and ordered by radio, right-aligned under it.
-    if ReviewTopState.open-menu == "view": Rectangle {
+    if ReviewTopState.open-menu == "view": MenuPlate {
         width: 280px;
         property <length> wanted: view-list.wanted + 2 * Theme.space-1;
         x: root.panel-x(view-btn.x + view-btn.width, self.width, true);
         y: root.panel-y(self.wanted);
         height: root.panel-h(self.wanted, self.y);
-        background: Theme.raised;
-        border-width: 1px;
-        border-color: Theme.border-strong;
-        border-radius: Theme.radius-md;
         view-list := MenuList {
             x: Theme.space-1;
             y: Theme.space-1;
@@ -979,16 +1068,12 @@ export component ReviewTop inherits Rectangle {
     }
 
     // The primary action's menu, right-aligned under its caret.
-    if ReviewTopState.open-menu == "actions": Rectangle {
+    if ReviewTopState.open-menu == "actions": MenuPlate {
         width: 340px;
         property <length> wanted: actions-list.wanted + 2 * Theme.space-1;
         x: root.panel-x(primary-btn.x + primary-btn.width, self.width, true);
         y: root.panel-y(self.wanted);
         height: root.panel-h(self.wanted, self.y);
-        background: Theme.raised;
-        border-width: 1px;
-        border-color: Theme.border-strong;
-        border-radius: Theme.radius-md;
         actions-list := MenuList {
             x: Theme.space-1;
             y: Theme.space-1;
@@ -1007,7 +1092,7 @@ export component ReviewTop inherits Rectangle {
     // replaces its rows in place, so the confirmation is the one React showed
     // from `window.confirm` / `window.prompt` / its Reset album dialog (L60
     // owns their native sheets).
-    if ReviewTopState.open-menu == "manage": Rectangle {
+    if ReviewTopState.open-menu == "manage": MenuPlate {
         width: 340px;
         property <length> wanted: ReviewTopState.confirm-kind != ""
             ? manage-confirm.preferred-height + 2 * Theme.space-3
@@ -1017,10 +1102,6 @@ export component ReviewTop inherits Rectangle {
         x: root.panel-x(shoot-btn.x + shoot-btn.width, self.width, true);
         y: root.panel-y(self.wanted);
         height: root.panel-h(self.wanted, self.y);
-        background: Theme.raised;
-        border-width: 1px;
-        border-color: Theme.border-strong;
-        border-radius: Theme.radius-md;
 
         manage-rows := MenuList {
             visible: ReviewTopState.confirm-kind == "" && !ReviewTopState.renaming;
