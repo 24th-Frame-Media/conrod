@@ -959,9 +959,9 @@ mod window_tests {
         let seen = Rc::new(RefCell::new(Vec::new()));
         let recorded = seen.clone();
         app.global::<Shell>().on_hotkey(move |verb, arg| recorded.borrow_mut().push((verb.to_string(), arg)));
-        let button = i_slint_backend_testing::ElementHandle::find_by_accessible_label(app, "Keeper")
+        let button = i_slint_backend_testing::ElementHandle::find_by_accessible_label(app, "Select several photos")
             .filter(|item| item.size().width > 0.0 && item.size().height > 0.0)
-            .next().expect("visible Keeper button");
+            .next().expect("visible Select button");
         let at = button.absolute_position();
         let size = button.size();
         click(app, at.x + size.width / 2.0, at.y + size.height / 2.0);

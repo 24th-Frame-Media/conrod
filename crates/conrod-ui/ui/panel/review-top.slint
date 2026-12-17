@@ -27,7 +27,7 @@
 
 import { Theme } from "../theme.slint";
 import {
-    Button, ButtonKind, Icon, ScrollPane, Select, Skeleton, Slider, Spinner,
+    Button, ButtonKind, Icon, IconButton, ScrollPane, Select, Skeleton, Slider, Spinner,
     SplitButton, TextField, TipArea,
 } from "../controls.slint";
 import { ReviewBodyState } from "review-body.slint";
@@ -813,6 +813,18 @@ export component ReviewTop inherits Rectangle {
                     value <=> ReviewTopState.cell;
                     changed(value) => { ReviewTopState.cell-changed(round(value)); }
                 }
+            }
+
+            // Multi-select mode: the same switch as the S key. A stacked grid
+            // cannot select several photos, so a press there says what to
+            // change instead of doing nothing.
+            select-btn := IconButton {
+                visible: !ReviewBodyState.plate;
+                icon: ReviewBodyState.picking ? @image-url("../icons/check.svg") : @image-url("../icons/square.svg");
+                label: @tr("Select several photos");
+                shortcut: "S";
+                active: ReviewBodyState.picking;
+                clicked => { ReviewBodyState.select-toggled(); }
             }
 
             // The primary split: what the album needs next, and the rest of

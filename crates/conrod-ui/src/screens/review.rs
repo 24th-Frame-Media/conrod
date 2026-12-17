@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The Review page body (`--page review`), lane L41: React's `useReview`
-//! model and decision loop, the decide strip and the sidebar filters.
+//! model and decision loop, the toolbar's Select button and the sidebar filters.
 //!
 //! What this owns, ported from `frontend/src/state/useReview.ts` and
 //! `frontend/src/screens/Review.tsx:279-657,1133-1400`:
@@ -1978,79 +1978,73 @@ impl ReviewCtl {
         }
     }
 
-    /// The decide strip: keeper, reject, stars, clear, select or details.
-    fn strip(&self, action: &str) {
-        match action {
-            "select" => {
-                if self.model.borrow().stacked() {
-                    if let Some(app) = self.app() {
-                        crate::toast(
-                            &app,
-                            &t(
-                                "Switch Group to Individual photos to select several photos.",
-                                None,
-                                None,
-                            ),
-                            false,
-                        );
-                    }
-                    return;
-                }
-                let on = {
-                    let mut model = self.model.borrow_mut();
-                    model.picking = !model.picking;
-                    model.picking
-                };
-                if let Some(app) = self.app() {
-                    app.global::<GridState>().set_selecting(on);
-                }
-                self.publish();
+    /// The toolbar's Select button and the S key's twin: multi-select mode on
+    /// or off, or a word on why a stacked grid cannot.
+    fn toggle_selecting(&self) {
+        if self.model.borrow().stacked() {
+            if let Some(app) = self.app() {
+                crate::toast(
+                    &app,
+                    &t(
+                        "Switch Group to Individual photos to select several photos.",
+                        None,
+                        None,
+                    ),
+                    false,
+                );
             }
-            "details" => {
-                if let Some(app) = self.app() {
-                    app.global::<Shell>().invoke_toggle_panel("insp".into());
-                    self.publish();
-                }
-            }
-            other => {
-                let frame = self
-                    .current()
-                    .and_then(|id| self.model.borrow().frame(id).cloned());
-                let values = match other {
-                    "keep" => {
-                        if frame.as_ref().is_some_and(|frame| frame.picked != 0) {
-                            MarkValues {
-                                picked: Some(false),
-                                ..MarkValues::default()
-                            }
-                        } else {
-                            strip_values(frame.as_ref(), "keep")
-                        }
+            return;
+        }
+        let on = {
+            let mut model = self.model.borrow_mut();
+            model.picking = !model.picking;
+            model.picking
+        };
+        if let Some(app) = self.app() {
+            app.global::<GridState>().set_selecting(on);
+        }
+        self.publish();
+    }
+
+    /// P and X on the current frame: keeper or reject, each undone by a
+    /// second press, with the decision, the toast and the advance in one path.
+    fn toggle_mark(&self, action: &str) {
+        let frame = self
+            .current()
+            .and_then(|id| self.model.borrow().frame(id).cloned());
+        let values = match action {
+            "keep" => {
+                if frame.as_ref().is_some_and(|frame| frame.picked != 0) {
+                    MarkValues {
+                        picked: Some(false),
+                        ..MarkValues::default()
                     }
-                    "cull" => {
-                        let excluded = frame.as_ref().is_some_and(|frame| {
-                            frame.rejected != 0
-                                || self
-                                    .model
-                                    .borrow()
-                                    .fact(frame.id)
-                                    .is_some_and(|fact| fact.cull.is_some())
-                        });
-                        MarkValues {
-                            rejected: Some(!excluded),
-                            ..MarkValues::default()
-                        }
-                    }
-                    stars => strip_values(frame.as_ref(), stars),
-                };
-                if other == "clear" {
-                    // A clear touches the stars too: the engine's rating
-                    // comes back, so the value goes even though it is null.
-                    self.mark_current_masked(values, Touched::ALL);
                 } else {
-                    self.mark_current(values);
+                    strip_values(frame.as_ref(), "keep")
                 }
             }
+            "cull" => {
+                let excluded = frame.as_ref().is_some_and(|frame| {
+                    frame.rejected != 0
+                        || self
+                            .model
+                            .borrow()
+                            .fact(frame.id)
+                            .is_some_and(|fact| fact.cull.is_some())
+                });
+                MarkValues {
+                    rejected: Some(!excluded),
+                    ..MarkValues::default()
+                }
+            }
+            stars => strip_values(frame.as_ref(), stars),
+        };
+        if action == "clear" {
+            // A clear touches the stars too: the engine's rating comes back,
+            // so the value goes even though it is null.
+            self.mark_current_masked(values, Touched::ALL);
+        } else {
+            self.mark_current(values);
         }
     }
 
@@ -2177,8 +2171,8 @@ impl ReviewCtl {
             // P / X from the root hotkeys: the strip's own toggle on the
             // current frame, whichever grid is showing (stacked or flat),
             // so the decision, the toast and the advance are one path.
-            "keep" => self.strip("keep"),
-            "cull" => self.strip("cull"),
+            "keep" => self.toggle_mark("keep"),
+            "cull" => self.toggle_mark("cull"),
             "pick-frame" => {
                 let id = arg as i64;
                 if self.can_act() && self.model.borrow().frame(id).is_some() {
@@ -2263,13 +2257,13 @@ impl ReviewCtl {
 
     // ---- what the tree draws ----------------------------------------
 
-    fn publish_frame(&self, app: &App, model: &Model, frame: Option<&Frame>) {
+    fn publish_frame(&self, app: &App, frame: Option<&Frame>) {
         let body = app.global::<ReviewBodyState>();
         if let Some(frame) = frame {
             crate::screens::inspector::follow_marks(frame);
         }
 
-        // The decide strip.
+        // The current frame.
         body.set_has_frame(frame.is_some());
         body.set_frame_name(
             frame
@@ -2283,11 +2277,6 @@ impl ReviewCtl {
                 .unwrap_or_default()
                 .into(),
         );
-        body.set_frame_picked(frame.is_some_and(|frame| frame.picked != 0));
-        body.set_frame_rejected(frame.is_some_and(|frame| {
-            frame.rejected != 0 || model.fact(frame.id).is_some_and(|fact| fact.cull.is_some())
-        }));
-        body.set_frame_stars(frame.map(review::frame_stars).unwrap_or(0) as i32);
         // The inspector follows the same committed frame as the strip: the
         // flat grid and the stack lead commit through here, while the pane
         // only ever heard its own burst thumbnails, so it lagged one frame
@@ -2322,7 +2311,7 @@ impl ReviewCtl {
             }
         }
         let model = self.model.borrow();
-        self.publish_frame(&app, &model, model.frame(id));
+        self.publish_frame(&app, model.frame(id));
     }
 
     fn publish(&self) {
@@ -2333,7 +2322,7 @@ impl ReviewCtl {
         let stacked = model.stacked();
         let frame = model.selected.and_then(|id| model.frame(id));
         let body = app.global::<ReviewBodyState>();
-        self.publish_frame(&app, &model, frame);
+        self.publish_frame(&app, frame);
         body.set_stacked(stacked);
         body.set_picking(model.picking);
         body.set_select_tip(
@@ -2349,8 +2338,6 @@ impl ReviewCtl {
             .into(),
         );
         let shell = app.global::<Shell>();
-        body.set_inspector_live(shell.get_insp_live());
-        body.set_inspector_open(shell.get_insp_live() && !shell.get_insp_hidden());
 
         // The bulk bar and the toolbar's selection counter.
         body.set_picked_count(model.picked.len() as i32);
@@ -3233,7 +3220,7 @@ fn wire(ctl: &Rc<ReviewCtl>) {
     let body = app.global::<ReviewBodyState>();
     {
         let ctl = ctl.clone();
-        body.on_decide(move |action| ctl.strip(&action));
+        body.on_select_toggled(move || ctl.toggle_selecting());
     }
     {
         let ctl = ctl.clone();
@@ -4266,7 +4253,7 @@ mod tests {
     }
 
     #[test]
-    fn the_decide_strip_wraps_and_stays_inside_a_900x620_window() {
+    fn the_select_button_sits_in_the_toolbar_inside_a_900x620_window() {
         let app = window();
         app.window().set_size(LogicalSize::new(900.0, 620.0));
         app.global::<AppState>().set_page("review".into());
@@ -4275,33 +4262,62 @@ mod tests {
         install_for_test(&app, Recorder::new(review()), 1);
         settle(&app);
 
-        let keeper = at(&app, "Keeper").expect("the Keeper button");
-        let reject = at(&app, "Reject").expect("the Reject button");
-        let select = at(&app, "Select").expect("the Select button");
-        let (window_w, window_h) = (900.0, 620.0);
-        for (name, (pos, size)) in [
-            ("Keeper", keeper),
-            ("Reject", reject),
-            ("Select", select),
-        ] {
-            assert!(
-                pos.x >= 0.0 && pos.x + size.width <= window_w + 0.5,
-                "{name} runs past the window's edge: {pos:?} {size:?}"
-            );
-            assert!(
-                pos.y >= 0.0 && pos.y + size.height <= window_h + 0.5,
-                "{name} falls below the window: {pos:?} {size:?}"
-            );
-        }
+        let (pos, size) = at(&app, "Select several photos").expect("the Select button");
         assert!(
-            keeper.0.y + keeper.1.height <= select.0.y + 0.5,
-            "the narrow strip wraps: Keeper and Reject on the first row, \
-             the stars and Select on the second"
+            pos.x >= 0.0 && pos.x + size.width <= 900.0 + 0.5,
+            "Select runs past the window's edge: {pos:?} {size:?}"
         );
-        assert_eq!(
-            keeper.0.y, reject.0.y,
-            "Keeper and Reject stay on one row at the minimum size"
+        let (primary, _) = at(&app, "Export")
+            .or_else(|| at(&app, "Suggest culls"))
+            .or_else(|| at(&app, "Accept all"))
+            .unwrap_or((pos, size));
+        assert!(
+            pos.y < 120.0 && primary.y < 120.0,
+            "Select is in the toolbar rows at the top, not a bar of its own: {pos:?}"
         );
+        let grid_top = at(&app, "Show").map(|(at, _)| at.y);
+        assert!(grid_top.is_none() || pos.y < grid_top.unwrap());
+        assert!(
+            at(&app, "Keeper").is_none() && at(&app, "Reject").is_none(),
+            "no decide strip is drawn over the grid"
+        );
+    }
+
+    #[test]
+    fn the_select_button_turns_multi_select_on_and_off_like_the_s_key() {
+        let (app, ctl) = page(Recorder::new(review()));
+        app.global::<ReviewTopState>().invoke_filters_changed(
+            "".into(),
+            "flat".into(),
+            "frame".into(),
+            2,
+        );
+        settle(&app);
+        assert!(!app.global::<GridState>().get_selecting());
+        click_label(&app, "Select several photos");
+        assert!(ctl.model.borrow().picking, "the button turned selecting on");
+        assert!(app.global::<GridState>().get_selecting());
+        assert!(
+            app.global::<ReviewBodyState>().get_picking(),
+            "and the button reads as on"
+        );
+        click_label(&app, "Select several photos");
+        assert!(!ctl.model.borrow().picking);
+        assert!(!app.global::<GridState>().get_selecting());
+    }
+
+    #[test]
+    fn the_select_button_on_a_stacked_grid_says_what_to_change() {
+        let (app, ctl) = page(Recorder::new(review()));
+        app.global::<ReviewTopState>().invoke_filters_changed(
+            "".into(),
+            "bursts".into(),
+            "frame".into(),
+            2,
+        );
+        settle(&app);
+        click_label(&app, "Select several photos");
+        assert!(!ctl.model.borrow().picking, "a stacked grid cannot select");
     }
 
     #[test]
@@ -4383,9 +4399,9 @@ mod tests {
         );
         settle(&app);
         assert_eq!(
-            app.global::<ReviewBodyState>().get_frame_stars(),
+            review::frame_stars(_ctl.model.borrow().frame(2).unwrap()),
             4,
-            "the strip follows the mark at once"
+            "the frame's stars follow the mark at once"
         );
 
         // The loupe's filmstrip is Review's current frame too.
@@ -4394,7 +4410,7 @@ mod tests {
         assert_eq!(
             app.global::<ReviewBodyState>().get_frame_name(),
             "IMG_0004.CR3",
-            "a frame picked in the loupe is the decide strip's frame"
+            "a frame picked in the loupe is Review's current frame"
         );
     }
 
@@ -4718,12 +4734,10 @@ mod tests {
     }
 
     #[test]
-    fn every_control_of_the_strip_and_the_filters_is_found_by_its_accessible_label() {
+    fn every_control_of_the_toolbar_and_the_filters_is_found_by_its_accessible_label() {
         let (app, _) = page(Recorder::new(review()));
         for label in [
-            "Keeper",
-            "Reject",
-            "Select",
+            "Select several photos",
             "Show",
             "Stars",
             "Colour label",
@@ -4744,12 +4758,13 @@ mod tests {
     }
 
     #[test]
-    fn the_keeper_button_picks_the_frame_optimistically_and_stores_it_once() {
+    fn the_keep_key_picks_the_frame_optimistically_and_stores_it_once() {
         let engine = Recorder::new(review());
         let (app, ctl) = page(engine.clone());
-        // No auto-advance: the strip must stay on the frame it decided.
+        // No auto-advance: the cursor must stay on the frame it decided.
         app.global::<ReviewBodyState>().set_auto_advance(false);
-        click_label(&app, "Keeper");
+        ctl.hotkey("keep", 0);
+        settle(&app);
         let model = ctl.model.borrow();
         let frame = model.frame(1).unwrap();
         assert_eq!(frame.picked, 1);
@@ -4758,7 +4773,29 @@ mod tests {
         assert_eq!(marks.len(), 1);
         assert_eq!(marks[0].0, 1);
         assert_eq!(marks[0].1.get("picked"), Some(&json!(true)));
-        assert_eq!(app.global::<ReviewBodyState>().get_frame_picked(), true);
+        ctl.hotkey("keep", 0);
+        settle(&app);
+        assert_eq!(
+            ctl.model.borrow().frame(1).unwrap().picked,
+            0,
+            "a second press undoes the keeper"
+        );
+    }
+
+    #[test]
+    fn the_reject_key_and_the_star_keys_mark_the_current_frame() {
+        let engine = Recorder::new(review());
+        let (app, ctl) = page(engine.clone());
+        app.global::<ReviewBodyState>().set_auto_advance(false);
+        ctl.hotkey("cull", 0);
+        settle(&app);
+        assert_ne!(ctl.model.borrow().frame(1).unwrap().rejected, 0);
+        ctl.hotkey("cull", 0);
+        settle(&app);
+        assert_eq!(ctl.model.borrow().frame(1).unwrap().rejected, 0, "X again clears it");
+        ctl.mark_stars(1, 3);
+        settle(&app);
+        assert_eq!(review::frame_stars(ctl.model.borrow().frame(1).unwrap()), 3);
     }
 
     #[test]
