@@ -1498,8 +1498,8 @@ fn install_inner(app: &App, demo_frames: Option<usize>, zoom_preset: Option<&str
         app.global::<LoupeState>().on_activity(move || idle.wake());
     }
 
-    // A wheel over the stage zooms about the pointer, softly: the factor is
-    // React's `exp(-deltaY * 0.0025)`.
+    // A wheel over the stage zooms about the pointer, softly, in as the wheel
+    // rolls away from you (`conrod_view::zoom::wheel_factor`).
     {
         let weak = app.as_weak();
         let shared = shared.clone();
@@ -1509,7 +1509,7 @@ fn install_inner(app: &App, demo_frames: Option<usize>, zoom_preset: Option<&str
             let Some(app) = weak.upgrade() else { return };
             {
                 let mut inner = lock(&shared);
-                let factor = ((-delta as f64) * 0.0025).exp();
+                let factor = conrod_view::zoom::wheel_factor(delta as f64);
                 inner.zoom.zoom_factor(factor, (x as f64, y as f64));
             }
             app.global::<LoupeState>().set_animate(false);
@@ -1942,6 +1942,43 @@ mod tests {
             position: LogicalPosition::new(0.0, 0.0),
         });
         app
+    }
+
+    #[test]
+    fn the_wheel_zooms_in_where_a_native_flickable_moves_its_content_toward_the_top() {
+        use slint::platform::WindowEvent;
+        use slint::LogicalPosition;
+        let app = page();
+        let _services = install(&app, Some(6), None, true);
+        let stage =
+            i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, "Photo stage")
+                .next()
+                .expect("the stage is named");
+        let at = stage.absolute_position();
+        let size = stage.size();
+        let over = LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height / 2.0);
+        let percent = || {
+            app.global::<crate::LoupeState>()
+                .get_zoom_percent()
+                .trim_end_matches('%')
+                .parse::<f32>()
+                .unwrap_or(0.0)
+        };
+        let wheel = |delta_y: f32| {
+            app.window().dispatch_event(WindowEvent::PointerMoved { position: over });
+            app.window().dispatch_event(WindowEvent::PointerScrolled {
+                position: over, delta_x: 0.0, delta_y,
+            });
+        };
+        // The delta a native page would scroll up on goes first, so there is
+        // room to zoom in; the opposite one then zooms back out.
+        let up = if crate::testing::native_content_shift(120.0) > 0.0 { 120.0 } else { -120.0 };
+        let start = percent();
+        wheel(up);
+        let zoomed = percent();
+        assert!(zoomed > start, "the wheel that scrolls a native page up zooms in: {start}% -> {zoomed}%");
+        wheel(-up);
+        assert!(percent() < zoomed, "the other way zooms out");
     }
 
     #[test]

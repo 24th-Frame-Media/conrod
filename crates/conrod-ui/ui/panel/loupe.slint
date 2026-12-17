@@ -188,6 +188,8 @@ export component Loupe inherits Rectangle {
     in property <bool> scale-over-one: false;
     /// A frame exists and there is a grid to go back to: G and the button.
     in property <bool> closable: false;
+    /// What the wheel trace calls this surface.
+    in property <string> trace-name: "loupe";
     /// A compare pane: the stage keeps its picture, its boxes and its
     /// gestures, but the page owns the keys and the tools (Compare has one
     /// shared zoom bar and one key handler for every pane).
@@ -392,6 +394,7 @@ export component Loupe inherits Rectangle {
         }
         clicked => { if (!self.dragging) { root.toggle-zoom(self.mouse-x, self.mouse-y); } }
         double-clicked => { root.double-click(self.mouse-x, self.mouse-y); }
+            Diag.wheel(root.trace-name, e.delta-x, e.delta-y, e.delta-y > 0 ? "zoom in" : "zoom out");
         scroll-event(e) => {
             if (e.delta-y == 0px) { return reject; }
             root.wheel(e.delta-y / 1px, self.mouse-x, self.mouse-y);
@@ -573,9 +576,11 @@ export component LoupePage inherits Rectangle {
         }
     }
 
-    // Back to the grid, when there is one: React's Grid button and G, at
-    // the stage's top left (`.loupe-close`, `screens.css:474`).
-    if LoupeState.closable: StagePill {
+    // The stage's top-left row: back to the grid, when there is one (an x
+    // with Esc; G still goes back and is no longer advertised here), then
+    // the keeper or rejected pill beside it (`.loupe-state`,
+    // `screens.css:477-480`), which follows the control's real width.
+    HorizontalLayout {
         x: Theme.space-3;
         y: Theme.space-3;
         text: @tr("Grid");

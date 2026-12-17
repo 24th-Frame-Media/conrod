@@ -13,7 +13,7 @@
 // answered by src/screens/stacks_ctl.rs: this file draws what it is given.
 
 import { Theme } from "../theme.slint";
-import { Button, ButtonKind, Loading, LoadingSize, ScrollBand, TipArea } from "../controls.slint";
+import { Button, ButtonKind, Diag, Loading, LoadingSize, ScrollBand, TipArea } from "../controls.slint";
 import { Thumb, ThumbCell } from "thumb-cell.slint";
 import { BurstFilmstrip, FilmFrame } from "filmstrip.slint";
 
@@ -645,6 +645,7 @@ export component StackGrid inherits Rectangle {
         TouchArea {
             scroll-event(e) => {
                 if (e.delta-y == 0px) { return reject; }
+                Diag.wheel("stacks", e.delta-x, e.delta-y, e.delta-y > 0 ? "scroll up" : "scroll down");
                 StacksState.wheel-scroll(-e.delta-y);
                 return accept;
             }

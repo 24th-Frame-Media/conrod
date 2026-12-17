@@ -13,7 +13,7 @@
 // the wheel and the band all land in one place.
 
 import { Theme } from "../theme.slint";
-import { ScrollBand } from "../controls.slint";
+import { Diag, ScrollBand } from "../controls.slint";
 import { CellRow, GridPlace, ThumbCell } from "thumb-cell.slint";
 
 /// What the sheet draws and what its keys, pointer and band come to. Rust
@@ -141,6 +141,7 @@ export component PhotoGrid inherits Rectangle {
         TouchArea {
             scroll-event(e) => {
                 if (e.delta-y == 0px) { return reject; }
+                Diag.wheel("grid", e.delta-x, e.delta-y, e.modifiers.control ? (e.delta-y > 0 ? "cells bigger" : "cells smaller") : (e.delta-y > 0 ? "scroll up" : "scroll down"));
                 GridState.wheel(-e.delta-y, e.modifiers.control);
                 return accept;
             }

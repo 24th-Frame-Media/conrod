@@ -16,6 +16,14 @@ import { ChromeKeys, Keys } from "globals.slint";
 // pointer (a `TipArea`) and drawn by the window over everything (a
 // `TipLayer`): it watches `serial`, which moves on every show and every
 // hide, so the same words twice running still show.
+/// Every wheel event a custom surface takes, for `CONROD_UI_TRACE=1`: the
+/// surface, the event's deltas as Slint reports them, and what it did. The
+/// Rust side logs it, a line a surface per 100 ms; with tracing off nothing
+/// listens.
+export global Diag {
+    callback wheel(string, length, length, string);
+}
+
 export global Tips {
     out property <string> text;
     out property <length> x;
@@ -1732,7 +1740,10 @@ export component Slider inherits Rectangle {
             if (!root.enabled) { return reject; }
             let d = e.delta-y != 0 ? e.delta-y : e.delta-x;
             if (d == 0) { return reject; }
-            root.bump(d > 0 ? -root.step : root.step);
+            // Rolled away from you (a native page scrolls up) is more, as a
+            // SpinBox takes it.
+            Diag.wheel(root.label, e.delta-x, e.delta-y, d > 0 ? "more" : "less");
+            root.bump(d > 0 ? root.step : -root.step);
             return accept;
         }
     }
@@ -3345,6 +3356,7 @@ export component ScrollBand inherits TouchArea {
     }
     moved => {
         if (root.dragging && self.pressed) {
+            Diag.wheel(root.label, e.delta-x, e.delta-y, e.delta-y > 0 ? "scroll up" : e.delta-y < 0 ? "scroll down" : e.delta-x > 0 ? "scroll left" : "scroll right");
             root.want = root.bar-drag(root.span, root.max, root.from, root.along - root.press-at);
             root.pending = true;
         }

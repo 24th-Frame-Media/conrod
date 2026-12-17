@@ -128,6 +128,7 @@ component ComparePaneView inherits Rectangle {
         reduced-motion: false;
         scale-over-one: !root.pane.at-fit;
         closable: false;
+        trace-name: "compare";
         activated => { CompareState.focus-pane(root.index); }
         wheel(delta, x, y) => { CompareState.pane-wheel(root.index, delta, x, y); }
         pan(dx, dy) => { CompareState.pane-pan(root.index, dx, dy); }

@@ -222,12 +222,27 @@ pub fn effective(asked: f64, cell: (f64, f64), image: (f64, f64)) -> f64 {
     (cell.0 / image.0).min(cell.1 / image.1).min(1.0)
 }
 
+/// The zoom a wheel notch asks for, from the delta Slint reports. Slint's
+/// delta is positive when the wheel is rolled away from you (the gesture that
+/// scrolls a page up), and that zooms in, as it does in a browser or a photo
+/// viewer.
+pub fn wheel_factor(delta: f64) -> f64 {
+    (delta * 0.0025).exp()
+}
+
 /// One axis of a touchpad's pan: the view's centre along a `frame` of image
 /// pixels, `shown` of them in view, moved `by` image pixels the way the content
 /// goes. The pan stops at the frame's edge; a centre already past the edge is
 /// never pulled back in a jump.
 pub fn wheel_pan(centre: f64, by: f64, shown: f64, frame: f64) -> f64 {
     if shown >= frame {
+    #[test]
+    fn a_wheel_rolled_away_zooms_in_and_the_other_way_zooms_out() {
+        assert!(super::wheel_factor(120.0) > 1.0);
+        assert!(super::wheel_factor(-120.0) < 1.0);
+        assert_eq!(super::wheel_factor(0.0), 1.0);
+    }
+
         return centre;
     }
     let (low, high) = (shown / 2.0, frame - shown / 2.0);

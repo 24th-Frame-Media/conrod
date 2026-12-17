@@ -36,6 +36,42 @@ pub fn window() -> App {
     app
 }
 
+slint::slint! {
+    export component NativeFlick inherits Window {
+        width: 200px;
+        height: 200px;
+        in-out property <length> shown-y <=> f.viewport-y;
+        f := Flickable {
+            viewport-height: 2000px;
+            viewport-width: 200px;
+            viewport-y: -500px;
+        }
+    }
+}
+
+/// What Slint's own Flickable does with one wheel event: how far its content
+/// moved down the screen (positive) or up (negative). A page whose content
+/// moves down is scrolling toward the top of the document. Every custom wheel
+/// surface is held to this, not to a convention of its own.
+pub fn native_content_shift(delta_y: f32) -> f32 {
+    backend();
+    let flick = NativeFlick::new().expect("the reference window builds");
+    flick.show().expect("the reference window shows");
+    let position = slint::LogicalPosition::new(100.0, 100.0);
+    flick
+        .window()
+        .dispatch_event(slint::platform::WindowEvent::PointerMoved { position });
+    let before = flick.get_shown_y();
+    flick
+        .window()
+        .dispatch_event(slint::platform::WindowEvent::PointerScrolled {
+            position,
+            delta_x: 0.0,
+            delta_y,
+        });
+    flick.get_shown_y() - before
+}
+
 /// The fixture literals no UI or controller code may carry (L80): the mock
 /// album and frame names. They live in `bridge/mock.rs` (`FIXTURE_*`
 /// constants) and reach screens through the model; a literal here means a

@@ -15,7 +15,7 @@
 // it, the keeper/cull mark over it. `StripCell` draws both.
 
 import { Theme } from "../theme.slint";
-import { DragEdge, Icon, DecisionPill, Loading, LoadingSize } from "../controls.slint";
+import { DragEdge, Diag, Icon, DecisionPill, Loading, LoadingSize } from "../controls.slint";
 
 /// One frame of a strip: its row's identity, the picture in hand (empty until
 /// its thumbnail lands), and the marks a cull shows.
@@ -244,6 +244,7 @@ export component BurstFilmstrip inherits Rectangle {
         scroll-event(e) => {
             let by = e.delta-x != 0px ? e.delta-x : (e.modifiers.shift ? e.delta-y : 0px);
             if (by == 0px) { return reject; }
+            Diag.wheel("burst strip", e.delta-x, e.delta-y, by > 0 ? "strip toward the first" : "strip toward the last");
             strip.content-x = clamp(strip.content-x + by,
                 min(0px, strip.width - strip.content-width), 0px);
             return accept;
@@ -449,6 +450,7 @@ export component Filmstrip inherits Rectangle {
         // its page.
         scroll-event(e) => {
             let by = e.delta-x != 0px ? e.delta-x : e.delta-y;
+            Diag.wheel("filmstrip", e.delta-x, e.delta-y, by > 0 ? "strip toward the first" : "strip toward the last");
             if (by == 0px) { return reject; }
             strip.content-x = clamp(strip.content-x + by,
                 min(0px, strip.width - strip.content-width), 0px);

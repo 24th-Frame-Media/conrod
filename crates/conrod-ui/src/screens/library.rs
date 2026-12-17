@@ -1782,6 +1782,25 @@ mod tests {
     }
 
     #[test]
+    fn the_wheel_over_the_size_slider_grows_where_a_native_flickable_moves_toward_the_top() {
+        let app = page_sized(1440.0, 920.0);
+        let (at, size) = at(&app, "Thumbnail size").expect("the slider");
+        let over = LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height / 2.0);
+        let state = app.global::<crate::LibraryState>();
+        // The delta a native page would scroll up on is the "bigger" one; go
+        // toward the room there is first.
+        let bigger = if crate::testing::native_content_shift(120.0) > 0.0 { 120.0 } else { -120.0 };
+        let order = if state.get_cell_index() > 2 { [-bigger, bigger] } else { [bigger, -bigger] };
+        for delta in order {
+            let before = state.get_cell_index();
+            wheel(&app, over, delta);
+            assert!(state.get_cell_index() != before, "a wheel of {delta} moved the slider");
+            assert_eq!(state.get_cell_index() > before, delta == bigger,
+                "the slider grows when the wheel moves a native page toward its top");
+        }
+    }
+
+    #[test]
     fn the_cover_size_icon_is_centred_on_the_slider() {
         use i_slint_backend_testing::ElementHandle;
         for (width, height) in [(1440.0, 920.0), (1024.0, 700.0), (900.0, 620.0)] {

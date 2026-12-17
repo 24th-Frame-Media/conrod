@@ -1606,16 +1606,30 @@ mod tests {
 
     fn lone_frames_grid() -> (App, Rc<StacksCtl>) {
         let app = window();
-        app.window().set_size(slint::LogicalSize::new(1440.0, 920.0));
+        app.window().set_size(slint::LogicalSize::new(900.0, 620.0));
         app.global::<crate::AppState>().set_page("stacks-demo".into());
-        let mut loose = frame(9, 0, 0.9);
-        loose.burst_key = None;
         let payload = Review {
-            frames: vec![frame(1, 1, 0.9), frame(2, 1, 0.8), frame(3, 1, 0.7), loose],
+            frames: (1..=800).map(|id| frame(id, (id - 1) / 4 + 1, 0.9)).collect(),
             ..Review::default()
         };
         let ctl = install_review(&app, payload, None, None);
-        (app, ctl)
+        let card = ctl.cards.row_data(0).unwrap();
+        let position = LogicalPosition::new(card.x + 30.0, card.y + 70.0);
+        let wheel = |delta_y| {
+            app.window().dispatch_event(WindowEvent::PointerMoved { position });
+            app.window().dispatch_event(WindowEvent::PointerScrolled {
+                position, delta_x: 0.0, delta_y,
+            });
+        };
+        wheel(-600.0);
+        for delta in [120.0, -120.0] {
+            let before = ctl.scroll.get();
+            wheel(delta);
+            let content = before - ctl.scroll.get();
+            let native = crate::testing::native_content_shift(delta);
+            assert!(content != 0.0 && content.signum() == native.signum(),
+                "a wheel of {delta} moved the wall's content {content}; a native Flickable moves {native}");
+        }
     }
 
     fn double_click(app: &App, at: LogicalPosition) {
@@ -1637,7 +1651,9 @@ mod tests {
                 frame(10, 0, 0.9),
             ],
             ..Review::default()
-        }
+        };
+        let ctl = install_review(&app, payload, None, None);
+        (app, ctl)
     }
 
     fn grid() -> (App, Rc<StacksCtl>) {
@@ -1648,6 +1664,11 @@ mod tests {
         (app, ctl)
     }
 
+        assert_eq!(ctl.selected.get(), 9);
+        assert_eq!(app.global::<crate::Shell>().get_review_view().as_str(), "grid");
+        press(&app, Key::Return);
+        assert_eq!(app.global::<crate::Shell>().get_review_view().as_str(), "loupe");
+        assert_eq!(ctl.selected.get(), 9);
     fn press(app: &App, key: Key) {
         let text: SharedString = key.into();
         app.window()
@@ -1660,9 +1681,9 @@ mod tests {
         app.window().dispatch_event(WindowEvent::KeyPressed {
             text: Key::Shift.into(),
         });
-        press(app, key);
-        app.window().dispatch_event(WindowEvent::KeyReleased {
-            text: Key::Shift.into(),
+        app.window().dispatch_event(WindowEvent::PointerReleased {
+            position: centre,
+            button: PointerEventButton::Left,
         });
     }
 

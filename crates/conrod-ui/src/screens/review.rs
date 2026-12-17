@@ -4876,6 +4876,25 @@ mod tests {
         let ctl = install_for_test(&app, Recorder::new(review()), 1);
         settle(&app);
         let body = app.global::<ReviewBodyState>();
+        assert!(body.get_has_frame(), "the strip has its frame");
+        assert_eq!(body.get_frame_name().as_str(), "IMG_0001.CR3");
+        assert!(
+            app.global::<crate::StacksState>().get_count() > 0,
+            "the stack grid is populated"
+        );
+        // Landing on Review re-reads and republishes (the shell's
+        // review-entered), restoring the strip after a lost selection.
+        ctl.model.borrow_mut().selected = None;
+        ctl.publish();
+        assert!(!body.get_has_frame());
+        // `set_page` updates AppState before it invokes review-entered; the
+        // hidden-page gate therefore sees the page already on Review.
+        app.global::<AppState>().set_page("review".into());
+        app.global::<Shell>().invoke_review_entered();
+        assert!(body.get_has_frame(), "entering Review republishes the strip");
+        assert_eq!(body.get_frame_name().as_str(), "IMG_0001.CR3");
+    }
+
     #[test]
     fn a_double_click_on_a_frame_with_no_burst_opens_the_loupe_on_it() {
         use i_slint_backend_testing::ElementHandle;
@@ -4913,25 +4932,6 @@ mod tests {
         }
         assert_eq!(app.global::<Shell>().get_review_view().as_str(), "loupe");
         assert_eq!(ctl.current(), Some(8), "the loupe opens on the frame that was double-clicked");
-    }
-
-        assert!(body.get_has_frame(), "the strip has its frame");
-        assert_eq!(body.get_frame_name().as_str(), "IMG_0001.CR3");
-        assert!(
-            app.global::<crate::StacksState>().get_count() > 0,
-            "the stack grid is populated"
-        );
-        // Landing on Review re-reads and republishes (the shell's
-        // review-entered), restoring the strip after a lost selection.
-        ctl.model.borrow_mut().selected = None;
-        ctl.publish();
-        assert!(!body.get_has_frame());
-        // `set_page` updates AppState before it invokes review-entered; the
-        // hidden-page gate therefore sees the page already on Review.
-        app.global::<AppState>().set_page("review".into());
-        app.global::<Shell>().invoke_review_entered();
-        assert!(body.get_has_frame(), "entering Review republishes the strip");
-        assert_eq!(body.get_frame_name().as_str(), "IMG_0001.CR3");
     }
 
     #[test]

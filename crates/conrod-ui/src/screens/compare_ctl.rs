@@ -850,7 +850,7 @@ fn install_inner(
                 let mut inner = lock(&shared);
                 if let Some(pane) = inner.panes.get_mut(index as usize) {
                     pane.animate = false;
-                    let factor = ((-delta as f64) * 0.0025).exp();
+                    let factor = conrod_view::zoom::wheel_factor(delta as f64);
                     pane.zoom.zoom_factor(factor, (x as f64, y as f64));
                 }
                 adopt(&mut inner, index as usize);

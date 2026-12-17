@@ -74,6 +74,34 @@ impl Drop for TraceGuard {
 
 /// Start the window's gap timer and posted probe; `None` (and no thread) when
 /// tracing is off. The caller holds the guard for the window's lifetime.
+/// One wheel line, or none when the surface logged within the last 100 ms.
+fn wheel_line(
+    last: &mut std::collections::HashMap<String, Instant>,
+    now: Instant,
+    {
+        let mut last = std::collections::HashMap::new();
+        app.global::<crate::Diag>().on_wheel(move |surface, dx, dy, action| {
+            if let Some(line) = wheel_line(&mut last, Instant::now(), &surface, dx, dy, &action) {
+                eprintln!("{line}");
+            }
+        });
+    }
+    surface: &str,
+    dx: f32,
+    dy: f32,
+    action: &str,
+) -> Option<String> {
+    if let Some(before) = last.get(surface) {
+        if now.duration_since(*before) < Duration::from_millis(100) {
+            return None;
+        }
+    }
+    last.insert(surface.to_string(), now);
+    Some(format!(
+        "Conrod trace: wheel surface={surface} dx={dx} dy={dy} -> {action}"
+    ))
+}
+
 pub fn install(app: &App) -> Option<TraceGuard> {
     if !enabled() {
         return None;
@@ -190,6 +218,28 @@ impl TraceSpan {
                 label,
                 page: String::new(),
                 started: Instant::now(),
+    #[test]
+    fn a_surface_logs_at_most_one_wheel_line_in_a_hundred_milliseconds() {
+        let mut last = std::collections::HashMap::new();
+        let start = Instant::now();
+        let first = wheel_line(&mut last, start, "loupe", 0.0, 120.0, "zoom in");
+        assert_eq!(
+            first.as_deref(),
+            Some("Conrod trace: wheel surface=loupe dx=0 dy=120 -> zoom in")
+        );
+        assert!(wheel_line(&mut last, start + Duration::from_millis(40), "loupe", 0.0, 120.0, "zoom in").is_none());
+        assert!(
+            wheel_line(&mut last, start + Duration::from_millis(40), "grid", 0.0, -120.0, "scroll down").is_some(),
+            "another surface has its own clock"
+        );
+        assert!(wheel_line(&mut last, start + Duration::from_millis(120), "loupe", 0.0, 120.0, "zoom in").is_some());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
                 on: false,
             };
         }

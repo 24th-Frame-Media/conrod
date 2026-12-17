@@ -1072,6 +1072,30 @@ mod tests {
     }
 
     #[test]
+    fn the_wheel_follows_a_native_flickable_for_scrolling_and_for_the_ctrl_cell_size() {
+        let (app, ctl) = grid(400);
+        wheel(&app, 100.0, 100.0, -900.0);
+        for delta in [120.0, -120.0] {
+            let before = ctl.scroll.get();
+            wheel(&app, 100.0, 100.0, delta);
+            let content = before - ctl.scroll.get();
+            let native = crate::testing::native_content_shift(delta);
+            assert!(content != 0.0 && content.signum() == native.signum(),
+                "a wheel of {delta} moved the grid's content {content}; a native Flickable moves {native}");
+        }
+        app.window().dispatch_event(WindowEvent::KeyPressed { text: Key::Control.into() });
+        for delta in [120.0, -120.0] {
+            let before = ctl.cell.get();
+            wheel(&app, 100.0, 100.0, delta);
+            let native = crate::testing::native_content_shift(delta);
+            assert!(ctl.cell.get() != before, "a ctrl wheel of {delta} stepped the cell size");
+            assert_eq!(ctl.cell.get() > before, native > 0.0,
+                "cells grow when the wheel moves a native page toward its top");
+        }
+        app.window().dispatch_event(WindowEvent::KeyReleased { text: Key::Control.into() });
+    }
+
+    #[test]
     fn ctrl_wheel_steps_the_cell_size_within_its_steps() {
         let (_app, ctl) = grid(40);
         assert_eq!(ctl.cell.get(), grid::STEPS[3], "the demo's opening step");
