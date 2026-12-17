@@ -306,6 +306,13 @@ fn make_db(frames: usize, images: &Library, os: &str) -> Db {
     let mut dets = Vec::with_capacity(count);
     for i in 0..count {
         let [make, model, colour, team, no, plate] = CARS[i % CARS.len()];
+        // A few cars carry several colours, so the split swatch has something
+        // to draw: two, and three.
+        let colour = match i % 8 {
+            1 => "white, red",
+            5 => "black / yellow / blue",
+            _ => colour,
+        };
         // Burst 2 is all soft (two stars or less) and has no engine pick.
         let soft = i / 5 == 2;
         let id = FIRST_ID + i as i64;
@@ -393,7 +400,7 @@ fn make_db(frames: usize, images: &Library, os: &str) -> Db {
             "cull_reason": if rating < 0.6 { Some("Motion blur") } else { None },
             "rating": rating,
             "rating_verdict": if rating >= 0.8 { "good" } else if rating >= 0.6 { "fair" } else { "poor" },
-            "sharp_end": if i % 3 == 0 { "subject" } else { "even" },
+            "sharp_end": if i % 3 != 0 { "even" } else if i % 2 == 0 { "left" } else { "right" },
             "attributes": if read {
                 json!({ "make": make, "model": model, "colour": colour, "team": team, "race_number": no, "plate": plate }).to_string()
             } else {
