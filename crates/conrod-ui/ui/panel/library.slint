@@ -761,6 +761,7 @@ component ScreenBar inherits Rectangle {
             // (audit R5): the bar wraps to two rows there and every control
             // narrows to fit its row, instead of the slider disappearing.
             if LibraryState.has-albums: HorizontalLayout {
+                cross-axis-alignment: center;
                 spacing: Theme.space-2;
                 alignment: center;
                 Icon {

@@ -1782,6 +1782,34 @@ mod tests {
     }
 
     #[test]
+    fn the_cover_size_icon_is_centred_on_the_slider() {
+        use i_slint_backend_testing::ElementHandle;
+        for (width, height) in [(1440.0, 920.0), (1024.0, 700.0), (900.0, 620.0)] {
+            let app = page_sized(width, height);
+            settle(&app);
+            let (slider_at, slider_size) = at(&app, "Thumbnail size").expect("the slider");
+            let slider_centre = slider_at.y + slider_size.height / 2.0;
+            // The icon is the Icon just left of the slider, on its row.
+            let icons: Vec<_> = ElementHandle::find_by_element_type_name(&app, "Icon")
+                .filter(|icon| {
+                    let (at, size) = (icon.absolute_position(), icon.size());
+                    let gap = slider_at.x - (at.x + size.width);
+                    (0.0..16.0).contains(&gap)
+                        && at.y < slider_at.y + slider_size.height
+                        && at.y + size.height > slider_at.y
+                })
+                .collect();
+            assert_eq!(icons.len(), 1, "one icon beside the slider at {width}x{height}");
+            let (at, size) = (icons[0].absolute_position(), icons[0].size());
+            assert!(
+                ((at.y + size.height / 2.0) - slider_centre).abs() <= 0.5,
+                "the icon's centre {} is the slider's {slider_centre} at {width}x{height}",
+                at.y + size.height / 2.0
+            );
+        }
+    }
+
+    #[test]
     fn at_900_the_slider_stays_and_no_card_clips_off_the_right() {
         let app = page_sized(900.0, 620.0);
         let state = app.global::<LibraryState>();

@@ -283,6 +283,7 @@ component DetTab inherits Rectangle {
     border-radius: Theme.radius-sm;
     background: root.active ? Theme.surface : (area.has-hover ? Theme.hover : transparent);
     HorizontalLayout {
+        cross-axis-alignment: center;
         alignment: center;
         spacing: 4px;
         padding-left: 2px;
@@ -928,6 +929,7 @@ export component DetectionsPanel inherits Rectangle {
         // The header: the title and total, then the subject tabs.
         VerticalLayout {
             spacing: Theme.space-2;
+                cross-axis-alignment: center;
             HorizontalLayout {
                 Text {
                     horizontal-stretch: 1;
