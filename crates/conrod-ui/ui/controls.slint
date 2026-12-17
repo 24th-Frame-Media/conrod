@@ -3426,6 +3426,11 @@ export component ScrollPane {
     /// draws) or stays fully drawn with its track.
     in property <bool> fades: false;
     in property <length> band-width: ScrollBars.band;
+    /// Room kept clear on the right for the bar, so boxed content ends
+    /// before its track instead of running under it. Always reserved, so the
+    /// content never reflows when the bar comes or goes. The pane's
+    /// `visible-width` is what is left of it.
+    in property <length> gutter: 0px;
     in property <length> bar-track-inset: 2px;
     in property <length> bar-thumb-inset: 4px;
     in property <length> bar-most: 1000px;
@@ -3450,7 +3455,7 @@ export component ScrollPane {
     }
     flick := Flickable {
         mouse-drag-pan-enabled: false;
-        width: parent.width;
+        width: max(0px, parent.width - root.gutter);
         height: parent.height;
         flicked => { root.user-scrolls += 1; }
         @children

@@ -511,6 +511,7 @@ export component InspectorPanel inherits Rectangle {
             // Photo: framing, moments, the classifier line, then Details.
             if InspectorState.tab == "photo": body := ScrollPane {
                 vertical-stretch: 1;
+                gutter: self.band-width + Theme.space-2;
                 Rectangle {
                     x: 0px;
                     y: 0px;
@@ -703,6 +704,7 @@ export component InspectorPanel inherits Rectangle {
 
             // Burst: the head line, the stack actions, and the frames.
             if InspectorState.tab == "burst": burst-body := ScrollPane {
+                gutter: self.band-width + Theme.space-2;
                 vertical-stretch: 1;
                 Rectangle {
                     x: 0px;
