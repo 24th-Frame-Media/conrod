@@ -3813,9 +3813,25 @@ mod tests {
                 note.absolute_position().x
             );
         }
+        // The sidebar's pane keeps a gutter clear for its scroll bar, so the
+        // rows end before the bar's track: the inner right is the pane's
+        // viewport (not the whole pane) less the row's own 8 px.
+        let first = notes[0].absolute_position();
+        let viewport = i_slint_backend_testing::ElementHandle::find_by_element_id(&app, "ScrollPane::flick")
+            .find(|flick| {
+                let at = flick.absolute_position();
+                first.x >= at.x && first.x <= at.x + flick.size().width
+                    && first.y >= at.y && first.y <= at.y + flick.size().height
+            })
+            .expect("the notes sit in a scroll pane");
+        let viewport_right = viewport.absolute_position().x + viewport.size().width;
         assert!(
-            (edge - 232.0).abs() <= 1.0,
-            "the edge is the pane's inner right: {edge}"
+            (edge - (viewport_right - 8.0)).abs() <= 1.0,
+            "the edge is the viewport's inner right: {edge} in a viewport ending at {viewport_right}"
+        );
+        assert!(
+            viewport_right <= 248.0 - 8.0,
+            "the viewport leaves room for the bar: it ends at {viewport_right}"
         );
     }
 
