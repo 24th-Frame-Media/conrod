@@ -18,6 +18,7 @@ pub mod album;
 pub mod apply;
 pub mod benchmark;
 pub mod bulk;
+pub mod card;
 pub mod category;
 pub mod cells;
 pub mod columns;

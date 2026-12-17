@@ -16,17 +16,15 @@
 //! here are in logical pixels as f32, exactly as greycard's are, so
 //! the ported assertions hold their values.
 
-/// The gap between cells, logical pixels: the theme's smallest
-/// spacing step. The rings are drawn inside a cell, so any gap keeps
-/// two neighbors' rings apart; this one is enough to see the two.
-pub const GAP: f32 = 4.0;
+/// The gap between cells, logical pixels. A selected card's ring is drawn
+/// 4 px outside it, so the gap holds two neighbours' rings apart.
+pub const GAP: f32 = 8.0;
 /// The padding round the whole grid, logical pixels.
 pub const PAD: f32 = 12.0;
-/// The room under a cell's picture for its caption, logical pixels: the
-/// file's name on one line and the car's chips on the next, as React's
-/// `.body` has them (`PhotoGrid.tsx`: a 44 px caption under a 3:2
-/// picture), with the padding above and below.
-pub const LABEL: f32 = 44.0;
+/// The room under a cell's picture, logical pixels: none. A card is its
+/// picture, and what it says (the subject, the time, the stars, the state)
+/// sits over the picture's foot.
+pub const LABEL: f32 = 0.0;
 /// The cell sizes the zoom steps through, logical pixels. The first
 /// is the smallest a name still reads under, the last as large as a
 /// thumbnail made from a camera's own preview is worth showing.
@@ -862,11 +860,11 @@ mod tests {
 
     #[test]
     fn the_visible_rows_follow_the_scroll() {
-        // 4 columns, 11 frames, 176 cells: rows are 224 apart and the
+        // 4 columns, 11 frames, 176 cells: rows are 184 apart and the
         // first begins 12 down.
         let (cols, count, cell) = (4, 11, 176.0);
         let pitch = row_pitch(cell);
-        assert_eq!(pitch, 224.0);
+        assert_eq!(pitch, 184.0);
         // At the top, a 500 tall sheet shows rows 0 to 2.
         assert_eq!(visible(0.0, 500.0, cell, cols, count, 0.0), Some((0, 10)));
         // Half a row down still shows the first row's top edge.
@@ -889,12 +887,12 @@ mod tests {
     #[test]
     fn the_cells_cover_what_is_on_screen_and_a_row_either_side() {
         let (cols, count, cell, height) = (8, 20_000, 176.0, 773.0);
-        // 773 over a pitch of 224 is three rows and a part, and a
-        // fourth as it scrolls: seven with a row either side, at any
+        // 773 over a pitch of 184 is four rows and a part, and a
+        // fifth as it scrolls: eight with a row either side, at any
         // offset.
-        for offset in [0.0, 5.0, 100.0, 224.0, 1000.0, 123_456.0] {
+        for offset in [0.0, 5.0, 100.0, 184.0, 1000.0, 123_456.0] {
             let (first, n) = window(offset, height, cell, cols, count, 0.0);
-            assert_eq!(n, 7 * 8, "{offset}");
+            assert_eq!(n, 8 * 8, "{offset}");
             let (a, b) = visible(offset, height, cell, cols, count, 0.0).unwrap();
             assert!(first <= a as usize && (b as usize) < first + n, "{offset}");
             assert_eq!(first % 8, 0);
@@ -903,7 +901,7 @@ mod tests {
         assert_eq!(window(0.0, height, cell, cols, count, 0.0).0, 0);
         // Scrolled three rows down, the window starts a row above.
         assert_eq!(
-            window(PAD + 3.0 * 224.0, height, cell, cols, count, 0.0).0,
+            window(PAD + 3.0 * 184.0, height, cell, cols, count, 0.0).0,
             2 * 8
         );
         assert_eq!(window(0.0, 0.0, cell, cols, count, 0.0), (0, 0));
@@ -942,11 +940,11 @@ mod tests {
         assert_eq!(tile_height(cell), 88.0);
         assert_eq!(tiles_top(0, cell, cols), 0.0);
         // One tile to four: one row of 88 and its gap; a fifth wraps.
-        assert_eq!(tiles_top(1, cell, cols), 92.0);
-        assert_eq!(tiles_top(4, cell, cols), 92.0);
-        assert_eq!(tiles_top(5, cell, cols), 184.0);
+        assert_eq!(tiles_top(1, cell, cols), 96.0);
+        assert_eq!(tiles_top(4, cell, cols), 96.0);
+        assert_eq!(tiles_top(5, cell, cols), 192.0);
         // At the smallest cell the row is 48 and its gap.
-        assert_eq!(tiles_top(3, STEPS[0], cols), 52.0);
+        assert_eq!(tiles_top(3, STEPS[0], cols), 56.0);
         let top = tiles_top(2, cell, cols);
         // The scroll range grows by exactly the tiles' rows.
         assert_eq!(
@@ -967,7 +965,7 @@ mod tests {
             visible(0.0, height, cell, cols, count, 0.0)
         );
         assert_eq!(
-            window(top + PAD + 3.0 * 224.0, height, cell, cols, count, top).0,
+            window(top + PAD + 3.0 * 184.0, height, cell, cols, count, top).0,
             2 * 4
         );
         // At the top, the tiles take room the cells had: 260 tall
@@ -991,12 +989,12 @@ mod tests {
         );
 
         // Tiles taller than the sheet: six columns, 820 px, and 54
-        // folders make nine tile rows, 828 px. Scrolled past them, a
+        // folders make nine tile rows, 864 px. Scrolled past them, a
         // frame of the first row is shown where it is, not under the
         // tiles at the top.
         let (cols, height) = (6, 820.0);
         let top = tiles_top(54, cell, cols);
-        assert_eq!(top, 828.0);
+        assert_eq!(top, 864.0);
         let first_row_y = PAD + top;
         let at = reveal(first_row_y - PAD, height, cell, cols, count, 2, top);
         assert_eq!(at, first_row_y - PAD);
@@ -1032,8 +1030,8 @@ mod tests {
         // the sheet exactly and no gutter is left beside it.
         let (w, cell) = (886.0, 176.0);
         assert_eq!(columns(w, cell), 4);
-        assert_eq!(cell_width(w, cell), 212.5);
-        assert_eq!(2.0 * PAD + 4.0 * 212.5 + 3.0 * GAP, w);
+        assert_eq!(cell_width(w, cell), 209.5);
+        assert_eq!(2.0 * PAD + 4.0 * 209.5 + 3.0 * GAP, w);
         // Every width and every size: the row of columns is exactly the
         // sheet, and a cell is never drawn narrower than it was asked
         // for unless even one does not fit.
@@ -1090,7 +1088,7 @@ mod tests {
     fn the_most_keeps_two_across() {
         assert_eq!(most(1260.0), 512.0);
         // 1366 less the left pane at its widest, 455.
-        assert_eq!(most(911.0), 441.0);
+        assert_eq!(most(911.0), 439.0);
         assert_eq!(columns(911.0, most(911.0)), 2);
         for width in [300.0, 640.0, 911.0, 1000.0, 1050.0, 1500.0, 2560.0] {
             assert!(columns(width, most(width)) >= 2, "{width}");
@@ -1099,7 +1097,7 @@ mod tests {
         assert_eq!(most(100.0), STEPS[0]);
         assert_eq!(most(0.0), 512.0);
         assert_eq!(most(f32::NAN), 512.0);
-        assert_eq!(laid(512.0, 911.0), 441.0);
+        assert_eq!(laid(512.0, 911.0), 439.0);
         assert_eq!(laid(176.0, 911.0), 176.0);
         assert_eq!(laid(9999.0, 2560.0), 512.0);
     }
@@ -1305,13 +1303,13 @@ mod tests {
         );
         // Revealing the second run's first frame from the foot brings
         // its heading in above it.
-        let max = max_scroll_in(250.0, cell, cols, count, 0.0, &heads);
+        let max = max_scroll_in(200.0, cell, cols, count, 0.0, &heads);
         let layout = Layout::square(cell, cols, count, &heads);
-        let to = layout.reveal(max, 250.0, 5, 0.0);
+        let to = layout.reveal(max, 200.0, 5, 0.0);
         assert_eq!(to, third - HEAD - PAD);
         // A frame below the fold comes up against the foot.
-        let down = layout.reveal(0.0, 250.0, 7, 0.0);
-        assert_eq!(down, (third + cell + LABEL + PAD - 250.0).min(max));
+        let down = layout.reveal(0.0, 200.0, 7, 0.0);
+        assert_eq!(down, (third + cell + LABEL + PAD - 200.0).min(max));
     }
 
     /// A row of 3:2 frames: the square cell less the plate above and
@@ -1324,7 +1322,7 @@ mod tests {
         assert_eq!(picture_room(cell, 2.0 / 3.0), 120.0);
         assert_eq!(picture_room(cell, 0.0), 120.0);
         // The wheel's notch is a third of that row.
-        assert_eq!(common_pitch(cell), 168.0);
+        assert_eq!(common_pitch(cell), 128.0);
         // A camera's thumbnail, 176 by 117, rounds to the same room.
         assert_eq!(picture_room(cell, 117.0 / 176.0), 120.0);
         // A portrait is held to the square it had.
