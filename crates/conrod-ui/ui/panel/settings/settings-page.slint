@@ -64,6 +64,11 @@ export struct SettingsCardData {
     rows: [SettingsRowData],
 }
 
+/// One column of the wide page's card grid.
+export struct SettingsCardCol {
+    cards: [SettingsCardData],
+}
+
 /// The page's data and actions.
 export global SettingsState {
     in-out property <[SettingsNavRow]> nav: [
@@ -74,6 +79,10 @@ export global SettingsState {
         { id: "lightroom", label: @tr("Lightroom"), hint: @tr("Stars, picks and labels in your files"), dirty: 0, selected: false },
     ];
     in-out property <[SettingsCardData]> cards;
+    /// The same cards dealt into 2, 3 or 4 balanced columns for a wide page.
+    in-out property <[SettingsCardCol]> card-cols2;
+    in-out property <[SettingsCardCol]> card-cols3;
+    in-out property <[SettingsCardCol]> card-cols4;
     in-out property <string> active: "culling";
     in-out property <string> query: "";
     in-out property <bool> searching: false;
@@ -539,6 +548,15 @@ component SettingsCard inherits Rectangle {
     }
 }
 
+/// A card wired to the page's state.
+component BoundCard inherits SettingsCard {
+    folded(id) => { SettingsState.folded(id); }
+    edited(key, words) => { SettingsState.edited(key, words); }
+    numbered(key, value) => { SettingsState.numbered(key, value); }
+    toggled(key, on) => { SettingsState.toggled(key, on); }
+    selected(key, option) => { SettingsState.selected(key, option); }
+}
+
 // ── save bar and dev banner ─────────────────────────────────────────
 
 component SaveBar inherits Rectangle {
@@ -680,6 +698,26 @@ export component SettingsPage inherits Rectangle {
     changed active-tab => { pane.content-y = 0px; pane.content-x = 0px; }
     changed searching => { pane.content-y = 0px; pane.content-x = 0px; }
 
+    // The card grid. A column is at least 640 px wide and at most 820 px
+    // (900 px from three columns up), so a line of text never runs long; the
+    // page takes as many columns as its width holds, up to four. The save bar
+    // follows the grid's own width.
+    property <length> margin: Theme.space-5;
+    property <length> gutter: pane.visible-width >= 2400px ? Theme.space-5 : Theme.space-4;
+    property <length> avail: max(0px, pane.visible-width - 2 * root.margin);
+    property <int> fit: root.avail >= 4 * 640px + 3 * root.gutter ? 4
+        : root.avail >= 3 * 640px + 2 * root.gutter ? 3
+        : root.avail >= 2 * 640px + root.gutter ? 2 : 1;
+    // How many cards the tab has to place, so a page of one or two cards
+    // does not leave empty columns and the save bar follows what is shown.
+    property <int> pieces: SettingsState.searching ? SettingsState.cards.length
+        : SettingsState.active == "about" || SettingsState.active == "advanced" || SettingsState.active == "photo-reading" ? 3
+        : SettingsState.active == "maintenance" ? 2
+        : SettingsState.active == "lightroom" ? 1 : SettingsState.cards.length;
+    property <int> cols: max(1, min(root.fit, root.pieces));
+    property <length> col-cap: root.cols == 1 ? 980px : root.cols == 2 ? 820px : 900px;
+    property <length> col-w: min(root.col-cap, (root.avail - (root.cols - 1) * root.gutter) / root.cols);
+
     // A layout fills its parent by itself (Slint's default-fill-parent), but
     // only while nothing else claims its width or height: a binding on them
     // wins and shrinks the page to its content. So no size bindings here.
@@ -706,9 +744,9 @@ export component SettingsPage inherits Rectangle {
                 // rule instead of being halved by it at the fold (N2).
                 content-height: column.height + 52px + Theme.space-4;
                 column := Rectangle {
-                    x: Theme.space-5;
+                    x: root.margin;
                     y: 0px;
-                    width: min(980px, parent.width - 2 * Theme.space-5);
+                    width: root.cols * root.col-w + (root.cols - 1) * root.gutter;
                     height: stack.preferred-height + 2 * Theme.space-5;
                     background: transparent;
                     stack := VerticalLayout {
@@ -745,7 +783,7 @@ export component SettingsPage inherits Rectangle {
                         // the catalogue puts the ai-models section: first in Photo reading.
                         // The card variant carries no scroll pane of its own (L51a):
                         // this page scrolls, so the card takes its natural height.
-                        if SettingsState.active == "photo-reading" && !SettingsState.searching: AiSettingsCardView { }
+                        if SettingsState.active == "photo-reading" && !SettingsState.searching: AiSettingsCardView { max-width: 3 * 900px + 2 * root.gutter; }
 
                         if SettingsState.searching: VerticalLayout {
                             spacing: Theme.space-4;
@@ -779,23 +817,35 @@ export component SettingsPage inherits Rectangle {
                         // The three non-generic tab bodies (L51b): maintenance,
                         // about and advanced are their own components, not
                         // catalogue cards.
-                        if SettingsState.active == "maintenance" && !SettingsState.searching: MaintenanceTab { }
-                        if SettingsState.active == "about" && !SettingsState.searching: AboutTab { }
-                        if SettingsState.active == "advanced" && !SettingsState.searching: AdvancedTab { }
+                        if SettingsState.active == "maintenance" && !SettingsState.searching: MaintenanceTab { cols: root.cols; col-w: root.col-w; gutter: root.gutter; }
+                        if SettingsState.active == "about" && !SettingsState.searching: AboutTab { cols: root.cols; col-w: root.col-w; gutter: root.gutter; }
+                        if SettingsState.active == "advanced" && !SettingsState.searching: AdvancedTab { cols: root.cols; col-w: root.col-w; gutter: root.gutter; }
 
-                        for card in SettingsState.cards: SettingsCard {
-                            data: card;
-                            window-width: root.window-width;
-                            folded(id) => { SettingsState.folded(id); }
-                            edited(key, words) => { SettingsState.edited(key, words); }
-                            numbered(key, value) => { SettingsState.numbered(key, value); }
-                            toggled(key, on) => { SettingsState.toggled(key, on); }
-                            selected(key, option) => { SettingsState.selected(key, option); }
+                        if root.cols < 2: VerticalLayout {
+                            spacing: Theme.space-4;
+                            for card in SettingsState.cards: BoundCard {
+                                data: card;
+                                window-width: root.window-width;
+                            }
+                        }
+                        if root.cols >= 2: HorizontalLayout {
+                            spacing: root.gutter;
+                            alignment: start;
+                            for slot in (root.cols == 2 ? SettingsState.card-cols2
+                                : root.cols == 3 ? SettingsState.card-cols3 : SettingsState.card-cols4): VerticalLayout {
+                                width: root.col-w;
+                                spacing: Theme.space-4;
+                                alignment: start;
+                                for card in slot.cards: BoundCard {
+                                    data: card;
+                                    window-width: root.window-width;
+                                }
+                            }
                         }
 
                         // The Lightroom plug-in card (L53b): React draws it
                         // after the tab's plain rows, so it follows the cards.
-                        if SettingsState.active == "lightroom" && !SettingsState.searching: LightroomTab { }
+                        if SettingsState.active == "lightroom" && !SettingsState.searching: LightroomTab { max-width: root.col-w; }
                     }
                 }
             }

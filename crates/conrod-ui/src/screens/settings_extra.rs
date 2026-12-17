@@ -1142,21 +1142,34 @@ mod tests {
     #[test]
     fn the_save_actions_follow_the_form_edge_as_the_window_grows() {
         let app = page("culling", "bar-x");
-        for (width, height) in [(900.0, 620.0), (1440.0, 920.0), (1920.0, 1080.0)] {
+        for (width, height) in [
+            (900.0, 620.0),
+            (1440.0, 920.0),
+            (1920.0, 1080.0),
+            (2560.0, 1440.0),
+        ] {
             app.window().set_size(LogicalSize::new(width, height));
-            // The fold button spans the inside of the card, inset 24 px
-            // from each edge. Measure the form independently of the bar.
+            // The fold button spans the inside of its card, inset 24 px
+            // from each edge: the card's right edge is the form's edge
+            // (the right-most card's, when the page lays cards in columns).
             let (fold, fold_size) = at_control(&app, "Detection tuning").expect("the advanced fold");
             let form_right = fold.x + fold_size.width + 24.0;
-            if width >= 1440.0 {
-                assert!(
-                    (fold_size.width + 48.0 - 980.0).abs() < 0.5,
-                    "{width} px: the form should stop growing at 980 px"
-                );
-            } else {
+            let column = fold_size.width + 48.0;
+            if width < 1000.0 {
                 assert!(
                     (width - form_right - 24.0).abs() < 0.5,
                     "{width} px: the form should leave a 24 px margin"
+                );
+            } else {
+                // A column never grows past a readable measure (980 px alone,
+                // 820 px side by side) and the grid stays inside the window.
+                assert!(column <= 980.5, "{width} px: a column of {column} px is too wide");
+                assert!(form_right <= width - 24.0 + 0.5, "{width} px: the grid leaves the window");
+            }
+            if width >= 1920.0 {
+                assert!(
+                    fold.x > 600.0,
+                    "{width} px: the second card should stand beside the first, not under it"
                 );
             }
             let (discard, discard_size) = at_control(&app, "Discard").expect("Discard on the bar");

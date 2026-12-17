@@ -20,7 +20,10 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use crate::bridge::exec::Exec;
 use crate::prefs::Prefs;
 use crate::screens::{lightroom, settings_extra};
-use crate::{App, AppState, SettingsCardData, SettingsNavRow, SettingsRowData, SettingsState};
+use crate::{
+    App, AppState, SettingsCardCol, SettingsCardData, SettingsNavRow, SettingsRowData,
+    SettingsState,
+};
 
 /// One option of the shoot-type picker: the engine id and the words shown.
 struct Preset {
@@ -612,7 +615,12 @@ impl Controller {
             state.set_search_empty(false);
             state.set_search_title("".into());
         }
-        state.set_cards(ModelRc::new(VecModel::from(self.cards())));
+        let cards = self.cards();
+        let weights: Vec<f32> = cards.iter().map(card_weight).collect();
+        state.set_card_cols2(columns_of(&cards, &weights, 2));
+        state.set_card_cols3(columns_of(&cards, &weights, 3));
+        state.set_card_cols4(columns_of(&cards, &weights, 4));
+        state.set_cards(ModelRc::new(VecModel::from(cards)));
         state.set_dev_home(self.dev_home.clone().into());
         self.refresh(app);
     }
@@ -687,6 +695,39 @@ fn presets(settings: &Map<String, Value>, current: &str) -> Vec<Preset> {
             label: option.label,
         })
         .collect()
+}
+
+/// How tall a card is about to be, in pixels, to deal the cards into columns:
+/// its head, then each row (a row with help text is taller). A folded group is
+/// just its summary.
+fn card_weight(card: &SettingsCardData) -> f32 {
+    if card.advanced && !card.opened {
+        return 56.0;
+    }
+    let head = if card.hint.is_empty() { 64.0 } else { 92.0 };
+    head + card
+        .rows
+        .iter()
+        .map(|row| if row.hint.is_empty() { 56.0 } else { 78.0 })
+        .sum::<f32>()
+}
+
+/// The cards dealt into `n` balanced columns, each keeping its order.
+fn columns_of(cards: &[SettingsCardData], weights: &[f32], n: usize) -> ModelRc<SettingsCardCol> {
+    let at = conrod_view::columns::assign_columns(weights, n);
+    let columns: Vec<SettingsCardCol> = (0..n)
+        .map(|column| SettingsCardCol {
+            cards: ModelRc::new(VecModel::from(
+                cards
+                    .iter()
+                    .zip(&at)
+                    .filter(|(_, at)| **at == column)
+                    .map(|(card, _)| card.clone())
+                    .collect::<Vec<_>>(),
+            )),
+        })
+        .collect();
+    ModelRc::new(VecModel::from(columns))
 }
 
 #[cfg(test)]
@@ -1147,5 +1188,33 @@ mod tests {
         state.invoke_find_a_setting("burst".into());
         settle(&app);
         assert!(!state.get_show_lede(), "a search draws no lede");
+    }
+
+    #[test]
+    fn wide_pages_deal_the_cards_into_balanced_columns() {
+        let card = |id: &str, rows: usize| SettingsCardData {
+            id: id.into(),
+            hint: "help".into(),
+            rows: ModelRc::new(VecModel::from(vec![SettingsRowData::default(); rows])),
+            ..Default::default()
+        };
+        let cards = vec![card("a", 6), card("b", 2), card("c", 2), card("d", 2)];
+        let weights: Vec<f32> = cards.iter().map(card_weight).collect();
+        for n in 2..=4 {
+            let columns = columns_of(&cards, &weights, n);
+            assert_eq!(columns.row_count(), n, "{n} columns");
+            let held: usize = columns.iter().map(|c| c.cards.row_count()).sum();
+            assert_eq!(held, cards.len(), "every card sits in one column ({n})");
+        }
+        let two = columns_of(&cards, &weights, 2);
+        assert_eq!(two.row_data(0).unwrap().cards.row_count(), 1, "the tall card stands alone");
+        assert_eq!(two.row_data(1).unwrap().cards.row_count(), 3);
+        // A folded group is only its summary.
+        let folded = SettingsCardData {
+            advanced: true,
+            opened: false,
+            ..card("f", 9)
+        };
+        assert!(card_weight(&folded) < card_weight(&card("g", 1)));
     }
 }

@@ -11,7 +11,7 @@ use serde_json::Value;
 use crate::ai_card::{download_progress, pack_size_words, vram_words, DownloadProgress};
 use crate::i18n::t;
 use crate::model_size::{size_name, size_option, SIZES};
-use crate::types::{ModelSizeModel, ModelSizeOption};
+use crate::types::ModelSizeModel;
 
 /// The two built-in models.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -176,10 +176,6 @@ impl RateTracker {
 pub fn installing_size(install_id: &str) -> Option<&'static str> {
     let size = install_id.strip_prefix("size:")?.split(':').nth(1)?;
     SIZES.iter().copied().find(|known| *known == size)
-}
-
-fn installed(option: Option<&ModelSizeOption>) -> bool {
-    option.is_some_and(|option| option.installed)
 }
 
 fn size_facts(download: f64, vram: f64, with_download: bool) -> Vec<String> {
@@ -547,6 +543,7 @@ pub fn updates_footer(checking: bool, up_to_date: bool, checked: &str) -> String
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::ModelSizeOption;
     use serde_json::json;
 
     fn option(size: &str, installed: bool, download: i64, vram: i64) -> ModelSizeOption {

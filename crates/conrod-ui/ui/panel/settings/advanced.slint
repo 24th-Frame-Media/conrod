@@ -148,10 +148,26 @@ component DevField inherits Rectangle {
 }
 
 export component AdvancedTab inherits VerticalLayout {
-    spacing: Theme.space-4;
+    in property <int> cols: 1;
+    /// One column's width, and the gap between columns, from the page.
+    in property <length> col-w: 980px;
+    in property <length> gutter: Theme.space-4;
+    property <length> gap: Theme.space-4;
+    // One column: display, workflow, developer. Wider: the display and
+    // developer cards stack on the left, the workflow block stands beside
+    // them (and with three columns, each has its own).
+    property <length> developer-y: root.cols < 2 ? display-card.height + root.gap + workflow.height + root.gap
+        : root.cols == 2 ? display-card.height + root.gap : 0px;
+    Rectangle {
+        height: root.cols < 2 ? root.developer-y + developer-card.height
+            : max(workflow.height, root.cols == 2 ? root.developer-y + developer-card.height : max(display-card.height, developer-card.height));
 
     // ── Display (new in the plan, no React source) ─────────────────
-    TabCard {
+    display-card := TabCard {
+        x: 0px;
+        y: 0px;
+        width: root.col-w;
+        height: self.preferred-height;
         title: @tr("Display");
         hint: @tr("How Conrod looks on this computer.");
         TabRow {
@@ -212,7 +228,11 @@ export component AdvancedTab inherits VerticalLayout {
     }
 
     // ── identify workflow (WorkflowSettings.tsx, in workflow-settings.slint) ──
-    WorkflowSettings {
+    workflow := WorkflowSettings {
+        x: root.cols < 2 ? 0px : root.col-w + root.gutter;
+        y: root.cols < 2 ? display-card.height + root.gap : 0px;
+        width: root.col-w;
+        height: self.preferred-height;
         parallel: AdvancedState.parallel;
         parallel-note: AdvancedState.parallel-note;
         hardware-note: AdvancedState.hardware-note;
@@ -232,7 +252,11 @@ export component AdvancedTab inherits VerticalLayout {
     }
 
     // ── developer model overrides ─────────────────────────────────
-    TabCard {
+    developer-card := TabCard {
+        x: root.cols < 3 ? 0px : 2 * (root.col-w + root.gutter);
+        y: root.developer-y;
+        width: root.col-w;
+        height: self.preferred-height;
         title: @tr("Developer");
         hint: @tr("Override the models Conrod ships with. Only for testing a new GGUF or prompt.");
         TabRow {
@@ -341,5 +365,6 @@ export component AdvancedTab inherits VerticalLayout {
                 wrap: word-wrap;
             }
         }
+    }
     }
 }

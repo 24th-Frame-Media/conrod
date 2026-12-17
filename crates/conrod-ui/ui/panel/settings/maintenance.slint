@@ -50,109 +50,159 @@ export global MaintenanceState {
     callback confirm-closed();
 }
 
+/// The setup check and its health list.
+component MaintenanceSetup inherits VerticalLayout {
+    TabRow {
+        first: true;
+        control-room: 300px;
+        label: @tr("Setup");
+        hint: @tr("Check that everything Conrod needs is installed.");
+        Button {
+            text: @tr("Check setup");
+            kind: ButtonKind.ghost;
+            enabled: !MaintenanceState.working;
+            clicked => { MaintenanceState.check-setup(); }
+        }
+        Button {
+            text: @tr("Install what is missing");
+            kind: ButtonKind.ghost;
+            enabled: !MaintenanceState.working;
+            clicked => { MaintenanceState.install-missing(); }
+        }
+}
+
+// The health list fills in after "Check setup", as React's does.
+if MaintenanceState.health.length > 0: Rectangle {
+    background: transparent;
+    preferred-height: health-rows.preferred-height + 2 * Theme.space-3;
+    min-height: self.preferred-height;
+    max-height: self.preferred-height;
+    Rectangle {
+        y: 0;
+        width: 100%;
+        height: 1px;
+        background: Theme.border;
+    }
+    health-rows := VerticalLayout {
+        y: Theme.space-3;
+        width: 100%;
+        spacing: Theme.space-2;
+        for row in MaintenanceState.health: HorizontalLayout {
+            spacing: Theme.space-2;
+            cross-axis-alignment: center;
+            Rectangle {
+                width: 7px;
+                height: 7px;
+                border-radius: 4px;
+                background: row.ready ? Theme.ok-green : Theme.warn-red;
+            }
+            Text {
+                text: row.name;
+                color: Theme.text;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+            }
+            detail := Text {
+                text: row.detail;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+        }
+    }
+}
+}
+
+/// Cache and storage.
+component MaintenanceCache inherits VerticalLayout {
+    in property <bool> first: false;
+    TabRow {
+        first: root.first;
+        control-room: 420px;
+        label: @tr("Cache and storage");
+        hint: MaintenanceState.cache-hint;
+        Button {
+            text: @tr("Refresh usage");
+            kind: ButtonKind.ghost;
+            enabled: !MaintenanceState.working;
+            clicked => { MaintenanceState.refresh-cache(); }
+        }
+        Button {
+            text: @tr("Clear unused cache");
+            kind: ButtonKind.ghost;
+            enabled: !MaintenanceState.working && MaintenanceState.can-clear-unused;
+            clicked => { MaintenanceState.ask-clear("orphaned"); }
+        }
+        Button {
+            text: @tr("Clear previews");
+            kind: ButtonKind.ghost;
+            enabled: !MaintenanceState.working && MaintenanceState.can-clear-previews;
+            clicked => { MaintenanceState.ask-clear("previews"); }
+        }
+}
+}
+
+/// Reset library data.
+component MaintenanceReset inherits VerticalLayout {
+    in property <bool> first: false;
+    TabRow {
+        first: root.first;
+        danger: true;
+        control-room: 200px;
+        label: @tr("Reset library data");
+        hint: @tr("Removes scanned albums, detections and ratings. Your original RAW and JPEG files are never modified or deleted.");
+        Button {
+            text: @tr("Reset library…");
+            kind: ButtonKind.danger;
+            enabled: !MaintenanceState.working;
+            clicked => { MaintenanceState.ask-reset(); }
+        }
+}
+}
+
+/// The Maintenance tab: one card when narrow; with room it is a setup card,
+/// then storage and reset beside it.
 export component MaintenanceTab inherits VerticalLayout {
+    in property <int> cols: 1;
+    in property <length> col-w: 980px;
+    in property <length> gutter: Theme.space-4;
     spacing: Theme.space-4;
 
-    TabCard {
+    if root.cols < 2: TabCard {
         title: @tr("Maintenance");
         hint: @tr("Check that everything Conrod needs is downloaded, clear saved previews, or reset the library. None of these touch your photos.");
-
-        TabRow {
-            first: true;
-            control-room: 300px;
-            label: @tr("Setup");
-            hint: @tr("Check that everything Conrod needs is installed.");
-            Button {
-                text: @tr("Check setup");
-                kind: ButtonKind.ghost;
-                enabled: !MaintenanceState.working;
-                clicked => { MaintenanceState.check-setup(); }
-            }
-            Button {
-                text: @tr("Install what is missing");
-                kind: ButtonKind.ghost;
-                enabled: !MaintenanceState.working;
-                clicked => { MaintenanceState.install-missing(); }
+        MaintenanceSetup { }
+        MaintenanceCache { }
+        MaintenanceReset { }
+    }
+    if root.cols >= 2: HorizontalLayout {
+        spacing: root.gutter;
+        alignment: start;
+        VerticalLayout {
+            width: root.col-w;
+            alignment: start;
+            TabCard {
+                title: @tr("Setup");
+                hint: @tr("Check that everything Conrod needs is downloaded.");
+                MaintenanceSetup { }
             }
         }
-
-        // The health list fills in after "Check setup", as React's does.
-        if MaintenanceState.health.length > 0: Rectangle {
-            background: transparent;
-            preferred-height: health-rows.preferred-height + 2 * Theme.space-3;
-            min-height: self.preferred-height;
-            max-height: self.preferred-height;
-            Rectangle {
-                y: 0;
-                width: 100%;
-                height: 1px;
-                background: Theme.border;
+        VerticalLayout {
+            width: root.col-w;
+            spacing: Theme.space-4;
+            alignment: start;
+            TabCard {
+                title: @tr("Cache and storage");
+                hint: @tr("Clear saved previews. None of this touches your photos.");
+                MaintenanceCache { first: true; }
             }
-            health-rows := VerticalLayout {
-                y: Theme.space-3;
-                width: 100%;
-                spacing: Theme.space-2;
-                for row in MaintenanceState.health: HorizontalLayout {
-                    spacing: Theme.space-2;
-                    cross-axis-alignment: center;
-                    Rectangle {
-                        width: 7px;
-                        height: 7px;
-                        border-radius: 4px;
-                        background: row.ready ? Theme.ok-green : Theme.warn-red;
-                    }
-                    Text {
-                        text: row.name;
-                        color: Theme.text;
-                        font-size: Theme.font-xs;
-                        vertical-alignment: center;
-                    }
-                    detail := Text {
-                        text: row.detail;
-                        color: Theme.text-muted;
-                        font-size: Theme.font-xs;
-                        vertical-alignment: center;
-                        horizontal-stretch: 1;
-                        overflow: elide;
-                    }
-                }
-            }
-        }
-
-        TabRow {
-            control-room: 420px;
-            label: @tr("Cache and storage");
-            hint: MaintenanceState.cache-hint;
-            Button {
-                text: @tr("Refresh usage");
-                kind: ButtonKind.ghost;
-                enabled: !MaintenanceState.working;
-                clicked => { MaintenanceState.refresh-cache(); }
-            }
-            Button {
-                text: @tr("Clear unused cache");
-                kind: ButtonKind.ghost;
-                enabled: !MaintenanceState.working && MaintenanceState.can-clear-unused;
-                clicked => { MaintenanceState.ask-clear("orphaned"); }
-            }
-            Button {
-                text: @tr("Clear previews");
-                kind: ButtonKind.ghost;
-                enabled: !MaintenanceState.working && MaintenanceState.can-clear-previews;
-                clicked => { MaintenanceState.ask-clear("previews"); }
-            }
-        }
-
-        TabRow {
-            danger: true;
-            control-room: 200px;
-            label: @tr("Reset library data");
-            hint: @tr("Removes scanned albums, detections and ratings. Your original RAW and JPEG files are never modified or deleted.");
-            Button {
-                text: @tr("Reset library…");
-                kind: ButtonKind.danger;
-                enabled: !MaintenanceState.working;
-                clicked => { MaintenanceState.ask-reset(); }
+            TabCard {
+                title: @tr("Reset library data");
+                danger: true;
+                hint: @tr("Start the library over. Your photos are never touched.");
+                MaintenanceReset { first: true; }
             }
         }
     }

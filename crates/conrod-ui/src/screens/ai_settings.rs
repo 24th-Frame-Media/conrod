@@ -27,8 +27,8 @@ use conrod_view::ai_card::{
     active_pack_id, add_service, brief_reason, builtin_row_id, builtin_row_states,
     builtin_vision_enabled, cards_from_draft, choice_line, choice_state, cost_line,
     decision_candidates, decision_flag, decision_meta, decision_services, download_all_ids,
-    download_all_label, helper_view, is_picked, local_judge_enabled, local_model_needs,
-    model_line, moments_status, online_choice, pack_actions, pack_needs_line, pack_reads,
+    download_all_label, download_progress, helper_view, is_picked, local_judge_enabled, local_model_needs,
+    model_line, moments_status, online_choice, pack_actions, plain_size, pack_needs_line, pack_reads,
     pack_state, packs_busy, patch_service, pool_count, reader_options, reader_packs,
     remove_service, serving_for, set_builtin_vision, set_sharing, sharing_value, simple_controls,
     vision_candidates, vision_services, vram_need_reason, vram_notice, BuiltinRowState, Card,
@@ -36,7 +36,6 @@ use conrod_view::ai_card::{
     PackInstall, PcState, PoolContext, ServicePatch, Serving, ServingContext, VramFacts, VramWarn,
     ADD_ORDER, HELPERS, PACK_AUTO, PACK_SECTION, SERVICE_TYPES, SHARING, SHARING_HINT,
 };
-use conrod_view::engine_text::engine_text_str;
 use conrod_view::i18n::t;
 use conrod_view::model_size::{
     recommend_for_card, set_size, simple_size_options, size_choice, size_download_ids, size_option,
@@ -49,7 +48,7 @@ use conrod_view::pc_card::{
 use conrod_view::model_updates::updates_view;
 use conrod_view::surface::concurrency_view;
 use conrod_view::types::{
-    IdentifyVram, InstallInfo, ModelInfo, ModelSizeModel, ModelSizes, ModelUpdates, ModelsStatus,
+    IdentifyVram, InstallInfo, ModelInfo, ModelSizes, ModelUpdates, ModelsStatus,
     Settings,
 };
 use serde_json::{json, Value};
@@ -148,6 +147,8 @@ struct Session {
     qa_downloading: bool,
     /// QA seed (`both-ready`): both models and both sizes on this PC, on.
     qa_both: bool,
+    /// QA seed (`not-downloaded`): neither built-in model on this PC.
+    qa_missing: bool,
 }
 
 /// What the add / edit dialog holds while it is open.
@@ -422,6 +423,7 @@ pub fn install(app: &App, engine: Option<Arc<dyn EngineApi>>, state: Option<&str
         qa_installed: state == Some("installed"),
         qa_downloading: state == Some("downloading"),
         qa_both: state == Some("both-ready"),
+        qa_missing: state == Some("not-downloaded"),
         ..Session::default()
     };
     let ctl = Rc::new(Ctl {
@@ -1378,6 +1380,24 @@ fn seed_both_ready(session: &mut Session) {
     }
 }
 
+/// QA seed: neither built-in model nor any size on this PC.
+fn seed_missing(session: &mut Session) {
+    for row in &mut session.rows {
+        if matches!(row.id.as_deref(), Some("builtin-vision" | "decider")) {
+            row.downloaded = Some(false);
+            row.ready = false;
+        }
+    }
+    if let Some(sizes) = session.sizes.as_mut() {
+        for model in [&mut sizes.spotter, &mut sizes.decider] {
+            model.active = None;
+            for option in &mut model.options {
+                option.installed = false;
+            }
+        }
+    }
+}
+
 /// QA seed: the Spotter's best size 42% down at 18 MB/s.
 fn seed_downloading(session: &mut Session) {
     let total = 2_620_000_000i64;
@@ -1685,6 +1705,9 @@ fn apply_status(session: &mut Session, status: &ModelsStatus) {
     }
     if session.qa_both {
         seed_both_ready(session);
+    }
+    if session.qa_missing || session.qa_downloading {
+        seed_missing(session);
     }
     if session.qa_downloading {
         seed_downloading(session);
@@ -2623,7 +2646,7 @@ fn fill_helpers(state: &AiState, session: &Session, cards: &[Card]) {
             let on = helper_on(&session.draft, helper.id);
             let facts = helper_facts(session, cards, helper.id, on);
             let view = helper_view(helper.id, &facts);
-            let (model_head, model_empty, model_more_label, rest_count, model_all) =
+            let (model_head, model_tip, model_empty, model_more_label, rest_count, model_all) =
                 helper_model_line(session, cards, helper.id);
             AiHelperRow {
                 id: helper.id.into(),
@@ -2646,6 +2669,7 @@ fn fill_helpers(state: &AiState, session: &Session, cards: &[Card]) {
                     .unwrap_or_default()
                     .into(),
                 model_head: model_head.into(),
+                model_tip: model_tip.into(),
                 model_empty: model_empty.into(),
                 model_more_label: model_more_label.into(),
                 rest_count,
@@ -2664,7 +2688,7 @@ fn helper_model_line(
     session: &Session,
     cards: &[Card],
     id: &str,
-) -> (String, String, String, i32, Vec<String>) {
+) -> (String, String, String, String, i32, Vec<String>) {
     if id == "moments" {
         let decider = session.builtin_state("conrod-decider-local");
         let status = moments_status(&session.draft, decider.downloaded);
@@ -2674,11 +2698,19 @@ fn helper_model_line(
             } else {
                 format!("{} +{} more", status.label, status.others.len())
             };
-            return (head, String::new(), String::new(), 0, Vec::new());
+            return (
+                head,
+                String::new(),
+                String::new(),
+                String::new(),
+                0,
+                Vec::new(),
+            );
         }
         if status.ready {
             return (
-                one("Conrod Decider"),
+                one("Decider"),
+                "conrod-decider-local".into(),
                 String::new(),
                 String::new(),
                 0,
@@ -2686,6 +2718,7 @@ fn helper_model_line(
             );
         }
         return (
+            String::new(),
             String::new(),
             one("local decision model"),
             String::new(),
@@ -2703,9 +2736,16 @@ fn helper_model_line(
             } else {
                 String::new()
             };
-            (head, String::new(), more, rest, line.all)
+            let (label, tip) = friendly_model(session, &head);
+            let all = line
+                .all
+                .iter()
+                .map(|model| friendly_model(session, model).0)
+                .collect();
+            (label, tip, String::new(), more, rest, all)
         }
         None => (
+            String::new(),
             String::new(),
             one("no model yet"),
             String::new(),
@@ -2713,6 +2753,24 @@ fn helper_model_line(
             Vec::new(),
         ),
     }
+}
+
+/// A model's plain name for a helper row, and its file name or id for the
+/// tooltip: the manifest's own name for a bundled file, "Spotter" and
+/// "Decider" for the built-in pair. Anything else (an online model id) reads
+/// as it is.
+fn friendly_model(session: &Session, id: &str) -> (String, String) {
+    match id {
+        "conrod-spotter-2b" => return (one("Spotter"), id.to_string()),
+        "conrod-decider-local" => return (one("Decider"), id.to_string()),
+        _ => {}
+    }
+    session
+        .rows
+        .iter()
+        .find(|row| !row.file.is_empty() && row.file == id && !row.name.is_empty())
+        .map(|row| (row.name.clone(), row.file.clone()))
+        .unwrap_or_else(|| (id.to_string(), String::new()))
 }
 
 fn helper_on(draft: &Settings, id: &str) -> bool {
@@ -3557,6 +3615,60 @@ mod tests {
                 .contains("jev-1.13 via OpenCode"),
             "moments names its cloud judge: {}",
             moments.model_head
+        );
+    }
+
+    #[test]
+    fn helper_rows_name_their_models_plainly() {
+        testing::backend();
+        let app = testing::window();
+        fill(&app, &loaded());
+        let helpers = app.global::<AiState>().get_helpers();
+        let row = |id: &str| {
+            (0..helpers.row_count())
+                .filter_map(|index| helpers.row_data(index))
+                .find(|row| row.id.as_str() == id)
+                .unwrap_or_else(|| panic!("helper {id}"))
+        };
+        for index in 0..helpers.row_count() {
+            let helper = helpers.row_data(index).unwrap();
+            assert!(
+                !helper.model_head.to_lowercase().contains(".onnx"),
+                "{} shows a file name: {}",
+                helper.id,
+                helper.model_head
+            );
+        }
+        let cars = row("cars-people");
+        assert_eq!(cars.model_head.as_str(), "Detector");
+        assert_eq!(
+            cars.model_tip.as_str(),
+            "yolo26m-960.onnx",
+            "the file name is the tooltip"
+        );
+        assert_eq!(row("faces").model_head.as_str(), "Faces");
+    }
+
+    #[test]
+    fn helper_rows_are_compact() {
+        testing::backend();
+        let app = testing::window();
+        app.global::<crate::AppState>()
+            .set_page("ai-settings".into());
+        app.window()
+            .set_size(slint::LogicalSize::new(1440.0, 4000.0));
+        fill(&app, &loaded());
+        let y = |label: &str| {
+            i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, label)
+                .next()
+                .unwrap_or_else(|| panic!("{label}"))
+                .absolute_position()
+                .y
+        };
+        let step = y("Checks sharpness") - y("Finds cars & people");
+        assert!(
+            (36.0..=56.0).contains(&step),
+            "a plain helper row is about 44 to 52 px, not {step}"
         );
     }
 
