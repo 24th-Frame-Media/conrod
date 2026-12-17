@@ -393,6 +393,24 @@ impl Ctl {
     }
 }
 
+/// One draft value the Settings page changed (a stage switch in Workflow,
+/// say): the card's own draft takes it, so its Photo helpers never show a
+/// setting the page has already moved. A page with no card installed is a
+/// quiet no-op.
+pub fn mirror_value(app: &App, key: &str, value: Value) {
+    if !matches!(
+        key,
+        "identify_ocr" | "identify_decision" | "use_vlm" | "read_plates" | "read_numbers"
+            | "read_text"
+    ) {
+        return;
+    }
+    with_ctl(|ctl| {
+        ctl.session.borrow_mut().set(key, value);
+        fill(app, &ctl.session.borrow());
+    });
+}
+
 /// Adopt a settings map the Settings page loaded, saved or discarded back
 /// to (L36a): the map the save bar settled on is the card's draft again.
 /// No controller installed (the AI demo's own tests) is a quiet no-op.

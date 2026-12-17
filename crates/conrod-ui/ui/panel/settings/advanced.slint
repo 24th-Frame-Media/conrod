@@ -56,6 +56,10 @@ export global AdvancedState {
     /// "Sequential", "Parallel" or "Hybrid parallel", and the pill words.
     in-out property <string> preview-kind: "";
     in-out property <[string]> preview-pills: [];
+    /// Every OCR reader (plates, numbers, text) is off, so the OCR stage has
+    /// nothing to read and ticking it also turns the plate and number
+    /// readers on.
+    in-out property <bool> ocr-readers-off: false;
     /// The stages left out of the preview, in one plain sentence.
     in-out property <string> preview-off-note: "";
 

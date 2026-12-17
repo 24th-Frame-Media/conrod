@@ -51,6 +51,9 @@ pub struct Job {
     pub error_samples: Vec<String>,
     /// The first identify stage a Continue would do real work in.
     pub identify_resume_stage: Option<String>,
+    /// The identify stages this album does not run (`ocr`, `decision`,
+    /// `vision`), so a screen can say there is nothing to run.
+    pub identify_off: Vec<String>,
 }
 
 /// One task on the status channel.

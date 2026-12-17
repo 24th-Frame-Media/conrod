@@ -759,7 +759,18 @@ fn wire_advanced(app: &App, ctl: &Rc<RefCell<Extra>>) {
             }
             // The row owns the same setting the Shoot sheet and the Photo
             // helpers switch; one write reaches all three.
-            app.global::<SettingsState>().invoke_toggled(key.into(), on);
+            let settings = app.global::<SettingsState>();
+            settings.invoke_toggled(key.into(), on);
+            // OCR runs only while a reader is on. Ticking the row with every
+            // reader off would show a stage that still does nothing, so it
+            // puts the plate and number readers back too.
+            if on && id.as_str() == "ocr" {
+                if app.global::<AdvancedState>().get_ocr_readers_off() {
+                    for reader in ["read_plates", "read_numbers"] {
+                        settings.invoke_toggled(reader.into(), true);
+                    }
+                }
+            }
         });
     }
     {
@@ -872,10 +883,22 @@ fn stage_key(id: &str) -> &'static str {
 }
 
 /// Whether a stage runs in the draft. Absent means on, as it does in the
-/// settings loader, so an older draft never reads as off.
+/// settings loader, so an older draft never reads as off. OCR also needs a
+/// reader: the engine skips the stage when plates, numbers and text are all
+/// off, so the row reads off then too, as the Photo helpers do.
 fn stage_runs(draft: &Map<String, Value>, id: &str) -> bool {
     let key = stage_key(id);
-    !key.is_empty() && draft.get(key).and_then(Value::as_bool).unwrap_or(true)
+    if key.is_empty() || !draft.get(key).and_then(Value::as_bool).unwrap_or(true) {
+        return false;
+    }
+    id != "ocr" || ocr_reader_on(draft)
+}
+
+/// Whether any OCR reader (plates, race numbers, signs and text) is on.
+fn ocr_reader_on(draft: &Map<String, Value>) -> bool {
+    ["read_plates", "read_numbers", "read_text"]
+        .iter()
+        .any(|key| draft.get(*key).and_then(Value::as_bool).unwrap_or(true))
 }
 
 /// "OCR", "OCR and Decider", "OCR, Decider and Vision".
@@ -928,6 +951,7 @@ pub fn sync(app: &App, draft: &Map<String, Value>, saved: &Map<String, Value>) {
         now != was
     });
     state.set_order_dirty(order != saved_order || stage_flags_changed);
+    state.set_ocr_readers_off(!ocr_reader_on(draft));
 
     let on: Vec<bool> = order.iter().map(|id| stage_runs(draft, id)).collect();
     let enabled: Vec<&String> = order
@@ -1149,6 +1173,9 @@ mod tests {
                 "identify_ocr": true,
                 "identify_decision": true,
                 "use_vlm": true,
+                "read_plates": true,
+                "read_numbers": true,
+                "read_text": true,
             })),
             Rc::new(RefCell::new(None)),
             Rc::new(RefCell::new(prefs)),
@@ -1528,6 +1555,86 @@ mod tests {
             ["01 · OCR", "02 · Decider", "03 · Vision"]
         );
         assert_eq!(advanced.get_preview_off_note(), "");
+    }
+
+    #[test]
+    fn the_ocr_row_follows_its_readers_and_ticking_it_brings_a_reader_back() {
+        // OCR needs a reader: ticked in the draft but with plates, numbers and
+        // text all off, the engine skips the stage, so the row reads off.
+        let all_on = map(json!({"identify_ocr": true}));
+        assert!(stage_runs(&all_on, "ocr"));
+        let no_readers = map(json!({
+            "identify_ocr": true,
+            "read_plates": false,
+            "read_numbers": false,
+            "read_text": false,
+        }));
+        assert!(!stage_runs(&no_readers, "ocr"), "no reader: the stage does nothing");
+        assert!(stage_runs(&no_readers, "vision"), "other stages are untouched");
+        let one_reader = map(json!({"identify_ocr": true, "read_plates": false,
+            "read_numbers": true, "read_text": false}));
+        assert!(stage_runs(&one_reader, "ocr"));
+        assert!(!stage_runs(&map(json!({"identify_ocr": false})), "ocr"));
+
+        // Through the page: with every reader off the row is off, and ticking
+        // it turns the stage and the plate and number readers on.
+        let app = page("advanced", "ocr-readers");
+        let settings = app.global::<SettingsState>();
+        for key in ["read_plates", "read_numbers", "read_text"] {
+            settings.invoke_toggled(key.into(), false);
+        }
+        settle(&app);
+        let advanced = app.global::<AdvancedState>();
+        assert!(!advanced.get_stages().row_data(0).unwrap().enabled);
+        assert!(advanced.get_ocr_readers_off());
+        advanced.invoke_stage_toggled("ocr".into(), true);
+        settle(&app);
+        let advanced = app.global::<AdvancedState>();
+        assert!(advanced.get_stages().row_data(0).unwrap().enabled, "ticking OCR makes it run");
+        assert!(!advanced.get_ocr_readers_off());
+    }
+
+    #[test]
+    fn a_stage_switched_here_shows_on_the_photo_helpers_at_once() {
+        let app = page("advanced", "stage-helpers");
+        crate::screens::ai_settings::install(&app, None, None);
+        settle(&app);
+        // The card's draft is the same saved settings the page holds.
+        crate::screens::ai_settings::adopt_settings(
+            &app,
+            &json!({
+                "identify_ocr": true,
+                "identify_decision": true,
+                "use_vlm": true,
+                "read_plates": true,
+                "read_numbers": true,
+                "read_text": true,
+                "moments_detect": true,
+                "moments_rank": true,
+            }),
+        );
+        let helper = |app: &crate::App, id: &str| {
+            let rows = app.global::<crate::AiState>().get_helpers();
+            (0..rows.row_count())
+                .filter_map(|index| rows.row_data(index))
+                .find(|row| row.id.as_str() == id)
+                .unwrap_or_else(|| panic!("helper {id}"))
+        };
+        assert!(helper(&app, "plates").on, "OCR is on");
+        assert!(helper(&app, "moments").on);
+        let advanced = app.global::<AdvancedState>();
+        advanced.invoke_stage_toggled("ocr".into(), false);
+        advanced.invoke_stage_toggled("decision".into(), false);
+        settle(&app);
+        assert!(!helper(&app, "plates").on, "the plate helper follows the OCR row");
+        assert!(!helper(&app, "race-numbers").on);
+        assert!(!helper(&app, "moments").on, "the moments helper follows the Decider row");
+        // And back: the helper's own switch and the row are one setting.
+        advanced.invoke_stage_toggled("ocr".into(), true);
+        advanced.invoke_stage_toggled("decision".into(), true);
+        settle(&app);
+        assert!(helper(&app, "plates").on);
+        assert!(helper(&app, "moments").on);
     }
 
     #[test]

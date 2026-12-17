@@ -1789,7 +1789,12 @@ impl Mock {
                     } else {
                         "running"
                     };
-                    Some(serde_json::to_value(ingest.identify(state)).unwrap_or(Value::Null))
+                    let mut live = ingest.identify(state);
+                    live.off_stages = off_stages(&inner.db.settings)
+                        .into_iter()
+                        .map(String::from)
+                        .collect();
+                    Some(serde_json::to_value(live).unwrap_or(Value::Null))
                 } else {
                     None
                 };
@@ -1962,6 +1967,20 @@ fn apply_forced(value: &mut Value, forced: &BTreeMap<String, String>) {
 
 /// `status(db)` in `mock.ts`: the task list, log and queue the Activity popover
 /// reads.
+/// The identify stages the mock's settings switch off (`--set
+/// identify_ocr=false`), the way the engine's album rows and live feed say it.
+fn off_stages(settings: &Value) -> Vec<&'static str> {
+    [
+        ("ocr", "identify_ocr"),
+        ("decision", "identify_decision"),
+        ("vision", "use_vlm"),
+    ]
+    .into_iter()
+    .filter(|(_, key)| settings.get(*key) == Some(&json!(false)))
+    .map(|(stage, _)| stage)
+    .collect()
+}
+
 fn status_value(db: &Db, ingest: Option<&Ingest>, updates: &Value) -> Value {
     let waiting = updates["waiting"].as_i64().unwrap_or(0);
     if let Some(ingest) = ingest.filter(|ingest| !ingest.over) {
@@ -2644,8 +2663,13 @@ impl EngineApi for Mock {
                 let updates = self.model_updates(&inner);
                 let mut status = status_value(&inner.db, inner.ingest.as_ref(), &updates);
                 status["modelUpdates"] = updates["waiting"].clone();
+                let off = off_stages(&inner.db.settings);
+                let mut jobs = json!(inner.db.jobs);
+                for job in jobs.as_array_mut().into_iter().flatten() {
+                    job["identify_off"] = json!(off);
+                }
                 json!({
-                    "jobs": inner.db.jobs,
+                    "jobs": jobs,
                     "settings": inner.db.settings,
                     "status": status,
                     "models": self.local_rows(&inner),
