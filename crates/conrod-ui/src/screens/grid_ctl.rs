@@ -432,6 +432,7 @@ impl GridCtl {
     /// Take what the decoders have left, and retry the files not written
     /// yet.
     fn drain(&self) {
+        let _span = crate::ui_trace::Scope::new("grid-drain");
         while let Ok(event) = self.events.try_recv() {
             self.deliver(event);
         }
@@ -558,8 +559,10 @@ impl GridCtl {
     }
 
     fn scroll_to(&self, to: f32) {
+        let _span = crate::ui_trace::Scope::new("grid-scroll");
         let next = to.clamp(0.0, self.max_scroll.get());
         if next != self.scroll.get() {
+            crate::poll::scrolled();
             self.scroll.set(next);
             if self.layout().window(next, self.height.get(), 0.0) == self.store.window() {
                 if let Some(app) = self.app.upgrade() {

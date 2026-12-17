@@ -187,6 +187,9 @@ struct State {
     job: Value,
     settings: Value,
     review: Review,
+    /// `poll::stamp_of` of `review` as the engine last sent it; `None` once
+    /// a local mark has changed it or it was read another way.
+    stamp: Option<u64>,
     facts: HashMap<i64, ReviewFrameFacts>,
     keepers: HashSet<i64>,
     stacks: Vec<Stack>,
@@ -221,6 +224,7 @@ pub struct InspectorCtl {
     force_ticks: Cell<u32>,
     /// When the album payload was last re-read from the engine.
     payload_at: Cell<Instant>,
+    poll_wait: Cell<Option<Instant>>,
     /// One periodic payload read at a time; a newer request supersedes by
     /// token.
     payload_inflight: Cell<bool>,
@@ -263,6 +267,10 @@ struct LoadedPayload {
     keepers: HashSet<i64>,
     stacks: Vec<Stack>,
     kind: ReviewKind,
+    /// The worker found the payload unchanged since the stamp the window
+    /// held: `review`, `facts`, `keepers` and `stacks` are empty and unused.
+    same: bool,
+    stamp: Option<u64>,
 }
 
 impl InspectorCtl {
@@ -299,6 +307,7 @@ impl InspectorCtl {
                 job,
                 settings,
                 review,
+                stamp: None,
                 facts,
                 keepers,
                 stacks: all_stacks,
@@ -309,6 +318,7 @@ impl InspectorCtl {
             identify_busy: Cell::new(false),
             force_ticks: Cell::new(0),
             payload_at: Cell::new(Instant::now()),
+            poll_wait: Cell::new(None),
             payload_inflight: Cell::new(false),
             payload_token: Cell::new(0),
             reading_token: Cell::new(0),
@@ -489,6 +499,7 @@ impl InspectorCtl {
         self.edit_seq.set(self.edit_seq.get().wrapping_add(1));
         {
             let mut state = self.state.borrow_mut();
+            state.stamp = None;
             if let Some(frame) = state.review.frames.iter_mut().find(|frame| frame.id == id) {
                 if let Some(picked) = patch.get("picked").and_then(Value::as_bool) {
                     frame.picked = i64::from(picked);
@@ -655,6 +666,8 @@ impl InspectorCtl {
                 keepers,
                 stacks: all_stacks,
                 kind,
+                same: false,
+                stamp: None,
             },
         );
     }
@@ -702,11 +715,14 @@ impl InspectorCtl {
         self.payload_inflight.set(true);
         let instance = self.instance;
         let edit_seq = self.edit_seq.get();
+        let known = self.state.borrow().stamp;
         let sent = exec.run_or(
             &app,
             move |engine| {
                 let started = Instant::now();
                 let review = engine.review(job_id).ok()?;
+                let stamp = crate::poll::stamp_of(&review);
+                let same = known == Some(stamp);
                 let row = Api::new(engine.clone())
                     .jobs()
                     .ok()
@@ -716,10 +732,22 @@ impl InspectorCtl {
                             .find(|job| job.get("id").and_then(Value::as_i64) == Some(job_id))
                     })
                     .or(row);
-                let facts = review::build_facts(&review);
-                let keepers = stacks::keeper_ids(&review.frames, &facts);
-                let all_stacks =
-                    stacks::build_stacks(&review.frames, &facts, &keepers, &review.frames, false);
+                // An unchanged payload is not derived or sent: only the job's
+                // own row and kind can differ.
+                let (review, facts, keepers, all_stacks) = if same {
+                    Default::default()
+                } else {
+                    let facts = review::build_facts(&review);
+                    let keepers = stacks::keeper_ids(&review.frames, &facts);
+                    let all_stacks = stacks::build_stacks(
+                        &review.frames,
+                        &facts,
+                        &keepers,
+                        &review.frames,
+                        false,
+                    );
+                    (review, facts, keepers, all_stacks)
+                };
                 let job = row.clone().unwrap_or_else(|| json!({ "id": job_id }));
                 let kind = kind_of(&job, &settings);
                 crate::ui_trace::span("inspector-read+derive", started, "review");
@@ -730,6 +758,8 @@ impl InspectorCtl {
                     keepers,
                     stacks: all_stacks,
                     kind,
+                    same,
+                    stamp: Some(stamp),
                 })
             },
             move |_app, loaded: Option<LoadedPayload>| {
@@ -772,6 +802,7 @@ impl InspectorCtl {
         edit_seq: u64,
         loaded: Option<LoadedPayload>,
     ) -> bool {
+        let _span = crate::ui_trace::Scope::new("inspector-apply");
         if self.instance != instance {
             return false;
         }
@@ -840,7 +871,10 @@ impl InspectorCtl {
                 state.kind = loaded.kind;
                 changed = true;
             }
-            if state.review != loaded.review {
+            if !loaded.same {
+                state.stamp = loaded.stamp;
+            }
+            if !loaded.same && state.review != loaded.review {
                 state.facts = loaded.facts;
                 state.keepers = loaded.keepers;
                 state.stacks = loaded.stacks;
@@ -1263,7 +1297,9 @@ impl InspectorCtl {
             if self.album_moved() && !self.payload_inflight.get() {
                 self.refresh_payload_soon();
             }
-            if self.payload_at.get().elapsed() >= PAYLOAD_REFRESH {
+            if self.payload_at.get().elapsed() >= PAYLOAD_REFRESH
+                && !crate::poll::hold_poll(&self.poll_wait)
+            {
                 self.payload_at.set(Instant::now());
                 self.refresh_payload_async();
             }
@@ -2107,6 +2143,8 @@ mod tests {
                 keepers,
                 stacks: all_stacks,
                 kind: ReviewKind::Motorsport,
+                same: false,
+                stamp: None,
             }),
         ));
         assert!(
@@ -2169,6 +2207,8 @@ mod tests {
                 keepers,
                 stacks: all_stacks,
                 kind: ReviewKind::Motorsport,
+                same: false,
+                stamp: None,
             }),
         ));
         assert_eq!(
@@ -2231,6 +2271,8 @@ mod tests {
                 keepers,
                 stacks: all_stacks,
                 kind: ReviewKind::Motorsport,
+                same: false,
+                stamp: None,
             })
         };
 
@@ -2299,7 +2341,44 @@ mod tests {
             keepers,
             stacks: all_stacks,
             kind: ReviewKind::Motorsport,
+            same: false,
+            stamp: None,
         })
+    }
+
+    /// A read the worker found unchanged carries no payload: the pane keeps
+    /// what it has and its selection, and a read that changed takes the stamp.
+    #[test]
+    fn an_unchanged_read_keeps_the_pane_as_it_is_and_a_changed_one_takes_its_stamp() {
+        let (app, ctl) = two_albums_pane();
+        app.global::<Shell>().set_job(42);
+        ctl.drain();
+        let frames = ctl.state().review.frames.len();
+        let mut full = second_payload(42).expect("a payload");
+        full.stamp = Some(9);
+        ctl.read_payload_async(true);
+        assert!(ctl.apply_async_reply(ctl.instance, ctl.payload_token.get(), 42, ctl.edit_seq.get(), Some(full)));
+        assert_eq!(ctl.state().stamp, Some(9), "the stamp of what was applied");
+        let held = ctl.state().review.frames.len();
+        assert_ne!(held, 0);
+        let _ = frames;
+        ctl.read_payload_async(true);
+        let same = LoadedPayload {
+            row: Some(json!({ "id": 42, "status": "done" })),
+            review: Review::default(),
+            facts: Default::default(),
+            keepers: Default::default(),
+            stacks: Vec::new(),
+            kind: ReviewKind::Motorsport,
+            same: true,
+            stamp: Some(9),
+        };
+        ctl.apply_async_reply(ctl.instance, ctl.payload_token.get(), 42, ctl.edit_seq.get(), Some(same));
+        assert_eq!(ctl.state().review.frames.len(), held, "nothing was replaced by the empty stand-in");
+        assert_eq!(ctl.state().stamp, Some(9));
+        let selected = ctl.state().selected;
+        ctl.decide(selected, &json!({ "stars": 4 }));
+        assert_eq!(ctl.state().stamp, None, "a local mark takes the stamp away");
     }
 
     /// A panic in the engine ends the pane's read as a failed one.

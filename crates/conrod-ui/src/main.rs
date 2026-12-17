@@ -30,6 +30,7 @@ mod hotkeys;
 mod idle;
 mod images;
 mod models;
+mod poll;
 mod navigation;
 #[path = "shell/open.rs"]
 mod open;

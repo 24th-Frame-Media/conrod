@@ -770,6 +770,7 @@ impl StacksCtl {
     }
 
     fn drain(&self) {
+        let _span = crate::ui_trace::Scope::new("stacks-drain");
         for event in self.events.try_iter().take(6) {
             self.deliver(event);
         }
@@ -902,8 +903,10 @@ impl StacksCtl {
     }
 
     fn scroll_by(&self, delta: f32) {
+        let _span = crate::ui_trace::Scope::new("stacks-scroll");
         let next = (self.scroll.get() + delta).clamp(0.0, self.max_scroll.get());
         if next != self.scroll.get() {
+            crate::poll::scrolled();
             self.scroll.set(next);
             if let Some(app) = self.app.upgrade() {
                 app.global::<StacksState>().set_scroll(next);

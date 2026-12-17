@@ -211,6 +211,9 @@ impl Change {
 struct Model {
     album: i64,
     review: Review,
+    /// The stamp (`poll::stamp_of`) of `review` as the engine last sent it,
+    /// or `None` once anything here has changed it or it came another way.
+    stamp: Option<u64>,
     facts: HashMap<i64, ReviewFrameFacts>,
     keepers: HashSet<i64>,
     facets: review::Facets,
@@ -245,6 +248,7 @@ impl Model {
             ..Filters::default()
         };
         let mut model = Model {
+            stamp: None,
             album,
             review,
             facts: HashMap::new(),
@@ -300,6 +304,7 @@ impl Model {
         keepers: HashSet<i64>,
     ) {
         self.review = review;
+        self.stamp = None;
         self.rebuild_with(facts, keepers);
     }
 
@@ -491,6 +496,7 @@ impl Model {
     /// React's `patchReview`: one frame's local values after a mark.
     fn patch(&mut self, change: &Change) {
         let values = &change.values;
+        self.stamp = None;
         for det in &mut self.review.detections {
             if det.image_id != change.id {
                 continue;
@@ -664,6 +670,7 @@ pub struct ReviewCtl {
     job: RefCell<Value>,
     settings: Value,
     timer: slint::Timer,
+    poll_wait: std::cell::Cell<Option<Instant>>,
     /// The frame the inspector was last told about: `publish` fires the
     /// inspector's burst-picked path only when the committed frame changes,
     /// so the pane follows the strip without rebuilding on every publish.
@@ -690,6 +697,7 @@ thread_local! {
 /// A periodic payload read that ran off the window thread, with its two
 /// album-wide pure derivations. `Exec::run` hands this to the event loop.
 struct Loaded {
+    stamp: u64,
     review: Review,
     facts: HashMap<i64, ReviewFrameFacts>,
     keepers: HashSet<i64>,
@@ -967,6 +975,7 @@ impl ReviewCtl {
             model.album = wanted;
             model.loading = false;
             model.review = review.clone();
+            model.stamp = None;
             model.selected = None;
             model.expanded = None;
             model.picked.clear();
@@ -1096,6 +1105,7 @@ impl ReviewCtl {
         edit_seq: u64,
         loaded: Option<Loaded>,
     ) -> bool {
+        let _span = crate::ui_trace::Scope::new("review-apply");
         if self.instance != instance {
             return false;
         }
@@ -1112,10 +1122,12 @@ impl ReviewCtl {
             return false;
         }
         if self.model.borrow().review == loaded.review {
+            self.model.borrow_mut().stamp = Some(loaded.stamp);
             self.show_loaded(cleared);
             return false;
         }
         self.apply_payload(loaded.review, loaded.facts, loaded.keepers);
+        self.model.borrow_mut().stamp = Some(loaded.stamp);
         true
     }
 
@@ -1236,9 +1248,15 @@ impl ReviewCtl {
                 return;
             }
         }
+        // A wall under the person's hand is not interrupted by a poll: it
+        // waits for the scroll to stop (at most a few seconds).
+        if !force && moved.is_none() && crate::poll::hold_poll(&self.poll_wait) {
+            return;
+        }
         let album = moved.unwrap_or(self.album.get());
         let edit_seq = self.edit_seq.get();
         let instance = self.instance;
+        let known = self.model.borrow().stamp;
         let token = self.payload_token.get().wrapping_add(1);
         self.payload_token.set(token);
         self.reading_token.set(token);
@@ -1249,14 +1267,21 @@ impl ReviewCtl {
             &app,
             move |engine| {
                 let started = Instant::now();
-                let loaded = engine.review(album).ok().map(|review| {
+                // An unchanged payload is answered with nothing: the window
+                // neither compares nor drops it, and its facts are not built.
+                let loaded = engine.review(album).ok().and_then(|review| {
+                    let stamp = crate::poll::stamp_of(&review);
+                    if !want_job && known == Some(stamp) {
+                        return None;
+                    }
                     let facts = review::build_facts(&review);
                     let keepers = stacks::keeper_ids(&review.frames, &facts);
-                    Loaded {
+                    Some(Loaded {
+                        stamp,
                         review,
                         facts,
                         keepers,
-                    }
+                    })
                 });
                 let job = if want_job {
                     Api::new(engine)
@@ -2829,6 +2854,7 @@ pub fn install(
         job: RefCell::new(job),
         settings,
         timer: slint::Timer::default(),
+        poll_wait: std::cell::Cell::new(None),
         inspector_sent: std::cell::Cell::new(None),
         viewer_sig: std::cell::Cell::new(None),
         viewer_sel: std::cell::Cell::new(None),
@@ -3357,6 +3383,7 @@ fn install_for_test_with(
         job: RefCell::new(Value::Null),
         settings: Value::Null,
         timer: slint::Timer::default(),
+        poll_wait: std::cell::Cell::new(None),
         inspector_sent: std::cell::Cell::new(None),
         viewer_sig: std::cell::Cell::new(None),
         viewer_sel: std::cell::Cell::new(None),
@@ -3780,6 +3807,7 @@ mod tests {
         let facts = review::build_facts(&payload);
         let keepers = stacks::keeper_ids(&payload.frames, &facts);
         let loaded = |payload: &Review| Loaded {
+            stamp: 0,
             review: payload.clone(),
             facts: facts.clone(),
             keepers: keepers.clone(),
@@ -3824,6 +3852,7 @@ mod tests {
         let facts = review::build_facts(&payload);
         let keepers = stacks::keeper_ids(&payload.frames, &facts);
         let loaded = || Loaded {
+            stamp: 0,
             review: payload.clone(),
             facts: facts.clone(),
             keepers: keepers.clone(),
@@ -3999,6 +4028,7 @@ mod tests {
         let facts = review::build_facts(&payload);
         let keepers = stacks::keeper_ids(&payload.frames, &facts);
         let loaded = Some(Loaded {
+            stamp: 0,
             review: payload,
             facts,
             keepers,
@@ -4033,6 +4063,39 @@ mod tests {
             !second.payload_inflight.get(),
             "a stale reply from this instance must release its held request"
         );
+    }
+
+    /// The worker stamps what it read: an equal payload keeps the stamp, so
+    /// the next read can be answered "unchanged" without a compare; a change
+    /// of the model's own (a mark) takes the stamp away.
+    #[test]
+    fn a_read_the_model_already_holds_leaves_its_stamp_and_a_mark_takes_it_away() {
+        let engine = Recorder::new(review());
+        let app = window();
+        app.window().set_size(LogicalSize::new(1440.0, 920.0));
+        app.global::<AppState>().set_page("review".into());
+        let ctl = install_for_test_with(&app, engine.clone(), 1, false);
+        let payload = ctl.model.borrow().review.clone();
+        let facts = review::build_facts(&payload);
+        let keepers = stacks::keeper_ids(&payload.frames, &facts);
+        assert_eq!(ctl.model.borrow().stamp, None, "a payload read the old way has no stamp");
+        ctl.payload_inflight.set(true);
+        let applied = ctl.apply_async_reply(
+            ctl.instance,
+            ctl.payload_token.get(),
+            ctl.album.get(),
+            ctl.edit_seq.get(),
+            Some(Loaded { stamp: 77, review: payload, facts, keepers }),
+        );
+        assert!(!applied, "an equal payload applies nothing");
+        assert_eq!(ctl.model.borrow().stamp, Some(77), "but the model now knows its stamp");
+        let id = ctl.model.borrow().review.frames[0].id;
+        let mut change = Change::default();
+        change.id = id;
+        change.touched.stars = true;
+        change.values.stars = Some(3);
+        ctl.model.borrow_mut().patch(&change);
+        assert_eq!(ctl.model.borrow().stamp, None, "a local mark invalidates it");
     }
 
     /// Install the window's coalescing warmer over a recorder engine, so a
