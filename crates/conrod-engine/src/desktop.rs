@@ -2534,7 +2534,7 @@ impl Desktop {
                                     || cfg.read_numbers
                                     || cfg.lanes().names
                                     || cfg.lanes().moments_detect,
-                            )
+                            ) && cfg.identify_any_stage()
                         });
                     if wants_identify {
                         desktop.note_resume_stage(job, Tail::Identify);
@@ -3774,8 +3774,13 @@ impl Desktop {
         // is the one a later pick would choose anyway. With stacking off it
         // suggests none (every frame is its own stack, so "best of the stack"
         // would mark every frame and tell the photographer nothing).
-        let keepers = crate::passes::pick_of_pass(&db, job, &cfg.lanes(), cfg.use_quality_score)?
-            ["picks"]
+        let keepers = crate::passes::pick_of_pass(
+            &db,
+            job,
+            &cfg.lanes(),
+            cfg.use_quality_score,
+            cfg.identify_decision,
+        )?["picks"]
             .as_u64()
             .unwrap_or_default();
         task.detail(format!(
@@ -5281,7 +5286,7 @@ mod tests {
         );
         // A later pick by the identify rule keeps exactly that frame.
         let lanes = Settings::default().lanes();
-        crate::passes::pick_of_pass(&lock(&lib.d().db), lib.job, &lanes, false).unwrap();
+        crate::passes::pick_of_pass(&lock(&lib.d().db), lib.job, &lanes, false, true).unwrap();
         assert_eq!(
             lib.one::<i64>("SELECT id FROM detections WHERE burst_pick=1", []),
             strong

@@ -206,6 +206,9 @@ struct State {
     /// Why vision is off for this run (`album`, `settings`, `no_service` or
     /// `lanes`), if it is.
     vision_off_reason: Option<&'static str>,
+    /// The stage keys this run works without: `ocr`, `decision` or `vision`.
+    /// The screen dims their nodes instead of leaving them pending.
+    off_stages: Vec<&'static str>,
     /// A plain reason the run is slower than one model alone: the moments VLM
     /// and the naming model take turns on one card. The screen says why instead
     /// of only showing a long ETA.
@@ -247,6 +250,7 @@ impl IdentifyLive {
                 state: "running",
                 model: None,
                 vision_off_reason: None,
+                off_stages: Vec::new(),
                 note: None,
                 resume_stage: None,
                 workers: 0,
@@ -435,6 +439,12 @@ impl IdentifyLive {
         inner.vision_off_reason = Some(reason);
     }
 
+    /// The stages this run works without. The screen dims their nodes, so a
+    /// disabled stage never looks pending or stuck.
+    pub fn set_off_stages(&self, stages: &[&'static str]) {
+        lock(&self.inner).off_stages = stages.to_vec();
+    }
+
     /// The one reason this run is slow (`shared_card`): the moments model and
     /// the naming model share one graphics card and take turns. `None` clears it.
     pub fn set_note(&self, note: Option<&'static str>) {
@@ -545,6 +555,7 @@ impl IdentifyLive {
             })),
             "model": state.model,
             "vision_off_reason": state.vision_off_reason,
+            "off_stages": state.off_stages,
             "note": state.note,
             "resume_stage": state.resume_stage,
             "workers": state.workers,
@@ -915,6 +926,7 @@ mod tests {
                 "job_id",
                 "model",
                 "note",
+                "off_stages",
                 "phase",
                 "recent",
                 "resume_stage",

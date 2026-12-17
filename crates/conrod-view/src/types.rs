@@ -760,6 +760,8 @@ pub struct IdentifyLive {
     pub phase: Option<IdentifyPhase>,
     pub model: Option<String>,
     pub vision_off_reason: Option<String>,
+    /// The stage keys this run works without (`ocr`, `decision`, `vision`).
+    pub off_stages: Vec<String>,
     pub note: Option<String>,
     pub resume_stage: Option<String>,
     #[serde(rename = "phaseSeen")]

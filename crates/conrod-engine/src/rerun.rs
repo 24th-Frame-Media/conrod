@@ -167,7 +167,13 @@ fn rerun_moments(d: &Arc<Desktop>, job: i64, cfg: Settings, rejudge: bool) -> Re
                 |r| r.get(0),
             )
             .map_err(err)?;
-        let picked = crate::passes::pick_of_pass(&lock(&d.db), job, &lanes, cfg.use_quality_score)?;
+        let picked = crate::passes::pick_of_pass(
+            &lock(&d.db),
+            job,
+            &lanes,
+            cfg.use_quality_score,
+            cfg.identify_decision,
+        )?;
         let keepers = picked["picks"].as_u64().unwrap_or_default();
         task.detail(format!(
             "Judged {judged} frames · {found} moments found · {keepers} keepers"
@@ -186,7 +192,13 @@ fn rerun_pick(d: &Arc<Desktop>, job: i64, cfg: Settings) -> Result<Value> {
         if !d.stage_control(job).park_with("pick", stop, None) {
             return Ok(());
         }
-        let stats = crate::passes::pick_of_pass(&lock(&d.db), job, &lanes, cfg.use_quality_score)?;
+        let stats = crate::passes::pick_of_pass(
+            &lock(&d.db),
+            job,
+            &lanes,
+            cfg.use_quality_score,
+            cfg.identify_decision,
+        )?;
         task.detail(format!(
             "Picked {} keepers from {} frames across {} passes",
             stats["picks"], stats["considered"], stats["passes"]

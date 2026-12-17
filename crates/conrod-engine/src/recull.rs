@@ -295,7 +295,13 @@ fn write(d: &Desktop, job: i64, want: Line, here: Line, plan: &Plan) -> Result<(
     // The stars a keeper is picked on have not moved, but a frame the line has
     // set aside (or taken back) changes which frame of its burst is the pick.
     let cfg = settings(d, job)?;
-    crate::passes::pick_of_pass(&lock(&d.db), job, &cfg.lanes(), cfg.use_quality_score)?;
+    crate::passes::pick_of_pass(
+        &lock(&d.db),
+        job,
+        &cfg.lanes(),
+        cfg.use_quality_score,
+        cfg.identify_decision,
+    )?;
     Ok(())
 }
 
