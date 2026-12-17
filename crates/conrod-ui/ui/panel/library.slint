@@ -248,7 +248,7 @@ component OverflowButton inherits Rectangle {
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
         source: @image-url("../icons/ellipsis.svg");
-        tint: root.open ? Theme.text-strong : #f2f2f2;
+        tint: Theme.overlay-text;
         icon-size: 16px;
     }
     ta := TouchArea {

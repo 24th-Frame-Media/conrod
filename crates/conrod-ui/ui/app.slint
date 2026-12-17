@@ -2166,12 +2166,12 @@ export component App inherits Window {
             Icon {
                 source: @image-url("icons/arrow-down-to-line.svg");
                 icon-size: 34px;
-                tint: Theme.text;
+                tint: Theme.overlay-text;
             }
             Text {
                 accessible-role: none;
                 text: @tr("Drop a folder to scan it");
-                color: Theme.text;
+                color: Theme.overlay-text;
                 font-size: 18px;
                 font-weight: Theme.weight-medium;
                 horizontal-alignment: center;
@@ -2179,7 +2179,7 @@ export component App inherits Window {
             Text {
                 accessible-role: none;
                 text: @tr("Photos, or a folder of them");
-                color: Theme.text-dim;
+                color: Theme.overlay-dim;
                 font-size: Theme.font-sm;
                 horizontal-alignment: center;
             }

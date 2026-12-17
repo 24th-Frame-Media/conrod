@@ -779,7 +779,7 @@ component DetectionCard inherits Rectangle {
                         icon-size: 20px;
                         x: (parent.width - self.width) / 2;
                         y: (parent.height - self.height) / 2;
-                        tint: Theme.text-dim;
+                        tint: Theme.overlay-dim;
                         label: root.data.category;
                         source: root.data.category == "animal" ? @image-url("../icons/paw-print.svg")
                             : root.data.category == "person" ? @image-url("../icons/user.svg")

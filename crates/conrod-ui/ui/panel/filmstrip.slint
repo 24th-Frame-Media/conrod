@@ -507,12 +507,12 @@ export component Filmstrip inherits Rectangle {
                     width: min(parent.width - 4px, burst-label.preferred-width + 12px);
                     height: 18px;
                     border-radius: Theme.radius-sm;
-                    background: #101010dd;
+                    background: Theme.overlay-plate;
                     burst-label := Text {
                         x: 6px;
                         height: parent.height;
                         text: (cell.folded ? "▸ " : "▾ ") + cell.entry.burst-count + " " + @tr("frames");
-                        color: Theme.text;
+                        color: Theme.overlay-text;
                         font-size: Theme.font-xs;
                         vertical-alignment: center;
                     }
