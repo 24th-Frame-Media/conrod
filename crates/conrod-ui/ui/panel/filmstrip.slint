@@ -116,16 +116,28 @@ component StripCell inherits Rectangle {
         width: 14px;
         height: 14px;
         border-radius: 7px;
-        background: root.frame.culled ? Theme.cull : Theme.keep;
+        // The same language as the grid's cards: green for a keeper, amber
+        // for the engine's pick that is not yet a keeper, red when set aside.
+        background: root.frame.culled ? Theme.cull
+            : root.frame.picked ? Theme.keep : Theme.overlay-amber;
         border-width: 1px;
         border-color: #00000060;
-        Icon {
+        if root.frame.culled || root.frame.picked: Icon {
             width: 9px;
             height: 9px;
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
             source: root.frame.culled ? @image-url("../icons/x.svg") : @image-url("../icons/check.svg");
             tint: #ffffff;
+        }
+        if !root.frame.culled && !root.frame.picked: Text {
+            width: parent.width;
+            height: parent.height;
+            text: "★";
+            color: #111111;
+            font-size: 9px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
         }
     }
     // The engine's rank, top left.
