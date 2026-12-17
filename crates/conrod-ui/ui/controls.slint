@@ -949,6 +949,48 @@ export component Segmented inherits Rectangle {
     }
 }
 
+/// A key's cap: its words boxed on a plate, the one drawing every keycap and
+/// shortcut chip in the app. The words fill the cap and are centred on both
+/// axes, so the text and the box share a centre whatever the cap sits in; a
+/// cap in a row centres itself on the row's cross axis.
+export component Keycap inherits Rectangle {
+    in property <string> text;
+    in property <length> cap-height: 16px;
+    in property <length> pad: Theme.space-1;
+    in property <length> font-size: Theme.font-xs;
+    in property <int> weight: Theme.weight-medium;
+    in property <string> family: "";
+    in property <color> ink: Theme.text;
+    in property <color> plate: Theme.raised;
+    in property <color> line: Theme.border;
+    in property <length> line-width: 1px;
+    in property <length> radius: 3px;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    height: root.cap-height;
+    min-width: label.preferred-width + 2 * root.pad;
+    preferred-width: label.preferred-width + 2 * root.pad;
+    border-radius: root.radius;
+    background: root.plate;
+    border-width: root.line-width;
+    border-color: root.line;
+    label := Text {
+        accessible-role: none;
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        text: root.text;
+        color: root.ink;
+        font-size: root.font-size;
+        font-weight: root.weight;
+        font-family: root.family;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
 /// One key and the thing it does, in the muted line under a section:
 /// `P`, then `Keep`. The cap is 11 px like the words beside it: at 10 px the
 /// glyph was a smudge, and a key hint is read in the same glance as its name.
@@ -962,29 +1004,8 @@ export component KeyHint inherits HorizontalLayout {
     cross-axis-alignment: center;
     accessible-role: AccessibleRole.text;
     accessible-label: root.keys == "" ? root.text : root.text == "" ? root.keys : root.keys + " " + root.text;
-    if root.keys != "": Rectangle {
-        height: 16px;
-        min-width: cap.preferred-width + 2 * Theme.space-1;
-        preferred-width: cap.preferred-width + 2 * Theme.space-1;
-        border-radius: 3px;
-        background: Theme.raised;
-        border-width: 1px;
-        border-color: Theme.border;
-        cap := Text {
-            accessible-role: none;
-            x: Theme.space-1;
-            width: parent.width - 2 * Theme.space-1;
-            height: 100%;
-            text: root.keys;
-            // The cap's own words are the point of the hint: text ink, not
-            // the muted tone the sentence beside them takes.
-            color: Theme.text;
-            font-size: Theme.font-xs;
-            font-weight: Theme.weight-medium;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-            overflow: elide;
-        }
+    if root.keys != "": Keycap {
+        text: root.keys;
     }
     if root.text != "": Text {
         accessible-role: none;

@@ -21,7 +21,7 @@
 
 import { Theme } from "../theme.slint";
 import {
-    Button, ButtonKind, Icon, Loading, LoadingSize, Pill, PillKind, ScrollPane, Stars, TipArea,
+    Button, ButtonKind, Icon, Keycap, Loading, LoadingSize, Pill, PillKind, ScrollPane, Stars, TipArea,
 } from "../controls.slint";
 import { DetectionsPanel } from "detections.slint";
 import { ColourSwatch } from "thumb-cell.slint";
@@ -133,32 +133,6 @@ export global InspectorState {
     callback burst-frame-picked(int);
 }
 
-/// A keycap plate: the one-letter hint inside a button (React's `kbd`).
-component KbdCap inherits Rectangle {
-    in property <string> text;
-    horizontal-stretch: 0;
-    vertical-stretch: 0;
-    height: 16px;
-    min-width: cap.preferred-width + 2 * Theme.space-1;
-    preferred-width: cap.preferred-width + 2 * Theme.space-1;
-    border-radius: 3px;
-    background: Theme.raised;
-    border-width: 1px;
-    border-color: Theme.border;
-    cap := Text {
-        x: Theme.space-1;
-        width: parent.width - 2 * Theme.space-1;
-        height: 100%;
-        text: root.text;
-        color: Theme.text;
-        font-size: Theme.font-xs;
-        font-weight: Theme.weight-medium;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-        overflow: elide;
-    }
-}
-
 /// One of the two decide buttons: an icon, its word and its keycap. The on
 /// state is the keeper green or the reject tint, as `.decide-btn.on` draws.
 component DecideButton inherits Rectangle {
@@ -214,7 +188,7 @@ component DecideButton inherits Rectangle {
             min-width: 0px;
             horizontal-stretch: 1;
         }
-        KbdCap {
+        Keycap {
             text: root.cap;
         }
     }
@@ -476,7 +450,7 @@ export component InspectorPanel inherits Rectangle {
                             font-size: Theme.font-xs;
                             vertical-alignment: center;
                         }
-                        clear-cap := KbdCap {
+                        clear-cap := Keycap {
                             text: "U";
                         }
                     }

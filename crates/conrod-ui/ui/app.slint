@@ -19,7 +19,7 @@
 import { AppState, ChromeKeys, Startup, Status, UpdateState } from "globals.slint";
 import { Theme, MenuFit } from "theme.slint";
 import {
-    Button, ButtonKind, Icon, ScrollPane, Segmented, ToastNote, ToastHost, Sheet, ConfirmSheet, EmptyState, TipLayer, Tips,
+    Button, ButtonKind, Icon, Keycap, ScrollPane, Segmented, ToastNote, ToastHost, Sheet, ConfirmSheet, EmptyState, TipLayer, Tips,
 } from "controls.slint";
 import { Splash } from "panel/splash.slint";
 import { SidePane, PaneEdge, FilmstripRegion } from "panel/panes.slint";
@@ -437,26 +437,14 @@ component SideRow inherits Rectangle {
             font-size: Theme.font-sm;
             vertical-alignment: center;
         }
-        if root.note != "" && root.keycap: Rectangle {
-            height: 18px;
-            width: key-words.preferred-width + 2 * Theme.space-1;
-            border-radius: 4px;
-            background: Theme.raised;
-            border-width: 1px;
-            border-color: Theme.border-strong;
-            key-words := Text {
-                accessible-role: none;
-                x: Theme.space-1;
-                width: parent.width - 2 * Theme.space-1;
-                height: 100%;
-                text: root.note;
-                color: Theme.text-secondary;
-                font-size: Theme.font-xs;
-                font-family: "monospace";
-                horizontal-alignment: center;
-                vertical-alignment: center;
-                overflow: elide;
-            }
+        if root.note != "" && root.keycap: Keycap {
+            text: root.note;
+            cap-height: 18px;
+            radius: 4px;
+            ink: Theme.text-secondary;
+            line: Theme.border-strong;
+            weight: Theme.weight-regular;
+            family: "monospace";
         }
     }
     area := TouchArea {

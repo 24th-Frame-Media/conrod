@@ -1944,6 +1944,56 @@ mod tests {
         app
     }
 
+    /// The middle of an element's box, in window pixels.
+    fn middle(element: &i_slint_backend_testing::ElementHandle) -> (f32, f32) {
+        let at = element.absolute_position();
+        let size = element.size();
+        (at.x + size.width / 2.0, at.y + size.height / 2.0)
+    }
+
+    #[test]
+    fn every_keycap_centres_its_words_and_the_close_pill_centres_its_cap() {
+        use i_slint_backend_testing::ElementHandle;
+        let app = page();
+        let _services = install(&app, Some(6), None, true);
+        let caps: Vec<_> = ElementHandle::find_by_element_type_name(&app, "Keycap").collect();
+        assert!(!caps.is_empty(), "the demo page draws keycaps");
+        let labels: Vec<_> = ElementHandle::find_by_element_id(&app, "Keycap::label").collect();
+        assert_eq!(labels.len(), caps.len(), "each cap has its words");
+        for cap in &caps {
+            let (cx, cy) = middle(cap);
+            let size = cap.size();
+            // The words are the one label inside this cap's box.
+            let words: Vec<_> = labels
+                .iter()
+                .filter(|label| {
+                    let (lx, ly) = middle(label);
+                    (lx - cx).abs() <= size.width / 2.0 && (ly - cy).abs() <= size.height / 2.0
+                })
+                .collect();
+            assert_eq!(words.len(), 1, "one label sits in the cap at {cx},{cy}");
+            let (lx, ly) = middle(words[0]);
+            assert!((lx - cx).abs() <= 0.5, "the words are off the cap's middle across: {lx} v {cx}");
+            assert!((ly - cy).abs() <= 0.5, "the words are off the cap's middle down: {ly} v {cy}");
+        }
+        // The close control's cap sits on its pill's middle, not at its top.
+        let close = ElementHandle::find_by_element_type_name(&app, "StageClose")
+            .next()
+            .expect("the close control");
+        let (_, pill_y) = middle(&close);
+        let esc = caps
+            .iter()
+            .find(|cap| {
+                let (x, y) = middle(cap);
+                let at = close.absolute_position();
+                let size = close.size();
+                x >= at.x && x <= at.x + size.width && y >= at.y && y <= at.y + size.height
+            })
+            .expect("the Esc cap is inside the close control");
+        let (_, cap_y) = middle(esc);
+        assert!((cap_y - pill_y).abs() <= 0.5, "the Esc cap is off its pill's middle: {cap_y} v {pill_y}");
+    }
+
     #[test]
     fn the_wheel_zooms_in_where_a_native_flickable_moves_its_content_toward_the_top() {
         use slint::platform::WindowEvent;

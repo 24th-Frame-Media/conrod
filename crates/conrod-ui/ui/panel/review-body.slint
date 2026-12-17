@@ -21,7 +21,7 @@
 
 import { ScrollBars, Theme } from "../theme.slint";
 import {
-    Button, ButtonKind, EmptyState, Icon, Loading, LoadingSize, Section, Skeleton, Stars,
+    Button, ButtonKind, EmptyState, Icon, Keycap, Loading, LoadingSize, Section, Skeleton, Stars,
 } from "../controls.slint";
 import { PhotoGrid } from "photo-grid.slint";
 import { StackGrid } from "stack-grid.slint";
@@ -474,30 +474,6 @@ component Banner inherits Rectangle {
     }
 }
 
-// One boxed key of the grid hint, as React's `<kbd>` plates are drawn.
-component HintKey inherits Rectangle {
-    in property <string> words;
-    height: 18px;
-    min-width: key-words.preferred-width + 2 * Theme.space-1;
-    preferred-width: key-words.preferred-width + 2 * Theme.space-1;
-    border-radius: 3px;
-    border-width: 1px;
-    border-color: Theme.border;
-    background: Theme.raised;
-    key-words := Text {
-        accessible-role: none;
-        x: Theme.space-1;
-        width: parent.width - 2 * Theme.space-1;
-        height: 100%;
-        text: root.words;
-        color: Theme.text-secondary;
-        font-size: Theme.font-xs;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-        overflow: elide;
-    }
-}
-
 /// The Review page body under the toolbar: the decide strip, the banners, the
 /// bulk bar, the grid host and the hint.
 export component ReviewBody inherits Rectangle {
@@ -873,7 +849,7 @@ export component ReviewBody inherits Rectangle {
                 // window and eight below 560 px keeps the bar inside.
                 for part[i] in ReviewBodyState.hint-parts: HorizontalLayout {
                     if i < (root.width < 400px ? 6 : root.width < 560px ? 8 : 100): HorizontalLayout {
-                        if Math.mod(i, 2) == 0: HintKey { words: part; }
+                        if Math.mod(i, 2) == 0: Keycap { text: part; cap-height: 18px; ink: Theme.text-secondary; }
                         if Math.mod(i, 2) == 1: Text {
                             accessible-role: none;
                             text: part;

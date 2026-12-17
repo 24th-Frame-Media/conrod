@@ -16,7 +16,7 @@
 
 import { Theme } from "../theme.slint";
 import { ChromeKeys } from "../globals.slint";
-import { Button, ButtonKind, Diag, Icon, IconButton, Loading, LoadingSize, TipArea } from "../controls.slint";
+import { Button, ButtonKind, Diag, Icon, IconButton, Keycap, Loading, LoadingSize, TipArea } from "../controls.slint";
 import { Filmstrip, FilmFrame, StripPlace } from "filmstrip.slint";
 
 /// One detection box, placed in the stage's pixels by the Rust side: the
@@ -150,14 +150,18 @@ component StagePill inherits Rectangle {
         font-weight: Theme.weight-medium;
         vertical-alignment: center;
     }
-    keycap := Text {
+    keycap := Keycap {
         x: words.x + words.preferred-width + 8px;
-        y: 0;
-        height: parent.height;
+        y: (parent.height - self.height) / 2;
         text: root.shortcut;
-        color: #ffffffa0;
+        cap-height: 16px;
+        pad: 0px;
         font-size: 10px;
-        vertical-alignment: center;
+        weight: Theme.weight-regular;
+        ink: #ffffffa0;
+        plate: transparent;
+        line: transparent;
+        line-width: 0px;
     }
     ta := TouchArea {
         mouse-cursor: MouseCursor.pointer;
@@ -179,26 +183,22 @@ export component StageClose inherits Rectangle {
         padding-right: 8px;
         spacing: 6px;
         alignment: center;
+        cross-axis-alignment: center;
         Icon {
             source: @image-url("../icons/x.svg");
             icon-size: 12px;
             tint: #ffffff;
-            y: (parent.height - self.height) / 2;
         }
-        Rectangle {
-            width: keycap.preferred-width + 8px;
-            height: 14px;
-            border-radius: 3px;
-            background: #ffffff1f;
-            keycap := Text {
-                width: parent.width;
-                height: parent.height;
-                text: "Esc";
-                color: #ffffffa0;
-                font-size: 10px;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-            }
+        Keycap {
+            text: "Esc";
+            cap-height: 14px;
+            pad: 4px;
+            font-size: 10px;
+            weight: Theme.weight-regular;
+            ink: #ffffffa0;
+            plate: #ffffff1f;
+            line: transparent;
+            line-width: 0px;
         }
     }
     ta := TipArea {
