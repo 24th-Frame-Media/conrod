@@ -142,6 +142,14 @@ fn moment_signal(stored: Option<&str>, lanes: &conrod_core::profile::Lanes) -> (
     )
 }
 
+/// Whether a stored moment or burst peak can rank a frame: the preset's
+/// ranking vocabulary and the album's Decision stage both have to be on.
+/// With the Decider off, an old peak or moment tag no longer rescues a frame
+/// and the pick falls back to sharpness, as it does with no peak at all.
+fn moments_rank(lanes: &conrod_core::profile::Lanes, decision_on: bool) -> bool {
+    lanes.moments_rank && decision_on
+}
+
 fn tile_of(r: &Value) -> Option<f64> {
     r["features"]
         .as_str()
@@ -476,6 +484,7 @@ pub fn pick_of_pass(
     job: i64,
     lanes: &conrod_core::profile::Lanes,
     use_quality_score: bool,
+    decision_on: bool,
 ) -> Result<Value> {
     let rank = |main: Option<Subject>, region: &str| {
         let priority = lanes.frame_priority(main);
@@ -560,7 +569,7 @@ pub fn pick_of_pass(
             preset,
             ShootPreset::SportRodeo | ShootPreset::SportEquestrian
         ),
-        moments: lanes.moments_rank,
+        moments: moments_rank(&lanes, decision_on),
     };
     let keeps_dark = preset.policy().dark_ok;
     // Each frame's main subject: its largest person or vehicle.
@@ -1034,7 +1043,13 @@ pub fn pick_keepers(d: &Desktop, job: i64) -> Result<Value> {
     require_job(d, job)?;
     let cfg = settings(d, job)?;
     let task = d.hub.start("Picking keepers", 0);
-    match pick_of_pass(&lock(&d.db), job, &cfg.lanes(), cfg.use_quality_score) {
+    match pick_of_pass(
+        &lock(&d.db),
+        job,
+        &cfg.lanes(),
+        cfg.use_quality_score,
+        cfg.identify_decision,
+    ) {
         Ok(stats) => {
             task.detail(format!(
                 "{} keepers from {} frames across {} passes",
@@ -1637,7 +1652,13 @@ fn find_people(
 /// frames), not a private copy of it.
 fn rerate(d: &Desktop, job: i64, cfg: &Settings) -> Result<()> {
     crate::rescore::rate_frames(d, job, cfg)?;
-    pick_of_pass(&lock(&d.db), job, &cfg.lanes(), cfg.use_quality_score)?;
+    pick_of_pass(
+        &lock(&d.db),
+        job,
+        &cfg.lanes(),
+        cfg.use_quality_score,
+        cfg.identify_decision,
+    )?;
     Ok(())
 }
 /// Give every stored vehicle crop an embedding, for albums identified before
@@ -2130,7 +2151,13 @@ pub fn consolidate(d: &Desktop, job: i64, task: &Task) -> Result<(usize, usize)>
         .map_err(err)?;
     }
     tx.commit().map_err(err)?;
-    pick_of_pass(&db, job, &cfg.lanes(), cfg.use_quality_score)?;
+    pick_of_pass(
+        &db,
+        job,
+        &cfg.lanes(),
+        cfg.use_quality_score,
+        cfg.identify_decision,
+    )?;
     Ok((members.len(), looks.len()))
 }
 
@@ -2405,6 +2432,63 @@ mod tests {
             }
             .key(&off)
         );
+    }
+
+    #[test]
+    fn a_decider_off_album_ranks_no_stored_peak_or_moment() {
+        let lanes = conrod_core::profile::Lanes::resolve(
+            conrod_core::profile::ShootPreset::Motorsport,
+            false,
+            &conrod_core::profile::Overrides::default(),
+        );
+        assert!(lanes.moments_rank);
+        // On: moments and peaks rank.
+        assert!(moments_rank(&lanes, true));
+        // The Decider off for the album: an old peak or moment must not
+        // rescue a frame, so the burst falls back to sharpness.
+        assert!(!moments_rank(&lanes, false));
+        let off = Ranking {
+            moments: false,
+            ..everything()
+        };
+        let peak = Candidate {
+            peak: true,
+            ..plain(2)
+        };
+        assert!(!peak.beats(&plain(1), &off));
+    }
+
+    #[test]
+    fn a_stored_burst_peak_picks_the_keeper_only_while_the_decision_stage_is_on() {
+        let lib = Lib::new("pick-peak-decider");
+        let (first, second) = (lib.frame("1.jpg", Some(1)), lib.frame("2.jpg", Some(1)));
+        let early = lib.detection(first, "vehicle", 0.90);
+        let late = lib.detection(second, "vehicle", 0.90);
+        for det in [early, late] {
+            lib.sql("UPDATE detections SET sharpness=0.90 WHERE id=?", [det]);
+        }
+        // The Decider once judged this burst and named the later frame its peak.
+        lib.sql(
+            "UPDATE images SET moments=? WHERE id=?",
+            rusqlite::params![
+                json!({"backend": "decider", "readings": [], "strength": 0.9, "peak": 0.95})
+                    .to_string(),
+                second
+            ],
+        );
+        let picks_now = || -> Vec<i64> {
+            lib.run("pick_keepers", json!({"jobId": lib.job})).unwrap();
+            picks(&lib)
+        };
+        assert_eq!(picks_now(), vec![late], "the stored peak ranks while the stage is on");
+        // Switch the Decider off for the album: the old peak no longer
+        // rescues a frame, and the equal pair falls back to the earlier one.
+        lib.run(
+            "update_job_settings",
+            json!({"jobId": lib.job, "patch": {"identify_decision": false}}),
+        )
+        .unwrap();
+        assert_eq!(picks_now(), vec![early], "the stored peak is ignored with the stage off");
     }
 
     #[test]

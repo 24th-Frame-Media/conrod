@@ -642,13 +642,17 @@ export component Toggle inherits Rectangle {
 /// target, as a React label's is.
 export component Checkbox inherits Rectangle {
     in property <string> label;
+    /// The words a screen reader announces when they differ from the visible
+    /// label (a row whose own text names the switch, for example). Empty uses
+    /// `label`.
+    in property <string> a11y-label: "";
     in-out property <bool> checked: false;
     /// A part of a group is on: drawn as a dash, and a click ticks all.
     in property <bool> indeterminate: false;
     in property <bool> enabled: true;
     callback toggled();
     accessible-role: checkbox;
-    accessible-label: root.label;
+    accessible-label: root.a11y-label == "" ? root.label : root.a11y-label;
     accessible-checkable: true;
     accessible-checked: root.checked;
     accessible-enabled: root.enabled;

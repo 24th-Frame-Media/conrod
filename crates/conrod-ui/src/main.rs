@@ -196,6 +196,9 @@ fn run() -> Result<(), String> {
     // Settings starts from the mock engine's own map on a `--mock` run, so a
     // snapshot is whole before the engine thread answers; a real run adopts
     // the engine's settings once it is open.
+    if cli.mock {
+        bridge::mock::set_settings_override(cli.set.clone());
+    }
     let seed = if cli.mock {
         Some(bridge::mock::mock_settings())
     } else {
@@ -2735,6 +2738,9 @@ struct Cli {
     page: String,
     /// `--tab`: which section of the page opens (Settings).
     tab: Option<String>,
+    /// `--set key=value`: override a mock settings value before the page is
+    /// built (a snapshot aid; `--mock` only).
+    set: Vec<String>,
     /// Whether `--page` was given: with none, start-up lands the window.
     page_given: bool,
     state: Option<String>,
@@ -2783,6 +2789,7 @@ impl Cli {
                     cli.page_given = true;
                 }
                 "--tab" => cli.tab = Some(value("--tab")?),
+                "--set" => cli.set.push(value("--set")?),
                 "--state" => cli.state = Some(value("--state")?),
                 "--theme" => cli.theme = Some(value("--theme")?),
                 "--snapshot" => cli.snapshot = Some(PathBuf::from(value("--snapshot")?)),
@@ -2833,6 +2840,7 @@ fn usage() -> &'static str {
                          ai-settings, import, detections, wizard
                          (default: start-up lands on library, or the wizard)
   --tab NAME             the section a page opens on (Settings)
+  --set KEY=VALUE        override a mock settings value (a snapshot aid)
   --state NAME           open a page in this state (screens from L11)
   --theme NAME           charcoal, grey or light
   --window-size WxH      open at this logical size, e.g. 1440x920 (--size works too)

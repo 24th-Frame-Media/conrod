@@ -10,7 +10,7 @@
 // single owner of the values.
 
 import { Theme } from "../../theme.slint";
-import { Button, ButtonKind, Switch } from "../../controls.slint";
+import { Button, ButtonKind, Checkbox, Switch } from "../../controls.slint";
 import { PillOptions, TabCard, TabRow } from "tab-rows.slint";
 
 /// One stage of the reading order, with its place.
@@ -20,6 +20,12 @@ export struct StageRow {
     badge: string,
     hint: string,
     position: int,
+    /// The stage runs for this album. Off, the row is dimmed, its moves are
+    /// inert, and its tag says Off.
+    enabled: bool,
+    /// The words a screen reader announces for the row's checkbox:
+    /// "Run OCR".
+    a11y: string,
 }
 
 /// One stage-order preset.
@@ -46,12 +52,17 @@ component Padding inherits Rectangle {
     }
 }
 
-/// One stage of the order: its number, name, badge, hint and the two moves.
+/// One stage of the order: its run switch, number, name, badge, hint and the
+/// two moves.
 component StageLine inherits Rectangle {
     in property <StageRow> stage;
     in property <int> count;
     callback moved(int);
+    /// The run switch: the page writes the stage's own setting.
+    callback toggled(bool);
     background: transparent;
+    // A stage that is off reads quiet as a whole, never like a live row.
+    opacity: stage.enabled ? 1.0 : 0.55;
     // Padding inside the layout, symmetric top and bottom (L74b): the old
     // `y` offset left wrapped hints hugging the bottom border.
     preferred-height: line.preferred-height;
@@ -68,6 +79,14 @@ component StageLine inherits Rectangle {
         padding-bottom: Theme.space-2;
         spacing: Theme.space-3;
         cross-axis-alignment: center;
+        // The run switch sits at the row's left: unticking it turns this
+        // stage off completely, and the row dims.
+        Checkbox {
+            width: 16px;
+            checked: stage.enabled;
+            a11y-label: stage.a11y;
+            toggled => { root.toggled(!stage.enabled); }
+        }
         // The place number in its own plate, as React's `.stage-num`.
         Rectangle {
             width: 26px;
@@ -125,6 +144,26 @@ component StageLine inherits Rectangle {
                         vertical-alignment: center;
                     }
                 }
+                // The off tag: this row will not run, whatever the order says.
+                if !stage.enabled: Rectangle {
+                    horizontal-stretch: 0;
+                    height: 18px;
+                    width: off-text.preferred-width + 2 * Theme.space-2;
+                    border-radius: Theme.radius-sm;
+                    border-width: 1px;
+                    border-color: Theme.border-strong;
+                    background: transparent;
+                    off-text := Text {
+                        x: Theme.space-2;
+                        width: parent.width - 2 * Theme.space-2;
+                        height: 100%;
+                        text: @tr("Off");
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-xs;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
             }
             Text {
                 text: stage.hint;
@@ -132,11 +171,11 @@ component StageLine inherits Rectangle {
                 font-size: Theme.font-xs;
                 wrap: word-wrap;
                 // Measured at its real width (L74): the row's width minus
-                // the plate, the two move buttons, the layout padding and
-                // the gaps between the four items. At a guessed width the
-                // hint's preferred height was a line short when it wrapped,
-                // and its last line landed on the row's bottom border.
-                width: max(0px, root.width - 5 * Theme.space-3 - 82px);
+                // the switch, the plate, the two move buttons, the layout
+                // padding and the gaps between the five items. At a guessed
+                // width the hint's preferred height was a line short when it
+                // wrapped, and its last line landed on the row's bottom border.
+                width: max(0px, root.width - 6 * Theme.space-3 - 98px);
                 height: self.preferred-height;
             }
         }
@@ -145,7 +184,7 @@ component StageLine inherits Rectangle {
             icon: @image-url("../../icons/arrow-up.svg");
             kind: ButtonKind.secondary;
             tip: @tr("Move {} earlier", stage.label);
-            enabled: stage.position > 0;
+            enabled: stage.enabled && stage.position > 0;
             clicked => { moved(-1); }
         }
         Button {
@@ -153,7 +192,7 @@ component StageLine inherits Rectangle {
             icon: @image-url("../../icons/arrow-down.svg");
             kind: ButtonKind.secondary;
             tip: @tr("Move {} later", stage.label);
-            enabled: stage.position < root.count - 1;
+            enabled: stage.enabled && stage.position < root.count - 1;
             clicked => { moved(1); }
         }
     }
@@ -180,11 +219,16 @@ export component WorkflowSettings inherits VerticalLayout {
     /// "Sequential", "Parallel" or "Hybrid parallel", and the pill words.
     in property <string> preview-kind: "";
     in property <[string]> preview-pills: [];
+    /// The stages left out of the preview, in one plain sentence ("OCR is
+    /// off."), empty when every stage runs.
+    in property <string> preview-off-note: "";
 
     callback parallel-toggled(bool);
     callback preset-picked(string);
     /// A stage moved earlier (-1) or later (1).
     callback stage-moved(string, int);
+    /// A stage's run switch: off means it is skipped completely.
+    callback stage-toggled(string, bool);
 
     /// Room for the heading and the preset pills side by side (L74b): the
     /// pills take a little over half the card's inner width, so this is
@@ -368,6 +412,7 @@ export component WorkflowSettings inherits VerticalLayout {
                     stage: stage;
                     count: root.stages.length;
                     moved(delta) => { root.stage-moved(stage.id, delta); }
+                    toggled(on) => { root.stage-toggled(stage.id, on); }
                 }
                 // The pipeline preview in its own bordered plate, the stages
                 // joined by arrows: React's dashed box (Slint draws a solid
@@ -429,6 +474,16 @@ export component WorkflowSettings inherits VerticalLayout {
                             }
                         }
                     }
+                }
+                // A stage left out of the preview says so in one plain line:
+                // the chips above only number the stages that run.
+                if root.preview-off-note != "": Text {
+                    text: root.preview-off-note;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                    width: max(0px, root.width - 2 * Theme.space-5);
+                    height: self.preferred-height;
                 }
             }
         }

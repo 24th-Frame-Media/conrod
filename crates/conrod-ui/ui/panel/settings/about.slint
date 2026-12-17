@@ -86,242 +86,295 @@ component Badge inherits Rectangle {
     }
 }
 
+component AboutCard1 inherits TabCard {
+    title: @tr("App updates");
+    hint: AboutState.flatpak
+        ? @tr("Conrod is updated by Flatpak. Open your software center, or run flatpak update in a terminal.")
+        : @tr("Signed updates install in place. Your library is untouched.");
+
+    TabRow {
+        first: true;
+        control-room: 280px;
+        label: AboutState.version != ""
+            ? @tr("Conrod v{}", AboutState.version)
+            : @tr("Conrod");
+        hint: AboutState.flatpak
+            ? ""
+            : @tr("Checks the GitHub release for a signed update and installs it for you.");
+        if AboutState.flatpak: Text {
+            text: @tr("flatpak update");
+            color: Theme.text-secondary;
+            font-size: Theme.font-sm;
+            font-family: "monospace";
+            vertical-alignment: center;
+        }
+        if !AboutState.flatpak: Badge {
+            text: UpdateState.checking ? @tr("Checking…")
+                : UpdateState.available ? @tr("Update available")
+                : UpdateState.up-to-date ? @tr("Up to date")
+                : UpdateState.error != "" ? @tr("Could not check")
+                : "";
+            tone: UpdateState.checking ? "checking"
+                : UpdateState.available ? "ready"
+                : UpdateState.up-to-date ? "current"
+                : UpdateState.error != "" ? "error" : "checking";
+        }
+        if !AboutState.flatpak: Button {
+            text: UpdateState.checking ? @tr("Checking…") : @tr("Check for updates");
+            kind: ButtonKind.secondary;
+            enabled: !UpdateState.checking && !UpdateState.installing;
+            clicked => { AboutState.check-updates(); }
+        }
+    }
+
+    // A found release: install it, with the download's progress in words.
+    if !AboutState.flatpak && UpdateState.available: TabRow {
+        control-room: 220px;
+        label: @tr("Version {} is ready", UpdateState.version);
+        hint: UpdateState.downloading && UpdateState.total > 0
+            ? @tr("Downloading {}%…", UpdateState.downloaded * 100 / UpdateState.total)
+            : @tr("Signed update, installed in place.");
+        Button {
+            text: UpdateState.installing ? @tr("Installing update…")
+                : UpdateState.downloading && UpdateState.total > 0
+                    ? @tr("Downloading {}%…", UpdateState.downloaded * 100 / UpdateState.total)
+                    : @tr("Install update and restart");
+            kind: ButtonKind.secondary;
+            enabled: !UpdateState.installing;
+            clicked => { AboutState.install-update(); }
+        }
+    }
+    if !AboutState.flatpak && UpdateState.available && UpdateState.notes != "": Rectangle {
+        background: transparent;
+        preferred-height: notes-row.preferred-height + 2 * Theme.space-2;
+        min-height: self.preferred-height;
+        max-height: self.preferred-height;
+        notes-row := VerticalLayout {
+            y: Theme.space-2;
+            width: 100%;
+            spacing: Theme.space-2;
+            HorizontalLayout {
+                spacing: Theme.space-1;
+                Text {
+                    text: @tr("Release highlights");
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    vertical-alignment: center;
+                }
+                Icon {
+                    source: @image-url("../../icons/chevron-down.svg");
+                    tint: Theme.text-muted;
+                    icon-size: 12px;
+                    transform-rotation: AboutState.notes-open ? 0deg : -90deg;
+                    y: (parent.height - self.height) / 2;
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+            if AboutState.notes-open: Text {
+                text: UpdateState.notes;
+                color: Theme.text-secondary;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+            }
+        }
+        TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { AboutState.notes-toggled(); }
+        }
+    }
+
+    // A check that did not reach an answer is shown, never swallowed.
+    if !AboutState.flatpak && UpdateState.error != "": TabRow {
+        control-room: 0px;
+        label: @tr("Update check");
+        hint: @tr("Could not check for updates: {}", UpdateState.error);
+    }
+
+    TabRow {
+        control-room: 220px;
+        label: @tr("Release notes");
+        hint: @tr("What changed in each version.");
+        Button {
+            text: @tr("What's new");
+            kind: ButtonKind.secondary;
+            clicked => { AboutState.open-whats-new(); }
+        }
+        Button {
+            text: @tr("Releases");
+            kind: ButtonKind.secondary;
+            clicked => { AboutState.open-releases(); }
+        }
+    }
+
+    // A portable zip has no installer to run: the updater offers the
+    // download link instead.
+    if !AboutState.flatpak && UpdateState.portable && UpdateState.download-url != "": TabRow {
+        control-room: 200px;
+        label: @tr("Portable copy");
+        hint: @tr("This copy is the portable zip: download the new version and replace the files yourself.");
+        Button {
+            text: @tr("Download update");
+            kind: ButtonKind.secondary;
+            clicked => { AboutState.open-download(); }
+        }
+    }
+
+    // No channel or daily-check rows (L70final settings S3): React's
+    // App updates card ends at Release notes, and neither pref's
+    // words appear in the React history. The updater keeps its
+    // defaults in `UpdateState`; this card draws only what React
+    // draws.
+}
+
+component AboutCard2 inherits TabCard {
+    title: @tr("Language");
+    hint: @tr("Conrod’s own words. The change applies at once; your photos are not touched.");
+    TabRow {
+        first: true;
+        control-room: 280px;
+        label: @tr("Language");
+        hint: @tr("Automatic follows the language this computer is set to.");
+        Select {
+            width: 280px;
+            options: AboutState.language-options;
+            labels: AboutState.language-labels;
+            current: AboutState.language-index;
+            label: @tr("Language");
+            picked(index) => { AboutState.language-picked(index); }
+        }
+    }
+}
+
+component AboutCard3 inherits TabCard {
+    title: @tr("Set up Conrod");
+    hint: @tr("Tell Conrod what you shoot and it tunes what it looks for, reads and how picky it is.");
+    TabRow {
+        first: true;
+        control-room: 180px;
+        label: @tr("Shoot types and defaults");
+        hint: @tr("Albums keep their own choices.");
+        Button {
+            text: @tr("Set up Conrod again");
+            kind: ButtonKind.secondary;
+            clicked => { AboutState.open-wizard(); }
+        }
+    }
+}
+
+component AboutCard4 inherits TabCard {
+    title: @tr("This library");
+    hint: @tr("Albums and photos Conrod has already imported.");
+    TabRow {
+        first: true;
+        control-room: 180px;
+        label: @tr("Albums");
+        TabValue { text: AboutState.album-count; horizontal-stretch: 1; horizontal-alignment: right; }
+    }
+    TabRow {
+        control-room: 180px;
+        label: @tr("Photos");
+        TabValue { text: AboutState.photo-count; horizontal-stretch: 1; horizontal-alignment: right; }
+    }
+    TabRow {
+        control-room: 260px;
+        label: @tr("Known vehicles");
+        hint: @tr("Names Conrod has read before, so it can fill blanks next time.");
+        TabValue {
+            text: AboutState.known-count < 0 ? @tr("None") : "" + AboutState.known-count;
+            muted: AboutState.known-count <= 0;
+        }
+        Button {
+            text: @tr("Open known vehicles");
+            kind: ButtonKind.secondary;
+            clicked => { AboutState.open-known(); }
+        }
+    }
+    TabRow {
+        control-room: 220px;
+        label: @tr("Library location");
+        hint: AboutState.library-path;
+        Button {
+            text: @tr("Open folder");
+            kind: ButtonKind.secondary;
+            clicked => { AboutState.open-library-folder(); }
+        }
+    }
+}
+
+component AboutCard5 inherits TabCard {
+    title: @tr("Album overrides");
+    hint: @tr("Albums whose own value differs from these defaults.");
+    for row[i] in AboutState.overrides: TabRow {
+        first: i == 0;
+        control-room: 160px;
+        label: row.label;
+        TabValue {
+            text: row.value;
+            muted: row.muted;
+            horizontal-stretch: 1;
+            horizontal-alignment: right;
+        }
+    }
+}
+
+/// The About tab: five cards, one column when narrow and two or three when
+/// the page has the room.
 export component AboutTab inherits VerticalLayout {
+    in property <int> cols: 1;
+    /// One column's width, and the gap between columns, from the page.
+    in property <length> col-w: 980px;
+    in property <length> gutter: Theme.space-4;
     spacing: Theme.space-4;
 
-    // ── app updates ────────────────────────────────────────────────
-    TabCard {
-        title: @tr("App updates");
-        hint: AboutState.flatpak
-            ? @tr("Conrod is updated by Flatpak. Open your software center, or run flatpak update in a terminal.")
-            : @tr("Signed updates install in place. Your library is untouched.");
-
-        TabRow {
-            first: true;
-            control-room: 280px;
-            label: AboutState.version != ""
-                ? @tr("Conrod v{}", AboutState.version)
-                : @tr("Conrod");
-            hint: AboutState.flatpak
-                ? ""
-                : @tr("Checks the GitHub release for a signed update and installs it for you.");
-            if AboutState.flatpak: Text {
-                text: @tr("flatpak update");
-                color: Theme.text-secondary;
-                font-size: Theme.font-sm;
-                font-family: "monospace";
-                vertical-alignment: center;
-            }
-            if !AboutState.flatpak: Badge {
-                text: UpdateState.checking ? @tr("Checking…")
-                    : UpdateState.available ? @tr("Update available")
-                    : UpdateState.up-to-date ? @tr("Up to date")
-                    : UpdateState.error != "" ? @tr("Could not check")
-                    : "";
-                tone: UpdateState.checking ? "checking"
-                    : UpdateState.available ? "ready"
-                    : UpdateState.up-to-date ? "current"
-                    : UpdateState.error != "" ? "error" : "checking";
-            }
-            if !AboutState.flatpak: Button {
-                text: UpdateState.checking ? @tr("Checking…") : @tr("Check for updates");
-                kind: ButtonKind.secondary;
-                enabled: !UpdateState.checking && !UpdateState.installing;
-                clicked => { AboutState.check-updates(); }
-            }
-        }
-
-        // A found release: install it, with the download's progress in words.
-        if !AboutState.flatpak && UpdateState.available: TabRow {
-            control-room: 220px;
-            label: @tr("Version {} is ready", UpdateState.version);
-            hint: UpdateState.downloading && UpdateState.total > 0
-                ? @tr("Downloading {}%…", UpdateState.downloaded * 100 / UpdateState.total)
-                : @tr("Signed update, installed in place.");
-            Button {
-                text: UpdateState.installing ? @tr("Installing update…")
-                    : UpdateState.downloading && UpdateState.total > 0
-                        ? @tr("Downloading {}%…", UpdateState.downloaded * 100 / UpdateState.total)
-                        : @tr("Install update and restart");
-                kind: ButtonKind.secondary;
-                enabled: !UpdateState.installing;
-                clicked => { AboutState.install-update(); }
-            }
-        }
-        if !AboutState.flatpak && UpdateState.available && UpdateState.notes != "": Rectangle {
-            background: transparent;
-            preferred-height: notes-row.preferred-height + 2 * Theme.space-2;
-            min-height: self.preferred-height;
-            max-height: self.preferred-height;
-            notes-row := VerticalLayout {
-                y: Theme.space-2;
-                width: 100%;
-                spacing: Theme.space-2;
-                HorizontalLayout {
-                    spacing: Theme.space-1;
-                    Text {
-                        text: @tr("Release highlights");
-                        color: Theme.text-muted;
-                        font-size: Theme.font-xs;
-                        vertical-alignment: center;
-                    }
-                    Icon {
-                        source: @image-url("../../icons/chevron-down.svg");
-                        tint: Theme.text-muted;
-                        icon-size: 12px;
-                        transform-rotation: AboutState.notes-open ? 0deg : -90deg;
-                        y: (parent.height - self.height) / 2;
-                    }
-                    Rectangle { horizontal-stretch: 1; }
-                }
-                if AboutState.notes-open: Text {
-                    text: UpdateState.notes;
-                    color: Theme.text-secondary;
-                    font-size: Theme.font-xs;
-                    wrap: word-wrap;
-                }
-            }
-            TouchArea {
-                mouse-cursor: MouseCursor.pointer;
-                clicked => { AboutState.notes-toggled(); }
-            }
-        }
-
-        // A check that did not reach an answer is shown, never swallowed.
-        if !AboutState.flatpak && UpdateState.error != "": TabRow {
-            control-room: 0px;
-            label: @tr("Update check");
-            hint: @tr("Could not check for updates: {}", UpdateState.error);
-        }
-
-        TabRow {
-            control-room: 220px;
-            label: @tr("Release notes");
-            hint: @tr("What changed in each version.");
-            Button {
-                text: @tr("What's new");
-                kind: ButtonKind.secondary;
-                clicked => { AboutState.open-whats-new(); }
-            }
-            Button {
-                text: @tr("Releases");
-                kind: ButtonKind.secondary;
-                clicked => { AboutState.open-releases(); }
-            }
-        }
-
-        // A portable zip has no installer to run: the updater offers the
-        // download link instead.
-        if !AboutState.flatpak && UpdateState.portable && UpdateState.download-url != "": TabRow {
-            control-room: 200px;
-            label: @tr("Portable copy");
-            hint: @tr("This copy is the portable zip: download the new version and replace the files yourself.");
-            Button {
-                text: @tr("Download update");
-                kind: ButtonKind.secondary;
-                clicked => { AboutState.open-download(); }
-            }
-        }
-
-        // No channel or daily-check rows (L70final settings S3): React's
-        // App updates card ends at Release notes, and neither pref's
-        // words appear in the React history. The updater keeps its
-        // defaults in `UpdateState`; this card draws only what React
-        // draws.
+    if root.cols < 2: VerticalLayout {
+        spacing: Theme.space-4;
+        AboutCard1 { }
+        AboutCard2 { }
+        AboutCard3 { }
+        AboutCard4 { }
+        AboutCard5 { }
     }
-
-    // ── language ───────────────────────────────────────────────────
-    TabCard {
-        title: @tr("Language");
-        hint: @tr("Conrod’s own words. The change applies at once; your photos are not touched.");
-        TabRow {
-            first: true;
-            control-room: 280px;
-            label: @tr("Language");
-            hint: @tr("Automatic follows the language this computer is set to.");
-            Select {
-                width: 280px;
-                options: AboutState.language-options;
-                labels: AboutState.language-labels;
-                current: AboutState.language-index;
-                label: @tr("Language");
-                picked(index) => { AboutState.language-picked(index); }
-            }
+    if root.cols == 2: HorizontalLayout {
+        spacing: root.gutter;
+        alignment: start;
+        VerticalLayout {
+            width: root.col-w;
+            spacing: Theme.space-4;
+            alignment: start;
+            AboutCard1 { }
+            AboutCard2 { }
+            AboutCard3 { }
+        }
+        VerticalLayout {
+            width: root.col-w;
+            spacing: Theme.space-4;
+            alignment: start;
+            AboutCard4 { }
+            AboutCard5 { }
         }
     }
-
-    // ── set up ─────────────────────────────────────────────────────
-    TabCard {
-        title: @tr("Set up Conrod");
-        hint: @tr("Tell Conrod what you shoot and it tunes what it looks for, reads and how picky it is.");
-        TabRow {
-            first: true;
-            control-room: 180px;
-            label: @tr("Shoot types and defaults");
-            hint: @tr("Albums keep their own choices.");
-            Button {
-                text: @tr("Set up Conrod again");
-                kind: ButtonKind.secondary;
-                clicked => { AboutState.open-wizard(); }
-            }
+    if root.cols >= 3: HorizontalLayout {
+        spacing: root.gutter;
+        alignment: start;
+        VerticalLayout {
+            width: root.col-w;
+            spacing: Theme.space-4;
+            alignment: start;
+            AboutCard1 { }
+            AboutCard2 { }
         }
-    }
-
-    // ── this library ───────────────────────────────────────────────
-    TabCard {
-        title: @tr("This library");
-        hint: @tr("Albums and photos Conrod has already imported.");
-        TabRow {
-            first: true;
-            control-room: 180px;
-            label: @tr("Albums");
-            TabValue { text: AboutState.album-count; horizontal-stretch: 1; horizontal-alignment: right; }
+        VerticalLayout {
+            width: root.col-w;
+            spacing: Theme.space-4;
+            alignment: start;
+            AboutCard3 { }
+            AboutCard4 { }
         }
-        TabRow {
-            control-room: 180px;
-            label: @tr("Photos");
-            TabValue { text: AboutState.photo-count; horizontal-stretch: 1; horizontal-alignment: right; }
-        }
-        TabRow {
-            control-room: 260px;
-            label: @tr("Known vehicles");
-            hint: @tr("Names Conrod has read before, so it can fill blanks next time.");
-            TabValue {
-                text: AboutState.known-count < 0 ? @tr("None") : "" + AboutState.known-count;
-                muted: AboutState.known-count <= 0;
-            }
-            Button {
-                text: @tr("Open known vehicles");
-                kind: ButtonKind.secondary;
-                clicked => { AboutState.open-known(); }
-            }
-        }
-        TabRow {
-            control-room: 220px;
-            label: @tr("Library location");
-            hint: AboutState.library-path;
-            Button {
-                text: @tr("Open folder");
-                kind: ButtonKind.secondary;
-                clicked => { AboutState.open-library-folder(); }
-            }
-        }
-    }
-
-    // ── overrides ──────────────────────────────────────────────────
-    TabCard {
-        title: @tr("Album overrides");
-        hint: @tr("Albums whose own value differs from these defaults.");
-        for row[i] in AboutState.overrides: TabRow {
-            first: i == 0;
-            control-room: 160px;
-            label: row.label;
-            TabValue {
-                text: row.value;
-                muted: row.muted;
-                horizontal-stretch: 1;
-                horizontal-alignment: right;
-            }
+        VerticalLayout {
+            width: root.col-w;
+            spacing: Theme.space-4;
+            alignment: start;
+            AboutCard5 { }
         }
     }
 }

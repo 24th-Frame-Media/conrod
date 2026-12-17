@@ -172,6 +172,9 @@ export global IdentifyState {
     in-out property <string> idle-title: "No identification is running";
     in-out property <string> idle-note;
     in-out property <string> idle-action: "Back to review";
+    /// Why the page is idle: "" (no run), or "stages-off" (the album runs no
+    /// identify stage, so its action opens Settings → Workflow).
+    in-out property <string> idle-kind: "";
 
     /// What the last control did, for a test and for the host's handoff.
     in-out property <string> last-action: "";

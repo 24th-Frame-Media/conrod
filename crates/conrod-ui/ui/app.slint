@@ -25,7 +25,7 @@ import { Splash } from "panel/splash.slint";
 import { SidePane, PaneEdge, FilmstripRegion } from "panel/panes.slint";
 import { KitPage, KitState } from "panel/kit.slint";
 import {
-    SettingsPage, SettingsState, SettingsNavRow, SettingsRowData, SettingsCardData,
+    SettingsPage, SettingsState, SettingsNavRow, SettingsRowData, SettingsCardData, SettingsCardCol,
 } from "panel/settings/settings-page.slint";
 import { WhatsNewSheet, WhatsNewState } from "panel/whats-new.slint";
 import { LoupePage, LoupeState, LoupeBox } from "panel/loupe.slint";
@@ -81,7 +81,7 @@ export {
 export { KitState } from "panel/kit.slint";
 export { Diag, Tips } from "controls.slint";
 export {
-    SettingsState, SettingsNavRow, SettingsRowData, SettingsCardData,
+    SettingsState, SettingsNavRow, SettingsRowData, SettingsCardData, SettingsCardCol,
 } from "panel/settings/settings-page.slint";
 export { MaintenanceState, HealthRow } from "panel/settings/maintenance.slint";
 export { AboutState, OverrideRow } from "panel/settings/about.slint";
@@ -120,7 +120,7 @@ export {
     ScanRecentRow, ScanPoolRow,
 } from "panel/scan-workers.slint";
 export {
-    AiState, AiSizeRow, AiModelRow, AiPackRow, AiUpdateRow, AiHelperRow,
+    AiState, AiPcModel, AiPackRow, AiUpdateRow, AiHelperRow,
     AiSvcRow, AiSeatRow,
 } from "panel/settings/ai.slint";
 export {

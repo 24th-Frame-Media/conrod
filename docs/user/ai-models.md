@@ -302,17 +302,21 @@ smaller one stores its numbers more compactly, so it needs less video memory and
   judged moments just as well.
 - **Speed.** The smaller Spotter is faster: about a fifth less time per car. The smaller Decider runs at the same speed
   as the best one.
-- **Choosing.** In **Settings > Identification > AI models**, under **Advanced**, the **On this PC** card shows the
-  choice under Conrod Spotter and under Conrod Decider: **Automatic**, **Best quality** or **Smaller and faster**. Each
-  size says how much video memory it needs, how big its download is, and whether it is already **On this PC**. One
-  choice applies to both models. The first-run setup wizard offers the same choice on its **This computer** screen and
-  marks the one it recommends for your graphics card.
+- **Choosing.** In **Settings > AI models**, the **On this PC** card opens with one line saying what Conrod is doing
+  now ("Using Spotter (best quality) to find cars · Decider not downloaded"). Under it, **Model size** has three
+  choices: **Automatic**, **Best quality** or **Smaller and faster**. One choice applies to both models. Each model
+  (**Spotter** finds the car, **Decider** makes the call) is one row: its switch, a status chip (**In use**, **Ready**,
+  **Not downloaded** or **Downloading 42%**) and one button (**Download**, **Try again** or **Cancel**). The row's
+  second line gives the size you chose: its download and the video memory it needs. A running download shows a bar,
+  the percent and the speed, on the row and in the status line. The first-run setup wizard offers the same choice on
+  its **This computer** screen and marks the one it recommends for your graphics card.
 - **Automatic** (the default) downloads Best quality when your graphics card has room for it, and Smaller and faster
   when it does not. If neither fits, Conrod says so. When both sizes are on your PC it uses the one that fits, Best
   first. It never swaps a Best quality model you already have for the smaller one on its own.
-- **Switching** to the other size downloads it the first time (press **Download**, or **Use** when it is already on
-  your PC). Conrod keeps both sizes until you press **Remove the other size**, which frees the disk space of the size
-  you are not using. Nothing is deleted when you change the choice.
+- **Switching** to the other size uses it straight away when it is already on your PC, and shows **Download** on the
+  row when it is not. Conrod keeps both sizes until you press the small **Remove ...** link under the row (it appears
+  only when both sizes are on your PC), which frees the disk space of the size you are not using. Nothing is deleted
+  when you change the choice.
 
 ### Keeping Conrod's own models up to date
 
@@ -330,9 +334,9 @@ a smaller 4-bit build that needs less video memory.
   fingerprint of the file on your PC with the one on the site, and looks for a higher version number or another build
   of the model you have. The first check reads your existing model files once, in the background, to take their
   fingerprints; after that it remembers them.
-- **What you see.** In **Settings > Identification > AI models**, on the **On this PC** card (and under **Advanced**):
-  a row such as "A newer Conrod Spotter is ready (2.7 GB)", one line on what changed, an **Update** button, and when
-  Conrod last checked. A small blue dot appears beside **Settings** in the sidebar while a newer model waits. Another
+- **What you see.** In **Settings > AI models**, on the **On this PC** card: a row such as "A newer Conrod Spotter is
+  ready (2.7 GB)", one line on what changed, an **Update** button, and at the foot of the card one line with when
+  Conrod last checked, **Check now** and the **Check daily** switch. A small blue dot appears beside **Settings** in the sidebar while a newer model waits. Another
   build of the same version is listed with a **Use this build** button but gets no dot. The Smaller and faster size is
   installed beside the Best one, never in its place, and once it is on your PC it is not offered again.
 - **Installing.** **Update** downloads the new files next to the old ones. If the download stops, pressing it again
@@ -342,7 +346,7 @@ a smaller 4-bit build that needs less video memory.
   Conrod Spotter version 5." Your settings stay as they are.
 - **When it has to wait.** An update does not start while a scan or a read is running, or while another download is
   going. The card tells you which, in plain words; press **Update** again when it is done.
-- **Turning it off.** Switch off **Check for model updates once a day** on the same card (it is also found by searching
+- **Turning it off.** Switch off **Check daily** on the same card (it is also found by searching
   Settings for "update"). Nothing is checked in the background then. **Check now** still works when you want it.
 
 ---
