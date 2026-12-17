@@ -77,6 +77,8 @@ export global StacksState {
     in-out property <int> columns: 4;
     in-out property <length> card-width: 200px;
     in-out property <length> card-height: 160px;
+    /// The room above every card's picture for a burst's paper edges.
+    in-out property <length> reserve: 10px;
     in-out property <length> scroll: 0px;
     in-out property <length> max-scroll: 0px;
     /// The whole grid's height.
@@ -170,39 +172,9 @@ component MarkPill inherits Rectangle {
     }
 }
 
-// The china-pencil tick: the burst's keeper.
-component KeeperTick inherits Path {
-    in property <color> ink: Theme.overlay-good;
-    width: 12px;
-    height: 12px;
-    viewbox-width: 14;
-    viewbox-height: 14;
-    stroke: root.ink;
-    stroke-width: 1.8px;
-    commands: "M2.2 7.7C3.4 8.3 4.4 9.5 5.2 11C6.8 7.4 9 4.7 12 2.7";
-}
-
-// The stars over a cover: the frame's stars, tinted by the verdict.
-component StarPill inherits Rectangle {
-    in property <Thumb> thumb;
-    height: 16px;
-    width: stars.preferred-width + 2 * Theme.space-2;
-    border-radius: Theme.radius-sm;
-    background: Theme.overlay-plate;
-    stars := Text {
-        text: root.thumb.stars-text;
-        color: root.thumb.by-hand ? #ececec
-            : root.thumb.verdict == "good" ? Theme.overlay-good
-            : root.thumb.verdict == "fair" ? Theme.overlay-warn
-            : root.thumb.verdict == "poor" ? Theme.overlay-bad
-            : Theme.overlay-dim;
-        font-size: Theme.font-xs;
-        vertical-alignment: center;
-    }
-}
-
-// One card: a layered burst cover with its caption, or a lone frame drawn by
-// the grid's ThumbCell.
+// One card of the grid: the grid's own ThumbCell, a burst with its paper
+// edges and dots, or a lone frame flat. Every card keeps `reserve` above its
+// picture for those edges, so a row of singles and bursts lines up.
 component StackCard inherits Rectangle {
     in property <StackCardData> card;
     callback toggled();
@@ -222,240 +194,20 @@ component StackCard inherits Rectangle {
     accessible-description: root.card.culled-text != "" ? root.card.culled-text : root.card.low-stars;
     accessible-action-default => { root.toggled(); }
 
-    property <length> cover-width: root.card.singleton ? root.width : root.width - 8px;
-    property <length> cover-height: root.cover-width * 2 / 3;
-    property <length> caption-y: root.cover-height + 9px;
-
-    // The singleton is the grid's own cell: its picture, stars, pan marks,
-    // keep/cull pill, chips and state marks are ThumbCell's.
-    if root.card.singleton: ThumbCell {
+    ThumbCell {
         width: root.width;
         height: root.height;
         cell-width: root.width;
-        picture-height: root.cover-height;
-        label-height: root.height - root.cover-height;
-        glyph: 11px;
+        reserve: StacksState.reserve;
+        picture-height: root.height - StacksState.reserve;
         thumb: root.card.thumb;
-        selected: root.card.selected;
+        selected: root.card.selected && !root.card.open;
         focused: false;
         clicked(_, _) => { root.toggled(); }
         opened => { root.opened(); }
         keep => { root.decided(true); }
         cull => { root.decided(false); }
         pick => { root.picked(); }
-    }
-
-    if !root.card.singleton: Rectangle {
-        // The layered cover: three plates behind it, as React's box shadows.
-        Rectangle {
-            x: 9px;
-            y: 9px;
-            width: root.cover-width;
-            height: root.cover-height;
-            border-radius: Theme.radius-md;
-            background: Theme.surface;
-        }
-        Rectangle {
-            x: 6px;
-            y: 6px;
-            width: root.cover-width;
-            height: root.cover-height;
-            border-radius: Theme.radius-md;
-            background: Theme.raised;
-        }
-        Rectangle {
-            x: 3px;
-            y: 3px;
-            width: root.cover-width;
-            height: root.cover-height;
-            border-radius: Theme.radius-md;
-            background: Theme.hover;
-        }
-        cover := Rectangle {
-            x: 0;
-            y: 0;
-            width: root.cover-width;
-            height: root.cover-height;
-            border-radius: Theme.radius-md;
-            background: Theme.surface;
-            border-width: 1px;
-            border-color: root.card.open ? Theme.border-strong
-                : root.card.suggested ? Theme.suggested.mix(transparent, 0.55)
-                : hover.has-hover ? Theme.border-strong
-                : Theme.border;
-            clip: true;
-
-            Image {
-                width: 100%;
-                height: 100%;
-                source: root.card.thumb.image;
-                image-fit: ImageFit.cover;
-            }
-            Loading {
-                width: 100%;
-                height: 100%;
-                loading: root.card.thumb.image.width == 0 && !root.card.thumb.failed && !root.card.thumb.offline;
-                size: LoadingSize.card;
-                label: @tr("Loading photo");
-            }
-
-            // The whole card is one press; the badges above take their own.
-            hover := TipArea {
-                words: root.card.subtitle == "" ? root.card.title : root.card.title + " · " + root.card.subtitle;
-                mouse-cursor: MouseCursor.pointer;
-                clicked => { root.toggled(); }
-            }
-
-            // The tone edge: where the whole stack stands.
-            if root.card.tone == "kept": Rectangle {
-                x: 0;
-                y: 0;
-                width: 3px;
-                height: 100%;
-                background: Theme.keep;
-            }
-            if root.card.tone == "culled": Rectangle {
-                x: 0;
-                y: 0;
-                width: 3px;
-                height: 100%;
-                background: Theme.cull;
-            }
-
-            StarPill {
-                x: parent.width - Theme.space-2 - self.width;
-                y: Theme.space-2;
-                thumb: root.card.thumb;
-            }
-            if root.card.low-stars != "": MarkPill {
-                x: parent.width - Theme.space-2 - self.width;
-                y: 32px;
-                text: root.card.low-stars;
-            }
-            if root.card.culled-text != "": MarkPill {
-                x: Theme.space-2;
-                y: Theme.space-2;
-                text: root.card.culled-text;
-                ink: Theme.overlay-bad;
-            }
-
-            // Bottom left: one at a time, as React has one.
-            if root.card.suggested: Rectangle {
-                x: Theme.space-2;
-                y: parent.height - Theme.space-2 - self.height;
-                height: 18px;
-                width: suggest-words.preferred-width + Theme.space-2 + 18px;
-                border-radius: Theme.radius-sm;
-                border-width: 1px;
-                border-color: Theme.overlay-good.mix(transparent, 0.55);
-                background: Theme.overlay-plate;
-                KeeperTick {
-                    x: Theme.space-1;
-                    y: (parent.height - self.height) / 2;
-                }
-                suggest-words := Text {
-                    x: 16px;
-                    width: parent.width - 16px;
-                    height: 100%;
-                    text: @tr("Suggested");
-                    color: Theme.overlay-good;
-                    font-size: Theme.font-xs;
-                    vertical-alignment: center;
-                }
-                TouchArea {
-                    mouse-cursor: MouseCursor.pointer;
-                    clicked => { root.picked(); }
-                }
-            }
-            if !root.card.suggested && root.card.soft: Rectangle {
-                x: Theme.space-2;
-                y: parent.height - Theme.space-2 - self.height;
-                height: 18px;
-                width: soft-words.preferred-width + 2 * Theme.space-2;
-                border-radius: Theme.radius-sm;
-                border-width: 1px;
-                border-color: #ffffff2e;
-                background: Theme.overlay-plate;
-                soft-words := Text {
-                    text: @tr("No keeper");
-                    color: Theme.overlay-dim;
-                    font-size: Theme.font-xs;
-                    vertical-alignment: center;
-                }
-            }
-            if !root.card.suggested && !root.card.soft && root.card.keeper: Rectangle {
-                x: Theme.space-2;
-                y: parent.height - Theme.space-2 - self.height;
-                width: self.height;
-                height: 18px;
-                border-radius: Theme.radius-sm;
-                background: Theme.overlay-plate;
-                KeeperTick {
-                    x: (parent.width - self.width) / 2;
-                    y: (parent.height - self.height) / 2;
-                }
-            }
-
-            // Bottom right: the count, or the filtered count of the album-wide.
-            if root.card.count > 1 || root.card.total > root.card.count: MarkPill {
-                x: parent.width - Theme.space-2 - self.width;
-                y: parent.height - Theme.space-2 - self.height;
-                text: root.card.count-text;
-            }
-        }
-    }
-
-    // Selected: the accent ring, a step outside the cover. It sits
-    // beside the cover, not inside it: the cover clips its children,
-    // and the ring drawn there was clipped away entirely.
-    if !root.card.singleton && root.card.selected && !root.card.open: Rectangle {
-        x: -2px;
-        y: -2px;
-        width: root.cover-width + 4px;
-        height: root.cover-height + 4px;
-        border-radius: Theme.radius-lg;
-        border-width: 2px;
-        border-color: Theme.accent;
-        background: transparent;
-    }
-
-    // The caption under the cover: the stack's vehicle and its photos line,
-    // or (for a burst of one) the file's name and the car chips ThumbCell
-    // already drew.
-    if !root.card.singleton: VerticalLayout {
-        x: Theme.space-1;
-        y: root.caption-y;
-        width: root.width - 2 * Theme.space-1;
-        height: root.height - root.caption-y;
-        spacing: 2px;
-        alignment: start;
-        Text {
-            height: 16px;
-            text: root.card.title;
-            // The selection's accent is its ring; the title stays the
-            // strong text colour, as React's stack card titles do.
-            color: Theme.text;
-            font-size: Theme.font-sm;
-            font-weight: Theme.weight-semibold;
-            vertical-alignment: center;
-            overflow: elide;
-        }
-        Text {
-            height: 15px;
-            text: root.card.subtitle;
-            color: Theme.text-muted;
-            font-size: Theme.font-xs;
-            vertical-alignment: top;
-            overflow: elide;
-        }
-    }
-    if !root.card.singleton: TouchArea {
-        x: 0px;
-        y: root.caption-y;
-        width: root.width;
-        height: root.height - root.caption-y;
-        mouse-cursor: MouseCursor.pointer;
-        clicked => { root.toggled(); }
     }
 }
 

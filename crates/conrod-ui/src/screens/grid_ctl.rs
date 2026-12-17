@@ -834,6 +834,7 @@ impl GridCtl {
                 row.thumb.picked = false;
                 row.thumb.suggested = false;
             }
+            crate::models::rows::refresh_state(&mut row.thumb);
             let values = if keep {
                 serde_json::json!({ "picked": row.thumb.picked })
             } else {
@@ -855,6 +856,7 @@ impl GridCtl {
             row.thumb.picked = true;
             row.thumb.suggested = false;
             row.thumb.keeper = true;
+            crate::models::rows::refresh_state(&mut row.thumb);
             row.id
         };
         self.publish_row(row);
@@ -1118,12 +1120,10 @@ mod tests {
     }
 
     #[test]
-    fn the_caption_has_two_lines_under_the_picture() {
-        // The cell draws its caption in `label-height`, which
-        // `photo-grid.slint` sets to `grid::LABEL`: React's `.body`, the
-        // file's name and then the car's chips. A footer a line short
-        // would clip the chips and a line long would leave a gap.
-        assert_eq!(grid::LABEL, 44.0);
+    fn a_card_is_its_picture_with_no_caption_under_it() {
+        // The subject, the time and the stars sit over the picture's foot, so
+        // the cell keeps no room under it; a footer left here would be a gap.
+        assert_eq!(grid::LABEL, 0.0);
     }
 
     #[test]

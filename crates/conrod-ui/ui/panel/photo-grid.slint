@@ -155,8 +155,6 @@ export component PhotoGrid inherits Rectangle {
             y: p.y - GridState.scroll;
             cell-width: GridState.cell-size;
             picture-height: p.pic;
-            // Two caption lines, the same as `conrod_view::grid::LABEL`.
-            label-height: 44px;
             thumb: c.thumb;
             selected: c.row == GridState.selected;
             focused: c.row == GridState.focused;

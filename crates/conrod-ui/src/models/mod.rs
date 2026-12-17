@@ -6,5 +6,6 @@
 //! around the ones on screen, a row always in the slot its number falls on
 //! modulo the slots, so a scroll makes cells afresh only where rows left.
 
+pub mod card_meta;
 pub mod cells;
 pub mod rows;

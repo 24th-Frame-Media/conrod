@@ -14,6 +14,9 @@ use std::path::PathBuf;
 use conrod_view::review::{self, ReviewFrameFacts};
 use conrod_view::types::{Review, ReviewFrame};
 
+use conrod_view::card;
+
+use crate::models::card_meta;
 use crate::{Thumb, ThumbChips};
 
 /// The stars a burst must reach for the engine to keep one of its frames:
@@ -149,6 +152,31 @@ fn row(
         _ => 0.0,
     };
     let chips = fact.map(chips_of).unwrap_or_default();
+    // What the card says over the picture: one state, the stars, the quiet
+    // line. A frame in the flat grid is a card of its own, so a burst's count
+    // and dots are not drawn here.
+    let set_aside = rejected || !cull.is_empty();
+    let state = card::frame_state(set_aside, frame.picked != 0, suggested);
+    let detail = fact.and_then(|f| f.cull_detail.clone()).unwrap_or_default();
+    let reason = if rejected || cull.is_empty() {
+        String::new()
+    } else {
+        card::reason_word(&detail)
+    };
+    let name = review::filename(&frame.path).to_string();
+    let meta = card_meta::single(
+        &card_meta::Common {
+            name: &name,
+            stars,
+            taken_at: frame.taken_at,
+            colour: chips.colour.as_str(),
+            panned: fact.is_some_and(|f| f.panned),
+            sharp_end: fact.and_then(|f| f.sharp_end.as_deref()),
+        },
+        state,
+        &reason,
+        set_aside,
+    );
     let thumb = Thumb {
         image: slint::Image::default(),
         name: review::filename(&frame.path).into(),
@@ -187,6 +215,7 @@ fn row(
         offline: false,
         status: frame.status.clone().into(),
         chips,
+        card: meta,
     };
     Row {
         id: frame.id,
@@ -194,6 +223,24 @@ fn row(
         aspect,
         thumb,
     }
+}
+
+/// A frame's state pill and dimming from its own flags: for a mark that moved
+/// the row's flags in place (a keep, a reject, an accepted pick), so its card
+/// says what the flags now say.
+pub fn refresh_state(thumb: &mut Thumb) {
+    let set_aside = thumb.rejected || !thumb.cull.is_empty();
+    let state = card::frame_state(set_aside, thumb.picked, thumb.suggested);
+    // An engine cull keeps the reason its card was built with.
+    let reason = if thumb.rejected || thumb.cull.is_empty() {
+        String::new()
+    } else {
+        let said = thumb.card.state_text.to_string();
+        said.rsplit_once(" · ").map(|(_, why)| why.to_string()).unwrap_or_default()
+    };
+    thumb.card.state = state.id().into();
+    thumb.card.state_text = card::state_text(state, &reason).into();
+    thumb.card.dim = set_aside;
 }
 
 /// The car facts under a frame, as `FrameChips` shows them.

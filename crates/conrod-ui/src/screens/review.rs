@@ -5029,29 +5029,48 @@ mod tests {
     }
 
     #[test]
-    fn a_pan_mark_sits_inside_its_own_card_and_only_cards_with_the_data_show_one() {
+    fn a_pan_reads_in_its_own_cards_second_line_and_only_cards_with_the_data_say_one() {
         use i_slint_backend_testing::ElementHandle;
         let (app, cells) = flat_cells(&[(3, None, Some("right")), (5, None, Some("left"))]);
         assert_eq!(cells.len(), 7);
-        let marks: Vec<_> = ElementHandle::find_by_accessible_label(&app, "Sharp: right end")
-            .chain(ElementHandle::find_by_accessible_label(&app, "Sharp: left end"))
+        let words: Vec<_> = ElementHandle::find_by_accessible_label(&app, "panned, sharp right end")
+            .chain(ElementHandle::find_by_accessible_label(&app, "panned, sharp left end"))
             .collect();
-        assert_eq!(marks.len(), 2, "one mark for each card with a sharp end, none for the rest");
-        for mark in marks {
-            let (at, size) = (mark.absolute_position(), mark.size());
-            let centre = (at.x + size.width / 2.0, at.y + size.height / 2.0);
+        assert_eq!(words.len(), 2, "one line for each card with a sharp end, none for the rest");
+        for text in words {
+            let (at, size) = (text.absolute_position(), text.size());
             let (cell_at, cell_size) = cells
                 .iter()
-                .find(|(cell, size)| {
-                    centre.0 >= cell.x && centre.0 <= cell.x + size.width
-                        && centre.1 >= cell.y && centre.1 <= cell.y + size.height
+                .find(|(cell, cell_size)| {
+                    at.x >= cell.x && at.x < cell.x + cell_size.width
+                        && at.y >= cell.y && at.y < cell.y + cell_size.height
                 })
-                .expect("the mark is over a card");
-            assert!(at.x >= cell_at.x && at.x + size.width <= cell_at.x + cell_size.width,
-                "the mark {at:?} {size:?} is inside its card {cell_at:?} {cell_size:?} across");
-            assert!(at.y + size.height <= cell_at.y + cell_size.height - 44.0 + 0.5,
-                "the mark ends within the picture, above the caption: {at:?} {size:?} in {cell_at:?} {cell_size:?}");
+                .expect("the line is over a card");
+            assert!(
+                at.x + size.width <= cell_at.x + cell_size.width + 0.5
+                    && at.y + size.height <= cell_at.y + cell_size.height + 0.5,
+                "the line {at:?} {size:?} is inside its card {cell_at:?} {cell_size:?}"
+            );
         }
+    }
+
+    #[test]
+    fn a_narrow_card_drops_its_second_line_and_a_wide_one_keeps_it() {
+        use i_slint_backend_testing::ElementHandle;
+        let line = |app: &App| {
+            ElementHandle::find_by_accessible_label(app, "panned, sharp right end").count()
+        };
+        let (app, _cells) = flat_cells(&[(3, None, Some("right"))]);
+        assert_eq!(line(&app), 1, "a card at the default step has its second line");
+        // The smallest step is under the 170 px a second line needs.
+        app.global::<ReviewTopState>()
+            .invoke_filters_changed("".into(), "flat".into(), "frame".into(), 0);
+        settle(&app);
+        assert_eq!(line(&app), 0, "a card under 170 px has no second line");
+        app.global::<ReviewTopState>()
+            .invoke_filters_changed("".into(), "flat".into(), "frame".into(), 4);
+        settle(&app);
+        assert_eq!(line(&app), 1, "a large card has it again");
     }
 
     #[test]

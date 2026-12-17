@@ -35,15 +35,17 @@ use crate::bridge::exec::Exec;
 use crate::bridge::EngineApi;
 use crate::images::thumbs::{ThumbEvent, ThumbService, ThumbSettings, MARGIN, VISIBLE};
 use crate::images::Pending;
+use crate::models::card_meta;
 use crate::models::rows::{self, Row};
+use conrod_view::card;
 use crate::{App, FilmFrame, StackCardData, StacksState};
 
 /// The card grid's own numbers, React's `StackGrid.tsx:17`.
 const PAD: f32 = 16.0;
 const GAP: f32 = 16.0;
 const MIN_W: f32 = 230.0;
-const LAYER_INSET: f32 = 8.0;
-const CAPTION_H: f32 = 38.0;
+/// The room above every card's picture for a burst's paper edges.
+const RESERVE: f32 = 10.0;
 /// The drawer's floor; its content can want more.
 const EXPANDED_H: f32 = 320.0;
 
@@ -312,7 +314,8 @@ impl StacksCtl {
         let card_width = self.card_width(&layout);
         state.set_card_width(card_width);
         state.set_card_height(self.card_height(card_width));
-        state.set_strip_item_width(card_width - LAYER_INSET);
+        state.set_reserve(RESERVE);
+        state.set_strip_item_width(card_width);
     }
 
     fn card_width(&self, layout: &StackLayout) -> f32 {
@@ -320,8 +323,9 @@ impl StacksCtl {
         (self.width.get() - GAP * (cols - 1.0)) / cols
     }
 
+    /// A card is its picture (3:2) under the room kept for a burst's edges.
     fn card_height(&self, width: f32) -> f32 {
-        (((width - LAYER_INSET) * 2.0) / 3.0).round() + 9.0 + CAPTION_H
+        ((width * 2.0) / 3.0).round() + RESERVE
     }
 
     /// The layout at the current width, count and drawer height.
@@ -516,6 +520,47 @@ impl StacksCtl {
         } else {
             None
         };
+        let burst_card = !single && stack.frames.len() > 1;
+        if burst_card {
+            let facts = self.facts.borrow();
+            let keeper_ids: std::collections::HashSet<i64> =
+                stack.keepers.iter().map(|frame| frame.id).collect();
+            let dot_frames: Vec<card::DotFrame> = stack
+                .frames
+                .iter()
+                .map(|frame| card::DotFrame {
+                    keeper: frame.picked != 0 && frame.rejected == 0,
+                    pick: keeper_ids.contains(&frame.id)
+                        && frame.picked == 0
+                        && !self.culled(frame),
+                })
+                .collect();
+            let no_keeper = stack.keepers.is_empty() && (soft.is_some() || all_culled);
+            let reasons: Vec<Option<String>> = stack
+                .frames
+                .iter()
+                .map(|frame| facts.get(&frame.id).and_then(|fact| fact.cull_detail.clone()))
+                .collect();
+            let reason = card::no_keeper_reason(&reasons, soft.is_some());
+            let lead_fact = facts.get(&stack.lead.id);
+            let name = review::filename(&stack.lead.path).to_string();
+            let colour = thumb.chips.colour.to_string();
+            let tip = format!("{name} · {}", self.subtitle_of(stack));
+            thumb.card = card_meta::burst(
+                &card_meta::Common {
+                    name: &name,
+                    stars: review::frame_stars(&stack.lead),
+                    taken_at: stack.lead.taken_at,
+                    colour: &colour,
+                    panned: lead_fact.is_some_and(|fact| fact.panned),
+                    sharp_end: lead_fact.and_then(|fact| fact.sharp_end.as_deref()),
+                },
+                &dot_frames,
+                no_keeper,
+                &reason,
+                tip,
+            );
+        }
         let state = if single {
             if stack.lead.rejected != 0 {
                 "rejected"
@@ -734,7 +779,7 @@ impl StacksCtl {
             .unwrap_or(0);
         state.set_strip_selected(selected as i32);
         for id in &ids {
-            self.request_thumb(*id, self.card_width(layout) - LAYER_INSET, MARGIN);
+            self.request_thumb(*id, self.card_width(layout), MARGIN);
         }
         state.set_expanded_shown(true);
     }
@@ -1355,6 +1400,7 @@ impl StacksCtl {
                 row.thumb.rejected = rejected;
                 row.thumb.keeper = picked && !rejected;
                 row.thumb.suggested = false;
+                rows::refresh_state(&mut row.thumb);
             }
         }
         self.sync_facts();
@@ -1666,7 +1712,11 @@ mod tests {
         app.window().dispatch_event(WindowEvent::PointerMoved {
             position: LogicalPosition::new(1.0, 1.0),
         });
-        let cells: Vec<_> = ElementHandle::find_by_element_type_name(app, "ThumbCell").collect();
+        // Every card is a ThumbCell; the frame with no burst is the one whose
+        // name is its own file's (a burst's card is named for the burst).
+        let cells: Vec<_> = ElementHandle::find_by_element_type_name(app, "ThumbCell")
+            .filter(|cell| cell.accessible_label().as_deref() == Some("IMG_0009.CR3"))
+            .collect();
         assert_eq!(cells.len(), 1, "only the frame with no burst is a lone card");
         let (at, size) = (cells[0].absolute_position(), cells[0].size());
         LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height / 3.0)
@@ -2187,7 +2237,7 @@ mod tests {
                     x >= -0.5 && x + w <= strip.size().width + 0.5,
                     "{width}: clipped {label}"
                 );
-                let expected = (state.get_card_width() - LAYER_INSET).min(strip.size().width);
+                let expected = state.get_card_width().min(strip.size().width);
                 assert!((w - expected).abs() < 1.0, "{width}: step {step}, {w} vs cover {expected}");
             }
         }
