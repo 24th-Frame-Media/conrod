@@ -33,8 +33,72 @@ fn span_floor() -> Duration {
         .map(Duration::from_millis)
         .unwrap_or(SPAN)
 }
+/// `CONROD_UI_TRACE_GAP_MS` lowers the gap threshold (16 or 33 for a frame or
+/// two) when hunting a stutter a person feels but would not call a freeze.
+fn gap_floor() -> Duration {
+    std::env::var("CONROD_UI_TRACE_GAP_MS")
+        .ok()
+        .and_then(|ms| ms.parse().ok())
+        .map(Duration::from_millis)
+        .unwrap_or(GAP)
+}
+
+/// The beat follows the threshold: a quarter of it, so a gap at the
+/// threshold is seen as one, and never slower than the default.
+fn beat(floor: Duration) -> Duration {
+    (floor / 4).clamp(Duration::from_millis(4), TICK)
+}
+
+/// The gaps of one five-second window: every beat's interval, so the
+/// percentiles read as the loop's cadence, and how many passed the floor.
+#[derive(Default)]
+struct GapWindow {
+    gaps: Vec<u32>,
+    over: u32,
+}
+
+impl GapWindow {
+    fn line(&mut self, floor: Duration) -> String {
+        self.gaps.sort_unstable();
+        let at = |p: f64| {
+            self.gaps
+                .get(((self.gaps.len() as f64 * p) as usize).min(self.gaps.len().saturating_sub(1)))
+                .copied()
+                .unwrap_or(0)
+        };
+        let line = format!(
+            "Conrod trace: gap-stats floor={} ms beats={} over={} p50={} p95={} p99={} max={} ms",
+            floor.as_millis(),
+            self.gaps.len(),
+            self.over,
+            at(0.5),
+            at(0.95),
+            at(0.99),
+            self.gaps.last().copied().unwrap_or(0)
+        );
+        self.gaps.clear();
+        self.over = 0;
+        line
+    }
+}
+
 /// How often the posted-callback probe asks (one in flight at a time).
 const POST_EVERY: Duration = Duration::from_millis(50);
+
+/// The wall and notch size of `CONROD_UI_TRACE_SCROLL`, if it names one.
+fn scroll_plan() -> Option<(&'static str, f32)> {
+    parse_plan(&std::env::var("CONROD_UI_TRACE_SCROLL").ok()?)
+}
+
+fn parse_plan(text: &str) -> Option<(&'static str, f32)> {
+    let (surface, step) = text.split_once(':')?;
+    let surface = match surface {
+        "grid" => "grid",
+        "stacks" => "stacks",
+        _ => return None,
+    };
+    Some((surface, step.parse().ok()?))
+}
 
 fn enabled() -> bool {
     std::env::var_os("CONROD_UI_TRACE").is_some()
@@ -45,6 +109,7 @@ fn enabled() -> bool {
 /// its timed wait at once), and prints one bounded summary line.
 pub struct TraceGuard {
     _timer: Timer,
+    _driver: Timer,
     stop: Option<crossbeam_channel::Sender<()>>,
     probe: Option<std::thread::JoinHandle<()>>,
     stats: Arc<Mutex<ProbeStats>>,
@@ -109,11 +174,27 @@ pub fn install(app: &App) -> Option<TraceGuard> {
     let weak = app.as_weak();
     let timer = Timer::default();
     let mut last = Instant::now();
-    timer.start(TimerMode::Repeated, TICK, move || {
+    let floor = gap_floor();
+    let asked = std::env::var_os("CONROD_UI_TRACE_GAP_MS").is_some();
+    let mut window = GapWindow::default();
+    let mut window_from = Instant::now();
+    timer.start(TimerMode::Repeated, beat(floor), move || {
         let now = Instant::now();
         let gap = now.duration_since(last);
         last = now;
-        if gap < GAP {
+        window.gaps.push(gap.as_millis() as u32);
+        if gap >= floor {
+            window.over += 1;
+        }
+        if now.duration_since(window_from) >= Duration::from_secs(5) {
+            window_from = now;
+            if asked || window.over > 0 {
+                eprintln!("{}", window.line(floor));
+            } else {
+                window.line(floor);
+            }
+        }
+        if gap < floor {
             return;
         }
         let page = weak
@@ -125,6 +206,39 @@ pub fn install(app: &App) -> Option<TraceGuard> {
             gap.as_millis()
         );
     });
+
+    // `CONROD_UI_TRACE_SCROLL=grid:60` (or `stacks:60`) feeds that wall one
+    // wheel notch of 60 px every 16 ms, down 300 beats and up 300, through
+    // the same callback the wheel's own handler calls, starting
+    // `CONROD_UI_TRACE_SCROLL_AFTER_S` (default 20) seconds in. A continuous,
+    // repeatable wheel for measuring a stutter, with no pointer to drive.
+    let scroll = scroll_plan();
+    let driver = Timer::default();
+    if let Some((surface, step)) = scroll {
+        let weak = app.as_weak();
+        let after = std::env::var("CONROD_UI_TRACE_SCROLL_AFTER_S")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(20u64);
+        let begun = Instant::now();
+        let mut beat_no = 0u32;
+        driver.start(TimerMode::Repeated, Duration::from_millis(16), move || {
+            if begun.elapsed() < Duration::from_secs(after) {
+                return;
+            }
+            let Some(app) = weak.upgrade() else { return };
+            let dy = if (beat_no / 300) % 2 == 0 { step } else { -step };
+            if beat_no == 0 {
+                eprintln!("Conrod trace: scroll driver on {surface} step {step} px");
+            }
+            beat_no = beat_no.wrapping_add(1);
+            if surface == "grid" {
+                app.global::<crate::GridState>().invoke_wheel(dy, false);
+            } else {
+                app.global::<crate::StacksState>().invoke_wheel_scroll(dy);
+            }
+        });
+    }
 
     let (stop_tx, stop_rx) = crossbeam_channel::bounded::<()>(1);
     let stats = Arc::new(Mutex::new(ProbeStats::default()));
@@ -161,7 +275,7 @@ pub fn install(app: &App) -> Option<TraceGuard> {
                                 stats.dispatched, stats.max_ms
                             );
                         }
-                        if delay >= GAP {
+                        if delay >= gap_floor() {
                             if let Some(app) = weak.upgrade() {
                                 eprintln!(
                                     "Conrod trace: posted-delay {} ms page={}",
@@ -181,6 +295,7 @@ pub fn install(app: &App) -> Option<TraceGuard> {
 
     Some(TraceGuard {
         _timer: timer,
+        _driver: driver,
         stop: Some(stop_tx),
         probe,
         stats,
@@ -199,6 +314,28 @@ pub fn span(label: &str, started: Instant, page: &str) {
             "Conrod trace: span {label} {} ms page={page}",
             elapsed.as_millis()
         );
+    }
+}
+
+/// A span for code with early returns and no `App` at hand: logs on drop,
+/// over the threshold, with the page named by the caller.
+pub struct Scope {
+    label: &'static str,
+    started: Instant,
+}
+
+impl Scope {
+    pub fn new(label: &'static str) -> Scope {
+        Scope {
+            label,
+            started: Instant::now(),
+        }
+    }
+}
+
+impl Drop for Scope {
+    fn drop(&mut self) {
+        span(self.label, self.started, "review");
     }
 }
 
@@ -250,6 +387,33 @@ impl Drop for TraceSpan {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_scroll_plan_names_a_wall_and_a_notch() {
+        assert_eq!(parse_plan("grid:60"), Some(("grid", 60.0)));
+        assert_eq!(parse_plan("stacks:-30"), Some(("stacks", -30.0)));
+        assert_eq!(parse_plan("loupe:60"), None);
+        assert_eq!(parse_plan("grid"), None);
+        assert_eq!(parse_plan("grid:x"), None);
+    }
+
+    #[test]
+    fn the_gap_window_reports_its_percentiles_and_how_many_passed_the_floor() {
+        let mut window = GapWindow::default();
+        for ms in 1..=100u32 {
+            window.gaps.push(ms);
+        }
+        window.over = 3;
+        let line = window.line(Duration::from_millis(33));
+        assert_eq!(
+            line,
+            "Conrod trace: gap-stats floor=33 ms beats=100 over=3 p50=51 p95=96 p99=100 max=100 ms"
+        );
+        assert!(window.gaps.is_empty() && window.over == 0, "the window starts afresh");
+        assert_eq!(beat(Duration::from_millis(33)), Duration::from_micros(8250));
+        assert_eq!(beat(Duration::from_millis(150)), TICK);
+        assert_eq!(beat(Duration::from_millis(8)), Duration::from_millis(4));
+    }
 
     #[test]
     fn a_surface_logs_at_most_one_wheel_line_in_a_hundred_milliseconds() {
