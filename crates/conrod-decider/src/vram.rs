@@ -131,10 +131,12 @@ fn parse_nvidia_smi(text: &str) -> Option<GpuMemory> {
             let used: u64 = f.next()?.trim().parse().ok()?;
             let total: u64 = f.next()?.trim().parse().ok()?;
             let name = f.next()?.trim().to_string();
+            let total_bytes = total.checked_mul(MIB)?;
+            let free_bytes = total.saturating_sub(used).saturating_mul(MIB);
             Some(GpuMemory {
                 name,
-                total: total * MIB,
-                free: total.saturating_sub(used) * MIB,
+                total: total_bytes,
+                free: free_bytes,
             })
         })
         .filter(|g| g.total > 0)

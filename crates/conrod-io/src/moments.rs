@@ -515,13 +515,14 @@ impl ServiceJudge {
                 .collect();
             let pool = self.pools.pool_for(ids.clone());
             let least_busy = self.strategy.is_empty() || self.strategy == "least_busy";
-            let held = least_busy.then(|| pool.acquire());
+            let held = least_busy
+                .then(|| pool.acquire())
+                .transpose()
+                .map_err(|e| e.to_string())?;
             let start = pick_service(&self.strategy, &ids, held.as_deref(), &self.turn);
             // As vision does: only the first pick holds a least-busy token;
             // failover tries go unpooled rather than wait on a busy service.
-            if let Some(id) = held {
-                pool.release(id);
-            }
+            drop(held);
             for step in 0..ids.len() {
                 let service = &self.cloud[(start + step) % self.cloud.len()];
                 match service.transport.decide(request) {

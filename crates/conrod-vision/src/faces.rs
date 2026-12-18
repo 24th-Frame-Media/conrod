@@ -98,14 +98,14 @@ impl FaceDetector {
             return [None, None];
         };
         let probs: Vec<f32> = match session.run(ort::inputs![input]) {
-            Ok(out) => match out[0].try_extract_tensor::<f32>() {
-                Ok((_, data)) => data.to_vec(),
-                Err(_) => return [None, None],
+            Ok(out) => match out.values().next().map(|v| v.try_extract_tensor::<f32>()) {
+                Some(Ok((_, data))) if data.len() >= present.len() => data.to_vec(),
+                _ => return [None, None],
             },
             Err(_) => return [None, None],
         };
         let mut next = probs.into_iter();
-        patches.map(|p| p.and_then(|_| next.next()))
+        patches.map(|p| p.and_then(|_| next.next().filter(|v| v.is_finite())))
     }
 
     /// Faces in an upright image. The image is scaled so its long edge is
@@ -139,7 +139,10 @@ impl FaceDetector {
             .run(ort::inputs![input])
             .map_err(|e| e.to_string())?;
         let get = |name: &str| -> Result<Vec<f32>, String> {
-            let (_, data) = outputs[name]
+            let output = outputs
+                .get(name)
+                .ok_or_else(|| format!("YuNet output missing '{name}'"))?;
+            let (_, data) = output
                 .try_extract_tensor::<f32>()
                 .map_err(|e| e.to_string())?;
             Ok(data.to_vec())
@@ -179,7 +182,10 @@ fn decode_stride(
     kps: &[f32],
     scale: f64,
 ) -> Result<Vec<Face>, String> {
-    if cls.len() != obj.len() || bbox.len() != cls.len() * 4 || kps.len() != cls.len() * 10 {
+    if cls.len() != obj.len()
+        || cls.len().checked_mul(4) != Some(bbox.len())
+        || cls.len().checked_mul(10) != Some(kps.len())
+    {
         return Err(format!(
             "YuNet stride {stride} output lengths: cls {}, obj {}, bbox {}, kps {}",
             cls.len(),
@@ -191,16 +197,25 @@ fn decode_stride(
     let cols = INPUT / stride;
     let mut found = Vec::new();
     for (i, (&c, &o)) in cls.iter().zip(obj).enumerate() {
+        if !c.is_finite() || !o.is_finite() {
+            continue;
+        }
         let score = (c.clamp(0.0, 1.0) * o.clamp(0.0, 1.0)).sqrt();
-        if score < SCORE {
+        if !score.is_finite() || score < SCORE {
             continue;
         }
         let (r, col) = ((i / cols) as f32, (i % cols) as f32);
         let s = stride as f32;
         let b = &bbox[i * 4..i * 4 + 4];
+        let k = &kps[i * 10..i * 10 + 10];
+        if !b.iter().all(|v| v.is_finite()) || !k.iter().all(|v| v.is_finite()) {
+            continue;
+        }
         let (cx, cy) = ((col + b[0]) * s, (r + b[1]) * s);
         let (bw, bh) = (b[2].exp() * s, b[3].exp() * s);
-        let k = &kps[i * 10..i * 10 + 10];
+        if !bw.is_finite() || !bh.is_finite() {
+            continue;
+        }
         let at = |n: usize| {
             (
                 f64::from((k[2 * n] + col) * s) / scale,
@@ -240,16 +255,31 @@ pub const EYES_CLOSED_BELOW: f32 = 0.5;
 /// trained on detector eye boxes, which are wider than tall at that ratio.
 fn eye_patch(image: &Rgb, face: &Face, (x, y): (f64, f64)) -> Option<Rgb> {
     let [(rx, ry), (lx, ly)] = face.eyes;
+    if image.width == 0
+        || image.height == 0
+        || !x.is_finite()
+        || !y.is_finite()
+        || !rx.is_finite()
+        || !ry.is_finite()
+        || !lx.is_finite()
+        || !ly.is_finite()
+        || !face.bbox.iter().all(|v| v.is_finite())
+    {
+        return None;
+    }
     let gap = (rx - lx)
         .hypot(ry - ly)
         .max((face.bbox[2] - face.bbox[0]) / 3.0);
+    if !gap.is_finite() {
+        return None;
+    }
     let w = gap * 0.6;
     let h = w * EYE_H as f64 / EYE_W as f64;
-    let x0 = (x - w / 2.0).max(0.0) as usize;
-    let y0 = (y - h / 2.0).max(0.0) as usize;
+    let x0 = ((x - w / 2.0).max(0.0) as usize).min(image.width);
+    let y0 = ((y - h / 2.0).max(0.0) as usize).min(image.height);
     let x1 = ((x + w / 2.0).max(0.0) as usize).min(image.width);
     let y1 = ((y + h / 2.0).max(0.0) as usize).min(image.height);
-    if x1 < x0 + 8 || y1 < y0 + 5 {
+    if x1 < x0.saturating_add(8) || y1 < y0.saturating_add(5) {
         return None;
     }
     Some(image.crop(x0, y0, x1, y1).resize_cv2_linear(EYE_W, EYE_H))
@@ -300,7 +330,7 @@ pub fn align(image: &Rgb, face: &Face) -> Rgb {
     let (a, b, tx, ty) = similarity(&face.landmarks, &TEMPLATE);
     let det = a * a + b * b;
     let mut out = vec![0u8; ALIGNED * ALIGNED * 3];
-    if det == 0.0 || image.width == 0 || image.height == 0 {
+    if !det.is_finite() || det == 0.0 || image.width == 0 || image.height == 0 {
         return Rgb::new(ALIGNED, ALIGNED, out);
     }
     let (w, h) = (image.width, image.height);
@@ -355,17 +385,30 @@ impl FaceEmbedder {
             .session
             .run(ort::inputs![input])
             .map_err(|e| e.to_string())?;
-        let (_, data) = out[0]
+        let output = out
+            .values()
+            .next()
+            .ok_or_else(|| "face embedder returned no outputs".to_string())?;
+        let (_, data) = output
             .try_extract_tensor::<f32>()
             .map_err(|e| e.to_string())?;
+        if data.is_empty() || data.iter().any(|v| !v.is_finite()) {
+            return Err("invalid face embedding output".into());
+        }
+        let norm = data.iter().map(|v| v * v).sum::<f32>().sqrt();
+        if !norm.is_finite() || norm <= 0.0 {
+            return Err("zero-norm face embedding output".into());
+        }
         Ok(unit(data.to_vec()))
     }
 }
 
 fn unit(mut v: Vec<f32>) -> Vec<f32> {
     let norm = v.iter().map(|x| x * x).sum::<f32>().sqrt();
-    if norm > 0.0 {
+    if norm.is_finite() && norm > 0.0 {
         v.iter_mut().for_each(|x| *x /= norm);
+    } else {
+        v.fill(0.0);
     }
     v
 }
@@ -376,13 +419,26 @@ fn unit(mut v: Vec<f32>) -> Vec<f32> {
 /// ponytail: star bands were fitted on vehicles; eye scores use the same
 /// scale uncalibrated. Recalibrate once portrait samples are rated in Train.
 pub fn eye_sharpness(frame: &Gray, face: &Face) -> [Option<f64>; 2] {
+    if frame.width == 0
+        || frame.height == 0
+        || !face.bbox[0].is_finite()
+        || !face.bbox[2].is_finite()
+    {
+        return [None, None];
+    }
     let side = (face.bbox[2] - face.bbox[0]) / 3.0;
+    if !side.is_finite() || side <= 0.0 {
+        return [None, None];
+    }
     face.eyes.map(|(x, y)| {
-        let x0 = (x - side / 2.0).max(0.0) as usize;
-        let y0 = (y - side / 2.0).max(0.0) as usize;
-        let x1 = ((x + side / 2.0) as usize).min(frame.width);
-        let y1 = ((y + side / 2.0) as usize).min(frame.height);
-        if x1 <= x0 + 24 || y1 <= y0 + 24 {
+        if !x.is_finite() || !y.is_finite() {
+            return None;
+        }
+        let x0 = ((x - side / 2.0).max(0.0) as usize).min(frame.width);
+        let y0 = ((y - side / 2.0).max(0.0) as usize).min(frame.height);
+        let x1 = ((x + side / 2.0).max(0.0) as usize).min(frame.width);
+        let y1 = ((y + side / 2.0).max(0.0) as usize).min(frame.height);
+        if x1 <= x0.saturating_add(24) || y1 <= y0.saturating_add(24) {
             return None;
         }
         let mut patch = Vec::with_capacity((x1 - x0) * (y1 - y0));

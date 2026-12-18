@@ -262,6 +262,9 @@ impl Plane {
 
     /// Population standard deviation of a rectangle.
     fn std(&self, x0: usize, y0: usize, x1: usize, y1: usize) -> f64 {
+        if x1 <= x0 || y1 <= y0 {
+            return 0.0;
+        }
         let n = ((x1 - x0) * (y1 - y0)) as f64;
         let mut sum = 0.0;
         for y in y0..y1 {
@@ -277,10 +280,13 @@ impl Plane {
                 sq += d * d;
             }
         }
-        (sq / n).sqrt()
+        (sq / n).max(0.0).sqrt()
     }
 
     fn mean(&self, x0: usize, y0: usize, x1: usize, y1: usize) -> f64 {
+        if x1 <= x0 || y1 <= y0 {
+            return 0.0;
+        }
         let mut sum = 0.0;
         for y in y0..y1 {
             for x in x0..x1 {
@@ -344,6 +350,9 @@ fn array_split(n: usize, k: usize) -> Vec<(usize, usize)> {
 
 /// `np.percentile(values, p)` with numpy's default linear interpolation.
 fn percentile(values: &[f64], p: f64) -> f64 {
+    if values.is_empty() {
+        return 0.0;
+    }
     let mut v = values.to_vec();
     v.sort_by(f64::total_cmp);
     let pos = (v.len() - 1) as f64 * p / 100.0;
@@ -360,6 +369,9 @@ fn percentile(values: &[f64], p: f64) -> f64 {
 }
 
 fn median(values: &mut [f64]) -> f64 {
+    if values.is_empty() {
+        return 0.0;
+    }
     values.sort_by(f64::total_cmp);
     let n = values.len();
     if n % 2 == 1 {
@@ -413,7 +425,7 @@ fn region_score(region: &Plane, grid: usize) -> f64 {
 
 /// Map the raw focus ratio onto 0..1 across the range that occurs.
 pub fn normalise(raw: f64) -> f64 {
-    if raw <= 0.0 {
+    if !raw.is_finite() || raw <= 0.0 {
         return 0.0;
     }
     let (lo, hi) = (RAW_BLURRED.ln(), RAW_SHARP.ln());
@@ -466,6 +478,9 @@ pub fn measure(image: &Gray, bbox: Option<[f64; 4]>, model: Option<&SharpModel>)
     }
     let (width, height) = (data.w as f64, data.h as f64);
     let inner = bbox.and_then(|b| {
+        if !b.iter().all(|v| v.is_finite()) {
+            return None;
+        }
         let (x1, y1) = ((b[0] * scale).max(0.0), (b[1] * scale).max(0.0));
         let (x2, y2) = ((b[2] * scale).min(width), (b[3] * scale).min(height));
         let edge = (TILE_GRID * 4) as f64;
@@ -584,6 +599,9 @@ pub fn frame_sharp_share(grey: &Gray) -> Option<f64> {
 /// stars, about 35% of the frame sharp reaches four, and only a mostly sharp
 /// frame reaches five.
 pub fn pan_share_cap(share: f64) -> f64 {
+    if !share.is_finite() {
+        return PAN_SHARE_FLOOR;
+    }
     (PAN_SHARE_FLOOR + share * PAN_SHARE_SLOPE).clamp(PAN_SHARE_FLOOR, 1.0)
 }
 
@@ -619,10 +637,11 @@ fn pan_consistency(subject: &Plane) -> Option<f64> {
 /// whole point is the cap on how much of the frame is sharp, and the car's own
 /// crisp detail (which `focal` finds) must not lift it back over that cap.
 pub fn subjectless_score(whole: &Sharpness, focal: Option<f64>) -> Option<f64> {
-    let base = whole.measured.then_some(whole.score);
+    let base = (whole.measured && whole.score.is_finite()).then_some(whole.score);
     if whole.panning {
         return base;
     }
+    let focal = focal.filter(|v| v.is_finite());
     match (base, focal) {
         (Some(base), Some(focal)) => Some(base.max(focal)),
         (base, focal) => base.or(focal),
@@ -680,6 +699,9 @@ pub fn obstructed(image: &Gray, bbox: Option<[f64; 4]>) -> Option<bool> {
     let data = Plane::from_gray(&grey);
     let (width, height) = (data.w as f64, data.h as f64);
     let inner = bbox.and_then(|b| {
+        if !b.iter().all(|v| v.is_finite()) {
+            return None;
+        }
         let (x1, y1) = ((b[0] * scale).max(0.0), (b[1] * scale).max(0.0));
         let (x2, y2) = ((b[2] * scale).min(width), (b[3] * scale).min(height));
         let edge = (FOCAL_GRID * 4) as f64;
@@ -972,6 +994,9 @@ const STAR_VALUES: [f64; 8] = [0.0, 0.30, 0.606, 0.728, 0.825, 0.958, 0.99, 1.0]
 /// needed to re-score it under a newly trained model.
 pub fn learned_score(model: &SharpModel, features: &[f64]) -> Option<f64> {
     let stars = ridge::predict_sharp(model, features)?;
+    if !stars.is_finite() {
+        return None;
+    }
     Some(interp(stars, &STAR_KNOTS, &STAR_VALUES))
 }
 

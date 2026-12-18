@@ -1921,7 +1921,7 @@ pub(crate) fn scan_files_with_setup(
                         paused = pausing
                             .1
                             .wait_timeout(paused, std::time::Duration::from_millis(100))
-                            .unwrap()
+                            .unwrap_or_else(|e| e.into_inner())
                             .0;
                     }
                     drop(paused);

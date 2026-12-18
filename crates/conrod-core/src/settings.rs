@@ -1345,9 +1345,6 @@ impl Settings {
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
         // One spelling of the strategy is written, even if a caller built the
         // struct by hand.
         let mut copy = self.clone();
@@ -1356,21 +1353,7 @@ impl Settings {
         // the next save writes a clean file and the warning goes away.
         copy.corrupt = None;
         let text = serde_json::to_string_pretty(&copy).map_err(std::io::Error::other)?;
-        // A crash mid-write must never truncate the settings. Write beside the
-        // real file, flush it to the disk, then rename over it: the rename is
-        // atomic on one volume, so the old file stays readable until the whole
-        // new one is there.
-        let temp = path.with_extension("json.tmp");
-        {
-            let mut file = std::fs::File::create(&temp)?;
-            std::io::Write::write_all(&mut file, text.as_bytes())?;
-            file.sync_all()?;
-        }
-        let renamed = std::fs::rename(&temp, path);
-        if renamed.is_err() {
-            let _ = std::fs::remove_file(&temp);
-        }
-        renamed
+        write_atomic(path, text.as_bytes())
     }
 
     /// Cull-pool workers: `workers` when set, else most of the machine, a
@@ -1485,6 +1468,36 @@ impl Settings {
             wanted
         }
     }
+}
+
+/// Write `bytes` to a unique temporary sibling file, flush it to disk, then
+/// atomically rename it onto `path`, removing the temporary file on error.
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        if !dir.as_os_str().is_empty() {
+            std::fs::create_dir_all(dir)?;
+        }
+    }
+    static NEXT_TMP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = NEXT_TMP.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut name = path
+        .file_name()
+        .map(|n| n.to_os_string())
+        .unwrap_or_else(|| std::ffi::OsString::from("file"));
+    name.push(format!(".{}.{}.tmp", std::process::id(), seq));
+    let temp = path.with_file_name(name);
+    let res = (|| -> std::io::Result<()> {
+        {
+            let mut file = std::fs::File::create(&temp)?;
+            std::io::Write::write_all(&mut file, bytes)?;
+            file.sync_all()?;
+        }
+        std::fs::rename(&temp, path)
+    })();
+    if res.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    res
 }
 
 #[cfg(test)]

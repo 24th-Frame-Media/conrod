@@ -164,7 +164,7 @@ model's `prompt` (the current car and every active one) and `reply`, the visible
 and `failures`, the final `number`, `number_source`,
 `number_conf` (0..1; null until the car is read), `plate`, `make`, `model`, `team`,
 `colour`, `ms` and `at`. Paths are
-passed through the same `asset()` scope as previews. A run with the vision model off still
+ordinary filesystem paths the window reads directly, just like previews. A run with the vision model off still
 reports OCR and entry-list fields, with `prompt`/`reply` null. The feed stays available after
 the run so the screen can show its summary; the next run replaces it.
 

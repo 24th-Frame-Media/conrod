@@ -54,7 +54,7 @@ Updates arrive with `flatpak update`. Each release also carries the bundle (`Con
 
 ## Requirements
 
-- **Windows 10 or 11, 64-bit**, with the **WebView2** runtime (included in current Windows releases).
+- **Windows 10 or 11, 64-bit** (native Slint window; no WebView2 runtime required).
 - The detector, plate reader, OCR, face, grouping models, and ExifTool ship with the app or download on first run. The start-up splash shows each step.
 - **Graphics card (optional)**: DirectML speeds up detection; without one, detection runs on the processor.
 - **Optional AI**: make/model/colour needs a vision model. Use a local [Ollama](https://ollama.com/) server (`ollama pull qwen3-vl:8b-instruct-q4_K_M`), or add an OpenRouter or OpenCode Go key in **Settings > Identification > AI models**. Conrod's built-in Spotter reads vehicles, and its built-in Conrod Decider (or JEV through OpenCode credits) judges moments.

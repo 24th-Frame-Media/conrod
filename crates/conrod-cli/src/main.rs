@@ -162,7 +162,7 @@ fn main() {
             .collect();
             let line = json!({"path": f.path, "camera": f.camera, "taken": f.taken, "size": [f.size.0, f.size.1],
                           "stars": f.stars, "whole": f.whole, "vehicles": subjects});
-            let _ = writeln!(stdout.lock().unwrap(), "{line}");
+            let _ = writeln!(stdout.lock().unwrap_or_else(|e| e.into_inner()), "{line}");
         },
     );
     // Report from the hub, as the app's status area does, until nothing runs.
@@ -182,10 +182,14 @@ fn main() {
         if let Some(t) = tasks.iter().find(|t| t.label.starts_with("Culling")) {
             if t.state == State::Done {
                 let secs = started.elapsed().as_secs_f64();
-                eprintln!(
-                    "{} frames in {secs:.1} s: {:.1} frames/s",
-                    t.total,
+                let fps = if secs > 0.0 {
                     t.total as f64 / secs
+                } else {
+                    0.0
+                };
+                eprintln!(
+                    "{} frames in {secs:.1} s: {fps:.1} frames/s",
+                    t.total
                 );
                 break;
             }

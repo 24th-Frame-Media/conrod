@@ -966,6 +966,7 @@ impl Desktop {
 
     pub fn request_quit(&self) {
         self.quit.store(true, Ordering::Release);
+        lock(&self.watching).stop();
         crate::builtin_vlm::service().shutdown();
     }
     pub fn quit_requested(&self) -> bool {
@@ -3809,7 +3810,7 @@ impl Desktop {
         if !output.is_file() {
             let task = self.hub.start("Loading preview", 0);
             let path: String = self
-                .db
+                .reader
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .query_row("SELECT path FROM images WHERE id=?", [image], |r| r.get(0))
@@ -3933,15 +3934,39 @@ pub(crate) fn insert_subject(
 }
 
 pub fn save_jpeg(rgb: &Rgb, path: &Path) -> Result<()> {
-    let file = std::fs::File::create(path).map_err(err)?;
-    image::codecs::jpeg::JpegEncoder::new_with_quality(std::io::BufWriter::new(file), 90)
-        .encode(
-            &rgb.data,
-            rgb.width as u32,
-            rgb.height as u32,
-            image::ExtendedColorType::Rgb8,
-        )
-        .map_err(err)
+    if let Some(dir) = path.parent() {
+        if !dir.as_os_str().is_empty() {
+            std::fs::create_dir_all(dir).map_err(err)?;
+        }
+    }
+    static NEXT_TMP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = NEXT_TMP.fetch_add(1, Ordering::Relaxed);
+    let mut name = path
+        .file_name()
+        .map(|n| n.to_os_string())
+        .unwrap_or_else(|| std::ffi::OsString::from("image.jpg"));
+    name.push(format!(".{}.{}.tmp", std::process::id(), seq));
+    let temp = path.with_file_name(name);
+    let res = (|| -> Result<()> {
+        {
+            let file = std::fs::File::create(&temp).map_err(err)?;
+            let mut writer = std::io::BufWriter::new(file);
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut writer, 90)
+                .encode(
+                    &rgb.data,
+                    rgb.width as u32,
+                    rgb.height as u32,
+                    image::ExtendedColorType::Rgb8,
+                )
+                .map_err(err)?;
+            std::io::Write::flush(&mut writer).map_err(err)?;
+        }
+        std::fs::rename(&temp, path).map_err(err)
+    })();
+    if res.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    res
 }
 
 #[cfg(test)]

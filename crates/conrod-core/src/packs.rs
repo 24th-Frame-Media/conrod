@@ -461,12 +461,62 @@ fn online_helper(settings: &Settings) -> bool {
 
 /// Whether a host names this machine. A LAN Ollama is still somebody's PC, but
 /// the fallback line only offers "your online helper", so keep this to loopback.
-fn loopback(host: &str) -> bool {
-    let host = host.trim().trim_end_matches('/').to_ascii_lowercase();
-    host.contains("127.0.0.1")
-        || host.contains("localhost")
-        || host.contains("[::1]")
-        || host.contains("://[::1]")
+fn loopback(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let after_scheme = match trimmed.split_once("://") {
+        Some((scheme, rest)) => {
+            if scheme.is_empty()
+                || !scheme
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+            {
+                return false;
+            }
+            rest
+        }
+        None => trimmed,
+    };
+    let authority = after_scheme.split(['/', '?', '#']).next().unwrap_or("");
+    let host_port = authority.rsplit_once('@').map_or(authority, |(_, hp)| hp);
+    if host_port.is_empty() {
+        return false;
+    }
+    let host = if let Some(bracketed) = host_port.strip_prefix('[') {
+        let Some((inner, rest)) = bracketed.split_once(']') else {
+            return false;
+        };
+        if let Some(port) = rest.strip_prefix(':') {
+            if port.parse::<u16>().is_err() {
+                return false;
+            }
+        } else if !rest.is_empty() {
+            return false;
+        }
+        inner
+    } else if host_port.parse::<std::net::Ipv6Addr>().is_ok() {
+        host_port
+    } else {
+        match host_port.rsplit_once(':') {
+            Some((h, port)) => {
+                if port.parse::<u16>().is_err() {
+                    return false;
+                }
+                h
+            }
+            None => host_port,
+        }
+    };
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    if host == "localhost" || (host.ends_with(".localhost") && !host.starts_with('.')) {
+        return true;
+    }
+    match host.parse::<std::net::IpAddr>() {
+        Ok(ip) => ip.is_loopback(),
+        Err(_) => false,
+    }
 }
 
 /// The pack that will actually read, for callers that have a shoot preset but
@@ -803,5 +853,11 @@ mod tests {
             ..Settings::default()
         };
         assert!(!online_helper(&off), "vision off never goes online");
+        assert!(loopback("http://localhost:11434/v1"));
+        assert!(loopback("https://[::1]:11434"));
+        assert!(loopback("::1"));
+        assert!(!loopback("https://localhost.evil.com"));
+        assert!(!loopback("https://evil.com/localhost"));
+        assert!(!loopback("https://localhost@evil.com:11434"));
     }
 }

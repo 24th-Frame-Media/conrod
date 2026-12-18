@@ -634,15 +634,29 @@ fn archive_tool() -> Result<PathBuf, String> {
 fn finish(asset: &Asset, part: &Path, into: &Path) -> Result<PathBuf, String> {
     if !asset.extract {
         let target = into.join(&asset.name);
-        // Windows' rename refuses an existing destination; a stale or partial
-        // file of the same name must not block the verified one.
-        if target.exists() {
-            std::fs::remove_file(&target).map_err(|e| format!("{}: {e}", target.display()))?;
-        }
-        std::fs::rename(part, &target).map_err(|e| {
+        let backup = into.join(format!("{}.bak", asset.name));
+        // Windows' rename refuses an existing destination; move any existing
+        // target aside so a failed rename restores it rather than losing both.
+        let backed_up = if target.exists() {
+            if backup.exists() {
+                std::fs::remove_file(&backup).map_err(|e| format!("{}: {e}", backup.display()))?;
+            }
+            std::fs::rename(&target, &backup)
+                .map_err(|e| format!("{}: {e}", target.display()))?;
+            true
+        } else {
+            false
+        };
+        if let Err(e) = std::fs::rename(part, &target) {
+            if backed_up {
+                let _ = std::fs::rename(&backup, &target);
+            }
             let _ = std::fs::remove_file(part);
-            format!("{}: {e}", target.display())
-        })?;
+            return Err(format!("{}: {e}", target.display()));
+        }
+        if backed_up {
+            let _ = std::fs::remove_file(&backup);
+        }
         return Ok(target);
     }
     // Windows 10+ ships bsdtar, which reads zips; GNU tar on PATH would not, so

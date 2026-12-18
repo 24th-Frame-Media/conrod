@@ -131,11 +131,16 @@ local function readText(path)
   return data
 end
 
--- Atomic write: <name>.json.tmp then a rename, so a reader never sees a
--- partial package. io.open is used because the SDK has no writeFile.
+local writeSequence = 0
+
+-- Atomic write: a unique temp file then a rename, so a reader never sees a
+-- partial package and concurrent writes never collide. io.open is used
+-- because the SDK has no writeFile.
 local function writeTextAtomic(directory, name, text)
+  writeSequence = writeSequence + 1
   local finalPath = LrPathUtils.child(directory, name)
-  local temporaryPath = finalPath .. '.tmp'
+  local uniqueSuffix = string.format('.%d.%d', os.time(), writeSequence)
+  local temporaryPath = finalPath .. uniqueSuffix .. '.tmp'
   if type(io) ~= 'table' or type(io.open) ~= 'function' then
     return nil, 'file writing is unavailable'
   end
@@ -152,9 +157,9 @@ local function writeTextAtomic(directory, name, text)
     return nil, string.format('write failed (%s)', tostring(writeError or closeError))
   end
   -- Keep any existing file until the new one is in place: set it aside under
-  -- <name>.old, move the new file in, then drop the old one. If the move fails,
-  -- the old file is put back.
-  local backupPath = finalPath .. '.old'
+  -- a unique .old name, move the new file in, then drop the old one. If the
+  -- move fails, the old file is put back.
+  local backupPath = finalPath .. uniqueSuffix .. '.old'
   local hadOld = exists(finalPath)
   if hadOld then
     if exists(backupPath) then

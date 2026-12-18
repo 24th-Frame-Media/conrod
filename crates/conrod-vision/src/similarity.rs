@@ -73,6 +73,9 @@ impl Embedder {
     /// One crop as a unit vector: DINOv2's CLS token, its own summary of the
     /// whole image, normalised so comparing two of them is a dot product.
     pub fn embed(&mut self, image: &Rgb) -> Result<Vec<f32>, String> {
+        if image.width == 0 || image.height == 0 {
+            return Err("empty image".to_string());
+        }
         let input = prepare(image);
         let tensor = Tensor::from_array(([1usize, 3, INPUT_EDGE, INPUT_EDGE], input))
             .map_err(|e| e.to_string())?;
@@ -80,22 +83,43 @@ impl Embedder {
             .session
             .run(ort::inputs![tensor])
             .map_err(|e| e.to_string())?;
-        let (shape, raw) = outputs[0]
-            .try_extract_tensor::<f32>()
-            .map_err(|e| e.to_string())?;
-        // (batch, tokens, features): the CLS token is token 0, i.e. the
-        // vector's first `features` entries, since the batch is one image.
-        let vector: &[f32] = if shape.len() == 3 {
-            &raw[..shape[2] as usize]
-        } else {
-            raw
-        };
-        let norm = vector.iter().map(|v| v * v).sum::<f32>().sqrt();
-        if norm <= 0.0 {
-            return Err("zero-norm embedding".to_string());
-        }
-        Ok(vector.iter().map(|v| v / norm).collect())
+        extract_cls_embedding(&outputs)
     }
+}
+
+/// Extract DINOv2's CLS token (batch 0, token 0) from ONNX outputs and L2-normalise it.
+pub(crate) fn extract_cls_embedding(
+    outputs: &ort::session::SessionOutputs<'_>,
+) -> Result<Vec<f32>, String> {
+    let output = outputs
+        .values()
+        .next()
+        .ok_or_else(|| "embedding model returned no outputs".to_string())?;
+    let (shape, raw) = output
+        .try_extract_tensor::<f32>()
+        .map_err(|e| e.to_string())?;
+    // (batch, tokens, features): the CLS token is token 0, i.e. the
+    // vector's first `features` entries, since the batch is one image.
+    let vector: &[f32] = if shape.len() == 3 {
+        let features = usize::try_from(shape[2])
+            .map_err(|_| format!("unexpected embedding output shape {:?}", &shape[..]))?;
+        if shape[0] < 1 || shape[1] < 1 || features == 0 || raw.len() < features {
+            return Err(format!("unexpected embedding output shape {:?}", &shape[..]));
+        }
+        &raw[..features]
+    } else if !raw.is_empty() {
+        raw
+    } else {
+        return Err("empty embedding output".to_string());
+    };
+    if vector.iter().any(|v| !v.is_finite()) {
+        return Err("non-finite embedding output".to_string());
+    }
+    let norm = vector.iter().map(|v| v * v).sum::<f32>().sqrt();
+    if !norm.is_finite() || norm <= 0.0 {
+        return Err("zero-norm embedding".to_string());
+    }
+    Ok(vector.iter().map(|v| v / norm).collect())
 }
 
 /// Crop to the centre square and scale, rather than squashing to 224x224. A

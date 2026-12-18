@@ -213,13 +213,8 @@ pub fn read_pointer(path: &Path) -> BTreeMap<String, String> {
 
 /// Replace the pointer file in one rename, so a reader never sees half of it.
 pub fn write_pointer(path: &Path, roles: &BTreeMap<String, String>) -> std::io::Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
     let text = serde_json::to_string_pretty(&serde_json::json!({ "roles": roles }))?;
-    let staged = path.with_extension("json.tmp");
-    std::fs::write(&staged, text)?;
-    std::fs::rename(&staged, path)
+    crate::settings::write_atomic(path, text.as_bytes())
 }
 
 /// The pointer's choice for `name` when `locate` finds it, else `name` itself.

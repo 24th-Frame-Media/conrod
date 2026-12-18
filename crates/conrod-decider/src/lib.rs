@@ -269,10 +269,35 @@ impl Decider {
                 ));
             }
             let vocab = (api.llama_model_get_vocab)(model);
-            let n_vocab = (api.llama_vocab_n_tokens)(vocab) as usize;
-            let n_embd = (api.llama_model_n_embd_inp)(model) as usize;
+            if vocab.is_null() {
+                (api.mtmd_free)(mtmd);
+                (api.llama_free)(ctx);
+                (api.llama_model_free)(model);
+                return Err(DeciderError::Load("llama.cpp returned null vocab".into()));
+            }
+            let n_vocab_raw = (api.llama_vocab_n_tokens)(vocab);
+            let n_embd_raw = (api.llama_model_n_embd_inp)(model);
+            if n_vocab_raw <= 0 || n_embd_raw <= 0 {
+                (api.mtmd_free)(mtmd);
+                (api.llama_free)(ctx);
+                (api.llama_model_free)(model);
+                return Err(DeciderError::Load(format!(
+                    "invalid model dimensions (n_vocab={n_vocab_raw}, n_embd={n_embd_raw})"
+                )));
+            }
+            let n_vocab = n_vocab_raw as usize;
+            let n_embd = n_embd_raw as usize;
+            let batch = (api.llama_batch_ext_init)(ctx);
+            if batch.is_null() {
+                (api.mtmd_free)(mtmd);
+                (api.llama_free)(ctx);
+                (api.llama_model_free)(model);
+                return Err(DeciderError::Load(
+                    "llama.cpp could not initialize batch".into(),
+                ));
+            }
             let mut inner = Inner {
-                batch: (api.llama_batch_ext_init)(ctx),
+                batch,
                 mrope: (api.mtmd_decode_use_mrope)(mtmd),
                 image_marker: api.string((api.mtmd_default_marker)()),
                 marker: -1,
@@ -291,7 +316,13 @@ impl Decider {
                 n_embd,
             };
             let model_bytes = (inner.api.llama_model_size)(model);
-            inner.read_vocab()?;
+            if let Err(e) = inner.read_vocab() {
+                (inner.api.llama_batch_ext_free)(inner.batch);
+                (inner.api.mtmd_free)(inner.mtmd);
+                (inner.api.llama_free)(inner.ctx);
+                (inner.api.llama_model_free)(inner.model);
+                return Err(e);
+            }
             inner.read_temperature();
             let temperature = inner.temperature;
             let decider = Decider {
@@ -512,7 +543,7 @@ impl Inner {
                 break;
             }
             let t = self.tokenize_plain(&code);
-            if t.len() == 1 {
+            if t.len() == 1 && t[0] >= 0 && (t[0] as usize) < self.n_vocab {
                 self.codes.push(code);
                 self.code_tokens.push(t[0]);
             }
@@ -607,11 +638,31 @@ impl Inner {
         let text = protocol::prompt(request, &self.codes, &self.image_marker, images.len());
         let api = &self.api;
         unsafe {
+            let free = |chunks: *mut c_void, bitmaps: &[*mut c_void]| {
+                if !chunks.is_null() {
+                    (api.mtmd_input_chunks_free)(chunks);
+                }
+                for b in bitmaps {
+                    if !b.is_null() {
+                        (api.mtmd_bitmap_free)(*b);
+                    }
+                }
+            };
             let bitmaps: Vec<*mut c_void> = images
                 .iter()
                 .map(|i| (api.mtmd_bitmap_init)(i.width(), i.height(), i.as_raw().as_ptr()))
                 .collect();
+            if bitmaps.iter().any(|b| b.is_null()) {
+                free(std::ptr::null_mut(), &bitmaps);
+                return Err(DeciderError::Run("mtmd_bitmap_init returned null".into()));
+            }
             let chunks = (api.mtmd_input_chunks_init)();
+            if chunks.is_null() {
+                free(chunks, &bitmaps);
+                return Err(DeciderError::Run(
+                    "mtmd_input_chunks_init returned null".into(),
+                ));
+            }
             let input = MtmdInputText {
                 text: text.as_ptr() as *const c_char,
                 text_len: text.len(),
@@ -620,12 +671,6 @@ impl Inner {
             };
             let ptrs: Vec<*const c_void> = bitmaps.iter().map(|b| *b as *const c_void).collect();
             let rc = (api.mtmd_tokenize)(self.mtmd, chunks, &input, ptrs.as_ptr(), ptrs.len());
-            let free = |chunks: *mut c_void, bitmaps: &[*mut c_void]| {
-                (api.mtmd_input_chunks_free)(chunks);
-                for b in bitmaps {
-                    (api.mtmd_bitmap_free)(*b);
-                }
-            };
             if rc != 0 {
                 free(chunks, &bitmaps);
                 return Err(DeciderError::Run(format!("mtmd_tokenize failed ({rc})")));
@@ -641,6 +686,12 @@ impl Inner {
             let mut result: Result<()> = Ok(());
             'chunks: for c in 0..(api.mtmd_input_chunks_size)(chunks) {
                 let chunk = (api.mtmd_input_chunks_get)(chunks, c);
+                if chunk.is_null() {
+                    result = Err(DeciderError::Run(
+                        "mtmd_input_chunks_get returned null".into(),
+                    ));
+                    break 'chunks;
+                }
                 let n = (api.mtmd_input_chunk_get_n_tokens)(chunk);
                 total += n;
                 if total > self.max_tokens {
@@ -654,15 +705,24 @@ impl Inner {
                     CHUNK_TEXT => {
                         let mut count = 0usize;
                         let tokens = (api.mtmd_input_chunk_get_tokens_text)(chunk, &mut count);
-                        for k in 0..count {
-                            let tok = *tokens.add(k);
+                        if count == 0 {
+                            continue;
+                        }
+                        if tokens.is_null() {
+                            result = Err(DeciderError::Run(
+                                "mtmd_input_chunk_get_tokens_text returned null".into(),
+                            ));
+                            break 'chunks;
+                        }
+                        for &tok in std::slice::from_raw_parts(tokens, count) {
                             let idx = (api.llama_batch_ext_add_token)(self.batch, 0, tok);
                             if idx < 0 {
                                 result =
                                     Err(DeciderError::Run(format!("batch add failed ({idx})")));
                                 break 'chunks;
                             }
-                            (api.llama_batch_ext_set_pos)(self.batch, idx, &pos);
+                            let p4: [LlamaPos; 4] = [pos, pos, pos, pos];
+                            (api.llama_batch_ext_set_pos)(self.batch, idx, p4.as_ptr());
                             if tok == self.marker {
                                 (api.llama_batch_ext_set_output_logits)(self.batch, idx, true);
                                 markers.push(idx);
@@ -672,13 +732,27 @@ impl Inner {
                     }
                     CHUNK_IMAGE => {
                         let image = (api.mtmd_input_chunk_get_tokens_image)(chunk);
+                        if self.mrope && image.is_null() {
+                            result = Err(DeciderError::Run(
+                                "mtmd_input_chunk_get_tokens_image returned null".into(),
+                            ));
+                            break 'chunks;
+                        }
                         let rc = (api.mtmd_encode_chunk)(self.mtmd, chunk);
                         let out = (api.mtmd_get_output_embd)(self.mtmd);
                         if rc != 0 || out.is_null() {
                             result = Err(DeciderError::Run(format!("image encode failed ({rc})")));
                             break 'chunks;
                         }
-                        keep.push(std::slice::from_raw_parts(out, n * self.n_embd).to_vec());
+                        if n == 0 {
+                            pos += (api.mtmd_input_chunk_get_n_pos)(chunk);
+                            continue;
+                        }
+                        let Some(embd_len) = n.checked_mul(self.n_embd) else {
+                            result = Err(DeciderError::Run("image embedding size overflow".into()));
+                            break 'chunks;
+                        };
+                        keep.push(std::slice::from_raw_parts(out, embd_len).to_vec());
                         let embd = keep.last().unwrap();
                         for k in 0..n {
                             let p4: [LlamaPos; 4] = if self.mrope {

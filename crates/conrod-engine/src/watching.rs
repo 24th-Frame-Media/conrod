@@ -47,11 +47,17 @@ pub struct Watching {
 }
 
 impl Watching {
-    fn stop(&mut self) {
+    pub(crate) fn stop(&mut self) {
         if let Some((flag, thread)) = self.running.take() {
-            flag.store(true, Ordering::Relaxed);
+            flag.store(true, Ordering::Release);
             thread.unpark(); // interruptible: turning it off is immediate
         }
+    }
+}
+
+impl Drop for Watching {
+    fn drop(&mut self) {
+        self.stop();
     }
 }
 
@@ -145,10 +151,14 @@ pub fn restore(d: &Arc<Desktop>) {
 }
 
 fn start(d: &Arc<Desktop>, folder: PathBuf, job: i64, recursive: bool, interval: f64) {
+    if d.quit_requested() {
+        return;
+    }
     let stop = Arc::new(AtomicBool::new(false));
+    let weak = Arc::downgrade(d);
     let handle = {
-        let (d, stop, folder) = (d.clone(), stop.clone(), folder.clone());
-        std::thread::spawn(move || run(d, Watcher::new(folder, recursive), job, interval, stop))
+        let (stop, folder) = (stop.clone(), folder.clone());
+        std::thread::spawn(move || run(weak, Watcher::new(folder, recursive), job, interval, stop))
     };
     let mut w = lock(&d.watching);
     w.stop(); // one loop per folder: two would both try to resume the same album
@@ -217,12 +227,27 @@ fn update(d: &Desktop, stop: &Arc<AtomicBool>, change: impl FnOnce(&mut WatchSta
     }
 }
 
-fn run(d: Arc<Desktop>, mut watcher: Watcher, job: i64, interval: f64, stop: Arc<AtomicBool>) {
+fn run(
+    weak: std::sync::Weak<Desktop>,
+    mut watcher: Watcher,
+    job: i64,
+    interval: f64,
+    stop: Arc<AtomicBool>,
+) {
     let started = Instant::now();
     let mut owed = false;
     loop {
+        if stop.load(Ordering::Acquire) {
+            return;
+        }
         std::thread::park_timeout(Duration::from_secs_f64(interval));
-        if stop.load(Ordering::Relaxed) {
+        if stop.load(Ordering::Acquire) {
+            return;
+        }
+        let Some(d) = weak.upgrade() else {
+            return;
+        };
+        if d.quit_requested() {
             return;
         }
         if d.scanning() {

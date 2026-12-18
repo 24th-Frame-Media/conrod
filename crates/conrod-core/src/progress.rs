@@ -94,7 +94,11 @@ pub struct RateMeter {
 impl RateMeter {
     pub fn new(span_seconds: f64) -> RateMeter {
         RateMeter {
-            span: span_seconds.max(0.5),
+            span: if span_seconds.is_finite() {
+                span_seconds.max(0.5)
+            } else {
+                0.5
+            },
             samples: VecDeque::new(),
         }
     }
@@ -103,6 +107,9 @@ impl RateMeter {
     /// backwards; a sample at the same instant replaces nothing and is kept, so
     /// a burst of progress inside one emission window still counts.
     pub fn observe(&mut self, at: f64, done: u64) {
+        if !at.is_finite() {
+            return;
+        }
         self.samples.push_back((at, done));
         while self.samples.len() > 2 {
             let Some(&(first, _)) = self.samples.front() else {
@@ -120,17 +127,18 @@ impl RateMeter {
     pub fn rate(&self) -> Option<f64> {
         let (first, last) = (self.samples.front()?, self.samples.back()?);
         let seconds = last.0 - first.0;
-        if seconds <= 0.0 {
+        if !seconds.is_finite() || seconds <= 0.0 {
             return None;
         }
-        Some(last.1.saturating_sub(first.1) as f64 / seconds)
+        let rate = last.1.saturating_sub(first.1) as f64 / seconds;
+        rate.is_finite().then_some(rate)
     }
 
     /// Seconds left at the window's rate, or `None` when there is no rate or
     /// nothing left to do.
     pub fn eta(&self, done: u64, total: u64) -> Option<f64> {
         let rate = self.rate()?;
-        (rate > 0.0 && total > done).then(|| (total - done) as f64 / rate)
+        (rate.is_finite() && rate > 0.0 && total > done).then(|| (total - done) as f64 / rate)
     }
 }
 
@@ -162,10 +170,16 @@ impl LiveBox {
     /// clamped into it. Display only: the pixel box is what the rating used.
     pub fn from_pixels(cls: &str, conf: f32, bbox: [f64; 4], width: usize, height: usize) -> Self {
         let (w, h) = (width.max(1) as f64, height.max(1) as f64);
-        let unit = |v: f64, edge: f64| (v / edge).clamp(0.0, 1.0) as f32;
+        let unit = |v: f64, edge: f64| {
+            if v.is_finite() {
+                (v / edge).clamp(0.0, 1.0) as f32
+            } else {
+                0.0
+            }
+        };
         LiveBox {
             cls: cls.to_string(),
-            conf,
+            conf: if conf.is_finite() { conf } else { 0.0 },
             bbox: [
                 unit(bbox[0], w),
                 unit(bbox[1], h),

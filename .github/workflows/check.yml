@@ -84,6 +84,7 @@ jobs:
       # used here).
       - name: Prepare the build directories for ort-sys
         run: mkdir -p target/debug/build/examples target/debug/build/deps
+      - run: python3 scripts/check-version.py
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       # A test binary lives in target/debug/build/<crate>/<hash>/out, away from the

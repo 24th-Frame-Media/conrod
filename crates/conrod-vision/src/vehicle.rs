@@ -107,6 +107,9 @@ pub struct Hierarchy {
 /// training pipeline uses.
 fn fit_letterbox(image: &Rgb, width: usize, height: usize) -> Rgb {
     let (w, h) = (image.width, image.height);
+    if width == 0 || height == 0 || w == 0 || h == 0 {
+        return Rgb::new(width, height, vec![114u8; width * height * 3]);
+    }
     let scale = (width as f32 / w as f32).min(height as f32 / h as f32);
     let nw = ((w as f32 * scale).round() as usize).clamp(1, width);
     let nh = ((h as f32 * scale).round() as usize).clamp(1, height);
@@ -175,8 +178,11 @@ impl Head {
             ));
         }
         let dim = weights[0].len();
-        if dim == 0 || weights.iter().any(|row| row.len() != dim) {
-            return Err("vehicle head weights do not share one dimension".into());
+        if dim == 0
+            || weights.iter().any(|row| row.len() != dim || row.iter().any(|w| !w.is_finite()))
+            || bias.iter().any(|b| !b.is_finite())
+        {
+            return Err("vehicle head weights or bias are invalid".into());
         }
         let fit = match doc["preprocess"]["geometry"].as_str() {
             Some("letterbox") => Fit::Letterbox,
@@ -320,7 +326,7 @@ impl Head {
 
     pub fn classify_in(&self, embedding: &[f32], domain: &str) -> Option<Prediction> {
         let dim = self.weights.first().map(Vec::len).unwrap_or(0);
-        if embedding.len() != dim || dim == 0 {
+        if embedding.len() != dim || dim == 0 || embedding.iter().any(|x| !x.is_finite()) {
             return None;
         }
         // A hierarchical head adds the make's logit to each of its models'
@@ -350,6 +356,9 @@ impl Head {
                     .copied()
                     .unwrap_or(0.0);
             }
+            if !z.is_finite() {
+                return None;
+            }
             logits.push(z);
         }
         let (temperature, threshold) = self.calibration(domain);
@@ -360,7 +369,11 @@ impl Head {
             .iter()
             .enumerate()
             .max_by(|a, b| a.1.total_cmp(b.1))?;
-        if top != top_cal || confidence < threshold {
+        if !raw_conf.is_finite()
+            || !confidence.is_finite()
+            || top != top_cal
+            || confidence < threshold
+        {
             return None;
         }
         let class = self.classes.get(top)?;
@@ -378,8 +391,12 @@ impl Head {
 }
 
 fn softmax(logits: &[f32], temperature: f32) -> Vec<f32> {
-    if logits.is_empty() {
-        return Vec::new();
+    if logits.is_empty()
+        || !temperature.is_finite()
+        || temperature <= 0.0
+        || logits.iter().any(|z| !z.is_finite())
+    {
+        return vec![0.0; logits.len()];
     }
     let max = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
     let mut sum = 0.0f32;
@@ -391,7 +408,7 @@ fn softmax(logits: &[f32], temperature: f32) -> Vec<f32> {
             e
         })
         .collect();
-    if sum > 0.0 {
+    if sum.is_finite() && sum > 0.0 {
         for v in &mut out {
             *v /= sum;
         }
@@ -464,6 +481,14 @@ impl Prototypes {
         let temperature = doc["temperature"].as_f64().unwrap_or(0.05) as f32;
         let threshold = doc["threshold"].as_f64().unwrap_or(0.7) as f32;
         let min_similarity = doc["min_similarity"].as_f64().unwrap_or(0.5) as f32;
+        if !temperature.is_finite()
+            || temperature <= 0.0
+            || !threshold.is_finite()
+            || !(0.0..=1.0).contains(&threshold)
+            || !min_similarity.is_finite()
+        {
+            return Err("prototypes have invalid calibration parameters".into());
+        }
         Ok(Prototypes {
             classes,
             vectors,
@@ -508,7 +533,7 @@ impl Prototypes {
                 continue;
             }
             let dot: f32 = vector.iter().zip(&query).map(|(a, b)| a * b).sum();
-            if dot > best[*class] {
+            if dot.is_finite() && dot > best[*class] {
                 best[*class] = dot;
             }
         }
@@ -526,7 +551,11 @@ impl Prototypes {
         if best.get(top).copied().unwrap_or(0.0) < self.min_similarity {
             return None;
         }
-        if top != top_cal || confidence < self.threshold {
+        if !raw_conf.is_finite()
+            || !confidence.is_finite()
+            || top != top_cal
+            || confidence < self.threshold
+        {
             return None;
         }
         let class = self.classes.get(top)?;
@@ -669,19 +698,7 @@ impl VehicleClassifier {
             .session
             .run(ort::inputs![tensor])
             .map_err(|e| e.to_string())?;
-        let (shape, raw) = outputs[0]
-            .try_extract_tensor::<f32>()
-            .map_err(|e| e.to_string())?;
-        let vector: &[f32] = if shape.len() == 3 {
-            &raw[..shape[2] as usize]
-        } else {
-            raw
-        };
-        let norm = vector.iter().map(|v| v * v).sum::<f32>().sqrt();
-        if norm <= 0.0 {
-            return Err("zero-norm embedding".into());
-        }
-        Ok(vector.iter().map(|v| v / norm).collect())
+        crate::similarity::extract_cls_embedding(&outputs)
     }
 }
 

@@ -264,8 +264,13 @@ pub fn framing(
     motion: Option<Motion>,
     tilt_deg: Option<f32>,
 ) -> Framing {
+    let tilt_deg = tilt_deg.filter(|t| t.is_finite());
     let (w, h) = (frame[0], frame[1]);
-    if !(w.is_finite() && h.is_finite()) || w <= 0.0 || h <= 0.0 {
+    if !(w.is_finite() && h.is_finite())
+        || w <= 0.0
+        || h <= 0.0
+        || !subject.iter().all(|v| v.is_finite())
+    {
         return Framing {
             tilt_deg,
             ..Framing::default()
@@ -336,13 +341,16 @@ pub fn framing(
 /// just the boxes the detector already returned.
 fn occlusion(subject: [f64; 4], others: &[[f64; 4]]) -> f32 {
     let area = box_area(subject);
-    if area <= 0.0 {
+    if !area.is_finite() || area <= 0.0 {
         return 0.0;
     }
     let mut worst = 0.0f64;
     for other in others {
+        if !other.iter().all(|v| v.is_finite()) {
+            continue;
+        }
         let covered = intersection(subject, *other) / area;
-        if covered > worst {
+        if covered.is_finite() && covered > worst {
             worst = covered;
         }
     }
@@ -356,7 +364,7 @@ pub fn framing_score(f: &Framing, policy: &FramingPolicy) -> f32 {
     let mut sum = 0.0f32;
     let mut weights = 0.0f32;
     let mut add = |score: f32, weight: f32| {
-        if weight > 0.0 {
+        if weight.is_finite() && weight > 0.0 && score.is_finite() {
             sum += score.clamp(0.0, 1.0) * weight;
             weights += weight;
         }
@@ -369,7 +377,7 @@ pub fn framing_score(f: &Framing, policy: &FramingPolicy) -> f32 {
     add(1.0 - f.occlusion, policy.occlusion_weight);
 
     // Research 4.3: a lopsided frame is fine when the subject is centred.
-    if !f.centred {
+    if !f.centred && f.balance.is_finite() {
         let off = (f.balance.abs() - BALANCE_THRESHOLD).max(0.0) / (1.0 - BALANCE_THRESHOLD);
         add(1.0 - off, policy.balance_weight);
     }
@@ -377,19 +385,22 @@ pub fn framing_score(f: &Framing, policy: &FramingPolicy) -> f32 {
     if policy.lead_room {
         // A subject centred along the motion line is a head-on composition,
         // which the mode term already scores: the lead question does not apply.
-        if let Some(lead) = f.lead_room.filter(|lead| lead.abs() >= LEAD_NEUTRAL) {
+        if let Some(lead) = f
+            .lead_room
+            .filter(|lead| lead.is_finite() && lead.abs() >= LEAD_NEUTRAL)
+        {
             let miss = (lead - LEAD_TARGET).abs() / (1.0 - LEAD_TARGET);
             add(1.0 - miss, policy.lead_weight);
         }
     }
 
-    if let Some(tilt) = f.tilt_deg {
+    if let Some(tilt) = f.tilt_deg.filter(|t| t.is_finite()) {
         let span = TILT_BAD_DEG - TILT_GOOD_DEG;
         let off = ((tilt.abs() - TILT_GOOD_DEG) / span).clamp(0.0, 1.0);
         add(1.0 - off, policy.tilt_weight);
     }
 
-    if weights > 0.0 {
+    if weights > 0.0 && sum.is_finite() {
         (sum / weights).clamp(0.0, 1.0)
     } else {
         0.5
@@ -468,16 +479,19 @@ fn balance(subject: [f64; 4], others: &[[f64; 4]], w: f64, h: f64) -> f32 {
     let mut mass = 0.0;
     let mut weight = 0.0;
     for raw in std::iter::once(subject).chain(others.iter().copied()) {
+        if !raw.iter().all(|v| v.is_finite()) {
+            continue;
+        }
         let b = clamp_box(ordered(raw), w, h);
         let a = box_area(b);
-        if a <= 0.0 {
+        if !a.is_finite() || a <= 0.0 {
             continue;
         }
         let (cx, _) = centroid(b);
         mass += a * (cx / w - 0.5) * 2.0;
         weight += a;
     }
-    if weight <= 0.0 {
+    if !weight.is_finite() || weight <= 0.0 || !mass.is_finite() {
         0.0
     } else {
         (mass / weight).clamp(-1.0, 1.0) as f32

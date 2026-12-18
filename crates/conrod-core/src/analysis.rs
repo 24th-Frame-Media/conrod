@@ -144,6 +144,21 @@ impl VehicleAnalysis {
         };
         a.sponsors = list("sponsors");
         a.text = list("text");
+        a.action = list("action");
+        a.plate_bbox = data
+            .get("plate_bbox")
+            .and_then(Value::as_array)
+            .and_then(|items| {
+                if items.len() != 4 {
+                    return None;
+                }
+                Some([
+                    items[0].as_i64()?,
+                    items[1].as_i64()?,
+                    items[2].as_i64()?,
+                    items[3].as_i64()?,
+                ])
+            });
         a
     }
 
@@ -586,5 +601,22 @@ mod suggested_model_tests {
         let missing_flag =
             parse(json!({"make": "Ford", "model": "Focus", "model_suggested": false}));
         assert_eq!(missing_flag.title(), "Ford Focus");
+    }
+
+    #[test]
+    fn from_map_round_trips_action_and_plate_bbox() {
+        let original = VehicleAnalysis {
+            action: vec!["tyre_smoke".into(), "sparks".into()],
+            plate_bbox: Some([10, 20, 110, 50]),
+            ..VehicleAnalysis::default()
+        };
+        let encoded = serde_json::to_value(&original).unwrap();
+        let parsed = parse(encoded);
+        assert_eq!(parsed.action, original.action);
+        assert_eq!(parsed.plate_bbox, original.plate_bbox);
+
+        let malformed = parse(json!({"action": [1, "dust"], "plate_bbox": [10, 20, 30]}));
+        assert_eq!(malformed.action, vec!["dust".to_string()]);
+        assert_eq!(malformed.plate_bbox, None);
     }
 }

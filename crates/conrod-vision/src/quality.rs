@@ -60,6 +60,9 @@ impl QualityModel {
     /// The subject crop's technical quality, 0..1 (the 10-bin mean, normalised
     /// from 1..10 down to 0..1 so it sits on the same scale as sharpness).
     pub fn score(&mut self, image: &Rgb) -> Result<f64, String> {
+        if image.width == 0 || image.height == 0 {
+            return Err("empty image".into());
+        }
         let input = prepare(image);
         let tensor = Tensor::from_array(([1usize, INPUT_EDGE, INPUT_EDGE, 3], input))
             .map_err(|e| e.to_string())?;
@@ -67,14 +70,21 @@ impl QualityModel {
             .session
             .run(ort::inputs![tensor])
             .map_err(|e| e.to_string())?;
-        let (_, bins) = outputs[0]
+        let output = outputs
+            .values()
+            .next()
+            .ok_or_else(|| "NIMA model returned no outputs".to_string())?;
+        let (_, bins) = output
             .try_extract_tensor::<f32>()
             .map_err(|e| e.to_string())?;
         if bins.len() != 10 {
             return Err(format!("expected 10 bins, got {}", bins.len()));
         }
+        if bins.iter().any(|p| !p.is_finite()) {
+            return Err("non-finite NIMA output".into());
+        }
         let total: f64 = bins.iter().map(|&p| f64::from(p)).sum();
-        if total <= 0.0 {
+        if !total.is_finite() || total <= 0.0 {
             return Err("zero-probability NIMA output".into());
         }
         let mean: f64 = bins
@@ -82,6 +92,9 @@ impl QualityModel {
             .enumerate()
             .map(|(i, &p)| (i + 1) as f64 * f64::from(p) / total)
             .sum();
+        if !mean.is_finite() {
+            return Err("non-finite NIMA score".into());
+        }
         Ok(((mean - 1.0) / 9.0).clamp(0.0, 1.0))
     }
 }

@@ -53,6 +53,7 @@ fn send_with(
     let mut config = builder
         .config()
         .http_status_as_error(false)
+        .max_redirects(0)
         .timeout_global(Some(global_timeout));
     if let Some(connect) = connect_timeout {
         config = config.timeout_connect(Some(connect));
@@ -348,13 +349,30 @@ pub struct RawResponse {
     pub body: Vec<u8>,
 }
 
+/// Maximum consecutive rate-limit responses (429/529) before giving up so a
+/// broken or permanently saturated endpoint cannot spin forever when no stop
+/// check is wired.
+pub const MAX_RATE_LIMIT_RETRIES: u32 = 8;
+
+/// Safe request timeout from user settings (`vlm_timeout`), falling back to
+/// 180 s when non-finite, zero, negative, or outside `Duration` range.
+fn vlm_timeout(seconds: f64) -> Duration {
+    const DEFAULT_TIMEOUT: Duration = Duration::from_secs(180);
+    if seconds.is_finite() && seconds > 0.0 {
+        Duration::try_from_secs_f64(seconds).unwrap_or(DEFAULT_TIMEOUT)
+    } else {
+        DEFAULT_TIMEOUT
+    }
+}
+
 /// Make the request, waiting out rate limits rather than failing on one.
 ///
 /// `send` is retried in place: it performs the actual HTTP call (or, in a
 /// test, returns the next canned outcome) and is invoked again for every
-/// attempt. A rate limit (429/529) is waited out for as long as it takes and
-/// never spends the retry budget; a possibly-broken 5xx/408 or a transport
-/// error does, and still gives up once it is spent.
+/// attempt. A rate limit (429/529) is waited out up to
+/// [`MAX_RATE_LIMIT_RETRIES`] without spending the normal error retry budget;
+/// a possibly-broken 5xx/408 or a transport error spends the retry budget and
+/// gives up once it is exhausted.
 pub fn send_with_retries(
     gate: &RateGate,
     settings: &Settings,
@@ -364,11 +382,12 @@ pub fn send_with_retries(
 ) -> Result<RawResponse, VlmError> {
     let attempts = settings.vlm_max_retries.max(1);
     let mut spent = 0u32;
+    let mut rate_limited = 0u32;
     let mut waited = 0.0f64;
     let last = loop {
         gate.wait_turn()?;
         match send() {
-            Ok(resp) if resp.status < 400 => return Ok(resp),
+            Ok(resp) if resp.status < 300 => return Ok(resp),
             Ok(resp) => {
                 let status = resp.status;
                 let message = response_error_message(&resp.body);
@@ -376,13 +395,20 @@ pub fn send_with_retries(
                     return Err(VlmError::Status { status, message });
                 }
                 let limited = RATE_LIMIT_STATUSES.contains(&status);
-                if !limited {
+                let attempt_idx = if limited {
+                    rate_limited += 1;
+                    if rate_limited >= MAX_RATE_LIMIT_RETRIES {
+                        break VlmError::Status { status, message };
+                    }
+                    rate_limited
+                } else {
                     spent += 1;
                     if spent >= attempts {
                         break VlmError::Status { status, message };
                     }
-                }
-                let wait = retry_after(&resp.headers, spent, jitter());
+                    spent
+                };
+                let wait = retry_after(&resp.headers, attempt_idx, jitter());
                 gate.hold_off(wait);
                 if limited {
                     waited += wait;
@@ -532,19 +558,50 @@ fn response_error_message(body: &[u8]) -> String {
 // a second GPU elsewhere on the network. Port of `HostPool` and the pool
 // registry in `vlm_providers.py`.
 
+/// RAII guard for a host/service token borrowed from [`HostPool`]; returns the
+/// token automatically when dropped, including on early return or panic.
+pub struct HostGuard<'a> {
+    pool: &'a HostPool,
+    host: Option<String>,
+}
+
+impl HostGuard<'_> {
+    pub fn as_str(&self) -> &str {
+        self.host.as_deref().unwrap_or("")
+    }
+}
+
+impl std::ops::Deref for HostGuard<'_> {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl Drop for HostGuard<'_> {
+    fn drop(&mut self) {
+        if let Some(host) = self.host.take() {
+            self.pool.release(host);
+        }
+    }
+}
+
 /// Hands out an Ollama host to whichever worker asks, one at a time per
 /// host. Backed by a bounded channel pre-loaded with one token per host --
 /// `acquire` blocks on the receiver until a token (a host) is available,
-/// `release` sends it back. A faster host's token comes back sooner and is
-/// handed out again sooner, so it naturally does more of the work without
-/// this needing to know which host that is.
+/// returning a [`HostGuard`] that sends it back on drop. A faster host's token
+/// comes back sooner and is handed out again sooner, so it naturally does more
+/// of the work without this needing to know which host that is.
 pub struct HostPool {
     tx: std::sync::mpsc::SyncSender<String>,
     rx: Mutex<std::sync::mpsc::Receiver<String>>,
+    empty: bool,
 }
 
 impl HostPool {
     pub fn new(hosts: Vec<String>) -> Self {
+        let empty = hosts.is_empty();
         let (tx, rx) = std::sync::mpsc::sync_channel(hosts.len().max(1));
         for host in hosts {
             tx.send(host).expect("channel sized for every host");
@@ -552,13 +609,21 @@ impl HostPool {
         HostPool {
             tx,
             rx: Mutex::new(rx),
+            empty,
         }
     }
 
-    pub fn acquire(&self) -> String {
-        lock(&self.rx)
+    pub fn acquire(&self) -> Result<HostGuard<'_>, VlmError> {
+        if self.empty {
+            return Err(VlmError::Misconfigured("no Ollama hosts configured".into()));
+        }
+        let host = lock(&self.rx)
             .recv()
-            .expect("a HostPool is never dropped while a caller still holds a sender")
+            .map_err(|_| VlmError::Transport("host pool closed".into()))?;
+        Ok(HostGuard {
+            pool: self,
+            host: Some(host),
+        })
     }
 
     pub fn release(&self, host: String) {
@@ -958,6 +1023,7 @@ const MODELS_TOTAL_TIMEOUT: Duration = Duration::from_secs(20);
 fn models_agent() -> ureq::Agent {
     ureq::Agent::new_with_config(
         ureq::Agent::config_builder()
+            .max_redirects(0)
             .timeout_connect(Some(MODELS_CONNECT_TIMEOUT))
             .timeout_global(Some(MODELS_TOTAL_TIMEOUT))
             .build(),
@@ -1171,6 +1237,7 @@ pub fn release_local_models(settings: &Settings) -> usize {
         }
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .http_status_as_error(false)
+            .max_redirects(0)
             .timeout_global(Some(Duration::from_secs(2)))
             .build()
             .into();
@@ -1805,13 +1872,29 @@ pub fn anthropic_request_with_system(
     }
 }
 
+fn validate_gemini_model(model: &str) -> Result<(), VlmError> {
+    if model.is_empty()
+        || model.contains("..")
+        || model.chars().any(|c| {
+            c.is_whitespace()
+                || c.is_control()
+                || matches!(c, '/' | '\\' | '?' | '#' | '&' | '%' | '@' | ':')
+        })
+    {
+        return Err(VlmError::Misconfigured(format!(
+            "invalid Gemini model name {model:?}"
+        )));
+    }
+    Ok(())
+}
+
 pub fn gemini_request(
     model: &str,
     api_key: &str,
     prompt: &str,
     images: &[String],
     num_predict: i64,
-) -> ProviderRequest {
+) -> Result<ProviderRequest, VlmError> {
     gemini_request_with_system(model, api_key, None, prompt, images, num_predict)
 }
 
@@ -1822,7 +1905,8 @@ pub fn gemini_request_with_system(
     prompt: &str,
     images: &[String],
     num_predict: i64,
-) -> ProviderRequest {
+) -> Result<ProviderRequest, VlmError> {
+    validate_gemini_model(model)?;
     let mut parts = vec![json!({"text": prompt})];
     for image in images {
         parts.push(json!({"inline_data": {"mime_type": "image/jpeg", "data": image}}));
@@ -1843,7 +1927,7 @@ pub fn gemini_request_with_system(
     if let Some(sys) = system.map(str::trim).filter(|s| !s.is_empty()) {
         body["systemInstruction"] = json!({"parts": [{"text": sys}]});
     }
-    ProviderRequest {
+    Ok(ProviderRequest {
         url: GEMINI_URL.replace("{model}", model),
         // The key travels in the header, never the query string: URLs land in
         // proxy and server logs, headers do not (same contract as OpenAI and
@@ -1851,7 +1935,7 @@ pub fn gemini_request_with_system(
         headers: vec![("x-goog-api-key".into(), api_key.to_string())],
         query: vec![],
         json: body,
-    }
+    })
 }
 
 /// How each provider is spelled when shown to someone.
@@ -1938,7 +2022,7 @@ pub fn build_request_with_system(
             prompt,
             images,
             num_predict,
-        ),
+        )?,
         "opencode" | "opencode-go" => {
             // Both spellings are the Console (credits) endpoint. `opencode-go`
             // is only an alias from older settings; it never reaches the Go
@@ -2083,7 +2167,9 @@ pub struct VlmClient {
 impl VlmClient {
     pub fn new(clock: Arc<dyn Clock>) -> Self {
         VlmClient {
-            agent: ureq::Agent::new_with_defaults(),
+            agent: ureq::Agent::new_with_config(
+                ureq::Agent::config_builder().max_redirects(0).build(),
+            ),
             gate: RateGate::new(clock),
             fatal: FatalTracker::default(),
             hosts: HostPools::default(),
@@ -2176,7 +2262,8 @@ impl VlmClient {
         let ids: Vec<String> = enabled.iter().map(|s| s.id.clone()).collect();
         let pool = self.services.pool_for(ids.clone());
         let held = (settings.vlm_strategy == "least_busy" || settings.vlm_strategy.is_empty())
-            .then(|| pool.acquire());
+            .then(|| pool.acquire())
+            .transpose()?;
         let start = pick_service(&settings.vlm_strategy, &ids, held.as_deref(), &self.turn);
         let ask = |i: usize| {
             let one = for_service(settings, enabled[i]);
@@ -2194,9 +2281,7 @@ impl VlmClient {
         let first = ask(order.next().unwrap_or(0));
         // ponytail: only the first pick holds a least_busy token; failover
         // tries go unpooled rather than wait on a busy service.
-        if let Some(id) = held {
-            pool.release(id);
-        }
+        drop(held);
         let mut last = match first {
             Err(VlmError::Stopped) | Ok(_) => return first,
             Err(e) => e,
@@ -2262,7 +2347,7 @@ impl VlmClient {
             }
             self.send_once_cancellable(
                 &req,
-                Duration::from_secs_f64(settings.vlm_timeout),
+                vlm_timeout(settings.vlm_timeout),
                 Some(Duration::from_secs(10)),
             )?
         } else if provider == "ollama" {
@@ -2271,8 +2356,8 @@ impl VlmClient {
             // model rather than refusing -- there is nothing here worth
             // waiting out.
             let pool = self.hosts.pool_for(settings.ollama_hosts());
-            let host = pool.acquire();
-            let mut req = match ollama_request_with_system(
+            let host = pool.acquire()?;
+            let mut req = ollama_request_with_system(
                 &host,
                 &settings.vlm_model,
                 system,
@@ -2280,15 +2365,7 @@ impl VlmClient {
                 images,
                 schema,
                 num_predict,
-            ) {
-                Ok(req) => req,
-                // The host was refused before a socket was opened: hand the
-                // pool token back instead of leaking it on the error path.
-                Err(e) => {
-                    pool.release(host);
-                    return Err(e);
-                }
-            };
+            )?;
             apply_reasoning(
                 &mut req,
                 "ollama",
@@ -2302,10 +2379,10 @@ impl VlmClient {
             }
             let result = self.send_once_cancellable(
                 &req,
-                Duration::from_secs_f64(settings.vlm_timeout),
+                vlm_timeout(settings.vlm_timeout),
                 Some(Duration::from_secs(5)),
             );
-            pool.release(host);
+            drop(host);
             result?
         } else {
             let req =
@@ -2315,13 +2392,7 @@ impl VlmClient {
                 &self.gate,
                 settings,
                 &who,
-                || {
-                    self.send_once_cancellable(
-                        &req,
-                        Duration::from_secs_f64(settings.vlm_timeout),
-                        None,
-                    )
-                },
+                || self.send_once_cancellable(&req, vlm_timeout(settings.vlm_timeout), None),
                 |_msg| {},
             )?
         };
@@ -3702,7 +3773,7 @@ fn action_list(value: Option<&Value>) -> Vec<String> {
 /// byte-for-byte what Pillow would produce -- nothing downstream compares
 /// them, only the request-building functions above are checked against
 /// fixtures, and those take already-encoded strings.
-pub fn encode_for_model(image: &Rgb, long_edge: u32) -> String {
+pub fn try_encode_for_model(image: &Rgb, long_edge: u32) -> Result<String, VlmError> {
     let long_edge = long_edge as usize;
     let resized = if image.width.max(image.height) > long_edge {
         let scale = long_edge as f64 / image.width.max(image.height) as f64;
@@ -3712,20 +3783,23 @@ pub fn encode_for_model(image: &Rgb, long_edge: u32) -> String {
     } else {
         image.clone()
     };
+    let w = u32::try_from(resized.width)
+        .map_err(|_| VlmError::BadReply("image width out of range".into()))?;
+    let h = u32::try_from(resized.height)
+        .map_err(|_| VlmError::BadReply("image height out of range".into()))?;
     let mut jpeg = Vec::new();
     {
         let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 92);
         encoder
-            .encode(
-                &resized.data,
-                resized.width as u32,
-                resized.height as u32,
-                image::ExtendedColorType::Rgb8,
-            )
-            .expect("encoding a freshly-built RGB buffer cannot fail");
+            .encode(&resized.data, w, h, image::ExtendedColorType::Rgb8)
+            .map_err(|e| VlmError::BadReply(format!("encoding image failed: {e}")))?;
     }
     use base64::Engine;
-    base64::engine::general_purpose::STANDARD.encode(jpeg)
+    Ok(base64::engine::general_purpose::STANDARD.encode(jpeg))
+}
+
+pub fn encode_for_model(image: &Rgb, long_edge: u32) -> String {
+    try_encode_for_model(image, long_edge).unwrap_or_default()
 }
 
 /// Ask the model what this vehicle is. Port of `vlm.describe`.
@@ -3757,7 +3831,7 @@ pub fn describe_with_reply(
     is_bike: bool,
     hints: &VlmHints,
 ) -> Result<(VehicleDescription, Value, u32), VlmError> {
-    let payload_image = encode_for_model(image, settings.vlm_input_edge);
+    let payload_image = try_encode_for_model(image, settings.vlm_input_edge)?;
     let PromptFit {
         prompt: system_prompt,
         trimmed,
@@ -3912,14 +3986,15 @@ mod tests {
                 scope.spawn(|| {
                     for _ in 0..20 {
                         let pool = pools.pool_for(ids(3));
-                        let id = pool.acquire();
+                        let id = pool.acquire().unwrap();
                         assert!(
-                            busy.lock().unwrap().insert(id.clone()),
-                            "{id} double-booked"
+                            busy.lock().unwrap().insert(id.to_string()),
+                            "{} double-booked",
+                            &*id
                         );
                         std::thread::yield_now();
-                        busy.lock().unwrap().remove(&id);
-                        pool.release(id);
+                        busy.lock().unwrap().remove(&*id);
+                        drop(id);
                     }
                 });
             }
@@ -5673,5 +5748,89 @@ mod tests {
             .contains("You are reading one car in a photo"));
         assert_eq!(sent["options"]["num_ctx"], json!(4096));
         assert_eq!(sent["options"]["num_batch"], json!(2048));
+    }
+
+    #[test]
+    fn empty_host_pool_returns_err_instead_of_deadlocking() {
+        let pool = HostPool::new(Vec::new());
+        assert!(matches!(pool.acquire(), Err(VlmError::Misconfigured(_))));
+    }
+
+    #[test]
+    fn host_pool_guard_releases_token_on_panic() {
+        let pool = HostPool::new(vec!["http://127.0.0.1:11434".into()]);
+        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = pool.acquire().unwrap();
+            panic!("boom");
+        }));
+        assert!(res.is_err());
+        let guard = pool.acquire().unwrap();
+        assert_eq!(&*guard, "http://127.0.0.1:11434");
+    }
+
+    #[test]
+    fn vlm_timeout_rejects_non_finite_and_non_positive() {
+        assert_eq!(vlm_timeout(5.0), Duration::from_secs(5));
+        for bad in [0.0, -1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 1e300] {
+            assert_eq!(vlm_timeout(bad), Duration::from_secs(180), "{bad}");
+        }
+    }
+
+    #[test]
+    fn send_with_retries_caps_rate_limit_retries() {
+        struct Quick;
+        impl Clock for Quick {
+            fn now(&self) -> f64 {
+                0.0
+            }
+            fn sleep(&self, _seconds: f64) {}
+        }
+        let gate = RateGate::new(Arc::new(Quick));
+        let settings = Settings::default();
+        let mut calls = 0u32;
+        let err = send_with_retries(
+            &gate,
+            &settings,
+            "Gemini",
+            || {
+                calls += 1;
+                Ok(RawResponse {
+                    status: 429,
+                    headers: Vec::new(),
+                    body: Vec::new(),
+                })
+            },
+            |_| {},
+        )
+        .unwrap_err();
+        assert_eq!(calls, MAX_RATE_LIMIT_RETRIES);
+        assert!(matches!(err, VlmError::Status { status: 429, .. }));
+    }
+
+    #[test]
+    fn gemini_model_validation_rejects_unsafe_names() {
+        assert!(gemini_request("gemini-2.0-flash", "k", "p", &[], 64).is_ok());
+        for bad in ["", " ", "a/b", "a?b=1", "a#frag", "../x", "a..b", "a b", "a:b"] {
+            assert!(
+                matches!(
+                    gemini_request(bad, "k", "p", &[], 64),
+                    Err(VlmError::Misconfigured(_))
+                ),
+                "{bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn try_encode_for_model_returns_err_on_empty_image() {
+        let empty = Rgb {
+            width: 0,
+            height: 0,
+            data: Vec::new(),
+        };
+        assert!(matches!(
+            try_encode_for_model(&empty, 1568),
+            Err(VlmError::BadReply(_))
+        ));
     }
 }

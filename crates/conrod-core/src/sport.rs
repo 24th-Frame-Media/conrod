@@ -92,19 +92,19 @@ fn clamp01(v: f64) -> f64 {
 pub fn ball_context(person_boxes: &[Det], ball_boxes: &[Det]) -> Option<(usize, f64)> {
     let mut best: Option<(usize, f64)> = None;
     for (i, (class, _, person)) in person_boxes.iter().enumerate() {
-        if *class != PERSON {
+        if *class != PERSON || !person.iter().all(|v| v.is_finite()) {
             continue;
         }
         let tall = height(person).max(width(person));
-        if tall <= 0.0 {
+        if !tall.is_finite() || tall <= 0.0 {
             continue;
         }
         for (ball_class, _, ball) in ball_boxes {
-            if *ball_class != SPORTS_BALL {
+            if *ball_class != SPORTS_BALL || !ball.iter().all(|v| v.is_finite()) {
                 continue;
             }
             let distance = gap(person, ball) / tall;
-            if best.is_none_or(|(_, d)| distance < d) {
+            if distance.is_finite() && best.is_none_or(|(_, d)| distance < d) {
                 best = Some((i, distance));
             }
         }
@@ -154,33 +154,40 @@ pub struct Rider {
 pub fn rider_on_animal(person_boxes: &[Det], animal_boxes: &[Det]) -> Option<Rider> {
     let mut best: Option<Rider> = None;
     for (i, (class, _, person)) in person_boxes.iter().enumerate() {
-        if *class != PERSON {
+        if *class != PERSON || !person.iter().all(|v| v.is_finite()) {
             continue;
         }
         let (pw, ph) = (width(person), height(person));
-        if pw <= 0.0 || ph <= 0.0 {
+        if !pw.is_finite() || !ph.is_finite() || pw <= 0.0 || ph <= 0.0 {
             continue;
         }
         let (px, py) = centre(person);
         let legs = [person[0], person[1] + ph / 2.0, person[2], person[3]];
         let leg_area = area(&legs).max(1e-9);
         for (j, (animal_class, _, animal)) in animal_boxes.iter().enumerate() {
-            if !ANIMALS.contains(animal_class) {
+            if !ANIMALS.contains(animal_class) || !animal.iter().all(|v| v.is_finite()) {
                 continue;
             }
             let (aw, ah) = (width(animal), height(animal));
-            if aw <= 0.0 || ah <= 0.0 {
+            if !aw.is_finite() || !ah.is_finite() || aw <= 0.0 || ah <= 0.0 {
                 continue;
             }
             let back = [animal[0], animal[1], animal[2], animal[1] + ah / 2.0];
             let overlap = intersection(&legs, &back) / leg_area;
-            if overlap < RIDER_CONTACT {
+            if !overlap.is_finite() || overlap < RIDER_CONTACT {
                 continue;
             }
             let (ax, ay) = centre(animal);
             let rider_offset = (px - ax) / aw;
             let feet = (person[3] - animal[1]) / ah;
-            if feet > RIDER_FEET || ph / ah < RIDER_SHARE || rider_offset.abs() > RIDER_REACH {
+            let aspect = ah / aw;
+            if !rider_offset.is_finite()
+                || !feet.is_finite()
+                || !aspect.is_finite()
+                || feet > RIDER_FEET
+                || ph / ah < RIDER_SHARE
+                || rider_offset.abs() > RIDER_REACH
+            {
                 continue;
             }
             let candidate = Rider {
@@ -188,7 +195,7 @@ pub fn rider_on_animal(person_boxes: &[Det], animal_boxes: &[Det]) -> Option<Rid
                 animal: j,
                 overlap,
                 rider_above: py < ay,
-                animal_aspect: ah / aw,
+                animal_aspect: aspect,
                 rider_offset,
             };
             let better = match best {
@@ -221,8 +228,11 @@ pub fn rider_on_animal(person_boxes: &[Det], animal_boxes: &[Det]) -> Option<Rid
 /// with the quiet frames. Read the score as "how much the animal is rearing",
 /// not "how good the ride was", and it does its job inside a burst.
 pub fn buck_score(rider: &Rider, animal_box: [f64; 4], rider_box: [f64; 4]) -> f64 {
+    if !animal_box.iter().all(|v| v.is_finite()) || !rider_box.iter().all(|v| v.is_finite()) {
+        return 0.0;
+    }
     let (aw, ah) = (width(&animal_box), height(&animal_box));
-    if aw <= 0.0 || ah <= 0.0 {
+    if !aw.is_finite() || !ah.is_finite() || aw <= 0.0 || ah <= 0.0 {
         return 0.0;
     }
     // Rearing: a bull standing side-on is wider than tall (about 0.6-0.7),
@@ -237,6 +247,9 @@ pub fn buck_score(rider: &Rider, animal_box: [f64; 4], rider_box: [f64; 4]) -> f
     // Legs actually on the animal: a box the detector split reads as no grip.
     let grip = clamp01(rider.overlap);
     let score = 0.40 * rear + 0.30 * seat + 0.20 * pitch + 0.10 * grip;
+    if !score.is_finite() {
+        return 0.0;
+    }
     if rider.rider_above {
         score
     } else {
@@ -288,7 +301,9 @@ fn largest(boxes: &[Det], keep: impl Fn(usize) -> bool) -> Option<(usize, [f64; 
     boxes
         .iter()
         .enumerate()
-        .filter(|(_, (class, _, b))| keep(*class) && area(b) > 0.0)
+        .filter(|(_, (class, _, b))| {
+            keep(*class) && b.iter().all(|v| v.is_finite()) && area(b) > 0.0
+        })
         .max_by(|a, b| area(&a.1 .2).total_cmp(&area(&b.1 .2)))
         .map(|(i, (_, _, b))| (i, *b))
 }

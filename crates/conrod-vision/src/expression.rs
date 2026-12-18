@@ -203,6 +203,9 @@ fn crop(image: &Rgb, face: &Face) -> (Rgb, Crop) {
         angle,
     };
     let mut out = vec![0u8; CROP * CROP * 3];
+    if image.width == 0 || image.height == 0 {
+        return (Rgb::new(CROP, CROP, out), c);
+    }
     let at = |x: usize, y: usize| -> &[u8] {
         &image.data[(y * image.width + x) * 3..(y * image.width + x) * 3 + 3]
     };
@@ -210,7 +213,7 @@ fn crop(image: &Rgb, face: &Face) -> (Rgb, Crop) {
         for u in 0..CROP {
             let (x, y) = c.to_image((u as f64 + 0.5, v as f64 + 0.5));
             let (x, y) = (x - 0.5, y - 0.5);
-            if x < 0.0 || y < 0.0 || x > (image.width - 1) as f64 || y > (image.height - 1) as f64 {
+            if !(x >= 0.0 && y >= 0.0 && x <= (image.width - 1) as f64 && y <= (image.height - 1) as f64) {
                 continue;
             }
             let (xi, yi) = (x as usize, y as usize);
@@ -288,6 +291,9 @@ impl ExpressionModel {
     /// What `face` in `image` is doing. The box comes from [`crate::faces`],
     /// which does the detecting; this only reads the crop.
     pub fn read(&mut self, image: &Rgb, face: &Face) -> Result<Expression, String> {
+        if image.width == 0 || image.height == 0 {
+            return Err("empty image".into());
+        }
         let (crop, map) = crop(image, face);
         let points = self.landmarks(&crop)?;
         let confidence = mesh_agreement(&map, &points, face);
@@ -317,6 +323,7 @@ impl ExpressionModel {
                         .iter()
                         .position(|n| *n == name)
                         .and_then(|i| scores.get(i).copied())
+                        .filter(|v| v.is_finite())
                         .unwrap_or(0.0)
                         .clamp(0.0, 1.0)
                 };
@@ -354,7 +361,11 @@ impl ExpressionModel {
             .landmarks
             .run(ort::inputs![input])
             .map_err(|e| e.to_string())?;
-        let (_, data) = out[0]
+        let output = out
+            .values()
+            .next()
+            .ok_or_else(|| "landmark model returned no outputs".to_string())?;
+        let (_, data) = output
             .try_extract_tensor::<f32>()
             .map_err(|e| e.to_string())?;
         let data = data.to_vec();
@@ -369,6 +380,9 @@ impl ExpressionModel {
                 "landmark model returned {} values, expected 478 x 3 (+1)",
                 data.len()
             ));
+        }
+        if flat.iter().any(|v| !v.is_finite()) {
+            return Err("landmark model returned non-finite coordinates".into());
         }
         // Some exports emit the model's normalised coordinates; scale them.
         let wide = flat.iter().fold(0f32, |m, v| m.max(v.abs()));
@@ -389,6 +403,9 @@ impl ExpressionModel {
 /// somewhere else entirely, so this is the figure to trust a face's
 /// coefficients by.
 pub fn mesh_agreement(map: &Crop, points: &[(f64, f64)], face: &Face) -> f32 {
+    if !face.bbox[0].is_finite() || !face.bbox[2].is_finite() {
+        return 0.0;
+    }
     let pairs = [
         (EYE_R_OUTER, 0),
         (EYE_L_OUTER, 1),
@@ -399,11 +416,21 @@ pub fn mesh_agreement(map: &Crop, points: &[(f64, f64)], face: &Face) -> f32 {
     let width = (face.bbox[2] - face.bbox[0]).max(1.0);
     let mut error = 0.0;
     for (mesh, detector) in pairs {
-        let (x, y) = map.to_image(points[mesh]);
+        let Some(&pt) = points.get(mesh) else {
+            return 0.0;
+        };
+        let (x, y) = map.to_image(pt);
         let (u, v) = face.landmarks[detector];
-        error += (x - u).hypot(y - v);
+        let d = (x - u).hypot(y - v);
+        if !d.is_finite() {
+            return 0.0;
+        }
+        error += d;
     }
     let mean = error / pairs.len() as f64 / width;
+    if !mean.is_finite() {
+        return 0.0;
+    }
     (1.0 - mean / 0.33).clamp(0.0, 1.0) as f32
 }
 
@@ -421,7 +448,11 @@ fn blend(session: &mut Session, points: &[(f64, f64)]) -> Result<Vec<f32>, Strin
     let out = session
         .run(ort::inputs![input])
         .map_err(|e| e.to_string())?;
-    let (_, data) = out[0]
+    let output = out
+        .values()
+        .next()
+        .ok_or_else(|| "blendshape model returned no outputs".to_string())?;
+    let (_, data) = output
         .try_extract_tensor::<f32>()
         .map_err(|e| e.to_string())?;
     Ok(data.to_vec())
@@ -437,10 +468,11 @@ pub fn eye_aspect_ratios(points: &[(f64, f64)]) -> [f32; 2] {
     };
     let ear = |upper: [usize; 2], lower: [usize; 2], inner: usize, outer: usize| -> f32 {
         let width = dist(inner, outer);
-        if width < 1e-6 {
+        if !width.is_finite() || width < 1e-6 {
             return 0.0;
         }
-        ((dist(upper[0], lower[0]) + dist(upper[1], lower[1])) / (2.0 * width)) as f32
+        let v = ((dist(upper[0], lower[0]) + dist(upper[1], lower[1])) / (2.0 * width)) as f32;
+        if v.is_finite() { v } else { 0.0 }
     };
     [
         ear(EYE_R_UPPER, EYE_R_LOWER, EYE_R_INNER, EYE_R_OUTER),
@@ -450,6 +482,9 @@ pub fn eye_aspect_ratios(points: &[(f64, f64)]) -> [f32; 2] {
 
 /// Eye aspect ratio to 0..1 openness, [`EAR_CLOSED`] to [`EAR_OPEN`].
 pub fn openness(ear: f32) -> f32 {
+    if !ear.is_finite() {
+        return 0.0;
+    }
     ((ear - EAR_CLOSED) / (EAR_OPEN - EAR_CLOSED)).clamp(0.0, 1.0)
 }
 
@@ -459,13 +494,16 @@ pub fn smile_from_landmarks(points: &[(f64, f64)]) -> f32 {
     let (rx, ry) = points[EYE_R_OUTER];
     let (lx, ly) = points[EYE_L_OUTER];
     let iod = (rx - lx).hypot(ry - ly);
-    if iod < 1e-6 {
+    if !iod.is_finite() || iod < 1e-6 {
         return 0.0;
     }
     let lip = (points[LIP_UPPER].1 + points[LIP_LOWER].1) / 2.0;
     let corners = (points[MOUTH_R].1 + points[MOUTH_L].1) / 2.0;
     // Image y grows downwards, so a corner above the lips has the larger lift.
     let lift = ((lip - corners) / iod) as f32;
+    if !lift.is_finite() {
+        return 0.0;
+    }
     ((lift - SMILE_LIFT_LOW) / (SMILE_LIFT_HIGH - SMILE_LIFT_LOW)).clamp(0.0, 1.0)
 }
 
@@ -476,10 +514,13 @@ fn jaw_from_landmarks(points: &[(f64, f64)]) -> f32 {
     let (_, ly) = points[EYE_L_OUTER];
     let eye_y = (ry + ly) / 2.0;
     let span = points[CHIN].1 - eye_y;
-    if span < 1e-6 {
+    if !span.is_finite() || span < 1e-6 {
         return 0.0;
     }
     let gap = (points[LIP_LOWER].1 - points[LIP_UPPER].1) / span;
+    if !gap.is_finite() {
+        return 0.0;
+    }
     ((gap as f32 - 0.02) / 0.18).clamp(0.0, 1.0)
 }
 
@@ -499,22 +540,28 @@ pub fn head_pose(points: &[(f64, f64)]) -> (f32, f32, f32) {
     let (ex, ey) = ((ro_x + lo_x) / 2.0, (ro_y + lo_y) / 2.0);
     let eye_vec = (lo_x - ro_x, lo_y - ro_y);
     let eye_dist = eye_vec.0.hypot(eye_vec.1);
-    let roll = eye_vec.1.atan2(eye_vec.0).to_degrees() as f32;
-    if eye_dist < 1e-6 {
+    let raw_roll = eye_vec.1.atan2(eye_vec.0).to_degrees() as f32;
+    let roll = if raw_roll.is_finite() { raw_roll } else { 0.0 };
+    if !eye_dist.is_finite() || eye_dist < 1e-6 {
         return (0.0, 0.0, roll);
     }
     let line = (eye_vec.0 / eye_dist, eye_vec.1 / eye_dist);
     let normal = (-line.1, line.0);
     let (nx, ny) = points[NOSE_TIP];
     let along = (nx - ex) * line.0 + (ny - ey) * line.1;
-    let yaw = ((along / (eye_dist / 2.0)) * 45.0).clamp(-90.0, 90.0) as f32;
+    let yaw = if along.is_finite() {
+        ((along / (eye_dist / 2.0)) * 45.0).clamp(-90.0, 90.0) as f32
+    } else {
+        0.0
+    };
 
     let down = (points[CHIN].0 - ex) * normal.0 + (points[CHIN].1 - ey) * normal.1;
     let nose_down = (nx - ex) * normal.0 + (ny - ey) * normal.1;
-    let pitch = if down.abs() < 1e-6 {
+    let pitch = if !down.is_finite() || !nose_down.is_finite() || down.abs() < 1e-6 {
         0.0
     } else {
-        (((nose_down / down) - 0.37) / 0.20 * 45.0).clamp(-45.0, 45.0) as f32
+        let p = (((nose_down / down) - 0.37) / 0.20 * 45.0).clamp(-45.0, 45.0) as f32;
+        if p.is_finite() { p } else { 0.0 }
     };
     (yaw, pitch, roll)
 }

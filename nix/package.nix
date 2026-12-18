@@ -14,7 +14,7 @@
 # `llamaCpp = pkgs.llama-cpp.override { vulkanSupport = true; }` to use nixpkgs'
 # instead (its version must stay ABI-compatible with the pinned build).
 #
-# Installed layout: bin/{Conrod,conrod-cli} (wrapped), lib/conrod/ (runtime,
+# Installed layout: bin/{Conrod,conrod,conrod-cli} (wrapped), lib/conrod/ (runtime,
 # libwebgpu_dawn.so), share/{applications,icons}. Conrod finds lib/conrod beside
 # its executable; CONROD_RUNTIME_DIR, CONROD_EXIFTOOL and CONROD_BSDTAR are set
 # in the wrapper as well. The ONNX models are not bundled (the weights are not in
@@ -117,6 +117,13 @@ rustPlatform.buildRustPackage {
         "target"
         ".git"
         ".bench"
+        ".venv-vlm"
+        ".claude"
+        "graphify-out"
+        ".worktrees"
+        ".serena"
+        "frontend"
+        "spikes"
       ])
       && lib.cleanSourceFilter path type;
   };
@@ -162,6 +169,8 @@ rustPlatform.buildRustPackage {
   '';
 
   postInstall = ''
+    ln -sf Conrod $out/bin/conrod
+
     mkdir -p $out/lib/conrod
     cp -a ${runtime}/lib/conrod/. $out/lib/conrod/
     chmod -R u+w $out/lib/conrod

@@ -36,8 +36,6 @@ MEMORY.md
 .playwright-mcp/
 .claude/
 graphify-out/
-.venv/
-dist/
 .worktrees/
 .bench/
 brag-output/

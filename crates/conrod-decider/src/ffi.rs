@@ -9,6 +9,7 @@
 use libloading::Library;
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::path::Path;
+use std::sync::{Arc, Mutex, Once, OnceLock};
 
 pub type LlamaToken = i32;
 pub type LlamaPos = i32;
@@ -107,16 +108,17 @@ unsafe fn sym<T: Copy>(libs: &[&Library], name: &str) -> Result<T, String> {
 macro_rules! bind_all {
     ($( $lib:ident . $name:ident : fn($($arg:ty),*) $(-> $ret:ty)? ;)*) => {
         #[allow(non_snake_case)]
+        #[derive(Clone)]
         pub struct Api {
             $( pub $name: unsafe extern "C" fn($($arg),*) $(-> $ret)?, )*
-            _libs: Vec<Library>,
+            _libs: Arc<Vec<Library>>,
         }
         impl Api {
             fn bind(llama: Library, mtmd: Library, ggml: Library, base: Library) -> Result<Api, String> {
                 unsafe {
                     $( let $name = sym::<unsafe extern "C" fn($($arg),*) $(-> $ret)?>(
                         &libs_of!($lib, llama, mtmd, ggml, base), stringify!($name))?; )*
-                    Ok(Api { $( $name, )* _libs: vec![llama, mtmd, ggml, base] })
+                    Ok(Api { $( $name, )* _libs: Arc::new(vec![llama, mtmd, ggml, base]) })
                 }
             }
         }
@@ -192,6 +194,18 @@ pub const RUNTIME_DLLS: [&str; 4] = ["libggml-base.so", "libggml.so", "libllama.
 impl Api {
     /// Load the runtime from `dir` and register its compute backends (Vulkan, CPU).
     pub fn load(dir: &Path) -> Result<Api, String> {
+        static RUNTIME: OnceLock<Api> = OnceLock::new();
+        static LOAD_LOCK: Mutex<()> = Mutex::new(());
+        static BACKEND_INIT: Once = Once::new();
+
+        if let Some(api) = RUNTIME.get() {
+            return Ok(api.clone());
+        }
+        let _guard = LOAD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(api) = RUNTIME.get() {
+            return Ok(api.clone());
+        }
+
         let open = |name: &str| -> Result<Library, String> {
             let path = dir.join(name);
             #[cfg(windows)]
@@ -215,12 +229,13 @@ impl Api {
         let mtmd = open(RUNTIME_DLLS[3])?;
         let api = Api::bind(llama, mtmd, ggml, base)?;
         let c = CString::new(dir.to_string_lossy().as_bytes()).map_err(|e| e.to_string())?;
-        unsafe {
+        BACKEND_INIT.call_once(|| unsafe {
             (api.llama_log_set)(Some(log_sink), std::ptr::null_mut());
             (api.mtmd_log_set)(Some(log_sink), std::ptr::null_mut());
             (api.llama_backend_init)();
             (api.ggml_backend_load_all_from_path)(c.as_ptr());
-        }
+        });
+        let _ = RUNTIME.set(api.clone());
         Ok(api)
     }
 
