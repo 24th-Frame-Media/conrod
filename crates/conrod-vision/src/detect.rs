@@ -347,43 +347,44 @@ impl Detector {
             .session
             .run(ort::inputs![tensor])
             .map_err(|e| e.to_string())?;
-        let (anchors, raw) = extract_yolo_output(&outputs)?;
-        let (fw, fh) = (input.frame.0 as f64, input.frame.1 as f64);
-        let mut out = Vec::new();
-        for a in 0..anchors {
-            let (mut best, mut cls) = (f32::MIN, 0);
-            for c in 0..80 {
-                let s = raw[(4 + c) * anchors + a];
-                if s.is_finite() && s > best {
-                    best = s;
-                    cls = c;
+        with_yolo_output(&outputs, |anchors, raw| {
+            let (fw, fh) = (input.frame.0 as f64, input.frame.1 as f64);
+            let mut out = Vec::new();
+            for a in 0..anchors {
+                let (mut best, mut cls) = (f32::MIN, 0);
+                for c in 0..80 {
+                    let s = raw[(4 + c) * anchors + a];
+                    if s.is_finite() && s > best {
+                        best = s;
+                        cls = c;
+                    }
                 }
+                let (cx, cy, w, h) = (
+                    raw[a],
+                    raw[anchors + a],
+                    raw[2 * anchors + a],
+                    raw[3 * anchors + a],
+                );
+                if !(best.is_finite()
+                    && cx.is_finite()
+                    && cy.is_finite()
+                    && w.is_finite()
+                    && h.is_finite())
+                    || best <= conf
+                    || !classes.contains(&cls)
+                {
+                    continue;
+                }
+                let mut b = [cx - w / 2.0, cy - h / 2.0, cx + w / 2.0, cy + h / 2.0].map(f64::from);
+                b[0] = ((b[0] - input.pad.0) / input.gain).clamp(0.0, fw);
+                b[2] = ((b[2] - input.pad.0) / input.gain).clamp(0.0, fw);
+                b[1] = ((b[1] - input.pad.1) / input.gain).clamp(0.0, fh);
+                b[3] = ((b[3] - input.pad.1) / input.gain).clamp(0.0, fh);
+                out.push((cls, best, b));
             }
-            let (cx, cy, w, h) = (
-                raw[a],
-                raw[anchors + a],
-                raw[2 * anchors + a],
-                raw[3 * anchors + a],
-            );
-            if !(best.is_finite()
-                && cx.is_finite()
-                && cy.is_finite()
-                && w.is_finite()
-                && h.is_finite())
-                || best <= conf
-                || !classes.contains(&cls)
-            {
-                continue;
-            }
-            let mut b = [cx - w / 2.0, cy - h / 2.0, cx + w / 2.0, cy + h / 2.0].map(f64::from);
-            b[0] = ((b[0] - input.pad.0) / input.gain).clamp(0.0, fw);
-            b[2] = ((b[2] - input.pad.0) / input.gain).clamp(0.0, fw);
-            b[1] = ((b[1] - input.pad.1) / input.gain).clamp(0.0, fh);
-            b[3] = ((b[3] - input.pad.1) / input.gain).clamp(0.0, fh);
-            out.push((cls, best, b));
-        }
-        out.sort_by(|a, b| b.1.total_cmp(&a.1));
-        Ok(out)
+            out.sort_by(|a, b| b.1.total_cmp(&a.1));
+            out
+        })
     }
 
     fn run(
@@ -407,14 +408,16 @@ impl Detector {
             .session
             .run(ort::inputs![tensor])
             .map_err(|e| e.to_string())?;
-        let (anchors, raw) = extract_yolo_output(&outputs)?;
-        Ok(decode(raw, anchors, &input, options))
+        with_yolo_output(&outputs, |anchors, raw| {
+            decode(raw, anchors, &input, options)
+        })
     }
 }
 
-fn extract_yolo_output<'a>(
-    outputs: &'a ort::session::SessionOutputs<'_>,
-) -> Result<(usize, &'a [f32]), String> {
+fn with_yolo_output<T>(
+    outputs: &ort::session::SessionOutputs<'_>,
+    f: impl FnOnce(usize, &[f32]) -> T,
+) -> Result<T, String> {
     let output = outputs
         .values()
         .next()
@@ -436,7 +439,7 @@ fn extract_yolo_output<'a>(
             needed
         ));
     }
-    Ok((anchors, raw))
+    Ok(f(anchors, raw))
 }
 
 pub struct Letterboxed {

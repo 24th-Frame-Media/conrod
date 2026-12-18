@@ -98,10 +98,15 @@ impl FaceDetector {
             return [None, None];
         };
         let probs: Vec<f32> = match session.run(ort::inputs![input]) {
-            Ok(out) => match out.values().next().map(|v| v.try_extract_tensor::<f32>()) {
-                Some(Ok((_, data))) if data.len() >= present.len() => data.to_vec(),
-                _ => return [None, None],
-            },
+            Ok(out) => {
+                let Some(v) = out.values().next() else {
+                    return [None, None];
+                };
+                match v.try_extract_tensor::<f32>() {
+                    Ok((_, data)) if data.len() >= present.len() => data.to_vec(),
+                    _ => return [None, None],
+                }
+            }
             Err(_) => return [None, None],
         };
         let mut next = probs.into_iter();
