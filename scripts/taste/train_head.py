@@ -29,12 +29,13 @@ import os
 import sys
 import time
 from collections import defaultdict
+from pathlib import Path
 
 import numpy as np
 
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 
-TASTE = r'E:\code\photo\conrod\target\taste'
+TASTE = Path(os.environ.get("CONROD_TASTE_DIR", Path(__file__).resolve().parents[2] / "target" / "taste"))
 THUMBS = os.path.join(TASTE, 'thumbs')
 MODELS = os.path.join(os.environ.get('USERPROFILE', os.path.expanduser('~')), '.conrod', 'models')
 HEAD = os.path.join(MODELS, 'taste-head.json')

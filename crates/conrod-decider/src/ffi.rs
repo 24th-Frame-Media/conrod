@@ -15,15 +15,58 @@ pub type LlamaToken = i32;
 pub type LlamaPos = i32;
 pub type Dev = *mut c_void;
 
+pub const BLOB_SIZE: usize = 1024;
+
 /// An over-sized, 8-aligned buffer standing in for a by-value C parameter struct.
 #[repr(C, align(8))]
 #[derive(Clone, Copy)]
-pub struct Blob(pub [u8; 1024]);
+pub struct Blob(pub [u8; BLOB_SIZE]);
 
 impl Blob {
-    pub fn set<T: Copy>(&mut self, offset: usize, value: T) {
-        assert!(offset + std::mem::size_of::<T>() <= self.0.len());
-        unsafe { std::ptr::write_unaligned(self.0.as_mut_ptr().add(offset) as *mut T, value) }
+    fn check_bounds<T>(&self, offset: usize) -> Result<(), String> {
+        let size = std::mem::size_of::<T>();
+        match offset.checked_add(size) {
+            Some(end) if end <= self.0.len() => Ok(()),
+            _ => Err(format!(
+                "libllama/libmtmd ABI mismatch: offset {offset} + {size} exceeds Blob size {}",
+                self.0.len()
+            )),
+        }
+    }
+
+    /// Read a value of type `T` at `offset`, bounds-checked against `Blob`'s size.
+    ///
+    /// # Safety
+    /// Every bit pattern of `size_of::<T>()` bytes at `offset` must be valid for `T`
+    /// (for example primitive integers or raw pointers; never read a C `bool` as Rust `bool`).
+    pub unsafe fn try_get<T: Copy>(&self, offset: usize) -> Result<T, String> {
+        self.check_bounds::<T>(offset)?;
+        Ok(std::ptr::read_unaligned(self.0.as_ptr().add(offset) as *const T))
+    }
+
+    /// Write `value` at `offset`, bounds-checked against `Blob`'s size.
+    pub fn try_set<T: Copy>(&mut self, offset: usize, value: T) -> Result<(), String> {
+        self.check_bounds::<T>(offset)?;
+        unsafe {
+            std::ptr::write_unaligned(self.0.as_mut_ptr().add(offset) as *mut T, value);
+        }
+        Ok(())
+    }
+
+    pub fn get_u8(&self, offset: usize) -> Result<u8, String> {
+        unsafe { self.try_get::<u8>(offset) }
+    }
+
+    pub fn get_u32(&self, offset: usize) -> Result<u32, String> {
+        unsafe { self.try_get::<u32>(offset) }
+    }
+
+    pub fn get_i32(&self, offset: usize) -> Result<i32, String> {
+        unsafe { self.try_get::<i32>(offset) }
+    }
+
+    pub fn get_ptr(&self, offset: usize) -> Result<*const c_void, String> {
+        unsafe { self.try_get::<*const c_void>(offset) }
     }
 }
 
@@ -48,6 +91,146 @@ pub const QUANT_NTHREAD: usize = 0;
 pub const QUANT_FTYPE: usize = 4;
 pub const QUANT_ALLOW_REQUANTIZE: usize = 16;
 pub const FTYPE_Q4_K_M: i32 = 15;
+
+fn abi_err(field: &str, detail: impl std::fmt::Display) -> String {
+    format!("libllama/libmtmd ABI mismatch: {field} {detail}")
+}
+
+fn plausible_outputs_max(v: u32) -> bool {
+    v <= 16_777_216 || v == u32::MAX || v == i32::MAX as u32
+}
+
+/// Sanity-check defaults from `llama_model_default_params` before writing offsets.
+pub fn validate_model_params(params: &Blob) -> Result<(), String> {
+    let devices = params.get_ptr(MODEL_DEVICES_OFFSET)?;
+    if !devices.is_null() {
+        return Err(abi_err(
+            "llama_model_params.devices",
+            format_args!("default is non-null ({devices:p})"),
+        ));
+    }
+    let n_gpu_layers = params.get_i32(MODEL_N_GPU_LAYERS_OFFSET)?;
+    if !(-1..=10_000).contains(&n_gpu_layers) && n_gpu_layers != i32::MAX {
+        return Err(abi_err(
+            "llama_model_params.n_gpu_layers",
+            format_args!("default is implausible ({n_gpu_layers})"),
+        ));
+    }
+    Ok(())
+}
+
+/// Sanity-check defaults from `llama_context_default_params` before writing offsets.
+pub fn validate_context_params(params: &Blob) -> Result<(), String> {
+    let n_ctx = params.get_u32(CTX_N_CTX)?;
+    if n_ctx > 16_777_216 {
+        return Err(abi_err(
+            "llama_context_params.n_ctx",
+            format_args!("default is implausible ({n_ctx})"),
+        ));
+    }
+    let n_batch = params.get_u32(CTX_N_BATCH)?;
+    if !(1..=1_048_576).contains(&n_batch) {
+        return Err(abi_err(
+            "llama_context_params.n_batch",
+            format_args!("default is implausible ({n_batch})"),
+        ));
+    }
+    let n_ubatch = params.get_u32(CTX_N_UBATCH)?;
+    if !(1..=1_048_576).contains(&n_ubatch) || n_ubatch > n_batch {
+        return Err(abi_err(
+            "llama_context_params.n_ubatch",
+            format_args!("default is implausible ({n_ubatch}, n_batch={n_batch})"),
+        ));
+    }
+    let n_seq_max = params.get_u32(CTX_N_SEQ_MAX)?;
+    if !(1..=65_536).contains(&n_seq_max) {
+        return Err(abi_err(
+            "llama_context_params.n_seq_max",
+            format_args!("default is implausible ({n_seq_max})"),
+        ));
+    }
+    let n_outputs_max = params.get_u32(CTX_N_OUTPUTS_MAX)?;
+    if !plausible_outputs_max(n_outputs_max) {
+        return Err(abi_err(
+            "llama_context_params.n_outputs_max",
+            format_args!("default is implausible ({n_outputs_max})"),
+        ));
+    }
+    let n_outputs_max_per_seq = params.get_u32(CTX_N_OUTPUTS_MAX_PER_SEQ)?;
+    if !plausible_outputs_max(n_outputs_max_per_seq) {
+        return Err(abi_err(
+            "llama_context_params.n_outputs_max_per_seq",
+            format_args!("default is implausible ({n_outputs_max_per_seq})"),
+        ));
+    }
+    let n_threads = params.get_i32(CTX_N_THREADS)?;
+    if !(1..=1024).contains(&n_threads) {
+        return Err(abi_err(
+            "llama_context_params.n_threads",
+            format_args!("default is implausible ({n_threads})"),
+        ));
+    }
+    let n_threads_batch = params.get_i32(CTX_N_THREADS_BATCH)?;
+    if !(1..=1024).contains(&n_threads_batch) {
+        return Err(abi_err(
+            "llama_context_params.n_threads_batch",
+            format_args!("default is implausible ({n_threads_batch})"),
+        ));
+    }
+    Ok(())
+}
+
+/// Sanity-check defaults from `mtmd_context_params_default` before writing offsets.
+pub fn validate_mtmd_params(params: &Blob) -> Result<(), String> {
+    let use_gpu = params.get_u8(MTMD_USE_GPU)?;
+    if use_gpu > 1 {
+        return Err(abi_err(
+            "mtmd_context_params.use_gpu",
+            format_args!("default is not a bool byte ({use_gpu:#x})"),
+        ));
+    }
+    let device = params.get_ptr(MTMD_DEVICE)?;
+    if !device.is_null() {
+        return Err(abi_err(
+            "mtmd_context_params.device",
+            format_args!("default is non-null ({device:p})"),
+        ));
+    }
+    let n_threads = params.get_i32(MTMD_N_THREADS)?;
+    if !(1..=1024).contains(&n_threads) {
+        return Err(abi_err(
+            "mtmd_context_params.n_threads",
+            format_args!("default is implausible ({n_threads})"),
+        ));
+    }
+    Ok(())
+}
+
+/// Sanity-check `llama_model_quantize_default_params` defaults before writing offsets.
+pub fn validate_quantize_params(params: &Blob) -> Result<(), String> {
+    let nthread = params.get_i32(QUANT_NTHREAD)?;
+    if !(-1..=1024).contains(&nthread) {
+        return Err(abi_err(
+            "llama_model_quantize_params.nthread",
+            format_args!("default is implausible ({nthread})"),
+        ));
+    }
+    let ftype = params.get_i32(QUANT_FTYPE)?;
+    if !(0..=1024).contains(&ftype) {
+        return Err(abi_err(
+            "llama_model_quantize_params.ftype",
+            format_args!("default is implausible ({ftype})"),
+        ));
+    }
+    let allow_requantize = params.get_u8(QUANT_ALLOW_REQUANTIZE)?;
+    if allow_requantize > 1 {
+        return Err(abi_err(
+            "llama_model_quantize_params.allow_requantize",
+            format_args!("default is not a bool byte ({allow_requantize:#x})"),
+        ));
+    }
+    Ok(())
+}
 
 #[repr(C)]
 pub struct LlamaEmbd {
@@ -254,4 +437,204 @@ unsafe extern "C" fn log_sink(_level: c_int, text: *const c_char, _user: *mut c_
         return;
     }
     eprint!("{}", CStr::from_ptr(text).to_string_lossy());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn valid_model_blob() -> Blob {
+        let mut b = Blob([0u8; BLOB_SIZE]);
+        let null = std::ptr::null::<c_void>();
+        b.try_set(MODEL_DEVICES_OFFSET, null).unwrap();
+        b.try_set(MODEL_N_GPU_LAYERS_OFFSET, 999i32).unwrap();
+        b
+    }
+
+    fn valid_context_blob() -> Blob {
+        let mut b = Blob([0u8; BLOB_SIZE]);
+        b.try_set(CTX_N_CTX, 512u32).unwrap();
+        b.try_set(CTX_N_BATCH, 2048u32).unwrap();
+        b.try_set(CTX_N_UBATCH, 512u32).unwrap();
+        b.try_set(CTX_N_SEQ_MAX, 1u32).unwrap();
+        b.try_set(CTX_N_OUTPUTS_MAX, 0u32).unwrap();
+        b.try_set(CTX_N_OUTPUTS_MAX_PER_SEQ, 0u32).unwrap();
+        b.try_set(CTX_N_THREADS, 4i32).unwrap();
+        b.try_set(CTX_N_THREADS_BATCH, 4i32).unwrap();
+        b
+    }
+
+    fn valid_mtmd_blob() -> Blob {
+        let mut b = Blob([0u8; BLOB_SIZE]);
+        let null = std::ptr::null::<c_void>();
+        b.try_set(MTMD_USE_GPU, 1u8).unwrap();
+        b.try_set(MTMD_DEVICE, null).unwrap();
+        b.try_set(MTMD_N_THREADS, 4i32).unwrap();
+        b
+    }
+
+    fn valid_quantize_blob() -> Blob {
+        let mut b = Blob([0u8; BLOB_SIZE]);
+        b.try_set(QUANT_NTHREAD, 0i32).unwrap();
+        b.try_set(QUANT_FTYPE, 9i32).unwrap();
+        b.try_set(QUANT_ALLOW_REQUANTIZE, 0u8).unwrap();
+        b
+    }
+
+    #[test]
+    fn blob_read_write_roundtrip_and_boundary() {
+        let mut b = Blob([0u8; BLOB_SIZE]);
+        let dummy = 0u8;
+        let ptr: *const c_void = (&dummy as *const u8).cast();
+
+        b.try_set(0, 0xABu8).unwrap();
+        b.try_set(3, 0x1234_5678u32).unwrap();
+        b.try_set(12, -42i32).unwrap();
+        b.try_set(24, ptr).unwrap();
+        b.try_set(BLOB_SIZE - 4, 0xDEAD_BEEFu32).unwrap();
+        assert_eq!(b.get_u32(BLOB_SIZE - 4).unwrap(), 0xDEAD_BEEF);
+
+        b.try_set(BLOB_SIZE - 1, 0x7Fu8).unwrap();
+        assert_eq!(b.get_u8(0).unwrap(), 0xAB);
+        assert_eq!(b.get_u32(3).unwrap(), 0x1234_5678);
+        assert_eq!(b.get_i32(12).unwrap(), -42);
+        assert_eq!(b.get_ptr(24).unwrap(), ptr);
+        assert_eq!(b.get_u8(BLOB_SIZE - 1).unwrap(), 0x7F);
+    }
+
+    #[test]
+    fn blob_rejects_out_of_bounds_and_overflow() {
+        let mut b = Blob([0u8; BLOB_SIZE]);
+
+        let err = b.try_set(BLOB_SIZE, 1u8).unwrap_err();
+        assert!(err.contains("ABI mismatch"), "{err}");
+
+        let err = b.try_set(BLOB_SIZE - 3, 1u32).unwrap_err();
+        assert!(err.contains("ABI mismatch"), "{err}");
+
+        let err = b.try_set(usize::MAX, 1u32).unwrap_err();
+        assert!(err.contains("ABI mismatch"), "{err}");
+
+        assert!(b.get_u8(BLOB_SIZE).is_err());
+        assert!(b.get_u32(BLOB_SIZE - 3).is_err());
+        assert!(b.get_i32(usize::MAX).is_err());
+        assert!(b.get_ptr(BLOB_SIZE - 1).is_err());
+    }
+
+    #[test]
+    fn validate_model_params_accepts_defaults_and_rejects_mismatch() {
+        let mut b = valid_model_blob();
+        assert!(validate_model_params(&b).is_ok());
+
+        for valid_layers in [0i32, -1, 999, i32::MAX] {
+            b.try_set(MODEL_N_GPU_LAYERS_OFFSET, valid_layers).unwrap();
+            assert!(validate_model_params(&b).is_ok());
+        }
+
+        b.try_set(MODEL_N_GPU_LAYERS_OFFSET, -2i32).unwrap();
+        let err = validate_model_params(&b).unwrap_err();
+        assert!(err.contains("libllama/libmtmd ABI mismatch"), "{err}");
+
+        let bad_layers = 0x3f80_0000u32 as i32;
+        b.try_set(MODEL_N_GPU_LAYERS_OFFSET, bad_layers).unwrap();
+        assert!(validate_model_params(&b).is_err());
+
+        let mut b = valid_model_blob();
+        let dummy = 0u8;
+        let non_null: *const c_void = (&dummy as *const u8).cast();
+        b.try_set(MODEL_DEVICES_OFFSET, non_null).unwrap();
+        let err = validate_model_params(&b).unwrap_err();
+        assert!(err.contains("libllama/libmtmd ABI mismatch"), "{err}");
+    }
+
+    #[test]
+    fn validate_context_params_accepts_defaults_and_rejects_mismatch() {
+        let mut b = valid_context_blob();
+        assert!(validate_context_params(&b).is_ok());
+
+        b.try_set(CTX_N_CTX, 0u32).unwrap();
+        b.try_set(CTX_N_OUTPUTS_MAX, u32::MAX).unwrap();
+        b.try_set(CTX_N_OUTPUTS_MAX_PER_SEQ, u32::MAX).unwrap();
+        assert!(validate_context_params(&b).is_ok());
+
+        // Simulates older llama.cpp where pooling_type/attention_type (-1) sit at offsets 28/32.
+        let mut shifted = valid_context_blob();
+        shifted.try_set(CTX_N_THREADS, -1i32).unwrap();
+        shifted.try_set(CTX_N_THREADS_BATCH, -1i32).unwrap();
+        let err = validate_context_params(&shifted).unwrap_err();
+        assert!(err.contains("libllama/libmtmd ABI mismatch"), "{err}");
+
+        let mut bad = valid_context_blob();
+        bad.try_set(CTX_N_BATCH, 0u32).unwrap();
+        assert!(validate_context_params(&bad).is_err());
+
+        let mut bad = valid_context_blob();
+        bad.try_set(CTX_N_UBATCH, 4096u32).unwrap();
+        assert!(validate_context_params(&bad).is_err());
+
+        let mut bad = valid_context_blob();
+        bad.try_set(CTX_N_SEQ_MAX, 0u32).unwrap();
+        assert!(validate_context_params(&bad).is_err());
+
+        let mut bad = valid_context_blob();
+        bad.try_set(CTX_N_CTX, u32::MAX).unwrap();
+        assert!(validate_context_params(&bad).is_err());
+
+        let mut bad = valid_context_blob();
+        bad.try_set(CTX_N_OUTPUTS_MAX, 0x3f80_0000u32).unwrap();
+        assert!(validate_context_params(&bad).is_err());
+
+        let mut bad = valid_context_blob();
+        let bad_val = 0x3f80_0000u32;
+        bad.try_set(CTX_N_OUTPUTS_MAX_PER_SEQ, bad_val).unwrap();
+        assert!(validate_context_params(&bad).is_err());
+    }
+
+    #[test]
+    fn validate_mtmd_params_accepts_defaults_and_rejects_mismatch() {
+        let mut b = valid_mtmd_blob();
+        assert!(validate_mtmd_params(&b).is_ok());
+
+        b.try_set(MTMD_USE_GPU, 0u8).unwrap();
+        assert!(validate_mtmd_params(&b).is_ok());
+
+        b.try_set(MTMD_USE_GPU, 2u8).unwrap();
+        let err = validate_mtmd_params(&b).unwrap_err();
+        assert!(err.contains("libllama/libmtmd ABI mismatch"), "{err}");
+
+        let mut b = valid_mtmd_blob();
+        let dummy = 0u8;
+        let non_null: *const c_void = (&dummy as *const u8).cast();
+        b.try_set(MTMD_DEVICE, non_null).unwrap();
+        let err = validate_mtmd_params(&b).unwrap_err();
+        assert!(err.contains("libllama/libmtmd ABI mismatch"), "{err}");
+
+        let mut b = valid_mtmd_blob();
+        b.try_set(MTMD_N_THREADS, 0i32).unwrap();
+        assert!(validate_mtmd_params(&b).is_err());
+    }
+
+    #[test]
+    fn validate_quantize_params_accepts_defaults_and_rejects_mismatch() {
+        let mut b = valid_quantize_blob();
+        assert!(validate_quantize_params(&b).is_ok());
+
+        b.try_set(QUANT_NTHREAD, 8i32).unwrap();
+        b.try_set(QUANT_FTYPE, FTYPE_Q4_K_M).unwrap();
+        b.try_set(QUANT_ALLOW_REQUANTIZE, 1u8).unwrap();
+        assert!(validate_quantize_params(&b).is_ok());
+
+        let mut bad = valid_quantize_blob();
+        bad.try_set(QUANT_NTHREAD, -2i32).unwrap();
+        let err = validate_quantize_params(&bad).unwrap_err();
+        assert!(err.contains("libllama/libmtmd ABI mismatch"), "{err}");
+
+        let mut bad = valid_quantize_blob();
+        bad.try_set(QUANT_FTYPE, -1i32).unwrap();
+        assert!(validate_quantize_params(&bad).is_err());
+
+        let mut bad = valid_quantize_blob();
+        bad.try_set(QUANT_ALLOW_REQUANTIZE, 2u8).unwrap();
+        assert!(validate_quantize_params(&bad).is_err());
+    }
 }

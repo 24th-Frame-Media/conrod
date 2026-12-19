@@ -22,9 +22,10 @@ Add the input and the module to the host's flake (the fleet config is
 ```nix
 {
   inputs = {
-    # a local checkout of this branch
-    conrod.url = "git+file:///mnt/nvme-1tb/code/src/photo/conrod?ref=wt/linux";
-    # or: conrod.url = "path:/mnt/nvme-1tb/code/worktrees/conrod-wt/linux";
+    # upstream flake, or a local checkout
+    conrod.url = "github:24th-Frame-Media/conrod";
+    # or: conrod.url = "git+file:///path/to/conrod";
+    # or: conrod.url = "path:/path/to/conrod";
     conrod.inputs.nixpkgs.follows = "nixpkgs";
   };
 

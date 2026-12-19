@@ -225,13 +225,13 @@ impl Decider {
         let path_c = cstr(&paths.model)?;
         let mmproj_c = cstr(&paths.mmproj)?;
         let n = options.max_tokens;
+        let gpu = chosen.is_some();
+        let n_gpu_layers = if gpu { 999i32 } else { 0i32 };
         unsafe {
             let mut mp = (api.llama_model_default_params)();
-            mp.set(MODEL_DEVICES_OFFSET, dev_list.as_ptr());
-            mp.set(
-                MODEL_N_GPU_LAYERS_OFFSET,
-                if chosen.is_some() { 999i32 } else { 0i32 },
-            );
+            if let Err(e) = set_model_params(&mut mp, dev_list.as_ptr(), n_gpu_layers) {
+                return Err(DeciderError::Load(e));
+            }
             let model = (api.llama_model_load_from_file)(path_c.as_ptr(), mp);
             if model.is_null() {
                 return Err(DeciderError::Load(
@@ -240,15 +240,10 @@ impl Decider {
                 ));
             }
             let mut cp = (api.llama_context_default_params)();
-            cp.set(CTX_N_CTX, n);
-            cp.set(CTX_N_BATCH, n);
-            cp.set(CTX_N_UBATCH, n);
-            cp.set(CTX_N_SEQ_MAX, 1u32);
-            // One logit row per question: the default (a row per batch token) would be GBs.
-            cp.set(CTX_N_OUTPUTS_MAX, MAX_QUESTIONS as u32);
-            cp.set(CTX_N_OUTPUTS_MAX_PER_SEQ, MAX_QUESTIONS as u32);
-            cp.set(CTX_N_THREADS, options.threads);
-            cp.set(CTX_N_THREADS_BATCH, options.threads);
+            if let Err(e) = set_context_params(&mut cp, n, options.threads) {
+                (api.llama_model_free)(model);
+                return Err(DeciderError::Load(e));
+            }
             let ctx = (api.llama_init_from_model)(model, cp);
             if ctx.is_null() {
                 (api.llama_model_free)(model);
@@ -257,9 +252,11 @@ impl Decider {
                 ));
             }
             let mut mt = (api.mtmd_context_params_default)();
-            mt.set(MTMD_USE_GPU, chosen.is_some());
-            mt.set(MTMD_DEVICE, dev_list[0]);
-            mt.set(MTMD_N_THREADS, options.threads);
+            if let Err(e) = set_mtmd_params(&mut mt, gpu, dev_list[0], options.threads) {
+                (api.llama_free)(ctx);
+                (api.llama_model_free)(model);
+                return Err(DeciderError::Load(e));
+            }
             let mtmd = (api.mtmd_init_from_file)(mmproj_c.as_ptr(), model, mt);
             if mtmd.is_null() {
                 (api.llama_free)(ctx);
@@ -343,9 +340,7 @@ impl Decider {
         let (inp, out) = (cstr(input)?, cstr(output)?);
         unsafe {
             let mut p = (api.llama_model_quantize_default_params)();
-            p.set(QUANT_NTHREAD, 0i32);
-            p.set(QUANT_FTYPE, FTYPE_Q4_K_M);
-            p.set(QUANT_ALLOW_REQUANTIZE, true);
+            set_quantize_params(&mut p).map_err(DeciderError::Load)?;
             let rc = (api.llama_model_quantize)(inp.as_ptr(), out.as_ptr(), &p);
             if rc != 0 {
                 return Err(DeciderError::Load(format!("quantization failed ({rc})")));
@@ -463,6 +458,52 @@ impl Drop for Decider {
             (inner.api.llama_model_free)(inner.model);
         }
     }
+}
+
+fn set_model_params(
+    mp: &mut Blob,
+    devices: *const Dev,
+    n_gpu_layers: i32,
+) -> std::result::Result<(), String> {
+    validate_model_params(mp)?;
+    mp.try_set(MODEL_DEVICES_OFFSET, devices)?;
+    mp.try_set(MODEL_N_GPU_LAYERS_OFFSET, n_gpu_layers)?;
+    Ok(())
+}
+
+fn set_context_params(cp: &mut Blob, n: u32, threads: i32) -> std::result::Result<(), String> {
+    validate_context_params(cp)?;
+    cp.try_set(CTX_N_CTX, n)?;
+    cp.try_set(CTX_N_BATCH, n)?;
+    cp.try_set(CTX_N_UBATCH, n)?;
+    cp.try_set(CTX_N_SEQ_MAX, 1u32)?;
+    // One logit row per question: the default (a row per batch token) would be GBs.
+    cp.try_set(CTX_N_OUTPUTS_MAX, MAX_QUESTIONS as u32)?;
+    cp.try_set(CTX_N_OUTPUTS_MAX_PER_SEQ, MAX_QUESTIONS as u32)?;
+    cp.try_set(CTX_N_THREADS, threads)?;
+    cp.try_set(CTX_N_THREADS_BATCH, threads)?;
+    Ok(())
+}
+
+fn set_mtmd_params(
+    mt: &mut Blob,
+    use_gpu: bool,
+    device: Dev,
+    threads: i32,
+) -> std::result::Result<(), String> {
+    validate_mtmd_params(mt)?;
+    mt.try_set(MTMD_USE_GPU, use_gpu)?;
+    mt.try_set(MTMD_DEVICE, device)?;
+    mt.try_set(MTMD_N_THREADS, threads)?;
+    Ok(())
+}
+
+fn set_quantize_params(p: &mut Blob) -> std::result::Result<(), String> {
+    validate_quantize_params(p)?;
+    p.try_set(QUANT_NTHREAD, 0i32)?;
+    p.try_set(QUANT_FTYPE, FTYPE_Q4_K_M)?;
+    p.try_set(QUANT_ALLOW_REQUANTIZE, true)?;
+    Ok(())
 }
 
 fn cstr(p: &Path) -> Result<CString> {

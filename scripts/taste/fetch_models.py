@@ -1,8 +1,10 @@
 import os, sys, time
+from pathlib import Path
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 from huggingface_hub import hf_hub_download
 
-MODELS = os.path.join(r'E:\code\photo\conrod\target\taste\models')
+TASTE = Path(os.environ.get("CONROD_TASTE_DIR", Path(__file__).resolve().parents[2] / "target" / "taste"))
+MODELS = os.path.join(TASTE, 'models')
 os.makedirs(MODELS, exist_ok=True)
 want = [
     ('Qdrant/clip-ViT-B-32-vision', 'model.onnx'),

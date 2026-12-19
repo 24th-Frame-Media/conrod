@@ -20,7 +20,7 @@ set -euo pipefail
 wt=${1:?usage: slint-run.sh <worktree> <command...>}
 shift
 wt=$(cd "$wt" && pwd)
-repo=/mnt/nvme-1tb/code/src/photo/conrod
+repo=${CONROD_REPO:-$(cd "$(dirname "$0")/.." && pwd)}
 build=${SLINT_BUILD_DIR:-$repo/target/wt-ui}
 out=${SLINT_TARGET_DIR:-$repo/target/out/$(basename "$wt")}
 

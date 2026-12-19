@@ -1,6 +1,6 @@
 pkgbase = conrod-bin
 	pkgdesc = Cull, review and keyword your photographs (prebuilt, with the llama.cpp Vulkan runtime)
-	pkgver = 1.0.0_beta.8
+	pkgver = 1.0.7
 	pkgrel = 1
 	url = https://github.com/24th-Frame-Media/conrod
 	arch = x86_64
@@ -32,7 +32,7 @@ pkgbase = conrod-bin
 	conflicts = conrod
 	options = !strip
 	options = !debug
-	source = https://github.com/24th-Frame-Media/conrod/releases/download/v1.0.0-beta.8/conrod-1.0.0-beta.8-x86_64-linux.tar.zst
+	source = https://github.com/24th-Frame-Media/conrod/releases/download/v1.0.7/conrod-1.0.7-x86_64-linux.tar.zst
 	sha256sums = SKIP
 
 pkgname = conrod-bin

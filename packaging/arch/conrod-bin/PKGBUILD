@@ -3,7 +3,7 @@
 # Installs the prebuilt tarball from scripts/package-linux.sh to /opt/conrod.
 # Put conrod-<version>-x86_64-linux.tar.zst next to this file (makepkg reuses a
 # file of the same name instead of downloading it), then: makepkg -si
-_ver=1.0.0-beta.8
+_ver=1.0.7
 pkgname=conrod-bin
 pkgver=${_ver//-/_}
 pkgrel=1
@@ -22,6 +22,7 @@ provides=('conrod')
 conflicts=('conrod')
 options=('!strip' '!debug')
 source=("$url/releases/download/v$_ver/conrod-$_ver-x86_64-linux.tar.zst")
+# TODO: replace SKIP with sha256sum of the published 1.0.7 release tarball before publishing to AUR
 sha256sums=('SKIP')
 
 package() {

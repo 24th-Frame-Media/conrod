@@ -123,6 +123,7 @@
       "name": "nima-mobilenet-technical.onnx",
       "dest": "models",
       "extract": false,
+      "optional": true,
       "licence": "Apache-2.0 (idealo/image-quality-assessment, MobileNet technical weights, converted Keras->ONNX via scripts/convert_nima_to_onnx.py)",
       "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
       "size": 1,
